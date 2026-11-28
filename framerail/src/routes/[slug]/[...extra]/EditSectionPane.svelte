@@ -6,10 +6,7 @@
   import { currentEditorLabels } from "$lib/wikidot/editor-labels-client"
   import { buildWikidotSectionEditSubmission } from "$lib/wikidot/wikidot-edit-sections"
   import { classifyEditLeaseSaveError } from "$lib/wikidot/wikidot-edit-lease.js"
-  import {
-    editPermissionDeniedDialog,
-    editPermissionDeniedMessage
-  } from "$lib/wikidot/wikidot-locale"
+  import { editDeniedPopup } from "$lib/wikidot/wikidot-locale"
   import WikitextEditor from "$lib/component/WikitextEditor.svelte"
   import { superForm } from "sveltekit-superforms"
   import { onDestroy, onMount, untrack } from "svelte"
@@ -18,6 +15,7 @@
   import { createPageEditLeaseSession, startEditLeaseTimers } from "./edit-lease-client"
 
   import type { EditLeaseConflict } from "$lib/wikidot/wikidot-edit-lease.js"
+  import type { EditPermissionResult } from "$lib/wikidot/page-lock-status"
   import type { PageProps } from "./$types"
 
   type EditSection = {
@@ -118,7 +116,7 @@
           body: ""
         }).then((res) => res.text())
         const result = deserialize<
-          { res: { can_edit: boolean } },
+          { res: EditPermissionResult },
           { message: string; code: string; data: Record<string, unknown> }
         >(response)
 
@@ -137,27 +135,21 @@
             data: result.data
           }
         } else {
-          const deniedDialog = editPermissionDeniedDialog(data.site.locale)
-          errorPopupState.current = deniedDialog
-            ? { state: true, ...deniedDialog, data: null }
-            : {
-                state: true,
-                message: editPermissionDeniedMessage(data.site.locale),
-                data: null
-              }
+          errorPopupState.current = editDeniedPopup(
+            result.type === "success" ? result.data?.res : undefined,
+            data.internationalization,
+            data.site.locale
+          )
         }
         close()
       } catch {
         if (!active) return
         permissionState = "denied"
-        const deniedDialog = editPermissionDeniedDialog(data.site.locale)
-        errorPopupState.current = deniedDialog
-          ? { state: true, ...deniedDialog, data: null }
-          : {
-              state: true,
-              message: editPermissionDeniedMessage(data.site.locale),
-              data: null
-            }
+        errorPopupState.current = editDeniedPopup(
+          undefined,
+          data.internationalization,
+          data.site.locale
+        )
         close()
       }
     }

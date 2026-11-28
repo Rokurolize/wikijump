@@ -1,6 +1,8 @@
 import { client } from "$lib/server/deepwell"
 import { withAnonymousSessionFallback } from "$lib/server/auth/get-session"
 
+import type { PageLockStatus } from "$lib/wikidot/page-lock-status"
+
 import type {
   Nullable,
   Optional,
@@ -157,6 +159,7 @@ interface PageViewFound {
     legacy_actions: LegacyBrowserAction[]
     rate_actions: Nullable<RateBrowserActionRegistry>
     membership_actions: MembershipBrowserAction[]
+    page_lock_status?: PageLockStatus | null
     theme_previewer_no_ui?: boolean
     theme_previewer_blank?: boolean
     theme_previewer_url?: string | null

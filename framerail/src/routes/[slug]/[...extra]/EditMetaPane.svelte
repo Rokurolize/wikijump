@@ -10,10 +10,8 @@
     loadWikidotEditMetaRows,
     saveWikidotMetaTag
   } from "$lib/wikidot/wikidot-edit-meta"
-  import {
-    editPermissionDeniedDialog,
-    editPermissionDeniedMessage
-  } from "$lib/wikidot/wikidot-locale"
+  import { editDeniedPopup } from "$lib/wikidot/wikidot-locale"
+  import type { EditPermissionResult } from "$lib/wikidot/page-lock-status"
   import type { PageProps } from "./$types"
 
   let { pagePaneState = $bindable(), data }: PageProps & { pagePaneState: PagePane } =
@@ -87,7 +85,7 @@
           body: ""
         }).then((res) => res.text())
         const result = deserialize<
-          { res: { can_edit: boolean } },
+          { res: EditPermissionResult },
           { message: string; code: string; data: Record<string, unknown> }
         >(response)
 
@@ -109,27 +107,21 @@
             data: result.data
           }
         } else {
-          const deniedDialog = editPermissionDeniedDialog(data.site.locale)
-          errorPopupState.current = deniedDialog
-            ? { state: true, ...deniedDialog, data: null }
-            : {
-                state: true,
-                message: editPermissionDeniedMessage(data.site.locale),
-                data: null
-              }
+          errorPopupState.current = editDeniedPopup(
+            result.type === "success" ? result.data?.res : undefined,
+            data.internationalization,
+            data.site.locale
+          )
         }
         pagePaneState = PagePane.None
       } catch {
         if (!active) return
         permissionState = "denied"
-        const deniedDialog = editPermissionDeniedDialog(data.site.locale)
-        errorPopupState.current = deniedDialog
-          ? { state: true, ...deniedDialog, data: null }
-          : {
-              state: true,
-              message: editPermissionDeniedMessage(data.site.locale),
-              data: null
-            }
+        errorPopupState.current = editDeniedPopup(
+          undefined,
+          data.internationalization,
+          data.site.locale
+        )
         pagePaneState = PagePane.None
       }
     }

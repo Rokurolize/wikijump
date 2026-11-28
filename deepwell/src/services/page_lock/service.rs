@@ -20,7 +20,7 @@
 
 use std::net::IpAddr;
 
-use super::structs::{CheckLockBypassOutput, CreatePageLockInput};
+use super::structs::{CheckLockBypassOutput, CreatePageLockInput, PageLockStatus};
 use crate::constants::SYSTEM_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page::Model as PageModel;
@@ -317,6 +317,77 @@ impl PageLockService {
         }
     }
 
+    async fn can_user_bypass_active_lock(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+        page_category_id: Option<i64>,
+        user_id: i64,
+        lock: &PageLockModel,
+    ) -> Result<bool> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to check lock bypass for page ID {} and user ID {}",
+                    page_id, user_id
+                ),
+                ErrorType::PageLock,
+            )
+        };
+
+        let can_bypass_permission = PermissionService::check_user_can(
+            ctx,
+            &CheckPermissionContext {
+                user_id: Some(user_id),
+                site_id,
+                page_reference: Some(Reference::Id(page_id)),
+            },
+            Permission {
+                resource_type: Resource::Page,
+                resource_category: page_category_id.map(Reference::Id),
+                action: Action::BypassLock,
+            },
+        )
+        .await
+        .or_raise(make_error)?
+            || PermissionService::can_user_as(
+                ctx,
+                Some(user_id),
+                Some(site_id),
+                Action::BypassLock,
+                PermissionTarget::Lock,
+            )
+            .await
+            .or_raise(make_error)?;
+
+        match lock.lock_type {
+            PageLockType::PermissionOnly | PageLockType::Wikidot => {
+                Ok(can_bypass_permission)
+            }
+            PageLockType::AuthorOrPermissionOnly => {
+                let is_member = RelationService::site_member_exists(
+                    ctx,
+                    crate::services::relation::GetSiteMember { site_id, user_id },
+                )
+                .await
+                .or_raise(make_error)?;
+                let attributions = RelationService::get_page_attributions(
+                    ctx,
+                    GetPageAttributions {
+                        site_id,
+                        page: page_id.into(),
+                    },
+                )
+                .await
+                .or_raise(make_error)?;
+
+                let is_author =
+                    is_member && attributions.iter().any(|attr| attr.user_id == user_id);
+                Ok(is_author || can_bypass_permission)
+            }
+        }
+    }
+
     pub async fn can_user_bypass_lock(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -339,57 +410,15 @@ impl PageLockService {
             .or_raise(make_error)?;
 
         if let Some(lock) = active_lock {
-            let can_bypass_permission = PermissionService::check_user_can(
+            let can_bypass = Self::can_user_bypass_active_lock(
                 ctx,
-                &CheckPermissionContext {
-                    user_id: Some(user_id),
-                    site_id,
-                    page_reference: Some(Reference::Id(page_id)),
-                },
-                Permission {
-                    resource_type: Resource::Page,
-                    resource_category: page_category_id.map(Reference::Id),
-                    action: Action::BypassLock,
-                },
+                site_id,
+                page_id,
+                page_category_id,
+                user_id,
+                &lock,
             )
-            .await
-            .or_raise(make_error)?
-                || PermissionService::can_user_as(
-                    ctx,
-                    Some(user_id),
-                    Some(site_id),
-                    Action::BypassLock,
-                    PermissionTarget::Lock,
-                )
-                .await
-                .or_raise(make_error)?;
-
-            let can_bypass = match lock.lock_type {
-                PageLockType::PermissionOnly | PageLockType::Wikidot => {
-                    can_bypass_permission
-                }
-                PageLockType::AuthorOrPermissionOnly => {
-                    let is_member = RelationService::site_member_exists(
-                        ctx,
-                        crate::services::relation::GetSiteMember { site_id, user_id },
-                    )
-                    .await
-                    .or_raise(make_error)?;
-                    let attributions = RelationService::get_page_attributions(
-                        ctx,
-                        GetPageAttributions {
-                            site_id,
-                            page: page_id.into(),
-                        },
-                    )
-                    .await
-                    .or_raise(make_error)?;
-
-                    let is_author = is_member
-                        && attributions.iter().any(|attr| attr.user_id == user_id);
-                    is_author || can_bypass_permission
-                }
-            };
+            .await?;
             Ok(CheckLockBypassOutput {
                 lock_present: true,
                 can_edit: can_bypass,
@@ -421,5 +450,47 @@ impl PageLockService {
         .await?;
 
         Ok(lock.can_edit)
+    }
+
+    pub async fn get_status(
+        ctx: &ServiceContext<'_>,
+        page: &PageModel,
+        user_id: i64,
+    ) -> Result<PageLockStatus> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to read lock status for page ID {} and user ID {}",
+                    page.page_id, user_id
+                ),
+                ErrorType::PageLock,
+            )
+        };
+        let active_lock = Self::get_active_lock_for_page(ctx, page.page_id)
+            .await
+            .or_raise(make_error)?;
+
+        let Some(lock) = active_lock else {
+            return Ok(PageLockStatus::unlocked());
+        };
+        let can_bypass = Self::can_user_bypass_active_lock(
+            ctx,
+            page.site_id,
+            page.page_id,
+            Some(page.page_category_id),
+            user_id,
+            &lock,
+        )
+        .await?;
+
+        Ok(PageLockStatus {
+            bypass: CheckLockBypassOutput {
+                lock_present: true,
+                can_edit: can_bypass || user_id == SYSTEM_USER_ID,
+            },
+            lock_type: Some(lock.lock_type),
+            reason: lock.reason,
+            expires_at: lock.expires_at,
+        })
     }
 }

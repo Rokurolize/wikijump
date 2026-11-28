@@ -1,5 +1,6 @@
 use super::*;
 use crate::constants::ANONYMOUS_USER_ID;
+use crate::services::page_lock::PageLockStatus;
 
 fn slug_targets_reserved_admin_page(slug: &str) -> bool {
     PermissionService::slug_targets_reserved_admin_page(slug)
@@ -289,19 +290,24 @@ pub async fn page_edit_permission(
     .await
     .or_raise(make_error)?;
 
-    let can_edit = if can_edit {
+    if can_edit {
         let page = PageService::get(ctx, site_id, page_reference)
             .await
             .or_raise(make_error)?;
         let user_id = ctx.request().user_id.unwrap_or(ANONYMOUS_USER_ID);
-        PageLockService::can_user_edit_page(ctx, &page, user_id)
+        let lock_status = PageLockService::get_status(ctx, &page, user_id)
             .await
-            .or_raise(make_error)?
+            .or_raise(make_error)?;
+        Ok(PageEditPermissionOutput {
+            can_edit: lock_status.bypass.can_edit,
+            lock_status,
+        })
     } else {
-        false
-    };
-
-    Ok(PageEditPermissionOutput { can_edit })
+        Ok(PageEditPermissionOutput {
+            can_edit: false,
+            lock_status: PageLockStatus::unlocked(),
+        })
+    }
 }
 
 pub async fn page_move_permission(

@@ -33,7 +33,7 @@ use super::structs::{
     PageTemplateSummary, PromotedSiteView, UserSession, Viewer, ViewerLicenseKind,
     WikidotPageBreadcrumbView, WikidotPageSnapshotView, is_reserved_admin_slug,
 };
-use crate::constants::ADMIN_USER_ID;
+use crate::constants::{ADMIN_USER_ID, ANONYMOUS_USER_ID};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::license::WikidotLicense;
 use crate::models::page::Model as PageModel;
@@ -354,6 +354,7 @@ impl ViewService {
             if let GetPageViewOutput::Found {
                 page: page_model,
                 wikidot_breadcrumbs,
+                page_lock_status,
                 ..
             } = &mut page
             {
@@ -368,6 +369,25 @@ impl ViewService {
                     page_model.page_id,
                 )
                 .await?;
+                *page_lock_status = Some(
+                    PageLockService::get_status(
+                        ctx,
+                        page_model.as_ref(),
+                        preload
+                            .viewer
+                            .user_session
+                            .as_ref()
+                            .map(|session| session.user.user_id)
+                            .unwrap_or(ANONYMOUS_USER_ID),
+                    )
+                    .await
+                    .or_raise(|| {
+                        Error::new(
+                            "failed to refresh page lock status for cached article view",
+                            ErrorType::PageLock,
+                        )
+                    })?,
+                );
             }
 
             Self::refresh_rate_widget_score(ctx, &mut page).await?;
@@ -1564,6 +1584,16 @@ impl ViewService {
                     PageMetaTagService::effective(ctx, page.site_id, page.page_id)
                         .await
                         .or_raise(make_error)?;
+                let page_lock_status = PageLockService::get_status(
+                    ctx,
+                    &page,
+                    user_session
+                        .as_ref()
+                        .map(|session| session.user.user_id)
+                        .unwrap_or(ANONYMOUS_USER_ID),
+                )
+                .await
+                .or_raise(make_error)?;
                 GetPageViewOutput::Found {
                     options: Box::new(options),
                     page,
@@ -1578,6 +1608,7 @@ impl ViewService {
                     legacy_actions,
                     rate_actions,
                     membership_actions,
+                    page_lock_status: Some(page_lock_status),
                     theme_previewer_no_ui,
                     theme_previewer_blank,
                     theme_previewer_url,

@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
 import {
+  editDeniedPopup,
+  editLockDeniedDialog,
   editPermissionDeniedDialog,
   editPermissionDeniedMessage,
   isEnglishWikidotLocale,
@@ -52,6 +54,63 @@ describe("Wikidot locale compatibility", () => {
     assert.equal(editPermissionDeniedDialog("ko-KR"), null)
     assert.equal(editPermissionDeniedDialog("zh-TW"), null)
     assert.equal(editPermissionDeniedDialog(null), null)
+  })
+
+  it("presents a lock denial with its reason, distinct from a permission denial", () => {
+    const internationalization = {
+      "editor-lock-denied-title": "Page locked",
+      "editor-lock-denied-lead-in": "Please note:",
+      "editor-lock-denied-message": "Locked: { $reason }",
+      "editor-lock-reason-none": "no reason given",
+      close: "close"
+    }
+    const lockResult = {
+      can_edit: false,
+      lock_status: {
+        lock_present: true,
+        can_edit: false,
+        lock_type: "permission-only",
+        reason: "Moderation hold",
+        expires_at: null
+      }
+    }
+
+    assert.deepEqual(editLockDeniedDialog(internationalization, lockResult), {
+      state: true,
+      title: "Page locked",
+      message: "Please note:",
+      extraMessage: "Locked: Moderation hold",
+      closeLabel: "close",
+      data: null
+    })
+
+    const permissionPopup = editDeniedPopup(
+      { can_edit: false },
+      internationalization,
+      "en"
+    )
+    assert.equal(permissionPopup.title, "Permission error")
+    assert.equal(
+      permissionPopup.extraMessage,
+      "Sorry, you can not edit this page. Only members of this site, owner (creator) of this page, site administrators and perhaps selected moderators are allowed to do it."
+    )
+    assert.deepEqual(permissionPopup.actionLink, {
+      href: "#action:login",
+      label: "Sign in as Wikidot user"
+    })
+
+    const lockPopup = editDeniedPopup(lockResult, internationalization, "en")
+    assert.equal(lockPopup.title, "Page locked")
+    assert.equal(lockPopup.extraMessage, "Locked: Moderation hold")
+    assert.equal(lockPopup.actionLink, undefined)
+
+    assert.equal(
+      editLockDeniedDialog(internationalization, {
+        can_edit: true,
+        lock_status: { ...lockResult.lock_status, can_edit: true }
+      }),
+      null
+    )
   })
 
   it("localizes the page edit permission error for the EN/CN/KO/JP theme branches", () => {

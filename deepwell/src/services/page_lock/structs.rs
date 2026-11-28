@@ -48,8 +48,32 @@ pub struct GetPageLockHistoryInput {
     pub page: Reference<'static>,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct CheckLockBypassOutput {
     pub lock_present: bool,
     pub can_edit: bool,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct PageLockStatus {
+    #[serde(flatten)]
+    pub bypass: CheckLockBypassOutput,
+    pub lock_type: Option<PageLockType>,
+    pub reason: String,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+impl PageLockStatus {
+    pub fn unlocked() -> Self {
+        Self {
+            bypass: CheckLockBypassOutput {
+                lock_present: false,
+                can_edit: true,
+            },
+            lock_type: None,
+            reason: String::new(),
+            expires_at: None,
+        }
+    }
 }
