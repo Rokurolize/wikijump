@@ -1,3 +1,7 @@
+import {
+  buildAccountSettingsLabels,
+  accountSettingsLabelKeys
+} from "$lib/account-settings-labels"
 import { authGetSession } from "$lib/server/auth/get-session"
 import { translate } from "$lib/server/deepwell/translate"
 import { userEdit, userPasswordChange } from "$lib/server/deepwell/user"
@@ -68,7 +72,10 @@ export async function loadUserSettings(parent: PreloadDataAsync) {
       settings: {},
       save: {},
       cancel: {},
-      "user-profile-info.locales": {}
+      "user-profile-info.locales": {},
+      ...Object.fromEntries(
+        Object.values(accountSettingsLabelKeys).map((key) => [key, {}])
+      )
     },
     []
   )
@@ -78,7 +85,9 @@ export async function loadUserSettings(parent: PreloadDataAsync) {
     displaySettingsForm,
     passwordChangeForm,
     internationalization,
-    userInterfaceLocales
+    userInterfaceLocales,
+    accountSettingsLabels: buildAccountSettingsLabels(internationalization),
+    emailVerified: Boolean(parentData.user_session.user.email_verified_at)
   }
 }
 

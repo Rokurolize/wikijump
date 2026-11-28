@@ -298,3 +298,12 @@ editor-lease-copy-text = Copy my text
 editor-lease-close = Close
 editor-lease-leave = Leave editor
 editor-lease-dialog-title = Page edit lock
+
+### Account settings entry points
+
+account-settings.heading = Account security
+account-settings.email-verified = Your email address is verified.
+account-settings.email-not-verified = Your email address is not verified.
+account-settings.password-reset-note = Request a password reset link if you have forgotten your password.
+account-settings.delete-account = Delete account
+account-settings.delete-account-warning = Deleting your account is permanent. Your wikis will stay hosted. We will email a confirmation link to your account address. Follow it, then confirm with your password.

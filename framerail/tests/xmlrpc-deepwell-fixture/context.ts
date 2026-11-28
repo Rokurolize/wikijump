@@ -39,7 +39,7 @@ export const createAuthenticatedUser = () => ({
   last_name_change_added_at: "2026-01-01T00:00:00Z",
   last_renamed_at: null,
   email: "fixture-member@example.test",
-  email_verified_at: null,
+  email_verified_at: "2026-01-01T00:00:00Z" as string | null,
   email_validation_info: null,
   email_validation_at: null,
   password: "",

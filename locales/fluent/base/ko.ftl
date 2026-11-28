@@ -298,3 +298,12 @@ editor-lease-copy-text = 내용 복사
 editor-lease-close = 닫기
 editor-lease-leave = 편집기 나가기
 editor-lease-dialog-title = 페이지 편집 잠금
+
+### Account settings entry points
+
+account-settings.heading = 계정 보안
+account-settings.email-verified = 이메일 주소가 인증되었습니다.
+account-settings.email-not-verified = 이메일 주소가 인증되지 않았습니다.
+account-settings.password-reset-note = 비밀번호를 잊으셨다면 비밀번호 재설정 링크를 요청할 수 있습니다.
+account-settings.delete-account = 계정 삭제
+account-settings.delete-account-warning = 계정 삭제는 영구적입니다. 내 위키는 계속 호스팅됩니다. 계정 이메일 주소로 확인 링크를 보내드립니다. 링크를 연 뒤 비밀번호로 확인해 주세요.
