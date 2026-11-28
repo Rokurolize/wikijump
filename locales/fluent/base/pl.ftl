@@ -298,3 +298,12 @@ editor-lease-copy-text = Kopiuj mój tekst
 editor-lease-close = Zamknij
 editor-lease-leave = Opuść edytor
 editor-lease-dialog-title = Blokada edycji strony
+
+### Account settings entry points
+
+account-settings.heading = Bezpieczeństwo konta
+account-settings.email-verified = Twój adres e-mail został zweryfikowany.
+account-settings.email-not-verified = Twój adres e-mail nie został zweryfikowany.
+account-settings.password-reset-note = Jeśli zapomniałeś hasła, poproś o link do jego resetowania.
+account-settings.delete-account = Usuń konto
+account-settings.delete-account-warning = Usunięcie konta jest trwałe. Twoje wiki pozostaną hostowane. Wyślemy link potwierdzający na adres e-mail przypisany do konta. Otwórz go, a następnie potwierdź hasłem.

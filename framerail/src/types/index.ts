@@ -77,6 +77,12 @@ export interface Locales {
   send: string
   sent: string
   settings: string
+  "account-settings.heading": string
+  "account-settings.email-verified": string
+  "account-settings.email-not-verified": string
+  "account-settings.password-reset-note": string
+  "account-settings.delete-account": string
+  "account-settings.delete-account-warning": string
   sidebar: string
   tags: string
   terminology: string

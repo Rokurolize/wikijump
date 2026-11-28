@@ -52,6 +52,14 @@ const handleDiagnosticRequest = (request: IncomingMessage, response: ServerRespo
     sendJson(response, { reset: true })
     return true
   }
+  if (request.method === "POST" && url.pathname === "/set-authenticated-email-verified") {
+    const verified = url.searchParams.get("verified") === "1"
+    fixtureState.authenticatedUser.email_verified_at = verified
+      ? "2026-01-01T00:00:00Z"
+      : null
+    sendJson(response, { verified })
+    return true
+  }
   if (request.method === "POST" && url.pathname === "/reset-page-workflow-probe") {
     Object.assign(pages["page-workflow-probe"], structuredClone(initialPageWorkflowProbe))
     fixtureState.filesByPageId[3000340] = Object.fromEntries(

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invalidateAll } from "$app/navigation"
+  import { resolve } from "$app/paths"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
@@ -242,7 +243,52 @@
   </div>
 </form>
 
+<h2 id="user-account-security-heading">{data.accountSettingsLabels.heading}</h2>
+<section id="user-account-entry-points" aria-labelledby="user-account-security-heading">
+  <section id="user-email-verification-entry" class="account-entry">
+    <h3>{data.accountSettingsLabels.verifyEmail}</h3>
+    <p class="settings-note" id="user-email-verification-state">
+      {data.emailVerified
+        ? data.accountSettingsLabels.emailVerified
+        : data.accountSettingsLabels.emailNotVerified}
+    </p>
+    <a id="user-email-verification-link" href={resolve("-/verify-email")}>
+      {data.accountSettingsLabels.verifyEmail}
+    </a>
+  </section>
+  <section id="user-password-reset-entry" class="account-entry">
+    <h3>{data.accountSettingsLabels.resetPassword}</h3>
+    <p class="settings-note">{data.accountSettingsLabels.passwordResetNote}</p>
+    <a id="user-password-reset-link" href={resolve("-/forgot")}>
+      {data.accountSettingsLabels.resetPassword}
+    </a>
+  </section>
+  <section id="user-delete-account-entry" class="account-entry">
+    <h3>{data.accountSettingsLabels.deleteAccount}</h3>
+    <p class="settings-note" id="user-delete-account-warning">
+      {data.accountSettingsLabels.deleteAccountWarning}
+    </p>
+    <a id="user-delete-account-link" href={resolve("-/delete-account")}>
+      {data.accountSettingsLabels.deleteAccount}
+    </a>
+  </section>
+</section>
+
 <style lang="scss">
+  #user-account-entry-points {
+    display: grid;
+    gap: 1rem;
+    max-width: 40rem;
+  }
+
+  .account-entry h3 {
+    margin: 0;
+  }
+
+  .account-entry p {
+    margin: 0.25rem 0;
+  }
+
   #user-settings-form,
   #user-password-form {
     display: grid;

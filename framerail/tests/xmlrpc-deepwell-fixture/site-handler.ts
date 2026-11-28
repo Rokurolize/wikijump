@@ -87,6 +87,7 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
                   name: "Fixture Member",
                   slug: "fixture-member",
                   revision: fixtureState.authenticatedUser.revision,
+                  email_verified_at: fixtureState.authenticatedUser.email_verified_at,
                   forum_signature: fixtureState.authenticatedUser.forum_signature,
                   locales: [...fixtureState.authenticatedUser.locales]
                 }
@@ -288,10 +289,32 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
           "register.legal-terms": "利用規約",
           "register.legal-conjunction": "および",
           "register.legal-privacy": "プライバシーポリシー",
-          "register.legal-suffix": "に同意したものとみなされます。"
+          "register.legal-suffix": "に同意したものとみなされます。",
+          "wiki-auth-verify-email": "メールアドレスの確認",
+          "password-recovery": "パスワードの復旧",
+          "reset-password": "パスワードを再設定",
+          "account-settings.heading": "アカウントのセキュリティ",
+          "account-settings.email-verified": "メールアドレスは確認済みです。",
+          "account-settings.email-not-verified": "メールアドレスは未確認です。",
+          "account-settings.password-reset-note":
+            "パスワードを忘れた場合は、パスワード再設定用のリンクを要求できます。",
+          "account-settings.delete-account": "アカウントの削除",
+          "account-settings.delete-account-warning":
+            "アカウントの削除は取り消せません。あなたのウィキは引き続き運営されます。確認リンクをアカウントのメールアドレス宛に送信します。リンクを開き、パスワードで確認してください。"
         }
       : {
           "error-api.GENERIC": "Something went wrong with your request.",
+          "wiki-auth-verify-email": "Verify Email",
+          "password-recovery": "Password Recovery",
+          "reset-password": "Reset Password",
+          "account-settings.heading": "Account security",
+          "account-settings.email-verified": "Your email address is verified.",
+          "account-settings.email-not-verified": "Your email address is not verified.",
+          "account-settings.password-reset-note":
+            "Request a password reset link if you have forgotten your password.",
+          "account-settings.delete-account": "Delete account",
+          "account-settings.delete-account-warning":
+            "Deleting your account is permanent. Your wikis will stay hosted. We will email a confirmation link to your account address. Follow it, then confirm with your password.",
           specifier: "Email or Username",
           password: "Password",
           "password.placeholder": "Enter password...",

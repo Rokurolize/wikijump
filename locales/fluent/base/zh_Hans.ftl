@@ -297,3 +297,12 @@ editor-lease-copy-text = 复制我的文本
 editor-lease-close = 关闭
 editor-lease-leave = 离开编辑器
 editor-lease-dialog-title = 页面编辑锁
+
+### Account settings entry points
+
+account-settings.heading = 账号安全
+account-settings.email-verified = 您的电子邮箱已验证。
+account-settings.email-not-verified = 您的电子邮箱尚未验证。
+account-settings.password-reset-note = 如果忘记了密码，您可以请求密码重置链接。
+account-settings.delete-account = 删除账号
+account-settings.delete-account-warning = 删除账号是永久性的。您的维基将继续托管。我们会向您的账号邮箱发送确认链接。请打开链接，然后用密码确认。
