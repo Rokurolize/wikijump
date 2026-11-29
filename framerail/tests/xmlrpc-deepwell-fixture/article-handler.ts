@@ -657,7 +657,14 @@ const pageForArticleRoute = (requestRoute: { slug: string; extra: string }) => {
   ) {
     return page
   }
-  if (route.extra === "edit") return page
+  if (
+    route.extra === "edit" ||
+    route.extra === "noredirect/edit" ||
+    route.extra === "noredirect/true/edit"
+  ) {
+    return page
+  }
+  if (route.extra === "noredirect/true") return resolvedPage
   return route.extra === "" ? resolvedPage : null
 }
 
@@ -878,6 +885,9 @@ export const handleArticleRpc = ({
       result = toArticleViewResult(page, rpcRequest.params.site_id)
       result.page.data.options.no_render =
         noRenderOptionFromExtra(articleRoute.extra) === true
+      if (articleRoute.extra === "noredirect/true") {
+        result.page.data.options.no_redirect = true
+      }
       if (rpcRequest.params.session_token === "fixture-owner-session-token") {
         result.user_session = {
           session_id: 6000009,
@@ -940,8 +950,13 @@ export const handleArticleRpc = ({
             select_five: "a"
           }
         }
-      } else if (articleRoute.extra === "edit") {
+      } else if (
+        articleRoute.extra === "edit" ||
+        articleRoute.extra === "noredirect/edit" ||
+        articleRoute.extra === "noredirect/true/edit"
+      ) {
         result.page.data.options.edit = true
+        result.page.data.options.no_redirect = articleRoute.extra !== "edit"
       }
     } else {
       result = missingPageArticleViewResult(articleRoute, rpcRequest.params.session_token)

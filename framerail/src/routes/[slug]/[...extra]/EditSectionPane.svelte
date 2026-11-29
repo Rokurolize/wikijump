@@ -6,6 +6,7 @@
   import { currentEditorLabels } from "$lib/wikidot/editor-labels-client"
   import { buildWikidotSectionEditSubmission } from "$lib/wikidot/wikidot-edit-sections"
   import { classifyEditLeaseSaveError } from "$lib/wikidot/wikidot-edit-lease.js"
+  import { savedPageRoute } from "$lib/wikidot/page-save-navigation"
   import { editDeniedPopup } from "$lib/wikidot/wikidot-locale"
   import WikitextEditor from "$lib/component/WikitextEditor.svelte"
   import { superForm } from "sveltekit-superforms"
@@ -207,7 +208,12 @@
           cancel()
           leaseSession.noteSaveSucceeded(result.data.res)
           syncLease()
-          goto(resolve(`${params.slug}`), { reset: false })
+          goto(
+            resolve(savedPageRoute(params.slug, result.data.redirectEffective === true)),
+            {
+              reset: false
+            }
+          )
         }
         if (result.type === "failure" && result.data) {
           const kind = classifyEditLeaseSaveError((result.data as { code?: number }).code)

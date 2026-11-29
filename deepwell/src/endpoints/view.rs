@@ -22,10 +22,10 @@ use super::prelude::*;
 use crate::services::page_draft::PageDraftView;
 use crate::services::view::{
     GetAdminView, GetAdminViewOutput, GetArticleViewCacheMetadataOutput,
-    GetArticleViewOutput, GetPageBacklinksView, GetPageView, GetPageViewOutput,
-    GetPreloadView, GetPreloadViewOutput, GetSiteToolsPages, GetUserView,
-    GetUserViewOutput, PageBacklinkView, SiteToolsPageView, SiteToolsWantedPageView,
-    ViewType,
+    GetArticleViewOutput, GetPageBacklinksView, GetPageRedirectStatus, GetPageView,
+    GetPageViewOutput, GetPreloadView, GetPreloadViewOutput, GetSiteToolsPages,
+    GetUserView, GetUserViewOutput, PageBacklinkView, PageRedirectStatusOutput,
+    SiteToolsPageView, SiteToolsWantedPageView, ViewType,
 };
 
 pub async fn page_backlinks_view(
@@ -72,6 +72,21 @@ pub async fn preload_view(
             ErrorType::GetView(ViewType::Preload),
         )
     })
+}
+
+pub async fn page_redirect_status(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageRedirectStatusOutput> {
+    let input: GetPageRedirectStatus<'_> = parse!(params, Page);
+    ViewService::page_redirect_status(ctx, input)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to get page redirect status",
+                ErrorType::GetView(ViewType::Page),
+            )
+        })
 }
 
 pub async fn article_view(

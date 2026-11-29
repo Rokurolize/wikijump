@@ -98,6 +98,7 @@ test("Append submission preserves metadata and commits only the appended source 
     if (method === "page_edit") {
       return { revision_id: 10, revision_number: 4, parser_errors: [] }
     }
+    if (method === "page_redirect_status") return { effective: false }
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
 
@@ -139,7 +140,7 @@ test("Append submission preserves metadata and commits only the appended source 
   assert.equal(result.res.revision_id, 10)
   assert.deepEqual(
     calls.map(({ method }) => method),
-    ["session_get", "page_edit"]
+    ["session_get", "page_edit", "page_redirect_status"]
   )
   assert.equal(calls[1].params.wikitext, "Existing source\r\nAppended source")
   assert.equal(calls[1].params.title, "Fixture title")

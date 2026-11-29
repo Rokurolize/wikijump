@@ -10,6 +10,7 @@ import {
   pageMove,
   pageMovePermission,
   pageParentUpdate,
+  pageRedirectStatus,
   pageTheme,
   wikidotPagePreview
 } from "$lib/server/deepwell/page"
@@ -385,7 +386,23 @@ export async function pageEditAction(event: RequestEvent) {
       })
     }
 
-    return { form, res }
+    const savedSlug =
+      typeof (res as { slug?: unknown } | null)?.slug === "string"
+        ? (res as { slug: string }).slug
+        : (slug ?? "")
+    let redirectEffective = false
+    if (savedSlug) {
+      redirectEffective = await pageRedirectStatus(
+        siteId,
+        savedSlug,
+        context.requestContext
+      ).then(
+        ({ effective }) => effective,
+        () => false
+      )
+    }
+
+    return { form, res, redirectEffective }
   } catch (error) {
     return failForActionError(error, { form })
   }

@@ -25,13 +25,17 @@ use super::module_render::{
 };
 use super::options::PageOptions;
 use super::random_helper::{find_random_helper_selector, resolve_random_helper_redirect};
-use super::redirect::{wikidot_redirect_location, wikidot_redirect_noredirect_body_html};
+use super::redirect::{
+    wikidot_redirect_location, wikidot_redirect_module_active,
+    wikidot_redirect_noredirect_body_html,
+};
 use super::structs::{
     GetAdminView, GetAdminViewOutput, GetArticleViewCacheMetadataOutput,
-    GetArticleViewOutput, GetPageView, GetPageViewOutput, GetPreloadView,
-    GetPreloadViewOutput, GetUserView, GetUserViewOutput, PageRedirectKind, PageRoute,
-    PageTemplateSummary, PromotedSiteView, UserSession, Viewer, ViewerLicenseKind,
-    WikidotPageBreadcrumbView, WikidotPageSnapshotView, is_reserved_admin_slug,
+    GetArticleViewOutput, GetPageRedirectStatus, GetPageView, GetPageViewOutput,
+    GetPreloadView, GetPreloadViewOutput, GetUserView, GetUserViewOutput,
+    PageRedirectKind, PageRedirectStatusOutput, PageRoute, PageTemplateSummary,
+    PromotedSiteView, UserSession, Viewer, ViewerLicenseKind, WikidotPageBreadcrumbView,
+    WikidotPageSnapshotView, is_reserved_admin_slug,
 };
 use crate::constants::{ADMIN_USER_ID, ANONYMOUS_USER_ID};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
@@ -303,6 +307,39 @@ impl ViewService {
             }
         }
         Ok(promoted)
+    }
+
+    pub async fn page_redirect_status(
+        ctx: &ServiceContext<'_>,
+        input: GetPageRedirectStatus<'_>,
+    ) -> Result<PageRedirectStatusOutput> {
+        let Some(page) =
+            PageService::get_optional(ctx, input.site_id, input.page).await?
+        else {
+            return Ok(PageRedirectStatusOutput { effective: false });
+        };
+        let can_view = PermissionService::check_user_can_view_page(
+            ctx,
+            ctx.request().user_id,
+            &page,
+        )
+        .await?;
+        if !can_view {
+            return Err(Error::new(
+                "user does not have permission to view this page",
+                ErrorType::PermissionDenied,
+            )
+            .into());
+        }
+
+        let page_revision =
+            PageRevisionService::get_latest(ctx, input.site_id, page.page_id).await?;
+        let wikitext = TextService::get(ctx, &page_revision.wikitext_hash).await?;
+        let layout =
+            SettingsService::get_layout(ctx, input.site_id, Some(page.page_id)).await?;
+        let effective = wikidot_redirect_module_allowed(layout)
+            && wikidot_redirect_module_active(&wikitext, &page.slug);
+        Ok(PageRedirectStatusOutput { effective })
     }
 
     pub async fn article(

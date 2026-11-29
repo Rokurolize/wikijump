@@ -92,6 +92,7 @@ test("Tags submission preserves page content and changes tags at the authenticat
         parser_errors: []
       }
     }
+    if (method === "page_redirect_status") return { effective: false }
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
 
@@ -133,7 +134,7 @@ test("Tags submission preserves page content and changes tags at the authenticat
   assert.equal(result.res.revision_id, 10)
   assert.deepEqual(
     calls.map(({ method }) => method),
-    ["session_get", "page_edit"]
+    ["session_get", "page_edit", "page_redirect_status"]
   )
   assert.deepEqual(calls[1].params.tags, ["alpha", "replacement"])
   assert.equal(calls[1].params.wikitext, "Fixture source")
