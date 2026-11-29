@@ -152,13 +152,14 @@ const userFound = (profile: {
   email?: string
   birthday?: string | null
   biography?: string | null
+  imported?: boolean
 }) => ({
   result: {
     type: "user_found",
     data: {
       user: {
         user_id: profile.user_id,
-        user_type: "regular",
+        user_type: profile.imported ? "wikidot" : "regular",
         created_at: "2026-01-01T00:00:00Z",
         updated_at: null,
         revision: 2,
@@ -187,7 +188,9 @@ const userFound = (profile: {
         location: null,
         biography: profile.biography ?? null,
         website: profile.website,
-        user_page: null
+        user_page: null,
+        karma: 0,
+        is_pro: false
       }
     }
   }
@@ -203,6 +206,7 @@ const PROFILE_FIXTURES: Record<
     email?: string
     birthday?: string | null
     biography?: string | null
+    imported?: boolean
   }
 > = {
   guest: {
@@ -224,9 +228,30 @@ const PROFILE_FIXTURES: Record<
     name: "Website Unsafe Probe",
     website: ["javascript", "alert(1)"].join(":")
   },
+  "fixture-member": {
+    user_id: 6000008,
+    name: "Fixture Member",
+    website: null
+  },
+  "imported-profile-probe": {
+    user_id: 987659,
+    name: "Imported Profile Probe",
+    website: null,
+    imported: true
+  },
   "profile-action-probe": {
     user_id: 987658,
     name: "Profile Action Probe",
+    website: null
+  },
+  "contact-pair-alpha": {
+    user_id: 987660,
+    name: "Contact Pair Alpha",
+    website: null
+  },
+  "contact-pair-beta": {
+    user_id: 987661,
+    name: "Contact Pair Beta",
     website: null
   },
   "avatar-probe": {

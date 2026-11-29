@@ -120,13 +120,16 @@ test("activating the private-message action reaches the sign-in boundary", async
   expect(posts).toEqual([])
 })
 
-test("an authenticated viewer gets no dead profile action", async ({ page }) => {
+test("an authenticated viewer gets a live contact action without dead profile actions", async ({
+  page
+}) => {
   await page.setExtraHTTPHeaders(AUTHENTICATED_HEADERS)
   await page.goto(PROFILE_PATH)
 
   await expect(page.locator("h1.profile-title")).toHaveText("Profile Action Probe")
   await expect(page.locator(privateMessageAction)).toHaveCount(0)
-  await expect(page.locator(contactAction)).toHaveCount(0)
+  await expect(page.locator(contactAction)).toBeVisible()
+  await expect(page.locator(contactAction)).toHaveText(/Add to contacts/)
   await expect(page.locator(flagAction)).toHaveCount(0)
   await expect(page.locator("#odialog-container")).toHaveCount(0)
 })

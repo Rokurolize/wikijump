@@ -319,8 +319,29 @@ account-settings =
     .email-verified = メールアドレスは確認済みです。
     .email-not-verified = メールアドレスは未確認です。
     .password-reset-note = パスワードを忘れた場合は、パスワード再設定用のリンクを要求できます。
+    .contacts-note = 連絡先と連絡先リクエストを管理します。
     .delete-account = アカウントの削除
     .delete-account-warning = アカウントの削除は取り消せません。あなたのウィキは引き続き運営されます。確認リンクをアカウントのメールアドレス宛に送信します。リンクを開き、パスワードで確認してください。
+
+### Contacts
+
+contacts = 連絡先
+    .list = 連絡先
+    .list-empty = 連絡先はまだありません。
+    .incoming = 受信リクエスト
+    .incoming-empty = 受信した連絡先リクエストはありません。
+    .outgoing = 送信リクエスト
+    .outgoing-empty = 送信した連絡先リクエストはありません。
+    .accept = 承認
+    .decline = 拒否
+    .cancel = リクエストを取り消す
+    .remove = 削除
+    .add = 連絡先に追加
+    .request-sent = 連絡先リクエストを送信しました
+    .request-received = 連絡先リクエストを受信しました
+    .existing = 連絡先に登録済みです
+    .imported-unavailable = このユーザーにはローカルアカウントがないため、連絡先を利用できません。
+    .error = 連絡先の操作を完了できませんでした。
 
 ### Private messages
 

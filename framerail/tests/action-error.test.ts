@@ -50,6 +50,16 @@ test("action failures classify permission errors and honor fallback statuses", (
   assert.deepEqual(unavailable.data, {
     message: "Backend unavailable"
   })
+
+  const unavailableTarget = failForActionError({
+    message: "The target user cannot receive contact requests",
+    code: 4115
+  })
+  assert.equal(unavailableTarget.status, 400)
+  assert.deepEqual(unavailableTarget.data, {
+    message: "The target user cannot receive contact requests",
+    code: 4115
+  })
 })
 
 test("invalid authentication failures are client errors, not server errors", () => {
@@ -63,6 +73,15 @@ test("invalid authentication failures are client errors, not server errors", () 
     form: "preserved",
     message: "Invalid username, password, or TOTP code",
     code: 3000
+  })
+})
+
+test("not-authenticated backend failures are client errors", () => {
+  const failure = failForActionError({ message: "Authentication required", code: 3007 })
+  assert.equal(failure.status, 401)
+  assert.deepEqual(failure.data, {
+    message: "Authentication required",
+    code: 3007
   })
 })
 

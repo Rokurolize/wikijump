@@ -319,8 +319,29 @@ account-settings =
     .email-verified = Địa chỉ email của bạn đã được xác minh.
     .email-not-verified = Địa chỉ email của bạn chưa được xác minh.
     .password-reset-note = Yêu cầu liên kết đặt lại mật khẩu nếu bạn quên mật khẩu.
+    .contacts-note = Quản lý liên hệ và yêu cầu liên hệ của bạn.
     .delete-account = Xóa tài khoản
     .delete-account-warning = Việc xóa tài khoản là vĩnh viễn. Các wiki của bạn vẫn được lưu trữ. Chúng tôi sẽ gửi liên kết xác nhận đến địa chỉ email của tài khoản. Hãy mở liên kết, sau đó xác nhận bằng mật khẩu của bạn.
+
+### Contacts
+
+contacts = Liên hệ
+    .list = Liên hệ
+    .list-empty = Chưa có liên hệ nào.
+    .incoming = Yêu cầu đến
+    .incoming-empty = Không có yêu cầu liên hệ đến nào.
+    .outgoing = Yêu cầu đã gửi
+    .outgoing-empty = Không có yêu cầu liên hệ đã gửi nào.
+    .accept = Chấp nhận
+    .decline = Từ chối
+    .cancel = Hủy yêu cầu
+    .remove = Xóa
+    .add = Thêm vào liên hệ
+    .request-sent = Đã gửi yêu cầu liên hệ
+    .request-received = Đã nhận yêu cầu liên hệ
+    .existing = Có trong liên hệ của bạn
+    .imported-unavailable = Không thể dùng liên hệ vì người dùng này không có tài khoản cục bộ.
+    .error = Không thể hoàn tất thao tác liên hệ.
 
 ### Private messages
 

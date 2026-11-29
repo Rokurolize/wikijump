@@ -289,6 +289,13 @@
       {data.accountSettingsLabels.verifyEmail}
     </a>
   </section>
+  <section id="user-contacts-entry" class="account-entry">
+    <h3>{data.accountSettingsLabels.contacts}</h3>
+    <p class="settings-note">{data.accountSettingsLabels.contactsNote}</p>
+    <a id="user-contacts-link" href={resolve("-/contacts")}>
+      {data.accountSettingsLabels.contacts}
+    </a>
+  </section>
   <section id="user-password-reset-entry" class="account-entry">
     <h3>{data.accountSettingsLabels.resetPassword}</h3>
     <p class="settings-note">{data.accountSettingsLabels.passwordResetNote}</p>

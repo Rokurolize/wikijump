@@ -63,7 +63,10 @@ test("UserInfo projects the live action row as three evidenced controls", async 
     label: "Write private message",
     authenticationPath: "/-/login"
   })
-  assert.deepEqual(data.contactControl, { label: "Add to contacts" })
+  assert.deepEqual(data.contactControl, {
+    label: "Add to contacts",
+    state: "anonymous"
+  })
   assert.deepEqual(data.abuseReportControl, { label: "flag user as abusive" })
   assert.equal(data.user.userId, 169306)
 })
@@ -99,18 +102,27 @@ test("an anonymous profile renders the actionable action row", async () => {
   assert.doesNotMatch(body, /<Administrator>/u)
 })
 
-test("an authenticated viewer gets a compose path without dead profile actions", async () => {
+test("an authenticated viewer gets live message and contact actions without dead profile actions", async () => {
   const data = await loadFoundProfile()
   const body = render(userInfoPage, {
-    props: { data: { ...data, user_session: { user: { user_id: 42 } } } }
+    props: {
+      data: {
+        ...data,
+        contactControl: { ...data.contactControl, state: "none" },
+        user_session: { user: { user_id: 42 } }
+      }
+    }
   }).body
 
   const message = /<a[^>]*data-action="write-private-message"[^>]*>/.exec(body)
   assert.ok(message, "write-private-message rendered")
   assert.match(message[0], /href="\/-\/messages\/compose\?to=the-administrator"/u)
-  for (const action of ["add-to-contacts", "flag-user-as-abusive"]) {
-    assert.equal(body.includes(`data-action="${action}"`), false, `${action} rendered`)
-  }
+  assert.match(body, /data-action="add-to-contacts"/u)
+  assert.equal(
+    body.includes('data-action="flag-user-as-abusive"'),
+    false,
+    "flag-user-as-abusive rendered"
+  )
   assert.match(body, /profile-title/u)
   assert.match(body, /The &lt;Administrator> &amp; "owner"/u)
 })

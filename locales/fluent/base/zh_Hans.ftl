@@ -318,8 +318,29 @@ account-settings =
     .email-verified = 您的电子邮箱已验证。
     .email-not-verified = 您的电子邮箱尚未验证。
     .password-reset-note = 如果忘记了密码，您可以请求密码重置链接。
+    .contacts-note = 管理您的联系人和联系人请求。
     .delete-account = 删除账号
     .delete-account-warning = 删除账号是永久性的。您的维基将继续托管。我们会向您的账号邮箱发送确认链接。请打开链接，然后用密码确认。
+
+### Contacts
+
+contacts = 联系人
+    .list = 联系人
+    .list-empty = 还没有联系人。
+    .incoming = 收到的请求
+    .incoming-empty = 没有收到的联系人请求。
+    .outgoing = 发出的请求
+    .outgoing-empty = 没有发出的联系人请求。
+    .accept = 接受
+    .decline = 拒绝
+    .cancel = 取消请求
+    .remove = 移除
+    .add = 添加为联系人
+    .request-sent = 联系人请求已发送
+    .request-received = 收到联系人请求
+    .existing = 已在您的联系人中
+    .imported-unavailable = 此用户没有本地账号，因此无法使用联系人功能。
+    .error = 无法完成联系人操作。
 
 ### Private messages
 

@@ -114,8 +114,26 @@ export interface Locales {
   "account-settings.email-verified": string
   "account-settings.email-not-verified": string
   "account-settings.password-reset-note": string
+  "account-settings.contacts-note": string
   "account-settings.delete-account": string
   "account-settings.delete-account-warning": string
+  contacts: string
+  "contacts.list": string
+  "contacts.list-empty": string
+  "contacts.incoming": string
+  "contacts.incoming-empty": string
+  "contacts.outgoing": string
+  "contacts.outgoing-empty": string
+  "contacts.accept": string
+  "contacts.decline": string
+  "contacts.cancel": string
+  "contacts.remove": string
+  "contacts.add": string
+  "contacts.request-sent": string
+  "contacts.request-received": string
+  "contacts.existing": string
+  "contacts.imported-unavailable": string
+  "contacts.error": string
   "private-messages.compose": string
   "private-messages.drafts": string
   "private-messages.edit-draft": string

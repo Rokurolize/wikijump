@@ -319,8 +319,29 @@ account-settings =
     .email-verified = 이메일 주소가 인증되었습니다.
     .email-not-verified = 이메일 주소가 인증되지 않았습니다.
     .password-reset-note = 비밀번호를 잊으셨다면 비밀번호 재설정 링크를 요청할 수 있습니다.
+    .contacts-note = 연락처와 연락처 요청을 관리합니다.
     .delete-account = 계정 삭제
     .delete-account-warning = 계정 삭제는 영구적입니다. 내 위키는 계속 호스팅됩니다. 계정 이메일 주소로 확인 링크를 보내드립니다. 링크를 연 뒤 비밀번호로 확인해 주세요.
+
+### Contacts
+
+contacts = 연락처
+    .list = 연락처
+    .list-empty = 아직 연락처가 없습니다.
+    .incoming = 받은 요청
+    .incoming-empty = 받은 연락처 요청이 없습니다.
+    .outgoing = 보낸 요청
+    .outgoing-empty = 보낸 연락처 요청이 없습니다.
+    .accept = 수락
+    .decline = 거절
+    .cancel = 요청 취소
+    .remove = 삭제
+    .add = 연락처에 추가
+    .request-sent = 연락처 요청을 보냈습니다
+    .request-received = 연락처 요청을 받았습니다
+    .existing = 내 연락처에 있습니다
+    .imported-unavailable = 이 사용자는 로컬 계정이 없어 연락처를 사용할 수 없습니다.
+    .error = 연락처 작업을 완료할 수 없습니다.
 
 ### Private messages
 

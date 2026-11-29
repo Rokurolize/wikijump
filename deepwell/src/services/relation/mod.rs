@@ -51,6 +51,9 @@ pub use self::user_block::{
 pub use self::user_bot_owner::{
     CreateSingleUserBotOwner, RemoveUserBotOwner, UserBotMetadata, UserBotOwner,
 };
+pub use self::user_contact::{
+    UserContactListView, UserContactRequestView, UserContactUserView, UserContactView,
+};
 pub use self::user_follow::RemoveUserFollow;
 
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};

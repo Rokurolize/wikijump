@@ -75,6 +75,7 @@ pub mod all {
     pub use super::text_block::*;
     pub use super::user::*;
     pub use super::user_bot::*;
+    pub use super::user_contact::*;
     pub use super::view::*;
     pub use super::vote::*;
 }
@@ -118,5 +119,6 @@ pub mod text;
 pub mod text_block;
 pub mod user;
 pub mod user_bot;
+pub mod user_contact;
 pub mod view;
 pub mod vote;

@@ -79,35 +79,44 @@ export const handleIdentityRpc = ({
     [
       "fixture-session-token",
       "fixture-authenticated-session-token",
-      "fixture-other-session-token"
+      "fixture-other-session-token",
+      "fixture-contact-target-session-token",
+      "fixture-contact-alpha-session-token",
+      "fixture-contact-beta-session-token"
     ].includes(rpcRequest.params[0])
   ) {
     pageWriteRequests.sessionGet.push({
       headers: requestContextHeaders(request),
       params: rpcRequest.params
     })
-    result =
+    const sessionFixture =
       rpcRequest.params[0] === "fixture-other-session-token"
-        ? {
-            session_token: "fixture-other-session-token",
-            user_id: 6000010,
-            created_at: "2026-01-01T00:00:00Z",
-            expires_at: "2099-01-01T00:00:00Z",
-            ip_address: "127.0.0.1",
-            user_agent: "fixture-browser",
-            restricted: false
-          }
+        ? { session_token: rpcRequest.params[0], user_id: 6000010 }
         : rpcRequest.params[0] === "fixture-authenticated-session-token"
-          ? {
-              session_token: "fixture-authenticated-session-token",
-              user_id: 6000008,
-              created_at: "2026-01-01T00:00:00Z",
-              expires_at: "2099-01-01T00:00:00Z",
-              ip_address: "127.0.0.1",
-              user_agent: "fixture-browser",
-              restricted: false
-            }
-          : { user_id: 123 }
+          ? { session_token: rpcRequest.params[0], user_id: 6000008 }
+          : [
+                "fixture-contact-target-session-token",
+                "fixture-contact-alpha-session-token",
+                "fixture-contact-beta-session-token"
+              ].includes(rpcRequest.params[0])
+            ? {
+                session_token: rpcRequest.params[0],
+                user_id:
+                  rpcRequest.params[0] === "fixture-contact-target-session-token"
+                    ? 987658
+                    : rpcRequest.params[0] === "fixture-contact-alpha-session-token"
+                      ? 987660
+                      : 987661
+              }
+            : { user_id: 123 }
+    result = {
+      created_at: "2026-01-01T00:00:00Z",
+      expires_at: "2099-01-01T00:00:00Z",
+      ip_address: "127.0.0.1",
+      user_agent: "fixture-browser",
+      restricted: false,
+      ...sessionFixture
+    }
   } else if (
     rpcRequest.method === "user_get" &&
     hasExactKeys(rpcRequest.params, ["user"]) &&
