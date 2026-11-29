@@ -889,7 +889,7 @@ WHERE invitation_id = $1 AND accepted = FALSE
             .filter(member_filter())
             .count(txn)
             .await
-            .or_raise(make_error)? as u64;
+            .or_raise(make_error)?;
         let relations = RelationEntry::find()
             .filter(member_filter())
             .order_by_asc(relation::Column::CreatedAt)
