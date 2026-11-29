@@ -102,3 +102,23 @@ pub struct CreateFilter {
     pub regex: String,
     pub description: String,
 }
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct UpdateFilter {
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub affects_user: crate::types::Maybe<bool>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub affects_email: crate::types::Maybe<bool>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub affects_page: crate::types::Maybe<bool>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub affects_file: crate::types::Maybe<bool>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub affects_forum: crate::types::Maybe<bool>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub case_sensitive: crate::types::Maybe<bool>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub regex: crate::types::Maybe<String>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub description: crate::types::Maybe<String>,
+}

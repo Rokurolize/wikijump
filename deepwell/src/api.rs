@@ -32,6 +32,7 @@ use crate::error::prelude::*;
 use crate::locales::Localizations;
 use crate::middleware::{RequestContextHeaders, RequestContextLayer, RpcAuthLayer};
 use crate::runtime::ServerStateInner;
+use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
 use crate::services::job::JobWorker;
@@ -40,8 +41,8 @@ use crate::services::render::{
     RenderAheadSettings, RenderFinalizerSettings,
 };
 use crate::services::{
-    PasswordService, RequestContext, ServiceContext, SessionService, SiteService,
-    TextBlockService, UserService,
+    DeferredFilterViolation, PasswordService, RequestContext, ServiceContext,
+    SessionService, SiteService, TextBlockService, UserService,
 };
 use crate::{database, info, redis as redis_db};
 use jsonrpsee::server::{RpcModule, Server, ServerConfig, ServerHandle};
@@ -58,6 +59,43 @@ const BUCKET_REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
 const EMAIL_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub use crate::runtime::ServerState;
+
+async fn write_filter_violation_rejections(
+    state: &ServerState,
+    violations: Vec<DeferredFilterViolation>,
+) {
+    if violations.is_empty() {
+        return;
+    }
+
+    let txn = match state.database.begin().await {
+        Ok(txn) => txn,
+        Err(error) => {
+            error!("failed to begin durable filter violation audit transaction: {error}");
+            return;
+        }
+    };
+    let ctx = ServiceContext::new(state, &txn);
+    for violation in &violations {
+        if let Err(error) = AuditService::log(
+            &ctx,
+            violation.ip_address,
+            AuditEvent::FilterViolation {
+                object: violation.object,
+                info: &violation.info,
+                field: &violation.field,
+                value: &violation.value,
+            },
+        )
+        .await
+        {
+            error!("failed to write durable filter violation audit: {error}");
+        }
+    }
+    if let Err(error) = txn.commit().await {
+        error!("failed to commit durable filter violation audit transaction: {error}");
+    }
+}
 
 pub async fn build_server_state(config: Config, secrets: Secrets) -> Result<ServerState> {
     build_server_state_inner(config, secrets, true, None).await
@@ -401,13 +439,16 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
                     );
 
                     let mut commit_authentication_rejection = false;
-                    let endpoint_result = async {
+                    let (endpoint_result, filter_violation_rejections) = async {
                         let ctx = ServiceContext::new(&state, &txn);
 
                         // Build request context from headers and store it in the context
                         let req_ctx = match headers {
                             Some(ref h) => {
-                                build_request(&ctx, h, $name).await.or_raise(make_error)?
+                                match build_request(&ctx, h, $name).await.or_raise(make_error) {
+                                    Ok(req_ctx) => req_ctx,
+                                    Err(error) => return (Err(error), Vec::new()),
+                                }
                             }
                             None => RequestContext::default(),
                         };
@@ -418,12 +459,22 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
                         let endpoint_output = $method(&ctx, params).await;
                         commit_authentication_rejection =
                             ctx.should_commit_authentication_rejection();
-                        let output = endpoint_output.or_raise(make_error)?;
-                        let post_commit_actions = ctx
-                            .drain_post_commit_actions()
-                            .or_raise(make_error)?;
-
-                        Ok((output, post_commit_actions))
+                        let filter_violation_rejections = {
+                            let violations = ctx.filter_violation_rejection_handle();
+                            match violations.lock() {
+                                Ok(mut violations) => std::mem::take(&mut *violations),
+                                Err(_) => Vec::new(),
+                            }
+                        };
+                        let endpoint_output = endpoint_output.or_raise(make_error);
+                        let result = match endpoint_output {
+                            Ok(output) => match ctx.drain_post_commit_actions() {
+                                Ok(post_commit_actions) => Ok((output, post_commit_actions)),
+                                Err(error) => Err(error),
+                            },
+                            Err(error) => Err(error),
+                        };
+                        (result, filter_violation_rejections)
                     }
                     .await;
 
@@ -435,6 +486,11 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
                                 PasswordService::failure_sleep(&state.config).await;
                             } else {
                                 txn.rollback().await.or_raise(make_error)?;
+                                write_filter_violation_rejections(
+                                    &state,
+                                    filter_violation_rejections,
+                                )
+                                .await;
                             }
                             return Err(error);
                         }
@@ -754,6 +810,14 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     // Text
     register!("text_create", text_create);
     register!("text_get", text_get);
+
+    // Filters
+    register!("filter_create", filter_create);
+    register!("filter_update", filter_update);
+    register!("filter_get", filter_get);
+    register!("filter_list", filter_list);
+    register!("filter_delete", filter_delete);
+    register!("filter_restore", filter_restore);
 
     // Forum creation
     register!("forum_group_create", forum_group_create);

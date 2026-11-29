@@ -36,6 +36,7 @@ import { DeleteOptions, Layout } from "$lib/types"
 import { fail, superValidate } from "sveltekit-superforms"
 import { valibot } from "sveltekit-superforms/adapters"
 import {
+  boolean,
   literal,
   nullable,
   number,
@@ -305,7 +306,8 @@ export async function pageEditAction(event: RequestEvent) {
       lockId,
       lockSecret,
       leaseMode,
-      sectionIndex
+      sectionIndex,
+      bypassFilter
     } = form.data
     const context = await resolvePageActionRequestContext(event, {
       submittedSiteId: siteId,
@@ -336,7 +338,8 @@ export async function pageEditAction(event: RequestEvent) {
             title,
             altTitle,
             tags,
-            lease
+            lease,
+            bypassFilter: bypassFilter === true
           },
           context.requestContext
         ).then(
@@ -357,7 +360,8 @@ export async function pageEditAction(event: RequestEvent) {
             title,
             altTitle,
             tags,
-            layout
+            layout,
+            bypassFilter: bypassFilter === true
           },
           context.requestContext
         )
@@ -403,7 +407,8 @@ export const pageEditSchema = object({
   lockId: optional(number()),
   lockSecret: optional(string()),
   leaseMode: optional(picklist(["page", "append", "section"])),
-  sectionIndex: optional(nullable(number()))
+  sectionIndex: optional(nullable(number())),
+  bypassFilter: optional(boolean())
 })
 
 async function latestLeaseSaveResult(

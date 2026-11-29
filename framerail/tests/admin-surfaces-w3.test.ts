@@ -65,6 +65,21 @@ const makeMemberRoster = (roles: any[] = []) => ({
     }
   ]
 })
+const filterRule = {
+  filter_id: 91,
+  regex: "blocked-title",
+  description: "Fixture filter",
+  site_id: siteId,
+  affects_user: false,
+  affects_email: false,
+  affects_page: true,
+  affects_file: false,
+  affects_forum: false,
+  created_at: "2026-02-03T04:05:06Z",
+  updated_at: null,
+  deleted_at: null
+}
+
 let memberRoster = makeMemberRoster()
 
 let previousWorkingDirectory: any
@@ -129,6 +144,12 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     if (method === "custom_domain_list") return data.custom_domains
     if (method === "list_site_roles") return data.roles
     if (method === "member_list") return memberRoster
+    if (method === "filter_list") return { filters: [filterRule], next_cursor: null }
+    if (method === "filter_create") return filterRule
+    if (method === "filter_update") return filterRule
+    if (method === "filter_delete")
+      return { ...filterRule, deleted_at: "2026-02-04T04:05:06Z" }
+    if (method === "filter_restore") return filterRule
     if (method === "get_decorated_role_permissions") return data.role_permissions
     if (method === "session_get") return { user_id: 41 }
     if (method === "user_get") return { user_id: 42, name: "Test User" }
@@ -268,7 +289,8 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
       "custom_domain_list",
       "list_site_roles",
       "member_list",
-      "get_decorated_role_permissions"
+      "get_decorated_role_permissions",
+      "filter_list"
     ]
   )
   assert.deepEqual(calls.find((call) => call.method === "site_domain").params, [siteId])
@@ -295,6 +317,7 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
   assert.equal(data.blockLookupForm.valid, true)
   assert.equal(data.siteMembers.total, 1)
   assert.equal(data.siteMembers.members[0].user_id, 42)
+  assert.equal(data.siteFilters.filters[0].filter_id, filterRule.filter_id)
 
   const domainBody = render(domainComponent, {
     props: { data },
@@ -702,6 +725,71 @@ test("member removal uses the membership endpoint with actor reason and IP", asy
   assert.deepEqual(calls, [])
 })
 
+test("filter actions use the filter endpoints with IP and authenticated context", async () => {
+  const calls: any[] = []
+  installRpcMock(calls)
+  const created = await actions.filterCreateAction(
+    actionEvent("filterCreate", {
+      scope: "site",
+      regex: "blocked-title",
+      description: "Fixture filter",
+      filterTypes: ["Page", "File"],
+      caseSensitive: "true"
+    })
+  )
+  assert.equal(created.filterManagement, true)
+  assert.deepEqual(calls.at(-1), {
+    method: "filter_create",
+    params: {
+      site_id: siteId,
+      affects_user: false,
+      affects_email: false,
+      affects_page: true,
+      affects_file: true,
+      affects_forum: false,
+      case_sensitive: true,
+      regex: "blocked-title",
+      description: "Fixture filter",
+      ip_address: ipAddress
+    },
+    context: { sessionToken, siteId }
+  })
+
+  calls.length = 0
+  const updated = await actions.filterUpdateAction(
+    actionEvent("filterUpdate", {
+      filterId: 91,
+      regex: "renamed-filter",
+      description: "Updated fixture filter",
+      filterTypes: ["Page"],
+      caseSensitive: "true"
+    })
+  )
+  assert.equal(updated.filterManagement, true)
+  assert.equal(calls.at(-1).method, "filter_update")
+  assert.equal(calls.at(-1).params.filter_id, 91)
+  assert.equal(calls.at(-1).params.regex, "renamed-filter")
+  assert.equal(calls.at(-1).params.ip_address, ipAddress)
+
+  calls.length = 0
+  const deleted = await actions.filterDeleteAction(
+    actionEvent("filterDelete", { filterId: 91 })
+  )
+  assert.equal(deleted.filter.filter_id, 91)
+  assert.deepEqual(calls.at(-1), {
+    method: "filter_delete",
+    params: { filter_id: 91, ip_address: ipAddress },
+    context: { sessionToken, siteId }
+  })
+
+  calls.length = 0
+  const anonymous = await actions.filterDeleteAction(
+    actionEvent("filterDelete", { filterId: 91 }, null)
+  )
+  assert.equal(anonymous.status, 401)
+  assert.deepEqual(calls, [])
+})
+
 test("the admin route exposes every new action", () => {
   assert.equal(typeof serverModule.actions.customDomainCreate, "function")
   assert.equal(typeof serverModule.actions.customDomainRemove, "function")
@@ -714,4 +802,8 @@ test("the admin route exposes every new action", () => {
   assert.equal(typeof serverModule.actions.blockRemove, "function")
   assert.equal(typeof serverModule.actions.memberRoles, "function")
   assert.equal(typeof serverModule.actions.memberRemove, "function")
+  assert.equal(typeof serverModule.actions.filterCreate, "function")
+  assert.equal(typeof serverModule.actions.filterUpdate, "function")
+  assert.equal(typeof serverModule.actions.filterDelete, "function")
+  assert.equal(typeof serverModule.actions.filterRestore, "function")
 })

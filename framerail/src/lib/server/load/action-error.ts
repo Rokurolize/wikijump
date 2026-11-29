@@ -1,4 +1,5 @@
 import {
+  DEEPWELL_FILTER_VIOLATION,
   DEEPWELL_PERMISSION_DENIED,
   isInvalidAuthenticationError,
   isInvalidSessionTokenError,
@@ -118,12 +119,14 @@ export function failForActionError(
               ? 400
               : details.code === DEEPWELL_PERMISSION_DENIED
                 ? 403
-                : isPageEditLockConflictError(error) ||
-                    isPageEditLockMissingError(error) ||
-                    isUserRevisionConflictError(error) ||
-                    isRoleRevisionConflictError(error)
-                  ? 409
-                  : fallbackStatus
+                : details.code === DEEPWELL_FILTER_VIOLATION
+                  ? 422
+                  : isPageEditLockConflictError(error) ||
+                      isPageEditLockMissingError(error) ||
+                      isUserRevisionConflictError(error) ||
+                      isRoleRevisionConflictError(error)
+                    ? 409
+                    : fallbackStatus
   return fail(
     status,
     sanitizePayload({

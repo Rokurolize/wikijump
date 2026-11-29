@@ -6,6 +6,7 @@
   import BlocksSettings from "./BlocksSettings.svelte"
   import CloneSettings from "./CloneSettings.svelte"
   import CustomDomainSettings from "./CustomDomainSettings.svelte"
+  import FilterManagementSettings from "./FilterManagementSettings.svelte"
   import ForumSettings from "./ForumSettings.svelte"
   import InvitationsSettings from "./InvitationsSettings.svelte"
   import PermissionsSettings from "./PermissionsSettings.svelte"
@@ -37,6 +38,7 @@
 <ToolbarSettings {data} />
 <MembershipSettings {data} />
 <MemberManagementSettings {data} actionData={form} />
+<FilterManagementSettings {data} />
 <InvitationsSettings />
 <AutonumberSettings {data} />
 <NavigationSettings {data} />

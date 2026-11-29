@@ -544,6 +544,7 @@ async fn site_backup_v2_round_trip_renders_pages_and_downloads_files_byte_identi
                 tags: Maybe::Set(vec![String::from("alpha"), String::from("beta")]),
             },
             ip_address: common::IP_ADDRESS,
+            bypass_filter: false,
             lease: None,
             system_writer: true,
         },

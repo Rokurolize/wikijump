@@ -1,5 +1,6 @@
 import { fixtureState, pageById, requestContextHeaders } from "./context.ts"
 import { pages } from "./data.ts"
+import { canBypassFilters, pageFilterMatches, recordFilterAudit } from "./filter-match.ts"
 import { renderFixtureWikitext } from "./render-fixture.ts"
 import { sendRpcError } from "./response.ts"
 
@@ -75,7 +76,11 @@ export const handlePageEditRpc = ({
     typeof rpcRequest.params.revision_comments !== "string" ||
     typeof rpcRequest.params.user_id !== "number" ||
     typeof rpcRequest.params.ip_address !== "string" ||
-    request.headers["x-deepwell-session-token"] !== "fixture-session-token" ||
+    ![
+      "fixture-session-token",
+      "fixture-platform-session-token",
+      "fixture-authenticated-session-token"
+    ].includes(request.headers["x-deepwell-session-token"] as string) ||
     request.headers["x-deepwell-site-id"] !== "6000005" ||
     request.headers["x-deepwell-page"] !==
       (typeof rpcRequest.params.page === "string"
@@ -117,6 +122,30 @@ export const handlePageEditRpc = ({
       return { responded: true }
     }
     delete fixtureState.editLocks[page.slug]
+  }
+
+  const sessionToken = request.headers["x-deepwell-session-token"]
+  if (rpcRequest.params.bypass_filter === true && !canBypassFilters(sessionToken)) {
+    sendRpcError(response, rpcRequest.id, 3106, "Permission denied")
+    return { responded: true }
+  }
+  const filterMatches = pageFilterMatches([
+    rpcRequest.params.title,
+    rpcRequest.params.alt_title,
+    rpcRequest.params.wikitext
+  ])
+  if (filterMatches.length > 0 && rpcRequest.params.bypass_filter !== true) {
+    recordFilterAudit("filter.violation", sessionToken, filterMatches, "title")
+    sendRpcError(
+      response,
+      rpcRequest.id,
+      5100,
+      "The request violates a configured content filter"
+    )
+    return { responded: true }
+  }
+  if (filterMatches.length > 0) {
+    recordFilterAudit("filter.override", sessionToken, filterMatches, "title")
   }
 
   const { counters, pageWriteRequests } = fixtureState

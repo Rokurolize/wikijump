@@ -263,6 +263,7 @@ async fn older_rerender_does_not_overwrite_newer_blocks() {
                 ..Default::default()
             },
             ip_address: IP_ADDRESS,
+            bypass_filter: false,
             lease: Some(lease),
             system_writer: false,
         };

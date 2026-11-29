@@ -172,6 +172,7 @@ async fn edit(
             body,
             ip_address: common::IP_ADDRESS,
             lease,
+            bypass_filter: false,
             system_writer: false,
         },
     )

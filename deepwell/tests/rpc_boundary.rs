@@ -23,13 +23,16 @@ use deepwell::api::{build_server_at, build_server_state_without_workers};
 use deepwell::config::{Config, Secrets};
 use deepwell::constants::ADMIN_USER_ID;
 use deepwell::error::ErrorType;
+use deepwell::models::audit_log::{Column as AuditLogColumn, Entity as AuditLog};
 use deepwell::models::known_user::Entity as KnownUser;
 use deepwell::models::session::Entity as SessionTable;
+use deepwell::services::filter::{CreateFilter, FilterService};
 use deepwell::services::session::CreateSession;
 use deepwell::services::{AuthenticationAttemptService, ServiceContext, SessionService};
 use rust_otp::{Algorithm as TotpAlgorithm, TOTP};
 use sea_orm::{
-    ConnectionTrait, EntityTrait, Statement, TransactionTrait, Value as SqlValue,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    Statement, TransactionTrait, Value as SqlValue,
 };
 use serde_json::{Value, json};
 use std::env;
@@ -258,6 +261,58 @@ async fn production_rpc_stack_registers_member_admin_methods() {
         ErrorType::NotAuthenticated.code(),
         "user_role_grant should reach its authorization check rather than method-missing: {grant}",
     );
+
+    for (method, params) in [
+        (
+            "filter_list",
+            json!({
+                "site_id": 42,
+                "filter_type": null,
+                "deleted": null,
+                "cursor": null,
+                "limit": 10,
+            }),
+        ),
+        ("filter_get", json!({"filter_id": 1})),
+        (
+            "filter_create",
+            json!({
+                "site_id": 42,
+                "affects_user": false,
+                "affects_email": false,
+                "affects_page": true,
+                "affects_file": false,
+                "affects_forum": false,
+                "case_sensitive": true,
+                "regex": "needle",
+                "description": "test filter",
+                "ip_address": "127.0.0.1",
+            }),
+        ),
+        (
+            "filter_update",
+            json!({
+                "filter_id": 1,
+                "regex": "needle",
+                "ip_address": "127.0.0.1",
+            }),
+        ),
+        (
+            "filter_delete",
+            json!({"filter_id": 1, "ip_address": "127.0.0.1"}),
+        ),
+        (
+            "filter_restore",
+            json!({"filter_id": 1, "ip_address": "127.0.0.1"}),
+        ),
+    ] {
+        let response = rpc_request(method, params).await;
+        assert_eq!(
+            response["error"]["code"],
+            ErrorType::NotAuthenticated.code(),
+            "{method} should reach its authorization check rather than method-missing: {response}",
+        );
+    }
 
     let revoke = rpc_request(
         "user_role_revoke",
@@ -1450,4 +1505,124 @@ async fn production_rpc_stack_allows_params_without_nul() {
         ErrorType::BadRequest.code(),
         "{response}",
     );
+}
+
+#[tokio::test]
+async fn filter_rejection_is_durable_after_rpc_rollback_and_publicly_redacted() {
+    let state = build_server_state_without_workers(
+        Config::integration_testing(),
+        Secrets::load_for_test(),
+    )
+    .await
+    .expect("Unable to set up server state");
+
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock should be after the Unix epoch")
+        .as_nanos();
+    let regex = format!("blocked[\\-_]rpc[\\-_]{suffix}");
+    let description = format!("ADMIN_FILTER_DESCRIPTION_{suffix}");
+    let submitted_name = format!("blocked-rpc-{suffix}");
+
+    let filter_id = {
+        let txn = state
+            .database
+            .begin()
+            .await
+            .expect("Unable to start filter setup transaction");
+        let ctx = ServiceContext::new(&state, &txn);
+        let filter = FilterService::create(
+            &ctx,
+            None,
+            CreateFilter {
+                affects_user: true,
+                affects_email: false,
+                affects_page: false,
+                affects_file: false,
+                affects_forum: false,
+                case_sensitive: true,
+                regex: regex.clone(),
+                description: description.clone(),
+            },
+        )
+        .await
+        .expect("test filter should be created");
+        txn.commit()
+            .await
+            .expect("filter setup transaction should commit");
+        filter.filter_id
+    };
+
+    let response = rpc_request(
+        "user_create",
+        json!({
+            "user_type": "regular",
+            "name": submitted_name,
+            "email": format!("blocked-rpc-{suffix}@example.com"),
+            "locales": ["en"],
+            "password": "filter-boundary-password",
+            "ip_address": "192.0.2.1",
+        }),
+    )
+    .await;
+    let serialized = response.to_string();
+    assert_eq!(
+        response["error"]["code"],
+        5100,
+        "matching user creation should be rejected with the public filter error: {response}",
+    );
+    assert_eq!(
+        response["error"]["message"],
+        "The request violates a configured content filter"
+    );
+    assert_eq!(response["error"]["data"]["extra"][0]["failed_count"], 1);
+    assert!(serialized.contains("failed_count"));
+    assert!(!serialized.contains(&regex));
+    assert!(!serialized.contains(&description));
+    assert!(!serialized.contains("filter_id"));
+
+    let audit_rows = AuditLog::find()
+        .filter(AuditLogColumn::EventType.eq("filter.violation"))
+        .order_by_desc(AuditLogColumn::EventId)
+        .limit(50)
+        .all(&state.database)
+        .await
+        .expect("filter violation audit query should succeed");
+    let audit = audit_rows
+        .iter()
+        .find(|row| {
+            row.extra_string_1.as_deref().is_some_and(|metadata| {
+                serde_json::from_str::<Value>(metadata)
+                    .map(|metadata| metadata["filter_id"] == json!(filter_id))
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or_else(|| {
+            panic!("durable violation audit for filter {filter_id} should exist")
+        });
+    let metadata: Value = serde_json::from_str(
+        audit
+            .extra_string_1
+            .as_deref()
+            .expect("filter violation audit should include metadata"),
+    )
+    .expect("filter violation metadata should be JSON");
+    assert_eq!(metadata["filter_id"], filter_id);
+    assert_eq!(metadata["field"], "name");
+    assert_eq!(metadata["regex"], regex);
+    assert_eq!(metadata["description"], description);
+
+    state
+        .database
+        .execute_unprepared(&format!(
+            "DELETE FROM audit_log WHERE event_id = {}",
+            audit.event_id
+        ))
+        .await
+        .ok();
+    state
+        .database
+        .execute_unprepared(&format!("DELETE FROM filter WHERE filter_id = {filter_id}"))
+        .await
+        .ok();
 }

@@ -84,6 +84,8 @@
   let draftActionBusy = $state(false)
   let draftBaselineFingerprint: string | null = null
   let initialDraftFingerprint: string | null = null
+  let filterOverrideAvailable = $state(false)
+  let bypassFilter = $state(false)
   let draftSyncInFlight = false
   let draftDebounce: ReturnType<typeof setTimeout> | undefined
   const draftsEnabled = untrack(() => !data.data_form)
@@ -319,6 +321,7 @@
         }
         const submitForm = {
           ...$form,
+          ...(bypassFilter ? { bypassFilter: true } : {}),
           siteId: data.site.site_id,
           pageId: data.page?.page_id,
           lastRevisionId: fields
@@ -338,6 +341,8 @@
       onResult: async ({ result, cancel }) => {
         if (result.type === "success" && result.data) {
           cancel()
+          filterOverrideAvailable = false
+          bypassFilter = false
           if (leaseRequired) {
             leaseSession.noteSaveSucceeded(result.data.res)
             syncLease()
@@ -357,6 +362,9 @@
           }).then(focusAfterNavigation)
         }
         if (result.type === "failure" && result.data) {
+          if ((result.data as { code?: number }).code === 5100) {
+            filterOverrideAvailable = true
+          }
           const kind = leaseRequired
             ? classifyEditLeaseSaveError((result.data as { code?: number }).code)
             : null
@@ -643,6 +651,15 @@
           bind:value={$form.wikitext}
         />
       </EditorPropertiesPanel>
+      {#if filterOverrideAvailable}
+        <div class="filter-override" role="group" aria-label={labels.filterOverride}>
+          <label class="filter-override-label">
+            <input type="checkbox" bind:checked={bypassFilter} />
+            {labels.filterOverride}
+          </label>
+          <p class="filter-override-hint">{labels.filterOverrideHint}</p>
+        </div>
+      {/if}
       {#if pageLayoutContext.current === Layout.WIKIDOT}
         <div class="buttons alignleft">
           <input
@@ -734,6 +751,18 @@
 <style lang="scss">
   .editor-actions {
     padding: 0 0 2em;
+  }
+
+  .filter-override-label {
+    display: flex;
+    gap: 0.5em;
+    align-items: center;
+    font-weight: 600;
+  }
+
+  .filter-override-hint {
+    margin: 0.25em 0 0;
+    font-size: 0.875em;
   }
 
   .editor {

@@ -113,6 +113,9 @@ pub async fn bot_user_create(
     } = parse!(params, UserBotOwner);
 
     MutationAuthorization::require_matching_actor(ctx, created_by, "create a bot user")?;
+    if bypass_filter {
+        MutationAuthorization::require_platform_staff(ctx, "bypass user filters")?;
+    }
 
     info!("Creating new bot user with name '{name}'");
 

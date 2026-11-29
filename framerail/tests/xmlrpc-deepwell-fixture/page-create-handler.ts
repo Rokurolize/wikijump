@@ -1,15 +1,26 @@
 import { fixtureState, hasExactKeys, requestContextHeaders } from "./context.ts"
 import { pages } from "./data.ts"
+import { canBypassFilters, pageFilterMatches, recordFilterAudit } from "./filter-match.ts"
+import { sendRpcError } from "./response.ts"
+
+const PAGE_CREATE_SESSION_TOKENS = [
+  "fixture-session-token",
+  "fixture-platform-session-token",
+  "fixture-authenticated-session-token"
+]
 
 export const handlePageCreateRpc = ({
   rpcRequest,
-  request
+  request,
+  response
 }: {
   rpcRequest: any
   request: import("node:http").IncomingMessage
+  response: import("node:http").ServerResponse
 }) => {
   const pageEditKeys = [
     "alt_title",
+    "bypass_filter",
     "ip_address",
     "layout",
     "revision_comments",
@@ -26,12 +37,38 @@ export const handlePageCreateRpc = ({
     (!hasExactKeys(rpcRequest.params, pageEditKeys) &&
       !hasExactKeys(rpcRequest.params, xmlRpcKeys)) ||
     rpcRequest.params.site_id !== 6000005 ||
-    request.headers["x-deepwell-session-token"] !== "fixture-session-token" ||
+    !PAGE_CREATE_SESSION_TOKENS.includes(
+      request.headers["x-deepwell-session-token"] as string
+    ) ||
     request.headers["x-deepwell-site-id"] !== "6000005" ||
     typeof rpcRequest.params.slug !== "string" ||
     (rpcRequest.params.tags !== undefined && !Array.isArray(rpcRequest.params.tags))
   ) {
     return undefined
+  }
+
+  const sessionToken = request.headers["x-deepwell-session-token"]
+  if (rpcRequest.params.bypass_filter === true && !canBypassFilters(sessionToken)) {
+    sendRpcError(response, rpcRequest.id, 3106, "Permission denied")
+    return { responded: true }
+  }
+  const filterMatches = pageFilterMatches([
+    rpcRequest.params.title,
+    rpcRequest.params.alt_title,
+    rpcRequest.params.wikitext
+  ])
+  if (filterMatches.length > 0 && rpcRequest.params.bypass_filter !== true) {
+    recordFilterAudit("filter.violation", sessionToken, filterMatches, "title")
+    sendRpcError(
+      response,
+      rpcRequest.id,
+      5100,
+      "The request violates a configured content filter"
+    )
+    return { responded: true }
+  }
+  if (filterMatches.length > 0) {
+    recordFilterAudit("filter.override", sessionToken, filterMatches, "title")
   }
 
   const { counters, pageWriteRequests } = fixtureState

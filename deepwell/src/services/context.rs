@@ -25,8 +25,10 @@ use crate::models::page_category::Model as PageCategoryModel;
 use crate::models::session::Model as SessionModel;
 use crate::models::site::Model as SiteModel;
 use crate::runtime::ServerState;
+use crate::services::audit::ObjectScope;
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
+use crate::services::filter::FilterSummary;
 use crate::services::job::{Job, JobService};
 use crate::services::page_revision::{PageRevisionService, RerenderType};
 use crate::services::permission::{PermissionCache, PermissionService};
@@ -98,6 +100,15 @@ struct TransactionReadCache {
     site_allows_view: HashMap<(Option<i64>, i64), bool>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct DeferredFilterViolation {
+    pub ip_address: std::net::IpAddr,
+    pub object: ObjectScope,
+    pub info: FilterSummary,
+    pub field: String,
+    pub value: String,
+}
+
 #[derive(Debug)]
 pub struct ServiceContext<'txn> {
     state: ServerState,
@@ -107,6 +118,7 @@ pub struct ServiceContext<'txn> {
     post_commit_actions: Mutex<Vec<PostCommitAction>>,
     uncommitted_text_blocks: Mutex<Vec<String>>,
     commit_authentication_rejection: AtomicBool,
+    filter_violation_rejections: Arc<Mutex<Vec<DeferredFilterViolation>>>,
     link_graph_read: AtomicBool,
     cascade_page_query_cache: Option<Arc<Mutex<CascadePageQueryCache>>>,
     read_cache: Mutex<TransactionReadCache>,
@@ -173,6 +185,7 @@ impl<'txn> ServiceContext<'txn> {
             post_commit_actions: Mutex::new(Vec::new()),
             uncommitted_text_blocks: Mutex::new(Vec::new()),
             commit_authentication_rejection: AtomicBool::new(false),
+            filter_violation_rejections: Arc::new(Mutex::new(Vec::new())),
             link_graph_read: AtomicBool::new(false),
             cascade_page_query_cache: None,
             read_cache: Mutex::new(TransactionReadCache::default()),
@@ -259,6 +272,31 @@ impl<'txn> ServiceContext<'txn> {
 
     pub(crate) fn should_commit_authentication_rejection(&self) -> bool {
         self.commit_authentication_rejection.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn filter_violation_rejection_handle(
+        &self,
+    ) -> Arc<Mutex<Vec<DeferredFilterViolation>>> {
+        Arc::clone(&self.filter_violation_rejections)
+    }
+
+    pub(crate) fn record_filter_violation_rejection(
+        &self,
+        ip_address: std::net::IpAddr,
+        object: ObjectScope,
+        info: &FilterSummary,
+        field: &str,
+        value: &str,
+    ) {
+        if let Ok(mut violations) = self.filter_violation_rejections.lock() {
+            violations.push(DeferredFilterViolation {
+                ip_address,
+                object,
+                info: info.clone(),
+                field: field.to_owned(),
+                value: value.to_owned(),
+            });
+        }
     }
 
     pub(crate) fn note_link_graph_read(&self) {
@@ -613,6 +651,7 @@ impl<'txn> ServiceContext<'txn> {
             post_commit_actions: Mutex::new(Vec::new()),
             uncommitted_text_blocks: Mutex::new(Vec::new()),
             commit_authentication_rejection: AtomicBool::new(false),
+            filter_violation_rejections: Arc::clone(&self.filter_violation_rejections),
             link_graph_read: AtomicBool::new(false),
             cascade_page_query_cache: self.cascade_page_query_cache.clone(),
             read_cache: Mutex::new(TransactionReadCache::default()),

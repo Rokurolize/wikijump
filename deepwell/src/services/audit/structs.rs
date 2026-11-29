@@ -20,6 +20,7 @@
 
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::license::License;
+use crate::models::filter::Model as FilterModel;
 use crate::services::authorization_token::AuthorizedObject;
 use crate::services::filter::FilterSummary;
 use crate::types::Maybe;
@@ -29,6 +30,49 @@ use sea_orm::prelude::TimeDateTimeWithTimeZone;
 use std::borrow::Cow;
 use std::net::IpAddr;
 use time::Date;
+
+#[derive(Serialize, Debug, Clone)]
+pub struct FilterAuditRule {
+    pub filter_id: i64,
+    pub site_id: Option<i64>,
+    pub affects_user: bool,
+    pub affects_email: bool,
+    pub affects_page: bool,
+    pub affects_file: bool,
+    pub affects_forum: bool,
+    pub case_sensitive: bool,
+    pub regex: String,
+    pub description: String,
+    pub created_at: String,
+    pub updated_at: Option<String>,
+    pub deleted_at: Option<String>,
+}
+
+impl From<&FilterModel> for FilterAuditRule {
+    fn from(filter: &FilterModel) -> Self {
+        FilterAuditRule {
+            filter_id: filter.filter_id,
+            site_id: filter.site_id,
+            affects_user: filter.affects_user,
+            affects_email: filter.affects_email,
+            affects_page: filter.affects_page,
+            affects_file: filter.affects_file,
+            affects_forum: filter.affects_forum,
+            case_sensitive: !filter.regex.starts_with("(?i)"),
+            regex: filter.regex.clone(),
+            description: filter.description.clone(),
+            created_at: filter.created_at.to_string(),
+            updated_at: filter.updated_at.map(|value| value.to_string()),
+            deleted_at: filter.deleted_at.map(|value| value.to_string()),
+        }
+    }
+}
+
+#[derive(Serialize, Debug)]
+struct FilterManagementMetadata<'a> {
+    before: Option<&'a FilterAuditRule>,
+    after: Option<&'a FilterAuditRule>,
+}
 
 #[derive(Debug, Clone)]
 pub enum AuditEvent<'a> {
@@ -182,6 +226,41 @@ pub enum AuditEvent<'a> {
         info: &'a FilterSummary,
         field: &'a str,
         value: &'a str,
+    },
+    FilterOverride {
+        user_id: i64,
+        site_id: Option<i64>,
+        object: ObjectScope,
+        filters: Vec<FilterSummary>,
+        field: &'a str,
+        value: &'a str,
+    },
+    FilterCreate {
+        user_id: i64,
+        site_id: Option<i64>,
+        filter_id: i64,
+        after: FilterAuditRule,
+    },
+    FilterUpdate {
+        user_id: i64,
+        site_id: Option<i64>,
+        filter_id: i64,
+        before: FilterAuditRule,
+        after: FilterAuditRule,
+    },
+    FilterDelete {
+        user_id: i64,
+        site_id: Option<i64>,
+        filter_id: i64,
+        before: FilterAuditRule,
+        after: FilterAuditRule,
+    },
+    FilterRestore {
+        user_id: i64,
+        site_id: Option<i64>,
+        filter_id: i64,
+        before: FilterAuditRule,
+        after: FilterAuditRule,
     },
     RoleCreate {
         site_id: i64,
@@ -779,6 +858,153 @@ impl<'a> AuditEvent<'a> {
                     site_id,
                     page_id,
                     extra_id_1,
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(metadata_json)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
+            AuditEvent::FilterOverride {
+                user_id,
+                site_id,
+                object,
+                ref filters,
+                field,
+                value,
+            } => {
+                #[derive(Serialize, Debug)]
+                struct Metadata<'a> {
+                    filters: &'a [FilterSummary],
+                    field: &'a str,
+                    value: &'a str,
+                }
+
+                let mut object_user_id = None;
+                let mut object_site_id = None;
+                let mut page_id = None;
+                let mut extra_id_1 = None;
+
+                match object {
+                    ObjectScope::User(id) => object_user_id = Some(id),
+                    ObjectScope::Site(id) => object_site_id = Some(id),
+                    ObjectScope::Page(id) => page_id = Some(id),
+                    ObjectScope::File(id) => extra_id_1 = Some(id),
+                    ObjectScope::Other => (),
+                }
+
+                let metadata_json = serde_json::to_string(&Metadata {
+                    filters,
+                    field,
+                    value,
+                })
+                .or_raise(make_error)?;
+
+                RawAuditEvent {
+                    event_type: "filter.override",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id: site_id.or(object_site_id),
+                    page_id,
+                    extra_id_1,
+                    extra_id_2: object_user_id,
+                    extra_string_1: Some(Cow::Owned(metadata_json)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
+            AuditEvent::FilterCreate {
+                user_id,
+                site_id,
+                filter_id,
+                ref after,
+            } => {
+                let metadata_json = serde_json::to_string(&FilterManagementMetadata {
+                    before: None,
+                    after: Some(after),
+                })
+                .or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "filter.create",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id,
+                    page_id: None,
+                    extra_id_1: Some(filter_id),
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(metadata_json)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
+            AuditEvent::FilterUpdate {
+                user_id,
+                site_id,
+                filter_id,
+                ref before,
+                ref after,
+            } => {
+                let metadata_json = serde_json::to_string(&FilterManagementMetadata {
+                    before: Some(before),
+                    after: Some(after),
+                })
+                .or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "filter.update",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id,
+                    page_id: None,
+                    extra_id_1: Some(filter_id),
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(metadata_json)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
+            AuditEvent::FilterDelete {
+                user_id,
+                site_id,
+                filter_id,
+                ref before,
+                ref after,
+            } => {
+                let metadata_json = serde_json::to_string(&FilterManagementMetadata {
+                    before: Some(before),
+                    after: Some(after),
+                })
+                .or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "filter.delete",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id,
+                    page_id: None,
+                    extra_id_1: Some(filter_id),
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(metadata_json)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
+            AuditEvent::FilterRestore {
+                user_id,
+                site_id,
+                filter_id,
+                ref before,
+                ref after,
+            } => {
+                let metadata_json = serde_json::to_string(&FilterManagementMetadata {
+                    before: Some(before),
+                    after: Some(after),
+                })
+                .or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "filter.restore",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id,
+                    page_id: None,
+                    extra_id_1: Some(filter_id),
                     extra_id_2: None,
                     extra_string_1: Some(Cow::Owned(metadata_json)),
                     extra_string_2: None,
@@ -1766,6 +1992,7 @@ mod tests {
     fn extracts_filter_events_for_each_object_scope() {
         let info = FilterSummary {
             filter_id: 30,
+            site_id: None,
             regex: str!("forbidden"),
             description: str!("blocked word"),
         };

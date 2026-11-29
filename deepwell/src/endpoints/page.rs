@@ -925,6 +925,14 @@ pub async fn page_create(
         .or_raise(|| {
             Error::new("failed to check page create permission", ErrorType::Page)
         })?;
+    if input.bypass_filter {
+        MutationAuthorization::require_filter_bypass_authority(
+            ctx,
+            input.site_id,
+            "bypass page filters",
+        )
+        .await?;
+    }
     check_page_create_rate_limit(ctx, input.site_id, actor_user_id).await?;
 
     PageService::create(ctx, input)
@@ -1507,6 +1515,14 @@ pub async fn page_edit(
     ensure_page_edit_permission(ctx, input.site_id, input.page.clone(), actor_user_id)
         .await
         .or_raise(|| Error::new("failed to check edit permission", ErrorType::Page))?;
+    if input.bypass_filter {
+        MutationAuthorization::require_filter_bypass_authority(
+            ctx,
+            input.site_id,
+            "bypass page filters",
+        )
+        .await?;
+    }
     check_page_edit_rate_limit(ctx, actor_user_id).await?;
 
     let output = PageService::edit(ctx, input)

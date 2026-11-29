@@ -13,6 +13,7 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
       rpcRequest.params.session_token === undefined ||
       [
         "fixture-session-token",
+        "fixture-platform-session-token",
         "fixture-authenticated-session-token",
         "fixture-other-session-token",
         "fixture-owner-session-token",
@@ -151,11 +152,15 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
     hasExactKeys(rpcRequest.params, ["site_id", "locales", "session_token"]) &&
     rpcRequest.params?.site_id === 6000005 &&
     Array.isArray(rpcRequest.params.locales) &&
-    rpcRequest.params.session_token === "fixture-session-token"
+    ["fixture-session-token", "fixture-platform-session-token"].includes(
+      rpcRequest.params.session_token
+    )
   ) {
     result = {
       type: "site_found",
       data: {
+        is_platform_staff:
+          rpcRequest.params.session_token === "fixture-platform-session-token",
         categories: [
           {
             category_id: 100,
@@ -191,11 +196,15 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
     hasExactKeys(rpcRequest.params, ["site_id", "locales", "session_token"]) &&
     isFixtureSiteId(rpcRequest.params?.site_id) &&
     Array.isArray(rpcRequest.params.locales) &&
-    rpcRequest.params.session_token === "fixture-session-token"
+    ["fixture-session-token", "fixture-platform-session-token"].includes(
+      rpcRequest.params.session_token
+    )
   ) {
     result = {
       type: "site_found",
       data: {
+        is_platform_staff:
+          rpcRequest.params.session_token === "fixture-platform-session-token",
         categories: [
           {
             category_id: 100,
@@ -250,6 +259,74 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
       type: "admin_permissions",
       data: { html: "Unauthorized: site manager permissions are required." }
     }
+  } else if (rpcRequest.method === "platform_settings_get") {
+    result = {
+      settings: {
+        allow_registration_config: true,
+        allow_registration_override: null,
+        effective_allow_registration: true,
+        registration_mode: "open",
+        active_passcode_count: 0,
+        registration_challenge_required_override: null,
+        effective_registration_challenge_required: true
+      },
+      passcodes: []
+    }
+  } else if (rpcRequest.method === "filter_list") {
+    const scopeSiteId = rpcRequest.params?.site_id ?? null
+    let filters = fixtureState.filters.filter((filter) => filter.site_id === scopeSiteId)
+    if (rpcRequest.params?.deleted === true) {
+      filters = filters.filter((filter) => filter.deleted_at !== null)
+    } else if (rpcRequest.params?.deleted === false) {
+      filters = filters.filter((filter) => filter.deleted_at === null)
+    }
+    filters = [...filters].sort((a, b) => b.filter_id - a.filter_id)
+    result = { filters, next_cursor: null }
+  } else if (rpcRequest.method === "filter_create") {
+    const filter = {
+      filter_id: fixtureState.nextFilterId++,
+      regex: rpcRequest.params.regex,
+      description: rpcRequest.params.description,
+      site_id: rpcRequest.params.site_id,
+      affects_user: rpcRequest.params.affects_user,
+      affects_email: rpcRequest.params.affects_email,
+      affects_page: rpcRequest.params.affects_page,
+      affects_file: rpcRequest.params.affects_file,
+      affects_forum: rpcRequest.params.affects_forum,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: null,
+      deleted_at: null
+    }
+    fixtureState.filters.push(filter)
+    result = filter
+  } else if (rpcRequest.method === "filter_update") {
+    const filter = fixtureState.filters.find(
+      (entry) => entry.filter_id === rpcRequest.params?.filter_id
+    )
+    if (!filter) return undefined
+    Object.assign(filter, {
+      regex: rpcRequest.params.regex,
+      description: rpcRequest.params.description,
+      affects_user: rpcRequest.params.affects_user,
+      affects_email: rpcRequest.params.affects_email,
+      affects_page: rpcRequest.params.affects_page,
+      affects_file: rpcRequest.params.affects_file,
+      affects_forum: rpcRequest.params.affects_forum,
+      updated_at: "2026-01-02T00:00:00Z"
+    })
+    result = filter
+  } else if (
+    rpcRequest.method === "filter_delete" ||
+    rpcRequest.method === "filter_restore"
+  ) {
+    const filter = fixtureState.filters.find(
+      (entry) => entry.filter_id === rpcRequest.params?.filter_id
+    )
+    if (!filter) return undefined
+    filter.deleted_at =
+      rpcRequest.method === "filter_delete" ? "2026-01-03T00:00:00Z" : null
+    filter.updated_at = "2026-01-03T00:00:00Z"
+    result = filter
   } else if (
     rpcRequest.method === "site_domain" &&
     Array.isArray(rpcRequest.params) &&
@@ -679,7 +756,29 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
       "admin-members.showing": "Showing",
       "admin-members.previous": "Previous",
       "admin-members.next": "Next",
-      "admin-members.deleted-user": "Deleted user"
+      "admin-members.deleted-user": "Deleted user",
+      "admin-filters.heading": "Content filters",
+      "admin-filters.description": "Manage content-filter rules for this site.",
+      "admin-filters.scope-site": "Site rules",
+      "admin-filters.scope-platform": "Platform rules",
+      "admin-filters.create": "Create filter",
+      "admin-filters.regex": "Regular expression",
+      "admin-filters.description-label": "Description",
+      "admin-filters.types": "Applies to",
+      "admin-filters.case-sensitive": "Case-sensitive",
+      "admin-filters.actions": "Actions",
+      "admin-filters.update": "Update",
+      "admin-filters.delete": "Delete",
+      "admin-filters.restore": "Restore",
+      "admin-filters.active": "Active",
+      "admin-filters.deleted": "Deleted",
+      "admin-filters.empty": "No filters",
+      "admin-filters.id": "ID",
+      "admin-filters.user": "Users",
+      "admin-filters.email": "Email addresses",
+      "admin-filters.page": "Pages",
+      "admin-filters.file": "File names",
+      "admin-filters.forum": "Forum content"
     }
     const labels = {
       ...authLabels,

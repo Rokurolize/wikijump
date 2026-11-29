@@ -123,6 +123,7 @@ export interface LeaseSaveInput {
     mode: PageEditLockMode
     sectionIndex: Optional<number>
   }
+  bypassFilter?: boolean
 }
 
 export interface LeaseSaveOutput {
@@ -156,7 +157,8 @@ export async function pageSave(
       title: input.title,
       alt_title: input.altTitle,
       tags: input.tags,
-      lease
+      lease,
+      bypass_filter: input.bypassFilter === true
     },
     requestContext
   )
