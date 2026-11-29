@@ -3,6 +3,8 @@ export const handleInfoRpc = ({ rpcRequest }: { rpcRequest: any }) => {
 
   return {
     result: {
+      registration_open: true,
+      registration_mode: "open",
       package: {
         name: "deepwell-fixture-service-with-a-long-package-name",
         description: "Fixture backend used to verify the about page at phone width.",

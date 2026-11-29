@@ -4,6 +4,7 @@ import {
   accountPasswordMeetsMinimum
 } from "$lib/account-password-policy.js"
 
+import { emailVerifyIssue } from "$lib/server/deepwell/email-token"
 import { isUserExistsError } from "$lib/server/deepwell/public-error"
 import { translate } from "$lib/server/deepwell/translate"
 import { info } from "$lib/server/deepwell"
@@ -65,6 +66,8 @@ export async function loadRegisterPage(request: Request, preloadData: PreloadDat
     "confirm-password": {},
     "register.toast": {},
     "register.disabled-notice": {},
+    "wiki-auth-verify-email.intro": {},
+    "wiki-auth-verify-email.resend-email": {},
     "create-account": {},
     "login": {},
 
@@ -153,6 +156,8 @@ export async function registerAction({ request, getClientAddress }: RequestEvent
       ipAddress,
       ...(passcode ? { passcode } : {})
     })
+
+    await emailVerifyIssue({ email: data.email, ipAddress }).catch(() => undefined)
 
     return redactAuthActionPayload(
       { form: clearRegisterPasswords(form), res, isRegistered: true },

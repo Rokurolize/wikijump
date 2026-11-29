@@ -70,6 +70,7 @@ test("register action forwards passcode to user_create in passcode mode", async 
       userCreateCalls.push(params)
       return { user_id: 99, slug: "passcode-user" }
     }
+    if (method === "email_verify_issue") return undefined
     throw new Error(`Unexpected RPC method: ${method}`)
   }
 
