@@ -854,6 +854,7 @@ fn found_page_fields(variables: ListPagesVariables) -> FoundPageFields {
             || variables.contains(ListPagesVariable::RatingPercent)
             || rating_votes,
         revision_count: variables.contains(ListPagesVariable::Revisions),
+        preview: variables.contains(ListPagesVariable::Preview),
         ..Default::default()
     }
 }

@@ -24,6 +24,9 @@ mod common;
 #[path = "page/page_modules.rs"]
 mod page_modules;
 
+#[path = "page/preview_module.rs"]
+mod preview_module;
+
 #[path = "page/theme_previewer.rs"]
 mod theme_previewer;
 

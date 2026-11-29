@@ -50,6 +50,8 @@ pub(super) struct WikidotSourceModule<'a> {
     pub(super) start: usize,
     /// Byte offset one past everything the module owns in the source.
     pub(super) end: usize,
+    /// Byte offset after the closer when a whitespace-only body has one.
+    pub(super) blank_body_close_end: Option<usize>,
 }
 
 pub(super) fn scan_source_modules<'a>(
@@ -140,13 +142,15 @@ fn scan_module_at<'a>(
         return None;
     };
 
-    let (body, end) = module_body(source, literals, body_start, terminator);
+    let (body, end, blank_body_close_end) =
+        module_body(source, literals, body_start, terminator);
     Some(WikidotSourceModule {
         name,
         head,
         body,
         start,
         end,
+        blank_body_close_end,
     })
 }
 
@@ -195,22 +199,22 @@ fn module_body<'a>(
     literals: &LiteralRegionIndex,
     body_start: usize,
     terminator: usize,
-) -> (Option<&'a str>, usize) {
+) -> (Option<&'a str>, usize, Option<usize>) {
     if body_start >= source.len() {
-        return (None, terminator);
+        return (None, terminator, None);
     }
     let Some((close_start, close_end)) = find_module_close(source, literals, body_start)
     else {
-        return (None, terminator);
+        return (None, terminator, None);
     };
     let body = &source[body_start..close_start];
     if body.trim().is_empty() {
-        return (None, terminator);
+        return (None, terminator, Some(close_end));
     }
     if contains_nested_module_opener(source, literals, body_start, close_start) {
-        return (None, terminator);
+        return (None, terminator, None);
     }
-    (Some(body), close_end)
+    (Some(body), close_end, None)
 }
 
 fn find_module_close(

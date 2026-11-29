@@ -328,6 +328,7 @@ pub struct FoundPageFields {
     pub page_category_id: bool,
     pub page_revision_id: bool,
     pub tags: bool,
+    pub preview: bool,
     pub created_at: bool,
     pub created_by: bool,
     pub updated_at: bool,
@@ -353,6 +354,8 @@ pub struct FoundPageRow {
     pub page_revision_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(with = "time::serde::rfc3339::option")]
     pub created_at: Option<TimeDateTimeWithTimeZone>,

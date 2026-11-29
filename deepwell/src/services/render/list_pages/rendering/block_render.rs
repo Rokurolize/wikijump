@@ -1622,6 +1622,7 @@ impl RenderService {
                 fallback_link_titles: numbered_link_titles.as_ref(),
                 page_rendered_first_paragraph: rendered_page_first_paragraph
                     .as_deref(),
+                page_stored_preview: page.preview.as_deref(),
                 page_compiled_body_html: wants_preview
                     .then(|| {
                         content_cache

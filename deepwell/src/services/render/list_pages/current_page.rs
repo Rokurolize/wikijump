@@ -100,11 +100,13 @@ pub(in crate::services::render) fn current_page_info_list_pages_row(
         || fields.updated_at
         || fields.updated_by
         || fields.revision_count
+        || fields.preview
     {
         return None;
     }
 
     Some(FoundPageRow {
+        preview: None,
         page_id: current_page_id,
         site_id: current_site_id,
         title: fields.title.then(|| page_info.title.to_string()),
@@ -270,6 +272,11 @@ impl RenderService {
                 },
                 updated_by: if fields.updated_by {
                     latest_revision.map(|revision| revision.user_id)
+                } else {
+                    None
+                },
+                preview: if fields.preview {
+                    latest_revision.and_then(|revision| revision.preview.clone())
                 } else {
                     None
                 },

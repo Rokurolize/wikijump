@@ -62,6 +62,7 @@ mod page_tree;
 mod pages;
 mod pages_by_tag;
 mod percent_encoding;
+mod preview_module;
 mod rate_actions;
 mod rate_module;
 mod render_budget;
@@ -111,6 +112,7 @@ pub(crate) use self::mail_form_module::{
     MailFormDefinition, mail_form_error_message, validate_mail_form_submission,
 };
 pub use self::membership_actions::{MembershipActionKind, MembershipActionRegistry};
+pub(crate) use self::preview_module::extract_preview_module_metadata;
 pub use self::rate_actions::{
     RateActionRegistry, RateBrowserAction, RateBrowserActionRegistry,
 };
