@@ -48,7 +48,7 @@ pub(crate) fn wikitext_may_have_logged_out_module(wikitext: &str) -> bool {
     LOGGED_OUT_MODULE_REGEX.is_match(wikitext)
 }
 
-pub(super) fn expand_logged_out_modules(
+pub(crate) fn expand_logged_out_modules(
     wikitext: String,
     settings: &WikitextSettings,
     viewer_user_id: Option<i64>,
@@ -291,6 +291,7 @@ mod tests {
             source.to_owned(),
             &settings,
             viewer,
+            true,
             compiled,
             &mut html,
         )

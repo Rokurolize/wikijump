@@ -315,8 +315,9 @@ fn wikitext_has_bare_pages_module(wikitext: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        UrlArgumentPair, UrlArguments, wikitext_may_compose_visibility_sensitive_module,
-        wikitext_reads_url_arguments, wikitext_requires_runtime_render,
+        UrlArgumentPair, UrlArguments, wikitext_has_visibility_sensitive_module,
+        wikitext_may_compose_visibility_sensitive_module, wikitext_reads_url_arguments,
+        wikitext_requires_runtime_render,
     };
 
     #[test]

@@ -2053,6 +2053,7 @@ impl RenderService {
             observed_user_info,
             render_context,
             viewer_user_id,
+            viewer_identity_is_actual,
             current_page_data_form_values,
             inflight_include_wikitext,
             max_include_expansions,
