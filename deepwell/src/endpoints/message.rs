@@ -23,7 +23,9 @@ use crate::models::message_draft::Model as MessageDraftModel;
 use crate::models::message_record::Model as MessageRecordModel;
 use crate::services::MutationAuthorization;
 use crate::services::message::{
-    CreateMessageDraft, DeleteMessageDraft, SendMessageDraft, UpdateMessageDraft,
+    CreateMessageDraft, DeleteMessageDraft, GetUserMessage, GetUserMessageDraft,
+    ListUserMessages, MessageDraftListView, MessageDraftView, MessageListView,
+    MessageView, SendMessageDraft, UpdateMessageDraft,
 };
 
 async fn require_draft_owner(
@@ -107,4 +109,63 @@ pub async fn message_draft_send(
     MessageService::send(ctx, &message_draft_id)
         .await
         .or_raise(|| Error::new("failed to send message", ErrorType::Message))
+}
+
+pub async fn message_inbox_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MessageListView> {
+    let input: ListUserMessages = parse!(params, Message);
+    let user_id =
+        MutationAuthorization::require_authenticated(ctx, "list inbox messages")?;
+    MessageService::list_inbox(ctx, user_id, input)
+        .await
+        .or_raise(|| Error::new("failed to list inbox messages", ErrorType::Message))
+}
+
+pub async fn message_sent_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MessageListView> {
+    let input: ListUserMessages = parse!(params, Message);
+    let user_id =
+        MutationAuthorization::require_authenticated(ctx, "list sent messages")?;
+    MessageService::list_sent(ctx, user_id, input)
+        .await
+        .or_raise(|| Error::new("failed to list sent messages", ErrorType::Message))
+}
+
+pub async fn message_draft_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MessageDraftListView> {
+    let input: ListUserMessages = parse!(params, MessageDraft);
+    let user_id =
+        MutationAuthorization::require_authenticated(ctx, "list message drafts")?;
+    MessageService::list_drafts(ctx, user_id, input)
+        .await
+        .or_raise(|| Error::new("failed to list message drafts", ErrorType::MessageDraft))
+}
+
+pub async fn message_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MessageView> {
+    let GetUserMessage { record_id } = parse!(params, Message);
+    let user_id = MutationAuthorization::require_authenticated(ctx, "read a message")?;
+    MessageService::get_message_view(ctx, &record_id, user_id)
+        .await
+        .or_raise(|| Error::new("failed to read message", ErrorType::Message))
+}
+
+pub async fn message_draft_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MessageDraftView> {
+    let GetUserMessageDraft { message_draft_id } = parse!(params, MessageDraft);
+    let user_id =
+        MutationAuthorization::require_authenticated(ctx, "read a message draft")?;
+    MessageService::get_draft_view(ctx, &message_draft_id, user_id)
+        .await
+        .or_raise(|| Error::new("failed to read message draft", ErrorType::MessageDraft))
 }

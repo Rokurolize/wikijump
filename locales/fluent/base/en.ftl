@@ -315,3 +315,32 @@ account-settings =
     .password-reset-note = Request a password reset link if you have forgotten your password.
     .delete-account = Delete account
     .delete-account-warning = Deleting your account is permanent. Your wikis will stay hosted. We will email a confirmation link to your account address. Follow it, then confirm with your password.
+
+### Private messages
+
+private-messages =
+    .compose = Compose message
+    .drafts = Drafts
+    .edit-draft = Edit draft
+    .reply = Reply
+    .recipients = Recipients
+    .recipients-help = Enter account usernames, separated by commas.
+    .subject = Subject
+    .body = Message
+    .from = From
+    .to = To
+    .date = Date
+    .open = Open
+    .back = Back
+    .unread = Unread
+    .read = Read
+    .inbox-empty = No received messages.
+    .sent-empty = No sent messages.
+    .drafts-empty = No drafts.
+    .missing = This message or draft is unavailable.
+    .error-recipients = Enter at least one recipient.
+    .error-recipient-missing = One or more recipients do not have a local account.
+    .error-recipient-imported = One or more recipients are imported Wikidot identities without a local account and cannot receive private messages.
+    .error-subject = Enter a subject.
+    .error-body = Enter a message body.
+    .error-send = The message could not be sent.

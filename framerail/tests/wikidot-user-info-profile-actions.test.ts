@@ -99,17 +99,16 @@ test("an anonymous profile renders the actionable action row", async () => {
   assert.doesNotMatch(body, /<Administrator>/u)
 })
 
-test("an authenticated viewer gets no dead profile action", async () => {
+test("an authenticated viewer gets a compose path without dead profile actions", async () => {
   const data = await loadFoundProfile()
   const body = render(userInfoPage, {
     props: { data: { ...data, user_session: { user: { user_id: 42 } } } }
   }).body
 
-  for (const action of [
-    "write-private-message",
-    "add-to-contacts",
-    "flag-user-as-abusive"
-  ]) {
+  const message = /<a[^>]*data-action="write-private-message"[^>]*>/.exec(body)
+  assert.ok(message, "write-private-message rendered")
+  assert.match(message[0], /href="\/-\/messages\/compose\?to=the-administrator"/u)
+  for (const action of ["add-to-contacts", "flag-user-as-abusive"]) {
     assert.equal(body.includes(`data-action="${action}"`), false, `${action} rendered`)
   }
   assert.match(body, /profile-title/u)

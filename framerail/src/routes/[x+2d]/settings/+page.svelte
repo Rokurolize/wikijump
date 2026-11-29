@@ -88,6 +88,8 @@
 
 <h1>{data.internationalization?.settings}</h1>
 
+<p><a href={resolve("-/messages")}>{data.internationalization?.messages}</a></p>
+
 <form id="user-settings-form" action="?/display" method="POST" use:enhance>
   <input type="hidden" name="expectedUserRevision" value={$form.expectedUserRevision} />
   <p id="user-display-locales-label">

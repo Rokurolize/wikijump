@@ -9,6 +9,8 @@ export const DEEPWELL_PAGE_EDIT_LOCK_MISSING = 4305
 export const DEEPWELL_ROLE_REVISION_CONFLICT = 3110
 export const DEEPWELL_USER_REVISION_CONFLICT = 4112
 export const DEEPWELL_LOCALE_MESSAGE_MISSING = 5002
+export const DEEPWELL_MESSAGE_NOT_FOUND = 2014
+export const DEEPWELL_MESSAGE_DRAFT_NOT_FOUND = 2015
 
 export const isUserExistsError = (error: unknown): boolean =>
   error !== null &&
@@ -97,3 +99,10 @@ export const stripPrivateDeepwellErrorData = <T>(response: T): T => {
   delete publicError.data
   return { ...response, error: publicError } as T
 }
+
+export const isMessageNotFoundError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  (error.code === DEEPWELL_MESSAGE_NOT_FOUND ||
+    error.code === DEEPWELL_MESSAGE_DRAFT_NOT_FOUND)

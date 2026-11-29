@@ -70,6 +70,7 @@ export async function loadUserSettings(parent: PreloadDataAsync) {
     parentData.locales,
     {
       settings: {},
+      messages: {},
       save: {},
       cancel: {},
       "user-profile-info.locales": {},

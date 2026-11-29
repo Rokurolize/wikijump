@@ -49,6 +49,95 @@ pub struct SendMessageDraft {
 
 pub type DeleteMessageDraft = SendMessageDraft;
 
+#[derive(Deserialize, Debug, Clone, Copy)]
+pub struct ListUserMessages {
+    pub offset: Option<u64>,
+    pub limit: Option<u64>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetUserMessage {
+    pub record_id: String,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetUserMessageDraft {
+    pub message_draft_id: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageUserView {
+    pub user_id: i64,
+    pub user_name: Option<String>,
+    pub user_slug: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageRecipientView {
+    pub user_id: i64,
+    pub user_name: Option<String>,
+    pub user_slug: Option<String>,
+    pub recipient_type: crate::types::MessageRecipientType,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageSummaryView {
+    pub record_id: String,
+    pub sender: MessageUserView,
+    pub recipients: Vec<MessageRecipientView>,
+    pub subject: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: time::OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub drafted_at: time::OffsetDateTime,
+    pub flag_read: bool,
+    pub flag_inbox: bool,
+    pub flag_outbox: bool,
+    pub flag_self: bool,
+    pub flag_trash: bool,
+    pub flag_star: bool,
+    pub tags: Vec<String>,
+    pub reply_to: Option<String>,
+    pub forwarded_from: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageListView {
+    pub messages: Vec<MessageSummaryView>,
+    pub total: u64,
+    pub offset: u64,
+    pub limit: u64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageView {
+    #[serde(flatten)]
+    pub summary: MessageSummaryView,
+    pub body_html: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageDraftView {
+    pub message_draft_id: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: time::OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub updated_at: Option<time::OffsetDateTime>,
+    pub recipients: Vec<MessageRecipientView>,
+    pub subject: String,
+    pub wikitext: String,
+    pub reply_to: Option<String>,
+    pub forwarded_from: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageDraftListView {
+    pub drafts: Vec<MessageDraftView>,
+    pub total: u64,
+    pub offset: u64,
+    pub limit: u64,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct DraftRecipients {
     #[serde(rename = "r")]

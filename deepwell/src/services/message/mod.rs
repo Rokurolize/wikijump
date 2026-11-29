@@ -23,5 +23,7 @@ mod structs;
 
 pub use self::service::MessageService;
 pub use self::structs::{
-    CreateMessageDraft, DeleteMessageDraft, SendMessageDraft, UpdateMessageDraft,
+    CreateMessageDraft, DeleteMessageDraft, GetUserMessage, GetUserMessageDraft,
+    ListUserMessages, MessageDraftListView, MessageDraftView, MessageListView,
+    MessageView, SendMessageDraft, UpdateMessageDraft,
 };

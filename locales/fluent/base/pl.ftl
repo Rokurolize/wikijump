@@ -315,3 +315,32 @@ account-settings =
     .password-reset-note = Jeśli zapomniałeś hasła, poproś o link do jego resetowania.
     .delete-account = Usuń konto
     .delete-account-warning = Usunięcie konta jest trwałe. Twoje wiki pozostaną hostowane. Wyślemy link potwierdzający na adres e-mail przypisany do konta. Otwórz go, a następnie potwierdź hasłem.
+
+### Private messages
+
+private-messages =
+    .compose = Napisz wiadomość
+    .drafts = Wersje robocze
+    .edit-draft = Edytuj wersję roboczą
+    .reply = Odpowiedz
+    .recipients = Odbiorcy
+    .recipients-help = Wpisz nazwy kont, oddzielając je przecinkami.
+    .subject = Temat
+    .body = Wiadomość
+    .from = Od
+    .to = Do
+    .date = Data
+    .open = Otwórz
+    .back = Wstecz
+    .unread = Nieprzeczytana
+    .read = Przeczytana
+    .inbox-empty = Brak odebranych wiadomości.
+    .sent-empty = Brak wysłanych wiadomości.
+    .drafts-empty = Brak wersji roboczych.
+    .missing = Ta wiadomość lub wersja robocza jest niedostępna.
+    .error-recipients = Wpisz co najmniej jednego odbiorcę.
+    .error-recipient-missing = Co najmniej jeden odbiorca nie ma konta lokalnego.
+    .error-recipient-imported = Co najmniej jeden odbiorca jest zaimportowaną tożsamością Wikidot bez konta lokalnego i nie może otrzymywać wiadomości prywatnych.
+    .error-subject = Wpisz temat.
+    .error-body = Wpisz treść wiadomości.
+    .error-send = Nie można wysłać wiadomości.
