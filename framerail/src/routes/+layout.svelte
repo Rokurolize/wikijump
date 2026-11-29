@@ -9,6 +9,7 @@
   import SigmaEsque from "$lib/sigma-esque/sigma-esque.svelte"
   import Wikidot from "$lib/sigma-esque/wikidot.svelte"
   import ErrorPopup from "$lib/popup/error.svelte"
+  import { toasts } from "$lib/component/scripts/toasts"
 
   import { page } from "$app/state"
   import { onMount, setContext } from "svelte"
@@ -327,6 +328,17 @@
   <ErrorPopup exitPrompt={closeErrorPopup} />
 {/if}
 
+<div id="toasts" aria-live="polite">
+  {#each [...$toasts] as item (item)}
+    <div class="toast toast-{item.type}" role="status">
+      <span class="toast-message">{item.message}</span>
+      <button class="toast-close" type="button" onclick={item.remove} aria-label="Close">
+        ×
+      </button>
+    </div>
+  {/each}
+</div>
+
 <svelte:head>
   <title>{documentTitle}</title>
   {#each headMetaFallbacks as tag (tag.name)}
@@ -618,6 +630,44 @@
 
 <style global lang="scss">
   @use "../lib/css/abstracts/variables" as *;
+
+  #toasts {
+    position: fixed;
+    z-index: 10000;
+    right: 1rem;
+    bottom: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: min(28rem, calc(100vw - 2rem));
+    pointer-events: none;
+  }
+
+  .toast {
+    display: flex;
+    gap: 0.75rem;
+    align-items: flex-start;
+    padding: 0.75rem 1rem;
+    color: #111;
+    background: #fff7d6;
+    border: 1px solid #b79b32;
+    border-radius: 4px;
+    box-shadow: 0 2px 10px #0004;
+    pointer-events: auto;
+  }
+
+  .toast-message {
+    flex: 1;
+  }
+
+  .toast-close {
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
 
   .odate[class*="time_"]:not(:empty) {
     display: inline !important;

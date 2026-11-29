@@ -1,0 +1,118 @@
+<script lang="ts">
+  import { enhance } from "$app/forms"
+  import { invalidateAll } from "$app/navigation"
+  import { errorPopupState } from "$lib/layout/stores.svelte"
+  import type { PageProps } from "./$types"
+
+  let { data }: { data: PageProps["data"] } = $props()
+
+  type ReviewLabelKey =
+    | "admin-review.heading"
+    | "admin-review.description"
+    | "admin-review.empty"
+    | "admin-review.item"
+    | "admin-review.object"
+    | "admin-review.field"
+    | "admin-review.submitted-value"
+    | "admin-review.occurrences"
+    | "admin-review.public-reason"
+    | "admin-review.outcome"
+    | "admin-review.outcome-action-taken"
+    | "admin-review.outcome-no-action"
+    | "admin-review.outcome-invalid-spam"
+    | "admin-review.note"
+    | "admin-review.resolve"
+
+  function label(key: ReviewLabelKey): string {
+    return data.internationalization[key] ?? key
+  }
+
+  function applyResult(result: {
+    type: string
+    data?: { message?: unknown; data?: unknown }
+  }): Promise<void> {
+    if (result.type === "failure" && result.data?.message) {
+      errorPopupState.current = {
+        state: true,
+        message: String(result.data.message),
+        data: result.data.data
+      }
+    }
+    return invalidateAll()
+  }
+
+  const reviews = $derived(data.moderationReviews ?? [])
+</script>
+
+{#if data.moderationReviews !== null}
+  <section id="moderation-review" class="admin-section">
+    <div class="page-header"><h2>{label("admin-review.heading")}</h2></div>
+    <p>{label("admin-review.description")}</p>
+    {#if reviews.length === 0}
+      <p>{label("admin-review.empty")}</p>
+    {:else}
+      {#each reviews as review (review.item.review_item_id)}
+        {@const incidence = review.incidences[0]}
+        <article class="review-item" data-review-item-id={review.item.review_item_id}>
+          <h3>{label("admin-review.item")} #{review.item.review_item_id}</h3>
+          <dl>
+            <dt>{label("admin-review.object")}</dt>
+            <dd>{review.item.object_type}:{review.item.object_id}</dd>
+            <dt>{label("admin-review.field")}</dt>
+            <dd>{review.item.field}</dd>
+            <dt>{label("admin-review.occurrences")}</dt>
+            <dd>{review.item.occurrence_count}</dd>
+            {#if incidence?.public_reason}
+              <dt>{label("admin-review.public-reason")}</dt>
+              <dd>{incidence.public_reason}</dd>
+            {/if}
+            {#if incidence}
+              <dt>{label("admin-review.submitted-value")}</dt>
+              <dd><pre>{incidence.submitted_value}</pre></dd>
+            {/if}
+          </dl>
+          <form
+            class="editor"
+            action="?/moderationReviewResolve"
+            method="POST"
+            use:enhance={() => {
+              return async ({ result, update }) => {
+                await applyResult(result)
+                await update({ reset: result.type === "success" })
+              }
+            }}
+          >
+            <input type="hidden" name="reviewItemId" value={review.item.review_item_id} />
+            <label>
+              {label("admin-review.outcome")}
+              <select name="outcome" required>
+                <option value="action_taken">{label("admin-review.outcome-action-taken")}</option>
+                <option value="no_action">{label("admin-review.outcome-no-action")}</option>
+                <option value="invalid_spam">{label("admin-review.outcome-invalid-spam")}</option>
+              </select>
+            </label>
+            <label>
+              {label("admin-review.note")}
+              <input name="resolutionNote" maxlength="1000" />
+            </label>
+            <div class="action-row">
+              <button class="btn btn-primary" type="submit">{label("admin-review.resolve")}</button>
+            </div>
+          </form>
+        </article>
+      {/each}
+    {/if}
+  </section>
+{/if}
+
+<style lang="scss">
+  .review-item {
+    border-top: 1px solid #ddd;
+    padding: 1rem 0;
+
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
+</style>

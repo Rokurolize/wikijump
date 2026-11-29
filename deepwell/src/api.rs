@@ -773,6 +773,11 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("filter_delete", filter_delete);
     register!("filter_restore", filter_restore);
 
+    // Moderation review
+    register!("moderation_review_list", moderation_review_list);
+    register!("moderation_review_get", moderation_review_get);
+    register!("moderation_review_resolve", moderation_review_resolve);
+
     // Forum creation
     register!("forum_group_create", forum_group_create);
     register!("forum_category_create", forum_category_create);

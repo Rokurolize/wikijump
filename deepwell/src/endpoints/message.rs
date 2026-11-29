@@ -20,12 +20,11 @@
 
 use super::prelude::*;
 use crate::models::message_draft::Model as MessageDraftModel;
-use crate::models::message_record::Model as MessageRecordModel;
 use crate::services::MutationAuthorization;
 use crate::services::message::{
     CreateMessageDraft, DeleteMessageDraft, GetUserMessage, GetUserMessageDraft,
     ListUserMessages, MessageDraftListView, MessageDraftView, MessageListView,
-    MessageView, SendMessageDraft, UpdateMessageDraft,
+    MessageView, SendMessageDraft, SendMessageOutput, UpdateMessageDraft,
 };
 
 async fn require_draft_owner(
@@ -101,12 +100,13 @@ pub async fn message_draft_delete(
 pub async fn message_draft_send(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
-) -> Result<MessageRecordModel> {
-    let SendMessageDraft { message_draft_id } = parse!(params, Message);
+) -> Result<SendMessageOutput> {
+    let input: SendMessageDraft = parse!(params, Message);
+    let message_draft_id = input.message_draft_id.clone();
     require_draft_owner(ctx, &message_draft_id, "send a message draft").await?;
     info!("Sending message draft with ID {message_draft_id}");
 
-    MessageService::send(ctx, &message_draft_id)
+    MessageService::send(ctx, &input)
         .await
         .or_raise(|| Error::new("failed to send message", ErrorType::Message))
 }

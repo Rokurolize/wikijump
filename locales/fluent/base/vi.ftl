@@ -203,6 +203,7 @@ editor-toolbar-label = Thanh công cụ soạn thảo mã nguồn Wikitext
 editor-toolbar-note = Soạn thảo nguồn: các nút chèn hoặc bao quanh mã nguồn Wikidot; chúng không tạo đầu ra WYSIWYG và văn bản nguồn vẫn là dữ liệu chính. Phím tắt: Ctrl/Cmd+B in đậm, Ctrl/Cmd+I in nghiêng, Ctrl/Cmd+K chèn liên kết. Các phím tắt khác nằm trong chú giải của nút.
 editor-filter-override = Bỏ qua bộ lọc nội dung cho lần lưu này
 editor-filter-override-hint = Lần lưu đã bị từ chối bởi bộ lọc nội dung. Chỉ sử dụng tùy chọn này nếu bạn được ủy quyền bỏ qua việc lọc cho trang web này. Việc bỏ qua được ghi lại trong nhật ký kiểm toán.
+editor-content-flag-warning = Đã lưu. Nội dung này đã được đánh dấu để điều hành viên xem xét.
 editor-toolbar-heading1 = Tiêu đề cấp 1
 editor-toolbar-heading2 = Tiêu đề cấp 2
 editor-toolbar-heading3 = Tiêu đề cấp 3

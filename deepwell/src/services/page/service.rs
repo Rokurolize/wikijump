@@ -32,6 +32,7 @@ use crate::models::page_revision::{
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService, ObjectScope, PageThemeFields};
 use crate::services::filter::{FilterClass, FilterType};
+use crate::services::moderation_review::ModerationReviewService;
 use crate::services::page_edit_lock;
 use crate::services::page_revision::{
     CreateFirstPageRevision, CreateFirstPageRevisionOutput, CreatePageRevision,
@@ -230,7 +231,7 @@ WHERE page.site_id = $1
             )
         };
 
-        Self::run_filter(
+        let filter_flags = Self::run_filter(
             ctx,
             site_id,
             None,
@@ -344,12 +345,24 @@ WHERE page.site_id = $1
         .await
         .or_raise(make_error)?;
 
+        let content_flags = ModerationReviewService::commit_filter_flags(
+            ctx,
+            filter_flags,
+            Some(site_id),
+            "page",
+            &page_id.to_string(),
+            ip_address,
+        )
+        .await
+        .or_raise(make_error)?;
+
         Ok(CreatePageOutput {
             site_id,
             page_id,
             slug,
             revision_id,
             parser_errors,
+            content_flags,
         })
     }
 
@@ -455,7 +468,7 @@ WHERE page.site_id = $1
             ));
         }
 
-        Self::run_filter(
+        let filter_flags = Self::run_filter(
             ctx,
             site_id,
             Some(page_id),
@@ -515,7 +528,7 @@ WHERE page.site_id = $1
         let page = model.update(txn).await.or_raise(make_error)?;
         assert_latest_revision(&page);
 
-        let revision_output = match persisted_revision {
+        let mut revision_output = match persisted_revision {
             Some(revision) => Some(
                 PageRevisionService::apply_followups(ctx, id, revision)
                     .await
@@ -523,6 +536,18 @@ WHERE page.site_id = $1
             ),
             None => None,
         };
+        if let Some(output) = &mut revision_output {
+            output.content_flags = ModerationReviewService::commit_filter_flags(
+                ctx,
+                filter_flags,
+                Some(site_id),
+                "page",
+                &page_id.to_string(),
+                ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
 
         AuditService::log(
             ctx,
@@ -685,7 +710,7 @@ WHERE page.site_id = $1
             _ => (None, None),
         };
 
-        Self::run_filter(
+        let filter_flags = Self::run_filter(
             ctx,
             site_id,
             Some(page_id),
@@ -759,6 +784,16 @@ WHERE page.site_id = $1
         };
 
         if let Some(output) = &mut revision_output {
+            output.content_flags = ModerationReviewService::commit_filter_flags(
+                ctx,
+                filter_flags,
+                Some(site_id),
+                "page",
+                &page_id.to_string(),
+                ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
             output.lock_recreated = decision.lock_recreated;
         }
 
@@ -2288,7 +2323,7 @@ WHERE page.site_id = $1
         alt_title: Option<S>,
         ip_address: IpAddr,
         override_requested: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<crate::services::filter::FilterFlag>> {
         info!("Checking page data against filters...");
 
         let make_error = || Error::new("filter verification failed", ErrorType::Page);
@@ -2305,7 +2340,7 @@ WHERE page.site_id = $1
             ($field:expr) => {
                 async {
                     match $field {
-                        None => Ok(()),
+                        None => Ok(Vec::new()),
                         Some(value) => {
                             let field = stringify!($field);
                             let value = value.as_ref();
@@ -2337,9 +2372,10 @@ WHERE page.site_id = $1
             verify_optional!(alt_title),
             verify_optional!(wikitext),
         );
-        raise_multiple!(result1, result2, result3; make_error);
+        let (flags1, flags2, flags3) =
+            raise_multiple!(result1, result2, result3; make_error);
 
-        Ok(())
+        Ok([flags1, flags2, flags3].concat())
     }
 
     pub async fn check_user_permission(

@@ -21,7 +21,7 @@
 use super::locale::validate_locales;
 use super::structs::{
     ActivateUserFromWikidot, CreateUser, CreateUserOutput, PasswordChangeOutcome,
-    UpdateUserBody, User,
+    UpdateUserBody, UpdateUserOutput, User,
 };
 use crate::config::Config;
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
@@ -38,7 +38,8 @@ use crate::services::email::{
     EmailClassification, EmailService, EmailTokenService, EmailValidationOutput,
     check_email_nfkc,
 };
-use crate::services::filter::{FilterClass, FilterType};
+use crate::services::filter::{FilterClass, FilterFlag, FilterType};
+use crate::services::moderation_review::ModerationReviewService;
 use crate::services::{
     AliasService, FilterService, PasswordService, RelationService, SessionService,
 };
@@ -283,6 +284,7 @@ impl UserService {
         }
         check_email_nfkc(&email)?;
 
+        let mut filter_flags = Vec::new();
         if should_check_filter(bypass_filter, user_type, None) || bypass_filter {
             let object = ObjectScope::User(user_id);
             let (result1, result2) = join!(
@@ -296,7 +298,9 @@ impl UserService {
                 ),
                 Self::run_email_filter(ctx, &email, object, ip_address, bypass_filter),
             );
-            raise_multiple!(result1, result2; make_error);
+            let (name_flags, email_flags) = raise_multiple!(result1, result2; make_error);
+            filter_flags.extend(name_flags);
+            filter_flags.extend(email_flags);
         }
 
         validate_locales(user_type, &locales).or_raise(make_error)?;
@@ -579,7 +583,22 @@ impl UserService {
                 .or_raise(make_error)?;
         }
 
-        Ok(CreateUserOutput { user_id, slug })
+        let content_flags = ModerationReviewService::commit_filter_flags(
+            ctx,
+            filter_flags,
+            None,
+            "user",
+            &user_id.to_string(),
+            ip_address,
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(CreateUserOutput {
+            user_id,
+            slug,
+            content_flags,
+        })
     }
 
     pub async fn activate_from_wikidot(
@@ -940,7 +959,7 @@ impl UserService {
         reference: Reference<'_>,
         ip_address: IpAddr,
         input: UpdateUserBody,
-    ) -> Result<WikijumpUserModel> {
+    ) -> Result<UpdateUserOutput> {
         use crate::services::audit::UserFields;
 
         let txn = ctx.transaction();
@@ -1070,13 +1089,14 @@ impl UserService {
         let should_check_filter =
             should_check_filter(input.bypass_filter, user.user_type, Some(user.user_id));
 
+        let mut filter_flags = Vec::new();
         let mut model = user::ActiveModel {
             user_id: Set(user.user_id),
             ..Default::default()
         };
 
         if let Maybe::Set(name) = input.name {
-            Self::update_name(
+            let flags = Self::update_name(
                 ctx,
                 name,
                 &user,
@@ -1087,6 +1107,7 @@ impl UserService {
             )
             .await
             .or_raise(make_error)?;
+            filter_flags.extend(flags);
         }
 
         let updated_email = match &input.email {
@@ -1106,7 +1127,7 @@ impl UserService {
             check_email_nfkc(&email)?;
 
             if should_check_filter || input.bypass_filter {
-                Self::run_email_filter(
+                let flags = Self::run_email_filter(
                     ctx,
                     &email,
                     ObjectScope::User(user.user_id),
@@ -1115,6 +1136,7 @@ impl UserService {
                 )
                 .await
                 .or_raise(make_error)?;
+                filter_flags.extend(flags);
             }
 
             if email_changed
@@ -1317,7 +1339,21 @@ impl UserService {
             raise_multiple!(result1, result2; make_error);
         }
 
-        Ok(new_user)
+        let content_flags = ModerationReviewService::commit_filter_flags(
+            ctx,
+            filter_flags,
+            None,
+            "user",
+            &new_user.user_id.to_string(),
+            ip_address,
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(UpdateUserOutput {
+            user: new_user,
+            content_flags,
+        })
     }
 
     pub async fn change_password(
@@ -1513,7 +1549,7 @@ impl UserService {
         should_check_filter: bool,
         ip_address: IpAddr,
         override_requested: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<FilterFlag>> {
         let new_slug = get_user_slug(&new_name, user.user_type);
         let old_slug = &user.slug;
 
@@ -1526,7 +1562,7 @@ impl UserService {
             )
         };
 
-        if should_check_filter || override_requested {
+        let filter_flags = if should_check_filter || override_requested {
             Self::run_name_filter(
                 ctx,
                 &new_name,
@@ -1536,14 +1572,16 @@ impl UserService {
                 override_requested,
             )
             .await
-            .or_raise(make_error)?;
-        }
+            .or_raise(make_error)?
+        } else {
+            Vec::new()
+        };
 
         if new_slug == user.slug {
             debug!("User slug is the same, rename is free");
 
             model.name = Set(new_name);
-            return Ok(());
+            return Ok(filter_flags);
         }
 
         let slug_owner = WikijumpUser::find()
@@ -1596,7 +1634,7 @@ impl UserService {
             model.name = Set(new_name);
             model.slug = Set(new_slug);
 
-            return Ok(());
+            return Ok(filter_flags);
         }
 
         if user.name_changes_left == 0 {
@@ -1632,7 +1670,7 @@ impl UserService {
         .await
         .or_raise(make_error)?;
 
-        Ok(())
+        Ok(filter_flags)
     }
 
     pub async fn refresh_name_change_tokens(ctx: &ServiceContext<'_>) -> Result<()> {
@@ -1958,7 +1996,7 @@ impl UserService {
         object: ObjectScope,
         ip_address: IpAddr,
         override_requested: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<FilterFlag>> {
         info!("Checking user name data against filters...");
 
         let make_error = || Error::new("user failed name filter", ErrorType::User);
@@ -1988,9 +2026,9 @@ impl UserService {
                 override_requested,
             ),
         );
-        raise_multiple!(result1, result2; make_error);
+        let (flags1, flags2) = raise_multiple!(result1, result2; make_error);
 
-        Ok(())
+        Ok([flags1, flags2].concat())
     }
 
     async fn run_email_filter(
@@ -1999,7 +2037,7 @@ impl UserService {
         object: ObjectScope,
         ip_address: IpAddr,
         override_requested: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<FilterFlag>> {
         info!("Checking user email data against filters...");
 
         let make_error = || Error::new("user failed email filter", ErrorType::User);
@@ -2020,9 +2058,7 @@ impl UserService {
                 override_requested,
             )
             .await
-            .or_raise(make_error)?;
-
-        Ok(())
+            .or_raise(make_error)
     }
     pub(crate) async fn insert_known_user_id(
         ctx: &ServiceContext<'_>,

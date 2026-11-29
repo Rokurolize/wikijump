@@ -130,7 +130,8 @@ export const editorLabelKeys = {
   leaseLeave: "editor-lease-leave",
   leaseDialogTitle: "editor-lease-dialog-title",
   filterOverride: "editor-filter-override",
-  filterOverrideHint: "editor-filter-override-hint"
+  filterOverrideHint: "editor-filter-override-hint",
+  contentFlagWarning: "editor-content-flag-warning"
 } as const
 
 export type EditorLabelId = keyof typeof editorLabelKeys
@@ -288,7 +289,8 @@ export const editorEnglishLabels: EditorLabels = {
   leaseDialogTitle: "Page edit lock",
   filterOverride: "Override content filters for this save",
   filterOverrideHint:
-    "Saving was rejected by a content filter. Only use this if you are authorized to override filtering for this site. The override is recorded in the audit log."
+    "Saving was rejected by a content filter. Only use this if you are authorized to override filtering for this site. The override is recorded in the audit log.",
+  contentFlagWarning: "Saved. This content was flagged for moderator review."
 }
 
 export const interpolateEditorLabel = (

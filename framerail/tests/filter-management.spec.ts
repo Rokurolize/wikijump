@@ -151,3 +151,37 @@ test("an authorized override saves the page and produces audit evidence", async 
     )
   ).toBe(true)
 })
+
+test("flag-tier content posts with a warning and a reviewer resolves the review item", async ({
+  page
+}) => {
+  const slug = `filter-flagged-${Date.now()}`
+  await useSession(page, "fixture-authenticated-session-token")
+  await page.goto(`${APP_URL}/${slug}/edit/true`)
+
+  await page.locator(".wikitext-editor .cm-content").click()
+  await page.keyboard.type("flagged browser evidence fixture-flagged-term")
+  await page
+    .locator("#editor")
+    .locator("button[type='submit'], input[type='submit']")
+    .click()
+
+  await page.waitForURL((url) => url.pathname === `/${slug}`, { timeout: 15000 })
+  await expect(page.locator("body")).toContainText("fixture-flagged-term")
+
+  await useSession(page, "fixture-session-token")
+  const response = await page.goto(`${APP_URL}/-/admin`)
+  expect(response?.status()).toBe(200)
+  const reviewPanel = page.locator("#moderation-review")
+  await expect(reviewPanel).toBeVisible()
+  await expect(reviewPanel).toContainText("page:")
+  await expect(reviewPanel).toContainText("Fixture public flag reason")
+  await expect(reviewPanel).toContainText("fixture-flagged-term")
+
+  await reviewPanel.locator('select[name="outcome"]').selectOption("no_action")
+  await reviewPanel
+    .locator('input[name="resolutionNote"]')
+    .fill("Reviewed in browser evidence")
+  await reviewPanel.locator('button:has-text("Resolve")').click()
+  await expect(reviewPanel).toContainText("No open review items.", { timeout: 15000 })
+})

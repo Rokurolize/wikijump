@@ -18,6 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::services::moderation_review::ContentFlagWarning;
+use std::net::IpAddr;
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct CreateMessageDraft {
     pub user_id: i64,
@@ -45,9 +48,30 @@ pub struct UpdateMessageDraft {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SendMessageDraft {
     pub message_draft_id: String,
+    pub ip_address: IpAddr,
+    #[serde(default)]
+    pub bypass_filter: bool,
 }
 
-pub type DeleteMessageDraft = SendMessageDraft;
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct DeleteMessageDraft {
+    pub message_draft_id: String,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct SendMessageOutput {
+    #[serde(flatten)]
+    pub message: crate::models::message_record::Model,
+    pub content_flags: Vec<ContentFlagWarning>,
+}
+
+impl std::ops::Deref for SendMessageOutput {
+    type Target = crate::models::message_record::Model;
+
+    fn deref(&self) -> &Self::Target {
+        &self.message
+    }
+}
 
 #[derive(Deserialize, Debug, Clone, Copy)]
 pub struct ListUserMessages {

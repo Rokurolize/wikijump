@@ -287,6 +287,10 @@ export const handleSiteRpc = ({
       affects_page: rpcRequest.params.affects_page,
       affects_file: rpcRequest.params.affects_file,
       affects_forum: rpcRequest.params.affects_forum,
+      affects_message: rpcRequest.params.affects_message ?? false,
+      match_kind: rpcRequest.params.match_kind ?? "regex",
+      severity: rpcRequest.params.severity ?? "block",
+      public_reason: rpcRequest.params.public_reason ?? null,
       created_at: "2026-01-01T00:00:00Z",
       updated_at: null,
       deleted_at: null
@@ -306,6 +310,11 @@ export const handleSiteRpc = ({
       affects_page: rpcRequest.params.affects_page,
       affects_file: rpcRequest.params.affects_file,
       affects_forum: rpcRequest.params.affects_forum,
+      affects_message:
+        rpcRequest.params.affects_message ?? filter.affects_message ?? false,
+      match_kind: rpcRequest.params.match_kind ?? filter.match_kind ?? "regex",
+      severity: rpcRequest.params.severity ?? filter.severity ?? "block",
+      public_reason: rpcRequest.params.public_reason ?? filter.public_reason ?? null,
       updated_at: "2026-01-02T00:00:00Z"
     })
     result = filter
@@ -321,6 +330,44 @@ export const handleSiteRpc = ({
       rpcRequest.method === "filter_delete" ? "2026-01-03T00:00:00Z" : null
     filter.updated_at = "2026-01-03T00:00:00Z"
     result = filter
+  } else if (rpcRequest.method === "moderation_review_list") {
+    let items = fixtureState.moderationReviewItems.filter(
+      (item) =>
+        (rpcRequest.params?.site_id ?? null) === null ||
+        item.site_id === rpcRequest.params.site_id
+    )
+    if (rpcRequest.params?.status) {
+      items = items.filter((item) => item.status === rpcRequest.params.status)
+    }
+    result = {
+      items: items.map(({ dedupe_key, ...item }) => item),
+      next_cursor: null
+    }
+  } else if (rpcRequest.method === "moderation_review_get") {
+    const item = fixtureState.moderationReviewItems.find(
+      (entry) => entry.review_item_id === rpcRequest.params?.review_item_id
+    )
+    if (!item) return undefined
+    const { dedupe_key, ...projected } = item
+    result = {
+      item: projected,
+      incidences: fixtureState.moderationReviewIncidences.filter(
+        (incidence) => incidence.review_item_id === item.review_item_id
+      )
+    }
+  } else if (rpcRequest.method === "moderation_review_resolve") {
+    const item = fixtureState.moderationReviewItems.find(
+      (entry) => entry.review_item_id === rpcRequest.params?.review_item_id
+    )
+    if (!item) return undefined
+    item.status = "resolved"
+    item.resolution_outcome = rpcRequest.params.outcome
+    item.resolution_note = rpcRequest.params.resolution_note
+    item.resolved_at = "2026-01-05T00:01:00Z"
+    item.updated_at = "2026-01-05T00:01:00Z"
+    item.resolved_by = 123
+    const { dedupe_key, ...projected } = item
+    result = projected
   } else if (
     rpcRequest.method === "site_domain" &&
     Array.isArray(rpcRequest.params) &&
@@ -908,7 +955,30 @@ export const handleSiteRpc = ({
       "admin-filters.email": "Email addresses",
       "admin-filters.page": "Pages",
       "admin-filters.file": "File names",
-      "admin-filters.forum": "Forum content"
+      "admin-filters.forum": "Forum content",
+      "admin-filters.message": "Direct messages",
+      "admin-filters.match-kind": "Match kind",
+      "admin-filters.match-kind-regex": "Regular expression",
+      "admin-filters.match-kind-substring": "Literal text",
+      "admin-filters.severity": "Severity",
+      "admin-filters.severity-block": "Block",
+      "admin-filters.severity-flag": "Flag for review",
+      "admin-filters.public-reason": "Public reason",
+      "admin-review.heading": "Moderation review",
+      "admin-review.description": "Review content held for moderator attention.",
+      "admin-review.empty": "No open review items.",
+      "admin-review.item": "Review item",
+      "admin-review.object": "Object",
+      "admin-review.field": "Field",
+      "admin-review.submitted-value": "Submitted content",
+      "admin-review.occurrences": "Occurrences",
+      "admin-review.public-reason": "Public reason",
+      "admin-review.outcome": "Outcome",
+      "admin-review.outcome-action-taken": "Action taken",
+      "admin-review.outcome-no-action": "No action needed",
+      "admin-review.outcome-invalid-spam": "Invalid or spam",
+      "admin-review.note": "Resolution note",
+      "admin-review.resolve": "Resolve"
     }
     const labels = {
       ...authLabels,

@@ -2848,6 +2848,8 @@ async fn forum_start_and_recent_posts_filter_before_counts_order_and_pagination_
                     "Visible Post 00 edited body <observable>".to_owned(),
                 ),
             },
+            ip_address: common::IP_ADDRESS,
+            bypass_filter: false,
         },
     )
     .await

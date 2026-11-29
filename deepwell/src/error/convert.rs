@@ -189,6 +189,9 @@ mod tests {
                     failed: vec![FilterSummary {
                         filter_id: 472,
                         site_id: None,
+                        match_kind: crate::types::FilterMatchKind::Regex,
+                        severity: crate::types::FilterSeverity::Block,
+                        public_reason: None,
                         regex: regex.to_owned(),
                         description: description.to_owned(),
                     }],

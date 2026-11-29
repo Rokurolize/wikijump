@@ -83,6 +83,10 @@ pub struct FilterOutput {
     pub affects_page: bool,
     pub affects_file: bool,
     pub affects_forum: bool,
+    pub affects_message: bool,
+    pub match_kind: crate::types::FilterMatchKind,
+    pub severity: crate::types::FilterSeverity,
+    pub public_reason: Option<String>,
     pub regex: String,
     pub description: String,
 }
@@ -100,6 +104,10 @@ impl From<FilterModel> for FilterOutput {
             affects_page: filter.affects_page,
             affects_file: filter.affects_file,
             affects_forum: filter.affects_forum,
+            affects_message: filter.affects_message,
+            match_kind: filter.match_kind,
+            severity: filter.severity,
+            public_reason: filter.public_reason,
             regex: filter.regex,
             description: filter.description,
         }

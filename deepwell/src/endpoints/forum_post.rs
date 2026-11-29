@@ -21,11 +21,13 @@
 use super::prelude::*;
 use crate::constants::ANONYMOUS_USER_ID;
 use crate::models::page::{self, Entity as Page};
+use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post::{
     CreateForumPost, CreateForumPostOutput, ForumPostPageSummary, ForumPostService,
     WikidotForumPost,
 };
 use crate::services::forum_thread::{ForumThreadService, GetForumThread};
+use crate::services::moderation_review::ModerationReviewService;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::types::{Action, Permission, Reference, Resource};
 use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter};
@@ -40,6 +42,9 @@ struct ForumPostCreateInput {
     wikitext: String,
     guest_name: Option<String>,
     guest_email_md5: Option<String>,
+    ip_address: std::net::IpAddr,
+    #[serde(default)]
+    bypass_filter: bool,
 }
 
 pub async fn forum_post_create(
@@ -144,7 +149,35 @@ pub async fn forum_post_create(
         None
     };
 
-    let created = ForumPostService::create(
+    let matcher = FilterService::get_matcher(
+        ctx,
+        FilterClass::PlatformAndSite(input.site_id),
+        FilterType::Forum,
+    )
+    .await?;
+    let (result1, result2) = futures::join!(
+        matcher.verify_or_override(
+            ctx,
+            "title",
+            &input.title,
+            crate::services::audit::ObjectScope::Other,
+            Some(input.site_id),
+            input.ip_address,
+            input.bypass_filter,
+        ),
+        matcher.verify_or_override(
+            ctx,
+            "wikitext",
+            &input.wikitext,
+            crate::services::audit::ObjectScope::Other,
+            Some(input.site_id),
+            input.ip_address,
+            input.bypass_filter,
+        ),
+    );
+    let filter_flags = [result1?, result2?].concat();
+
+    let mut created = ForumPostService::create(
         ctx,
         CreateForumPost {
             forum_thread_id: input.forum_thread_id,
@@ -155,6 +188,15 @@ pub async fn forum_post_create(
             comments: String::new(),
             from_wikidot: false,
         },
+    )
+    .await?;
+    created.content_flags = ModerationReviewService::commit_filter_flags(
+        ctx,
+        filter_flags,
+        Some(input.site_id),
+        "forum_post",
+        &created.forum_post_id.to_string(),
+        input.ip_address,
     )
     .await?;
     if let Some((name, md5)) = guest_identity {

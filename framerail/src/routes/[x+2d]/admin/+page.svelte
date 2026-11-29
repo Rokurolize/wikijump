@@ -15,6 +15,7 @@
   import LayoutSettings from "./LayoutSettings.svelte"
   import MemberManagementSettings from "./MemberManagementSettings.svelte"
   import MembershipSettings from "./MembershipSettings.svelte"
+  import ModerationReviewSettings from "./ModerationReviewSettings.svelte"
   import NavigationSettings from "./NavigationSettings.svelte"
   import PlatformSettings from "./PlatformSettings.svelte"
   import RatingSettings from "./RatingSettings.svelte"
@@ -40,6 +41,7 @@
 <MembershipSettings {data} />
 <MemberManagementSettings {data} actionData={form} />
 <FilterManagementSettings {data} />
+<ModerationReviewSettings {data} />
 <InvitationsSettings />
 <AutonumberSettings {data} />
 <NavigationSettings {data} />

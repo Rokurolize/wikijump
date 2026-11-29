@@ -21,7 +21,8 @@
 use super::structs::{
     CreateMessageDraft, DraftRecipients, ListUserMessages, MessageDraftListView,
     MessageDraftView, MessageListView, MessageRecipientView, MessageSummaryView,
-    MessageUserView, MessageView, UpdateMessageDraft,
+    MessageUserView, MessageView, SendMessageDraft, SendMessageOutput,
+    UpdateMessageDraft,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::message::{self, Entity as Message, Model as MessageModel};
@@ -33,6 +34,8 @@ use crate::models::message_record::{
     self, Entity as MessageRecord, Model as MessageRecordModel,
 };
 use crate::services::ServiceContext;
+use crate::services::filter::{FilterClass, FilterService, FilterType};
+use crate::services::moderation_review::ModerationReviewService;
 use crate::services::render::{RenderOutput, RenderService};
 use crate::services::{RelationService, TextService, UserService};
 use crate::types::{Maybe, Reference};
@@ -281,8 +284,9 @@ impl MessageService {
 
     pub async fn send(
         ctx: &ServiceContext<'_>,
-        draft_id: &str,
-    ) -> Result<MessageRecordModel> {
+        input: &SendMessageDraft,
+    ) -> Result<SendMessageOutput> {
+        let draft_id = input.message_draft_id.as_str();
         info!("Sending draft ID {draft_id} as message");
 
         let make_error = || {
@@ -414,6 +418,36 @@ impl MessageService {
         let txn = ctx.transaction();
 
         let record_id = draft.external_id.clone();
+        let wikitext = TextService::get(ctx, &draft.wikitext_hash)
+            .await
+            .or_raise(make_error)?;
+        let matcher =
+            FilterService::get_matcher(ctx, FilterClass::Platform, FilterType::Message)
+                .await
+                .or_raise(make_error)?;
+        let (result1, result2) = join!(
+            matcher.verify_or_override(
+                ctx,
+                "subject",
+                &draft.subject,
+                crate::services::audit::ObjectScope::Other,
+                None,
+                input.ip_address,
+                input.bypass_filter,
+            ),
+            matcher.verify_or_override(
+                ctx,
+                "wikitext",
+                &wikitext,
+                crate::services::audit::ObjectScope::Other,
+                None,
+                input.ip_address,
+                input.bypass_filter,
+            ),
+        );
+        let (subject_flags, wikitext_flags) =
+            raise_multiple!(result1, result2; make_error);
+        let filter_flags = [subject_flags, wikitext_flags].concat();
         let sender_id = draft.user_id;
         let model = message_record::ActiveModel {
             external_id: Set(draft.external_id),
@@ -489,7 +523,7 @@ impl MessageService {
         };
 
         let model = message::ActiveModel {
-            record_id: Set(record_id),
+            record_id: Set(record_id.clone()),
             user_id: Set(sender_id),
             flag_inbox: Set(false),
             flag_outbox: Set(flag_outbox),
@@ -498,7 +532,21 @@ impl MessageService {
         };
         model.insert(txn).await.or_raise(make_error)?;
 
-        Ok(record_model)
+        let content_flags = ModerationReviewService::commit_filter_flags(
+            ctx,
+            filter_flags,
+            None,
+            "message",
+            &record_id,
+            input.ip_address,
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(SendMessageOutput {
+            message: record_model,
+            content_flags,
+        })
     }
 
     pub async fn get_message_optional(

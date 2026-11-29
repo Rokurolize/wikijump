@@ -23,6 +23,7 @@ use crate::error::prelude::{Error, ErrorType, Result, StdResult};
 use crate::models::alias::Model as AliasModel;
 use crate::models::user::Model as WikijumpUserModel;
 use crate::models::wikidot_user::Model as WikidotUserModel;
+use crate::services::moderation_review::ContentFlagWarning;
 use crate::types::{Maybe, Reference, UserColorScheme, UserFontPreference, UserType};
 use ftml::data::{KarmaLevel, UserInfo};
 use serde::ser::SerializeStruct;
@@ -236,6 +237,8 @@ pub struct WikijumpUserOutput {
     pub biography: Option<String>,
     pub website: Option<String>,
     pub user_page: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub content_flags: Vec<ContentFlagWarning>,
 }
 
 #[derive(Debug, Clone)]
@@ -278,7 +281,13 @@ impl WikijumpUserOutput {
             biography: user.biography,
             website: user.website,
             user_page: user.user_page,
+            content_flags: Vec::new(),
         }
+    }
+
+    pub fn with_content_flags(mut self, content_flags: Vec<ContentFlagWarning>) -> Self {
+        self.content_flags = content_flags;
+        self
     }
 }
 
@@ -372,6 +381,22 @@ pub struct CreateUser {
 pub struct CreateUserOutput {
     pub user_id: i64,
     pub slug: String,
+    pub content_flags: Vec<ContentFlagWarning>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct UpdateUserOutput {
+    #[serde(flatten)]
+    pub user: WikijumpUserModel,
+    pub content_flags: Vec<ContentFlagWarning>,
+}
+
+impl std::ops::Deref for UpdateUserOutput {
+    type Target = WikijumpUserModel;
+
+    fn deref(&self) -> &Self::Target {
+        &self.user
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]

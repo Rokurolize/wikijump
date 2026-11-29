@@ -77,7 +77,7 @@ async fn self_only_message_marks_its_sender_row_as_self_without_outbox() {
     let record = run_endpoint!(
         runner,
         message_draft_send,
-        json!({"message_draft_id": draft.external_id}),
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
     );
 
     let messages = MessageTable::find()
@@ -128,7 +128,7 @@ async fn self_and_other_message_marks_sender_as_self_and_outbox() {
     let record = run_endpoint!(
         runner,
         message_draft_send,
-        json!({"message_draft_id": draft.external_id}),
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
     );
 
     let messages = MessageTable::find()
@@ -239,7 +239,7 @@ async fn message_draft_mutations_do_not_reveal_foreign_drafts() {
     );
     assert_indistinguishable!(
         message_draft_send,
-        json!({"message_draft_id": sendable.external_id}),
+        json!({"message_draft_id": sendable.external_id, "ip_address": "127.0.0.10"}),
         json!({"message_draft_id": ABSENT_DRAFT_ID}),
         deepwell::error::ErrorType::MessageDraftNotFound,
     );
@@ -259,7 +259,7 @@ async fn message_draft_mutations_do_not_reveal_foreign_drafts() {
     );
     assert_indistinguishable!(
         message_draft_send,
-        json!({"message_draft_id": sendable.external_id}),
+        json!({"message_draft_id": sendable.external_id, "ip_address": "127.0.0.10"}),
         json!({"message_draft_id": ABSENT_DRAFT_ID}),
         deepwell::error::ErrorType::NotAuthenticated,
     );
@@ -336,7 +336,7 @@ async fn message_draft_lifecycle_sends_and_deletes_drafts() {
     let record = run_endpoint!(
         runner,
         message_draft_send,
-        json!({"message_draft_id": edited.external_id}),
+        json!({"message_draft_id": edited.external_id, "ip_address": "127.0.0.10"}),
     );
     assert_eq!(record.sender_id, ADMIN_USER_ID);
     assert_eq!(record.subject, "Updated subject");
@@ -404,7 +404,7 @@ async fn message_reference_drafts_require_sender_or_recipient_access() {
     let source_message = run_endpoint!(
         runner,
         message_draft_send,
-        json!({"message_draft_id": source_draft.external_id}),
+        json!({"message_draft_id": source_draft.external_id, "ip_address": "127.0.0.10"}),
     );
     let source_message_id = source_message.external_id.as_str();
     let unrelated_drafts_before = MessageDraftTable::find()
@@ -604,7 +604,7 @@ async fn message_read_views_list_owned_messages_and_hide_foreign_records() {
     let draft_view = run_endpoint!(
         runner,
         message_draft_get,
-        json!({"message_draft_id": draft.external_id}),
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
     );
     assert_eq!(draft_view.message_draft_id, draft.external_id);
     assert_eq!(draft_view.wikitext, "Readable **body**");
@@ -626,7 +626,7 @@ async fn message_read_views_list_owned_messages_and_hide_foreign_records() {
     let record = run_endpoint!(
         runner,
         message_draft_send,
-        json!({"message_draft_id": draft.external_id}),
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
     );
 
     let sent =
@@ -733,7 +733,7 @@ async fn message_draft_read_views_do_not_reveal_foreign_drafts() {
     let foreign_error = run_endpoint_err!(
         runner,
         message_draft_get,
-        json!({"message_draft_id": draft.external_id}),
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
     );
     let absent_error = run_endpoint_err!(
         runner,
