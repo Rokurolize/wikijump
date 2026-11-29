@@ -39,8 +39,8 @@ use ftml::data::{Backlinks, PageRef};
 use sea_orm::NotSet;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, JoinType, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait, JoinType,
+    QueryFilter, QuerySelect, RelationTrait, Statement, Value,
 };
 use std::collections::HashMap;
 
@@ -396,7 +396,6 @@ async fn update_connections(
     counts: &mut HashMap<(i64, ConnectionType), i32>,
 ) -> Result<()> {
     let txn = ctx.transaction();
-
     let counts_len = counts.len();
     let make_error = || {
         Error::new(
@@ -407,73 +406,88 @@ async fn update_connections(
             ErrorType::PageLink,
         )
     };
-
-    let mut connection_chunks = PageConnection::find()
-        .filter(page_connection::Column::FromPageId.eq(from_page_id))
-        .order_by_asc(page_connection::Column::CreatedAt)
-        .paginate(txn, 100);
-
-    while let Some(connections) = connection_chunks
-        .fetch_and_next()
+    let mut to_page_ids = Vec::with_capacity(counts.len());
+    let mut connection_types = Vec::with_capacity(counts.len());
+    let mut count_values = Vec::with_capacity(counts.len());
+    for ((to_page_id, connection_type), count) in counts.iter() {
+        to_page_ids.push(*to_page_id);
+        connection_types.push(connection_type.to_string());
+        count_values.push(*count);
+    }
+    let values = || {
+        vec![
+            Value::from(from_page_id),
+            Value::from(to_page_ids.clone()),
+            Value::from(connection_types.clone()),
+            Value::from(count_values.clone()),
+        ]
+    };
+    let unchanged = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            r"
+            WITH input(to_page_id, connection_type, count) AS (
+                SELECT * FROM unnest($2::BIGINT[], $3::TEXT[], $4::INTEGER[])
+            ), diff AS (
+                (SELECT to_page_id, connection_type, count FROM page_connection
+                 WHERE from_page_id = $1
+                 EXCEPT
+                 SELECT to_page_id, connection_type, count FROM input)
+                UNION ALL
+                (SELECT to_page_id, connection_type, count FROM input
+                 EXCEPT
+                 SELECT to_page_id, connection_type, count FROM page_connection
+                 WHERE from_page_id = $1)
+            )
+            SELECT NOT EXISTS(SELECT 1 FROM diff) AS unchanged
+            ",
+            values(),
+        ))
         .await
         .or_raise(make_error)?
-    {
-        for connection in connections {
-            let to_page_id = connection.to_page_id;
-            let connection_type = connection.connection_type;
-
-            match counts.remove(&(to_page_id, connection_type)) {
-                Some(count) if connection.count == count => (),
-
-                Some(count) => {
-                    let mut model: page_connection::ActiveModel = connection.into();
-                    model.count = Set(count);
-                    model.updated_at = Set(Some(now()));
-                    model.update(txn).await.or_raise(make_error)?;
-                }
-
-                None => {
-                    let model: page_connection::ActiveModel = connection.into();
-                    model.delete(txn).await.or_raise(make_error)?;
-                }
-            }
-        }
+        .ok_or_else(make_error)?
+        .try_get::<bool>("", "unchanged")
+        .or_raise(make_error)?;
+    if unchanged {
+        return Ok(());
     }
 
-    let updated_at = Some(now());
-    let to_insert = counts
-        .iter()
-        .map(
-            |(&(to_page_id, connection_type), count)| page_connection::ActiveModel {
-                from_page_id: Set(from_page_id),
-                to_page_id: Set(to_page_id),
-                connection_type: Set(connection_type),
-                created_at: NotSet,
-                updated_at: Set(updated_at),
-                count: Set(*count),
-            },
+    let mut upsert_values = values();
+    upsert_values.push(Value::from(now()));
+    txn.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        r"
+        INSERT INTO page_connection (
+            from_page_id, to_page_id, connection_type, updated_at, count
         )
-        .collect::<Vec<_>>();
-
-    if !to_insert.is_empty() {
-        PageConnection::insert_many(to_insert)
-            .on_conflict(
-                OnConflict::columns([
-                    page_connection::Column::FromPageId,
-                    page_connection::Column::ToPageId,
-                    page_connection::Column::ConnectionType,
-                ])
-                .update_columns([
-                    page_connection::Column::Count,
-                    page_connection::Column::UpdatedAt,
-                ])
-                .to_owned(),
-            )
-            .exec(txn)
-            .await
-            .or_raise(make_error)?;
-    }
-
+        SELECT $1, input.to_page_id, input.connection_type, $5, input.count
+        FROM unnest($2::BIGINT[], $3::TEXT[], $4::INTEGER[])
+            AS input(to_page_id, connection_type, count)
+        ON CONFLICT (from_page_id, to_page_id, connection_type)
+        DO UPDATE SET count = EXCLUDED.count, updated_at = EXCLUDED.updated_at
+        WHERE page_connection.count IS DISTINCT FROM EXCLUDED.count
+        ",
+        upsert_values,
+    ))
+    .await
+    .or_raise(make_error)?;
+    txn.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        r"
+        DELETE FROM page_connection AS existing
+        WHERE existing.from_page_id = $1
+          AND NOT EXISTS (
+              SELECT 1
+              FROM unnest($2::BIGINT[], $3::TEXT[], $4::INTEGER[])
+                  AS input(to_page_id, connection_type, count)
+              WHERE input.to_page_id = existing.to_page_id
+                AND input.connection_type = existing.connection_type
+          )
+        ",
+        values(),
+    ))
+    .await
+    .or_raise(make_error)?;
     Ok(())
 }
 
@@ -483,7 +497,6 @@ async fn update_connections_missing(
     counts: &mut HashMap<(i64, String, ConnectionType), i32>,
 ) -> Result<()> {
     let txn = ctx.transaction();
-
     let counts_len = counts.len();
     let make_error = || {
         Error::new(
@@ -494,79 +507,93 @@ async fn update_connections_missing(
             ErrorType::PageLink,
         )
     };
-
-    let mut connection_chunks = PageConnectionMissing::find()
-        .filter(page_connection_missing::Column::FromPageId.eq(from_page_id))
-        .order_by_asc(page_connection_missing::Column::CreatedAt)
-        .paginate(txn, 100);
-
-    while let Some(connections) = connection_chunks
-        .fetch_and_next()
+    let mut to_site_ids = Vec::with_capacity(counts.len());
+    let mut to_page_slugs = Vec::with_capacity(counts.len());
+    let mut connection_types = Vec::with_capacity(counts.len());
+    let mut count_values = Vec::with_capacity(counts.len());
+    for ((to_site_id, to_page_slug, connection_type), count) in counts.iter() {
+        to_site_ids.push(*to_site_id);
+        to_page_slugs.push(to_page_slug.clone());
+        connection_types.push(connection_type.to_string());
+        count_values.push(*count);
+    }
+    let values = || {
+        vec![
+            Value::from(from_page_id),
+            Value::from(to_site_ids.clone()),
+            Value::from(to_page_slugs.clone()),
+            Value::from(connection_types.clone()),
+            Value::from(count_values.clone()),
+        ]
+    };
+    let unchanged = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            r"
+            WITH input(to_site_id, to_page_slug, connection_type, count) AS (
+                SELECT * FROM unnest($2::BIGINT[], $3::TEXT[], $4::TEXT[], $5::INTEGER[])
+            ), diff AS (
+                (SELECT to_site_id, to_page_slug, connection_type, count
+                 FROM page_connection_missing WHERE from_page_id = $1
+                 EXCEPT
+                 SELECT to_site_id, to_page_slug, connection_type, count FROM input)
+                UNION ALL
+                (SELECT to_site_id, to_page_slug, connection_type, count FROM input
+                 EXCEPT
+                 SELECT to_site_id, to_page_slug, connection_type, count
+                 FROM page_connection_missing WHERE from_page_id = $1)
+            )
+            SELECT NOT EXISTS(SELECT 1 FROM diff) AS unchanged
+            ",
+            values(),
+        ))
         .await
         .or_raise(make_error)?
-    {
-        for connection in connections {
-            let to_site_id = connection.to_site_id;
-            let to_page_slug = connection.to_page_slug.clone();
-            let connection_type = connection.connection_type;
-
-            match counts.remove(&(to_site_id, to_page_slug.clone(), connection_type)) {
-                Some(count) if connection.count == count => (),
-
-                Some(count) => {
-                    let mut model: page_connection_missing::ActiveModel =
-                        connection.into();
-                    model.count = Set(count);
-                    model.updated_at = Set(Some(now()));
-                    model.update(txn).await.or_raise(make_error)?;
-                }
-
-                None => {
-                    let model: page_connection_missing::ActiveModel = connection.into();
-                    model.delete(txn).await.or_raise(make_error)?;
-                }
-            }
-        }
+        .ok_or_else(make_error)?
+        .try_get::<bool>("", "unchanged")
+        .or_raise(make_error)?;
+    if unchanged {
+        return Ok(());
     }
 
-    let updated_at = Some(now());
-    let to_insert = counts
-        .iter()
-        .map(
-            |(&(to_site_id, ref to_page_slug, connection_type), count)| {
-                page_connection_missing::ActiveModel {
-                    from_page_id: Set(from_page_id),
-                    to_site_id: Set(to_site_id),
-                    to_page_slug: Set(str!(to_page_slug)),
-                    connection_type: Set(connection_type),
-                    created_at: NotSet,
-                    updated_at: Set(updated_at),
-                    count: Set(*count),
-                }
-            },
+    let mut upsert_values = values();
+    upsert_values.push(Value::from(now()));
+    txn.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        r"
+        INSERT INTO page_connection_missing (
+            from_page_id, to_site_id, to_page_slug, connection_type, updated_at, count
         )
-        .collect::<Vec<_>>();
-
-    if !to_insert.is_empty() {
-        PageConnectionMissing::insert_many(to_insert)
-            .on_conflict(
-                OnConflict::columns([
-                    page_connection_missing::Column::FromPageId,
-                    page_connection_missing::Column::ToSiteId,
-                    page_connection_missing::Column::ToPageSlug,
-                    page_connection_missing::Column::ConnectionType,
-                ])
-                .update_columns([
-                    page_connection_missing::Column::Count,
-                    page_connection_missing::Column::UpdatedAt,
-                ])
-                .to_owned(),
-            )
-            .exec(txn)
-            .await
-            .or_raise(make_error)?;
-    }
-
+        SELECT $1, input.to_site_id, input.to_page_slug, input.connection_type,
+               $6, input.count
+        FROM unnest($2::BIGINT[], $3::TEXT[], $4::TEXT[], $5::INTEGER[])
+            AS input(to_site_id, to_page_slug, connection_type, count)
+        ON CONFLICT (from_page_id, to_site_id, to_page_slug, connection_type)
+        DO UPDATE SET count = EXCLUDED.count, updated_at = EXCLUDED.updated_at
+        WHERE page_connection_missing.count IS DISTINCT FROM EXCLUDED.count
+        ",
+        upsert_values,
+    ))
+    .await
+    .or_raise(make_error)?;
+    txn.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        r"
+        DELETE FROM page_connection_missing AS existing
+        WHERE existing.from_page_id = $1
+          AND NOT EXISTS (
+              SELECT 1
+              FROM unnest($2::BIGINT[], $3::TEXT[], $4::TEXT[], $5::INTEGER[])
+                  AS input(to_site_id, to_page_slug, connection_type, count)
+              WHERE input.to_site_id = existing.to_site_id
+                AND input.to_page_slug = existing.to_page_slug
+                AND input.connection_type = existing.connection_type
+          )
+        ",
+        values(),
+    ))
+    .await
+    .or_raise(make_error)?;
     Ok(())
 }
 
@@ -576,7 +603,6 @@ async fn update_external_links(
     counts: &mut HashMap<String, i32>,
 ) -> Result<()> {
     let txn = ctx.transaction();
-
     let make_error = || {
         Error::new(
             format!(
@@ -586,58 +612,77 @@ async fn update_external_links(
             ErrorType::PageLink,
         )
     };
-
-    let mut link_chunks = PageLink::find()
-        .filter(page_link::Column::PageId.eq(from_page_id))
-        .order_by_asc(page_link::Column::CreatedAt)
-        .paginate(txn, 100);
-
-    while let Some(links) = link_chunks.fetch_and_next().await.or_raise(make_error)? {
-        for link in links {
-            match counts.remove(&link.url) {
-                Some(count) if link.count == count => (),
-
-                Some(count) => {
-                    let mut model: page_link::ActiveModel = link.into();
-                    model.count = Set(count);
-                    model.updated_at = Set(Some(now()));
-                    model.update(txn).await.or_raise(make_error)?;
-                }
-
-                None => {
-                    let model: page_link::ActiveModel = link.into();
-                    model.delete(txn).await.or_raise(make_error)?;
-                }
-            }
-        }
+    let mut urls = Vec::with_capacity(counts.len());
+    let mut count_values = Vec::with_capacity(counts.len());
+    for (url, count) in counts.iter() {
+        urls.push(url.clone());
+        count_values.push(*count);
     }
-
-    let updated_at = Some(now());
-    let to_insert = counts
-        .iter()
-        .map(|(ref url, count)| page_link::ActiveModel {
-            page_id: Set(from_page_id),
-            url: Set(str!(url)),
-            created_at: NotSet,
-            updated_at: Set(updated_at),
-            count: Set(*count),
-        })
-        .collect::<Vec<_>>();
-
-    if !to_insert.is_empty() {
-        PageLink::insert_many(to_insert)
-            .on_conflict(
-                OnConflict::columns([page_link::Column::PageId, page_link::Column::Url])
-                    .update_columns([
-                        page_link::Column::Count,
-                        page_link::Column::UpdatedAt,
-                    ])
-                    .to_owned(),
+    let values = || {
+        vec![
+            Value::from(from_page_id),
+            Value::from(urls.clone()),
+            Value::from(count_values.clone()),
+        ]
+    };
+    let unchanged = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            r"
+            WITH input(url, count) AS (
+                SELECT * FROM unnest($2::TEXT[], $3::INTEGER[])
+            ), diff AS (
+                (SELECT url, count FROM page_link WHERE page_id = $1
+                 EXCEPT
+                 SELECT url, count FROM input)
+                UNION ALL
+                (SELECT url, count FROM input
+                 EXCEPT
+                 SELECT url, count FROM page_link WHERE page_id = $1)
             )
-            .exec(txn)
-            .await
-            .or_raise(make_error)?;
+            SELECT NOT EXISTS(SELECT 1 FROM diff) AS unchanged
+            ",
+            values(),
+        ))
+        .await
+        .or_raise(make_error)?
+        .ok_or_else(make_error)?
+        .try_get::<bool>("", "unchanged")
+        .or_raise(make_error)?;
+    if unchanged {
+        return Ok(());
     }
 
+    let mut upsert_values = values();
+    upsert_values.push(Value::from(now()));
+    txn.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        r"
+        INSERT INTO page_link (page_id, url, updated_at, count)
+        SELECT $1, input.url, $4, input.count
+        FROM unnest($2::TEXT[], $3::INTEGER[]) AS input(url, count)
+        ON CONFLICT (page_id, url)
+        DO UPDATE SET count = EXCLUDED.count, updated_at = EXCLUDED.updated_at
+        WHERE page_link.count IS DISTINCT FROM EXCLUDED.count
+        ",
+        upsert_values,
+    ))
+    .await
+    .or_raise(make_error)?;
+    txn.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        r"
+        DELETE FROM page_link AS existing
+        WHERE existing.page_id = $1
+          AND NOT EXISTS (
+              SELECT 1
+              FROM unnest($2::TEXT[], $3::INTEGER[]) AS input(url, count)
+              WHERE input.url = existing.url
+          )
+        ",
+        values(),
+    ))
+    .await
+    .or_raise(make_error)?;
     Ok(())
 }
