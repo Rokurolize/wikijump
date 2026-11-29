@@ -78,6 +78,7 @@ export const handleIdentityRpc = ({
     rpcRequest.params.length === 1 &&
     [
       "fixture-session-token",
+      "fixture-platform-session-token",
       "fixture-authenticated-session-token",
       "fixture-other-session-token",
       "fixture-contact-target-session-token",
@@ -121,7 +122,9 @@ export const handleIdentityRpc = ({
     rpcRequest.method === "user_get" &&
     hasExactKeys(rpcRequest.params, ["user"]) &&
     ((rpcRequest.params.user === 123 &&
-      request.headers["x-deepwell-session-token"] === "fixture-session-token") ||
+      ["fixture-session-token", "fixture-platform-session-token"].includes(
+        request.headers["x-deepwell-session-token"] as string
+      )) ||
       rpcRequest.params.user === "rokurokubi")
   ) {
     pageWriteRequests.userGet.push({

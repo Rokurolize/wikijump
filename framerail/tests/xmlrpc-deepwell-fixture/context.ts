@@ -148,6 +148,58 @@ export const fixtureState = {
   >,
   nextUserCreateError: null as null | { code: number; message: string },
   siteCreateRequests: [] as Record<string, unknown>[],
+  audit: {
+    nextMonitorId: 801,
+    monitors: [] as any[],
+    events: [
+      {
+        event_id: 902,
+        event_type: "filter.violation",
+        created_at: "2026-01-04T00:02:00Z",
+        site_id: 6000005,
+        page_id: null,
+        actor_user_id: 6000008,
+        subject_user_id: null,
+        ip_address: null,
+        metadata: {
+          filter_id: 44,
+          field: "wikitext",
+          filter_scope: "site:6000005",
+          regex_redacted: true,
+          description_redacted: true,
+          submitted_value_redacted: true
+        },
+        metadata_redacted: true,
+        redacted_fields: ["ip_address", "regex", "description", "submitted-value"]
+      },
+      {
+        event_id: 901,
+        event_type: "page.edit",
+        created_at: "2026-01-04T00:01:00Z",
+        site_id: 6000005,
+        page_id: 3000173,
+        actor_user_id: 123,
+        subject_user_id: null,
+        ip_address: null,
+        metadata: { revision_id: 9000173 },
+        metadata_redacted: false,
+        redacted_fields: ["ip_address"]
+      },
+      {
+        event_id: 900,
+        event_type: "page.edit",
+        created_at: "2026-01-04T00:00:00Z",
+        site_id: 6000005,
+        page_id: 3000001,
+        actor_user_id: 6000008,
+        subject_user_id: null,
+        ip_address: null,
+        metadata: { revision_id: 9000001 },
+        metadata_redacted: false,
+        redacted_fields: ["ip_address"]
+      }
+    ] as any[]
+  },
   memberManagement: {
     roles: [
       {

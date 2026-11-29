@@ -36,6 +36,7 @@ mod prelude {
 }
 
 pub mod all {
+    pub use super::audit::*;
     pub use super::auth::*;
     pub use super::basic_error::*;
     pub use super::blob::*;
@@ -80,6 +81,7 @@ pub mod all {
     pub use super::vote::*;
 }
 
+pub mod audit;
 pub mod auth;
 pub mod basic_error;
 pub mod blob;

@@ -479,6 +479,14 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     // Server Information
     register!("info", server_info);
 
+    // Audit
+    register!("audit_log_list", audit_log_list);
+    register!("audit_log_get", audit_log_get);
+    register!("audit_monitor_create", audit_monitor_create);
+    register!("audit_monitor_list", audit_monitor_list);
+    register!("audit_monitor_update", audit_monitor_update);
+    register!("audit_monitor_delete", audit_monitor_delete);
+
     // Platform Settings & Registration Passcodes
     register!("platform_settings_get", platform_settings_get);
     register!("platform_setting_update", platform_setting_update);
