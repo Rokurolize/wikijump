@@ -178,6 +178,7 @@ impl OutdateService {
             ConnectionType::IncludeElements,
             ConnectionType::Component,
             ConnectionType::Link,
+            ConnectionType::Redirect,
         ];
 
         let make_error = || {
@@ -351,7 +352,8 @@ impl OutdateService {
         page_id: i64,
         depth: RerenderDepth,
     ) -> Result<()> {
-        const CONNECTION_TYPES: &[ConnectionType] = &[ConnectionType::Link];
+        const CONNECTION_TYPES: &[ConnectionType] =
+            &[ConnectionType::Link, ConnectionType::Redirect];
 
         let make_error = || {
             Error::new(

@@ -27,7 +27,7 @@ use super::options::PageOptions;
 use super::random_helper::{find_random_helper_selector, resolve_random_helper_redirect};
 use super::redirect::{
     wikidot_redirect_location, wikidot_redirect_module_active,
-    wikidot_redirect_noredirect_body_html,
+    wikidot_redirect_module_allowed, wikidot_redirect_noredirect_body_html,
 };
 use super::structs::{
     GetAdminView, GetAdminViewOutput, GetArticleViewCacheMetadataOutput,
@@ -191,10 +191,6 @@ async fn membership_browser_actions_for_page(
         | MembershipBrowserAction::Invitation { .. } => true,
     });
     Ok(actions)
-}
-
-fn wikidot_redirect_module_allowed(layout: Layout) -> bool {
-    layout == Layout::Wikidot
 }
 
 async fn render_wikidot_data_form_wiki_values(

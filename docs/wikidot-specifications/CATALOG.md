@@ -4,7 +4,7 @@ This is the human-readable index of every feature extracted from the frozen loca
 
 ## Summary
 
-- Features: 210
+- Features: 211
 - Corpus pages enumerated: 1806
 - Corpus pages listed individually: 246
 - User data records excluded from repository documentation: 1560
@@ -19,7 +19,7 @@ Features by category:
 - `api`: 15
 - `data-forms`: 27
 - `layout`: 3
-- `module`: 74
+- `module`: 75
 - `platform`: 42
 - `site-structure`: 13
 - `wiki-syntax`: 36
@@ -33,6 +33,7 @@ Features by category:
 - `high-level-documentation`: the feature is stated, but implementation details require live-oracle work.
 - `partially-documented`: the canonical page is empty or incomplete.
 - `invocation-only`: the corpus proves a module name and use site but has no dedicated contract.
+- `native-no-live-contract`: the feature is a Wikijump-native proposal with no live Wikidot behavioral contract; its local specification is the authority.
 
 ## Features
 
@@ -92,6 +93,7 @@ Features by category:
 | `module-adsenseunit` | AdSenseUnit Module | `documented` | [specification](specifications/module/module-adsenseunit.md) |
 | `module-anonymousnotificationsunsubscribe` | Anonymous Notifications Unsubscribe Module | `invocation-only` | [specification](specifications/module/module-anonymousnotificationsunsubscribe.md) |
 | `module-backlinks` | Backlinks Module | `documented` | [specification](specifications/module/module-backlinks.md) |
+| `module-brokenredirects` | BrokenRedirects Module | `native-no-live-contract` | [specification](specifications/module/module-brokenredirects.md) |
 | `module-categories` | Categories Module | `documented` | [specification](specifications/module/module-categories.md) |
 | `module-childpages` | ChildPages Module | `documented` | [specification](specifications/module/module-childpages.md) |
 | `module-clone` | Clone Module | `documented` | [specification](specifications/module/module-clone.md) |

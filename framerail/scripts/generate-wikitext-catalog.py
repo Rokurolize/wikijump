@@ -26,6 +26,19 @@ CONF_FILES = (
     "src/parsing/rule/impls/block/blocks/module/mapping.rs",
 )
 
+NATIVE_MODULES = (
+    {
+        "key": "BrokenRedirects",
+        "names": ["BrokenRedirects"],
+        "body": "none",
+        "htmlAttributes": False,
+        "deprecated": False,
+        "description": "Lists redirects whose same-site destinations do not resolve to existing pages.",
+        "arguments": [],
+        "argumentSource": "native",
+    },
+)
+
 SYNTAX_RULES = (
     (
         "bold",
@@ -284,6 +297,7 @@ def build_catalog(revision: str) -> dict:
                 "argumentSource": "docs",
             }
         )
+    modules.extend(NATIVE_MODULES)
 
     syntax = []
     for identifier, label, insert, path, marker, description in SYNTAX_RULES:

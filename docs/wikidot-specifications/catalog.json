@@ -39,7 +39,7 @@
     "api": 15,
     "data-forms": 27,
     "layout": 3,
-    "module": 74,
+    "module": 75,
     "platform": 42,
     "site-structure": 13,
     "wiki-syntax": 36
@@ -1434,6 +1434,26 @@
       "live_observation_ids": [
         "navigation-list-modules-live-dom-and-argument-quirks"
       ]
+    },
+    {
+      "id": "module-brokenredirects",
+      "title": "BrokenRedirects Module",
+      "category": "module",
+      "documentation_status": "native-no-live-contract",
+      "specification": "specifications/module/module-brokenredirects.md",
+      "summary": "Implement the Wikijump-native `BrokenRedirects` module report, redirect connection extraction, viewer permission filtering, and bounded output behavior.",
+      "source_count": 0,
+      "sources": [],
+      "suggested_tdd_seams": [
+        "Redirect connection extraction tests through page creation, edit, removal, move, deletion, target creation, and rerendering",
+        "Saved-page or preview rendering through Deepwell's public page-view interface",
+        "Framerail browser verification with one broken redirect and one healthy redirect"
+      ],
+      "related_features": [
+        "module-redirect",
+        "module-wantedpages"
+      ],
+      "live_observation_ids": []
     },
     {
       "id": "module-categories",

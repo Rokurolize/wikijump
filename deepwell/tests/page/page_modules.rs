@@ -30,6 +30,41 @@
 use super::*;
 use ftml::parsing::{ParseErrorKind, Token};
 
+fn section<'a>(html: &'a str, start: &str, end: &str) -> &'a str {
+    let start = html.find(start).expect("section start should render");
+    let end = html[start..]
+        .find(end)
+        .map(|index| start + index)
+        .expect("section end should render");
+    &html[start..end]
+}
+
+async fn ensure_test_site_member(runner: &TestRunner, site_id: i64, user_id: i64) {
+    if RelationService::site_member_exists(
+        runner.context(),
+        GetSiteMember { site_id, user_id },
+    )
+    .await
+    .expect("site membership lookup should succeed")
+    {
+        return;
+    }
+    RelationService::create_site_member(
+        runner.context(),
+        CreateSiteMember {
+            site_id,
+            user_id,
+            metadata: SiteMemberData {
+                accepted: SiteMemberAccepted::SelfJoined,
+            },
+            created_by: SYSTEM_USER_ID,
+        },
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("test actor should become a site member");
+}
+
 async fn sample_member_session(
     runner: &TestRunner,
     site_id: i64,
@@ -5828,6 +5863,414 @@ async fn wantedpages_module_groups_missing_internal_links_by_target() {
         linker_a < linker_b && linker_b < missing,
         "WantedPages should group source pages before the wanted target:\n{html}"
     );
+}
+
+#[tokio::test]
+async fn brokenredirects_module_tracks_target_lifecycle_and_not_wantedpages() {
+    const HOLDER_SLUG: &str = "fixture-brokenredirects-holder";
+    const BROKEN_SOURCE_SLUG: &str = "fixture-brokenredirects-source";
+    const HEALTHY_SOURCE_SLUG: &str = "fixture-brokenredirects-healthy-source";
+    const MISSING_TARGET_SLUG: &str = "fixture-brokenredirects-missing-target";
+    const HEALTHY_TARGET_SLUG: &str = "fixture-brokenredirects-healthy-target";
+
+    fn section<'a>(html: &'a str, start: &str, end: &str) -> &'a str {
+        let start = html.find(start).expect("section start should exist");
+        let end = html[start..].find(end).expect("section end should exist") + start;
+        &html[start..end]
+    }
+
+    async fn member_view_html(
+        runner: &TestRunner,
+        site_id: i64,
+        session_token: &str,
+    ) -> String {
+        let view = run_endpoint!(
+            runner,
+            page_view,
+            json!({
+                "site_id": site_id,
+                "session_token": session_token,
+                "route": {"slug": HOLDER_SLUG, "extra": ""},
+                "locales": ["en-US", "en"],
+            }),
+        );
+        match view {
+            GetPageViewOutput::Found {
+                compiled_body_html, ..
+            } => compiled_body_html,
+            other => panic!("expected a found BrokenRedirects view, got {other:?}"),
+        }
+    }
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scpaiueouiuiuiui"}))
+        .expect("editable local authoring site should exist");
+    let site_id = site.site.site_id;
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        HEALTHY_TARGET_SLUG,
+        "BrokenRedirects Healthy Target",
+        "healthy target",
+    )
+    .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        HEALTHY_SOURCE_SLUG,
+        "BrokenRedirects Healthy Source",
+        &format!("[[module Redirect destination=\"{HEALTHY_TARGET_SLUG}\"]]"),
+    )
+    .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        BROKEN_SOURCE_SLUG,
+        "BrokenRedirects Broken Source",
+        &format!("[[module Redirect destination=\"{MISSING_TARGET_SLUG}\"]]"),
+    )
+    .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "BrokenRedirects Holder",
+        concat!(
+            "BROKEN_START\n[[module BrokenRedirects]]\nBROKEN_END\n",
+            "WANTED_START\n[[module WantedPages]]\nWANTED_END",
+        ),
+    )
+    .await;
+
+    let anonymous_view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "route": {"slug": HOLDER_SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    let anonymous_html = match anonymous_view {
+        GetPageViewOutput::Found {
+            compiled_body_html, ..
+        } => compiled_body_html,
+        other => panic!("expected a found BrokenRedirects anonymous view, got {other:?}"),
+    };
+    assert!(
+        !anonymous_html.contains("broken-redirects-module"),
+        "{anonymous_html}"
+    );
+    assert!(
+        !anonymous_html.contains(MISSING_TARGET_SLUG),
+        "{anonymous_html}"
+    );
+
+    let member_session_token =
+        sample_member_session(&runner, site_id, "BrokenRedirects lifecycle test").await;
+    let before = member_view_html(&runner, site_id, &member_session_token).await;
+    let broken = section(&before, "BROKEN_START", "BROKEN_END");
+    assert!(
+        broken.contains(r#"<div class="broken-redirects-module">"#),
+        "{before}"
+    );
+    assert!(broken.contains("List of broken redirects"), "{before}");
+    assert!(broken.contains("BrokenRedirects Broken Source"), "{before}");
+    assert!(
+        broken.contains(&format!(
+            r#"<a href="/{MISSING_TARGET_SLUG}" class="newpage">{MISSING_TARGET_SLUG}</a>"#
+        )),
+        "{before}",
+    );
+    assert!(!broken.contains(HEALTHY_TARGET_SLUG), "{before}");
+    let wanted = section(&before, "WANTED_START", "WANTED_END");
+    assert!(
+        wanted.contains(r#"<div class="wanted-pages-module">"#),
+        "{before}"
+    );
+    assert!(!wanted.contains(MISSING_TARGET_SLUG), "{before}");
+    assert!(!wanted.contains(HEALTHY_TARGET_SLUG), "{before}");
+
+    runner.set_request_context(RequestContext {
+        session: None,
+        user_id: Some(SAMPLE_USER_ID),
+        site_id: Some(site_id),
+        page_reference: None,
+    });
+    let syntax_only = run_endpoint!(
+        runner,
+        wikidot_page_preview,
+        json!({
+            "site_id": site_id,
+            "title": "BrokenRedirects syntax-only preview",
+            "wikitext": "[[module BrokenRedirects]]",
+            "syntax_only": true,
+        }),
+    );
+    assert!(
+        syntax_only.body.contains("[[module BrokenRedirects]]"),
+        "{}",
+        syntax_only.body
+    );
+    assert!(
+        !syntax_only.body.contains("broken-redirects-module"),
+        "{}",
+        syntax_only.body
+    );
+
+    let target_revision = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        MISSING_TARGET_SLUG,
+        "BrokenRedirects Created Target",
+        "created target",
+    )
+    .await;
+    let after_create = member_view_html(&runner, site_id, &member_session_token).await;
+    let broken_after_create = section(&after_create, "BROKEN_START", "BROKEN_END");
+    assert!(
+        !broken_after_create.contains(MISSING_TARGET_SLUG),
+        "{after_create}"
+    );
+
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Slug(Cow::Borrowed(MISSING_TARGET_SLUG)),
+    );
+    run_endpoint!(
+        runner,
+        page_delete,
+        json!({
+            "site_id": site_id,
+            "page": MISSING_TARGET_SLUG,
+            "last_revision_id": target_revision,
+            "revision_comments": "delete BrokenRedirects target",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let after_delete = member_view_html(&runner, site_id, &member_session_token).await;
+    let broken_after_delete = section(&after_delete, "BROKEN_START", "BROKEN_END");
+    assert!(
+        broken_after_delete.contains(MISSING_TARGET_SLUG),
+        "{after_delete}"
+    );
+}
+
+#[tokio::test]
+async fn brokenredirects_module_argument_body_and_literal_boundaries() {
+    const HOLDER_SLUG: &str = "fixture-brokenredirects-boundary-holder";
+    const SOURCE_SLUG: &str = "fixture-brokenredirects-boundary-source";
+    const TARGET_SLUG: &str = "fixture-brokenredirects-boundary-target";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scpaiueouiuiuiui"}))
+        .expect("editable local authoring site should exist");
+    let site_id = site.site.site_id;
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        SOURCE_SLUG,
+        "BrokenRedirects Boundary Source",
+        &format!("[[module Redirect destination=\"{TARGET_SLUG}\"]]"),
+    )
+    .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "BrokenRedirects Boundary Holder",
+        concat!(
+            "ARG_START\n[[module BrokenRedirects unexpected=\"yes\"]]\nARG_END\n",
+            "BODY_START\n[[module BrokenRedirects]]\nbody text\n[[/module]]\nBODY_END\n",
+            "LITERAL_START\n[[code]]\n[[module BrokenRedirects]]\n[[/code]]\nLITERAL_END\n",
+            "LOOKALIKE_START\n[[module BrokenRedirectsTrash]]\nLOOKALIKE_END",
+        ),
+    )
+    .await;
+
+    let member_session_token =
+        sample_member_session(&runner, site_id, "BrokenRedirects boundary test").await;
+    let view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": member_session_token,
+            "route": {"slug": HOLDER_SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    let html = match view {
+        GetPageViewOutput::Found {
+            compiled_body_html, ..
+        } => compiled_body_html,
+        other => panic!("expected a found BrokenRedirects boundary view, got {other:?}"),
+    };
+
+    let argument_section = section(&html, "ARG_START", "ARG_END");
+    assert!(
+        argument_section.contains(r#"<div class="broken-redirects-module">"#),
+        "{html}"
+    );
+    assert!(argument_section.contains(TARGET_SLUG), "{html}");
+
+    let body_section = section(&html, "BODY_START", "BODY_END");
+    assert!(
+        body_section.contains(r#"<div class="broken-redirects-module">"#),
+        "{html}"
+    );
+    assert!(body_section.contains("body text"), "{html}");
+    assert!(body_section.contains("[[/module]]"), "{html}");
+
+    let literal_section = section(&html, "LITERAL_START", "LITERAL_END");
+    assert!(
+        !literal_section.contains("broken-redirects-module"),
+        "{html}"
+    );
+    assert!(
+        literal_section.contains("[[module BrokenRedirects]]"),
+        "{html}"
+    );
+
+    let lookalike_section = section(&html, "LOOKALIKE_START", "LOOKALIKE_END");
+    assert!(
+        !lookalike_section.contains("broken-redirects-module"),
+        "{html}"
+    );
+    assert!(!lookalike_section.contains(TARGET_SLUG), "{html}");
+}
+
+#[tokio::test]
+async fn brokenredirects_module_filters_source_and_target_permissions() {
+    const HOLDER_SLUG: &str = "fixture-brokenredirects-permission-holder";
+    const PRIVATE_SOURCE_CATEGORY: &str = "fixture-br-private-source";
+    const PRIVATE_TARGET_CATEGORY: &str = "fixture-br-private-target";
+    const PRIVATE_SOURCE_SLUG: &str = "fixture-br-private-source:source";
+    const PUBLIC_TARGET_FROM_PRIVATE: &str = "fixture-br-public-target-from-private";
+    const PUBLIC_SOURCE_SLUG: &str = "fixture-br-public-source";
+    const PRIVATE_TARGET_SLUG: &str = "fixture-br-private-target:missing";
+    const CONTROL_TARGET_SLUG: &str = "fixture-br-control-target";
+    const CONTROL_SOURCE_SLUG: &str = "fixture-br-control-source";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scpaiueouiuiuiui"}))
+        .expect("editable local authoring site should exist");
+    let site_id = site.site.site_id;
+    make_listpages_test_category_admin_only(&runner, site_id, PRIVATE_SOURCE_CATEGORY)
+        .await;
+    make_listpages_test_category_admin_only(&runner, site_id, PRIVATE_TARGET_CATEGORY)
+        .await;
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        PRIVATE_SOURCE_SLUG,
+        "BrokenRedirects Private Source",
+        &format!("[[module Redirect destination=\"{PUBLIC_TARGET_FROM_PRIVATE}\"]]"),
+    )
+    .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        PUBLIC_SOURCE_SLUG,
+        "BrokenRedirects Public Source",
+        &format!("[[module Redirect destination=\"{PRIVATE_TARGET_SLUG}\"]]"),
+    )
+    .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        CONTROL_SOURCE_SLUG,
+        "BrokenRedirects Control Source",
+        &format!("[[module Redirect destination=\"{CONTROL_TARGET_SLUG}\"]]"),
+    )
+    .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "BrokenRedirects Permission Holder",
+        "[[module BrokenRedirects]]",
+    )
+    .await;
+
+    let member_session_token =
+        sample_member_session(&runner, site_id, "BrokenRedirects permission member test")
+            .await;
+    let view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": member_session_token,
+            "route": {"slug": HOLDER_SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    let member_html = match view {
+        GetPageViewOutput::Found {
+            compiled_body_html, ..
+        } => compiled_body_html,
+        other => panic!("expected a found BrokenRedirects member view, got {other:?}"),
+    };
+    assert!(member_html.contains(CONTROL_TARGET_SLUG), "{member_html}");
+    for forbidden in [
+        PRIVATE_SOURCE_SLUG,
+        PUBLIC_TARGET_FROM_PRIVATE,
+        PRIVATE_TARGET_SLUG,
+        "BrokenRedirects Private Source",
+    ] {
+        assert!(
+            !member_html.contains(forbidden),
+            "member view disclosed {forbidden:?}:\n{member_html}",
+        );
+    }
+
+    ensure_test_site_member(&runner, site_id, ADMIN_USER_ID).await;
+    let admin_session_token = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "BrokenRedirects permission admin test".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("BrokenRedirects admin session should be created");
+    let view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": admin_session_token,
+            "route": {"slug": HOLDER_SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    let admin_html = match view {
+        GetPageViewOutput::Found {
+            compiled_body_html, ..
+        } => compiled_body_html,
+        other => panic!("expected a found BrokenRedirects admin view, got {other:?}"),
+    };
+    for expected in [
+        PRIVATE_SOURCE_SLUG,
+        PUBLIC_TARGET_FROM_PRIVATE,
+        PRIVATE_TARGET_SLUG,
+        CONTROL_TARGET_SLUG,
+        "BrokenRedirects Private Source",
+    ] {
+        assert!(
+            admin_html.contains(expected),
+            "admin view omitted {expected:?}:\n{admin_html}",
+        );
+    }
 }
 
 #[tokio::test]

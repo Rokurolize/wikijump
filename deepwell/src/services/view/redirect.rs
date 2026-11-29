@@ -11,6 +11,9 @@
  */
 
 use crate::services::render::LiteralRegionIndex;
+use crate::utils::trim_default;
+use ftml::data::PageRef;
+use ftml::layout::Layout;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -52,6 +55,35 @@ pub(crate) fn wikidot_redirect_location(
 
 pub(crate) fn wikidot_redirect_module_active(source: &str, current_slug: &str) -> bool {
     wikidot_redirect_module(source, current_slug).is_some()
+}
+
+pub(crate) fn wikidot_redirect_module_allowed(layout: Layout) -> bool {
+    layout == Layout::Wikidot
+}
+
+pub(crate) fn wikidot_redirect_connection_page_ref(
+    source: &str,
+    current_slug: &str,
+) -> Option<PageRef> {
+    let module = wikidot_redirect_module(source, current_slug)?;
+    redirect_connection_page_slug(&module.location).map(PageRef::page_only)
+}
+
+fn redirect_connection_page_slug(location: &str) -> Option<String> {
+    if !location.starts_with('/') || location.starts_with("//") {
+        return None;
+    }
+
+    let path_end = location.find(['?', '#']).unwrap_or(location.len());
+    let local_path = location[..path_end].strip_prefix('/')?;
+    let page_part = local_path
+        .split('/')
+        .next()
+        .filter(|part| !part.is_empty())?;
+    let mut normalized = page_part.to_owned();
+    wikidot_normalize::normalize(&mut normalized);
+    let normalized = trim_default(&normalized);
+    (!normalized.is_empty()).then(|| normalized.to_owned())
 }
 
 pub(super) fn wikidot_redirect_noredirect_body_html(
@@ -252,8 +284,8 @@ pub(crate) fn escape_wikidot_html_text(value: &str) -> String {
 mod tests {
     use super::{
         WikidotRedirectModule, replace_preserved_redirect_module_html,
-        wikidot_redirect_location, wikidot_redirect_module_active,
-        wikidot_redirect_noredirect_body_html,
+        wikidot_redirect_connection_page_ref, wikidot_redirect_location,
+        wikidot_redirect_module_active, wikidot_redirect_noredirect_body_html,
     };
     use serde::Deserialize;
 
@@ -425,6 +457,42 @@ mod tests {
                 wikidot_redirect_location(source, "source", false).is_some(),
                 expected,
                 "{source}",
+            );
+        }
+    }
+
+    #[test]
+    fn connection_page_refs_use_only_valid_same_page_destinations() {
+        for (destination, expected) in [
+            ("target", Some("target")),
+            ("/target", Some("target")),
+            ("target/extra/path", Some("target")),
+            ("/target?view=full#history", Some("target")),
+            ("category:target", Some("category:target")),
+            ("_default:target", Some("target")),
+        ] {
+            let source = format!("[[module Redirect destination=\"{destination}\"]]");
+            let page_ref = wikidot_redirect_connection_page_ref(&source, "source")
+                .unwrap_or_else(|| {
+                    panic!("{destination} should produce a page connection")
+                });
+            assert_eq!(Some(page_ref.page()), expected, "{destination}");
+            assert!(page_ref.site().is_none(), "{destination}");
+        }
+
+        for destination in [
+            "https://example.com/target",
+            "//example.com/target",
+            "javascript:alert(1)",
+            "../outside",
+            "target path",
+            "source",
+        ] {
+            let source = format!("[[module Redirect destination=\"{destination}\"]]");
+            assert_eq!(
+                wikidot_redirect_connection_page_ref(&source, "source"),
+                None,
+                "{destination}",
             );
         }
     }

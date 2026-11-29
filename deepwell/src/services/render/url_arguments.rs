@@ -21,7 +21,9 @@
 use super::backlinks::BACKLINKS_MODULE_REGEX;
 use super::child_pages::CHILD_PAGES_MODULE_REGEX;
 use super::count_pages_recognition::wikitext_has_executable_count_pages_module;
-use super::link_modules::{ORPHANED_PAGES_MODULE_REGEX, WANTED_PAGES_MODULE_REGEX};
+use super::link_modules::{
+    BROKEN_REDIRECTS_MODULE_REGEX, ORPHANED_PAGES_MODULE_REGEX, WANTED_PAGES_MODULE_REGEX,
+};
 use super::list_pages::{
     parse_list_pages_arguments, scanner::find_list_pages_module_matches,
     wikitext_has_executable_list_pages_module,
@@ -224,6 +226,7 @@ pub fn wikitext_has_visibility_sensitive_module(wikitext: &str) -> bool {
     LIST_DRAFTS_MODULE_REGEX.is_match(wikitext)
         || ORPHANED_PAGES_MODULE_REGEX.is_match(wikitext)
         || WANTED_PAGES_MODULE_REGEX.is_match(wikitext)
+        || BROKEN_REDIRECTS_MODULE_REGEX.is_match(wikitext)
         || PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || LEGACY_PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || ACTOR_SENSITIVE_SITE_CHANGES_MODULE_REGEX.is_match(wikitext)
@@ -275,6 +278,7 @@ pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
         || wikitext_requires_site_utility_runtime_render(wikitext)
         || ORPHANED_PAGES_MODULE_REGEX.is_match(wikitext)
         || WANTED_PAGES_MODULE_REGEX.is_match(wikitext)
+        || BROKEN_REDIRECTS_MODULE_REGEX.is_match(wikitext)
         || wikitext_has_random_list_pages_module(wikitext)
 }
 
@@ -630,7 +634,11 @@ mod tests {
 
     #[test]
     fn link_listing_modules_require_runtime_rendering() {
-        for source in ["[[module OrphanedPages]]", "[[module WantedPages]]"] {
+        for source in [
+            "[[module OrphanedPages]]",
+            "[[module WantedPages]]",
+            "[[module BrokenRedirects]]",
+        ] {
             assert!(wikitext_requires_runtime_render(source));
             assert!(!wikitext_reads_url_arguments(source));
         }

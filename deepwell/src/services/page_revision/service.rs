@@ -45,6 +45,9 @@ use crate::services::render::{
 };
 use crate::services::score::ScoreValue;
 use crate::services::settings::NavigationPageWikitext;
+use crate::services::view::redirect::{
+    wikidot_redirect_connection_page_ref, wikidot_redirect_module_allowed,
+};
 use crate::services::{
     BlueprintPageService, LinkService, OutdateService, ParentService, RenderService,
     ScoreService, SettingsService, SiteService, TextService,
@@ -1106,6 +1109,11 @@ impl PageRevisionService {
         let (category_slug, page_slug) = split_category(slug);
         let current_page_data_form_values =
             parse_static_wikidot_data_form_values(&wikitext);
+        let redirect_page_ref = if wikidot_redirect_module_allowed(layout) {
+            wikidot_redirect_connection_page_ref(&wikitext, slug)
+        } else {
+            None
+        };
         let pagepath_backlinks = match BlueprintPageService::get_page_template(
             ctx,
             site_id,
@@ -1189,9 +1197,15 @@ impl PageRevisionService {
                 trace.map(|trace| (trace, CorpusRenderScope::Rerender)),
                 CorpusRenderStage::LinkUpdate,
             );
-            LinkService::update(ctx, site_id, page_id, &output.html_output.backlinks)
-                .await
-                .or_raise(make_error)?;
+            LinkService::update(
+                ctx,
+                site_id,
+                page_id,
+                &output.html_output.backlinks,
+                redirect_page_ref,
+            )
+            .await
+            .or_raise(make_error)?;
         }
 
         Ok(output)

@@ -378,7 +378,7 @@ static ADSENSEUNIT_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RUNTIME_MODULE_RESIDUAL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?is)\[\[module[ \t]+(?P<name>Redirect|NewPage|PagesByTag|LoginStatus|NaviBar|FooterBar|PageOptionsBottom|AdModuleAboveContent|AdModuleBelowContent|AdModuleAboveSidebar|AdModuleBelowSidebar|AdModuleBelowFooter)\b(?P<head>(?:[^\]"'\r\n]+|"[^"]*"|'[^']*')*)\]\]"#,
+        r#"(?is)\[\[module[ \t]+(?P<name>Redirect|NewPage|PagesByTag|BrokenRedirects|LoginStatus|NaviBar|FooterBar|PageOptionsBottom|AdModuleAboveContent|AdModuleBelowContent|AdModuleAboveSidebar|AdModuleBelowSidebar|AdModuleBelowFooter)\b(?P<head>(?:[^\]"'\r\n]+|"[^"]*"|'[^']*')*)\]\]"#,
     )
     .expect("runtime module residual expression is valid")
 });
@@ -714,7 +714,7 @@ async fn resolve_new_page_templates(
 }
 
 fn is_literal_runtime_module_residual(name: &str) -> bool {
-    ["Redirect", "NewPage", "PagesByTag"]
+    ["Redirect", "NewPage", "PagesByTag", "BrokenRedirects"]
         .iter()
         .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
