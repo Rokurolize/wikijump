@@ -4,6 +4,7 @@ wiki-page-category = danh mục: { $category }
 
 wiki-page-module-new-page-name = Tên trang mới
 wiki-page-module-search-all-query = Tìm kiếm trên tất cả các wiki
+wiki-page-module-rate-disabled = Tính năng đánh giá đã bị tắt đối với trang này.
 
 wiki-page-revision = phiên bản: { $revision }
 

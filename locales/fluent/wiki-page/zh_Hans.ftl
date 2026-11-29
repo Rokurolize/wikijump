@@ -4,6 +4,7 @@ wiki-page-category = 分类：{ $category }
 
 wiki-page-module-new-page-name = 新页面名称
 wiki-page-module-search-all-query = 搜索所有维基
+wiki-page-module-rate-disabled = 此页面已禁用评分。
 
 wiki-page-revision = 页面版本：{ $revision }
 

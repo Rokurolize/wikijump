@@ -65,8 +65,10 @@ use crate::services::relation::{
 use crate::services::render::{
     LegacyActionRegistry, MembershipActionRegistry, RenderOutput, RenderService,
     ViewablePageRef, compiled_generator_is_current, format_score_value,
-    has_theme_previewer_no_ui, render_manage_site_page_html,
-    view_decisions_for_scanned_pages, wikitext_has_manage_site_page_takeover,
+    has_theme_previewer_no_ui, localized_runtime_module_label,
+    render_disabled_rate_module, render_manage_site_page_html,
+    replace_rate_modules_with_disabled, view_decisions_for_scanned_pages,
+    wikitext_has_manage_site_page_takeover,
 };
 use crate::services::settings::{
     NavigationPageHtml, PageRatingSettings, PageRatingType, SettingsService,
@@ -1603,6 +1605,20 @@ impl ViewService {
                 )
                 .await
                 .or_raise(make_error)?;
+                let compiled_body_html = if page_rating.enabled {
+                    compiled_body_html
+                } else {
+                    let message = localized_runtime_module_label(
+                        ctx,
+                        locale_for_ftml(&site.locale),
+                        "wiki-page-module-rate-disabled",
+                        "Rating is disabled for this page.",
+                    );
+                    replace_rate_modules_with_disabled(
+                        &compiled_body_html,
+                        &render_disabled_rate_module(&message),
+                    )
+                };
                 let rate_actions = rate_browser_actions_for_page(
                     ctx,
                     &page,

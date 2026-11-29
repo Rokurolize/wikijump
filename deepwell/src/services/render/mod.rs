@@ -114,7 +114,9 @@ pub use self::membership_actions::{MembershipActionKind, MembershipActionRegistr
 pub use self::rate_actions::{
     RateActionRegistry, RateBrowserAction, RateBrowserActionRegistry,
 };
-pub(crate) use self::rate_module::format_score_value;
+pub(crate) use self::rate_module::{
+    format_score_value, render_disabled_rate_module, replace_rate_modules_with_disabled,
+};
 pub use self::render_dependency::{
     RenderDependencyClass, RenderDependencyClasses,
     classify_anonymous_render_dependencies, classify_render_dependencies,
@@ -126,6 +128,7 @@ pub(crate) use self::runtime_modules::has_theme_previewer_no_ui;
 pub(crate) use self::runtime_page_queries::CascadePageQueryCache;
 pub use self::runtime_page_queries::{ViewablePageRef, view_decisions_for_scanned_pages};
 pub use self::service::RenderService;
+pub(crate) use self::service::localized_runtime_module_label;
 pub(crate) use self::service::{
     CorpusReplayExpandedWikitext, CorpusReplayPreparationStage,
 };

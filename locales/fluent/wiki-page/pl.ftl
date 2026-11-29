@@ -4,6 +4,7 @@ wiki-page-category = kategoria: { $category }
 
 wiki-page-module-new-page-name = Nazwa nowej strony
 wiki-page-module-search-all-query = Szukaj we wszystkich wiki
+wiki-page-module-rate-disabled = Ocenianie jest wyłączone dla tej strony.
 
 wiki-page-revision = wersja: { $revision }
 

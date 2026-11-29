@@ -3890,7 +3890,7 @@ pub(super) fn escape_list_pages_html_attr(value: &str) -> String {
     escape_list_pages_html_text(value).replace('"', "&quot;")
 }
 
-pub(super) fn localized_runtime_module_label(
+pub(crate) fn localized_runtime_module_label(
     ctx: &ServiceContext<'_>,
     locale: &str,
     message_key: &str,
