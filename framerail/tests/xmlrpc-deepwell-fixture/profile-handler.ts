@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 
-import { fixtureState } from "./context.ts"
+import { fixtureState, requestContextHeaders } from "./context.ts"
 import { sendRpcError } from "./response.ts"
 
 const AVATAR_OWNER_SESSION_TOKEN = "fixture-authenticated-session-token"
@@ -46,6 +46,8 @@ export const handleProfileRpc = ({
       return undefined
     }
     fixtureState.pageWriteRequests.userEdit.push({
+      headers: requestContextHeaders(request),
+      params,
       paramKeys: Object.keys(params).sort()
     })
     if (params.email === "not-a-valid-email") {
@@ -69,6 +71,8 @@ export const handleProfileRpc = ({
       "name",
       "email",
       "locales",
+      "color_scheme",
+      "font_preference",
       "real_name",
       "gender",
       "birthday",
@@ -173,6 +177,8 @@ const userFound = (profile: {
         multi_factor_secret: null,
         multi_factor_recovery_codes: null,
         locales: ["en"],
+        color_scheme: "system",
+        font_preference: "default",
         avatar_s3_hash: profile.avatar ? AVATAR_HASH_BYTES : null,
         forum_signature: null,
         real_name: null,

@@ -315,3 +315,17 @@ account-settings =
     .password-reset-note = Yêu cầu liên kết đặt lại mật khẩu nếu bạn quên mật khẩu.
     .delete-account = Xóa tài khoản
     .delete-account-warning = Việc xóa tài khoản là vĩnh viễn. Các wiki của bạn vẫn được lưu trữ. Chúng tôi sẽ gửi liên kết xác nhận đến địa chỉ email của tài khoản. Hãy mở liên kết, sau đó xác nhận bằng mật khẩu của bạn.
+
+user-display-preferences =
+  .color-scheme = Bảng màu
+  .color-scheme-system = Theo hệ thống
+  .color-scheme-light = Sáng
+  .color-scheme-dark = Tối
+  .font = Phông chữ
+  .font-default = Mặc định
+  .font-open-dyslexic = OpenDyslexic
+  .font-open-dyslexic-note = Bản cài đặt này không kèm OpenDyslexic. Nếu phông chữ này đã được cài trên thiết bị của bạn thì nó sẽ được dùng; nếu không, một phông sans-serif hệ thống rộng sẽ được áp dụng.
+
+chrome-locale-switcher =
+  .label = Ngôn ngữ hiển thị
+  .switch = Chuyển ngôn ngữ

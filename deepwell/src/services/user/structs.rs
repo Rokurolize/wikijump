@@ -23,7 +23,7 @@ use crate::error::prelude::{Error, ErrorType, Result, StdResult};
 use crate::models::alias::Model as AliasModel;
 use crate::models::user::Model as WikijumpUserModel;
 use crate::models::wikidot_user::Model as WikidotUserModel;
-use crate::types::{Maybe, Reference, UserType};
+use crate::types::{Maybe, Reference, UserColorScheme, UserFontPreference, UserType};
 use ftml::data::{KarmaLevel, UserInfo};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
@@ -225,6 +225,8 @@ pub struct WikijumpUserOutput {
     #[serde(with = "time::serde::rfc3339::option")]
     pub email_validation_at: Option<OffsetDateTime>,
     pub locales: Vec<String>,
+    pub color_scheme: UserColorScheme,
+    pub font_preference: UserFontPreference,
     pub avatar_s3_hash: Option<Vec<u8>>,
     pub forum_signature: Option<String>,
     pub real_name: Option<String>,
@@ -265,6 +267,8 @@ impl WikijumpUserOutput {
             email_verified_at: user.email_verified_at,
             email_validation_at: user.email_validation_at,
             locales: user.locales,
+            color_scheme: user.color_scheme,
+            font_preference: user.font_preference,
             avatar_s3_hash: user.avatar_s3_hash,
             forum_signature: user.forum_signature,
             real_name: user.real_name,
@@ -432,6 +436,8 @@ fn output_test_user() -> WikijumpUserModel {
         multi_factor_recovery_codes: Some(vec![str!("recovery-code-sentinel")]),
         multi_factor_last_totp_step: None,
         locales: vec![str!("en")],
+        color_scheme: UserColorScheme::System,
+        font_preference: UserFontPreference::Default,
         avatar_s3_hash: None,
         forum_signature: None,
         real_name: None,
@@ -529,6 +535,8 @@ pub struct UpdateUserBody {
     pub email_verified: Maybe<bool>,
     pub password: Maybe<String>,
     pub locales: Maybe<Vec<String>>,
+    pub color_scheme: Maybe<UserColorScheme>,
+    pub font_preference: Maybe<UserFontPreference>,
     pub avatar_uploaded_blob_id: Maybe<Option<String>>,
     pub forum_signature: Maybe<Option<String>>,
     pub real_name: Maybe<Option<String>>,
@@ -707,6 +715,8 @@ fn user_serialization() {
             multi_factor_recovery_codes: None,
             multi_factor_last_totp_step: None,
             locales: vec![str!("en")],
+            color_scheme: crate::types::UserColorScheme::System,
+            font_preference: crate::types::UserFontPreference::Default,
             avatar_s3_hash: None,
             forum_signature: None,
             real_name: None,
@@ -741,6 +751,8 @@ fn user_serialization() {
   "locales": [
     "en"
   ],
+  "color_scheme": "system",
+  "font_preference": "default",
   "avatar_s3_hash": null,
   "forum_signature": null,
   "real_name": null,
@@ -775,6 +787,8 @@ fn user_serialization() {
             multi_factor_recovery_codes: None,
             multi_factor_last_totp_step: None,
             locales: vec![str!("en")],
+            color_scheme: crate::types::UserColorScheme::System,
+            font_preference: crate::types::UserFontPreference::Default,
             avatar_s3_hash: None,
             forum_signature: None,
             real_name: None,
@@ -809,6 +823,8 @@ fn user_serialization() {
   "locales": [
     "en"
   ],
+  "color_scheme": "system",
+  "font_preference": "default",
   "avatar_s3_hash": null,
   "forum_signature": null,
   "real_name": null,
@@ -848,6 +864,8 @@ fn user_serialization() {
             ]),
             multi_factor_last_totp_step: None,
             locales: vec![str!("fr"), str!("de")],
+            color_scheme: crate::types::UserColorScheme::System,
+            font_preference: crate::types::UserFontPreference::Default,
             avatar_s3_hash: Some(vec![0; 4]),
             forum_signature: None,
             real_name: Some(str!("Bot McMuffin")),
@@ -888,6 +906,8 @@ fn user_serialization() {
     "fr",
     "de"
   ],
+  "color_scheme": "system",
+  "font_preference": "default",
   "avatar_s3_hash": [
     0,
     0,

@@ -14,6 +14,7 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
       [
         "fixture-session-token",
         "fixture-authenticated-session-token",
+        "fixture-other-session-token",
         "fixture-owner-session-token"
       ].includes(rpcRequest.params.session_token))
   ) {
@@ -78,21 +79,31 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
                 locales: ["en"]
               }
             }
-          : rpcRequest.params.session_token === "fixture-authenticated-session-token"
+          : rpcRequest.params.session_token === "fixture-other-session-token"
             ? {
-                session_id: 6000008,
+                session_id: 6000011,
                 user: {
-                  user_id: 6000008,
-                  user_type: "regular",
-                  name: "Fixture Member",
-                  slug: "fixture-member",
-                  revision: fixtureState.authenticatedUser.revision,
-                  email_verified_at: fixtureState.authenticatedUser.email_verified_at,
-                  forum_signature: fixtureState.authenticatedUser.forum_signature,
-                  locales: [...fixtureState.authenticatedUser.locales]
+                  ...fixtureState.otherAuthenticatedUser,
+                  locales: [...fixtureState.otherAuthenticatedUser.locales]
                 }
               }
-            : null
+            : rpcRequest.params.session_token === "fixture-authenticated-session-token"
+              ? {
+                  session_id: 6000008,
+                  user: {
+                    user_id: 6000008,
+                    user_type: "regular",
+                    name: "Fixture Member",
+                    slug: "fixture-member",
+                    revision: fixtureState.authenticatedUser.revision,
+                    email_verified_at: fixtureState.authenticatedUser.email_verified_at,
+                    forum_signature: fixtureState.authenticatedUser.forum_signature,
+                    locales: [...fixtureState.authenticatedUser.locales],
+                    color_scheme: fixtureState.authenticatedUser.color_scheme,
+                    font_preference: fixtureState.authenticatedUser.font_preference
+                  }
+                }
+              : null
     }
   } else if (
     rpcRequest.method === "admin_view" &&
@@ -421,6 +432,18 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
           "register.legal-conjunction": "および",
           "register.legal-privacy": "プライバシーポリシー",
           "register.legal-suffix": "に同意したものとみなされます。",
+          settings: "設定",
+          "user-display-preferences.color-scheme": "配色",
+          "user-display-preferences.color-scheme-system": "システムに従う",
+          "user-display-preferences.color-scheme-light": "ライト",
+          "user-display-preferences.color-scheme-dark": "ダーク",
+          "user-display-preferences.font": "フォント",
+          "user-display-preferences.font-default": "既定",
+          "user-display-preferences.font-open-dyslexic": "OpenDyslexic",
+          "user-display-preferences.font-open-dyslexic-note":
+            "このインストールには OpenDyslexic は同梱されていません。",
+          "chrome-locale-switcher.label": "表示言語",
+          "chrome-locale-switcher.switch": "言語を切り替える",
           "wiki-auth-verify-email": "メールアドレスの確認",
           "password-recovery": "パスワードの復旧",
           "reset-password": "パスワードを再設定",
@@ -435,6 +458,18 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
         }
       : {
           "error-api.GENERIC": "Something went wrong with your request.",
+          settings: "Settings",
+          "user-display-preferences.color-scheme": "Color scheme",
+          "user-display-preferences.color-scheme-system": "Follow system",
+          "user-display-preferences.color-scheme-light": "Light",
+          "user-display-preferences.color-scheme-dark": "Dark",
+          "user-display-preferences.font": "Font",
+          "user-display-preferences.font-default": "Default",
+          "user-display-preferences.font-open-dyslexic": "OpenDyslexic",
+          "user-display-preferences.font-open-dyslexic-note":
+            "OpenDyslexic is not bundled in this installation.",
+          "chrome-locale-switcher.label": "Display language",
+          "chrome-locale-switcher.switch": "Switch language",
           "wiki-auth-verify-email": "Verify Email",
           "password-recovery": "Password Recovery",
           "reset-password": "Reset Password",

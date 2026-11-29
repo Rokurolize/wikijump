@@ -34,6 +34,9 @@ export interface UserGetOutput {
   deleted_at?: Nullable<string>
   is_deleted?: boolean
   karma?: number
+  locales?: string[]
+  color_scheme?: UserModel["color_scheme"]
+  font_preference?: UserModel["font_preference"]
 }
 
 export async function userGet(
@@ -67,6 +70,8 @@ interface UserEditParams {
   emailVerified?: Optional<boolean>
   password?: Optional<string>
   locales?: Optional<string[]>
+  colorScheme?: Optional<UserModel["color_scheme"]>
+  fontPreference?: Optional<UserModel["font_preference"]>
   avatar?: Optional<File>
   removeAvatar?: boolean
   forumSignature?: Optional<Nullable<string>>
@@ -84,7 +89,9 @@ const directUserEditFields = [
   ["name", "name"],
   ["email", "email"],
   ["emailVerified", "email_verified"],
-  ["password", "password"]
+  ["password", "password"],
+  ["colorScheme", "color_scheme"],
+  ["fontPreference", "font_preference"]
 ] as const
 
 const nullableUserEditFields = [
@@ -183,6 +190,8 @@ interface UserCreateInput {
   name: string
   email: string
   locales: string[]
+  color_scheme?: UserModel["color_scheme"]
+  font_preference?: UserModel["font_preference"]
   password: string
   ipAddress: string
   passcode?: string

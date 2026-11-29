@@ -854,6 +854,7 @@ export const handleArticleRpc = ({
         [
           "fixture-session-token",
           "fixture-authenticated-session-token",
+          "fixture-other-session-token",
           "fixture-owner-session-token"
         ].includes(rpcRequest.params.session_token))) &&
     isFixtureSiteId(rpcRequest.params.site_id) &&
@@ -990,18 +991,20 @@ export const handleArticleRpc = ({
     return undefined
   }
 
-  if (
-    rpcRequest.method === "article_view" &&
-    rpcRequest.params.session_token === "fixture-authenticated-session-token"
-  ) {
-    result.user_session = {
-      session_id: 6000008,
-      user: {
-        user_id: 6000008,
-        user_type: "regular",
-        name: "Fixture Member",
-        slug: "fixture-member",
-        locales: ["en"]
+  if (rpcRequest.method === "article_view") {
+    const sessionUser =
+      rpcRequest.params.session_token === "fixture-authenticated-session-token"
+        ? fixtureState.authenticatedUser
+        : rpcRequest.params.session_token === "fixture-other-session-token"
+          ? fixtureState.otherAuthenticatedUser
+          : null
+    if (sessionUser) {
+      result.user_session = {
+        session_id: sessionUser.user_id,
+        user: {
+          ...sessionUser,
+          locales: [...sessionUser.locales]
+        }
       }
     }
   }

@@ -143,6 +143,8 @@ test("user settings bind persistence to the server session actor", async () => {
         bypass_filter: false,
         forum_signature: null,
         locales: ["ja-JP", "en-US"],
+        color_scheme: "system",
+        font_preference: "default",
         expected_user_revision: 3
       },
       context: {

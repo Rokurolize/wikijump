@@ -21,11 +21,20 @@
     footerAnonymous = false,
     license,
     bottomToolbar,
-    showCloseMenu = true
+    showCloseMenu = true,
+    userColorScheme = "system",
+    userFontPreference = "default"
   } = $props()
 </script>
 
-<div id="skrollr-body" data-sveltekit-reload use:wikidotCollapsibles>
+<div
+  id="skrollr-body"
+  class:user-color-scheme-light={userColorScheme === "light"}
+  class:user-color-scheme-dark={userColorScheme === "dark"}
+  class:user-font-open-dyslexic={userFontPreference === "open-dyslexic"}
+  data-sveltekit-reload
+  use:wikidotCollapsibles
+>
   <a {...pageTopAnchorAttributes}></a>
   <div id="container-wrap-wrap">
     <div id="container-wrap">
