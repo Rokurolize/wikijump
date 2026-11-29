@@ -11,6 +11,7 @@
   import PermissionsSettings from "./PermissionsSettings.svelte"
   import LicenseSettings from "./LicenseSettings.svelte"
   import LayoutSettings from "./LayoutSettings.svelte"
+  import MemberManagementSettings from "./MemberManagementSettings.svelte"
   import MembershipSettings from "./MembershipSettings.svelte"
   import NavigationSettings from "./NavigationSettings.svelte"
   import PlatformSettings from "./PlatformSettings.svelte"
@@ -35,6 +36,7 @@
 <ThemeSettings {data} />
 <ToolbarSettings {data} />
 <MembershipSettings {data} />
+<MemberManagementSettings {data} actionData={form} />
 <InvitationsSettings />
 <AutonumberSettings {data} />
 <NavigationSettings {data} />

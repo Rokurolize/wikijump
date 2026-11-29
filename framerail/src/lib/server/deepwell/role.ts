@@ -153,3 +153,50 @@ export async function roleUpdatePermissions(
     context
   )
 }
+
+export async function userRoleGrant(
+  input: {
+    siteId: number
+    userId: number
+    roleId: number
+    assigningUserId: number
+    ipAddress: string
+  },
+  context: RequestContext = {}
+): Promise<unknown> {
+  return client.request(
+    "user_role_grant",
+    {
+      site_id: input.siteId,
+      user_id: input.userId,
+      role_id: input.roleId,
+      assigning_user_id: input.assigningUserId,
+      expires_at: null,
+      ip_address: input.ipAddress
+    },
+    context
+  )
+}
+
+export async function userRoleRevoke(
+  input: {
+    siteId: number
+    userId: number
+    roleId: number
+    revokingUserId: number
+    ipAddress: string
+  },
+  context: RequestContext = {}
+): Promise<unknown> {
+  return client.request(
+    "user_role_revoke",
+    {
+      site_id: input.siteId,
+      user_id: input.userId,
+      role_id: input.roleId,
+      revoking_user_id: input.revokingUserId,
+      ip_address: input.ipAddress
+    },
+    context
+  )
+}

@@ -118,6 +118,7 @@ before(async () => {
     if (method === "site_domain") return "test.wikijump.dev.localhost"
     if (method === "custom_domain_list") return []
     if (method === "list_site_roles") return []
+    if (method === "member_list") return { members: [], total: 0, offset: 0, limit: 25 }
     if (method === "translate") return {}
     throw new Error(`Unexpected Deepwell method ${method}`)
   }

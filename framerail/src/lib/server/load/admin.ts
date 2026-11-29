@@ -7,6 +7,10 @@ import { isGoogleAnalyticsProfile } from "$lib/site-settings.js"
 
 import { authGetSession } from "$lib/server/auth/get-session"
 import {
+  isNotAuthenticatedError,
+  isPermissionDeniedError
+} from "$lib/server/deepwell/public-error"
+import {
   siteBanGet,
   siteBanRemove,
   siteBanSet,
@@ -25,6 +29,8 @@ import {
   roleDelete,
   roleUpdateInfo,
   roleUpdatePermissions,
+  userRoleGrant,
+  userRoleRevoke,
   type DecoratedRolePermission,
   type RoleModel,
   type RolePermission
@@ -46,6 +52,8 @@ import {
   siteUpdate
 } from "$lib/server/deepwell/admin"
 import {
+  memberList,
+  memberRemove,
   membershipApplicationList,
   membershipApplicationReview
 } from "$lib/server/deepwell/membership"
@@ -95,6 +103,7 @@ export async function loadAdminPage(
 ) {
   const { siteId } = loadSiteInfo(request.headers)
   const sessionToken = cookies.get("wikijump_token")
+  const membersOffset = requestedMembersOffset(request)
 
   const parentData = await preloadData()
   const locales = parentData.locales
@@ -137,7 +146,29 @@ export async function loadAdminPage(
       "site-info.layout": {},
       "wiki-page-layout.default": {},
       "wiki-page-layout.wikidot": {},
-      "wiki-page-layout.wikijump": {}
+      "wiki-page-layout.wikijump": {},
+      "admin-members.heading": {},
+      "admin-members.empty": {},
+      "admin-members.user": {},
+      "admin-members.joined": {},
+      "admin-members.join-state": {},
+      "admin-members.roles": {},
+      "admin-members.actions": {},
+      "admin-members.join-state-created-site": {},
+      "admin-members.join-state-self-joined": {},
+      "admin-members.join-state-password": {},
+      "admin-members.join-state-accepted": {},
+      "admin-members.join-state-invitation": {},
+      "admin-members.join-state-imported": {},
+      "admin-members.save-roles": {},
+      "admin-members.remove-member": {},
+      "admin-members.remove-reason": {},
+      "admin-members.no-assignable-roles": {},
+      "admin-members.role-expires": {},
+      "admin-members.showing": {},
+      "admin-members.previous": {},
+      "admin-members.next": {},
+      "admin-members.deleted-user": {}
     }
   }
 
@@ -209,13 +240,23 @@ export async function loadAdminPage(
       : []
 
   const adminContext = sessionToken ? { sessionToken, siteId } : null
-  const [siteAuthority, customDomains, roles] = adminContext
+  const loadSiteMembers = async () => {
+    if (!adminContext) return null
+    try {
+      return await memberList(siteId, membersOffset, MEMBER_LIST_PAGE_SIZE, adminContext)
+    } catch (error) {
+      if (isPermissionDeniedError(error) || isNotAuthenticatedError(error)) return null
+      throw error
+    }
+  }
+  const [siteAuthority, customDomains, roles, siteMembers] = adminContext
     ? await Promise.all([
         siteDomain(siteId, adminContext),
         customDomainList(siteId, adminContext),
-        listSiteRoles(siteId, adminContext)
+        listSiteRoles(siteId, adminContext),
+        loadSiteMembers()
       ])
-    : ["", [], []]
+    : ["", [], [], null]
   const rolePermissions: DecoratedRolePermission[][] = adminContext
     ? await Promise.all(
         roles.map((role) =>
@@ -272,6 +313,7 @@ export async function loadAdminPage(
     customDomains,
     roles,
     rolePermissions,
+    siteMembers,
     categories: response.type === "site_found" ? response.data.categories : [],
     pageTemplates: response.type === "site_found" ? response.data.page_templates : [],
     isPlatformStaff,
@@ -688,6 +730,31 @@ function submittedText(data: FormData, name: string): string {
 function submittedInteger(data: FormData, name: string): number {
   const value = Number(data.get(name))
   return Number.isSafeInteger(value) ? value : -1
+}
+
+function submittedUserId(data: FormData): number {
+  const value = Number(data.get("userId"))
+  return Number.isSafeInteger(value) && value > 0 ? value : 0
+}
+
+function submittedIntegerList(data: FormData, name: string): number[] {
+  return [
+    ...new Set(
+      data
+        .getAll(name)
+        .map((value) => Number(value))
+        .filter((value) => Number.isSafeInteger(value) && value > 0)
+    )
+  ]
+}
+
+const MEMBER_LIST_PAGE_SIZE = 25
+
+function requestedMembersOffset(request: Request): number {
+  const raw = new URL(request.url).searchParams.get("membersOffset")
+  if (raw === null) return 0
+  const offset = Number(raw)
+  return Number.isSafeInteger(offset) && offset > 0 ? offset : 0
 }
 
 function submittedRevision(data: FormData, name: string): number {
@@ -1118,6 +1185,124 @@ export async function toolbarAction({
     return { form, res }
   } catch (error) {
     return failForActionError(error, { form })
+  }
+}
+
+export async function memberRolesAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    memberManagement: true,
+    siteId: submittedInteger(data, "siteId"),
+    userId: submittedUserId(data),
+    roleIds: submittedIntegerList(data, "roleIds")
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to manage members"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const session = requireActionSession(await authGetSession(sessionToken))
+    const context = { sessionToken, siteId }
+    if (form.userId === 0) {
+      return fail(400, { ...form, message: "Invalid member." })
+    }
+    const [roles, roster] = await Promise.all([
+      listSiteRoles(siteId, context),
+      memberList(siteId, 0, 1, context, form.userId)
+    ])
+    const member = roster.members.find((entry) => entry.user_id === form.userId)
+    if (!member) {
+      return fail(400, { ...form, message: "Membership not found." })
+    }
+    const assignableRoles = roles.filter((role) => !role.is_virtual)
+    const assignableRoleIds = new Set(assignableRoles.map((role) => role.role_id))
+    if (form.roleIds.some((roleId) => !assignableRoleIds.has(roleId))) {
+      throw new PageActionContextMismatchError("Permission denied.")
+    }
+
+    const desiredRoleIds = new Set(form.roleIds)
+    const currentRoleIds = new Set(member.roles.map((role) => role.role_id))
+    for (const role of assignableRoles) {
+      const desired = desiredRoleIds.has(role.role_id)
+      const current = currentRoleIds.has(role.role_id)
+      if (desired && !current) {
+        await userRoleGrant(
+          {
+            siteId,
+            userId: form.userId,
+            roleId: role.role_id,
+            assigningUserId: session.user_id,
+            ipAddress: getClientAddress()
+          },
+          context
+        )
+      } else if (!desired && current) {
+        await userRoleRevoke(
+          {
+            siteId,
+            userId: form.userId,
+            roleId: role.role_id,
+            revokingUserId: session.user_id,
+            ipAddress: getClientAddress()
+          },
+          context
+        )
+      }
+    }
+    return { ...form, res: true }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function memberRemoveAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    memberManagement: true,
+    siteId: submittedInteger(data, "siteId"),
+    userId: submittedUserId(data),
+    reason: submittedText(data, "reason")
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to manage members"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const session = requireActionSession(await authGetSession(sessionToken))
+    if (form.userId === 0 || form.reason.length === 0 || form.reason.length > 200) {
+      return fail(400, { ...form, message: "Invalid member removal details." })
+    }
+    const res = await memberRemove(
+      {
+        siteId,
+        userId: form.userId,
+        removedBy: session.user_id,
+        reason: form.reason,
+        ipAddress: getClientAddress()
+      },
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
   }
 }
 

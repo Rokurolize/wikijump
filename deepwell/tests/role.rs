@@ -1777,3 +1777,131 @@ async fn role_reparent_subset_violation_rejected() {
 
     reparent_role(&runner, f.site_id, smaller.role_id, bigger.role_id).await;
 }
+
+#[tokio::test]
+async fn member_list_is_authorized_windowed_and_includes_join_state_and_roles() {
+    let mut runner = TestRunner::setup().await;
+    let f = RoleFixture::setup(&mut runner).await;
+    let role = create_role_via_service_bypassing_endpoint_validation(
+        &runner, f.site_id, "Member", None,
+    )
+    .await;
+    let membership_metadata = json!({
+        "accepted": {
+            "cause": "accepted",
+            "user_id": f.user_id,
+        },
+    });
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(f.user_id),
+        ..Default::default()
+    });
+    run_endpoint!(
+        runner,
+        membership_set,
+        json!({
+            "site_id": f.site_id,
+            "user_id": f.target_user_id,
+            "metadata": membership_metadata,
+            "created_by": SYSTEM_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    run_endpoint!(
+        runner,
+        grant_role_to_user,
+        json!({
+            "site_id": f.site_id,
+            "user_id": f.target_user_id,
+            "role_id": role.role_id,
+            "assigning_user_id": SYSTEM_USER_ID,
+            "expires_at": null,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let first_page = run_endpoint!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "offset": 0,
+            "limit": 1,
+        }),
+    );
+    assert_eq!(first_page.total, 2);
+    assert_eq!(first_page.members.len(), 1);
+    assert_eq!(first_page.offset, 0);
+    assert_eq!(first_page.limit, 1);
+
+    let second_page = run_endpoint!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "offset": 1,
+            "limit": 1,
+        }),
+    );
+    assert_eq!(second_page.total, 2);
+    assert_eq!(second_page.members.len(), 1);
+    let target = &second_page.members[0];
+    assert_eq!(target.user_id, f.target_user_id);
+    assert!(!target.user_name.as_deref().unwrap_or_default().is_empty());
+    assert!(!target.user_slug.as_deref().unwrap_or_default().is_empty());
+    assert_eq!(
+        target.accepted,
+        SiteMemberAccepted::Accepted(f.user_id),
+        "the roster should expose the stored membership acceptance state",
+    );
+    assert_eq!(target.roles.len(), 1);
+    assert_eq!(target.roles[0].role_id, role.role_id);
+    assert_eq!(target.roles[0].name, "Member");
+
+    let filtered = run_endpoint!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": f.target_user_id,
+            "offset": 0,
+            "limit": 25,
+        }),
+    );
+    assert_eq!(filtered.total, 1);
+    assert_eq!(filtered.members[0].user_id, f.target_user_id);
+
+    runner.set_request_context(RequestContext::default());
+    let error = run_endpoint_err!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "offset": 0,
+            "limit": 25,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::NotAuthenticated);
+
+    let n = next_n();
+    let unauthorized_user_id = create_test_user(&runner, n, "member-list-denied").await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(unauthorized_user_id),
+        ..Default::default()
+    });
+    let error = run_endpoint_err!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "offset": 0,
+            "limit": 25,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+}

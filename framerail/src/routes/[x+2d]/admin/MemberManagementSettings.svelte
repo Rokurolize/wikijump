@@ -1,0 +1,284 @@
+<script lang="ts">
+  import { resolve } from "$app/paths"
+
+  import type { SiteMemberAccepted } from "$lib/server/deepwell/membership"
+  import type { PageProps } from "./$types"
+
+  let { data, actionData = null }: { data: PageProps["data"]; actionData?: unknown } =
+    $props()
+
+  type MemberLabelKey =
+    | "admin-members"
+    | "admin-members.heading"
+    | "admin-members.empty"
+    | "admin-members.user"
+    | "admin-members.joined"
+    | "admin-members.join-state"
+    | "admin-members.roles"
+    | "admin-members.actions"
+    | "admin-members.join-state-created-site"
+    | "admin-members.join-state-self-joined"
+    | "admin-members.join-state-password"
+    | "admin-members.join-state-accepted"
+    | "admin-members.join-state-invitation"
+    | "admin-members.join-state-imported"
+    | "admin-members.save-roles"
+    | "admin-members.remove-member"
+    | "admin-members.remove-reason"
+    | "admin-members.no-assignable-roles"
+    | "admin-members.role-expires"
+    | "admin-members.showing"
+    | "admin-members.previous"
+    | "admin-members.next"
+    | "admin-members.deleted-user"
+
+  function label(key: MemberLabelKey): string {
+    return data.internationalization[key] ?? key
+  }
+
+  function joinStateLabel(accepted: SiteMemberAccepted): string {
+    switch (accepted.cause) {
+      case "created_site":
+        return label("admin-members.join-state-created-site")
+      case "self_joined":
+        return label("admin-members.join-state-self-joined")
+      case "password":
+        return label("admin-members.join-state-password")
+      case "accepted":
+        return label("admin-members.join-state-accepted")
+      case "invitation":
+        return label("admin-members.join-state-invitation")
+      case "imported":
+        return label("admin-members.join-state-imported")
+    }
+  }
+
+  function actionMessage(actionData: unknown): string | null {
+    if (!actionData || typeof actionData !== "object") return null
+    if (!("memberManagement" in actionData) || !("message" in actionData)) return null
+    return typeof actionData.message === "string" ? actionData.message : null
+  }
+
+  const memberActionMessage = $derived(actionMessage(actionData))
+  const emptySiteMembers = { members: [], total: 0, offset: 0, limit: 25 }
+  const siteMembers = $derived(data.siteMembers ?? emptySiteMembers)
+  const assignableRoles = $derived(data.roles.filter((role) => !role.is_virtual))
+  const firstMember = $derived(
+    siteMembers.members.length === 0 ? 0 : siteMembers.offset + 1
+  )
+  const lastMember = $derived(
+    Math.min(siteMembers.offset + siteMembers.members.length, siteMembers.total)
+  )
+  const hasPreviousMembers = $derived(siteMembers.offset > 0)
+  const hasNextMembers = $derived(
+    siteMembers.offset + siteMembers.limit < siteMembers.total
+  )
+  const previousMembersOffset = $derived(
+    Math.max(0, siteMembers.offset - siteMembers.limit)
+  )
+  const nextMembersOffset = $derived(siteMembers.offset + siteMembers.limit)
+</script>
+
+{#if data.siteMembers !== null}
+  <section id="wikidot-member-management" class="admin-section">
+    <div class="page-header"><h2>{label("admin-members.heading")}</h2></div>
+    {#if memberActionMessage}
+      <div class="wj-error-panel">
+        <p>{memberActionMessage}</p>
+      </div>
+    {/if}
+
+    {#if siteMembers.members.length === 0}
+      <p>{label("admin-members.empty")}</p>
+    {:else}
+      <div class="member-pagination">
+        <span>
+          {label("admin-members.showing")}
+          {firstMember}-{lastMember} / {siteMembers.total}
+        </span>
+        <span class="member-pagination-links">
+          {#if hasPreviousMembers}
+            <a href="{resolve('-/admin')}?membersOffset={previousMembersOffset}">
+              {label("admin-members.previous")}
+            </a>
+          {/if}
+          {#if hasNextMembers}
+            <a href="{resolve('-/admin')}?membersOffset={nextMembersOffset}">
+              {label("admin-members.next")}
+            </a>
+          {/if}
+        </span>
+      </div>
+      <div class="member-table-wrapper">
+        <table class="member-table">
+          <thead>
+            <tr>
+              <th>{label("admin-members.user")}</th>
+              <th>{label("admin-members.joined")}</th>
+              <th>{label("admin-members.join-state")}</th>
+              <th>{label("admin-members.roles")}</th>
+              <th>{label("admin-members.actions")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each siteMembers.members as member (member.user_id)}
+              <tr data-member-user-id={member.user_id}>
+                <td>
+                  {#if member.user_slug === null}
+                    <span>{label("admin-members.deleted-user")}</span>
+                  {:else}
+                    <a href={resolve(`-/user/${member.user_slug}`)}>{member.user_name}</a>
+                  {/if}
+                  <span class="member-user-id">({member.user_id})</span>
+                </td>
+                <td>
+                  <time datetime={member.joined_at}>{member.joined_at.slice(0, 10)}</time>
+                </td>
+                <td>{joinStateLabel(member.accepted)}</td>
+                <td>
+                  {#if member.roles.length !== 0}
+                    <div class="member-current-roles">
+                      {#each member.roles as memberRole (memberRole.role_id)}
+                        <span>{memberRole.name}</span>
+                      {/each}
+                    </div>
+                  {/if}
+                  {#if assignableRoles.length === 0}
+                    {label("admin-members.no-assignable-roles")}
+                  {:else}
+                    <form class="member-roles-form" action="?/memberRoles" method="POST">
+                      <input name="siteId" type="hidden" value={data.site.site_id} />
+                      <input name="userId" type="hidden" value={member.user_id} />
+                      <span class="member-role-options">
+                        {#each assignableRoles as role (role.role_id)}
+                          <label class="checkbox-label">
+                            <input
+                              type="checkbox"
+                              name="roleIds"
+                              value={role.role_id}
+                              checked={member.roles.some(
+                                (memberRole) => memberRole.role_id === role.role_id
+                              )}
+                            />
+                            {role.name}
+                          </label>
+                        {/each}
+                      </span>
+                      <button class="btn btn-primary btn-small" type="submit">
+                        {label("admin-members.save-roles")}
+                      </button>
+                    </form>
+                    {#if member.roles.some((role) => role.expires_at !== null)}
+                      <div class="member-role-expiry">
+                        {#each member.roles.filter((role) => role.expires_at !== null) as role (role.role_id)}
+                          <span>
+                            {role.name}
+                            {label("admin-members.role-expires")}
+                            {role.expires_at?.slice(0, 10)}
+                          </span>
+                        {/each}
+                      </div>
+                    {/if}
+                  {/if}
+                </td>
+                <td>
+                  <form class="member-remove-form" action="?/memberRemove" method="POST">
+                    <input name="siteId" type="hidden" value={data.site.site_id} />
+                    <input name="userId" type="hidden" value={member.user_id} />
+                    <label
+                      class="control-label"
+                      for="member-remove-reason-{member.user_id}"
+                    >
+                      {label("admin-members.remove-reason")}
+                    </label>
+                    <input
+                      id="member-remove-reason-{member.user_id}"
+                      class="text"
+                      name="reason"
+                      type="text"
+                      maxlength="200"
+                      required
+                    />
+                    <button class="btn btn-danger btn-small" type="submit">
+                      {label("admin-members.remove-member")}
+                    </button>
+                  </form>
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
+  </section>
+{/if}
+
+<style>
+  .member-pagination {
+    display: flex;
+    gap: 1rem;
+    justify-content: space-between;
+    margin-bottom: 0.75rem;
+  }
+
+  .member-pagination-links {
+    display: flex;
+    gap: 0.75rem;
+  }
+
+  .member-table-wrapper {
+    overflow-x: auto;
+  }
+
+  .member-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .member-table th,
+  .member-table td {
+    padding: 0.5rem;
+    vertical-align: top;
+    text-align: left;
+    border-bottom: 1px solid #ccc;
+  }
+
+  .member-user-id {
+    color: #666;
+  }
+
+  .member-roles-form,
+  .member-remove-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    align-items: flex-start;
+  }
+
+  .member-role-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+  }
+
+  .member-current-roles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .member-current-roles span {
+    padding: 0.1rem 0.35rem;
+    background: #eee;
+    border-radius: 0.25rem;
+  }
+
+  .member-role-expiry {
+    display: flex;
+    flex-direction: column;
+    margin-top: 0.5rem;
+    font-size: 0.9em;
+    color: #666;
+  }
+</style>

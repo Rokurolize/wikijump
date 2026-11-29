@@ -114,6 +114,62 @@ export const fixtureState = {
   userCreateRequests: [] as Record<string, unknown>[],
   emailVerifyIssueRequests: [] as Record<string, unknown>[],
   siteCreateRequests: [] as Record<string, unknown>[],
+  memberManagement: {
+    roles: [
+      {
+        role_id: 701,
+        site_id: 6000005,
+        name: "Moderator",
+        description: "Moderates fixture members",
+        from_wikidot: false,
+        is_virtual: false,
+        parent_role_id: null,
+        revision: 1,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: null,
+        deleted_at: null
+      },
+      {
+        role_id: 702,
+        site_id: 6000005,
+        name: "Member",
+        description: "Ordinary fixture member",
+        from_wikidot: false,
+        is_virtual: false,
+        parent_role_id: null,
+        revision: 1,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: null,
+        deleted_at: null
+      }
+    ],
+    members: [
+      {
+        user_id: 123,
+        user_name: "Rokurokubi",
+        user_slug: "rokurokubi",
+        joined_at: "2026-01-01T00:00:00Z",
+        accepted: { cause: "created_site" },
+        roles: []
+      },
+      {
+        user_id: 6000008,
+        user_name: "Fixture Member",
+        user_slug: "fixture-member",
+        joined_at: "2026-01-02T00:00:00Z",
+        accepted: { cause: "self_joined" },
+        roles: [
+          {
+            role_id: 702,
+            name: "Member",
+            assigned_at: "2026-01-02T00:00:00Z",
+            expires_at: null
+          }
+        ]
+      }
+    ],
+    requests: [] as RecordedRpcRequest[]
+  },
   lastCreatedSiteSlug: null as string | null,
   fileRequests: {
     blobUpload: [],

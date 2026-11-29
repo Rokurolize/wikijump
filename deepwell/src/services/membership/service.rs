@@ -12,17 +12,21 @@
 
 use super::structs::{
     AcceptMembershipEmailInvitation, CreateMembershipEmailInvitation, JoinActorState,
-    JoinMembership, JoinModuleState, MembershipApplicationData,
+    JoinMembership, JoinModuleState, ListSiteMembers, MembershipApplicationData,
     MembershipApplicationOutcome, MembershipApplicationReviewDecision,
     MembershipApplicationStatus, MembershipApplicationView,
     MembershipEmailInvitationListView, MembershipEmailInvitationOutcome,
     MembershipEmailInvitationView, MembershipJoinOutcome, MembershipPasswordOutcome,
-    MembershipPolicy, ReviewMembershipApplication, SubmitMembershipApplication,
+    MembershipPolicy, ReviewMembershipApplication, SiteMemberListView,
+    SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
     SubmitMembershipPassword,
 };
 use crate::constants::ADMIN_USER_ID;
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
+use crate::models::relation::{self, Entity as RelationEntry};
+use crate::models::role::{self, Entity as Role};
 use crate::models::site::{Entity as Site, Model as SiteModel};
+use crate::models::user_role::{self, Entity as UserRole};
 use crate::services::action_throttle::{
     MEMBERSHIP_PASSWORD_THROTTLE, MEMBERSHIP_SELF_JOIN_THROTTLE,
 };
@@ -38,7 +42,8 @@ use crate::services::{
 };
 use crate::types::{Action, Permission, Reference, RelationType, Resource};
 use sea_orm::{
-    ConnectionTrait, EntityTrait, FromQueryResult, QuerySelect, Statement, Value,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement, Value,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -848,6 +853,156 @@ WHERE invitation_id = $1 AND accepted = FALSE
             });
         }
         Ok(applications)
+    }
+
+    pub async fn list_members(
+        ctx: &ServiceContext<'_>,
+        input: ListSiteMembers,
+    ) -> Result<SiteMemberListView> {
+        let make_error = || {
+            Error::new(
+                format!("failed to list members for site ID {}", input.site_id),
+                ErrorType::SiteMembership,
+            )
+        };
+        let limit = input.limit.unwrap_or(25).clamp(1, 100);
+        let offset = input.offset.unwrap_or(0);
+        let txn = ctx.transaction();
+        let member_filter = || {
+            let mut condition = Condition::all()
+                .add(relation::Column::RelationType.eq(RelationType::SiteMember))
+                .add(
+                    relation::Column::DestType.eq(crate::types::RelationObjectType::Site),
+                )
+                .add(relation::Column::DestId.eq(input.site_id))
+                .add(
+                    relation::Column::FromType.eq(crate::types::RelationObjectType::User),
+                )
+                .add(relation::Column::OverwrittenAt.is_null())
+                .add(relation::Column::DeletedAt.is_null());
+            if let Some(user_id) = input.user_id {
+                condition = condition.add(relation::Column::FromId.eq(user_id));
+            }
+            condition
+        };
+        let total = RelationEntry::find()
+            .filter(member_filter())
+            .count(txn)
+            .await
+            .or_raise(make_error)?;
+        let relations = RelationEntry::find()
+            .filter(member_filter())
+            .order_by_asc(relation::Column::CreatedAt)
+            .order_by_asc(relation::Column::RelationId)
+            .offset(offset)
+            .limit(limit)
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+
+        let user_ids = relations
+            .iter()
+            .map(|relation| relation.from_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut identities =
+            UserService::get_public_identities_or_tombstones(ctx, &user_ids)
+                .await
+                .or_raise(make_error)?;
+        let assignments = if user_ids.is_empty() {
+            Vec::new()
+        } else {
+            UserRole::find()
+                .filter(
+                    Condition::all()
+                        .add(user_role::Column::SiteId.eq(input.site_id))
+                        .add(user_role::Column::UserId.is_in(user_ids.iter().copied()))
+                        .add(user_role::Column::DeletedAt.is_null())
+                        .add(
+                            Condition::any()
+                                .add(user_role::Column::ExpiresAt.is_null())
+                                .add(
+                                    user_role::Column::ExpiresAt.gt(crate::utils::now()),
+                                ),
+                        ),
+                )
+                .all(txn)
+                .await
+                .or_raise(make_error)?
+        };
+        let role_ids = assignments
+            .iter()
+            .map(|assignment| assignment.role_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        let roles = if role_ids.is_empty() {
+            Vec::new()
+        } else {
+            Role::find()
+                .filter(
+                    Condition::all()
+                        .add(role::Column::RoleId.is_in(role_ids.iter().copied()))
+                        .add(role::Column::DeletedAt.is_null()),
+                )
+                .all(txn)
+                .await
+                .or_raise(make_error)?
+        };
+        let role_names = roles
+            .into_iter()
+            .map(|role| (role.role_id, role.name))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut roles_by_user: std::collections::BTreeMap<i64, Vec<SiteMemberRoleView>> =
+            std::collections::BTreeMap::new();
+        for assignment in assignments {
+            let Some(name) = role_names.get(&assignment.role_id) else {
+                continue;
+            };
+            roles_by_user.entry(assignment.user_id).or_default().push(
+                SiteMemberRoleView {
+                    role_id: assignment.role_id,
+                    name: name.clone(),
+                    assigned_at: assignment.assigned_at,
+                    expires_at: assignment.expires_at,
+                },
+            );
+        }
+        for roles in roles_by_user.values_mut() {
+            roles.sort_by(|left, right| {
+                left.name
+                    .cmp(&right.name)
+                    .then(left.role_id.cmp(&right.role_id))
+            });
+        }
+
+        let mut members = Vec::with_capacity(relations.len());
+        for relation in relations {
+            let Some(identity) = identities.remove(&relation.from_id) else {
+                return Err(make_error().into());
+            };
+            let metadata: SiteMemberData =
+                serde_json::from_value(relation.metadata).or_raise(make_error)?;
+            members.push(SiteMemberView {
+                user_id: relation.from_id,
+                user_name: identity
+                    .as_ref()
+                    .map(|identity| identity.user_name.to_string()),
+                user_slug: identity
+                    .as_ref()
+                    .map(|identity| identity.user_slug.to_string()),
+                joined_at: relation.created_at,
+                accepted: metadata.accepted,
+                roles: roles_by_user
+                    .get(&relation.from_id)
+                    .cloned()
+                    .unwrap_or_default(),
+            });
+        }
+
+        Ok(SiteMemberListView {
+            members,
+            total,
+            offset,
+            limit,
+        })
     }
 
     pub async fn list_email_invitations(

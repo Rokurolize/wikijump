@@ -199,6 +199,137 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
       data: { html: "Unauthorized: site manager permissions are required." }
     }
   } else if (
+    rpcRequest.method === "site_domain" &&
+    Array.isArray(rpcRequest.params) &&
+    rpcRequest.params[0] === 6000005
+  ) {
+    result = "scp-wiki.wikijump.localhost"
+  } else if (
+    rpcRequest.method === "custom_domain_list" &&
+    hasExactKeys(rpcRequest.params, ["site_id"]) &&
+    rpcRequest.params.site_id === 6000005
+  ) {
+    result = []
+  } else if (
+    rpcRequest.method === "list_site_roles" &&
+    hasExactKeys(rpcRequest.params, ["site_id"]) &&
+    rpcRequest.params.site_id === 6000005
+  ) {
+    result = fixtureState.memberManagement.roles
+  } else if (
+    rpcRequest.method === "get_decorated_role_permissions" &&
+    rpcRequest.params?.site_id === 6000005
+  ) {
+    result = []
+  } else if (
+    rpcRequest.method === "member_list" &&
+    hasExactKeys(rpcRequest.params, ["site_id", "user_id", "offset", "limit"]) &&
+    rpcRequest.params.site_id === 6000005
+  ) {
+    const allMembers = fixtureState.memberManagement.members.filter(
+      (member) =>
+        rpcRequest.params.user_id === null || member.user_id === rpcRequest.params.user_id
+    )
+    result = {
+      members: allMembers.slice(
+        rpcRequest.params.offset,
+        rpcRequest.params.offset + rpcRequest.params.limit
+      ),
+      total: allMembers.length,
+      offset: rpcRequest.params.offset,
+      limit: rpcRequest.params.limit
+    }
+  } else if (
+    rpcRequest.method === "user_role_grant" &&
+    rpcRequest.params?.site_id === 6000005
+  ) {
+    fixtureState.memberManagement.requests.push({
+      headers: {},
+      params: rpcRequest.params
+    })
+    const role = fixtureState.memberManagement.roles.find(
+      (entry) => entry.role_id === rpcRequest.params.role_id
+    )
+    const member = fixtureState.memberManagement.members.find(
+      (entry) => entry.user_id === rpcRequest.params.user_id
+    )
+    if (!role || !member) return undefined
+    if (!member.roles.some((entry) => entry.role_id === role.role_id)) {
+      member.roles.push({
+        role_id: role.role_id,
+        name: role.name,
+        assigned_at: "2026-01-03T00:00:00Z",
+        expires_at: null
+      })
+    }
+    result = {
+      user_id: member.user_id,
+      role_id: role.role_id,
+      site_id: 6000005,
+      assigned_at: "2026-01-03T00:00:00Z",
+      assigned_by: rpcRequest.params.assigning_user_id,
+      expires_at: null,
+      deleted_at: null
+    }
+  } else if (
+    rpcRequest.method === "user_role_revoke" &&
+    rpcRequest.params?.site_id === 6000005
+  ) {
+    fixtureState.memberManagement.requests.push({
+      headers: {},
+      params: rpcRequest.params
+    })
+    const member = fixtureState.memberManagement.members.find(
+      (entry) => entry.user_id === rpcRequest.params.user_id
+    )
+    if (!member) return undefined
+    const role = member.roles.find((entry) => entry.role_id === rpcRequest.params.role_id)
+    member.roles = member.roles.filter(
+      (entry) => entry.role_id !== rpcRequest.params.role_id
+    )
+    result = role
+      ? {
+          user_id: member.user_id,
+          role_id: role.role_id,
+          site_id: 6000005,
+          assigned_at: role.assigned_at,
+          assigned_by: 123,
+          expires_at: role.expires_at,
+          deleted_at: "2026-01-03T00:00:00Z"
+        }
+      : undefined
+  } else if (
+    rpcRequest.method === "member_remove" &&
+    rpcRequest.params?.site_id === 6000005
+  ) {
+    fixtureState.memberManagement.requests.push({
+      headers: {},
+      params: rpcRequest.params
+    })
+    const member = fixtureState.memberManagement.members.find(
+      (entry) => entry.user_id === rpcRequest.params.user_id
+    )
+    fixtureState.memberManagement.members = fixtureState.memberManagement.members.filter(
+      (entry) => entry.user_id !== rpcRequest.params.user_id
+    )
+    result = member
+      ? {
+          relation_id: 9000 + member.user_id,
+          relation_type: "site-member",
+          dest_type: "site",
+          dest_id: 6000005,
+          from_type: "user",
+          from_id: member.user_id,
+          metadata: { accepted: member.accepted },
+          created_by: 123,
+          created_at: member.joined_at,
+          overwritten_by: null,
+          overwritten_at: null,
+          deleted_by: rpcRequest.params.removed_by,
+          deleted_at: "2026-01-03T00:00:00Z"
+        }
+      : undefined
+  } else if (
     rpcRequest.method === "category_get_all" &&
     rpcRequest.params?.site === "scp-wiki"
   ) {
@@ -412,7 +543,36 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
           "wiki-page-vote.who-rated": "Look who rated this page",
           "wiki-page-vote.user": "User"
         }
-    const labels = { ...authLabels, ...basePageActionLabels, ...pageActionLabels }
+    const adminMemberLabels: Record<string, string> = {
+      "admin-members.heading": "Members",
+      "admin-members.empty": "This site has no members.",
+      "admin-members.user": "User",
+      "admin-members.joined": "Joined",
+      "admin-members.join-state": "Join state",
+      "admin-members.roles": "Roles",
+      "admin-members.actions": "Actions",
+      "admin-members.join-state-created-site": "Created the site",
+      "admin-members.join-state-self-joined": "Self-joined",
+      "admin-members.join-state-password": "Joined by password",
+      "admin-members.join-state-accepted": "Accepted application",
+      "admin-members.join-state-invitation": "Accepted invitation",
+      "admin-members.join-state-imported": "Imported membership",
+      "admin-members.save-roles": "Save roles",
+      "admin-members.remove-member": "Remove member",
+      "admin-members.remove-reason": "Removal reason",
+      "admin-members.no-assignable-roles": "No assignable roles are configured.",
+      "admin-members.role-expires": "expires",
+      "admin-members.showing": "Showing",
+      "admin-members.previous": "Previous",
+      "admin-members.next": "Next",
+      "admin-members.deleted-user": "Deleted user"
+    }
+    const labels = {
+      ...authLabels,
+      ...basePageActionLabels,
+      ...pageActionLabels,
+      ...adminMemberLabels
+    }
     result = Object.fromEntries(
       Object.keys(rpcRequest.params.messages).map((key) => [
         key,

@@ -8,6 +8,29 @@ export interface Locales {
   "site-info.locale": string
   "site-info.layout": string
   "admin-unauthorized": string
+  "admin-members": string
+  "admin-members.heading": string
+  "admin-members.empty": string
+  "admin-members.user": string
+  "admin-members.joined": string
+  "admin-members.join-state": string
+  "admin-members.roles": string
+  "admin-members.actions": string
+  "admin-members.join-state-created-site": string
+  "admin-members.join-state-self-joined": string
+  "admin-members.join-state-password": string
+  "admin-members.join-state-accepted": string
+  "admin-members.join-state-invitation": string
+  "admin-members.join-state-imported": string
+  "admin-members.save-roles": string
+  "admin-members.remove-member": string
+  "admin-members.remove-reason": string
+  "admin-members.no-assignable-roles": string
+  "admin-members.role-expires": string
+  "admin-members.showing": string
+  "admin-members.previous": string
+  "admin-members.next": string
+  "admin-members.deleted-user": string
   "message-loading": string
   "goto-home": string
   "goto-service": string

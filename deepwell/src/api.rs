@@ -566,6 +566,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("role_delete", role_delete);
     register!("role_update_info", role_update_info);
     register!("role_update_permissions", role_update_permissions);
+    register!("user_role_grant", grant_role_to_user);
+    register!("user_role_revoke", revoke_role_from_user);
     register!(
         "get_decorated_role_permissions",
         get_decorated_role_permissions
@@ -582,6 +584,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("custom_domain_list", site_custom_domain_list);
 
     // Site membership
+    register!("member_list", membership_list);
     register!("member_set", membership_set);
     register!("member_get", membership_get);
     register!("member_remove", membership_remove);

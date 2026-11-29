@@ -27,6 +27,37 @@ export interface MembershipEmailInvitationListView {
   created_at: string
 }
 
+export type SiteMemberAccepted =
+  | { cause: "created_site" }
+  | { cause: "self_joined" }
+  | { cause: "password" }
+  | { cause: "accepted"; user_id: number }
+  | { cause: "invitation"; user_id: number }
+  | { cause: "imported" }
+
+export interface SiteMemberRoleView {
+  role_id: number
+  name: string
+  assigned_at: string
+  expires_at: string | null
+}
+
+export interface SiteMemberView {
+  user_id: number
+  user_name: string | null
+  user_slug: string | null
+  joined_at: string
+  accepted: SiteMemberAccepted
+  roles: SiteMemberRoleView[]
+}
+
+export interface SiteMemberListView {
+  members: SiteMemberView[]
+  total: number
+  offset: number
+  limit: number
+}
+
 export interface MembershipApplicationView {
   user_id: number
   user_name: string
@@ -134,6 +165,43 @@ export async function membershipEmailInvitationAccept(
       action_fingerprint: actionFingerprint,
       hash,
       ip_address: ipAddress
+    },
+    context
+  )
+}
+
+export async function memberList(
+  siteId: number,
+  offset: number,
+  limit: number,
+  context: Exclude<RequestContext, void>,
+  userId: number | null = null
+): Promise<SiteMemberListView> {
+  return client.request(
+    "member_list",
+    { site_id: siteId, user_id: userId, offset, limit },
+    context
+  )
+}
+
+export async function memberRemove(
+  input: {
+    siteId: number
+    userId: number
+    removedBy: number
+    reason: string
+    ipAddress: string
+  },
+  context: Exclude<RequestContext, void>
+): Promise<unknown> {
+  return client.request(
+    "member_remove",
+    {
+      site_id: input.siteId,
+      user_id: input.userId,
+      removed_by: input.removedBy,
+      reason: input.reason,
+      ip_address: input.ipAddress
     },
     context
   )
