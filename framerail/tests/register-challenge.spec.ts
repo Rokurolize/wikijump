@@ -122,6 +122,8 @@ test("invalid replayed and expired challenges fail and every retry carries a fre
   )
   expect(await userCreateRequests(request)).toEqual([])
 
+  await page.goto(`${APP_URL}/-/register`)
+  await fillRegistration(page, "expired")
   const expiringToken = await challengeToken(page)
   const expire = await request.get(
     `${FIXTURE_URL}/expire-registration-challenge?token=${encodeURIComponent(expiringToken)}`
