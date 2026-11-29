@@ -210,18 +210,3 @@
     </div>
   </div>
 {/if}
-
-<style>
-  .report-dialog {
-    position: fixed;
-    z-index: 1000;
-    top: 20%;
-    left: 50%;
-    width: min(36rem, 90vw);
-    padding: 1rem;
-    background: white;
-    border: 1px solid #999;
-    box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 35%);
-    transform: translateX(-50%);
-  }
-</style>
