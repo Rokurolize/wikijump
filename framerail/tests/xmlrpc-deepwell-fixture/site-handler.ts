@@ -266,19 +266,6 @@ export const handleSiteRpc = ({
       type: "admin_permissions",
       data: { html: "Unauthorized: site manager permissions are required." }
     }
-  } else if (rpcRequest.method === "platform_settings_get") {
-    result = {
-      settings: {
-        allow_registration_config: true,
-        allow_registration_override: null,
-        effective_allow_registration: true,
-        registration_mode: "open",
-        active_passcode_count: 0,
-        registration_challenge_required_override: null,
-        effective_registration_challenge_required: true
-      },
-      passcodes: []
-    }
   } else if (rpcRequest.method === "filter_list") {
     const scopeSiteId = rpcRequest.params?.site_id ?? null
     let filters = fixtureState.filters.filter((filter) => filter.site_id === scopeSiteId)
