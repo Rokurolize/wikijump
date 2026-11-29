@@ -89,6 +89,10 @@ impl ArticlePageCache {
             page_updated_at: Option<OffsetDateTime>,
             latest_revision_id: Option<i64>,
             from_wikidot: bool,
+            theme_kind: String,
+            theme_builtin_id: Option<i64>,
+            theme_external_url: Option<String>,
+            theme_custom_css: Option<String>,
             compiled_body_html_hash: Option<Vec<u8>>,
             compiled_body_styles_hash: Option<Vec<u8>>,
             compiled_top_bar_html_hash: Option<Vec<u8>>,
@@ -110,6 +114,10 @@ impl ArticlePageCache {
                     page.updated_at AS page_updated_at,
                     page.latest_revision_id,
                     page.from_wikidot,
+                    page.theme_kind,
+                    page.theme_builtin_id,
+                    page.theme_external_url,
+                    page.theme_custom_css,
                     revision.compiled_body_html_hash,
                     revision.compiled_body_styles_hash,
                     revision.compiled_top_bar_html_hash,
@@ -150,6 +158,10 @@ impl ArticlePageCache {
             page_updated_at: row_page_updated_at,
             latest_revision_id: row_latest_revision_id,
             from_wikidot,
+            theme_kind,
+            theme_builtin_id,
+            theme_external_url,
+            theme_custom_css,
             compiled_body_html_hash,
             compiled_body_styles_hash,
             compiled_top_bar_html_hash,
@@ -191,8 +203,15 @@ impl ArticlePageCache {
                     ErrorType::DatabaseQuery,
                 )
             })?;
-        let theme_fingerprint =
+        let category_fingerprint =
             category_theme_fingerprint(&theme_rows, own_category_slug);
+        let theme_fingerprint = page_theme_fingerprint(
+            &theme_kind,
+            theme_builtin_id,
+            theme_external_url.as_deref(),
+            theme_custom_css.as_deref(),
+            &category_fingerprint,
+        );
         let template_source_hash = template_source
             .as_deref()
             .map(|source| Sha256::digest(source.as_bytes()).to_vec());
@@ -327,6 +346,26 @@ impl CategoryThemeRow {
             theme_custom_css: theme_custom_css.as_deref(),
         }
     }
+}
+
+fn page_theme_fingerprint(
+    theme_kind: &str,
+    theme_builtin_id: Option<i64>,
+    theme_external_url: Option<&str>,
+    theme_custom_css: Option<&str>,
+    category_fingerprint: &[u8],
+) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"page\0");
+    hasher.update(theme_kind.as_bytes());
+    hasher.update([0]);
+    hasher.update(theme_builtin_id.unwrap_or_default().to_be_bytes());
+    hasher.update(theme_external_url.unwrap_or("").as_bytes());
+    hasher.update([0]);
+    hasher.update(theme_custom_css.unwrap_or("").as_bytes());
+    hasher.update([0]);
+    hasher.update(category_fingerprint);
+    hasher.finalize().to_vec()
 }
 
 fn category_theme_fingerprint(rows: &[CategoryThemeRow], own_slug: &str) -> Vec<u8> {
@@ -834,5 +873,15 @@ mod tests {
             category_theme_fingerprint(&default_only, "_default"),
             category_theme_fingerprint(&base, "_default"),
         );
+
+        let inherited_page =
+            page_theme_fingerprint("inherit", None, None, None, &base_fp);
+        let overridden_page =
+            page_theme_fingerprint("built_in", Some(2), None, None, &base_fp);
+        assert_eq!(
+            inherited_page,
+            page_theme_fingerprint("inherit", None, None, None, &base_fp)
+        );
+        assert_ne!(inherited_page, overridden_page);
     }
 }

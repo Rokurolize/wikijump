@@ -171,6 +171,10 @@ export interface PageModel {
   slug: string
   discussion_thread_id: Nullable<number>
   layout: Nullable<Layout>
+  theme_kind: "inherit" | "built_in" | "external" | "custom"
+  theme_builtin_id: Nullable<number>
+  theme_external_url: Nullable<string>
+  theme_custom_css: Nullable<string>
 }
 
 export interface PageRevisionModel {

@@ -21,6 +21,13 @@ pub struct Model {
     pub discussion_thread_id: Option<i64>,
     #[sea_orm(column_type = "Text", nullable)]
     pub layout: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub theme_kind: String,
+    pub theme_builtin_id: Option<i64>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub theme_external_url: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub theme_custom_css: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

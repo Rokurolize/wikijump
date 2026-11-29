@@ -27,6 +27,10 @@ export type FixturePage = {
   revision_user_id: number
   slug: string
   tags: string[]
+  theme_builtin_id?: number | null
+  theme_custom_css?: string | null
+  theme_external_url?: string | null
+  theme_kind?: "inherit" | "built_in" | "external" | "custom"
   title: string
   updater_display_name?: string | null
   wikitext: string
@@ -1068,6 +1072,10 @@ export const toArticleViewResult = (page: FixturePage, siteId = 6000005) => ({
         page_category_id: 1,
         slug: page.slug,
         discussion_thread_id: null,
+        theme_kind: page.theme_kind ?? "inherit",
+        theme_builtin_id: page.theme_builtin_id ?? null,
+        theme_external_url: page.theme_external_url ?? null,
+        theme_custom_css: page.theme_custom_css ?? null,
         layout:
           siteId === 6000006 || page.slug === "vote-pane-wikijump-probe"
             ? "wikijump"

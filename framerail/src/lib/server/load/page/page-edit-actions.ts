@@ -10,6 +10,7 @@ import {
   pageMove,
   pageMovePermission,
   pageParentUpdate,
+  pageTheme,
   wikidotPagePreview
 } from "$lib/server/deepwell/page"
 import { pageSave } from "$lib/server/deepwell/page-edit-lock"
@@ -459,6 +460,52 @@ export async function pageLayoutAction(event: RequestEvent) {
 export const layoutSchema = object({
   ...pageMutationBaseSchema,
   layout: nullable(vEnum(Layout))
+})
+
+export async function pageThemeAction(event: RequestEvent) {
+  const { request, getClientAddress } = event
+  const form = await superValidate(request, valibot(pageThemeSchema))
+  if (!form.valid) {
+    return fail(400, { form })
+  }
+
+  const ipAddress = getClientAddress()
+
+  try {
+    const { siteId, pageId, themeType, builtinId, externalUrl, customCss } = form.data
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "optional"
+    })
+    const userId = requirePageMutationUserId(context, siteId)
+    const theme =
+      themeType === "built_in"
+        ? { type: "built_in" as const, id: builtinId ?? 1 }
+        : themeType === "external"
+          ? { type: "external" as const, url: externalUrl ?? "" }
+          : themeType === "custom"
+            ? { type: "custom" as const, css: customCss ?? "" }
+            : { type: "inherit" as const }
+    await pageTheme(siteId, pageId, userId, ipAddress, theme, context.requestContext)
+
+    return { form }
+  } catch (error) {
+    return failForActionError(error, { form })
+  }
+}
+
+export const pageThemeSchema = object({
+  siteId: number(),
+  pageId: number(),
+  themeType: vEnum({
+    INHERIT: "inherit",
+    BUILT_IN: "built_in",
+    EXTERNAL: "external",
+    CUSTOM: "custom"
+  }),
+  builtinId: optional(number()),
+  externalUrl: optional(string()),
+  customCss: optional(string())
 })
 
 export async function pageMoveAction(event: RequestEvent) {

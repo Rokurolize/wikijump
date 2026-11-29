@@ -99,7 +99,10 @@ export const fixtureState = {
   }[],
   pendingPageRevisionDiffResponse: null as
     null | ((outcome?: "success" | "failure") => void),
-  propertiesFailure: null as null | { step: "content" | "parent"; code: number },
+  propertiesFailure: null as null | {
+    step: "content" | "parent" | "theme"
+    code: number
+  },
   articleReadRequests: {
     articleView: [],
     articleViewCacheMetadata: []
@@ -114,6 +117,7 @@ export const fixtureState = {
     pageDraftRemove: [],
     pageRollback: [],
     pageMove: [],
+    pageTheme: [],
     parentGetAll: [],
     parentUpdate: [],
     sessionGet: [],

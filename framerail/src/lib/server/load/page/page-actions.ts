@@ -7,7 +7,8 @@ import {
   pageLayoutAction,
   pageMoveAction,
   pageMovePermissionAction,
-  pagePreviewAction
+  pagePreviewAction,
+  pageThemeAction
 } from "$lib/server/load/page/page-edit-actions"
 import {
   pageFileDeleteAction,
@@ -95,6 +96,7 @@ export const pageActions = {
   revisionDiff: pageRevisionDiffAction,
   rollback: pageRollbackAction,
   layout: pageLayoutAction,
+  themeSet: pageThemeAction,
   move: pageMoveAction,
   parentSet: pageParentSetAction,
   parentGet: pageParentGetAction,

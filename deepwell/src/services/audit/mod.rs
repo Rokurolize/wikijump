@@ -23,6 +23,6 @@ mod structs;
 
 pub use self::service::AuditService;
 pub use self::structs::{
-    AuditEvent, ObjectScope, PageCategoryFields, SiteFields, UpdateMfaOperation,
-    UserFields,
+    AuditEvent, ObjectScope, PageCategoryFields, PageThemeFields, SiteFields,
+    UpdateMfaOperation, UserFields,
 };

@@ -141,6 +141,13 @@ pub enum AuditEvent<'a> {
         page_id: i64,
         layout: Option<Layout>,
     },
+    PageThemeUpdate {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        previous_fields: PageThemeFields<'a>,
+        changed_fields: PageThemeFields<'a>,
+    },
     FileCreate {
         user_id: i64,
         site_id: i64,
@@ -636,6 +643,31 @@ impl<'a> AuditEvent<'a> {
                 extra_string_2: None,
                 extra_number: None,
             },
+            AuditEvent::PageThemeUpdate {
+                user_id,
+                site_id,
+                page_id,
+                ref previous_fields,
+                ref changed_fields,
+            } => {
+                let previous_fields_json =
+                    serde_json::to_string(previous_fields).or_raise(make_error)?;
+                let changed_fields_json =
+                    serde_json::to_string(changed_fields).or_raise(make_error)?;
+
+                RawAuditEvent {
+                    event_type: "page_theme.update",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id: Some(site_id),
+                    page_id: Some(page_id),
+                    extra_id_1: None,
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(previous_fields_json)),
+                    extra_string_2: Some(Cow::Owned(changed_fields_json)),
+                    extra_number: None,
+                }
+            }
             AuditEvent::FileCreate {
                 user_id,
                 site_id,
@@ -1289,6 +1321,14 @@ pub struct PageCategoryFields<'a> {
     pub theme_custom_css: Maybe<Option<&'a str>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub autonumber_enabled: Maybe<bool>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct PageThemeFields<'a> {
+    pub theme_kind: &'a str,
+    pub theme_builtin_id: Option<i64>,
+    pub theme_external_url: Option<&'a str>,
+    pub theme_custom_css: Option<&'a str>,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

@@ -21,7 +21,7 @@
 use super::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
     EditPageLease, EditPageOutput, MovePage, MovePageOutput, PageLifecycleIdentity,
-    RestorePage, RestorePageOutput, RollbackPage, SetPageLayout,
+    RestorePage, RestorePageOutput, RollbackPage, SetPageLayout, SetPageTheme,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, Result, ResultExt};
 use crate::models::page::{self, Entity as Page, Model as PageModel};
@@ -30,7 +30,7 @@ use crate::models::page_revision::{
     self as page_revision, Entity as PageRevision, Model as PageRevisionModel,
 };
 use crate::services::ServiceContext;
-use crate::services::audit::{AuditEvent, AuditService, ObjectScope};
+use crate::services::audit::{AuditEvent, AuditService, ObjectScope, PageThemeFields};
 use crate::services::filter::{FilterClass, FilterType};
 use crate::services::page_edit_lock;
 use crate::services::page_revision::{
@@ -1865,6 +1865,79 @@ WHERE page.site_id = $1
                 site_id,
                 page_id,
                 layout,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(())
+    }
+
+    pub async fn set_theme(
+        ctx: &ServiceContext<'_>,
+        SetPageTheme {
+            site_id,
+            page_id,
+            theme,
+            user_id,
+            ip_address,
+        }: SetPageTheme,
+    ) -> Result<()> {
+        debug!("Setting page theme for site ID {site_id} page ID {page_id}");
+        theme.validate()?;
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to set theme for page ID {} in site ID {}, performed by user ID {}",
+                    page_id, site_id, user_id,
+                ),
+                ErrorType::Page,
+            )
+        };
+
+        let page = Self::get(ctx, site_id, Reference::Id(page_id))
+            .await
+            .or_raise(make_error)?;
+        PageLockService::require_write_allowed_for_page(ctx, &page, user_id).await?;
+
+        ctx.defer_public_content_cache_invalidate_site(site_id)
+            .or_raise(make_error)?;
+
+        let previous_fields = PageThemeFields {
+            theme_kind: page.theme_kind.as_str(),
+            theme_builtin_id: page.theme_builtin_id,
+            theme_external_url: page.theme_external_url.as_deref(),
+            theme_custom_css: page.theme_custom_css.as_deref(),
+        };
+        let storage = theme.to_storage();
+        let changed_fields = PageThemeFields {
+            theme_kind: storage.kind,
+            theme_builtin_id: storage.builtin_id,
+            theme_external_url: storage.external_url,
+            theme_custom_css: storage.custom_css,
+        };
+
+        let txn = ctx.transaction();
+        let model = page::ActiveModel {
+            page_id: Set(page_id),
+            theme_kind: Set(str!(storage.kind)),
+            theme_builtin_id: Set(storage.builtin_id),
+            theme_external_url: Set(storage.external_url.map(ToOwned::to_owned)),
+            theme_custom_css: Set(storage.custom_css.map(ToOwned::to_owned)),
+            ..Default::default()
+        };
+        model.update(txn).await.or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PageThemeUpdate {
+                user_id,
+                site_id,
+                page_id,
+                previous_fields,
+                changed_fields,
             },
         )
         .await

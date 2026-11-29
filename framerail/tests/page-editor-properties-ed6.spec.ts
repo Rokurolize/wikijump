@@ -275,3 +275,102 @@ test("the properties panel stays bounded at 360px without covering the primary a
   expect(metrics.overscrollBehavior).not.toBe("contain")
   expect(metrics.overscrollBehavior).not.toBe("none")
 })
+
+test("page theme saves independently, persists across reload, and resets to inherit", async ({
+  page,
+  request
+}) => {
+  await openEditor(page, request)
+  await expect(page.locator("[data-properties='theme']")).toBeVisible()
+  await expect(page.locator("#ed6-theme-type")).toHaveValue("inherit")
+
+  await page.locator("#ed6-theme-type").selectOption("built_in")
+  await page.locator("#ed6-theme-built-in-id").fill("2")
+  await page.locator("[data-properties='save-theme']").click()
+  await expect(page.locator("[data-properties='theme-report']")).toContainText(
+    "Page theme saved"
+  )
+
+  let saved = await pageProperties(request)
+  expect(saved.theme).toEqual({ type: "built_in", id: 2, url: null, css: null })
+  let writes = await pageWrites(request)
+  expect(writes.pageEdit).toEqual([])
+  expect(writes.parentUpdate).toEqual([])
+  expect(writes.pageTheme.at(-1)?.params).toEqual(
+    expect.objectContaining({
+      page_id: PAGE_ID,
+      theme: { type: "built_in", id: 2 }
+    })
+  )
+  expect(writes.pageTheme.at(-1)?.headers).toEqual(
+    expect.objectContaining({ sessionToken: "fixture-session-token" })
+  )
+
+  await request.post(`${FIXTURE_URL}/clear-page-edit-locks`)
+  await page.reload()
+  await expect(page.locator(".wikitext-editor .cm-content")).toBeVisible({
+    timeout: 30_000
+  })
+  await expect(page.locator("[data-properties='panel']")).toBeVisible()
+  await expect(page.locator("#ed6-theme-type")).toHaveValue("built_in")
+  await expect(page.locator("#ed6-theme-built-in-id")).toHaveValue("2")
+
+  await page.locator("#ed6-theme-type").selectOption("custom")
+  await page.locator("#ed6-theme-custom-css").fill("#page-title { color: rgb(1, 2, 3); }")
+  await page.locator("[data-properties='save-theme']").click()
+  await expect(page.locator("[data-properties='theme-report']")).toContainText(
+    "Page theme saved"
+  )
+  saved = await pageProperties(request)
+  expect(saved.theme).toEqual({
+    type: "custom",
+    id: null,
+    url: null,
+    css: "#page-title { color: rgb(1, 2, 3); }"
+  })
+
+  await page.locator("#ed6-theme-type").selectOption("inherit")
+  await page.locator("[data-properties='save-theme']").click()
+  await expect(page.locator("[data-properties='theme-report']")).toContainText(
+    "Page theme saved"
+  )
+  saved = await pageProperties(request)
+  expect(saved.theme).toEqual({ type: "inherit", id: null, url: null, css: null })
+  writes = await pageWrites(request)
+  expect(writes.pageTheme.at(-1)?.params.theme).toEqual({ type: "inherit" })
+})
+
+test("a failed page theme save reports the failure without discarding editor state", async ({
+  page,
+  request
+}) => {
+  await request.post(`${FIXTURE_URL}/set-properties-failure?step=theme&code=4000`)
+  await openEditor(page, request)
+  await page.locator("#ed6-title").fill("Theme Failure Keeps Title")
+  await page.locator(".wikitext-editor .cm-content").click()
+  await page.keyboard.press("End")
+  await page.keyboard.type("\nTheme failure typed source")
+  await expect(page.locator("textarea[name='wikitext']")).toHaveValue(
+    /Theme failure typed source/u
+  )
+
+  await page.locator("#ed6-theme-type").selectOption("external")
+  await page
+    .locator("#ed6-theme-external-url")
+    .fill("https://themes.example.test/page.css")
+  await page.locator("[data-properties='save-theme']").click()
+  const report = page.locator("[data-properties='theme-report']")
+  await expect(report).toContainText("could not be saved")
+  await expect(report).toHaveAttribute("role", "alert")
+
+  await expect(page.locator("#ed6-title")).toHaveValue("Theme Failure Keeps Title")
+  await expect(page.locator("textarea[name='wikitext']")).toHaveValue(
+    /Theme failure typed source/u
+  )
+  const saved = await pageProperties(request)
+  expect(saved.theme).toEqual({ type: "inherit", id: null, url: null, css: null })
+  expect(saved.title).toBe("Editor CodeMirror Probe")
+  const writes = await pageWrites(request)
+  expect(writes.pageEdit).toEqual([])
+  expect(writes.pageTheme).toHaveLength(1)
+})

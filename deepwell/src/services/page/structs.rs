@@ -21,6 +21,7 @@
 use crate::services::page_lock::PageLockStatus;
 use crate::services::page_revision::CreatePageRevisionOutput;
 use crate::services::score::ScoreValue;
+use crate::services::settings::ThemeSetting;
 use crate::types::{Maybe, PageEditLockMode, Reference};
 use crate::types::{PageDetails, PageRevisionType};
 use ftml::layout::Layout;
@@ -278,6 +279,15 @@ pub struct SetPageLayout {
     pub site_id: i64,
     pub page_id: i64,
     pub layout: Option<Layout>,
+    pub user_id: i64,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SetPageTheme {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub theme: ThemeSetting,
     pub user_id: i64,
     pub ip_address: IpAddr,
 }

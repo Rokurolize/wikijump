@@ -791,7 +791,7 @@ impl ViewService {
                         },
                     ..
                 } = render_output;
-                let theme = SettingsService::get_theme(ctx, site_id, category_id)
+                let theme = SettingsService::get_theme(ctx, site_id, category_id, None)
                     .await
                     .or_raise(make_error)?;
 
@@ -1518,7 +1518,11 @@ impl ViewService {
             .or_raise(make_error)?;
         }
 
-        let theme = SettingsService::get_theme(ctx, site_id, category_id)
+        let theme_page_id = match &page_status {
+            PageStatus::Found { page, .. } => Some(page.page_id),
+            _ => None,
+        };
+        let theme = SettingsService::get_theme(ctx, site_id, category_id, theme_page_id)
             .await
             .or_raise(make_error)?;
         let output = match page_status {

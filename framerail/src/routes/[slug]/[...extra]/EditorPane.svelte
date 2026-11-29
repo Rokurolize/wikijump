@@ -94,6 +94,13 @@
   let propertiesReport = $state<PropertiesReport>({ ...IDLE_PROPERTIES_REPORT })
   let pendingParentChange: ParentChange | null = null
   let parentResultResolve: ((applied: boolean) => void) | null = null
+  type ThemeKind = "inherit" | "built_in" | "external" | "custom"
+  let themeType = $state<ThemeKind>(untrack(() => data.page?.theme_kind ?? "inherit"))
+  let themeBuiltinId = $state(untrack(() => data.page?.theme_builtin_id ?? 1))
+  let themeExternalUrl = $state(untrack(() => data.page?.theme_external_url ?? ""))
+  let themeCustomCss = $state(untrack(() => data.page?.theme_custom_css ?? ""))
+  let themeReport = $state("")
+  let themeSaving = $state(false)
 
   const currentLayoutLabel = untrack(() => {
     const layout = data.page?.layout
@@ -423,6 +430,50 @@
     }
   )
 
+  const { submit: submitThemeForm, enhance: themeEnhance } = superForm(
+    untrack(() => data.forms.pageThemeForm),
+    {
+      dataType: "json",
+      onSubmit: async ({ jsonData, cancel }) => {
+        if (!data.page?.page_id || themeSaving) {
+          cancel()
+          return
+        }
+        themeSaving = true
+        themeReport = labels.propertiesThemeSaving
+        jsonData({
+          siteId: data.site.site_id,
+          pageId: data.page.page_id,
+          themeType,
+          builtinId: themeBuiltinId,
+          externalUrl: themeExternalUrl,
+          customCss: themeCustomCss
+        })
+      },
+      onResult: async ({ result, cancel }) => {
+        cancel()
+        themeSaving = false
+        if (result.type === "success") {
+          themeReport = labels.propertiesThemeSuccess
+          announcement = labels.propertiesThemeSuccess
+          return
+        }
+        themeReport = labels.propertiesThemeFailure
+        if (result.type === "failure" && result.data) {
+          errorPopupState.current = {
+            state: true,
+            message: result.data.message,
+            data: result.data.data
+          }
+        }
+      }
+    }
+  )
+
+  function savePageTheme() {
+    submitThemeForm()
+  }
+
   function runParentMutation(): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       parentResultResolve = resolve
@@ -572,9 +623,17 @@
         bind:parentReady
         bind:canMove={canMoveParent}
         bind:report={propertiesReport}
+        bind:themeType
+        bind:themeBuiltinId
+        bind:themeExternalUrl
+        bind:themeCustomCss
+        bind:themeReport
+        {themeSaving}
+        onSaveTheme={savePageTheme}
         errors={propertiesErrors}
         {currentLayoutLabel}
         onRetryParent={retryParentChange}
+        pageId={data.page?.page_id}
         slug={params.slug}
         {labels}
       >
@@ -620,6 +679,14 @@
       action="?/parentSet"
       method="POST"
       use:parentEnhance
+      hidden
+      aria-hidden="true"
+    ></form>
+    <form
+      id="ed6-theme-mutation"
+      action="?/themeSet"
+      method="POST"
+      use:themeEnhance
       hidden
       aria-hidden="true"
     ></form>
