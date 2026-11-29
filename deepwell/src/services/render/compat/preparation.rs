@@ -284,18 +284,13 @@ pub(in crate::services::render) fn extract_css_modules_with_runtime_insertions(
     styles
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum CssModuleShow {
+    #[default]
     Hidden,
     Shown,
     IfTags(String),
     IfCategory(String),
-}
-
-impl Default for CssModuleShow {
-    fn default() -> Self {
-        Self::Hidden
-    }
 }
 
 impl CssModuleShow {
