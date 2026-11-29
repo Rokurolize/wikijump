@@ -3084,9 +3084,7 @@ impl RenderService {
     ) -> Result<TextHash> {
         let _stage = StageGuard::new(trace, CorpusRenderStage::CompiledText);
         if persist_compiled_text {
-            TextService::create(ctx, html.to_owned())
-                .await
-                .or_raise(make_error)
+            TextService::create_deferred(ctx, html.to_owned()).or_raise(make_error)
         } else {
             Ok(k12_hash(html.as_bytes()))
         }

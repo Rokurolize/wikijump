@@ -1227,6 +1227,16 @@ impl PageRevisionService {
             .or_raise(make_error)?;
         }
 
+        {
+            let _stage = StageGuard::new(
+                trace.map(|trace| (trace, CorpusRenderScope::Rerender)),
+                CorpusRenderStage::CompiledText,
+            );
+            TextService::flush_deferred(ctx)
+                .await
+                .or_raise(make_error)?;
+        }
+
         Ok(output)
     }
 
