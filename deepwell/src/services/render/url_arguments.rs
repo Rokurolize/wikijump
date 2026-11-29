@@ -32,7 +32,9 @@ use super::next_previous_page::NEXT_PREVIOUS_PAGE_MODULE_OPEN_REGEX;
 use super::page_tree::PAGE_TREE_MODULE_REGEX;
 use super::pages::PAGES_MODULE_REGEX;
 use super::pages_by_tag::{PAGES_BY_TAG_MODULE_REGEX, parse_pages_by_tag_arguments};
-use super::runtime_modules::wikitext_has_executable_tag_cloud_module;
+use super::runtime_modules::{
+    wikitext_has_executable_tag_cloud_module, wikitext_may_have_logged_out_module,
+};
 use super::service::RATEDPAGES_MODULE_REGEX;
 use super::site_utility_modules::wikitext_requires_site_utility_runtime_render;
 use super::user_directory::wikitext_has_executable_members_module;
@@ -225,6 +227,7 @@ pub fn wikitext_has_visibility_sensitive_module(wikitext: &str) -> bool {
         || PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || LEGACY_PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || ACTOR_SENSITIVE_SITE_CHANGES_MODULE_REGEX.is_match(wikitext)
+        || wikitext_may_have_logged_out_module(wikitext)
 }
 
 pub fn wikitext_may_compose_visibility_sensitive_module(wikitext: &str) -> bool {
@@ -258,6 +261,7 @@ pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
         || LIST_DRAFTS_MODULE_REGEX.is_match(wikitext)
         || ACTOR_SENSITIVE_CATEGORIES_MODULE_REGEX.is_match(wikitext)
         || ACTOR_SENSITIVE_SITE_CHANGES_MODULE_REGEX.is_match(wikitext)
+        || wikitext_may_have_logged_out_module(wikitext)
         || PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || LEGACY_PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || MEMBERSHIP_BY_PASSWORD_MODULE_REGEX.is_match(wikitext)
@@ -311,8 +315,9 @@ fn wikitext_has_bare_pages_module(wikitext: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        UrlArgumentPair, UrlArguments, wikitext_may_compose_visibility_sensitive_module,
-        wikitext_reads_url_arguments, wikitext_requires_runtime_render,
+        UrlArgumentPair, UrlArguments, wikitext_has_visibility_sensitive_module,
+        wikitext_may_compose_visibility_sensitive_module, wikitext_reads_url_arguments,
+        wikitext_requires_runtime_render,
     };
 
     #[test]
@@ -593,6 +598,15 @@ mod tests {
             assert!(wikitext_requires_runtime_render(source));
             assert!(!wikitext_reads_url_arguments(source));
         }
+    }
+
+    #[test]
+    fn logged_out_module_is_visibility_sensitive_and_runtime_rendered() {
+        let source = "[[module LoggedOut]]\nanonymous body\n[[/module]]";
+        assert!(wikitext_has_visibility_sensitive_module(source));
+        assert!(wikitext_may_compose_visibility_sensitive_module(source));
+        assert!(wikitext_requires_runtime_render(source));
+        assert!(!wikitext_reads_url_arguments(source));
     }
 
     #[test]

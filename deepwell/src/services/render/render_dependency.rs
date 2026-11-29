@@ -90,6 +90,7 @@ const MODULE_VIEWER_NAMES: &[&str] = &[
     "join",
     "membershipapply",
     "membershipbypassword",
+    "loggedout",
     "orphanedpages",
     "wantedpages",
     "listdrafts",

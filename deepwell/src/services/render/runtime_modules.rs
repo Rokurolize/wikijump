@@ -1,3 +1,4 @@
+mod logged_out;
 mod membership;
 mod page_calendar;
 mod platform_directory;
@@ -20,6 +21,9 @@ use tag_cloud::TagCloudExpansionOptions;
 pub(super) fn wikitext_has_executable_tag_cloud_module(wikitext: &str) -> bool {
     tag_cloud::wikitext_has_executable_tag_cloud_module(wikitext)
 }
+
+pub(super) use logged_out::expand_logged_out_modules;
+pub(crate) use logged_out::wikitext_may_have_logged_out_module;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

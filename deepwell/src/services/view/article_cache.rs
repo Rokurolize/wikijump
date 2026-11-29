@@ -641,6 +641,7 @@ mod tests {
             "[[module ListPages order=\"random\"]]%%title%%[[/module]]",
             "Request value @URL|0",
             "[[module UnknownWidget]]",
+            "[[module LoggedOut]]\nsecret\n[[/module]]",
             "[[module]]",
             "[[module ChildPages]]",
             "[[module PagesByTag tag=\"alpha\"]]",

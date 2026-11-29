@@ -117,6 +117,7 @@ Features by category:
 | `module-listdrafts` | ListDrafts Module | `documented` | [specification](specifications/module/module-listdrafts.md) |
 | `module-listpages` | ListPages Module | `documented` | [specification](specifications/module/module-listpages.md) |
 | `module-listusers` | ListUsers Module | `documented` | [specification](specifications/module/module-listusers.md) |
+| `module-loggedout` | LoggedOut Module | `documented` | [specification](specifications/module/module-loggedout.md) |
 | `module-loginstatus` | Login Status Module | `invocation-only` | [specification](specifications/module/module-loginstatus.md) |
 | `module-mailform` | MailForm Module | `documented` | [specification](specifications/module/module-mailform.md) |
 | `module-managesite` | ManageSite Module | `documented` | [specification](specifications/module/module-managesite.md) |
