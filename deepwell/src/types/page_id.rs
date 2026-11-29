@@ -58,6 +58,10 @@ fn converts_page_model_to_page_id() {
         slug: str!("test-page"),
         discussion_thread_id: None,
         layout: None,
+        theme_kind: str!("inherit"),
+        theme_builtin_id: None,
+        theme_external_url: None,
+        theme_custom_css: None,
     };
 
     let page_id = PageId::from_page_model(&model);
