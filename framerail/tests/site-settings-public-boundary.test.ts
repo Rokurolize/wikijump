@@ -120,6 +120,7 @@ before(async () => {
     if (method === "list_site_roles") return []
     if (method === "member_list") return { members: [], total: 0, offset: 0, limit: 25 }
     if (method === "translate") return {}
+    if (method === "filter_list") return { filters: [], next_cursor: null }
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
   try {
@@ -617,6 +618,7 @@ describe("Wikidot site settings public boundaries", () => {
         return { type: "site_found", data: { categories: [], page_templates: [] } }
       }
       if (method === "translate") return {}
+      if (method === "filter_list") return { filters: [], next_cursor: null }
       throw new Error(`Unexpected Deepwell method ${method}`)
     }
 
@@ -1014,6 +1016,7 @@ describe("Wikidot site settings public boundaries", () => {
       calls.push({ method, params, context })
       if (method === "session_get") return { user_id: 41 }
       if (method === "membership_application_review") return "accepted"
+      if (method === "filter_list") return { filters: [], next_cursor: null }
       throw new Error(`Unexpected Deepwell method ${method}`)
     }
     try {
@@ -1051,6 +1054,7 @@ describe("Wikidot site settings public boundaries", () => {
       calls.push({ method, params, context })
       if (method === "session_get") return { user_id: 41 }
       if (method === "category_update") return { category_id: 23, template_page_id: 91 }
+      if (method === "filter_list") return { filters: [], next_cursor: null }
       throw new Error(`Unexpected Deepwell method ${method}`)
     }
 
