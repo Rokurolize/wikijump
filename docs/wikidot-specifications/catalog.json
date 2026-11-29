@@ -34,7 +34,7 @@
     "observation_count": 97,
     "source_file": "live-observations.json"
   },
-  "feature_count": 210,
+  "feature_count": 211,
   "categories": {
     "api": 15,
     "data-forms": 27,
@@ -2146,6 +2146,24 @@
       "live_observation_ids": [
         "listusers-live-current-viewer-output"
       ]
+    },
+    {
+      "id": "module-loggedout",
+      "title": "LoggedOut Module",
+      "category": "module",
+      "documentation_status": "documented",
+      "specification": "specifications/module/module-loggedout.md",
+      "summary": "Implement the Wikijump-native `LoggedOut` body module, including actor-dependent inclusion, malformed-use failure, nesting behavior, and viewer-safe cache handling.",
+      "source_count": 0,
+      "sources": [],
+      "suggested_tdd_seams": [
+        "Saved-page and preview rendering through Deepwell public page-view interfaces in both cache orders",
+        "Framerail browser evidence for logged-out and logged-in viewers"
+      ],
+      "related_features": [
+        "module-listusers"
+      ],
+      "live_observation_ids": []
     },
     {
       "id": "module-loginstatus",

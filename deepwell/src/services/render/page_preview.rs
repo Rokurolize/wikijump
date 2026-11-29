@@ -122,6 +122,7 @@ impl RenderService {
                         current_page_id,
                     ),
                     viewer_user_id: ctx.request().user_id().ok(),
+                    viewer_identity_is_actual: true,
                     current_page_data_form_values: None,
                     inflight_include_wikitext: None,
                     max_include_expansions: public_include_expansion_limit(ctx.config()),
