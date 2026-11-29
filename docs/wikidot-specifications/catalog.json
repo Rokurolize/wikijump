@@ -34,7 +34,7 @@
     "observation_count": 97,
     "source_file": "live-observations.json"
   },
-  "feature_count": 212,
+  "feature_count": 214,
   "categories": {
     "api": 15,
     "data-forms": 27,
@@ -2744,6 +2744,27 @@
       ],
       "related_features": [
         "module-listpages"
+      ],
+      "live_observation_ids": []
+    },
+    {
+      "id": "module-previouspages",
+      "title": "PreviousPages Module",
+      "category": "module",
+      "documentation_status": "native-no-live-contract",
+      "specification": "specifications/module/module-previouspages.md",
+      "summary": "Implement the Wikijump-native `PreviousPages` module report, durable move-history read model, slug reuse behavior, viewer permission filtering, and bounded output behavior.",
+      "source_count": 0,
+      "sources": [],
+      "suggested_tdd_seams": [
+        "Move-history write tests through the public page move operation",
+        "Saved-page and missing-page rendering through Deepwell's public page-view interface",
+        "Permission tests for restricted current locations and deleted moved pages",
+        "Framerail browser verification with one visible and one hidden move-history target"
+      ],
+      "related_features": [
+        "module-brokenredirects",
+        "page-move"
       ],
       "live_observation_ids": []
     },

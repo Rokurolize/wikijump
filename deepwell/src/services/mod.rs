@@ -63,6 +63,7 @@ pub mod page_draft;
 pub mod page_edit_lock;
 pub mod page_lock;
 pub mod page_meta_tag;
+pub mod page_move_history;
 pub mod page_query;
 pub mod page_revision;
 pub mod parent;
@@ -129,6 +130,7 @@ pub use self::page_draft::{
 pub use self::page_edit_lock::PageEditLockService;
 pub use self::page_lock::PageLockService;
 pub use self::page_meta_tag::PageMetaTagService;
+pub use self::page_move_history::PageMoveHistoryService;
 pub use self::page_query::PageQueryService;
 pub use self::page_revision::PageRevisionService;
 pub use self::parent::ParentService;

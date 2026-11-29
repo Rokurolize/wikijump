@@ -12,7 +12,7 @@
 
 use std::sync::LazyLock;
 
-pub const DEEPWELL_RENDERER_EPOCH: u32 = 51;
+pub const DEEPWELL_RENDERER_EPOCH: u32 = 52;
 
 pub(super) static COMPILED_GENERATOR: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -35,7 +35,7 @@ mod tests {
         assert_eq!(
             COMPILED_GENERATOR.as_str(),
             format!(
-                "{} v{}; deepwell-render/v51",
+                "{} v{}; deepwell-render/v52",
                 ftml::info::PKG_NAME,
                 ftml::info::PKG_VERSION,
             ),

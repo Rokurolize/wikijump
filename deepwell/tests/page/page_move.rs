@@ -1058,6 +1058,687 @@ async fn basic_move() {
     assert!(output.revision_id > revision_id);
 }
 
+fn move_history_section<'a>(html: &'a str, start: &str, end: &str) -> &'a str {
+    let start = html.find(start).expect("section start should render");
+    let end = html[start..]
+        .find(end)
+        .map(|index| start + index)
+        .expect("section end should render");
+    &html[start..end]
+}
+
+#[tokio::test]
+async fn page_move_history_migration_is_applied_in_the_provisioned_database() {
+    let runner = TestRunner::setup().await;
+    let row = runner
+        .context()
+        .transaction()
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT COUNT(*)::bigint AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'page_move_history'",
+            [],
+        ))
+        .await
+        .expect("page move history schema query should execute")
+        .expect("page move history schema query should return one row");
+    assert_eq!(row.try_get::<i64>("", "count").unwrap(), 1);
+    let row = runner
+        .context()
+        .transaction()
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT COUNT(*)::bigint AS count FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'page_move_history' AND indexname = 'page_move_history_location_idx'",
+            [],
+        ))
+        .await
+        .expect("page move history index query should execute")
+        .expect("page move history index query should return one row");
+    assert_eq!(row.try_get::<i64>("", "count").unwrap(), 1);
+}
+
+async fn ensure_page_move_history_member(
+    runner: &TestRunner,
+    site_id: i64,
+    user_id: i64,
+) {
+    if RelationService::site_member_exists(
+        runner.context(),
+        GetSiteMember { site_id, user_id },
+    )
+    .await
+    .expect("move-history membership lookup should succeed")
+    {
+        return;
+    }
+    RelationService::create_site_member(
+        runner.context(),
+        CreateSiteMember {
+            site_id,
+            user_id,
+            metadata: SiteMemberData {
+                accepted: SiteMemberAccepted::SelfJoined,
+            },
+            created_by: SYSTEM_USER_ID,
+        },
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("move-history viewer should become a site member");
+}
+
+async fn get_page_move_history_fixture(
+    runner: &mut TestRunner,
+    site_id: i64,
+    slug: &str,
+) -> deepwell::services::page::GetPageOutput {
+    run_endpoint!(runner, page_get, json!({"site_id": site_id, "page": slug}),)
+        .expect("page should exist")
+}
+
+async fn move_page_move_history_fixture(
+    runner: &mut TestRunner,
+    site_id: i64,
+    page_id: i64,
+    last_revision_id: i64,
+    new_slug: &str,
+) -> deepwell::services::page::MovePageOutput {
+    set_mutation_request_context(runner, ADMIN_USER_ID, site_id, Reference::Id(page_id));
+    run_endpoint!(
+        runner,
+        page_move,
+        json!({
+            "site_id": site_id,
+            "page": page_id,
+            "new_slug": new_slug,
+            "last_revision_id": last_revision_id,
+            "revision_comments": "move-history fixture move",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    )
+}
+
+#[tokio::test]
+async fn page_move_history_writer_records_rows_and_read_query_handles_slug_reuse() {
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist");
+    let site_id = site.site.site_id;
+    let run_id = cuid();
+    let location = format!("fixture-mh-order-{run_id}");
+    let first_destination = format!("fixture-mh-order-{run_id}-cat:first-destination");
+    let second_destination = format!("fixture-mh-order-{run_id}-second-destination");
+
+    let first_revision = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        &location,
+        "Move History First",
+        "first source",
+    )
+    .await;
+    let first_page = get_page_move_history_fixture(&mut runner, site_id, &location).await;
+    let first_move = move_page_move_history_fixture(
+        &mut runner,
+        site_id,
+        first_page.page_id,
+        first_revision,
+        &first_destination,
+    )
+    .await;
+
+    let second_revision = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        &location,
+        "Move History Second",
+        "second source",
+    )
+    .await;
+    let second_page =
+        get_page_move_history_fixture(&mut runner, site_id, &location).await;
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Id(second_page.page_id),
+    );
+    let second_edit_lease = common::acquire_page_edit_lease(
+        &runner,
+        site_id,
+        &json!(second_page.page_id),
+        ADMIN_USER_ID,
+    )
+    .await;
+    let second_edit = run_endpoint!(
+        runner,
+        page_edit,
+        json!({
+            "lease": second_edit_lease,
+            "site_id": site_id,
+            "page": second_page.page_id,
+            "last_revision_id": second_revision,
+            "revision_comments": "non-move writer control edit",
+            "user_id": ADMIN_USER_ID,
+            "title": "Move History Second Edited",
+            "wikitext": "second source edited",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    )
+    .expect("non-move control edit should create a revision");
+    let rows_after_control_edit = deepwell::models::page_move_history::Entity::find()
+        .filter(deepwell::models::page_move_history::Column::SiteId.eq(site_id))
+        .filter(
+            deepwell::models::page_move_history::Column::FromSlug.eq(location.clone()),
+        )
+        .count(runner.context().transaction())
+        .await
+        .expect("move-history row count should load");
+    assert_eq!(rows_after_control_edit, 1);
+    let second_move = move_page_move_history_fixture(
+        &mut runner,
+        site_id,
+        second_page.page_id,
+        second_edit.revision_id,
+        &second_destination,
+    )
+    .await;
+
+    let category = CategoryService::get_or_create(runner.context(), site_id, "_default")
+        .await
+        .expect("default category should exist");
+    let first_destination_category = CategoryService::get_optional(
+        runner.context(),
+        site_id,
+        Reference::Slug(Cow::Borrowed(deepwell::utils::get_category_name(
+            &first_destination,
+        ))),
+    )
+    .await
+    .expect("destination category query should succeed")
+    .expect("category-changing move should create the destination category");
+    let history =
+        deepwell::services::page_move_history::PageMoveHistoryService::list_at_location(
+            runner.context(),
+            site_id,
+            category.category_id,
+            &location,
+            Some(ADMIN_USER_ID),
+        )
+        .await
+        .expect("move-history read query should succeed");
+    assert!(!history.scan_exceeded);
+    assert_eq!(history.entries.len(), 2);
+    assert_eq!(history.entries[0].current_slug, second_destination);
+    assert_eq!(history.entries[1].current_slug, first_destination);
+    assert_eq!(history.entries[1].moved_by_user_id, ADMIN_USER_ID);
+
+    let rows = deepwell::models::page_move_history::Entity::find()
+        .filter(deepwell::models::page_move_history::Column::SiteId.eq(site_id))
+        .filter(
+            deepwell::models::page_move_history::Column::FromSlug.eq(location.clone()),
+        )
+        .all(runner.context().transaction())
+        .await
+        .expect("move-history rows should load");
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|row| {
+        row.page_id == first_page.page_id
+            && row.revision_id == first_move.revision_id
+            && row.from_slug == location
+            && row.to_slug == first_destination
+            && row.from_category_id == category.category_id
+            && row.to_category_id == first_destination_category.category_id
+    }));
+
+    let moved_back = move_page_move_history_fixture(
+        &mut runner,
+        site_id,
+        second_page.page_id,
+        second_move.revision_id,
+        &location,
+    )
+    .await;
+    assert_eq!(moved_back.new_slug, location);
+    let history =
+        deepwell::services::page_move_history::PageMoveHistoryService::list_at_location(
+            runner.context(),
+            site_id,
+            category.category_id,
+            &location,
+            Some(ADMIN_USER_ID),
+        )
+        .await
+        .expect("move-history read query should succeed after return");
+    assert_eq!(history.entries.len(), 1);
+    assert_eq!(history.entries[0].current_slug, first_destination);
+}
+
+async fn previous_pages_holder_html(
+    runner: &mut TestRunner,
+    site_id: i64,
+    holder_slug: &str,
+    session_token: Option<&str>,
+) -> String {
+    runner.set_request_context(RequestContext {
+        site_id: Some(site_id),
+        ..Default::default()
+    });
+    let view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": session_token,
+            "route": {"slug": holder_slug, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    match view {
+        GetPageViewOutput::Found {
+            compiled_body_html, ..
+        } => compiled_body_html,
+        other => panic!("expected a found PreviousPages view, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn previous_pages_module_filters_live_and_deleted_targets_for_the_viewer() {
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist");
+    let site_id = site.site.site_id;
+    let run_id = cuid();
+    let location = format!("fixture-mh-module-{run_id}");
+    let public_destination = format!("fixture-mh-module-{run_id}-public-destination");
+    let hidden_category = format!("fixture-mh-module-private-{run_id}");
+    let hidden_destination = format!("{hidden_category}:destination");
+    let holder_slug = format!("fixture-mh-module-{run_id}-holder");
+    make_listpages_test_category_admin_only(&runner, site_id, &hidden_category).await;
+    ensure_page_move_history_member(&runner, site_id, ADMIN_USER_ID).await;
+    ensure_page_move_history_member(&runner, site_id, SAMPLE_USER_ID).await;
+
+    let public_revision = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        &location,
+        "Move History Public Target",
+        "public source",
+    )
+    .await;
+    let public_page =
+        get_page_move_history_fixture(&mut runner, site_id, &location).await;
+    move_page_move_history_fixture(
+        &mut runner,
+        site_id,
+        public_page.page_id,
+        public_revision,
+        &public_destination,
+    )
+    .await;
+
+    let hidden_revision = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        &location,
+        "Move History Hidden Target",
+        "hidden source",
+    )
+    .await;
+    let hidden_page =
+        get_page_move_history_fixture(&mut runner, site_id, &location).await;
+    move_page_move_history_fixture(
+        &mut runner,
+        site_id,
+        hidden_page.page_id,
+        hidden_revision,
+        &hidden_destination,
+    )
+    .await;
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        &holder_slug,
+        "Move History Holder",
+        &format!(
+            "PREVIOUS_START\n[[module PreviousPages page=\"{location}\"]]\nPREVIOUS_END\nMALFORMED_START\n[[module PreviousPages page=]]\nMALFORMED_END"
+        ),
+    )
+    .await;
+
+    let member_session = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: SAMPLE_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "PreviousPages integration member".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("member session should be created");
+    let anonymous_html =
+        previous_pages_holder_html(&mut runner, site_id, &holder_slug, None).await;
+    assert!(
+        !anonymous_html.contains("previous-pages-module"),
+        "{anonymous_html}"
+    );
+    assert!(
+        !anonymous_html.contains("Move History Public Target"),
+        "{anonymous_html}"
+    );
+
+    let member_html = previous_pages_holder_html(
+        &mut runner,
+        site_id,
+        &holder_slug,
+        Some(&member_session),
+    )
+    .await;
+    let member_section =
+        move_history_section(&member_html, "PREVIOUS_START", "PREVIOUS_END");
+    let malformed_section =
+        move_history_section(&member_html, "MALFORMED_START", "MALFORMED_END");
+    assert!(
+        malformed_section.contains("[[module PreviousPages page=]]"),
+        "{member_html}"
+    );
+    assert!(
+        !malformed_section.contains("previous-pages-module"),
+        "{member_html}"
+    );
+    assert!(
+        member_section.contains("previous-pages-module"),
+        "{member_html}"
+    );
+    assert!(
+        member_section.contains("Move History Public Target"),
+        "{member_html}"
+    );
+    assert!(
+        member_section.contains(&public_destination),
+        "{member_html}"
+    );
+    assert!(
+        !member_section.contains("Move History Hidden Target"),
+        "{member_html}"
+    );
+    assert!(
+        !member_section.contains(&hidden_destination),
+        "{member_html}"
+    );
+
+    let admin_session = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "PreviousPages integration admin".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("admin session should be created");
+    let admin_html = previous_pages_holder_html(
+        &mut runner,
+        site_id,
+        &holder_slug,
+        Some(&admin_session),
+    )
+    .await;
+    assert!(
+        admin_html.contains("Move History Hidden Target"),
+        "{admin_html}"
+    );
+
+    runner.set_request_context(RequestContext {
+        session: None,
+        user_id: Some(ADMIN_USER_ID),
+        site_id: Some(site_id),
+        page_reference: None,
+    });
+    let hidden_current =
+        get_page_move_history_fixture(&mut runner, site_id, &hidden_destination).await;
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Id(hidden_current.page_id),
+    );
+    run_endpoint!(
+        runner,
+        page_delete,
+        json!({
+            "site_id": site_id,
+            "page": hidden_current.page_id,
+            "last_revision_id": hidden_current.revision_id,
+            "revision_comments": "delete hidden move target",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let member_after_delete = previous_pages_holder_html(
+        &mut runner,
+        site_id,
+        &holder_slug,
+        Some(&member_session),
+    )
+    .await;
+    assert!(
+        !member_after_delete.contains("Move History Hidden Target"),
+        "{member_after_delete}"
+    );
+    let admin_after_delete = previous_pages_holder_html(
+        &mut runner,
+        site_id,
+        &holder_slug,
+        Some(&admin_session),
+    )
+    .await;
+    assert!(
+        admin_after_delete.contains("Move History Hidden Target"),
+        "{admin_after_delete}"
+    );
+
+    runner.set_request_context(RequestContext {
+        session: None,
+        user_id: Some(SAMPLE_USER_ID),
+        site_id: Some(site_id),
+        page_reference: None,
+    });
+    let syntax_only = run_endpoint!(
+        runner,
+        wikidot_page_preview,
+        json!({
+            "site_id": site_id,
+            "title": "PreviousPages syntax-only preview",
+            "wikitext": format!("[[module PreviousPages page=\"{location}\"]]"),
+            "syntax_only": true,
+        }),
+    );
+    assert!(
+        syntax_only.body.contains("[[module PreviousPages"),
+        "{}",
+        syntax_only.body
+    );
+    assert!(
+        !syntax_only.body.contains("previous-pages-module"),
+        "{}",
+        syntax_only.body
+    );
+}
+
+#[tokio::test]
+async fn previous_pages_scan_cap_keeps_the_invocation_literal() {
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist");
+    let site_id = site.site.site_id;
+    let run_id = cuid();
+    let location = format!("fixture-mh-cap-{run_id}");
+    let destination = format!("fixture-mh-cap-{run_id}-destination");
+    let holder_slug = format!("fixture-mh-cap-{run_id}-holder");
+    ensure_page_move_history_member(&runner, site_id, SAMPLE_USER_ID).await;
+
+    let revision = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        &location,
+        "Move History Cap Source",
+        "cap source",
+    )
+    .await;
+    let page = get_page_move_history_fixture(&mut runner, site_id, &location).await;
+    let moved = move_page_move_history_fixture(
+        &mut runner,
+        site_id,
+        page.page_id,
+        revision,
+        &destination,
+    )
+    .await;
+    let category = CategoryService::get_or_create(runner.context(), site_id, "_default")
+        .await
+        .expect("default category should exist");
+    for _ in 0..500 {
+        deepwell::models::page_move_history::ActiveModel {
+            site_id: Set(site_id),
+            page_id: Set(page.page_id),
+            revision_id: Set(moved.revision_id),
+            moved_by_user_id: Set(ADMIN_USER_ID),
+            moved_at: Set(OffsetDateTime::now_utc()),
+            from_category_id: Set(category.category_id),
+            from_slug: Set(location.clone()),
+            to_category_id: Set(category.category_id),
+            to_slug: Set(destination.clone()),
+            ..Default::default()
+        }
+        .insert(runner.context().transaction())
+        .await
+        .expect("scan-cap history row should be inserted");
+    }
+
+    let history =
+        deepwell::services::page_move_history::PageMoveHistoryService::list_at_location(
+            runner.context(),
+            site_id,
+            category.category_id,
+            &location,
+            Some(SAMPLE_USER_ID),
+        )
+        .await
+        .expect("move-history capped read query should succeed");
+    assert!(history.scan_exceeded);
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        &holder_slug,
+        "Move History Cap Holder",
+        &format!("[[module PreviousPages page=\"{location}\"]]"),
+    )
+    .await;
+    let member_session = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: SAMPLE_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "PreviousPages scan-cap member".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("member session should be created");
+    let html = previous_pages_holder_html(
+        &mut runner,
+        site_id,
+        &holder_slug,
+        Some(&member_session),
+    )
+    .await;
+    assert!(html.contains("[[module PreviousPages"), "{html}");
+    assert!(!html.contains("previous-pages-module"), "{html}");
+}
+
+#[tokio::test]
+async fn previous_pages_module_uses_missing_page_location_and_actual_viewer() {
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist");
+    let site_id = site.site.site_id;
+    let run_id = cuid();
+    let location = format!("fixture-mh-missing-{run_id}");
+    let destination = format!("fixture-mh-missing-{run_id}-destination");
+    ensure_page_move_history_member(&runner, site_id, SAMPLE_USER_ID).await;
+
+    let revision = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        &location,
+        "Move History Missing Source",
+        "missing source",
+    )
+    .await;
+    let page = get_page_move_history_fixture(&mut runner, site_id, &location).await;
+    move_page_move_history_fixture(
+        &mut runner,
+        site_id,
+        page.page_id,
+        revision,
+        &destination,
+    )
+    .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        "_404",
+        "Missing page",
+        "MISSING_PREVIOUS_START\n[[module PreviousPages]]\nMISSING_PREVIOUS_END",
+    )
+    .await;
+    let member_session = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: SAMPLE_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "PreviousPages missing-page member".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("member session should be created");
+
+    for (token, should_show) in [(None, false), (Some(member_session.as_str()), true)] {
+        runner.set_request_context(RequestContext {
+            site_id: Some(site_id),
+            ..Default::default()
+        });
+        let view = run_endpoint!(
+            runner,
+            page_view,
+            json!({
+                "site_id": site_id,
+                "session_token": token,
+                "route": {"slug": location, "extra": ""},
+                "locales": ["en-US", "en"],
+            }),
+        );
+        let html = match view {
+            GetPageViewOutput::Missing {
+                compiled_body_html, ..
+            } => compiled_body_html,
+            other => panic!("expected a missing-page view, got {other:?}"),
+        };
+        assert_eq!(
+            html.contains("previous-pages-module"),
+            should_show,
+            "{html}"
+        );
+        assert_eq!(html.contains(&destination), should_show, "{html}");
+    }
+}
+
 // TODO add more cases here
 // e.g. create page in non-default category, move to a new category
 //      create page, edit, delete, edit (fail), restore, edit (success), restore (fail)

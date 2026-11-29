@@ -142,6 +142,7 @@ Features by category:
 | `module-pagetree` | PageTree Module | `documented` | [specification](specifications/module/module-pagetree.md) |
 | `module-petitionadmin` | PetitionAdmin Module | `documented` | [specification](specifications/module/module-petitionadmin.md) |
 | `module-preview` | Preview Module | `native-no-live-contract` | [specification](specifications/module/module-preview.md) |
+| `module-previouspages` | PreviousPages Module | `native-no-live-contract` | [specification](specifications/module/module-previouspages.md) |
 | `module-rate` | Rate Module | `documented` | [specification](specifications/module/module-rate.md) |
 | `module-ratedpages` | RatedPages Module | `documented` | [specification](specifications/module/module-ratedpages.md) |
 | `module-recentposts` | RecentPosts Module | `documented` | [specification](specifications/module/module-recentposts.md) |

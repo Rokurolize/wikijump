@@ -72,6 +72,8 @@ static MEMBERSHIP_BY_PASSWORD_MODULE_REGEX: LazyLock<Regex> =
 static MEMBERSHIP_EMAIL_INVITATION_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\[\[\s*module\s+membershipemailinvitation\b").unwrap()
 });
+static PREVIOUS_PAGES_MODULE_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?is)\[\[\s*module\s+previouspages\b").unwrap());
 static MEMBERSHIP_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\[\[\s*module\s+(?:join|membershipapply)\b").unwrap()
 });
@@ -227,6 +229,7 @@ pub fn wikitext_has_visibility_sensitive_module(wikitext: &str) -> bool {
         || ORPHANED_PAGES_MODULE_REGEX.is_match(wikitext)
         || WANTED_PAGES_MODULE_REGEX.is_match(wikitext)
         || BROKEN_REDIRECTS_MODULE_REGEX.is_match(wikitext)
+        || PREVIOUS_PAGES_MODULE_REGEX.is_match(wikitext)
         || PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || LEGACY_PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || ACTOR_SENSITIVE_SITE_CHANGES_MODULE_REGEX.is_match(wikitext)
@@ -279,6 +282,7 @@ pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
         || ORPHANED_PAGES_MODULE_REGEX.is_match(wikitext)
         || WANTED_PAGES_MODULE_REGEX.is_match(wikitext)
         || BROKEN_REDIRECTS_MODULE_REGEX.is_match(wikitext)
+        || PREVIOUS_PAGES_MODULE_REGEX.is_match(wikitext)
         || wikitext_has_random_list_pages_module(wikitext)
 }
 

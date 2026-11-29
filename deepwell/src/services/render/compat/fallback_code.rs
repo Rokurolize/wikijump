@@ -57,9 +57,7 @@ impl CompatCodeBlock {
             contents: Cow::Owned(self.contents),
             language: self.language.map(Cow::Owned),
             name: self.name.map(Cow::Owned),
-            wikidot_block_open_elements: Vec::new(),
-            wikidot_label_spans: Vec::new(),
-            wikidot_code_format_wrappers: Vec::new(),
+            ..CodeBlock::default()
         }
     }
 }
