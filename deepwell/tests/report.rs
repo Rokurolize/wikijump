@@ -2,7 +2,7 @@
 mod common;
 
 use self::common::TestRunner;
-use deepwell::constants::{ADMIN_USER_ID, SAMPLE_USER_ID};
+use deepwell::constants::ADMIN_USER_ID;
 use deepwell::error::prelude::ErrorType;
 use deepwell::services::RequestContext;
 use deepwell::services::audit::{AuditLogQuery, AuditQueryScope, list_audit_events};
