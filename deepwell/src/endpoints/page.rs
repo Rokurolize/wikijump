@@ -26,7 +26,8 @@ use output::{build_page_deleted_output, build_page_file_output, build_page_outpu
 use permissions::{
     ensure_deleted_page_delete_permission_and_get_category_id,
     ensure_page_action_permission, ensure_page_create_permission,
-    ensure_page_edit_permission, ensure_page_permission, ensure_page_view_permission,
+    ensure_page_edit_permission, ensure_page_edit_permission_and_log_denial,
+    ensure_page_permission, ensure_page_view_permission,
 };
 pub use permissions::{
     page_create_permission, page_delete_permission, page_edit_permission,
@@ -1512,9 +1513,16 @@ pub async fn page_edit(
         .or_raise(|| {
             Error::new("failed to authenticate page edit actor", ErrorType::Page)
         })?;
-    ensure_page_edit_permission(ctx, input.site_id, input.page.clone(), actor_user_id)
-        .await
-        .or_raise(|| Error::new("failed to check edit permission", ErrorType::Page))?;
+    ensure_page_edit_permission_and_log_denial(
+        ctx,
+        input.site_id,
+        input.page.clone(),
+        actor_user_id,
+        input.ip_address,
+        "edit",
+    )
+    .await
+    .or_raise(|| Error::new("failed to check edit permission", ErrorType::Page))?;
     if input.bypass_filter {
         MutationAuthorization::require_filter_bypass_authority(
             ctx,
@@ -1550,11 +1558,13 @@ pub async fn wikidot_legacy_set_tags(
         .or_raise(|| {
             Error::new("failed to authenticate set-tags actor", ErrorType::Page)
         })?;
-    ensure_page_edit_permission(
+    ensure_page_edit_permission_and_log_denial(
         ctx,
         site_id,
         Reference::Id(input.page_id),
         actor_user_id,
+        input.ip_address,
+        "set-tags",
     )
     .await
     .or_raise(|| Error::new("failed to check set-tags permission", ErrorType::Page))?;
@@ -1756,11 +1766,18 @@ pub async fn page_rollback(
                 ErrorType::Page,
             )
         })?;
-    ensure_page_edit_permission(ctx, input.site_id, input.page.clone(), actor_user_id)
-        .await
-        .or_raise(|| {
-            Error::new("failed to check page rollback permission", ErrorType::Page)
-        })?;
+    ensure_page_edit_permission_and_log_denial(
+        ctx,
+        input.site_id,
+        input.page.clone(),
+        actor_user_id,
+        input.ip_address,
+        "rollback",
+    )
+    .await
+    .or_raise(|| {
+        Error::new("failed to check page rollback permission", ErrorType::Page)
+    })?;
 
     PageService::rollback(ctx, input)
         .await
@@ -1788,11 +1805,13 @@ pub async fn page_set_layout(
         .or_raise(|| {
             Error::new("failed to authenticate page layout actor", ErrorType::Page)
         })?;
-    ensure_page_edit_permission(
+    ensure_page_edit_permission_and_log_denial(
         ctx,
         input.site_id,
         Reference::Id(input.page_id),
         actor_user_id,
+        input.ip_address,
+        "set-layout",
     )
     .await
     .or_raise(|| Error::new("failed to check page layout permission", ErrorType::Page))?;
@@ -1817,11 +1836,13 @@ pub async fn page_set_theme(
         .or_raise(|| {
             Error::new("failed to authenticate page theme actor", ErrorType::Page)
         })?;
-    ensure_page_edit_permission(
+    ensure_page_edit_permission_and_log_denial(
         ctx,
         input.site_id,
         Reference::Id(input.page_id),
         actor_user_id,
+        input.ip_address,
+        "set-theme",
     )
     .await
     .or_raise(|| Error::new("failed to check page theme permission", ErrorType::Page))?;

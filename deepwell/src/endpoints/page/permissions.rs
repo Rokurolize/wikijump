@@ -1,6 +1,32 @@
 use super::*;
 use crate::constants::ANONYMOUS_USER_ID;
+use crate::services::audit::{AuditService, PageEditDenialCause};
 use crate::services::page_lock::PageLockStatus;
+use std::net::IpAddr;
+
+async fn log_page_edit_denial(
+    ctx: &ServiceContext<'_>,
+    ip_address: IpAddr,
+    user_id: i64,
+    site_id: i64,
+    page_id: i64,
+    action: &'static str,
+    cause: PageEditDenialCause,
+) {
+    if let Err(audit_error) = AuditService::log_durable_page_edit_denial(
+        ctx,
+        ip_address,
+        Some(user_id),
+        site_id,
+        page_id,
+        action,
+        cause,
+    )
+    .await
+    {
+        error!("failed to durably record page edit denial: {audit_error}");
+    }
+}
 
 fn slug_targets_reserved_admin_page(slug: &str) -> bool {
     PermissionService::slug_targets_reserved_admin_page(slug)
@@ -76,13 +102,42 @@ pub(super) async fn ensure_page_edit_permission<'a>(
     page_reference: Reference<'a>,
     user_id: i64,
 ) -> Result<()> {
-    ensure_page_action_permission(
+    ensure_page_edit_permission_inner(ctx, site_id, page_reference, user_id, None).await
+}
+
+pub(super) async fn ensure_page_edit_permission_and_log_denial<'a>(
+    ctx: &ServiceContext<'_>,
+    site_id: i64,
+    page_reference: Reference<'a>,
+    user_id: i64,
+    ip_address: IpAddr,
+    attempted_action: &'static str,
+) -> Result<()> {
+    ensure_page_edit_permission_inner(
+        ctx,
+        site_id,
+        page_reference,
+        user_id,
+        Some((ip_address, attempted_action)),
+    )
+    .await
+}
+
+async fn ensure_page_edit_permission_inner<'a>(
+    ctx: &ServiceContext<'_>,
+    site_id: i64,
+    page_reference: Reference<'a>,
+    user_id: i64,
+    denial_audit: Option<(IpAddr, &'static str)>,
+) -> Result<()> {
+    ensure_page_action_permission_inner(
         ctx,
         site_id,
         page_reference,
         user_id,
         Action::Edit,
         "edit",
+        denial_audit,
     )
     .await
 }
@@ -95,6 +150,27 @@ pub(super) async fn ensure_page_action_permission<'a>(
     action: Action,
     action_name: &str,
 ) -> Result<()> {
+    ensure_page_action_permission_inner(
+        ctx,
+        site_id,
+        page_reference,
+        user_id,
+        action,
+        action_name,
+        None,
+    )
+    .await
+}
+
+async fn ensure_page_action_permission_inner<'a>(
+    ctx: &ServiceContext<'_>,
+    site_id: i64,
+    page_reference: Reference<'a>,
+    user_id: i64,
+    action: Action,
+    action_name: &str,
+    denial_audit: Option<(IpAddr, &'static str)>,
+) -> Result<()> {
     let page = PageService::get(ctx, site_id, page_reference.clone())
         .await
         .or_raise(|| {
@@ -104,11 +180,28 @@ pub(super) async fn ensure_page_action_permission<'a>(
             )
         })?;
 
-    if page.slug.eq_ignore_ascii_case("_admin") {
-        ensure_admin_for_reserved_page(ctx, site_id, user_id, action_name).await?;
+    if page.slug.eq_ignore_ascii_case("_admin")
+        && let Err(error) =
+            ensure_admin_for_reserved_page(ctx, site_id, user_id, action_name).await
+    {
+        if error.code() == ErrorType::PermissionDenied.code()
+            && let Some((ip_address, attempted_action)) = denial_audit
+        {
+            log_page_edit_denial(
+                ctx,
+                ip_address,
+                user_id,
+                site_id,
+                page.page_id,
+                attempted_action,
+                PageEditDenialCause::ReservedAdmin,
+            )
+            .await;
+        }
+        return Err(error);
     }
 
-    ensure_page_permission(
+    match ensure_page_permission(
         ctx,
         site_id,
         Some(Reference::Id(page.page_id)),
@@ -118,6 +211,26 @@ pub(super) async fn ensure_page_action_permission<'a>(
         action_name,
     )
     .await
+    {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            if error.code() == ErrorType::PermissionDenied.code()
+                && let Some((ip_address, attempted_action)) = denial_audit
+            {
+                log_page_edit_denial(
+                    ctx,
+                    ip_address,
+                    user_id,
+                    site_id,
+                    page.page_id,
+                    attempted_action,
+                    PageEditDenialCause::Permission,
+                )
+                .await;
+            }
+            Err(error)
+        }
+    }
 }
 
 pub(super) async fn ensure_deleted_page_delete_permission_and_get_category_id(

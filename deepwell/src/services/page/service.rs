@@ -30,7 +30,9 @@ use crate::models::page_revision::{
     self as page_revision, Entity as PageRevision, Model as PageRevisionModel,
 };
 use crate::services::ServiceContext;
-use crate::services::audit::{AuditEvent, AuditService, ObjectScope, PageThemeFields};
+use crate::services::audit::{
+    AuditEvent, AuditService, ObjectScope, PageEditDenialCause, PageThemeFields,
+};
 use crate::services::filter::{FilterClass, FilterType};
 use crate::services::moderation_review::ModerationReviewService;
 use crate::services::page_edit_lock;
@@ -108,6 +110,29 @@ pub(in crate::services) fn foreign_snapshot_exclusion_sql(
 }
 
 impl PageService {
+    async fn log_edit_denial(
+        ctx: &ServiceContext<'_>,
+        ip_address: IpAddr,
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        cause: PageEditDenialCause,
+    ) {
+        if let Err(audit_error) = AuditService::log_durable_page_edit_denial(
+            ctx,
+            ip_address,
+            Some(user_id),
+            site_id,
+            page_id,
+            "edit",
+            cause,
+        )
+        .await
+        {
+            error!("failed to durably record page edit denial: {audit_error}");
+        }
+    }
+
     pub async fn get_lifecycle_identity(
         ctx: &ServiceContext<'_>,
         page: &PageModel,
@@ -445,7 +470,24 @@ WHERE page.site_id = $1
             )
         };
 
-        PageLockService::require_write_allowed(ctx, site_id, page_id, user_id).await?;
+        let lock_result =
+            PageLockService::require_write_allowed(ctx, site_id, page_id, user_id).await;
+        if let Err(error) = &lock_result
+            && crate::error::exn_any_error(error, |error| {
+                matches!(error.error_type, ErrorType::PermissionDenied)
+            })
+        {
+            Self::log_edit_denial(
+                ctx,
+                ip_address,
+                user_id,
+                site_id,
+                page_id,
+                PageEditDenialCause::PageLock,
+            )
+            .await;
+        }
+        lock_result?;
 
         if wikitext.is_set() && !system_writer {
             let lock_rows = PageEditLockService::rows_for_page(ctx, page_id)
@@ -460,6 +502,15 @@ WHERE page.site_id = $1
             } else {
                 ErrorType::PageEditLockMissing
             };
+            Self::log_edit_denial(
+                ctx,
+                ip_address,
+                user_id,
+                site_id,
+                page_id,
+                PageEditDenialCause::EditLease,
+            )
+            .await;
             bail!(Error::new(
                 format!(
                     "page edit of '{}' (ID {}) in site ID {}, performed by user ID {}, \
@@ -629,14 +680,31 @@ WHERE page.site_id = $1
             ));
         };
 
-        PageLockService::require_write_allowed_for_page(ctx, &locked_page, user_id)
-            .await?;
+        let lock_result =
+            PageLockService::require_write_allowed_for_page(ctx, &locked_page, user_id)
+                .await;
+        if let Err(error) = &lock_result
+            && crate::error::exn_any_error(error, |error| {
+                matches!(error.error_type, ErrorType::PermissionDenied)
+            })
+        {
+            Self::log_edit_denial(
+                ctx,
+                ip_address,
+                user_id,
+                site_id,
+                page_id,
+                PageEditDenialCause::PageLock,
+            )
+            .await;
+        }
+        lock_result?;
 
         let last_revision = PageRevisionService::get_latest(ctx, site_id, page_id)
             .await
             .or_raise(make_error)?;
 
-        let decision = Self::decide_lease_save(
+        let decision_result = Self::decide_lease_save(
             ctx,
             page_id,
             user_id,
@@ -644,8 +712,23 @@ WHERE page.site_id = $1
             presented_revision_id,
             &last_revision,
         )
-        .await
-        .or_raise(make_error)?;
+        .await;
+        if let Err(error) = &decision_result
+            && crate::error::exn_any_error(error, |error| {
+                matches!(error.error_type, ErrorType::PageEditLockConflict)
+            })
+        {
+            Self::log_edit_denial(
+                ctx,
+                ip_address,
+                user_id,
+                site_id,
+                page_id,
+                PageEditDenialCause::EditLease,
+            )
+            .await;
+        }
+        let decision = decision_result.or_raise(make_error)?;
 
         let latest_wikitext = match lease.mode {
             PageEditLockMode::Page => None,
