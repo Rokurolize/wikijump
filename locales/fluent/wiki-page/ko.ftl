@@ -4,6 +4,7 @@ wiki-page-category = 카테고리: { $category }
 
 wiki-page-module-new-page-name = 새 페이지 이름
 wiki-page-module-search-all-query = 모든 위키 검색
+wiki-page-module-rate-disabled = 이 페이지에서는 평가가 비활성화되어 있습니다.
 
 wiki-page-revision = 리비전: { $revision }
 

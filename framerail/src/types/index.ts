@@ -54,6 +54,30 @@ export interface Locales {
   "admin-filters.page": string
   "admin-filters.file": string
   "admin-filters.forum": string
+  "admin-audit": string
+  "admin-audit.heading": string
+  "admin-audit.empty": string
+  "admin-audit.event": string
+  "admin-audit.time": string
+  "admin-audit.actor": string
+  "admin-audit.subject": string
+  "admin-audit.site": string
+  "admin-audit.page": string
+  "admin-audit.ip-address": string
+  "admin-audit.metadata": string
+  "admin-audit.redacted": string
+  "admin-audit.filter-event-type": string
+  "admin-audit.apply-filter": string
+  "admin-audit.clear-filter": string
+  "admin-audit.next": string
+  "admin-audit.monitors-heading": string
+  "admin-audit.monitor-name": string
+  "admin-audit.monitor-event-type": string
+  "admin-audit.monitor-event-prefix": string
+  "admin-audit.monitor-save": string
+  "admin-audit.monitor-delete": string
+  "admin-audit.monitor-apply": string
+  "admin-audit.monitors-empty": string
   "message-loading": string
   "goto-home": string
   "goto-service": string

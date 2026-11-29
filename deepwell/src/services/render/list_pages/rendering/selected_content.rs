@@ -1075,45 +1075,25 @@ mod tests {
 
     #[test]
     fn selected_content_recompile_shares_cumulative_expanded_byte_budget() {
-        use crate::services::render::include_variables::apply_include_variables_with_budget;
         use crate::services::render::render_budget::RenderCostBudget;
-        use ftml::data::PageRef;
-        use ftml::includes::{IncludeArguments, IncludeRef};
-        use ftml::tree::VariableMap;
-        use std::borrow::Cow;
 
         let budget = RenderCostBudget::new_default();
         let payload = "a".repeat(500_000);
-        let variables = [(Cow::Borrowed("x"), Cow::Borrowed(payload.as_str()))]
-            .into_iter()
-            .collect::<VariableMap<'_>>();
-        let arguments = variables
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect::<IncludeArguments<'_>>();
-        let inc = IncludeRef::with_arguments(
-            PageRef::page_only("component:leaf"),
-            variables,
-            arguments,
-        );
 
-        // Charge 6 x 500kB = 3.0 MB via include variable expansion
         for _ in 0..6 {
-            let mut content = "{$x}".to_owned();
-            apply_include_variables_with_budget(&mut content, &inc, Some(&budget))
-                .expect("6 x 500kB includes fit within 4 MiB");
+            budget
+                .charge_expanded_bytes(payload.len(), "include variable expansion")
+                .expect("6 x 500kB include charges fit within 4 MiB");
         }
 
-        // Charge 2 x 500kB = 1.0 MB via ListPages selected-content recompile (total 4.0 MB)
         for _ in 0..2 {
             charge_selected_content_source_bytes(&budget, &payload).expect(
-                "2 x 500kB selected-content recompiles fit within remaining ~1.19 MB",
+                "2 x 500kB selected-content recompiles fit within remaining bytes",
             );
         }
 
-        // 3rd selected-content recompile (total 4.5 MB > 4 MiB) must be rejected
         let error = charge_selected_content_source_bytes(&budget, &payload).expect_err(
-            "cumulative include + selected-content bytes must reject over 4 MiB",
+            "cumulative include and selected-content bytes reject over 4 MiB",
         );
         assert!(format!("{error:?}").contains("selected-content render"));
     }

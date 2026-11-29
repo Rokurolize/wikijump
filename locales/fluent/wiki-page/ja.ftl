@@ -2,6 +2,7 @@ wiki-page-category = カテゴリ: { $category }
 
 wiki-page-module-new-page-name = 新しいページ名
 wiki-page-module-search-all-query = すべてのWikiを検索
+wiki-page-module-rate-disabled = このページでは評価が無効です。
 wiki-page-append-content = 追記するWikiテキスト
 wiki-page-revision-view-unavailable = 過去のページ内容を表示できません
 

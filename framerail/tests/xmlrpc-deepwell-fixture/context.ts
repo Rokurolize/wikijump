@@ -163,22 +163,52 @@ export const fixtureState = {
       updated_at: null,
       deleted_at: null
     },
-    {
       filter_id: 9201,
       regex: "platform-only-filter",
       description: "Fixture platform filter",
       site_id: null,
-      affects_user: false,
-      affects_email: false,
-      affects_page: true,
-      affects_file: false,
-      affects_forum: false,
-      created_at: "2026-01-01T00:00:00Z",
-      updated_at: null,
-      deleted_at: null
     }
   ] as Record<string, any>[],
   nextFilterId: 9102,
+  audit: {
+    nextMonitorId: 801,
+    monitors: [] as any[],
+    events: [
+      {
+        event_id: 902,
+        event_type: "filter.violation",
+        created_at: "2026-01-04T00:02:00Z",
+        site_id: 6000005,
+        page_id: null,
+        actor_user_id: 6000008,
+        subject_user_id: null,
+        ip_address: null,
+        metadata: {
+          filter_id: 44,
+          field: "wikitext",
+          filter_scope: "site:6000005",
+          regex_redacted: true,
+          description_redacted: true,
+          submitted_value_redacted: true
+        },
+        metadata_redacted: true,
+        redacted_fields: ["ip_address", "regex", "description", "submitted-value"]
+      },
+        event_id: 901,
+        event_type: "page.edit",
+        created_at: "2026-01-04T00:01:00Z",
+        page_id: 3000173,
+        actor_user_id: 123,
+        metadata: { revision_id: 9000173 },
+        metadata_redacted: false,
+        redacted_fields: ["ip_address"]
+        event_id: 900,
+        created_at: "2026-01-04T00:00:00Z",
+        page_id: 3000001,
+        metadata: { revision_id: 9000001 },
+      }
+    ] as any[]
+  },
   memberManagement: {
     roles: [
       {

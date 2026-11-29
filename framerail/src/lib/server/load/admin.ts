@@ -52,6 +52,13 @@ import {
   siteUpdate
 } from "$lib/server/deepwell/admin"
 import {
+  auditLogList,
+  auditMonitorCreate,
+  auditMonitorDelete,
+  auditMonitorList,
+  type AuditLogQuery
+} from "$lib/server/deepwell/audit"
+import {
   memberList,
   memberRemove,
   membershipApplicationList,
@@ -113,6 +120,7 @@ export async function loadAdminPage(
   const { siteId } = loadSiteInfo(request.headers)
   const sessionToken = cookies.get("wikijump_token")
   const membersOffset = requestedMembersOffset(request)
+  const auditQuery = requestedAuditQuery(request, siteId)
 
   const parentData = await preloadData()
   const locales = parentData.locales
@@ -200,7 +208,30 @@ export async function loadAdminPage(
       "admin-filters.email": {},
       "admin-filters.page": {},
       "admin-filters.file": {},
-      "admin-filters.forum": {}
+      "admin-filters.forum": {},
+      "admin-audit.heading": {},
+      "admin-audit.empty": {},
+      "admin-audit.event": {},
+      "admin-audit.time": {},
+      "admin-audit.actor": {},
+      "admin-audit.subject": {},
+      "admin-audit.site": {},
+      "admin-audit.page": {},
+      "admin-audit.ip-address": {},
+      "admin-audit.metadata": {},
+      "admin-audit.redacted": {},
+      "admin-audit.filter-event-type": {},
+      "admin-audit.apply-filter": {},
+      "admin-audit.clear-filter": {},
+      "admin-audit.next": {},
+      "admin-audit.monitors-heading": {},
+      "admin-audit.monitor-name": {},
+      "admin-audit.monitor-event-type": {},
+      "admin-audit.monitor-event-prefix": {},
+      "admin-audit.monitor-save": {},
+      "admin-audit.monitor-delete": {},
+      "admin-audit.monitor-apply": {},
+      "admin-audit.monitors-empty": {}
     }
   }
 
@@ -272,23 +303,32 @@ export async function loadAdminPage(
       : []
 
   const adminContext = sessionToken ? { sessionToken, siteId } : null
-  const loadSiteMembers = async () => {
+  const loadAuthorizedAdminData = async <T>(
+    operation: () => Promise<T>
+  ): Promise<T | null> => {
     if (!adminContext) return null
     try {
-      return await memberList(siteId, membersOffset, MEMBER_LIST_PAGE_SIZE, adminContext)
+      return await operation()
     } catch (error) {
       if (isPermissionDeniedError(error) || isNotAuthenticatedError(error)) return null
       throw error
     }
   }
-  const [siteAuthority, customDomains, roles, siteMembers] = adminContext
-    ? await Promise.all([
-        siteDomain(siteId, adminContext),
-        customDomainList(siteId, adminContext),
-        listSiteRoles(siteId, adminContext),
-        loadSiteMembers()
-      ])
-    : ["", [], [], null]
+  const loadSiteMembers = async () =>
+    loadAuthorizedAdminData(() =>
+      memberList(siteId, membersOffset, MEMBER_LIST_PAGE_SIZE, adminContext!)
+    )
+  const [siteAuthority, customDomains, roles, siteMembers, auditEvents, auditMonitors] =
+    adminContext
+      ? await Promise.all([
+          siteDomain(siteId, adminContext),
+          customDomainList(siteId, adminContext),
+          listSiteRoles(siteId, adminContext),
+          loadSiteMembers(),
+          loadAuthorizedAdminData(() => auditLogList(auditQuery, adminContext)),
+          loadAuthorizedAdminData(() => auditMonitorList(siteId, adminContext))
+        ])
+      : ["", [], [], null, null, null]
   const rolePermissions: DecoratedRolePermission[][] = adminContext
     ? await Promise.all(
         roles.map((role) =>
@@ -369,6 +409,9 @@ export async function loadAdminPage(
     roles,
     rolePermissions,
     siteMembers,
+    auditEvents,
+    auditMonitors,
+    auditQuery,
     categories: response.type === "site_found" ? response.data.categories : [],
     pageTemplates: response.type === "site_found" ? response.data.page_templates : [],
     isPlatformStaff,
@@ -812,6 +855,22 @@ function requestedMembersOffset(request: Request): number {
   if (raw === null) return 0
   const offset = Number(raw)
   return Number.isSafeInteger(offset) && offset > 0 ? offset : 0
+}
+
+function requestedAuditQuery(request: Request, siteId: number): AuditLogQuery {
+  const search = new URL(request.url).searchParams
+  const eventType = search.get("auditEventType")?.trim()
+  const eventTypePrefix = search.get("auditEventTypePrefix")?.trim()
+  const cursorRaw = Number(search.get("auditCursor"))
+  const cursor = Number.isSafeInteger(cursorRaw) && cursorRaw > 0 ? cursorRaw : undefined
+  return {
+    scope: "site",
+    "site_id": siteId,
+    ...(eventType ? { "event_type": eventType } : {}),
+    ...(eventTypePrefix ? { "event_type_prefix": eventTypePrefix } : {}),
+    ...(cursor ? { cursor } : {}),
+    limit: 25
+  }
 }
 
 function submittedRevision(data: FormData, name: string): number {
@@ -2002,5 +2061,76 @@ export async function registrationPasscodeRevokeAction({
     return { revokedPasscodeId: passcodeId }
   } catch (err) {
     return failForActionError(err, {})
+  }
+}
+
+export async function auditMonitorCreateAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, { message: "site administrator session required" })
+  }
+
+  const formData = await request.formData()
+  const form = {
+    siteId: submittedInteger(formData, "siteId"),
+    name: submittedText(formData, "name"),
+    eventType: submittedText(formData, "eventType"),
+    eventTypePrefix: submittedText(formData, "eventTypePrefix")
+  }
+  if (!form.name) {
+    return fail(400, { ...form, message: "monitor name is required" })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const query: AuditLogQuery = {
+      scope: "site",
+      "site_id": siteId,
+      ...(form.eventType ? { "event_type": form.eventType } : {}),
+      ...(form.eventTypePrefix ? { "event_type_prefix": form.eventTypePrefix } : {}),
+      limit: 25
+    }
+    const monitor = await auditMonitorCreate(
+      { name: form.name, query, ipAddress: getClientAddress() },
+      { sessionToken, siteId }
+    )
+    return { ...form, monitor }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function auditMonitorDeleteAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, { message: "site administrator session required" })
+  }
+
+  const formData = await request.formData()
+  const form = {
+    siteId: submittedInteger(formData, "siteId"),
+    monitorId: submittedInteger(formData, "monitorId")
+  }
+  if (form.monitorId <= 0) {
+    return fail(400, { ...form, message: "invalid monitorId" })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    await auditMonitorDelete(form.monitorId, getClientAddress(), {
+      sessionToken,
+      siteId
+    })
+    return { ...form, deletedMonitorId: form.monitorId }
+  } catch (error) {
+    return failForActionError(error, form)
   }
 }

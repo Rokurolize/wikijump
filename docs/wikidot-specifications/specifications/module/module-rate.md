@@ -67,6 +67,18 @@ Evidence:
 - `install/local/wikidot-verification/artifacts/votes-scp-3352.json` (SHA-256 `90799760c6c3151e2d972923d9fa68ab54a6a3344f775a1a0efbe4ae0b510ba9`), cases: `scp-3352-who-rated`
 
 
+## Wikijump-native rating-disabled presentation
+
+- Classification: `native-display-improvement`
+- Analysis: Upstream issue WJ-437 / fork issue #3073 requests an explicit state when page rating is disabled, but the exact upstream DOM and copy cannot be determined from the retained ticket images. This section therefore records a Wikijump-native presentation contract rather than live-Wikidot compatibility evidence.
+
+When the source expands to one or more Rate widgets and the effective page or category rating setting disables rating, the page view MUST replace each generated point or five-star widget with this DOM shape, localized through the `wiki-page-module-rate-disabled` Fluent message:
+
+```html
+<div class="page-rate-widget-box page-rate-widget-disabled"><span class="rate-points">Rating is disabled for this page.</span></div>
+```
+
+The disabled state MUST NOT contain the score, vote or cancel controls, star initialization markup, inline PageRateWidgetModule handlers, or a browser vote-action registry. When rating is enabled, the existing point and five-star widget output is unchanged. This native contract does not alter vote recording, score computation, rating permission checks, or rating settings.
 
 ## Suggested public TDD seams
 

@@ -23,15 +23,15 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::audit_log::{self, Entity as AuditLog};
 use crate::services::ServiceContext;
 use sea_orm::prelude::IpNetwork;
-use sea_orm::{EntityTrait, Set};
+use sea_orm::{ConnectionTrait, EntityTrait, Set};
 use std::net::IpAddr;
 
 #[derive(Debug)]
 pub struct AuditService;
 
 impl AuditService {
-    pub async fn log(
-        ctx: &ServiceContext<'_>,
+    async fn insert(
+        connection: &impl ConnectionTrait,
         ip_address: IpAddr,
         event: AuditEvent<'_>,
     ) -> Result<i64> {
@@ -64,14 +64,30 @@ impl AuditService {
             ..Default::default()
         };
 
-        let txn = ctx.transaction();
         let event_id = AuditLog::insert(model)
-            .exec(txn)
+            .exec(connection)
             .await
             .or_raise(make_error)?
             .last_insert_id;
 
         info!("Adding audit log event '{event_type}' (ID {event_id})");
         Ok(event_id)
+    }
+
+    pub async fn log(
+        ctx: &ServiceContext<'_>,
+        ip_address: IpAddr,
+        event: AuditEvent<'_>,
+    ) -> Result<i64> {
+        Self::insert(ctx.transaction(), ip_address, event).await
+    }
+
+    pub async fn log_durable_rejection(
+        ctx: &ServiceContext<'_>,
+        ip_address: IpAddr,
+        event: AuditEvent<'_>,
+    ) -> Result<i64> {
+        let state = ctx.state();
+        Self::insert(&state.database, ip_address, event).await
     }
 }

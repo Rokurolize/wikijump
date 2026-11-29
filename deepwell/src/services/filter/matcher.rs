@@ -81,7 +81,23 @@ impl FilterMatcher {
         for info in failed {
             error!("String failed filter: {info:?}");
 
-            ctx.record_filter_violation_rejection(ip_address, object, info, field, value);
+            if let Err(audit_error) = AuditService::log_durable_rejection(
+                ctx,
+                ip_address,
+                AuditEvent::FilterViolation {
+                    object,
+                    info,
+                    field,
+                    value,
+                },
+            )
+            .await
+            {
+                error!(
+                    "failed to durably record rejected filter violation: {}",
+                    audit_error,
+                );
+            }
 
             failed_owned.push(info.clone());
         }

@@ -53,11 +53,10 @@ fn resolve_test_included_variable_iftags(
     page_info.tags = tags.iter().map(|&tag| Cow::Borrowed(tag)).collect();
     let mut source = source.to_owned();
 
-    super::super::apply_include_variables_before_resolving_iftags_with_budget(
+    super::super::apply_include_variables_before_resolving_iftags(
         &mut source,
         &include,
         &page_info,
-        None,
     )
     .expect("test include variables should remain within the byte budget");
     resolve_test_wikidot_iftags(&mut source, &page_info);
@@ -84,7 +83,7 @@ async fn include_source_cache_loads_each_canonical_page_once() {
         first_ref,
         VariableMap::from([(Cow::Borrowed("label"), Cow::Borrowed("first"))]),
     );
-    super::super::apply_include_variables_with_budget(&mut first, &first_include, None)
+    super::super::apply_include_variables(&mut first, &first_include)
         .expect("first cached source should remain within the byte budget");
 
     let mut second = cache
@@ -99,7 +98,7 @@ async fn include_source_cache_loads_each_canonical_page_once() {
         second_ref,
         VariableMap::from([(Cow::Borrowed("label"), Cow::Borrowed("second"))]),
     );
-    super::super::apply_include_variables_with_budget(&mut second, &second_include, None)
+    super::super::apply_include_variables(&mut second, &second_include)
         .expect("second cached source should remain within the byte budget");
 
     assert_eq!(load_count, 1);
@@ -1288,7 +1287,7 @@ fn multiline_include_variables_preserve_a_self_referential_class_prefix() {
     );
 
     let mut source = r#"class="{$class}""#.to_owned();
-    super::super::apply_include_variables_with_budget(&mut source, &includes[0], None)
+    super::super::apply_include_variables(&mut source, &includes[0])
         .expect("self-referential class should remain within the byte budget");
     assert_eq!(source, r#"class="earthworm--anth24 {$class}""#);
 }
@@ -1338,7 +1337,7 @@ fn resolves_nested_wikidot_include_variables() {
         r#"[[div_ class="badges badge-{$name} {$name} a{${$name}} b{$type}"]]"#
             .to_owned();
 
-    super::super::apply_include_variables_with_budget(&mut source, &include, None)
+    super::super::apply_include_variables(&mut source, &include)
         .expect("nested variables should remain within the byte budget");
 
     assert!(source.contains(r#"class="badges badge-action action atrue bfalse""#));
@@ -1367,7 +1366,7 @@ fn nested_include_argument_self_reference_stays_literal_without_a_fold_match() {
         "]]",
     )
     .to_owned();
-    super::super::apply_include_variables_with_budget(&mut source, &outer, None)
+    super::super::apply_include_variables(&mut source, &outer)
         .expect("nested include arguments should remain within the byte budget");
 
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -1487,7 +1486,7 @@ fn include_variable_rebuild_handles_adjacent_growth_shrink_and_same_length() {
     );
     let mut source = "before{$grow}{$shrink}{$same}after".to_owned();
 
-    super::super::apply_include_variables_with_budget(&mut source, &include, None)
+    super::super::apply_include_variables(&mut source, &include)
         .expect("adjacent variables should remain within the byte budget");
 
     assert_eq!(source, "beforeexpandedsame123after");
@@ -1510,7 +1509,7 @@ fn include_variable_rebuild_preserves_unresolved_and_self_references_with_defaul
     );
     let mut source = "{$author}|{$missing}|{$shadow}|{$self}|{$trimmed}".to_owned();
 
-    super::super::apply_include_variables_with_budget(&mut source, &include, None)
+    super::super::apply_include_variables(&mut source, &include)
         .expect("unresolved and self-referential variables should remain bounded");
 
     assert_eq!(source, "%%created_by%%|{$missing}|no|{$self}|value");
@@ -1527,7 +1526,7 @@ fn include_variable_rebuild_does_not_repeat_a_self_referential_prefix() {
     );
     let mut source = r#"class="{$class}""#.to_owned();
 
-    super::super::apply_include_variables_with_budget(&mut source, &include, None)
+    super::super::apply_include_variables(&mut source, &include)
         .expect("self-referential prefix should remain bounded");
 
     assert_eq!(source, r#"class="earthworm--anth24 {$class}""#);
@@ -1551,7 +1550,7 @@ fn include_variable_rebuild_folds_each_argument_once_in_source_order() {
     );
     let mut source = "{$v0}{$v8}".to_owned();
 
-    super::super::apply_include_variables_with_budget(&mut source, &include, None)
+    super::super::apply_include_variables(&mut source, &include)
         .expect("the fold should remain bounded");
 
     assert_eq!(source, "{$v8}{$v8}");
@@ -1595,7 +1594,7 @@ fn include_variable_rebuild_matches_fold_output() {
         );
         let mut actual = source.to_owned();
 
-        super::super::apply_include_variables_with_budget(&mut actual, &include, None)
+        super::super::apply_include_variables(&mut actual, &include)
             .expect("reference cases should remain within the byte budget");
 
         assert_eq!(actual, expected, "source: {source}");

@@ -379,6 +379,24 @@ pub enum AuditEvent<'a> {
         user_id: i64,
         passcode_id: i64,
     },
+    AuditMonitorCreate {
+        user_id: i64,
+        monitor_id: i64,
+        site_id: Option<i64>,
+        name: &'a str,
+    },
+    AuditMonitorUpdate {
+        user_id: i64,
+        monitor_id: i64,
+        site_id: Option<i64>,
+        name: &'a str,
+    },
+    AuditMonitorDelete {
+        user_id: i64,
+        monitor_id: i64,
+        site_id: Option<i64>,
+        name: &'a str,
+    },
 }
 
 impl<'a> AuditEvent<'a> {
@@ -1391,6 +1409,44 @@ impl<'a> AuditEvent<'a> {
                 extra_string_2: None,
                 extra_number: None,
             },
+            AuditEvent::AuditMonitorCreate {
+                user_id,
+                monitor_id,
+                site_id,
+                name,
+            }
+            | AuditEvent::AuditMonitorUpdate {
+                user_id,
+                monitor_id,
+                site_id,
+                name,
+            }
+            | AuditEvent::AuditMonitorDelete {
+                user_id,
+                monitor_id,
+                site_id,
+                name,
+            } => {
+                let event_type = match self {
+                    AuditEvent::AuditMonitorCreate { .. } => "audit_monitor.create",
+                    AuditEvent::AuditMonitorUpdate { .. } => "audit_monitor.update",
+                    AuditEvent::AuditMonitorDelete { .. } => "audit_monitor.delete",
+                    _ => unreachable!(),
+                };
+
+                RawAuditEvent {
+                    event_type,
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id,
+                    page_id: None,
+                    extra_id_1: Some(monitor_id),
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Borrowed(name)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
         };
 
         Ok(raw_event)

@@ -69,6 +69,71 @@ pub(super) fn render_read_only_rate_module(
     )
 }
 
+pub(crate) fn render_disabled_rate_module(message: &str) -> String {
+    format!(
+        concat!(
+            "<div class=\"page-rate-widget-box page-rate-widget-disabled\">",
+            "<span class=\"rate-points\">{}</span>",
+            "</div>"
+        ),
+        escape_list_pages_html_text(message),
+    )
+}
+
+pub(crate) fn replace_rate_modules_with_disabled(html: &str, disabled: &str) -> String {
+    const STAR_WIDGET_OPEN: &str = r#"<div class="page-rate-widget">"#;
+    const POINT_WIDGET_BOX_OPEN: &str = r#"<div class="page-rate-widget-box">"#;
+
+    let mut output = String::with_capacity(html.len());
+    let mut rest = html;
+    loop {
+        let point = rest.find(POINT_WIDGET_BOX_OPEN);
+        let stars = rest.find(STAR_WIDGET_OPEN);
+        let start = match (point, stars) {
+            (Some(point), Some(stars)) => point.min(stars),
+            (Some(point), None) => point,
+            (None, Some(stars)) => stars,
+            (None, None) => break,
+        };
+        let Some(end) = matching_div_end(rest, start) else {
+            break;
+        };
+        output.push_str(&rest[..start]);
+        output.push_str(disabled);
+        rest = &rest[end..];
+    }
+    output.push_str(rest);
+    output
+}
+
+fn matching_div_end(html: &str, start: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut cursor = start;
+    while cursor < html.len() {
+        let open = html[cursor..].find("<div").map(|index| cursor + index);
+        let close = html[cursor..].find("</div>").map(|index| cursor + index);
+        match (open, close) {
+            (Some(open), Some(close)) if open < close => {
+                depth += 1;
+                cursor = open + "<div".len();
+            }
+            (Some(open), None) => {
+                depth += 1;
+                cursor = open + "<div".len();
+            }
+            (_, Some(close)) => {
+                depth = depth.checked_sub(1)?;
+                cursor = close + "</div>".len();
+                if depth == 0 {
+                    return Some(cursor);
+                }
+            }
+            (None, None) => return None,
+        }
+    }
+    None
+}
+
 fn render_rate_control(
     class: &str,
     action: LegacyActionDescriptor,
@@ -220,5 +285,55 @@ pub(crate) fn format_score_value(score: ftml::data::ScoreValue) -> String {
             format!("{value:.0}")
         }
         ftml::data::ScoreValue::Float(value) => value.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_rate_module_escapes_message_and_uses_widget_shell() {
+        assert_eq!(
+            render_disabled_rate_module("Rating <disabled> & unavailable"),
+            concat!(
+                r#"<div class="page-rate-widget-box page-rate-widget-disabled">"#,
+                r#"<span class="rate-points">Rating &lt;disabled&gt; &amp; unavailable</span>"#,
+                "</div>",
+            ),
+        );
+    }
+
+    #[test]
+    fn disabled_replacement_covers_point_and_star_widgets_without_touching_text() {
+        let point = render_read_only_rate_module(
+            ftml::data::ScoreValue::Integer(3),
+            "en",
+            PageRatingType::PlusMinus,
+        );
+        let stars = render_read_only_star_rate_module(
+            ftml::data::ScoreValue::Float(4.5),
+            Some(8),
+            "Average %%rating%% from %%rating_votes%% votes",
+        );
+        let html = format!("before{point}middle{stars}after");
+        let disabled = render_disabled_rate_module("Rating is disabled for this page.");
+        let replaced = replace_rate_modules_with_disabled(&html, &disabled);
+
+        assert_eq!(replaced, format!("before{disabled}middle{disabled}after"),);
+        assert!(!replaced.contains("rateup"));
+        assert!(!replaced.contains("ratedown"));
+        assert!(!replaced.contains("cancelVote"));
+        assert!(!replaced.contains("page-rate-widget-start"));
+    }
+
+    #[test]
+    fn disabled_replacement_leaves_unterminated_lookalike_markup_unchanged() {
+        let html = r#"before<div class="page-rate-widget-box">unterminated"#;
+        let replaced = replace_rate_modules_with_disabled(
+            html,
+            &render_disabled_rate_module("Rating is disabled for this page."),
+        );
+        assert_eq!(replaced, html);
     }
 }

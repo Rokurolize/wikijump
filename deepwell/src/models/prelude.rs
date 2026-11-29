@@ -1,5 +1,6 @@
 pub use super::alias::Entity as Alias;
 pub use super::audit_log::Entity as AuditLog;
+pub use super::audit_monitor::Entity as AuditMonitor;
 pub use super::authorization_token::Entity as AuthorizationToken;
 pub use super::blob_blacklist::Entity as BlobBlacklist;
 pub use super::blob_pending::Entity as BlobPending;
