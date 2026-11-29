@@ -24,6 +24,8 @@ pub mod message_recipient;
 pub mod message_record;
 pub mod message_report;
 pub mod mirror_scope;
+pub mod moderation_review_incidence;
+pub mod moderation_review_item;
 pub mod page;
 pub mod page_category;
 pub mod page_connection;

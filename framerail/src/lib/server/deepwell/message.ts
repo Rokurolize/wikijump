@@ -162,9 +162,18 @@ export async function messageDraftEdit(
 
 export async function messageDraftSend(
   draftId: string,
+  ipAddress: string,
   context: RequestContext
-): Promise<MessageRecordModel> {
-  return client.request("message_draft_send", { message_draft_id: draftId }, context)
+): Promise<
+  MessageRecordModel & {
+    content_flags?: Array<{ public_reason: string | null }>
+  }
+> {
+  return client.request(
+    "message_draft_send",
+    { message_draft_id: draftId, ip_address: ipAddress },
+    context
+  )
 }
 
 export async function messageDraftDelete(

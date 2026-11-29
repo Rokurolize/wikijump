@@ -227,7 +227,7 @@ async fn committed_user_update(
             .await
             .expect("rejected user update transaction should roll back"),
     }
-    result
+    result.map(|output| output.user)
 }
 
 async fn barrier_user_update(

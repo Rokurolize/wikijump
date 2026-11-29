@@ -74,6 +74,11 @@ import {
   type FilterType
 } from "$lib/server/deepwell/filter"
 import {
+  moderationReviewGet,
+  moderationReviewList,
+  moderationReviewResolve
+} from "$lib/server/deepwell/moderation"
+import {
   platformSettingsGet,
   platformSettingUpdate,
   registrationPasscodeIssue,
@@ -209,6 +214,29 @@ export async function loadAdminPage(
       "admin-filters.page": {},
       "admin-filters.file": {},
       "admin-filters.forum": {},
+      "admin-filters.message": {},
+      "admin-filters.match-kind": {},
+      "admin-filters.match-kind-regex": {},
+      "admin-filters.match-kind-substring": {},
+      "admin-filters.severity": {},
+      "admin-filters.severity-block": {},
+      "admin-filters.severity-flag": {},
+      "admin-filters.public-reason": {},
+      "admin-review.heading": {},
+      "admin-review.description": {},
+      "admin-review.empty": {},
+      "admin-review.item": {},
+      "admin-review.object": {},
+      "admin-review.field": {},
+      "admin-review.submitted-value": {},
+      "admin-review.occurrences": {},
+      "admin-review.public-reason": {},
+      "admin-review.outcome": {},
+      "admin-review.outcome-action-taken": {},
+      "admin-review.outcome-no-action": {},
+      "admin-review.outcome-invalid-spam": {},
+      "admin-review.note": {},
+      "admin-review.resolve": {},
       "admin-audit.heading": {},
       "admin-audit.empty": {},
       "admin-audit.event": {},
@@ -375,9 +403,26 @@ export async function loadAdminPage(
       throw error
     }
   }
-  const [siteFilters, platformFilters] = await Promise.all([
+  const loadReviewItems = async () => {
+    if (!adminContext) return null
+    try {
+      const list = await moderationReviewList(
+        isPlatformStaff ? undefined : siteId,
+        "open",
+        adminContext
+      )
+      return await Promise.all(
+        list.items.map((item) => moderationReviewGet(item.review_item_id, adminContext))
+      )
+    } catch (error) {
+      if (isPermissionDeniedError(error) || isNotAuthenticatedError(error)) return null
+      throw error
+    }
+  }
+  const [siteFilters, platformFilters, moderationReviews] = await Promise.all([
     loadFilters(),
-    loadPlatformFilters()
+    loadPlatformFilters(),
+    loadReviewItems()
   ])
 
   const viewData = {
@@ -417,7 +462,8 @@ export async function loadAdminPage(
     isPlatformStaff,
     platformSettings,
     siteFilters,
-    platformFilters
+    platformFilters,
+    moderationReviews
   }
 
   return { ...parentData, ...viewData }
@@ -1821,16 +1867,26 @@ function parseFilterForm(formData: FormData):
       description: string
       filterTypes: FilterType[]
       caseSensitive: boolean
+      matchKind: "regex" | "substring"
+      severity: "block" | "flag"
+      publicReason: string | null
     }
   | { ok: false; response: ReturnType<typeof fail> } {
   const regexText = String(formData.get("regex") ?? "").trim()
   const description = String(formData.get("description") ?? "").trim()
-  const allowedTypes = new Set(["User", "Email", "Page", "File", "Forum"])
+  const allowedTypes = new Set(["User", "Email", "Page", "File", "Forum", "Message"])
   const filterTypes = formData
     .getAll("filterTypes")
     .map(String)
     .filter((value): value is FilterType => allowedTypes.has(value as FilterType))
   const caseSensitive = formData.get("caseSensitive") === "true"
+  const matchKindValue = String(formData.get("matchKind") ?? "regex")
+  const severityValue = String(formData.get("severity") ?? "block")
+  const matchKind =
+    matchKindValue === "substring" ? ("substring" as const) : ("regex" as const)
+  const severity = severityValue === "flag" ? ("flag" as const) : ("block" as const)
+  const publicReasonText = String(formData.get("publicReason") ?? "").trim()
+  const publicReason = publicReasonText.length === 0 ? null : publicReasonText
 
   if (regexText.length === 0 || regexText.length > 4096) {
     return { ok: false, response: fail(400, { message: "invalid filter regex" }) }
@@ -1838,7 +1894,28 @@ function parseFilterForm(formData: FormData):
   if (filterTypes.length !== formData.getAll("filterTypes").length) {
     return { ok: false, response: fail(400, { message: "invalid filter type" }) }
   }
-  return { ok: true, regex: regexText, description, filterTypes, caseSensitive }
+  if (
+    (matchKindValue !== "regex" && matchKindValue !== "substring") ||
+    (severityValue !== "block" && severityValue !== "flag")
+  ) {
+    return { ok: false, response: fail(400, { message: "invalid filter tier fields" }) }
+  }
+  if (matchKind === "substring" && severity === "block" && publicReason === null) {
+    return {
+      ok: false,
+      response: fail(400, { message: "literal block filters require a public reason" })
+    }
+  }
+  return {
+    ok: true,
+    regex: regexText,
+    description,
+    filterTypes,
+    caseSensitive,
+    matchKind,
+    severity,
+    publicReason
+  }
 }
 
 function filterActionContext(request: Request, cookies: Cookies) {
@@ -1871,7 +1948,10 @@ export async function filterCreateAction({
         parsed.regex,
         parsed.description,
         parsed.filterTypes,
-        parsed.caseSensitive
+        parsed.caseSensitive,
+        parsed.matchKind,
+        parsed.severity,
+        parsed.publicReason
       ),
       getClientAddress(),
       context
@@ -1905,7 +1985,10 @@ export async function filterUpdateAction({
         parsed.regex,
         parsed.description,
         parsed.filterTypes,
-        parsed.caseSensitive
+        parsed.caseSensitive,
+        parsed.matchKind,
+        parsed.severity,
+        parsed.publicReason
       ),
       getClientAddress(),
       context
@@ -2132,5 +2215,36 @@ export async function auditMonitorDeleteAction({
     return { ...form, deletedMonitorId: form.monitorId }
   } catch (error) {
     return failForActionError(error, form)
+  }
+}
+
+export async function moderationReviewResolveAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const context = filterActionContext(request, cookies)
+  if (!context) return fail(401, { message: "moderation review session required" })
+  const formData = await request.formData()
+  const reviewItemId = Number(formData.get("reviewItemId"))
+  const outcome = String(formData.get("outcome") ?? "")
+  const noteText = String(formData.get("resolutionNote") ?? "").trim()
+  if (
+    !Number.isInteger(reviewItemId) ||
+    !["action_taken", "no_action", "invalid_spam"].includes(outcome)
+  ) {
+    return fail(400, { message: "invalid moderation review resolution" })
+  }
+  try {
+    const item = await moderationReviewResolve(
+      reviewItemId,
+      outcome,
+      noteText.length === 0 ? null : noteText,
+      getClientAddress(),
+      context
+    )
+    return { moderationReview: true, item }
+  } catch (err) {
+    return failForActionError(err, { moderationReview: true })
   }
 }

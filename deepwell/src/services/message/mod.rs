@@ -25,5 +25,5 @@ pub use self::service::MessageService;
 pub use self::structs::{
     CreateMessageDraft, DeleteMessageDraft, GetUserMessage, GetUserMessageDraft,
     ListUserMessages, MessageDraftListView, MessageDraftView, MessageListView,
-    MessageView, SendMessageDraft, UpdateMessageDraft,
+    MessageView, SendMessageDraft, SendMessageOutput, UpdateMessageDraft,
 };

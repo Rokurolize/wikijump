@@ -1,6 +1,11 @@
 import { fixtureState, hasExactKeys, requestContextHeaders } from "./context.ts"
 import { pages } from "./data.ts"
-import { canBypassFilters, pageFilterMatches, recordFilterAudit } from "./filter-match.ts"
+import {
+  canBypassFilters,
+  pageFilterMatches,
+  recordContentFlagReview,
+  recordFilterAudit
+} from "./filter-match.ts"
 import { sendRpcError } from "./response.ts"
 
 const PAGE_CREATE_SESSION_TOKENS = [
@@ -57,8 +62,12 @@ export const handlePageCreateRpc = ({
     rpcRequest.params.alt_title,
     rpcRequest.params.wikitext
   ])
-  if (filterMatches.length > 0 && rpcRequest.params.bypass_filter !== true) {
-    recordFilterAudit("filter.violation", sessionToken, filterMatches, "title")
+  const blockMatches = filterMatches.filter(
+    (filter) => (filter.severity ?? "block") === "block"
+  )
+  const flagMatches = filterMatches.filter((filter) => filter.severity === "flag")
+  if (blockMatches.length > 0 && rpcRequest.params.bypass_filter !== true) {
+    recordFilterAudit("filter.violation", sessionToken, blockMatches, "title")
     sendRpcError(
       response,
       rpcRequest.id,
@@ -67,8 +76,8 @@ export const handlePageCreateRpc = ({
     )
     return { responded: true }
   }
-  if (filterMatches.length > 0) {
-    recordFilterAudit("filter.override", sessionToken, filterMatches, "title")
+  if (blockMatches.length > 0) {
+    recordFilterAudit("filter.override", sessionToken, blockMatches, "title")
   }
 
   const { counters, pageWriteRequests } = fixtureState
@@ -100,7 +109,24 @@ export const handlePageCreateRpc = ({
     wikitext: rpcRequest.params.wikitext,
     compiled_body_html: `<p>${rpcRequest.params.wikitext}</p>`
   }
+  const contentFlags =
+    rpcRequest.params.bypass_filter === true
+      ? []
+      : recordContentFlagReview(
+          flagMatches,
+          "page",
+          String(pages[slug].page_id),
+          String(rpcRequest.params.wikitext ?? "")
+        )
+  if (flagMatches.length > 0) {
+    recordFilterAudit("filter.flag", sessionToken, flagMatches, "wikitext")
+  }
   return {
-    result: { page_id: pages[slug].page_id, revision_id: revisionId, slug }
+    result: {
+      page_id: pages[slug].page_id,
+      revision_id: revisionId,
+      slug,
+      content_flags: contentFlags
+    }
   }
 }

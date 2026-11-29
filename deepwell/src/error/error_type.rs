@@ -96,6 +96,7 @@ pub enum ErrorType {
     ForumThread,
     ForumPost,
     ForumPostRevision,
+    ModerationReview,
 
     AliasNotFound,
     RelationNotFound,
@@ -120,6 +121,7 @@ pub enum ErrorType {
     ForumPostNotFound,
     ForumPostRevisionNotFound,
     TextBlockNotFound,
+    ModerationReviewNotFound,
 
     UserExists,
     UserMfaExists,
@@ -383,6 +385,7 @@ impl ErrorType {
             ErrorType::ForumPostRevision => 1327,
             ErrorType::Permission => 1328,
             ErrorType::Role => 1329,
+            ErrorType::ModerationReview => 1330,
 
             ErrorType::AliasNotFound => 2001,
             ErrorType::RelationNotFound => 2002,
@@ -407,6 +410,7 @@ impl ErrorType {
             ErrorType::ForumPostNotFound => 2021,
             ErrorType::ForumPostRevisionNotFound => 2022,
             ErrorType::TextBlockNotFound => 2023,
+            ErrorType::ModerationReviewNotFound => 2024,
 
             ErrorType::UserExists => 2100,
             ErrorType::UserMfaExists => 2101,
@@ -595,6 +599,7 @@ impl ErrorType {
             ErrorType::ForumPostRevision => "Failed to act on a forum post revision",
             ErrorType::Permission => "Failed to act on a permission",
             ErrorType::Role => "Failed to act on a role",
+            ErrorType::ModerationReview => "Moderation review operation failed",
 
             ErrorType::AliasNotFound => "Alias does not exist",
             ErrorType::RelationNotFound => "Relation value does not exist",
@@ -619,6 +624,9 @@ impl ErrorType {
             ErrorType::ForumPostNotFound => "Forum post does not exist",
             ErrorType::ForumPostRevisionNotFound => "Forum post revision does not exist",
             ErrorType::TextBlockNotFound => "Text block does not exist",
+            ErrorType::ModerationReviewNotFound => {
+                "Moderation review item does not exist"
+            }
 
             ErrorType::UserExists => "Cannot perform, user already exists",
             ErrorType::UserMfaExists => "Cannot set up user MFA, already set up",
@@ -1134,6 +1142,9 @@ mod tests {
                     failed: vec![FilterSummary {
                         filter_id: 7,
                         site_id: None,
+                        match_kind: crate::types::FilterMatchKind::Regex,
+                        severity: crate::types::FilterSeverity::Block,
+                        public_reason: None,
                         regex: "blocked".to_string(),
                         description: "blocked words".to_string(),
                     }],
@@ -1332,6 +1343,9 @@ mod tests {
                 failed: vec![FilterSummary {
                     filter_id: 7,
                     site_id: None,
+                    match_kind: crate::types::FilterMatchKind::Regex,
+                    severity: crate::types::FilterSeverity::Block,
+                    public_reason: None,
                     regex: "blocked".to_string(),
                     description: "blocked words".to_string(),
                 }],

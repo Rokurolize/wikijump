@@ -26,6 +26,8 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::forum_post::{self, Entity as ForumPost, Model as ForumPostModel};
 use crate::services::ServiceContext;
 use crate::services::SettingsService;
+use crate::services::audit::ObjectScope;
+use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post_revision::{
     CreateFirstForumPostRevision, CreateFirstForumPostRevisionOutput,
     CreateForumPostRevision, CreateForumPostRevisionBody, ForumPostRevisionService,
@@ -33,6 +35,8 @@ use crate::services::forum_post_revision::{
 use crate::services::forum_thread::{
     ForumThreadService, GetForumThread, TouchForumThread,
 };
+use crate::services::moderation_review::ModerationReviewService;
+use crate::types::Maybe;
 use crate::utils::now;
 use pastey::paste;
 use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
@@ -187,8 +191,8 @@ impl ForumPostService {
             CreateFirstForumPostRevision {
                 user_id,
                 comments,
-                title,
-                wikitext,
+                title: title.clone(),
+                wikitext: wikitext.clone(),
             },
         )
         .await
@@ -222,6 +226,7 @@ impl ForumPostService {
             forum_post_revision_id,
             revision_number,
             parser_errors,
+            content_flags: Vec::new(),
         })
     }
 
@@ -231,6 +236,8 @@ impl ForumPostService {
             forum_post_id,
             user_id,
             comments,
+            ip_address,
+            bypass_filter,
             body: UpdateForumPostBody { title, wikitext },
         }: UpdateForumPost,
     ) -> Result<Option<UpdateForumPostOutput>> {
@@ -259,6 +266,47 @@ impl ForumPostService {
             ForumPostRevisionService::get_latest(ctx, post.forum_post_id)
                 .await
                 .or_raise(make_error)?;
+
+        let mut filter_flags = Vec::new();
+        let matcher = FilterService::get_matcher(
+            ctx,
+            FilterClass::PlatformAndSite(post.site_id),
+            FilterType::Forum,
+        )
+        .await
+        .or_raise(make_error)?;
+        if let Maybe::Set(title) = &title {
+            filter_flags.extend(
+                matcher
+                    .verify_or_override(
+                        ctx,
+                        "title",
+                        title,
+                        ObjectScope::Other,
+                        Some(post.site_id),
+                        ip_address,
+                        bypass_filter,
+                    )
+                    .await
+                    .or_raise(make_error)?,
+            );
+        }
+        if let Maybe::Set(wikitext) = &wikitext {
+            filter_flags.extend(
+                matcher
+                    .verify_or_override(
+                        ctx,
+                        "wikitext",
+                        wikitext,
+                        ObjectScope::Other,
+                        Some(post.site_id),
+                        ip_address,
+                        bypass_filter,
+                    )
+                    .await
+                    .or_raise(make_error)?,
+            );
+        }
 
         let revision = ForumPostRevisionService::create(
             ctx,
@@ -302,10 +350,22 @@ impl ForumPostService {
         // the parent post's watchers. Resolving it needs the same watcher-delivery
         // pipeline as post creation, including edit semantics verified on live Wikidot.
 
+        let content_flags = ModerationReviewService::commit_filter_flags(
+            ctx,
+            filter_flags,
+            Some(post.site_id),
+            "forum_post",
+            &post.forum_post_id.to_string(),
+            ip_address,
+        )
+        .await
+        .or_raise(make_error)?;
+
         Ok(Some(UpdateForumPostOutput {
             forum_post_revision_id: revision.forum_post_revision_id,
             revision_number: revision.revision_number,
             parser_errors: revision.parser_errors,
+            content_flags,
         }))
     }
 

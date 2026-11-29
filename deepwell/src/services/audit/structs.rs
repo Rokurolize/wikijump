@@ -40,6 +40,10 @@ pub struct FilterAuditRule {
     pub affects_page: bool,
     pub affects_file: bool,
     pub affects_forum: bool,
+    pub affects_message: bool,
+    pub match_kind: crate::types::FilterMatchKind,
+    pub severity: crate::types::FilterSeverity,
+    pub public_reason: Option<String>,
     pub case_sensitive: bool,
     pub regex: String,
     pub description: String,
@@ -58,6 +62,10 @@ impl From<&FilterModel> for FilterAuditRule {
             affects_page: filter.affects_page,
             affects_file: filter.affects_file,
             affects_forum: filter.affects_forum,
+            affects_message: filter.affects_message,
+            match_kind: filter.match_kind,
+            severity: filter.severity,
+            public_reason: filter.public_reason.clone(),
             case_sensitive: !filter.regex.starts_with("(?i)"),
             regex: filter.regex.clone(),
             description: filter.description.clone(),
@@ -234,6 +242,24 @@ pub enum AuditEvent<'a> {
         filters: Vec<FilterSummary>,
         field: &'a str,
         value: &'a str,
+    },
+    FilterFlag {
+        user_id: Option<i64>,
+        site_id: Option<i64>,
+        review_item_id: i64,
+        incidence_id: i64,
+        info: &'a FilterSummary,
+        object_type: &'a str,
+        object_id: &'a str,
+        field: &'a str,
+        value: &'a str,
+    },
+    ModerationReviewResolve {
+        user_id: i64,
+        site_id: Option<i64>,
+        review_item_id: i64,
+        outcome: &'a str,
+        note: Option<&'a str>,
     },
     FilterCreate {
         user_id: i64,
@@ -930,6 +956,66 @@ impl<'a> AuditEvent<'a> {
                     extra_number: None,
                 }
             }
+            AuditEvent::FilterFlag {
+                user_id,
+                site_id,
+                review_item_id,
+                incidence_id,
+                info,
+                object_type,
+                object_id,
+                field,
+                value,
+            } => {
+                #[derive(Serialize, Debug)]
+                struct Metadata<'a> {
+                    #[serde(flatten)]
+                    info: &'a FilterSummary,
+                    object_type: &'a str,
+                    object_id: &'a str,
+                    field: &'a str,
+                    value: &'a str,
+                }
+
+                let metadata_json = serde_json::to_string(&Metadata {
+                    info,
+                    object_type,
+                    object_id,
+                    field,
+                    value,
+                })
+                .or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "filter.flag",
+                    ip_address,
+                    user_id,
+                    site_id,
+                    page_id: None,
+                    extra_id_1: Some(review_item_id),
+                    extra_id_2: Some(incidence_id),
+                    extra_string_1: Some(Cow::Owned(metadata_json)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
+            AuditEvent::ModerationReviewResolve {
+                user_id,
+                site_id,
+                review_item_id,
+                outcome,
+                note,
+            } => RawAuditEvent {
+                event_type: "moderation_review.resolve",
+                ip_address,
+                user_id: Some(user_id),
+                site_id,
+                page_id: None,
+                extra_id_1: Some(review_item_id),
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(outcome)),
+                extra_string_2: note.map(Cow::Borrowed),
+                extra_number: None,
+            },
             AuditEvent::FilterCreate {
                 user_id,
                 site_id,
@@ -2049,6 +2135,9 @@ mod tests {
         let info = FilterSummary {
             filter_id: 30,
             site_id: None,
+            match_kind: crate::types::FilterMatchKind::Regex,
+            severity: crate::types::FilterSeverity::Block,
+            public_reason: None,
             regex: str!("forbidden"),
             description: str!("blocked word"),
         };

@@ -18,8 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::services::moderation_review::ContentFlagWarning;
 use crate::types::Maybe;
 use ftml::parsing::ParseError;
+use std::net::IpAddr;
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct CreateForumPost {
@@ -39,6 +41,7 @@ pub struct CreateForumPostOutput {
     pub forum_post_revision_id: i64,
     pub revision_number: i32,
     pub parser_errors: Vec<ParseError>,
+    pub content_flags: Vec<ContentFlagWarning>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -46,6 +49,9 @@ pub struct UpdateForumPost {
     pub forum_post_id: i64,
     pub user_id: i64,
     pub comments: String,
+    pub ip_address: IpAddr,
+    #[serde(default)]
+    pub bypass_filter: bool,
 
     #[serde(flatten)]
     pub body: UpdateForumPostBody,
@@ -63,6 +69,7 @@ pub struct UpdateForumPostOutput {
     pub forum_post_revision_id: i64,
     pub revision_number: i32,
     pub parser_errors: Option<Vec<ParseError>>,
+    pub content_flags: Vec<ContentFlagWarning>,
 }
 
 #[derive(Deserialize, Debug, Copy, Clone)]

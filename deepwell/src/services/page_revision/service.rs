@@ -588,6 +588,7 @@ impl PageRevisionService {
                 revision_number,
                 parser_errors,
                 lock_recreated: false,
+                content_flags: Vec::new(),
             },
             followups,
         }))
@@ -881,6 +882,7 @@ impl PageRevisionService {
             revision_number,
             parser_errors: None,
             lock_recreated: false,
+            content_flags: Vec::new(),
         })
     }
 
@@ -1054,6 +1056,7 @@ impl PageRevisionService {
                 revision_number,
                 parser_errors: Some(errors),
                 lock_recreated: false,
+                content_flags: Vec::new(),
             },
             rerender_after_latest_revision,
         })

@@ -20,6 +20,12 @@ import type { EditPermissionResult } from "$lib/wikidot/page-lock-status"
 
 const MAX_PAGE_HISTORY_REVISIONS = 1_000
 
+export interface ContentFlagWarning {
+  field: string
+  reason_category: string
+  public_reason: Nullable<string>
+}
+
 interface PageDelete {
   page_id: number
   revision_id: number
@@ -59,6 +65,7 @@ export interface CreatePageRevisionOutput {
   revision_id: number
   revision_number: number
   parser_errors: Nullable<ParseError[]>
+  content_flags?: ContentFlagWarning[]
   slug?: string
 }
 export interface PageEditInput {

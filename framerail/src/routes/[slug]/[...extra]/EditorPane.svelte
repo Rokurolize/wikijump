@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
+  import { toast } from "$lib/component/scripts/toasts"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { Layout } from "$lib/types"
   import { resolve } from "$app/paths"
@@ -358,6 +359,17 @@
             }
             const applied = await runParentMutation()
             if (!applied) return
+          }
+          const contentFlags = Array.isArray(result.data.res?.content_flags)
+            ? result.data.res.content_flags
+            : []
+          for (const flag of contentFlags) {
+            toast(
+              "warning",
+              typeof flag?.public_reason === "string" && flag.public_reason !== ""
+                ? flag.public_reason
+                : labels.contentFlagWarning
+            )
           }
           saveRedirectEffective = result.data.redirectEffective === true
           announcement = labels.saveResult
