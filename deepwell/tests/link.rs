@@ -274,7 +274,6 @@ async fn redirect_connections_follow_the_redirect_scanner_and_module_removal() {
     let mut runner = TestRunner::setup().await;
     let n = next_n();
     let site_id = test_site_id(&runner).await;
-    let target_slug = format!("fixture-redirect-connection-{n}-target");
     let missing_slug = format!("fixture-redirect-connection-{n}-missing");
     let source_slug = format!("fixture-redirect-connection-{n}-source");
     let external_slug = format!("fixture-redirect-connection-{n}-external");
@@ -283,7 +282,9 @@ async fn redirect_connections_follow_the_redirect_scanner_and_module_removal() {
         &mut runner,
         site_id,
         &external_slug,
-        &format!("[[module Redirect destination=\"https://example.com/{target_slug}\"]]"),
+        &format!(
+            "[[module Redirect destination=\"https://example.com/{missing_slug}\"]]"
+        ),
     )
     .await;
     let external_links = LinkService::get_from(runner.context(), external.page_id)
@@ -353,7 +354,8 @@ async fn redirect_connections_follow_the_redirect_scanner_and_module_removal() {
         "a Redirect module must not become a link connection",
     );
 
-    let target = create_page(&mut runner, site_id, &target_slug, "redirect target").await;
+    let target =
+        create_page(&mut runner, site_id, &missing_slug, "redirect target").await;
     run_endpoint!(
         runner,
         page_rerender,
@@ -374,12 +376,28 @@ async fn redirect_connections_follow_the_redirect_scanner_and_module_removal() {
         }),
         "present redirect connection should be recorded",
     );
+    assert!(
+        links.absent.iter().all(|connection| {
+            !(connection.to_site_id == site_id
+                && connection.to_page_slug == missing_slug
+                && connection.connection_type == ConnectionType::Redirect)
+        }),
+        "target creation should remove the missing redirect connection",
+    );
 
     set_page_actor(&mut runner, site_id, Reference::Id(source.page_id));
+    let edit_lease = common::acquire_page_edit_lease(
+        &runner,
+        site_id,
+        &json!(source.page_id),
+        ADMIN_USER_ID,
+    )
+    .await;
     run_endpoint!(
         runner,
         page_edit,
         json!({
+            "lease": edit_lease,
             "site_id": site_id,
             "page": source.page_id,
             "last_revision_id": source.latest_revision_id,
