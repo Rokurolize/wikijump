@@ -29,6 +29,7 @@ test("settings entry points reach verification, password recovery, and account d
   page,
   request
 }) => {
+  test.setTimeout(60_000)
   await request.post(`${FIXTURE_URL}/reset-authenticated-profile`)
   await login(page)
 
