@@ -15,6 +15,7 @@ import type {
   UserInfo
 } from "$lib/types"
 import type { RequestContext } from "../request-context"
+import type { EditPermissionResult } from "$lib/wikidot/page-lock-status"
 
 const MAX_PAGE_HISTORY_REVISIONS = 1_000
 
@@ -491,7 +492,7 @@ export async function pageCreatePermission(
 
 export async function pageEditPermission(
   requestContext: RequestContext = {}
-): Promise<{ can_edit: boolean }> {
+): Promise<EditPermissionResult> {
   return client.request("page_edit_permission", {}, requestContext)
 }
 

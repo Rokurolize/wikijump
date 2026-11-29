@@ -1,3 +1,6 @@
+import { buildEditorLabels, interpolateEditorLabel } from "./editor-labels.ts"
+import type { EditPermissionResult } from "./page-lock-status.ts"
+
 export const normalizeWikidotLocale = (locale: string | null | undefined): string =>
   `${locale ?? ""}`.toLowerCase().replaceAll("_", "-")
 
@@ -33,6 +36,35 @@ export const editPermissionDeniedDialog = (
   }
 }
 
+export interface EditLockDeniedDialog {
+  state: boolean
+  title: string | null
+  message: string | null
+  extraMessage: string | null
+  closeLabel: string | null
+  data: null
+}
+
+export const editLockDeniedDialog = (
+  internationalization: Record<string, string | undefined> | undefined,
+  result: EditPermissionResult | null | undefined
+): EditLockDeniedDialog | null => {
+  const status = result?.lock_status
+  if (!status?.lock_present || status.can_edit || result?.can_edit) return null
+
+  const labels = buildEditorLabels(internationalization)
+  const reason = status.reason?.trim() ? status.reason.trim() : labels.lockReasonNone
+
+  return {
+    state: true,
+    title: labels.lockDeniedTitle,
+    message: labels.lockDeniedLeadIn,
+    extraMessage: interpolateEditorLabel(labels.lockDeniedMessage, { reason }),
+    closeLabel: internationalization?.close ?? null,
+    data: null
+  }
+}
+
 export const editPermissionDeniedMessage = (
   locale: string | null | undefined
 ): string => {
@@ -48,6 +80,36 @@ export const editPermissionDeniedMessage = (
   }
 
   return "You don't have permission to edit this page."
+}
+
+export interface EditDeniedPopup {
+  state: boolean
+  title?: string | null
+  leadIn?: string | null
+  message: string | null
+  extraMessage?: string | null
+  actionLink?: { href: string; label: string } | null
+  inlineActionLink?: boolean | null
+  closeLabel?: string | null
+  data: unknown | null
+}
+
+export const editDeniedPopup = (
+  result: EditPermissionResult | null | undefined,
+  internationalization: Record<string, string | undefined> | undefined,
+  locale: string | null | undefined
+): EditDeniedPopup => {
+  const lockDialog = editLockDeniedDialog(internationalization, result)
+  if (lockDialog) return lockDialog
+
+  const deniedDialog = editPermissionDeniedDialog(locale)
+  if (deniedDialog) return { state: true, ...deniedDialog, data: null }
+
+  return {
+    state: true,
+    message: editPermissionDeniedMessage(locale),
+    data: null
+  }
 }
 
 export const createPageDeniedMessage = (): string =>

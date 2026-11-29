@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::services::page_lock::PageLockStatus;
 use crate::services::page_revision::CreatePageRevisionOutput;
 use crate::services::score::ScoreValue;
 use crate::types::{Maybe, PageEditLockMode, Reference};
@@ -337,6 +338,7 @@ impl From<(CreatePageRevisionOutput, String)> for RestorePageOutput {
 #[derive(Serialize, Debug, Clone)]
 pub struct PageEditPermissionOutput {
     pub can_edit: bool,
+    pub lock_status: PageLockStatus,
 }
 
 #[derive(Serialize, Debug, Clone)]

@@ -13,6 +13,13 @@ export type FixturePage = {
   page_id: number
   page_revision_count: number
   page_updated_at: string | null
+  page_lock_status?: {
+    lock_present: boolean
+    can_edit: boolean
+    lock_type: string | null
+    reason: string
+    expires_at: string | null
+  }
   rating?: number
   redirect_page?: string | null
   revision_created_at: string
@@ -287,6 +294,53 @@ export const pages: Record<string, FixturePage> = {
     rating: 0,
     wikitext: "Imported layout login probe marker.",
     compiled_body_html: "<p>Imported layout login probe marker.</p>"
+  },
+  "lock-status-probe": {
+    page_id: 3000397,
+    revision_id: 9000397,
+    page_created_at: "2026-07-13T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-07-13T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    from_wikidot: true,
+    title: "Lock status probe",
+    slug: "lock-status-probe",
+    tags: [],
+    rating: 0,
+    wikitext: "Persistent lock display probe marker.",
+    compiled_body_html: "<p>Persistent lock display probe marker.</p>",
+    page_lock_status: {
+      lock_present: true,
+      can_edit: false,
+      lock_type: "permission-only",
+      reason: "Fixture moderation hold for display test.",
+      expires_at: null
+    }
+  },
+  "lock-status-bypass-probe": {
+    page_id: 3000398,
+    revision_id: 9000398,
+    page_created_at: "2026-07-13T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-07-13T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Lock status bypass probe",
+    slug: "lock-status-bypass-probe",
+    tags: [],
+    rating: 0,
+    wikitext: "Persistent lock bypass display probe marker.",
+    compiled_body_html: "<p>Persistent lock bypass display probe marker.</p>",
+    page_lock_status: {
+      lock_present: true,
+      can_edit: true,
+      lock_type: "author-or-permission-only",
+      reason: "Fixture author-edit lock for display test.",
+      expires_at: null
+    }
   },
   "wikidot-discussion-probe": {
     page_id: 3000396,
@@ -997,6 +1051,7 @@ export const toArticleViewResult = (page: FixturePage, siteId = 6000005) => ({
         data: ""
       },
       redirect_page: page.redirect_page ?? null,
+      page_lock_status: page.page_lock_status ?? null,
       wikitext: page.wikitext,
       compiled_body_html: page.compiled_body_html,
       compiled_body_styles: page.compiled_body_styles ?? [],

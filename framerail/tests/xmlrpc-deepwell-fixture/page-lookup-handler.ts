@@ -5,6 +5,15 @@ import { sendRpcError, sendRpcResult } from "./response.ts"
 const HISTORY_WORKFLOW_PAGE_ID = 3000345
 const HISTORY_NAVIGATION_PAGE_ID = 3000173
 
+const fixtureEditLockStatus = (slug: string) =>
+  pages[slug]?.page_lock_status ?? {
+    lock_present: false,
+    can_edit: true,
+    lock_type: null,
+    reason: "",
+    expires_at: null
+  }
+
 export const handlePageLookupRpc = ({
   rpcRequest,
   request,
@@ -53,7 +62,10 @@ export const handlePageLookupRpc = ({
     typeof request.headers["x-deepwell-page"] === "string" &&
     pages[request.headers["x-deepwell-page"]]
   ) {
-    result = { can_edit: false }
+    result = {
+      can_edit: false,
+      lock_status: fixtureEditLockStatus(request.headers["x-deepwell-page"])
+    }
   } else if (
     rpcRequest.method === "page_edit_permission" &&
     hasExactKeys(rpcRequest.params, []) &&
@@ -64,7 +76,11 @@ export const handlePageLookupRpc = ({
     typeof request.headers["x-deepwell-page"] === "string" &&
     pages[request.headers["x-deepwell-page"]]
   ) {
-    result = { can_edit: true }
+    const lockStatus = fixtureEditLockStatus(request.headers["x-deepwell-page"])
+    result = {
+      can_edit: lockStatus.can_edit,
+      lock_status: lockStatus
+    }
   } else if (
     rpcRequest.method === "page_lifecycle_identity" &&
     hasExactKeys(rpcRequest.params, ["page", "site_id"]) &&

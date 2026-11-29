@@ -38,7 +38,7 @@ use deepwell::services::role::{
     GrantUserRoleInput, InternalCreateRoleInput, RoleService, UpdateRolePermissionsInput,
 };
 use deepwell::services::user::{CreateUser, UserService};
-use deepwell::services::{PermissionService, RequestContext};
+use deepwell::services::{PageService, PermissionService, RequestContext};
 use deepwell::types::{
     Action, FileRevisionType, PageLockType, Permission, Reference, Resource, UserType,
 };
@@ -645,4 +645,77 @@ async fn author_or_permission_lock_distinguishes_site_member_authors() {
     )
     .expect("the site-member author should edit the locked page");
     assert_eq!(output.revision_number, 1);
+}
+
+#[tokio::test]
+async fn edit_permission_reports_lock_state_and_reason_without_changing_the_grant() {
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": SITE_SLUG}))
+        .expect("editable authoring site should exist")
+        .site;
+    let site_id = site.site_id;
+    let category = CategoryService::get_or_create(
+        runner.context(),
+        site_id,
+        "persistent-lock-status-display",
+    )
+    .await
+    .expect("persistent lock status category should be created");
+    grant_fixture_roles(&runner, site_id, category.category_id).await;
+
+    let slug = "persistent-lock-status-target";
+    let (page_id, _) = create_page(&mut runner, site_id, slug).await;
+    set_page_category(&runner, page_id, category.category_id).await;
+
+    set_context(&mut runner, SAMPLE_USER_ID, site_id, page_id);
+    let unlocked = run_endpoint!(runner, page_edit_permission, json!({}));
+    assert!(unlocked.can_edit);
+    assert!(!unlocked.lock_status.bypass.lock_present);
+
+    PageLockService::create(
+        runner.context(),
+        site_id,
+        ADMIN_USER_ID,
+        Reference::Id(page_id),
+        CreatePageLockInput {
+            page: Reference::Id(page_id),
+            expires_at: None,
+            from_wikidot: false,
+            lock_type: PageLockType::PermissionOnly,
+            reason: Some("display regression hold".to_owned()),
+            override_existing: false,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("display regression lock fixture should be created");
+
+    let locked = run_endpoint!(runner, page_edit_permission, json!({}));
+    assert!(!locked.can_edit);
+    assert!(locked.lock_status.bypass.lock_present);
+    assert!(!locked.lock_status.bypass.can_edit);
+    assert_eq!(locked.lock_status.reason, "display regression hold");
+    assert_eq!(
+        locked.lock_status.lock_type,
+        Some(PageLockType::PermissionOnly)
+    );
+    let serialized = serde_json::to_value(&locked).expect("permission output serializes");
+    assert_eq!(serialized["lock_status"]["lock_present"], true);
+    assert_eq!(serialized["lock_status"]["can_edit"], false);
+    assert_eq!(
+        serialized["lock_status"]["reason"],
+        "display regression hold"
+    );
+    assert!(serialized["lock_status"].get("bypass").is_none());
+
+    let page = PageService::get(runner.context(), site_id, Reference::Id(page_id))
+        .await
+        .expect("locked page should be readable");
+    let bypass_status =
+        PageLockService::get_status(runner.context(), &page, ADMIN_USER_ID)
+            .await
+            .expect("bypass status should be readable");
+    assert!(bypass_status.bypass.lock_present);
+    assert!(bypass_status.bypass.can_edit);
+    assert_eq!(bypass_status.reason, "display regression hold");
 }

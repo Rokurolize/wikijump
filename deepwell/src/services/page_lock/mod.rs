@@ -23,5 +23,5 @@ mod structs;
 
 pub use self::service::PageLockService;
 pub use self::structs::{
-    CreatePageLockInput, GetPageLockHistoryInput, RemovePageLockInput,
+    CreatePageLockInput, GetPageLockHistoryInput, PageLockStatus, RemovePageLockInput,
 };

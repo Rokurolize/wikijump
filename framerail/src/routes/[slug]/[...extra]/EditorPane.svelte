@@ -15,6 +15,7 @@
   import { onDestroy, onMount, untrack } from "svelte"
 
   import EditorPropertiesPanel from "$lib/component/EditorPropertiesPanel.svelte"
+  import PageLockStatus from "$lib/component/PageLockStatus.svelte"
   import WikitextEditor from "$lib/component/WikitextEditor.svelte"
   import WikitextPreviewPane from "$lib/component/WikitextPreviewPane.svelte"
   import {
@@ -494,6 +495,8 @@
 >
   {announcement}
 </p>
+
+<PageLockStatus status={data.page_lock_status} />
 
 {#if leaseRequired && leaseSnapshot.status === "acquiring"}
   <p role="status" aria-live="polite">{labels.acquiringLock}</p>

@@ -8,7 +8,7 @@
   import { Layout, PagePane } from "$lib/types"
   import {
     deletePermissionDeniedMessage,
-    editPermissionDeniedDialog,
+    editDeniedPopup,
     editPermissionDeniedMessage,
     movePermissionDeniedMessage
   } from "$lib/wikidot/wikidot-locale"
@@ -53,6 +53,7 @@
   import { resolveWikidotHashMagicPagePane } from "$lib/wikidot/wikidot-hash-magic"
   import { onMount } from "svelte"
 
+  import PageLockStatus from "$lib/component/PageLockStatus.svelte"
   import CurrentPageActions from "./CurrentPageActions.svelte"
   import CurrentPageMetadata from "./CurrentPageMetadata.svelte"
   import PageHead from "./PageHead.svelte"
@@ -65,6 +66,7 @@
   import type { PageProps } from "./$types"
   import type { Optional } from "$lib/types"
   import type { PageRevisionModelFiltered } from "$lib/server/deepwell/page"
+  import type { EditPermissionResult } from "$lib/wikidot/page-lock-status"
   import { deserialize } from "$app/forms"
 
   let props: PageProps = $props()
@@ -215,7 +217,7 @@
     }).then((res) => res.text())
 
     const result = deserialize<
-      { res: Record<string, boolean> },
+      { res: Record<string, unknown> },
       { message: string; code: string; data: Record<string, unknown> }
     >(res)
 
@@ -229,15 +231,18 @@
     }
     const grantKey = grantKeys[kind]
     if (result.type === "success" && result.data?.res && !result.data.res[grantKey]) {
-      const deniedDialog =
-        kind === "edit" ? editPermissionDeniedDialog(data.site.locale) : null
-      errorPopupState.current = deniedDialog
-        ? { state: true, ...deniedDialog, data: null }
-        : {
-            state: true,
-            message: denialMessages[kind],
-            data: null
-          }
+      errorPopupState.current =
+        kind === "edit"
+          ? editDeniedPopup(
+              result.data.res as unknown as EditPermissionResult,
+              data.internationalization,
+              data.site.locale
+            )
+          : {
+              state: true,
+              message: denialMessages[kind],
+              data: null
+            }
       return false
     }
     return result.type === "success" && result.data?.res?.[grantKey] === true
@@ -666,6 +671,10 @@
 
   <WikidotPageInfoBreak />
 
+  {#if !data.options?.edit}
+    <PageLockStatus status={data.page_lock_status} />
+  {/if}
+
   {#if data.options?.edit}
     <div id="page-options-container" class:hidden={dataFormEditing}>
       <div id="page-info">
@@ -1067,6 +1076,10 @@
   </div>
 
   <CurrentPageMetadata {data} {revision} {showRevision} />
+
+  {#if !data.options?.edit}
+    <PageLockStatus status={data.page_lock_status} />
+  {/if}
 
   {#if data.options?.edit}
     {#if EditorPane}
