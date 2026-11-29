@@ -38,6 +38,13 @@ use exn::Exn;
 use ftml::data::PageInfo;
 use ref_map::OptionRefMap;
 use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+tokio::task_local! {
+    static VIEWER_SAFE_RENDER_ACTIVE_PAGES: BTreeSet<(i64, i64)>;
+}
+
+const MAX_VIEWER_SAFE_RENDER_DEPTH: usize = 8;
 
 pub(super) struct RenderBodyForModuleArgumentsInput<'a, 'txn> {
     pub ctx: &'a ServiceContext<'txn>,
@@ -83,6 +90,23 @@ pub(super) async fn render_body_for_module_arguments(
         return Ok(stored_body_html);
     }
 
+    let active_pages = VIEWER_SAFE_RENDER_ACTIVE_PAGES
+        .try_with(|pages| pages.clone())
+        .unwrap_or_default();
+    let page_key = (page.site_id, page.page_id);
+    if active_pages.contains(&page_key)
+        || active_pages.len() >= MAX_VIEWER_SAFE_RENDER_DEPTH
+    {
+        warn!(
+            "Serving a viewer-safe fallback for page ID {} because its render re-entered an in-progress render of the same page",
+            page.page_id,
+        );
+        return Ok(timeout_fallback_body(
+            is_visibility_sensitive,
+            stored_body_html,
+        ));
+    }
+
     let id = PageId {
         site_id: page.site_id,
         category_id: page.page_category_id,
@@ -106,22 +130,28 @@ pub(super) async fn render_body_for_module_arguments(
         language: cow!(locale_for_ftml(&site.locale)),
     };
 
-    let output = RenderService::render_page_for_viewer(
-        ctx,
-        wikitext,
-        &page_info,
-        layout,
-        id,
-        viewer_user_id,
-        UrlArguments {
-            tag: module_arguments.tag.as_deref(),
-            page: module_arguments.page,
-            category: module_arguments.category.as_deref(),
-            offset: module_arguments.offset,
-            path_arguments: &module_arguments.path_arguments,
-        },
-    )
-    .await;
+    let mut scoped_pages = active_pages;
+    scoped_pages.insert(page_key);
+    let output = VIEWER_SAFE_RENDER_ACTIVE_PAGES
+        .scope(scoped_pages, async {
+            RenderService::render_page_for_viewer(
+                ctx,
+                wikitext,
+                &page_info,
+                layout,
+                id,
+                viewer_user_id,
+                UrlArguments {
+                    tag: module_arguments.tag.as_deref(),
+                    page: module_arguments.page,
+                    category: module_arguments.category.as_deref(),
+                    offset: module_arguments.offset,
+                    path_arguments: &module_arguments.path_arguments,
+                },
+            )
+            .await
+        })
+        .await;
 
     match output {
         Ok(output) => Ok(output.html_output.body),

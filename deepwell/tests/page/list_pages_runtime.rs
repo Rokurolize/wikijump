@@ -1905,6 +1905,56 @@ async fn listpages_preview_uses_rendered_plain_text_and_legacy_word_limits() {
 }
 
 #[tokio::test]
+async fn listpages_self_preview_rerender_stops_recursive_rendering() {
+    const SLUG: &str = "fixture-listpages-self-preview-recursion";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        SLUG,
+        "Fixture ListPages Self Preview Recursion",
+        concat!(
+            "[[module ListPages range=\".\" created_by=\"=\"]]\n",
+            "SELF_ROW_START%%preview%%SELF_ROW_END\n",
+            "[[/module]]",
+        ),
+    )
+    .await;
+    let page = run_endpoint!(
+        runner,
+        page_get,
+        json!({"site_id": site_id, "page": SLUG}),
+    )
+    .expect("self-preview recursion fixture should exist");
+    run_endpoint!(
+        runner,
+        page_rerender,
+        json!({
+            "site_id": site_id,
+            "category_id": page.page_category_id,
+            "page_id": page.page_id,
+        }),
+    );
+
+    let html = load_listpages_test_compiled_html(&runner, site_id, SLUG).await;
+    assert!(
+        html.contains("SELF_ROW_START") && html.contains("SELF_ROW_END"),
+        "the self-recursive row must still render:\n{html}",
+    );
+    assert!(
+        html.contains(r#"<div class="list-pages-item">"#),
+        "the self-recursive row must survive the re-entrancy fallback:\n{html}",
+    );
+
+    runner.teardown().await;
+}
+
+#[tokio::test]
 async fn listpages_summary_aliases_cover_the_first_section_but_first_paragraph_does_not()
 {
     const TARGET_SLUG: &str = "fixture-listpages-summary-family-target";
