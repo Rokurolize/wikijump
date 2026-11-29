@@ -184,7 +184,7 @@
         If you think this user violates wikidot.com <a
           href="https://www.wikidot.com/legal:terms-of-service"
           target="_blank"
-          rel="noreferrer">Terms of Service</a
+          rel="noopener noreferrer">Terms of Service</a
         >, posts objectionable content, may offend by his/her actions etc., you can flag
         him/her as abusive.
         <br /><br />
