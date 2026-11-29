@@ -418,6 +418,73 @@ async fn audit_list_cursor_is_stable_and_unknown_events_fail_closed() {
 }
 
 #[tokio::test]
+async fn audit_actor_filter_uses_the_event_actor_location() {
+    let (mut runner, fixture) = setup_fixture().await;
+    let event_id = AuditService::log(
+        runner.context(),
+        common::IP_ADDRESS,
+        AuditEvent::SiteBanCreate {
+            site_id: fixture.site_a,
+            user_id: fixture.ordinary_user,
+            banning_user_id: fixture.admin_a,
+            reason: "actor filter probe",
+            banned_until: None,
+        },
+    )
+    .await
+    .expect("site ban audit fixture should be written");
+
+    runner.set_request_context(request_context(fixture.admin_a));
+    let actor_events = run_endpoint!(
+        runner,
+        audit_log_list,
+        json!({
+            "query": {
+                "scope": "site",
+                "site_id": fixture.site_a,
+                "event_type": "site_ban.create",
+                "actor_user_id": fixture.admin_a,
+                "limit": 10,
+            },
+        }),
+    );
+    assert!(
+        actor_events
+            .events
+            .iter()
+            .any(|event| event.event_id == event_id)
+    );
+
+    let subject_as_actor_events = run_endpoint!(
+        runner,
+        audit_log_list,
+        json!({
+            "query": {
+                "scope": "site",
+                "site_id": fixture.site_a,
+                "event_type": "site_ban.create",
+                "actor_user_id": fixture.ordinary_user,
+                "limit": 10,
+            },
+        }),
+    );
+    assert!(
+        !subject_as_actor_events
+            .events
+            .iter()
+            .any(|event| event.event_id == event_id)
+    );
+
+    let projected = actor_events
+        .events
+        .iter()
+        .find(|event| event.event_id == event_id)
+        .expect("actor-filtered ban event should be projected");
+    assert_eq!(projected.actor_user_id, Some(fixture.admin_a));
+    assert_eq!(projected.subject_user_id, Some(fixture.ordinary_user));
+}
+
+#[tokio::test]
 async fn audit_monitors_are_scoped_saved_queries_with_soft_delete() {
     let (mut runner, fixture) = setup_fixture().await;
     runner.set_request_context(request_context(fixture.admin_a));

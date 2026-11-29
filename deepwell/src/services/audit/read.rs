@@ -38,6 +38,50 @@ use std::net::IpAddr;
 const DEFAULT_AUDIT_LIMIT: u64 = 50;
 const MAX_AUDIT_LIMIT: u64 = 100;
 
+const ACTOR_USER_ID_EVENTS: &[&str] = &[
+    "user.delete",
+    "site.create",
+    "site.delete",
+    "site.update",
+    "page_category.update",
+    "page.create",
+    "page.edit",
+    "page_revision.update_visibility",
+    "page.move",
+    "page.delete",
+    "page.undelete",
+    "page.rollback",
+    "page_layout.update",
+    "page_theme.update",
+    "file.create",
+    "file.edit",
+    "file.undelete",
+    "file.rollback",
+    "role.create",
+    "role.update",
+    "role.delete",
+    "role.reparent",
+    "user_role.grant",
+    "user_role.revoke",
+    "role.update_permissions",
+    "page_lock.create",
+    "page_lock.remove",
+    "authorization_token.create",
+    "platform-setting.update",
+    "registration-passcode.issue",
+    "registration-passcode.revoke",
+    "audit_monitor.create",
+    "audit_monitor.update",
+    "audit_monitor.delete",
+];
+
+const ACTOR_EXTRA_ID1_EVENTS: &[&str] = &[
+    "site_ban.create",
+    "site_ban.remove",
+    "site_member.join",
+    "site_member.remove",
+];
+
 fn default_true() -> bool {
     true
 }
@@ -309,7 +353,7 @@ fn audit_principals(model: &audit_log::Model) -> (Option<i64>, Option<i64>) {
         "site_ban.create" | "site_ban.remove" => (extra_id_1, user_id),
         "site_member.join" | "site_member.remove" => (extra_id_1, user_id),
         "user_role.grant" | "user_role.revoke" => (user_id, extra_id_1),
-        "import.user" => (None, user_id),
+        "import.user" | "filter.violation" => (None, user_id),
         _ => (user_id, None),
     }
 }
@@ -549,7 +593,25 @@ fn apply_audit_query(
         select = select.filter(audit_log::Column::EventType.starts_with(prefix));
     }
     if let Some(actor_user_id) = query.actor_user_id {
-        select = select.filter(audit_log::Column::UserId.eq(actor_user_id));
+        select = select.filter(
+            Condition::any()
+                .add(
+                    Condition::all()
+                        .add(
+                            audit_log::Column::EventType
+                                .is_in(ACTOR_USER_ID_EVENTS.iter().copied()),
+                        )
+                        .add(audit_log::Column::UserId.eq(actor_user_id)),
+                )
+                .add(
+                    Condition::all()
+                        .add(
+                            audit_log::Column::EventType
+                                .is_in(ACTOR_EXTRA_ID1_EVENTS.iter().copied()),
+                        )
+                        .add(audit_log::Column::ExtraId1.eq(actor_user_id)),
+                ),
+        );
     }
     if let Some(user_id) = query.user_id {
         select = select.filter(
