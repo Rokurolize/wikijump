@@ -86,9 +86,15 @@
             <label>
               {label("admin-review.outcome")}
               <select name="outcome" required>
-                <option value="action_taken">{label("admin-review.outcome-action-taken")}</option>
-                <option value="no_action">{label("admin-review.outcome-no-action")}</option>
-                <option value="invalid_spam">{label("admin-review.outcome-invalid-spam")}</option>
+                <option value="action_taken"
+                  >{label("admin-review.outcome-action-taken")}</option
+                >
+                <option value="no_action"
+                  >{label("admin-review.outcome-no-action")}</option
+                >
+                <option value="invalid_spam"
+                  >{label("admin-review.outcome-invalid-spam")}</option
+                >
               </select>
             </label>
             <label>
@@ -96,7 +102,9 @@
               <input name="resolutionNote" maxlength="1000" />
             </label>
             <div class="action-row">
-              <button class="btn btn-primary" type="submit">{label("admin-review.resolve")}</button>
+              <button class="btn btn-primary" type="submit"
+                >{label("admin-review.resolve")}</button
+              >
             </div>
           </form>
         </article>

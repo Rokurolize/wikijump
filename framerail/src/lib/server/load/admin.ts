@@ -1882,8 +1882,9 @@ function parseFilterForm(formData: FormData):
   const caseSensitive = formData.get("caseSensitive") === "true"
   const matchKindValue = String(formData.get("matchKind") ?? "regex")
   const severityValue = String(formData.get("severity") ?? "block")
-  const matchKind = matchKindValue === "substring" ? "substring" as const : "regex" as const
-  const severity = severityValue === "flag" ? "flag" as const : "block" as const
+  const matchKind =
+    matchKindValue === "substring" ? ("substring" as const) : ("regex" as const)
+  const severity = severityValue === "flag" ? ("flag" as const) : ("block" as const)
   const publicReasonText = String(formData.get("publicReason") ?? "").trim()
   const publicReason = publicReasonText.length === 0 ? null : publicReasonText
 
@@ -1893,13 +1894,28 @@ function parseFilterForm(formData: FormData):
   if (filterTypes.length !== formData.getAll("filterTypes").length) {
     return { ok: false, response: fail(400, { message: "invalid filter type" }) }
   }
-  if ((matchKindValue !== "regex" && matchKindValue !== "substring") || (severityValue !== "block" && severityValue !== "flag")) {
+  if (
+    (matchKindValue !== "regex" && matchKindValue !== "substring") ||
+    (severityValue !== "block" && severityValue !== "flag")
+  ) {
     return { ok: false, response: fail(400, { message: "invalid filter tier fields" }) }
   }
   if (matchKind === "substring" && severity === "block" && publicReason === null) {
-    return { ok: false, response: fail(400, { message: "literal block filters require a public reason" }) }
+    return {
+      ok: false,
+      response: fail(400, { message: "literal block filters require a public reason" })
+    }
   }
-  return { ok: true, regex: regexText, description, filterTypes, caseSensitive, matchKind, severity, publicReason }
+  return {
+    ok: true,
+    regex: regexText,
+    description,
+    filterTypes,
+    caseSensitive,
+    matchKind,
+    severity,
+    publicReason
+  }
 }
 
 function filterActionContext(request: Request, cookies: Cookies) {
@@ -2202,7 +2218,6 @@ export async function auditMonitorDeleteAction({
   }
 }
 
-
 export async function moderationReviewResolveAction({
   request,
   getClientAddress,
@@ -2214,7 +2229,10 @@ export async function moderationReviewResolveAction({
   const reviewItemId = Number(formData.get("reviewItemId"))
   const outcome = String(formData.get("outcome") ?? "")
   const noteText = String(formData.get("resolutionNote") ?? "").trim()
-  if (!Number.isInteger(reviewItemId) || !["action_taken", "no_action", "invalid_spam"].includes(outcome)) {
+  if (
+    !Number.isInteger(reviewItemId) ||
+    !["action_taken", "no_action", "invalid_spam"].includes(outcome)
+  ) {
     return fail(400, { message: "invalid moderation review resolution" })
   }
   try {
