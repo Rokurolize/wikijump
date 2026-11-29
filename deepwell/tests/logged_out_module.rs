@@ -284,8 +284,13 @@ async fn logged_out_module_preview_and_malformed_shapes_fail_closed() {
 
     let syntax = run_endpoint!(
         runner,
-        wikidot_syntax_preview,
-        json!({"site_id": site_id, "title": "LoggedOut syntax preview", "wikitext": valid}),
+        wikidot_page_preview,
+        json!({
+            "site_id": site_id,
+            "title": "LoggedOut syntax preview",
+            "wikitext": valid,
+            "syntax_only": true,
+        }),
     );
     assert!(
         syntax.body.contains("[[module LoggedOut]]"),

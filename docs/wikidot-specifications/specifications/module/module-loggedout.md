@@ -21,7 +21,7 @@ Implement the Wikijump-native `LoggedOut` body module. The module renders its bo
 - Nested module openers inside the body count for closer balancing. Consequently nested body-bearing modules can be composed, and nested `LoggedOut` modules resolve recursively. The implementation is bounded at 64 recognized `LoggedOut` modules per render and a nesting depth of 8; exhaustion fails closed with the same unknown-module error shape.
 - `[[module LoggedOut]]` sources are visibility-sensitive. They require runtime viewer rendering and are ineligible for anonymous article caching or viewer-independent composed output. This applies both to direct use and composition through includes or templates.
 - When `enable_page_syntax` is false, such as syntax-only preview, the module is not expanded and remains source syntax.
-- Full viewer-safe page bodies composed through ListPages follow the same actor rule. Custom selected-content section fragment renders that do not carry proof of an actual anonymous viewer fail closed by omitting the body.
+- ListPages-selected content fragment renders do not carry proof of an actual anonymous viewer and fail closed by omitting the body. Raw full-content substitutions introduced only after the LoggedOut scanner are not executable as this module and cannot reveal the body.
 - Rendering the module performs no mutation.
 
 ## Naming
