@@ -35,7 +35,7 @@ use crate::services::ServiceContext;
 use crate::types::ConnectionType;
 use crate::types::Reference;
 use crate::utils::now;
-use ftml::data::Backlinks;
+use ftml::data::{Backlinks, PageRef};
 use sea_orm::NotSet;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{
@@ -347,6 +347,7 @@ impl LinkService {
         site_id: i64,
         page_id: i64,
         backlinks: &Backlinks<'_>,
+        redirect_page_ref: Option<PageRef>,
     ) -> Result<()> {
         let make_error = || {
             Error::new(
@@ -357,19 +358,20 @@ impl LinkService {
                 ErrorType::PageLink,
             )
         };
-        let mut connection_counts = resolve_connection_counts(
-            ctx,
-            site_id,
-            [
-                (
-                    backlinks.included_pages.as_slice(),
-                    ConnectionType::IncludeMessy,
-                ),
-                (backlinks.internal_links.as_slice(), ConnectionType::Link),
-            ],
-        )
-        .await
-        .or_raise(make_error)?;
+        let redirect_page_refs = redirect_page_ref.into_iter().collect::<Vec<_>>();
+        let mut batches = vec![
+            (
+                backlinks.included_pages.as_slice(),
+                ConnectionType::IncludeMessy,
+            ),
+            (backlinks.internal_links.as_slice(), ConnectionType::Link),
+        ];
+        if !redirect_page_refs.is_empty() {
+            batches.push((redirect_page_refs.as_slice(), ConnectionType::Redirect));
+        }
+        let mut connection_counts = resolve_connection_counts(ctx, site_id, batches)
+            .await
+            .or_raise(make_error)?;
         let mut external_links = HashMap::new();
 
         for url in &backlinks.external_links {

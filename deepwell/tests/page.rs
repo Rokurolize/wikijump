@@ -110,9 +110,9 @@ use deepwell::services::permission::{
 };
 use deepwell::services::public_cache::PublicContentCache;
 use deepwell::services::relation::{
-    CreatePageWatch, CreateSiteMember, PageAttribution, PageAttributionKind,
-    RelationObject, RelationReference, RemovePageWatch, SiteMemberAccepted,
-    SiteMemberData,
+    CreatePageWatch, CreateSiteMember, GetSiteMember, PageAttribution,
+    PageAttributionKind, RelationObject, RelationReference, RemovePageWatch,
+    SiteMemberAccepted, SiteMemberData,
 };
 use deepwell::services::render::{
     DEEPWELL_RENDERER_EPOCH, LegacyActionRegistry, UrlArgumentPair, UrlArguments,

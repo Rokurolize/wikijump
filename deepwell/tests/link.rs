@@ -62,6 +62,16 @@ async fn create_page(
     slug: &str,
     wikitext: &str,
 ) -> page::Model {
+    create_page_with_layout(runner, site_id, slug, wikitext, "wikidot").await
+}
+
+async fn create_page_with_layout(
+    runner: &mut TestRunner,
+    site_id: i64,
+    slug: &str,
+    wikitext: &str,
+    layout: &str,
+) -> page::Model {
     set_page_actor(
         runner,
         site_id,
@@ -76,7 +86,7 @@ async fn create_page(
             "title": slug,
             "alt_title": null,
             "slug": slug,
-            "layout": "wikidot",
+            "layout": layout,
             "revision_comments": "create link resolver fixture",
             "user_id": ADMIN_USER_ID,
             "ip_address": common::IP_ADDRESS,
@@ -256,5 +266,141 @@ async fn explicit_site_resolution_preserves_alias_and_missing_semantics() {
                 1,
             ),
         ]),
+    );
+}
+
+#[tokio::test]
+async fn redirect_connections_follow_the_redirect_scanner_and_module_removal() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let site_id = test_site_id(&runner).await;
+    let target_slug = format!("fixture-redirect-connection-{n}-target");
+    let missing_slug = format!("fixture-redirect-connection-{n}-missing");
+    let source_slug = format!("fixture-redirect-connection-{n}-source");
+    let external_slug = format!("fixture-redirect-connection-{n}-external");
+
+    let external = create_page(
+        &mut runner,
+        site_id,
+        &external_slug,
+        &format!("[[module Redirect destination=\"https://example.com/{target_slug}\"]]"),
+    )
+    .await;
+    let external_links = LinkService::get_from(runner.context(), external.page_id)
+        .await
+        .expect("external redirect links should load");
+    assert!(
+        external_links
+            .absent
+            .iter()
+            .all(|connection| connection.connection_type != ConnectionType::Redirect)
+            && external_links
+                .present
+                .iter()
+                .all(|connection| connection.connection_type != ConnectionType::Redirect),
+        "external redirect destinations must not create page connections",
+    );
+
+    let non_wikidot_slug = format!("fixture-redirect-connection-{n}-wikijump-layout");
+    let non_wikidot = create_page_with_layout(
+        &mut runner,
+        site_id,
+        &non_wikidot_slug,
+        &format!("[[module Redirect destination=\"{missing_slug}\"]]"),
+        "wikijump",
+    )
+    .await;
+    let non_wikidot_links = LinkService::get_from(runner.context(), non_wikidot.page_id)
+        .await
+        .expect("non-Wikidot-layout redirect links should load");
+    assert!(
+        non_wikidot_links
+            .absent
+            .iter()
+            .all(|connection| connection.connection_type != ConnectionType::Redirect)
+            && non_wikidot_links
+                .present
+                .iter()
+                .all(|connection| connection.connection_type != ConnectionType::Redirect),
+        "a layout that disables Redirect must not create redirect connections",
+    );
+
+    let source = create_page(
+        &mut runner,
+        site_id,
+        &source_slug,
+        &format!("[[module Redirect destination=\"{missing_slug}?view=full#history\"]]"),
+    )
+    .await;
+    let links = LinkService::get_from(runner.context(), source.page_id)
+        .await
+        .expect("redirect links should load");
+    assert!(
+        links
+            .absent
+            .iter()
+            .any(|connection| connection.to_site_id == site_id
+                && connection.to_page_slug == missing_slug
+                && connection.connection_type == ConnectionType::Redirect
+                && connection.count == 1),
+        "missing redirect connection should be recorded",
+    );
+    assert!(
+        links
+            .absent
+            .iter()
+            .all(|connection| connection.connection_type != ConnectionType::Link),
+        "a Redirect module must not become a link connection",
+    );
+
+    let target = create_page(&mut runner, site_id, &target_slug, "redirect target").await;
+    run_endpoint!(
+        runner,
+        page_rerender,
+        json!({
+            "site_id": site_id,
+            "category_id": source.page_category_id,
+            "page_id": source.page_id,
+        }),
+    );
+    let links = LinkService::get_from(runner.context(), source.page_id)
+        .await
+        .expect("redirect links should load after target creation");
+    assert!(
+        links.present.iter().any(|connection| {
+            connection.to_page_id == target.page_id
+                && connection.connection_type == ConnectionType::Redirect
+                && connection.count == 1
+        }),
+        "present redirect connection should be recorded",
+    );
+
+    set_page_actor(&mut runner, site_id, Reference::Id(source.page_id));
+    run_endpoint!(
+        runner,
+        page_edit,
+        json!({
+            "site_id": site_id,
+            "page": source.page_id,
+            "last_revision_id": source.latest_revision_id,
+            "wikitext": "ordinary content without a redirect",
+            "revision_comments": "remove redirect module",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let links = LinkService::get_from(runner.context(), source.page_id)
+        .await
+        .expect("redirect links should load after module removal");
+    assert!(
+        links
+            .absent
+            .iter()
+            .all(|connection| connection.connection_type != ConnectionType::Redirect)
+            && links
+                .present
+                .iter()
+                .all(|connection| connection.connection_type != ConnectionType::Redirect),
+        "module removal should delete redirect connections",
     );
 }

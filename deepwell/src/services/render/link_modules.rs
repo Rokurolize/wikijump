@@ -29,23 +29,31 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::ServiceContext;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::types::{Action, Permission, Reference, Resource};
+use crate::utils::get_category_name;
 use ftml::settings::WikitextSettings;
 use regex::Regex;
 use sea_orm::{ConnectionTrait, FromQueryResult, Statement};
+use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, LazyLock};
 
 const WANTED_PAGES_PER_PAGE: usize = 50;
 const MAX_WANTED_PAGES_MODULE_SOURCE_ROWS: usize = 10_000;
 const WANTED_PAGES_MODULE_QUERY_LIMIT: usize = MAX_WANTED_PAGES_MODULE_SOURCE_ROWS + 1;
+const MAX_BROKEN_REDIRECTS_MODULE_SOURCE_ROWS: usize = 10_000;
+const BROKEN_REDIRECTS_MODULE_QUERY_LIMIT: usize =
+    MAX_BROKEN_REDIRECTS_MODULE_SOURCE_ROWS + 1;
 
 pub(super) static ORPHANED_PAGES_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\[\[module\s+OrphanedPages(?P<head>[^\]]*)\]\]").unwrap()
 });
 pub(super) static WANTED_PAGES_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\[\[module\s+WantedPages(?P<head>[^\]]*)\]\]").unwrap()
+});
+pub(super) static BROKEN_REDIRECTS_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)\[\[module\s+BrokenRedirects(?P<head>(?:\s[^\]]*)?)\]\]").unwrap()
 });
 
 #[derive(Debug, FromQueryResult)]
@@ -71,11 +79,19 @@ struct WantedPagesModuleTarget {
     sources: Vec<LinkModulePage>,
 }
 
+#[derive(Debug)]
+struct BrokenRedirectsModuleTarget {
+    slug: String,
+    sources: Vec<LinkModulePage>,
+}
+
 #[derive(Default)]
 struct LinkModulePagesCache {
     orphaned: Option<Arc<Vec<LinkModulePage>>>,
     wanted_initialized: bool,
     wanted: Option<Arc<Vec<WantedPagesModuleTarget>>>,
+    broken_redirects_initialized: bool,
+    broken_redirects: Option<Arc<Vec<BrokenRedirectsModuleTarget>>>,
 }
 
 impl LinkModulePagesCache {
@@ -115,10 +131,34 @@ impl LinkModulePagesCache {
         }
         Ok(self.wanted.as_ref().map(Arc::clone))
     }
+
+    async fn get_or_init_broken_redirects<F, Fut>(
+        &mut self,
+        load: F,
+    ) -> Result<Option<Arc<Vec<BrokenRedirectsModuleTarget>>>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Option<Vec<BrokenRedirectsModuleTarget>>>>,
+    {
+        if self.broken_redirects_initialized {
+            return Ok(self.broken_redirects.as_ref().map(Arc::clone));
+        }
+
+        let targets = load().await?;
+        self.broken_redirects_initialized = true;
+        if let Some(targets) = targets {
+            self.broken_redirects = Some(Arc::new(targets));
+        }
+        Ok(self.broken_redirects.as_ref().map(Arc::clone))
+    }
 }
 
 fn wanted_pages_scan_exceeded(row_count: usize) -> bool {
     row_count > MAX_WANTED_PAGES_MODULE_SOURCE_ROWS
+}
+
+fn broken_redirects_scan_exceeded(row_count: usize) -> bool {
+    row_count > MAX_BROKEN_REDIRECTS_MODULE_SOURCE_ROWS
 }
 
 fn orphaned_pages_module_sql(current_site_id: i64) -> String {
@@ -244,6 +284,51 @@ fn render_wanted_pages_module_box(targets: &[WantedPagesModuleTarget]) -> String
     output
 }
 
+fn render_broken_redirects_module_box(targets: &[BrokenRedirectsModuleTarget]) -> String {
+    let mut output = String::from(
+        "\n        <div class=\"broken-redirects-module\">\n            <h1>List of broken redirects</h1>\n",
+    );
+    output.push_str(concat!(
+        "    <table class=\"form grid\" style=\"margin: 1em auto;\">\n",
+        "        <tr>\n",
+        "            <th>\n",
+        "                Redirected from            </th>\n",
+        "            <th>\n",
+        "                Broken destination            </th>\n",
+        "        </tr>\n",
+    ));
+
+    for target in targets {
+        output.push_str(concat!(
+            "                    <tr>\n",
+            "                <td>\n",
+        ));
+        for source in &target.sources {
+            output.push_str("                                            <a href=\"/");
+            output.push_str(&escape_list_pages_html_attr(&source.slug));
+            output.push_str("\">");
+            output.push_str(&escape_list_pages_html_text(&source.title));
+            output.push_str("</a><br/>\n");
+        }
+        output.push_str(concat!(
+            "                                    </td>\n",
+            "                <td>\n",
+            "                    <a href=\"/",
+        ));
+        output.push_str(&escape_list_pages_html_attr(&target.slug));
+        output.push_str("\" class=\"newpage\">");
+        output.push_str(&escape_list_pages_html_text(&target.slug));
+        output.push_str(concat!(
+            "</a>\n",
+            "                </td>\n",
+            "            </tr>\n",
+        ));
+    }
+
+    output.push_str("            </table>\n    </div> \n");
+    output
+}
+
 fn push_wanted_pages_pager(output: &mut String, page_count: usize, prefix: &str) {
     output.push_str(prefix);
     output.push_str(r#"<div class="pager"><span class="pager-no">page 1 of "#);
@@ -276,6 +361,45 @@ fn push_wanted_pages_pager_target(output: &mut String, page: usize, label: &str)
     output.push_str("</a></span>");
 }
 
+async fn broken_redirect_target_viewable(
+    ctx: &ServiceContext<'_>,
+    viewer_user_id: Option<i64>,
+    site_id: i64,
+    slug: &str,
+    category_permissions: &mut HashMap<String, bool>,
+) -> Result<bool> {
+    if PermissionService::slug_targets_reserved_admin_page(slug) {
+        return PermissionService::check_user_can_access_admin(
+            ctx,
+            viewer_user_id,
+            site_id,
+        )
+        .await;
+    }
+
+    let category_slug = get_category_name(slug);
+    if let Some(viewable) = category_permissions.get(category_slug) {
+        return Ok(*viewable);
+    }
+
+    let viewable = PermissionService::check_user_can(
+        ctx,
+        &CheckPermissionContext {
+            user_id: viewer_user_id,
+            site_id,
+            page_reference: None,
+        },
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: Some(Reference::Slug(Cow::Borrowed(category_slug))),
+            action: Action::View,
+        },
+    )
+    .await?;
+    category_permissions.insert(category_slug.to_owned(), viewable);
+    Ok(viewable)
+}
+
 impl RenderService {
     pub(super) async fn expand_link_listing_modules(
         ctx: &ServiceContext<'_>,
@@ -295,6 +419,7 @@ impl RenderService {
 
         if !ORPHANED_PAGES_MODULE_REGEX.is_match(&wikitext)
             && !WANTED_PAGES_MODULE_REGEX.is_match(&wikitext)
+            && !BROKEN_REDIRECTS_MODULE_REGEX.is_match(&wikitext)
         {
             return Ok(wikitext);
         }
@@ -311,10 +436,20 @@ impl RenderService {
             &mut pages_cache,
         )
         .await?;
-        Self::expand_wanted_pages_modules(
+        let wikitext = Self::expand_wanted_pages_modules(
             ctx,
             wikitext,
             current_site_id,
+            member_gated_modules_visible,
+            compat_html,
+            &mut pages_cache,
+        )
+        .await?;
+        Self::expand_broken_redirects_modules(
+            ctx,
+            wikitext,
+            current_site_id,
+            member_gated_module_access.viewer_user_id(),
             member_gated_modules_visible,
             compat_html,
             &mut pages_cache,
@@ -413,6 +548,161 @@ impl RenderService {
 
         expanded.push_str(&wikitext[cursor..]);
         Ok(expanded)
+    }
+
+    async fn expand_broken_redirects_modules(
+        ctx: &ServiceContext<'_>,
+        wikitext: String,
+        current_site_id: i64,
+        viewer_user_id: Option<i64>,
+        member_gated_modules_visible: bool,
+        compat_html: &mut CompatHtmlFragments,
+        pages_cache: &mut LinkModulePagesCache,
+    ) -> Result<String> {
+        if !BROKEN_REDIRECTS_MODULE_REGEX.is_match(&wikitext) {
+            return Ok(wikitext);
+        }
+        let mut expanded = String::with_capacity(wikitext.len());
+        let mut cursor = 0;
+
+        for captures in BROKEN_REDIRECTS_MODULE_REGEX.captures_iter(&wikitext) {
+            let mtch = captures.get(0).unwrap();
+            expanded.push_str(&wikitext[cursor..mtch.start()]);
+
+            if Self::is_inside_wikidot_literal_region(&wikitext, mtch.start()) {
+                expanded.push_str(mtch.as_str());
+                cursor = mtch.end();
+                continue;
+            }
+            if !member_gated_modules_visible {
+                cursor = mtch.end();
+                continue;
+            }
+
+            let Some(targets) = pages_cache
+                .get_or_init_broken_redirects(|| {
+                    Self::load_broken_redirects_module_targets(
+                        ctx,
+                        current_site_id,
+                        viewer_user_id,
+                    )
+                })
+                .await?
+            else {
+                expanded.push_str(mtch.as_str());
+                cursor = mtch.end();
+                continue;
+            };
+            expanded.push_str(
+                &compat_html.push_block_html(render_broken_redirects_module_box(
+                    targets.as_ref(),
+                )),
+            );
+            cursor = mtch.end();
+        }
+
+        expanded.push_str(&wikitext[cursor..]);
+        Ok(expanded)
+    }
+
+    async fn load_broken_redirects_module_targets(
+        ctx: &ServiceContext<'_>,
+        current_site_id: i64,
+        viewer_user_id: Option<i64>,
+    ) -> Result<Option<Vec<BrokenRedirectsModuleTarget>>> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to load BrokenRedirects module rows for site ID {}",
+                    current_site_id,
+                ),
+                ErrorType::Render,
+            )
+        };
+        ctx.note_link_graph_read();
+        let txn = ctx.transaction();
+        let statement = Statement::from_string(
+            txn.get_database_backend(),
+            format!(
+                "SELECT to_page_slug, page_id, page_category_id, slug, title                  FROM (                    SELECT pcm.to_page_slug AS to_page_slug, p.page_id AS page_id,                           p.page_category_id AS page_category_id, p.slug AS slug, pr.title AS title                    FROM page_connection_missing pcm                    JOIN page p ON p.page_id = pcm.from_page_id                    JOIN page_revision pr ON pr.revision_id = p.latest_revision_id                    WHERE pcm.to_site_id = {current_site_id}                      AND pcm.connection_type = 'redirect'                      AND p.site_id = {current_site_id}                      AND p.deleted_at IS NULL                    UNION ALL                    SELECT target_page.slug AS to_page_slug, p.page_id AS page_id,                           p.page_category_id AS page_category_id, p.slug AS slug, pr.title AS title                    FROM page_connection pc                    JOIN page p ON p.page_id = pc.from_page_id                    JOIN page target_page ON target_page.page_id = pc.to_page_id                    JOIN page_revision pr ON pr.revision_id = p.latest_revision_id                    WHERE pc.connection_type = 'redirect'                      AND p.site_id = {current_site_id}                      AND p.deleted_at IS NULL                      AND target_page.site_id = {current_site_id}                      AND target_page.deleted_at IS NOT NULL                  ) redirect_rows                  WHERE NOT EXISTS (                    SELECT 1                    FROM page existing_page                    WHERE existing_page.site_id = {current_site_id}                      AND existing_page.slug = redirect_rows.to_page_slug                      AND existing_page.deleted_at IS NULL                  )                  ORDER BY lower(to_page_slug), to_page_slug, lower(title), slug                  LIMIT {BROKEN_REDIRECTS_MODULE_QUERY_LIMIT}",
+            ),
+        );
+
+        let rows = WantedPagesModuleSourceRow::find_by_statement(statement)
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+        if broken_redirects_scan_exceeded(rows.len()) {
+            return Ok(None);
+        }
+
+        let source_rows = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.page_id,
+                    LinkModulePage {
+                        page_id: row.page_id,
+                        page_category_id: row.page_category_id,
+                        slug: row.slug.clone(),
+                        title: row.title.clone(),
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .collect();
+        let viewable_sources = filter_viewable_link_module_pages(
+            ctx,
+            viewer_user_id,
+            current_site_id,
+            source_rows,
+        )
+        .await
+        .or_raise(make_error)?;
+        let viewable_source_ids = viewable_sources
+            .into_iter()
+            .map(|row| row.page_id)
+            .collect::<HashSet<_>>();
+
+        let mut target_category_permissions = HashMap::new();
+        let mut grouped: BTreeMap<String, BTreeMap<i64, LinkModulePage>> =
+            BTreeMap::new();
+        for row in rows {
+            if !viewable_source_ids.contains(&row.page_id)
+                || !broken_redirect_target_viewable(
+                    ctx,
+                    viewer_user_id,
+                    current_site_id,
+                    &row.to_page_slug,
+                    &mut target_category_permissions,
+                )
+                .await
+                .or_raise(make_error)?
+            {
+                continue;
+            }
+            grouped.entry(row.to_page_slug).or_default().insert(
+                row.page_id,
+                LinkModulePage {
+                    page_id: row.page_id,
+                    page_category_id: row.page_category_id,
+                    slug: row.slug,
+                    title: row.title,
+                },
+            );
+        }
+
+        let mut targets = grouped
+            .into_iter()
+            .map(|(slug, sources)| {
+                let mut sources = sources.into_values().collect::<Vec<_>>();
+                sources.sort_by(compare_link_module_pages_by_title);
+                BrokenRedirectsModuleTarget { slug, sources }
+            })
+            .collect::<Vec<_>>();
+        targets.sort_by(|left, right| compare_case_folded(&left.slug, &right.slug));
+        Ok(Some(targets))
     }
 
     async fn load_orphaned_pages_module_pages(
@@ -574,8 +864,11 @@ fn compare_case_folded(left: &str, right: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::{
-        LinkModulePage, LinkModulePagesCache, MAX_WANTED_PAGES_MODULE_SOURCE_ROWS,
-        WantedPagesModuleTarget, orphaned_pages_module_sql, push_wanted_pages_pager,
+        BROKEN_REDIRECTS_MODULE_REGEX, BrokenRedirectsModuleTarget, LinkModulePage,
+        LinkModulePagesCache, MAX_BROKEN_REDIRECTS_MODULE_SOURCE_ROWS,
+        MAX_WANTED_PAGES_MODULE_SOURCE_ROWS, WantedPagesModuleTarget,
+        broken_redirects_scan_exceeded, orphaned_pages_module_sql,
+        push_wanted_pages_pager, render_broken_redirects_module_box,
         render_orphaned_pages_module_box, render_wanted_pages_module_box,
         wanted_pages_scan_exceeded,
     };
@@ -620,6 +913,66 @@ mod tests {
             html.contains(r#"<a href="/missing-page" class="newpage">missing-page</a>"#)
         );
         assert!(!html.contains(r#"<div class="pager">"#));
+    }
+
+    #[test]
+    fn broken_redirects_module_recognition_requires_the_exact_name() {
+        for source in [
+            "[[module BrokenRedirects]]",
+            "[[module brokenredirects]]",
+            "[[module BrokenRedirects unexpected=\"yes\"]]",
+            "[[module BrokenRedirects\n]]",
+        ] {
+            assert!(BROKEN_REDIRECTS_MODULE_REGEX.is_match(source), "{source}",);
+        }
+
+        for source in [
+            "[[module BrokenRedirectsTrash]]",
+            "[[module BrokenRedirects/extra]]",
+            "[[module BrokenRedirects!]]",
+            "[[moduleBrokenRedirects]]",
+        ] {
+            assert!(!BROKEN_REDIRECTS_MODULE_REGEX.is_match(source), "{source}",);
+        }
+    }
+
+    #[test]
+    fn broken_redirects_box_escapes_sources_and_targets() {
+        let html = render_broken_redirects_module_box(&[BrokenRedirectsModuleTarget {
+            slug: "missing-<page>".to_owned(),
+            sources: vec![LinkModulePage {
+                page_id: 1,
+                page_category_id: 1,
+                slug: "source-<page>".to_owned(),
+                title: "Source <Page>".to_owned(),
+            }],
+        }]);
+
+        assert!(html.contains(r#"<div class="broken-redirects-module">"#));
+        assert!(html.contains("List of broken redirects"));
+        assert!(html.contains("Redirected from"));
+        assert!(html.contains("Broken destination"));
+        assert!(
+            html.contains(
+                r#"<a href="/source-&lt;page&gt;">Source &lt;Page&gt;</a><br/>"#
+            )
+        );
+        assert!(
+            html.contains(
+                r#"<a href="/missing-&lt;page&gt;" class="newpage">missing-&lt;page&gt;</a>"#
+            ),
+            "{html}",
+        );
+    }
+
+    #[test]
+    fn broken_redirects_keep_the_source_bound() {
+        assert!(!broken_redirects_scan_exceeded(
+            MAX_BROKEN_REDIRECTS_MODULE_SOURCE_ROWS
+        ));
+        assert!(broken_redirects_scan_exceeded(
+            MAX_BROKEN_REDIRECTS_MODULE_SOURCE_ROWS + 1
+        ));
     }
 
     #[tokio::test]

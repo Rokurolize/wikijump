@@ -1132,6 +1132,18 @@
       ]
     },
     {
+      "argumentSource": "native",
+      "arguments": [],
+      "body": "none",
+      "deprecated": false,
+      "description": "Lists redirects whose same-site destinations do not resolve to existing pages.",
+      "htmlAttributes": false,
+      "key": "BrokenRedirects",
+      "names": [
+        "BrokenRedirects"
+      ]
+    },
+    {
       "argumentSource": "conf",
       "arguments": [
         {
