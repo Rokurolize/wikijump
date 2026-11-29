@@ -201,6 +201,8 @@ error-418 = 저는 찻주전자입니다.
 
 editor-toolbar-label = Wikitext 소스 편집 도구 모음
 editor-toolbar-note = 소스 편집: 버튼은 Wikidot 소스를 삽입하거나 감쌉니다. WYSIWYG 출력을 만들지 않으며 텍스트 소스가 항상 기준입니다. 단축키: Ctrl/Cmd+B 굵게, Ctrl/Cmd+I 기울임, Ctrl/Cmd+K 링크. 다른 단축키는 버튼 도구 설명에 있습니다.
+editor-filter-override = 이 저장에서 콘텐츠 필터 우회
+editor-filter-override-hint = 콘텐츠 필터 때문에 저장이 거부되었습니다. 이 사이트의 필터링을 우회할 권한이 있는 경우에만 사용하세요. 우회 내용은 감사 로그에 기록됩니다.
 editor-toolbar-heading1 = 제목 수준 1
 editor-toolbar-heading2 = 제목 수준 2
 editor-toolbar-heading3 = 제목 수준 3

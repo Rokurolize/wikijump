@@ -200,6 +200,8 @@ error-418 = 我是个茶壶
 
 editor-toolbar-label = Wiki 文本编辑工具栏
 editor-toolbar-note = 源码编辑：按钮用于插入或包裹 Wikidot 源码，不会生成 WYSIWYG 输出，文本源码始终是权威来源。快捷键：Ctrl/Cmd+B 粗体、Ctrl/Cmd+I 斜体、Ctrl/Cmd+K 链接。其他快捷键见按钮提示。
+editor-filter-override = 本次保存覆盖内容过滤
+editor-filter-override-hint = 保存被内容过滤器拒绝。只有在您被授权覆盖此站点的过滤时才使用此选项。覆盖操作会记录在审计日志中。
 editor-toolbar-heading1 = 一级标题
 editor-toolbar-heading2 = 二级标题
 editor-toolbar-heading3 = 三级标题
