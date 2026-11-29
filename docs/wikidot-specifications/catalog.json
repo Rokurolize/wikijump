@@ -1630,7 +1630,7 @@
       "category": "module",
       "documentation_status": "documented",
       "specification": "specifications/module/module-css.md",
-      "summary": "Implement the `CSS` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
+      "summary": "Implement the `CSS` module interface, attributes, defaults, exact legacy boolean behavior, Wikijump-native conditional show evaluation, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
         {

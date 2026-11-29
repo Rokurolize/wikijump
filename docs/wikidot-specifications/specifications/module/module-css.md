@@ -3,8 +3,8 @@
 - Feature ID: `module-css`
 - Category: `module`
 - Documentation status: `documented`
-- Specification source: frozen local Wikidot documentation corpus
-- Behavioral authority: documentation-derived; live Wikidot wins if tested behavior conflicts
+- Specification source: frozen local Wikidot documentation corpus plus a Wikijump-native behavior contract
+- Behavioral authority: live Wikidot for legacy behavior; this specification for the Wikijump-native conditional extension
 
 ## Purpose
 
@@ -49,6 +49,16 @@ Evidence:
 - `install/local/wikidot-verification/artifacts/css-module-live.json` (SHA-256 `f3db293f0fb0912aa3c0c2f55fbbb4b8bd6e596f349569f257f62555e97a4438`), cases: `plain`, `show-true`, `show-yes`, `show-uppercase-value`, `show-false`, `show-empty`, `show-bare`, `disable-true`, `disable-yes`, `disable-uppercase-value`, `disable-false`, `disable-empty`, `disable-bare`, `show-disable`, `uppercase-show-key`, `uppercase-disable-key`, `show-true-then-false`, `show-false-then-true`, `disable-true-then-false`, `disable-false-then-true`, `show-spaced-equals`, `disable-spaced-equals`, `show-single-quoted`, `disable-single-quoted`
 
 
+
+## Wikijump-native conditional show extension
+
+Wikijump additionally recognizes two exact lowercase `show` values. `show="iftags:<conditions>"` evaluates `<conditions>` against the page revision's tags with the platform's `[[iftags]]` condition semantics: `+` terms are required, `-` terms are prohibited, and unprefixed positive terms form a presence group. `show="ifcategory:<conditions>"` evaluates `<conditions>` against the page category with the platform's `[[ifcategory]]` semantics: unprefixed terms and `+` terms form a presence group, `-` terms are prohibited, and a page without a category uses the `_default` pseudo-category. Conditions are whitespace-separated.
+
+A conditional `show` controls only whether the visible CSS code block is rendered. It does not suppress or enable the head CSS; `disable` remains the only argument that controls head inclusion, and the exact legacy boolean parsing rules above are unchanged.
+
+An empty condition list, a condition consisting only of `+` or `-`, an unknown `show` value, or a case variant of the extension prefixes fails closed exactly like other non-true `show` arguments: the module is still extracted, its head CSS still follows `disable`, and no visible code block is rendered. Live Wikidot has no evidence for these prefixed values; they are a Wikijump-native extension and must not be used as Wikidot compatibility evidence.
+
+Because the result depends on page metadata as well as source, implementations that persist or cache rendered output must treat the page revision's tags and category as render inputs. A tag-only edit or a category-changing move must be able to flip the rendered visibility in either direction without manual cache invalidation.
 
 ## Suggested public TDD seams
 

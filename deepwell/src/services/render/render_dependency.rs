@@ -23,6 +23,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::compat::preparation::css_module_arguments_have_conditional_show;
 use super::count_pages_recognition::recognize_count_pages_modules;
 use super::count_pages_recognition::wikitext_has_executable_count_pages_module;
 use super::include_resolution::wikitext_has_executable_include;
@@ -38,6 +39,7 @@ pub enum RenderDependencyClass {
     RevisionLocal,
     SourceDependent,
     QueryDependent,
+    PageMetadataDependent,
     ViewerDependent,
     RequestDependent,
     UnsupportedUnverified,
@@ -100,7 +102,6 @@ const MODULE_VIEWER_NAMES: &[&str] = &[
     "petitionadmin",
 ];
 const MODULE_REQUEST_NAMES: &[&str] = &["deleteaccount"];
-const MODULE_STATIC_NAMES: &[&str] = &["css"];
 
 static INCLUDE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\[\[include(?:\s|\]\])")
@@ -186,9 +187,9 @@ fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClass
             .get(0)
             .expect("module marker captures the full match")
             .start();
-        let Some(name) = captures
+        let Some((name, arguments)) = captures
             .name("tail")
-            .and_then(|tail| safely_parsed_module_name(tail.as_str()))
+            .and_then(|tail| safely_parsed_module_name_and_arguments(tail.as_str()))
         else {
             classes.insert(RenderDependencyClass::UnsupportedUnverified);
             continue;
@@ -260,7 +261,10 @@ fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClass
             continue;
         }
 
-        if MODULE_STATIC_NAMES.contains(&name.as_str()) {
+        if name == "css" {
+            if css_module_arguments_have_conditional_show(arguments) {
+                classes.insert(RenderDependencyClass::PageMetadataDependent);
+            }
             continue;
         }
 
@@ -293,7 +297,7 @@ fn supported_pages_by_tag_module_at(source: &str, module_start: usize) -> bool {
         })
 }
 
-fn safely_parsed_module_name(tail: &str) -> Option<&str> {
+fn safely_parsed_module_name_and_arguments(tail: &str) -> Option<(&str, &str)> {
     let trimmed = tail.strip_prefix(char::is_whitespace)?;
     let name_end = trimmed
         .find(|character: char| {
@@ -307,7 +311,7 @@ fn safely_parsed_module_name(tail: &str) -> Option<&str> {
         .next()
         .is_some_and(|character| character.is_ascii_alphabetic())
     {
-        Some(name)
+        Some((name, &trimmed[name_end..]))
     } else {
         None
     }
@@ -347,6 +351,43 @@ mod tests {
         assert!(!classes.contains(RenderDependencyClass::ViewerDependent));
         assert!(!classes.contains(RenderDependencyClass::RequestDependent));
         assert!(!classes.contains(RenderDependencyClass::UnsupportedUnverified));
+    }
+
+    #[test]
+    fn render_dependency_conditional_css_show_is_page_metadata_dependent() {
+        for source in [
+            "[[module CSS show=\"iftags:+alpha\"]]\n.x { color: red; }\n[[/module]]",
+            "[[module CSS show=\"ifcategory:fragment -hidden\"]]\n.x { color: red; }\n[[/module]]",
+        ] {
+            let classes = classify_render_dependencies(source);
+            assert!(
+                classes.contains(RenderDependencyClass::PageMetadataDependent),
+                "{source}",
+            );
+            assert!(
+                !classes.contains(RenderDependencyClass::RevisionLocal),
+                "{source}",
+            );
+        }
+    }
+
+    #[test]
+    fn render_dependency_boolean_and_literal_css_stay_revision_local() {
+        for source in [
+            "[[module CSS show=\"true\"]]\n.x { color: red; }\n[[/module]]",
+            "[[module CSS show=\"ifTags:+alpha\"]]\n.x { color: red; }\n[[/module]]",
+            "[[code]]\n[[module CSS show=\"iftags:+alpha\"]]\n.x { color: red; }\n[[/module]]\n[[/code]]",
+        ] {
+            let classes = classify_render_dependencies(source);
+            assert!(
+                classes.contains(RenderDependencyClass::RevisionLocal),
+                "{source}",
+            );
+            assert!(
+                !classes.contains(RenderDependencyClass::PageMetadataDependent),
+                "{source}",
+            );
+        }
     }
 
     #[test]
