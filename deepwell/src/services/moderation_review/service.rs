@@ -183,14 +183,14 @@ impl ModerationReviewService {
             .limit
             .unwrap_or(DEFAULT_REVIEW_LIMIT)
             .min(MAX_REVIEW_LIMIT);
-        if let Some(status) = query.status.as_deref() {
-            if !matches!(status, "open" | "resolved") {
-                return Err(Error::new(
-                    "invalid moderation review status",
-                    ErrorType::BadRequest,
-                )
-                .into());
-            }
+        if let Some(status) = query.status.as_deref()
+            && !matches!(status, "open" | "resolved")
+        {
+            return Err(Error::new(
+                "invalid moderation review status",
+                ErrorType::BadRequest,
+            )
+            .into());
         }
 
         let mut rows =

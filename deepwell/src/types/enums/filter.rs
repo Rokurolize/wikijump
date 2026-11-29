@@ -18,15 +18,11 @@ use strum_macros::{Display, EnumString};
 #[sea_orm(value_type = "String")]
 #[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum FilterMatchKind {
+    #[default]
     Regex,
     Substring,
-}
-
-impl Default for FilterMatchKind {
-    fn default() -> Self {
-        FilterMatchKind::Regex
-    }
 }
 
 #[derive(
@@ -45,7 +41,9 @@ impl Default for FilterMatchKind {
 #[sea_orm(value_type = "String")]
 #[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum FilterSeverity {
+    #[default]
     Block,
     Flag,
 }

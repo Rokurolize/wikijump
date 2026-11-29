@@ -242,6 +242,7 @@ pub struct WikijumpUserOutput {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum UserOutput {
     Wikijump(WikijumpUserOutput),
     Wikidot(WikidotUserModel),
