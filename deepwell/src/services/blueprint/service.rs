@@ -30,7 +30,9 @@ use crate::services::data_form::{
     wikidot_data_form_custom_layout_source,
 };
 use crate::services::page_query::parse_static_wikidot_data_form_values;
-use crate::services::{PageRevisionService, PageService, RenderService, TextService};
+use crate::services::{
+    CategoryService, PageRevisionService, PageService, RenderService, TextService,
+};
 use crate::types::Reference;
 use crate::utils::{split_category, strip_fluent_control_chars};
 use fluent::{FluentArgs, FluentValue};
@@ -50,6 +52,7 @@ impl BlueprintPageService {
         locales: &[LanguageIdentifier],
         layout: Layout,
         page_info: PageInfo<'_>,
+        viewer_user_id: Option<i64>,
     ) -> Result<GetBlueprintPageOutput> {
         info!(
             "Getting blueprint page {:?} for site ID {}",
@@ -110,10 +113,34 @@ impl BlueprintPageService {
         .or_raise(make_error)?;
 
         let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
-        let render_output =
+        let render_output = if matches!(blueprint_type, BlueprintPageType::Missing) {
+            let category_id = match page_info.category.as_deref() {
+                Some(category_slug) => CategoryService::get_optional(
+                    ctx,
+                    site.site_id,
+                    Reference::Slug(Cow::Borrowed(category_slug)),
+                )
+                .await
+                .or_raise(make_error)?
+                .map(|category| category.category_id),
+                None => None,
+            };
+            RenderService::render_missing_blueprint(
+                ctx,
+                wikitext.clone(),
+                &page_info,
+                &settings,
+                viewer_user_id,
+                site.site_id,
+                category_id,
+            )
+            .await
+            .or_raise(make_error)?
+        } else {
             RenderService::render(ctx, wikitext.clone(), &page_info, &settings)
                 .await
-                .or_raise(make_error)?;
+                .or_raise(make_error)?
+        };
 
         Ok(GetBlueprintPageOutput {
             wikitext,

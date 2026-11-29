@@ -1237,6 +1237,24 @@
       ]
     },
     {
+      "argumentSource": "native",
+      "arguments": [
+        {
+          "description": "Page location to inspect; defaults to the current page or missing-page location.",
+          "name": "page",
+          "type": "string"
+        }
+      ],
+      "body": "none",
+      "deprecated": false,
+      "description": "Lists pages that previously occupied a location before they were moved away.",
+      "htmlAttributes": false,
+      "key": "PreviousPages",
+      "names": [
+        "PreviousPages"
+      ]
+    },
+    {
       "argumentSource": "conf",
       "arguments": [],
       "body": "none",

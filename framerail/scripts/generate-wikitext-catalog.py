@@ -37,6 +37,22 @@ NATIVE_MODULES = (
         "arguments": [],
         "argumentSource": "native",
     },
+    {
+        "key": "PreviousPages",
+        "names": ["PreviousPages"],
+        "body": "none",
+        "htmlAttributes": False,
+        "deprecated": False,
+        "description": "Lists pages that previously occupied a location before they were moved away.",
+        "arguments": [
+            {
+                "name": "page",
+                "type": "string",
+                "description": "Page location to inspect; defaults to the current page or missing-page location.",
+            }
+        ],
+        "argumentSource": "native",
+    },
 )
 
 SYNTAX_RULES = (

@@ -814,6 +814,7 @@ impl ViewService {
                         &locales,
                         config.default_page_layout,
                         page_info,
+                        user_session.as_ref().map(|session| session.user.user_id),
                     )
                     .await
                     .or_raise(make_error)?;
@@ -1200,6 +1201,7 @@ impl ViewService {
                         &locales,
                         config.default_page_layout,
                         page_info,
+                        user_session.as_ref().map(|session| session.user.user_id),
                     )
                     .await
                     .or_raise(make_error)?;
@@ -1294,6 +1296,7 @@ impl ViewService {
                         &locales,
                         config.default_page_layout,
                         page_info,
+                        user_session.as_ref().map(|session| session.user.user_id),
                     )
                     .await
                     .or_raise(make_error)?;
@@ -1339,6 +1342,7 @@ impl ViewService {
                         &locales,
                         config.default_page_layout,
                         page_info,
+                        user_session.as_ref().map(|session| session.user.user_id),
                     )
                     .await
                     .or_raise(make_error)?;
@@ -2191,6 +2195,7 @@ ORDER BY breadcrumb_chain.depth ASC
             &locales,
             config.default_page_layout,
             page_info,
+            user_session.as_ref().map(|session| session.user.user_id),
         )
         .await
         .or_raise(make_error)?;

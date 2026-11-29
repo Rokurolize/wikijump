@@ -33,6 +33,7 @@ pub mod page_edit_lock;
 pub mod page_link;
 pub mod page_lock;
 pub mod page_meta_tag;
+pub mod page_move_history;
 pub mod page_parent;
 pub mod page_revision;
 pub mod page_vote;

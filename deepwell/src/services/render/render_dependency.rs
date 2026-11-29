@@ -82,6 +82,7 @@ const MODULE_QUERY_NAMES: &[&str] = &[
     "orphanedpages",
     "wantedpages",
     "brokenredirects",
+    "previouspages",
     "listdrafts",
 ];
 const MODULE_VIEWER_NAMES: &[&str] = &[
@@ -97,6 +98,7 @@ const MODULE_VIEWER_NAMES: &[&str] = &[
     "orphanedpages",
     "wantedpages",
     "brokenredirects",
+    "previouspages",
     "listdrafts",
     "managesite",
     "petitionadmin",
@@ -428,6 +430,7 @@ mod tests {
             "[[module OrphanedPages]]",
             "[[module WantedPages]]",
             "[[module BrokenRedirects]]",
+            "[[module PreviousPages]]",
         ] {
             let classes = classify_render_dependencies(source);
 
@@ -704,6 +707,7 @@ mod tests {
             "[[module MembershipApply]]",
             "[[module MembershipByPassword]]",
             "[[module BrokenRedirects]]",
+            "[[module PreviousPages]]",
             "[[module ManageSite]]",
             "[[module PetitionAdmin]]",
         ] {

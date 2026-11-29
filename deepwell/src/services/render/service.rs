@@ -841,6 +841,63 @@ impl RenderService {
         })
     }
 
+    pub(crate) async fn render_missing_blueprint(
+        ctx: &ServiceContext<'_>,
+        wikitext: String,
+        page_info: &PageInfo<'_>,
+        settings: &WikitextSettings,
+        viewer_user_id: Option<i64>,
+        site_id: i64,
+        category_id: Option<i64>,
+    ) -> Result<RenderOutput> {
+        let wikitext_len = wikitext.len();
+        let render_cost_budget = RenderCostBudget::new_default();
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to render missing-page blueprint (wikitext {} bytes, info {:?}, settings {:?})",
+                    wikitext_len, page_info, settings,
+                ),
+                ErrorType::Render,
+            )
+        };
+        let RenderInnerOutput {
+            html_output,
+            errors,
+            compiled_hash,
+            ..
+        } = Box::pin(Self::render_inner(
+            ctx,
+            wikitext,
+            page_info,
+            settings,
+            RenderInnerOptions {
+                observed_user_info: None,
+                render_context: RenderContext::missing_page(site_id, category_id),
+                viewer_user_id,
+                viewer_identity_is_actual: true,
+                current_page_data_form_values: None,
+                inflight_include_wikitext: None,
+                max_include_expansions: public_include_expansion_limit(ctx.config()),
+                trusted_corpus_render: false,
+                render_cost_budget,
+                expanded_include_cache: SharedExpandedIncludeCache::default(),
+                trace: None,
+                persist_compiled_text: false,
+                url: UrlArguments::default(),
+            },
+        ))
+        .await
+        .or_raise(make_error)?;
+        Ok(RenderOutput {
+            html_output,
+            errors,
+            compiled_hash,
+            compiled_at: now(),
+            compiled_generator: COMPILED_GENERATOR.clone(),
+        })
+    }
+
     pub async fn render_wikidot_fragment_for_page(
         ctx: &ServiceContext<'_>,
         wikitext: String,
