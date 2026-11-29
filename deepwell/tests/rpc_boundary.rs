@@ -278,6 +278,31 @@ async fn production_rpc_stack_registers_member_admin_methods() {
 }
 
 #[tokio::test]
+async fn contact_methods_are_registered_on_the_production_stack() {
+    let list = rpc_request("contact_list", json!({})).await;
+    assert_eq!(
+        list["error"]["code"],
+        ErrorType::NotAuthenticated.code(),
+        "contact_list should reach its authorization check rather than method-missing: {list}",
+    );
+
+    for (method, params) in [
+        ("contact_request_send", json!({"user_id": 42})),
+        ("contact_request_accept", json!({"relation_id": 42})),
+        ("contact_request_decline", json!({"relation_id": 42})),
+        ("contact_request_cancel", json!({"relation_id": 42})),
+        ("contact_remove", json!({"relation_id": 42})),
+    ] {
+        let response = rpc_request(method, params).await;
+        assert_eq!(
+            response["error"]["code"],
+            ErrorType::NotAuthenticated.code(),
+            "{method} should reach its authorization check rather than method-missing: {response}",
+        );
+    }
+}
+
+#[tokio::test]
 async fn production_rpc_stack_dispatches_registered_method() {
     let response = rpc_request("echo", json!({"value": 42})).await;
     assert_eq!(response["result"], json!({"value": 42}));

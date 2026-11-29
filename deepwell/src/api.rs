@@ -787,6 +787,14 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("user_delete", user_delete);
     register!("user_add_name_change", user_add_name_change);
 
+    // Contacts
+    register!("contact_request_send", contact_request_send);
+    register!("contact_request_accept", contact_request_accept);
+    register!("contact_request_decline", contact_request_decline);
+    register!("contact_request_cancel", contact_request_cancel);
+    register!("contact_list", contact_list);
+    register!("contact_remove", contact_remove);
+
     // Bot user
     register!("bot_user_create", bot_user_create);
     register!("bot_user_get_owners", bot_user_get_owners); // gets all owners of a bot

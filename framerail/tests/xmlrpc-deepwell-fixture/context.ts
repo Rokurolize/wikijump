@@ -234,7 +234,15 @@ export const fixtureState = {
     3000341: 3,
     3000342: 0
   } as Record<number, number>,
-  voteValues: {} as Record<number, number>
+  voteValues: {} as Record<number, number>,
+  contactRelations: [] as {
+    relation_id: number
+    relation_type: "contact" | "request"
+    dest_id: number
+    from_id: number
+    created_at: string
+  }[],
+  nextContactRelationId: 8_100_000
 }
 
 export const isFixtureSiteId = (siteId: number) =>

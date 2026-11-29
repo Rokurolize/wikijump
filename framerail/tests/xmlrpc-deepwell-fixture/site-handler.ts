@@ -14,7 +14,10 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
       [
         "fixture-session-token",
         "fixture-authenticated-session-token",
-        "fixture-owner-session-token"
+        "fixture-owner-session-token",
+        "fixture-contact-target-session-token",
+        "fixture-contact-alpha-session-token",
+        "fixture-contact-beta-session-token"
       ].includes(rpcRequest.params.session_token))
   ) {
     result = {
@@ -92,7 +95,53 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
                   locales: [...fixtureState.authenticatedUser.locales]
                 }
               }
-            : null
+            : [
+                  "fixture-contact-target-session-token",
+                  "fixture-contact-alpha-session-token",
+                  "fixture-contact-beta-session-token"
+                ].includes(rpcRequest.params.session_token)
+              ? {
+                  session_id:
+                    rpcRequest.params.session_token ===
+                    "fixture-contact-target-session-token"
+                      ? 987658
+                      : rpcRequest.params.session_token ===
+                          "fixture-contact-alpha-session-token"
+                        ? 987660
+                        : 987661,
+                  user: {
+                    user_id:
+                      rpcRequest.params.session_token ===
+                      "fixture-contact-target-session-token"
+                        ? 987658
+                        : rpcRequest.params.session_token ===
+                            "fixture-contact-alpha-session-token"
+                          ? 987660
+                          : 987661,
+                    user_type: "regular",
+                    name:
+                      rpcRequest.params.session_token ===
+                      "fixture-contact-target-session-token"
+                        ? "Profile Action Probe"
+                        : rpcRequest.params.session_token ===
+                            "fixture-contact-alpha-session-token"
+                          ? "Contact Pair Alpha"
+                          : "Contact Pair Beta",
+                    slug:
+                      rpcRequest.params.session_token ===
+                      "fixture-contact-target-session-token"
+                        ? "profile-action-probe"
+                        : rpcRequest.params.session_token ===
+                            "fixture-contact-alpha-session-token"
+                          ? "contact-pair-alpha"
+                          : "contact-pair-beta",
+                    revision: 1,
+                    email_verified_at: "2026-01-01T00:00:00Z",
+                    forum_signature: null,
+                    locales: ["en"]
+                  }
+                }
+              : null
     }
   } else if (
     rpcRequest.method === "admin_view" &&
@@ -429,6 +478,25 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
           "account-settings.email-not-verified": "メールアドレスは未確認です。",
           "account-settings.password-reset-note":
             "パスワードを忘れた場合は、パスワード再設定用のリンクを要求できます。",
+          "account-settings.contacts-note": "連絡先と連絡先リクエストを管理します。",
+          contacts: "連絡先",
+          "contacts.list": "連絡先",
+          "contacts.list-empty": "連絡先はまだありません。",
+          "contacts.incoming": "受信リクエスト",
+          "contacts.incoming-empty": "受信した連絡先リクエストはありません。",
+          "contacts.outgoing": "送信リクエスト",
+          "contacts.outgoing-empty": "送信した連絡先リクエストはありません。",
+          "contacts.accept": "承認",
+          "contacts.decline": "拒否",
+          "contacts.cancel": "リクエストを取り消す",
+          "contacts.remove": "削除",
+          "contacts.add": "連絡先に追加",
+          "contacts.request-sent": "連絡先リクエストを送信しました",
+          "contacts.request-received": "連絡先リクエストを受信しました",
+          "contacts.existing": "連絡先に登録済みです",
+          "contacts.imported-unavailable":
+            "このユーザーにはローカルアカウントがないため、連絡先を利用できません。",
+          "contacts.error": "連絡先の操作を完了できませんでした。",
           "account-settings.delete-account": "アカウントの削除",
           "account-settings.delete-account-warning":
             "アカウントの削除は取り消せません。あなたのウィキは引き続き運営されます。確認リンクをアカウントのメールアドレス宛に送信します。リンクを開き、パスワードで確認してください。"
@@ -443,6 +511,25 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
           "account-settings.email-not-verified": "Your email address is not verified.",
           "account-settings.password-reset-note":
             "Request a password reset link if you have forgotten your password.",
+          "account-settings.contacts-note": "Manage your contacts and contact requests.",
+          contacts: "Contacts",
+          "contacts.list": "Contacts",
+          "contacts.list-empty": "No contacts yet.",
+          "contacts.incoming": "Incoming requests",
+          "contacts.incoming-empty": "No incoming contact requests.",
+          "contacts.outgoing": "Outgoing requests",
+          "contacts.outgoing-empty": "No outgoing contact requests.",
+          "contacts.accept": "Accept",
+          "contacts.decline": "Decline",
+          "contacts.cancel": "Cancel request",
+          "contacts.remove": "Remove",
+          "contacts.add": "Add to contacts",
+          "contacts.request-sent": "Contact request sent",
+          "contacts.request-received": "Contact request received",
+          "contacts.existing": "In your contacts",
+          "contacts.imported-unavailable":
+            "Contacts are unavailable because this user does not have a local account.",
+          "contacts.error": "The contact action could not be completed.",
           "account-settings.delete-account": "Delete account",
           "account-settings.delete-account-warning":
             "Deleting your account is permanent. Your wikis will stay hosted. We will email a confirmation link to your account address. Follow it, then confirm with your password.",

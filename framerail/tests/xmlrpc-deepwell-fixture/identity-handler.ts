@@ -62,9 +62,13 @@ export const handleIdentityRpc = ({
     rpcRequest.method === "session_get" &&
     Array.isArray(rpcRequest.params) &&
     rpcRequest.params.length === 1 &&
-    ["fixture-session-token", "fixture-authenticated-session-token"].includes(
-      rpcRequest.params[0]
-    )
+    [
+      "fixture-session-token",
+      "fixture-authenticated-session-token",
+      "fixture-contact-target-session-token",
+      "fixture-contact-alpha-session-token",
+      "fixture-contact-beta-session-token"
+    ].includes(rpcRequest.params[0])
   ) {
     pageWriteRequests.sessionGet.push({
       headers: requestContextHeaders(request),
@@ -81,7 +85,26 @@ export const handleIdentityRpc = ({
             user_agent: "fixture-browser",
             restricted: false
           }
-        : { user_id: 123 }
+        : [
+              "fixture-contact-target-session-token",
+              "fixture-contact-alpha-session-token",
+              "fixture-contact-beta-session-token"
+            ].includes(rpcRequest.params[0])
+          ? {
+              session_token: rpcRequest.params[0],
+              user_id:
+                rpcRequest.params[0] === "fixture-contact-target-session-token"
+                  ? 987658
+                  : rpcRequest.params[0] === "fixture-contact-alpha-session-token"
+                    ? 987660
+                    : 987661,
+              created_at: "2026-01-01T00:00:00Z",
+              expires_at: "2099-01-01T00:00:00Z",
+              ip_address: "127.0.0.1",
+              user_agent: "fixture-browser",
+              restricted: false
+            }
+          : { user_id: 123 }
   } else if (
     rpcRequest.method === "user_get" &&
     hasExactKeys(rpcRequest.params, ["user"]) &&

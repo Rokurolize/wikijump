@@ -66,6 +66,15 @@ test("invalid authentication failures are client errors, not server errors", () 
   })
 })
 
+test("not-authenticated backend failures are client errors", () => {
+  const failure = failForActionError({ message: "Authentication required", code: 3007 })
+  assert.equal(failure.status, 401)
+  assert.deepEqual(failure.data, {
+    message: "Authentication required",
+    code: 3007
+  })
+})
+
 test("action failures sanitize the final merged payload", () => {
   const password = "correct horse battery staple"
   const failure = failForActionError(

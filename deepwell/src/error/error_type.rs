@@ -175,6 +175,7 @@ pub enum ErrorType {
     InvalidEmail,
     InvalidEmailToken,
     InvalidRegistrationChallenge,
+    UserContactTargetUnavailable,
     Email,
     UserPasswordTooShort {
         length: usize,
@@ -446,6 +447,7 @@ impl ErrorType {
             ErrorType::DisallowedEmail => 4106,
             ErrorType::InvalidEmailToken => 4110,
             ErrorType::InvalidRegistrationChallenge => 4114,
+            ErrorType::UserContactTargetUnavailable => 4115,
             ErrorType::Email => 4111,
             ErrorType::ExpectedWikijumpUser { .. } => 4107,
             ErrorType::ExpectedWikidotUser { .. } => 4108,
@@ -683,6 +685,9 @@ impl ErrorType {
             ErrorType::InvalidEmailToken => "The email token is invalid or expired",
             ErrorType::InvalidRegistrationChallenge => {
                 "The registration challenge is invalid or expired"
+            }
+            ErrorType::UserContactTargetUnavailable => {
+                "This user cannot receive contact requests because they do not have a local account"
             }
             ErrorType::Email => "Email service error",
             ErrorType::UserPasswordTooShort { .. } => "The user's password is too short",
@@ -1046,6 +1051,7 @@ mod tests {
             (ErrorType::BadRequest, 4000),
             (ErrorType::UserNameTooShort, 4100),
             (ErrorType::UserNameInvalidCharacters, 4113),
+            (ErrorType::UserContactTargetUnavailable, 4115),
             (ErrorType::UserSlugEmpty, 4101),
             (ErrorType::UserEmailEmpty, 4102),
             (ErrorType::UserWrongType, 4103),

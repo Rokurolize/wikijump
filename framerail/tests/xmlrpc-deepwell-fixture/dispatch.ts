@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 
+import { handleContactRpc } from "./contact-handler.ts"
 import { handleFileRpc } from "./file-handler.ts"
 import { handleInfoRpc } from "./info-handler.ts"
 import { handleReadRpc } from "./read-handler.ts"
@@ -22,6 +23,7 @@ export const dispatchFixtureRpc = ({
   const input = { rpcRequest, request, response, fixtureState }
   const outcome =
     handleInfoRpc(input) ??
+    handleContactRpc(input) ??
     handleProfileRpc(input) ??
     handleReadRpc(input) ??
     handleWriteRpc(input) ??

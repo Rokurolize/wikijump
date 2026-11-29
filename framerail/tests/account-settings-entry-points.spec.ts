@@ -50,16 +50,20 @@ test("settings entry points reach verification, password recovery, and account d
 
   await expect(page.locator("#user-email-verification-link")).toHaveAttribute(
     "href",
-    "/-/verify-email"
+    "../-/verify-email"
   )
   await page.locator("#user-email-verification-link").click()
   await expect(page).toHaveURL(/\/-\/verify-email$/u)
   await expect(page.locator("article h1")).toHaveText("Verify Email")
 
   await page.goto("/-/settings")
+  await expect(page.locator("#user-contacts-link")).toHaveAttribute(
+    "href",
+    "../-/contacts"
+  )
   await expect(page.locator("#user-password-reset-link")).toHaveAttribute(
     "href",
-    "/-/forgot"
+    "../-/forgot"
   )
   await page.locator("#user-password-reset-link").click()
   await expect(page).toHaveURL(/\/-\/forgot$/u)
@@ -68,7 +72,7 @@ test("settings entry points reach verification, password recovery, and account d
   await page.goto("/-/settings")
   await expect(page.locator("#user-delete-account-link")).toHaveAttribute(
     "href",
-    "/-/delete-account"
+    "../-/delete-account"
   )
   await page.locator("#user-delete-account-link").click()
   await expect(page).toHaveURL(/\/-\/delete-account$/u)

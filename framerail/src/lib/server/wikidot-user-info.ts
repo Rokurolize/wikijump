@@ -14,6 +14,7 @@ export type LoadAvatar = (hash: number[]) => Promise<string>
 
 export interface PublicUser {
   userId: number
+  userType: UserType | "wikidot"
   name: string
   slug: string
   accountType?: UserType | "free"
@@ -31,12 +32,26 @@ export interface ProfileActionControl {
   label: string
 }
 
+export type ContactControlState =
+  | "anonymous"
+  | "self"
+  | "unavailable"
+  | "none"
+  | "outgoing-request"
+  | "incoming-request"
+  | "existing-contact"
+
+export interface ContactControl extends ProfileActionControl {
+  state: ContactControlState
+  relationId?: number
+}
+
 export interface UserInfoFound {
   status: 200
   view: "user_found"
   user: PublicUser
   privateMessageControl: PrivateMessageControl
-  contactControl: ProfileActionControl
+  contactControl: ContactControl
   abuseReportControl: ProfileActionControl
 }
 
@@ -51,8 +66,9 @@ const PRIVATE_MESSAGE_CONTROL: PrivateMessageControl = Object.freeze({
   authenticationPath: "/-/login"
 })
 
-const CONTACT_CONTROL: ProfileActionControl = Object.freeze({
-  label: "Add to contacts"
+const CONTACT_CONTROL: ContactControl = Object.freeze({
+  label: "Add to contacts",
+  state: "anonymous"
 })
 
 const ABUSE_REPORT_CONTROL: ProfileActionControl = Object.freeze({
@@ -83,6 +99,7 @@ const projectPublicUser = async (
 
   return {
     userId: user.user_id,
+    userType: user.user_type,
     name: user.name,
     slug: user.slug,
     ...(imported

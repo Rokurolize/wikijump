@@ -7,6 +7,7 @@ import {
   resetRequestGroups
 } from "./xmlrpc-deepwell-fixture/context.ts"
 import { pages, parentBySlug } from "./xmlrpc-deepwell-fixture/data.ts"
+import { resetContacts } from "./xmlrpc-deepwell-fixture/contact-handler.ts"
 import { dispatchFixtureRpc } from "./xmlrpc-deepwell-fixture/dispatch.ts"
 import { sendRpcError } from "./xmlrpc-deepwell-fixture/response.ts"
 
@@ -47,6 +48,11 @@ const handleUpload = (request: IncomingMessage, response: ServerResponse) => {
 const handleDiagnosticRequest = (request: IncomingMessage, response: ServerResponse) => {
   const url = new URL(request.url ?? "/", `http://127.0.0.1:${PORT}`)
 
+  if (request.method === "POST" && url.pathname === "/reset-contacts") {
+    resetContacts()
+    sendJson(response, { reset: true })
+    return true
+  }
   if (request.method === "POST" && url.pathname === "/reset-authenticated-profile") {
     fixtureState.authenticatedUser = createAuthenticatedUser()
     sendJson(response, { reset: true })

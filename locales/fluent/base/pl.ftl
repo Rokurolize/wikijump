@@ -319,5 +319,26 @@ account-settings =
     .email-verified = Twój adres e-mail został zweryfikowany.
     .email-not-verified = Twój adres e-mail nie został zweryfikowany.
     .password-reset-note = Jeśli zapomniałeś hasła, poproś o link do jego resetowania.
+    .contacts-note = Zarządzaj kontaktami i prośbami o kontakt.
     .delete-account = Usuń konto
     .delete-account-warning = Usunięcie konta jest trwałe. Twoje wiki pozostaną hostowane. Wyślemy link potwierdzający na adres e-mail przypisany do konta. Otwórz go, a następnie potwierdź hasłem.
+
+### Contacts
+
+contacts = Kontakty
+    .list = Kontakty
+    .list-empty = Nie masz jeszcze kontaktów.
+    .incoming = Przychodzące prośby
+    .incoming-empty = Brak przychodzących próśb o kontakt.
+    .outgoing = Wysłane prośby
+    .outgoing-empty = Brak wysłanych próśb o kontakt.
+    .accept = Akceptuj
+    .decline = Odrzuć
+    .cancel = Anuluj prośbę
+    .remove = Usuń
+    .add = Dodaj do kontaktów
+    .request-sent = Wysłano prośbę o kontakt
+    .request-received = Otrzymano prośbę o kontakt
+    .existing = W twoich kontaktach
+    .imported-unavailable = Kontakty są niedostępne, ponieważ ten użytkownik nie ma lokalnego konta.
+    .error = Nie udało się ukończyć działania na kontaktach.

@@ -319,5 +319,26 @@ account-settings =
     .email-verified = Your email address is verified.
     .email-not-verified = Your email address is not verified.
     .password-reset-note = Request a password reset link if you have forgotten your password.
+    .contacts-note = Manage your contacts and contact requests.
     .delete-account = Delete account
     .delete-account-warning = Deleting your account is permanent. Your wikis will stay hosted. We will email a confirmation link to your account address. Follow it, then confirm with your password.
+
+### Contacts
+
+contacts = Contacts
+    .list = Contacts
+    .list-empty = No contacts yet.
+    .incoming = Incoming requests
+    .incoming-empty = No incoming contact requests.
+    .outgoing = Outgoing requests
+    .outgoing-empty = No outgoing contact requests.
+    .accept = Accept
+    .decline = Decline
+    .cancel = Cancel request
+    .remove = Remove
+    .add = Add to contacts
+    .request-sent = Contact request sent
+    .request-received = Contact request received
+    .existing = In your contacts
+    .imported-unavailable = Contacts are unavailable because this user does not have a local account.
+    .error = The contact action could not be completed.

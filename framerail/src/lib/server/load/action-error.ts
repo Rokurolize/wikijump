@@ -2,6 +2,7 @@ import {
   DEEPWELL_PERMISSION_DENIED,
   isInvalidAuthenticationError,
   isInvalidSessionTokenError,
+  isNotAuthenticatedError,
   isPageEditLockConflictError,
   isPageEditLockMissingError,
   isRoleRevisionConflictError,
@@ -110,7 +111,7 @@ export function failForActionError(
         ? 401
         : isInvalidSessionTokenError(error)
           ? 401
-          : isInvalidAuthenticationError(error)
+          : isInvalidAuthenticationError(error) || isNotAuthenticatedError(error)
             ? 401
             : details.code === DEEPWELL_PERMISSION_DENIED
               ? 403
