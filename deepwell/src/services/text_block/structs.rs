@@ -18,6 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::types::TextBlockType;
+
 #[derive(Debug)]
 pub struct TextBlock<'a> {
     pub text: &'a str,
@@ -34,6 +36,15 @@ pub struct TextBlockIndex {
     pub index: i16,
 
     pub s3_filename: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct TextBlockContents {
+    pub index: i16,
+    pub block_type: TextBlockType,
+    pub name: Option<String>,
+    pub text_type: Option<String>,
+    pub text: String,
 }
 
 #[derive(Debug, Clone)]

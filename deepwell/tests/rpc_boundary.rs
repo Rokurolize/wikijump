@@ -390,6 +390,16 @@ async fn production_rpc_stack_registers_message_read_methods() {
 }
 
 #[tokio::test]
+async fn production_rpc_stack_registers_text_block_get() {
+    let response = rpc_request("text_block_get", json!({})).await;
+    assert_ne!(
+        response["error"]["code"],
+        json!(-32601),
+        "text_block_get should be registered on the production RPC stack: {response}",
+    );
+}
+
+#[tokio::test]
 async fn production_rpc_stack_dispatches_registered_method() {
     let response = rpc_request("echo", json!({"value": 42})).await;
     assert_eq!(response["result"], json!({"value": 42}));

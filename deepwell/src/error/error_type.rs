@@ -119,6 +119,7 @@ pub enum ErrorType {
     ForumThreadNotFound,
     ForumPostNotFound,
     ForumPostRevisionNotFound,
+    TextBlockNotFound,
 
     UserExists,
     UserMfaExists,
@@ -405,6 +406,7 @@ impl ErrorType {
             ErrorType::ForumThreadNotFound => 2020,
             ErrorType::ForumPostNotFound => 2021,
             ErrorType::ForumPostRevisionNotFound => 2022,
+            ErrorType::TextBlockNotFound => 2023,
 
             ErrorType::UserExists => 2100,
             ErrorType::UserMfaExists => 2101,
@@ -616,6 +618,7 @@ impl ErrorType {
             ErrorType::ForumThreadNotFound => "Forum thread does not exist",
             ErrorType::ForumPostNotFound => "Forum post does not exist",
             ErrorType::ForumPostRevisionNotFound => "Forum post revision does not exist",
+            ErrorType::TextBlockNotFound => "Text block does not exist",
 
             ErrorType::UserExists => "Cannot perform, user already exists",
             ErrorType::UserMfaExists => "Cannot set up user MFA, already set up",
@@ -998,6 +1001,7 @@ mod tests {
             (ErrorType::ForumThreadNotFound, 2020),
             (ErrorType::ForumPostNotFound, 2021),
             (ErrorType::ForumPostRevisionNotFound, 2022),
+            (ErrorType::TextBlockNotFound, 2023),
             (ErrorType::UserExists, 2100),
             (ErrorType::UserMfaExists, 2101),
             (ErrorType::SiteExists, 2102),

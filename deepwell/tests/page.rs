@@ -23977,6 +23977,79 @@ async fn text_block_get_index_requires_parent_page_view_permission() {
     assert_eq!(private_code.index, 2);
     assert_eq!(private_code.s3_filename, "sentinel-private-code-block");
 
+    const PRIVATE_CODE_TEXT: &[u8] = b"secret named code contents\nsecond line";
+    runner
+        .state()
+        .s3_tblocks_bucket
+        .put_object("sentinel-private-code-block", PRIVATE_CODE_TEXT)
+        .await
+        .expect("named code object should be stored");
+
+    let error = run_endpoint_err!(
+        runner,
+        text_block_get,
+        json!({
+            "site_id": site_id,
+            "page_id": page.page_id,
+            "block_type": "code",
+            "name": "secret-code",
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+
+    let private_code_contents = run_endpoint!(
+        runner,
+        text_block_get,
+        json!({
+            "site_id": site_id,
+            "page_id": page.page_id,
+            "block_type": "code",
+            "name": "secret-code",
+            "session_token": admin_session_token,
+        }),
+    );
+    assert_eq!(private_code_contents.index, 2);
+    assert_eq!(private_code_contents.block_type, TextBlockType::Code);
+    assert_eq!(private_code_contents.name.as_deref(), Some("secret-code"));
+    assert_eq!(private_code_contents.text_type, None);
+    assert_eq!(private_code_contents.text.as_bytes(), PRIVATE_CODE_TEXT,);
+    let service_contents = TextBlockService::get_block_contents_by_name(
+        runner.context(),
+        page.page_id,
+        TextBlockType::Code,
+        "secret-code",
+    )
+    .await
+    .expect("named code service lookup should succeed")
+    .expect("named code service lookup should find the fixture");
+    assert_eq!(service_contents, private_code_contents);
+
+    let error = run_endpoint_err!(
+        runner,
+        text_block_get,
+        json!({
+            "site_id": site_id,
+            "page_id": page.page_id,
+            "block_type": "code",
+            "name": "missing-secret-code",
+            "session_token": admin_session_token,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::TextBlockNotFound);
+
+    let error = run_endpoint_err!(
+        runner,
+        text_block_get,
+        json!({
+            "site_id": site_id,
+            "page_id": public_page.page_id,
+            "block_type": "code",
+            "name": "secret-code",
+            "session_token": admin_session_token,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::TextBlockNotFound);
+
     let old_html_bytes: Vec<u8> = runner
         .state()
         .s3_tblocks_bucket

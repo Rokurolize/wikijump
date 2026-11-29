@@ -29,6 +29,29 @@ test("loads optional grammars and normalizes common aliases", async () => {
   assert.match(highlighted?.html ?? "", /wj-code-boolean/)
 })
 
+test("highlights wikitext constructs and resolves all wikitext aliases", async () => {
+  const source = [
+    '[[div class="panel"]]',
+    "+ Heading **bold** //italic//",
+    "%%page_name%% {$sidebar} [[[scp-001|link]]]",
+    "[!-- hidden --]",
+    "[[/div]]"
+  ].join("\n")
+
+  for (const requestedLanguage of ["wikitext", "wikidot", "wikijump"]) {
+    const highlighted = await highlightWikidotCodeSource(source, requestedLanguage)
+    assert.equal(highlighted?.language, "wikitext")
+    const html = highlighted?.html ?? ""
+    assert.match(html, /wj-code-block-name/)
+    assert.match(html, /wj-code-attr-name/)
+    assert.match(html, /wj-code-heading/)
+    assert.match(html, /wj-code-formatting/)
+    assert.match(html, /wj-code-variable/)
+    assert.match(html, /wj-code-link-triple/)
+    assert.match(html, /wj-code-comment/)
+  }
+})
+
 test("escapes source markup before inserting highlighted HTML", async () => {
   const highlighted = await highlightWikidotCodeSource(
     "<script>alert(1)</script>",
@@ -79,6 +102,42 @@ test("replaces highlighted markup through an inert parsed document", () => {
     } else {
       Reflect.deleteProperty(globalThis, "DOMParser")
     }
+  }
+})
+
+test("keeps every pre-existing optional language loadable", async () => {
+  const languages = [
+    "bash",
+    "c",
+    "cpp",
+    "csharp",
+    "diff",
+    "docker",
+    "go",
+    "ini",
+    "java",
+    "json",
+    "jsx",
+    "latex",
+    "less",
+    "lua",
+    "markdown",
+    "php",
+    "powershell",
+    "python",
+    "ruby",
+    "rust",
+    "scss",
+    "sql",
+    "toml",
+    "tsx",
+    "typescript",
+    "yaml"
+  ]
+
+  for (const language of languages) {
+    const highlighted = await highlightWikidotCodeSource("x", language)
+    assert.equal(highlighted?.language, language)
   }
 })
 

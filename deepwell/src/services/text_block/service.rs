@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::structs::{TextBlock, TextBlockIndex};
+use super::structs::{TextBlock, TextBlockContents, TextBlockIndex};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt, StdResult};
 use crate::models::page;
 use crate::models::text_block::{self, Entity as TextBlockTable};
@@ -463,6 +463,102 @@ impl TextBlockService {
             None => Ok(None),
             Some((index, s3_filename)) => Ok(Some(TextBlockIndex { index, s3_filename })),
         }
+    }
+
+    pub async fn get_block_contents_by_name(
+        ctx: &ServiceContext<'_>,
+        page_id: i64,
+        block_type: TextBlockType,
+        name: &str,
+    ) -> Result<Option<TextBlockContents>> {
+        info!(
+            "Getting a {} text block on page ID {} with name '{}'",
+            block_type_name(block_type),
+            page_id,
+            name,
+        );
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to get a {} text block on page ID {} with name '{}'",
+                    block_type_name(block_type),
+                    page_id,
+                    name,
+                ),
+                ErrorType::TextBlock,
+            )
+        };
+
+        let block: Option<(i16, String, Option<String>, Option<String>)> =
+            TextBlockTable::find()
+                .select_only()
+                .column(text_block::Column::BlockIndex)
+                .column(text_block::Column::S3Filename)
+                .column(text_block::Column::BlockName)
+                .column(text_block::Column::TextType)
+                .filter(
+                    Condition::all()
+                        .add(text_block::Column::PageId.eq(page_id))
+                        .add(text_block::Column::BlockType.eq(block_type))
+                        .add(text_block::Column::BlockName.eq(name)),
+                )
+                .into_tuple()
+                .one(ctx.transaction())
+                .await
+                .or_raise(make_error)?;
+
+        let Some((index, s3_filename, block_name, text_type)) = block else {
+            return Ok(None);
+        };
+
+        let response = ctx
+            .s3_tblocks_bucket()
+            .get_object(&s3_filename)
+            .await
+            .or_raise(make_error)?;
+        let data: Vec<u8> = match response.status_code() {
+            200 => response.into(),
+            404 => {
+                return Err(Error::new(
+                    format!("text block object '{s3_filename}' is missing from storage"),
+                    ErrorType::TextBlock,
+                )
+                .into());
+            }
+            status => {
+                return Err(Error::new(
+                    format!(
+                        "S3 returned HTTP {status} for text block object '{s3_filename}'"
+                    ),
+                    ErrorType::TextBlock,
+                )
+                .into());
+            }
+        };
+        if data.len() > MAX_TEXT_BLOCK_OBJECT_BYTES {
+            return Err(Error::new(
+                format!(
+                    "text block object '{s3_filename}' exceeds {MAX_TEXT_BLOCK_OBJECT_BYTES} bytes"
+                ),
+                ErrorType::TextBlock,
+            )
+            .into());
+        }
+        let text = String::from_utf8(data).map_err(|_| {
+            Error::new(
+                format!("text block object '{s3_filename}' is not valid UTF-8"),
+                ErrorType::TextBlock,
+            )
+        })?;
+
+        Ok(Some(TextBlockContents {
+            index,
+            block_type,
+            name: block_name,
+            text_type,
+            text,
+        }))
     }
 
     pub async fn get_block_by_index(
