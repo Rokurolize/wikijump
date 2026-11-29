@@ -719,6 +719,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("child_get_all", child_get_all);
 
     // Hosted text blocks
+    register!("text_block_get", text_block_get);
     register!("text_block_get_index", text_block_get_index);
 
     // Blob data
