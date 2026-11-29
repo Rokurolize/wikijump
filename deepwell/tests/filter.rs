@@ -401,9 +401,13 @@ async fn filter_service_validates_updates_paginates_and_uses_file_type() {
     assert_eq!(updated.description, "updated file filter");
     assert!(updated.updated_at.is_some());
 
-    FilterService::create(ctx, None, page_filter("second-page-needle", "second page filter"))
-        .await
-        .expect("second page filter should be created");
+    FilterService::create(
+        ctx,
+        None,
+        page_filter("second-page-needle", "second page filter"),
+    )
+    .await
+    .expect("second page filter should be created");
 
     let (page, cursor) = FilterService::list_page(
         ctx,

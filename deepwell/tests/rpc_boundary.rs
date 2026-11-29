@@ -1619,15 +1619,23 @@ async fn filter_rejection_is_durable_after_rpc_rollback_and_publicly_redacted() 
     .await;
     let serialized = response.to_string();
     assert_eq!(
-        response["error"]["code"],
-        5100,
+        response["error"]["code"], 5100,
         "matching user creation should be rejected with the public filter error: {response}",
     );
     assert_eq!(
         response["error"]["message"],
         "The request violates a configured content filter"
     );
-    assert_eq!(response["error"]["data"]["extra"][0]["failed_count"], 1);
+    let extra_entries = response["error"]["data"]["extra"]
+        .as_array()
+        .expect("filter error should carry a per-frame extra array");
+    assert!(
+        extra_entries
+            .iter()
+            .any(|entry| entry["failed_count"] == json!(1)
+                && entry["field"] == json!("name")),
+        "one extra frame should carry the public failed count and field: {response}",
+    );
     assert!(serialized.contains("failed_count"));
     assert!(!serialized.contains(&regex));
     assert!(!serialized.contains(&description));
