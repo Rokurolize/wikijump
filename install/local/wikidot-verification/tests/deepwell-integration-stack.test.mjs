@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   deepwellNextestPartition,
+  deepwellTestContainerLabels,
   deepwellTestImageName,
   deepwellTestShards,
   deepwellTestThreads,
@@ -43,6 +44,13 @@ test("Deepwell stack honors local image overrides", () => {
     "custom-db",
   );
   assert.equal(deepwellTestImageName("cache", {}), "wikijump-local-development-cache");
+});
+
+test("Deepwell stack containers carry ownership and creation labels", () => {
+  assert.deepEqual(deepwellTestContainerLabels(1_764_000_000_123), [
+    "--label", "com.rokurolize.wikijump.owner=deepwell-test-harness",
+    "--label", "com.rokurolize.wikijump.created=1764000000",
+  ]);
 });
 
 test("Deepwell seed binary follows Cargo target-directory overrides", async () => {

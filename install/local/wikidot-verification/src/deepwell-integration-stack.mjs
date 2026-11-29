@@ -68,6 +68,13 @@ export function deepwellTestImageName(role, env = process.env) {
   return override?.trim() || DEFAULT_DEEPWELL_TEST_IMAGES[role];
 }
 
+export function deepwellTestContainerLabels(now = Date.now()) {
+  return Object.freeze([
+    "--label", "com.rokurolize.wikijump.owner=deepwell-test-harness",
+    "--label", `com.rokurolize.wikijump.created=${Math.floor(now / 1000)}`,
+  ]);
+}
+
 export function runValidationCommand(commandName, args, {
   env = process.env,
   capture = false,
@@ -211,6 +218,7 @@ async function provisionStack(callback, {
   await Promise.all(Object.entries(images).map(([role, image]) => requireLocalImage(image, role)));
 
   const suffix = `${process.pid}-${Date.now()}`;
+  const labels = deepwellTestContainerLabels();
   const containers = {
     database: `wikijump-deepwell-test-db-${suffix}`,
     cache: `wikijump-deepwell-test-cache-${suffix}`,
@@ -231,6 +239,7 @@ async function provisionStack(callback, {
   try {
     await runValidationCommand("docker", [
       "run", "-d", "--name", containers.database,
+      ...labels,
       "-e", "POSTGRES_DB=wikijump",
       "-e", "POSTGRES_USER=wikijump",
       "-e", "POSTGRES_PASSWORD=wikijump",
@@ -241,11 +250,13 @@ async function provisionStack(callback, {
     ], {capture: true});
     await runValidationCommand("docker", [
       "run", "-d", "--name", containers.cache,
+      ...labels,
       "-p", "127.0.0.1::6379",
       images.cache,
     ], {capture: true});
     await runValidationCommand("docker", [
       "run", "-d", "--name", containers.files,
+      ...labels,
       "--tmpfs", "/data:rw,size=2g",
       "-e", "MINIO_ROOT_USER=minio",
       "-e", "MINIO_ROOT_PASSWORD=defaultpassword",
