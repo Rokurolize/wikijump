@@ -412,6 +412,7 @@ test("register binds account creation to the request address and redacts submitt
     if (method === "user_create") {
       return { user_id: 42, name: "registration-fixture", slug: "registration-fixture" }
     }
+    if (method === "email_verify_issue") return undefined
     if (method === "info") return { registration_open: true }
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
@@ -452,8 +453,53 @@ test("register binds account creation to the request address and redacts submitt
         bypass_filter: false,
         bypass_email_verification: false
       }
+    },
+    {
+      method: "email_verify_issue",
+      params: {
+        email: "registration-fixture@example.invalid",
+        ip_address: "192.0.2.42"
+      }
     }
   ])
+})
+
+test("registration succeeds when verification issuance fails after account creation", async () => {
+  const calls: any[] = []
+  client.request = async (method: any, params: any) => {
+    calls.push({ method, params })
+    if (method === "user_create") {
+      return { user_id: 43, name: "registration-fixture", slug: "registration-fixture" }
+    }
+    if (method === "email_verify_issue") throw new Error("verification issue unavailable")
+    if (method === "info") return { registration_open: true }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const password = "registration-password-fixture"
+  const formData = new FormData()
+  formData.set("username", "registration-fixture")
+  formData.set("email", "registration-fixture@example.invalid")
+  formData.set("password", password)
+  formData.set("confirmPassword", password)
+  formData.append("locale", "en")
+
+  const result = await routes.register.actions.default({
+    request: new Request("https://wikijump.test/-/register", {
+      method: "POST",
+      headers: siteHeaders,
+      body: formData
+    }),
+    getClientAddress: () => "192.0.2.42"
+  })
+
+  assert.equal(result.isRegistered, true)
+  assert.equal(result.form.data.password, "")
+  assert.equal(result.form.data.confirmPassword, "")
+  assert.deepEqual(
+    calls.map(({ method }: any) => method),
+    ["info", "user_create", "email_verify_issue"]
+  )
 })
 
 test("register offers only deployment-advertised locales and rejects others before account creation", async () => {

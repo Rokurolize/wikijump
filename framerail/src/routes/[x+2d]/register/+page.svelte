@@ -48,6 +48,10 @@
 {:else if isRegistered}
   <p role="status" class="register-success">
     {data.internationalization?.["register.toast"]}
+    {data.internationalization?.["wiki-auth-verify-email.intro"]}
+    <a href={resolve("-/verify-email")}>
+      {data.internationalization?.["wiki-auth-verify-email.resend-email"]}
+    </a>
     <a href={resolve("-/login")}>{data.internationalization?.login}</a>
   </p>
 {:else}

@@ -5,6 +5,29 @@ import { handleParentWriteRpc } from "./parent-write-handler.ts"
 import { fixtureState, hasExactKeys } from "./context.ts"
 import { sendRpcError } from "./response.ts"
 
+const handleEmailVerifyIssue = ({
+  rpcRequest
+}: {
+  rpcRequest: any
+  response: ServerResponse
+}) => {
+  const params = rpcRequest.params
+  if (
+    rpcRequest.method !== "email_verify_issue" ||
+    !hasExactKeys(params, ["email", "ip_address"]) ||
+    typeof params.email !== "string" ||
+    typeof params.ip_address !== "string"
+  ) {
+    return undefined
+  }
+
+  fixtureState.emailVerifyIssueRequests.push({
+    email: params.email,
+    ip_address: params.ip_address
+  })
+  return { result: null }
+}
+
 const handleUserCreate = ({
   rpcRequest,
   response
@@ -60,6 +83,9 @@ export const handleWriteRpc = (input: {
   response: ServerResponse
 }) => {
   return (
-    handleUserCreate(input) ?? handlePageWriteRpc(input) ?? handleParentWriteRpc(input)
+    handleEmailVerifyIssue(input) ??
+    handleUserCreate(input) ??
+    handlePageWriteRpc(input) ??
+    handleParentWriteRpc(input)
   )
 }

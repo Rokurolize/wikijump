@@ -17,9 +17,18 @@ const parseCatalogue = (locale: string): AccountSettingsCatalogue => {
   const catalogue: AccountSettingsCatalogue = {}
   for (const domain of ["base", "wiki-auth"]) {
     const source = readFileSync(new URL(`${domain}/${locale}.ftl`, catalogueRoot), "utf8")
+    let messageId: string | undefined
     for (const line of source.split("\n")) {
-      const match = /^([a-zA-Z][a-zA-Z0-9-.]*)\s*=\s*(.+)$/u.exec(line)
-      if (match) catalogue[match[1]] = match[2].trim()
+      const message = /^([a-zA-Z][a-zA-Z0-9-.]*)\s*=\s*(.*)$/u.exec(line)
+      if (message) {
+        messageId = message[1]
+        catalogue[message[1]] = message[2].trim()
+        continue
+      }
+      const attribute = /^\s+\.([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(.+)$/u.exec(line)
+      if (attribute && messageId) {
+        catalogue[`${messageId}.${attribute[1]}`] = attribute[2].trim()
+      }
     }
   }
   return catalogue

@@ -270,6 +270,12 @@ const handleDiagnosticRequest = (request: IncomingMessage, response: ServerRespo
     sendJson(response, snapshot)
     return true
   }
+  if (request.url === "/last-email-verify-issue-requests") {
+    const snapshot = fixtureState.emailVerifyIssueRequests.slice()
+    fixtureState.emailVerifyIssueRequests.length = 0
+    sendJson(response, snapshot)
+    return true
+  }
   if (request.url === "/last-site-create-requests") {
     const snapshot = fixtureState.siteCreateRequests.slice()
     fixtureState.siteCreateRequests.length = 0

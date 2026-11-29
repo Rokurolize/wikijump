@@ -112,6 +112,7 @@ export const fixtureState = {
     voteRemove: []
   } as Record<string, (RecordedRpcRequest | { paramKeys: string[] })[]>,
   userCreateRequests: [] as Record<string, unknown>[],
+  emailVerifyIssueRequests: [] as Record<string, unknown>[],
   siteCreateRequests: [] as Record<string, unknown>[],
   lastCreatedSiteSlug: null as string | null,
   fileRequests: {

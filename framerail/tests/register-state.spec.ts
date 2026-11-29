@@ -18,6 +18,14 @@ async function userCreateRequests(request: import("@playwright/test").APIRequest
   return response.json()
 }
 
+async function emailVerifyIssueRequests(
+  request: import("@playwright/test").APIRequestContext
+) {
+  const response = await request.get(`${FIXTURE_URL}/last-email-verify-issue-requests`)
+  expect(response.ok()).toBeTruthy()
+  return response.json()
+}
+
 test("registration confirmation is only shown after one successful create", async ({
   page,
   request
@@ -42,6 +50,9 @@ test("registration confirmation is only shown after one successful create", asyn
     "href",
     "/-/login"
   )
+  await expect(
+    success.getByRole("link", { name: "wiki-auth-verify-email.resend-email" })
+  ).toHaveAttribute("href", "/-/verify-email")
   expect(await userCreateRequests(request)).toEqual([
     {
       user_type: "regular",
@@ -52,6 +63,12 @@ test("registration confirmation is only shown after one successful create", asyn
       ip_address: "127.0.0.1",
       bypass_filter: false,
       bypass_email_verification: false
+    }
+  ])
+  expect(await emailVerifyIssueRequests(request)).toEqual([
+    {
+      email: "fixture-registration@example.invalid",
+      ip_address: "127.0.0.1"
     }
   ])
 
@@ -177,15 +194,25 @@ test("a native registration POST renders the success confirmation", async ({
     await page.locator("#register button[type=submit]").click()
 
     await expect(page.getByRole("status")).toContainText("register.toast")
-    const loginHref = await page
-      .getByRole("status")
-      .getByRole("link")
+    const status = page.getByRole("status")
+    const loginHref = await status
+      .getByRole("link", { name: "login" })
+      .evaluate((link) => new URL((link as HTMLAnchorElement).href).pathname)
+    const verifyHref = await status
+      .getByRole("link", { name: "wiki-auth-verify-email.resend-email" })
       .evaluate((link) => new URL((link as HTMLAnchorElement).href).pathname)
     expect(loginHref).toBe("/-/login")
+    expect(verifyHref).toBe("/-/verify-email")
     await expect(page.locator("#register")).toHaveCount(0)
     expect(
       (await userCreateRequests(request)).some(
         (create: { name: string }) => create.name === "fixture-native-registration"
+      )
+    ).toBe(true)
+    expect(
+      (await emailVerifyIssueRequests(request)).some(
+        (issue: { email: string }) =>
+          issue.email === "native-registration@example.invalid"
       )
     ).toBe(true)
   } finally {
