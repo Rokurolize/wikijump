@@ -1,10 +1,18 @@
-export const handleInfoRpc = ({ rpcRequest }: { rpcRequest: any }) => {
+export const handleInfoRpc = ({
+  rpcRequest,
+  fixtureState
+}: {
+  rpcRequest: any
+  fixtureState: any
+}) => {
   if (rpcRequest.method !== "info") return undefined
 
   return {
     result: {
       registration_open: true,
       registration_mode: "open",
+      registration_challenge_required:
+        fixtureState.registrationChallengeRequired === true,
       package: {
         name: "deepwell-fixture-service-with-a-long-package-name",
         description: "Fixture backend used to verify the about page at phone width.",

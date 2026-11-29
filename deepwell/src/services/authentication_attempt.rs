@@ -203,6 +203,13 @@ WHERE bucket_key = $1
         str!("register:global")
     }
 
+    pub fn register_challenge_ip_bucket(ip_address: &str) -> String {
+        format!(
+            "register:challenge:ip:{}",
+            hex::encode(Sha256::digest(ip_address.as_bytes()))
+        )
+    }
+
     pub fn page_create_user_bucket(user_id: i64) -> String {
         format!("page_create:user:{user_id}")
     }

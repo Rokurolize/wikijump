@@ -114,6 +114,12 @@ register = Đăng ký
   .legal-conjunction = { " " }và{ " " }
   .legal-privacy = Chính sách bảo mật
   .legal-suffix = .
+  .challenge = Kiểm tra bảo mật
+  .challenge-instruction = Hãy giải phép tính này để tiếp tục:{ " " }
+  .challenge-placeholder = Nhập đáp án...
+  .failure-retry = Chúng tôi không thể hoàn tất đăng ký. Hãy trả lời kiểm tra bảo mật mới rồi thử lại.
+  .passcode = Mã đăng ký
+  .passcode-info = Đăng ký công khai đang tắt. Nhập mã tạm thời hợp lệ để tạo tài khoản.
 
 specifier = Email hoặc tên người dùng
   .placeholder = Nhập email hoặc tên người dùng...

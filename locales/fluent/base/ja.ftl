@@ -114,6 +114,12 @@ register = 登録
   .legal-conjunction = および
   .legal-privacy = プライバシーポリシー
   .legal-suffix = に同意したものとみなされます。
+  .challenge = セキュリティチェック
+  .challenge-instruction = 続行するには、この計算問題を解いてください:{ " " }
+  .challenge-placeholder = 答えを入力してください...
+  .failure-retry = 登録を完了できませんでした。新しいセキュリティチェックに答えて、もう一度お試しください。
+  .passcode = 登録パスコード
+  .passcode-info = 公開登録は無効です。アカウントを作成するには、有効な一時パスコードを入力してください。
 
 specifier = メールアドレスまたはユーザー名
   .placeholder = メールアドレスまたはユーザー名を入力…

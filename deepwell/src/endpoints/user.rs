@@ -35,11 +35,20 @@ use crate::services::user::{
 };
 use crate::services::{
     AuthenticationAttemptService, AuthenticationService, MutationAuthorization,
-    PasswordService, PlatformSettingsService, SessionService,
+    PasswordService, PlatformSettingsService, RegistrationChallengeService,
+    SessionService,
 };
 
 const REGISTER_IP_WINDOW_SECONDS: i64 = 3600;
 const REGISTER_GLOBAL_WINDOW_SECONDS: i64 = 3600;
+
+#[derive(Deserialize, Debug, Clone)]
+struct CreateUserRequest {
+    #[serde(flatten)]
+    user: CreateUser,
+    #[serde(default)]
+    registration_proof: Option<String>,
+}
 
 use crate::types::{AliasType, Maybe, Reference, UserType};
 use sea_orm::EntityTrait;
@@ -50,7 +59,9 @@ pub async fn user_create(
     params: Params<'static>,
 ) -> Result<CreateUserOutput> {
     info!("Creating new regular user");
-    let input: CreateUser = parse!(params, User);
+    let request: CreateUserRequest = parse!(params, User);
+    let registration_proof = request.registration_proof;
+    let input = request.user;
 
     let privileged_creation = input.user_type != UserType::Regular
         || input.bypass_filter
@@ -60,6 +71,16 @@ pub async fn user_create(
         MutationAuthorization::require_platform_staff(ctx, "privileged user creation")?;
     } else {
         check_registration_rate_limit(ctx, &input.ip_address.to_string()).await?;
+
+        if PlatformSettingsService::effective_registration_challenge_required(ctx).await?
+        {
+            RegistrationChallengeService::consume_proof(
+                ctx,
+                registration_proof.as_deref(),
+                input.ip_address,
+            )
+            .await?;
+        }
 
         if !PlatformSettingsService::effective_allow_registration(ctx).await? {
             let consumed = match input

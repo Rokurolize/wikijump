@@ -7,6 +7,8 @@ export interface PlatformSettingsSnapshot {
   effective_allow_registration: boolean
   registration_mode: RegistrationMode
   active_passcode_count: number
+  registration_challenge_required_override: boolean | null
+  effective_registration_challenge_required: boolean
 }
 
 export interface RegistrationPasscodeSummary {
@@ -43,14 +45,26 @@ export async function platformSettingsGet(
 }
 
 export async function platformSettingUpdate(
-  allowRegistration: boolean | null,
-  ipAddress: string,
+  {
+    allowRegistration,
+    registrationChallengeRequired,
+    ipAddress
+  }: {
+    allowRegistration?: boolean | null
+    registrationChallengeRequired?: boolean | null
+    ipAddress: string
+  },
   requestContext: RequestContext
 ): Promise<PlatformSettingsSnapshot> {
   return client.request(
     "platform_setting_update",
     {
-      allow_registration: allowRegistration,
+      ...(allowRegistration !== undefined
+        ? { allow_registration: allowRegistration }
+        : {}),
+      ...(registrationChallengeRequired !== undefined
+        ? { registration_challenge_required: registrationChallengeRequired }
+        : {}),
       ip_address: ipAddress
     },
     requestContext

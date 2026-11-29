@@ -484,6 +484,11 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("platform_setting_update", platform_setting_update);
     register!("registration_passcode_issue", registration_passcode_issue);
     register!("registration_passcode_revoke", registration_passcode_revoke);
+    register!("registration_challenge_issue", registration_challenge_issue);
+    register!(
+        "registration_challenge_verify",
+        registration_challenge_verify
+    );
 
     // Localization
     register!("locale", locale_info);

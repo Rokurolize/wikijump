@@ -113,6 +113,24 @@ export const fixtureState = {
   } as Record<string, (RecordedRpcRequest | { paramKeys: string[] })[]>,
   userCreateRequests: [] as Record<string, unknown>[],
   emailVerifyIssueRequests: [] as Record<string, unknown>[],
+  registrationChallengeRequired: false,
+  registrationChallenges: {} as Record<
+    string,
+    {
+      answer: string
+      ipAddress: string
+      consumed: boolean
+      expired: boolean
+    }
+  >,
+  registrationProofs: {} as Record<
+    string,
+    {
+      ipAddress: string
+      consumed: boolean
+    }
+  >,
+  nextUserCreateError: null as null | { code: number; message: string },
   siteCreateRequests: [] as Record<string, unknown>[],
   memberManagement: {
     roles: [

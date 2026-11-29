@@ -24,6 +24,7 @@ use crate::services::platform_settings::{
     IssueRegistrationPasscode, IssuedRegistrationPasscode, PlatformSettingsService,
     PlatformSettingsSnapshot, RegistrationPasscodeSummary,
 };
+use crate::types::Maybe;
 use std::net::IpAddr;
 
 #[derive(Serialize, Debug, Clone)]
@@ -35,7 +36,9 @@ pub struct PlatformSettingsGetOutput {
 #[derive(Deserialize, Debug, Clone)]
 struct PlatformSettingUpdateInput {
     #[serde(default)]
-    allow_registration: Option<bool>,
+    allow_registration: Maybe<Option<bool>>,
+    #[serde(default)]
+    registration_challenge_required: Maybe<Option<bool>>,
     ip_address: IpAddr,
 }
 
@@ -81,13 +84,27 @@ pub async fn platform_setting_update(
         MutationAuthorization::require_platform_staff(ctx, "update platform settings")?;
     let input: PlatformSettingUpdateInput = parse!(params, Site);
 
-    PlatformSettingsService::set_allow_registration(
-        ctx,
-        actor_user_id,
-        input.allow_registration,
-        input.ip_address,
-    )
-    .await
+    let mut settings = PlatformSettingsService::get_snapshot(ctx).await?;
+    if let Maybe::Set(value) = input.allow_registration {
+        settings = PlatformSettingsService::set_allow_registration(
+            ctx,
+            actor_user_id,
+            value,
+            input.ip_address,
+        )
+        .await?;
+    }
+    if let Maybe::Set(value) = input.registration_challenge_required {
+        settings = PlatformSettingsService::set_registration_challenge_required(
+            ctx,
+            actor_user_id,
+            value,
+            input.ip_address,
+        )
+        .await?;
+    }
+
+    Ok(settings)
 }
 
 pub async fn registration_passcode_issue(

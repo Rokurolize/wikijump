@@ -36,6 +36,7 @@ pub mod page_parent;
 pub mod page_revision;
 pub mod page_vote;
 pub mod platform_setting;
+pub mod registration_challenge;
 pub mod registration_passcode;
 pub mod relation;
 pub mod role;

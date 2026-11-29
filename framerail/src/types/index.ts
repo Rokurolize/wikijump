@@ -128,6 +128,12 @@ export interface Locales {
   "register.legal-conjunction": string
   "register.legal-privacy": string
   "register.legal-suffix": string
+  "register.challenge": string
+  "register.challenge-instruction": string
+  "register.challenge-placeholder": string
+  "register.failure-retry": string
+  "register.passcode": string
+  "register.passcode-info": string
   specifier: string
   "specifier.placeholder": string
   "mfa-code": string

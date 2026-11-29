@@ -73,6 +73,7 @@ interface Info {
   config_path: string
   registration_open: boolean
   registration_mode: RegistrationMode
+  registration_challenge_required?: boolean
 }
 
 interface PackageInfo {
