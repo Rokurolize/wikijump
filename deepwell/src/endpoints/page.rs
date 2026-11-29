@@ -46,7 +46,7 @@ use crate::services::page::{
     GetPageReferenceDetails, GetPageScoreOutput, GetPageSlug, MovePage, MovePageOutput,
     PageCreatePermissionOutput, PageDeletePermissionOutput, PageEditPermissionOutput,
     PageLifecycleIdentity, PageMovePermissionOutput, RestorePage, RestorePageOutput,
-    RollbackPage, SetPageLayout,
+    RollbackPage, SetPageLayout, SetPageTheme,
 };
 use crate::services::page_draft::{
     PageDraftContent, PageDraftIdentity, PageDraftService, SavePageDraft,
@@ -1784,6 +1784,35 @@ pub async fn page_set_layout(
     PageService::set_layout(ctx, input)
         .await
         .or_raise(|| Error::new("failed to set layout for page", ErrorType::Page))
+}
+
+pub async fn page_set_theme(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let input: SetPageTheme = parse!(params, Page);
+
+    info!(
+        "Setting theme override for page ID {} in site ID {} (set by user ID {})",
+        input.page_id, input.site_id, input.user_id,
+    );
+
+    let actor_user_id = require_authenticated_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new("failed to authenticate page theme actor", ErrorType::Page)
+        })?;
+    ensure_page_edit_permission(
+        ctx,
+        input.site_id,
+        Reference::Id(input.page_id),
+        actor_user_id,
+    )
+    .await
+    .or_raise(|| Error::new("failed to check page theme permission", ErrorType::Page))?;
+
+    PageService::set_theme(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to set theme for page", ErrorType::Page))
 }
 
 pub(super) fn require_authenticated_mutation_actor(

@@ -12,6 +12,7 @@ import type {
   PageRevisionType,
   PageVoteModel,
   ParseError,
+  ThemeSetting,
   UserInfo
 } from "$lib/types"
 import type { RequestContext } from "../request-context"
@@ -953,6 +954,27 @@ export async function pageLayout(
       user_id: userId,
       ip_address: userIpAddr,
       layout: Layout[layout?.toUpperCase() as keyof typeof Layout] ?? null
+    },
+    requestContext
+  )
+}
+
+export async function pageTheme(
+  siteId: number,
+  pageId: number,
+  userId: number,
+  userIpAddr: string,
+  theme: ThemeSetting,
+  requestContext: RequestContext
+): Promise<void> {
+  return client.request(
+    "page_set_theme",
+    {
+      site_id: siteId,
+      page_id: pageId,
+      user_id: userId,
+      ip_address: userIpAddr,
+      theme
     },
     requestContext
   )

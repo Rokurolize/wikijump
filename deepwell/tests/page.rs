@@ -4881,6 +4881,230 @@ async fn anonymous_article_view_cache_entries_expire() {
 }
 
 #[tokio::test]
+async fn page_theme_resolution_uses_page_category_default_then_platform_order() {
+    const PAGE_SLUG: &str = "theme-test:page-theme-target";
+    const SIBLING_SLUG: &str = "theme-test:page-theme-sibling";
+    const CATEGORY_THEME: &str = "https://themes.example/category.css";
+    const DEFAULT_THEME: &str = "https://themes.example/default.css";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist")
+        .site;
+    let site_id = site.site_id;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        PAGE_SLUG,
+        "Page theme target",
+        "target body",
+    )
+    .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        SIBLING_SLUG,
+        "Page theme sibling",
+        "sibling body",
+    )
+    .await;
+    let page = get_page_model_for_test(&runner, site_id, PAGE_SLUG).await;
+    let sibling = get_page_model_for_test(&runner, site_id, SIBLING_SLUG).await;
+    assert_eq!(page.page_category_id, sibling.page_category_id);
+
+    update_category_theme_for_test(
+        &runner,
+        site_id,
+        "_default",
+        ThemeSetting::External {
+            url: String::from(DEFAULT_THEME),
+        },
+    )
+    .await;
+    update_category_theme_for_test(
+        &runner,
+        site_id,
+        "theme-test",
+        ThemeSetting::External {
+            url: String::from(CATEGORY_THEME),
+        },
+    )
+    .await;
+
+    let resolved = SettingsService::get_theme(
+        runner.context(),
+        site_id,
+        Some(page.page_category_id),
+        Some(page.page_id),
+    )
+    .await
+    .expect("category theme should resolve");
+    assert!(
+        matches!(resolved, ThemeSetting::External { ref url } if url == CATEGORY_THEME),
+        "category theme should beat the _default theme, got {resolved:?}",
+    );
+
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Slug(Cow::Borrowed(PAGE_SLUG)),
+    );
+    run_endpoint!(
+        runner,
+        page_set_theme,
+        json!({
+            "site_id": site_id,
+            "page_id": page.page_id,
+            "theme": {"type": "built_in", "id": 2},
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let resolved = SettingsService::get_theme(
+        runner.context(),
+        site_id,
+        Some(page.page_category_id),
+        Some(page.page_id),
+    )
+    .await
+    .expect("page theme should resolve");
+    assert_eq!(resolved, ThemeSetting::BuiltIn { id: 2 });
+    let sibling_resolved = SettingsService::get_theme(
+        runner.context(),
+        site_id,
+        Some(sibling.page_category_id),
+        Some(sibling.page_id),
+    )
+    .await
+    .expect("sibling theme should resolve");
+    assert!(
+        matches!(sibling_resolved, ThemeSetting::External { ref url } if url == CATEGORY_THEME),
+        "the sibling must keep the category theme, got {sibling_resolved:?}",
+    );
+
+    run_endpoint!(
+        runner,
+        page_set_theme,
+        json!({
+            "site_id": site_id,
+            "page_id": page.page_id,
+            "theme": {"type": "inherit"},
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let resolved = SettingsService::get_theme(
+        runner.context(),
+        site_id,
+        Some(page.page_category_id),
+        Some(page.page_id),
+    )
+    .await
+    .expect("inherited category theme should resolve");
+    assert!(
+        matches!(resolved, ThemeSetting::External { ref url } if url == CATEGORY_THEME),
+        "page-level inherit should fall through to the category, got {resolved:?}",
+    );
+
+    update_category_theme_for_test(&runner, site_id, "theme-test", ThemeSetting::Inherit)
+        .await;
+    let resolved = SettingsService::get_theme(
+        runner.context(),
+        site_id,
+        Some(page.page_category_id),
+        Some(page.page_id),
+    )
+    .await
+    .expect("default category theme should resolve");
+    assert!(
+        matches!(resolved, ThemeSetting::External { ref url } if url == DEFAULT_THEME),
+        "category-level inherit should fall through to _default, got {resolved:?}",
+    );
+
+    update_category_theme_for_test(&runner, site_id, "_default", ThemeSetting::Inherit)
+        .await;
+    let resolved = SettingsService::get_theme(
+        runner.context(),
+        site_id,
+        Some(page.page_category_id),
+        Some(page.page_id),
+    )
+    .await
+    .expect("platform default theme should resolve");
+    assert_eq!(resolved, ThemeSetting::BuiltIn { id: 1 });
+}
+
+#[tokio::test]
+async fn page_theme_rpc_rejects_invalid_values_and_unauthorized_actors() {
+    const PAGE_SLUG: &str = "theme-validation-target";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist")
+        .site;
+    let site_id = site.site_id;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        PAGE_SLUG,
+        "Theme validation target",
+        "validation body",
+    )
+    .await;
+    let page = get_page_model_for_test(&runner, site_id, PAGE_SLUG).await;
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Slug(Cow::Borrowed(PAGE_SLUG)),
+    );
+
+    let mut invalid_themes = vec![
+        json!({"type": "built_in", "id": 0}),
+        json!({"type": "external", "url": "http://themes.example/insecure.css"}),
+        json!({"type": "external", "url": "not-a-url"}),
+        json!({"type": "external", "url": "https://user@example.test/theme.css"}),
+        json!({"type": "custom", "css": "body { color: red }</style>"}),
+    ];
+    invalid_themes.push(json!({"type": "custom", "css": "x".repeat(65_536)}));
+    for theme in invalid_themes {
+        let error = run_endpoint_err!(
+            runner,
+            page_set_theme,
+            json!({
+                "site_id": site_id,
+                "page_id": page.page_id,
+                "theme": theme,
+                "user_id": ADMIN_USER_ID,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        assert_contains_error!(error, ErrorType::BadRequest);
+    }
+
+    set_mutation_request_context(
+        &mut runner,
+        SAMPLE_USER_ID,
+        site_id,
+        Reference::Slug(Cow::Borrowed(PAGE_SLUG)),
+    );
+    let error = run_endpoint_err!(
+        runner,
+        page_set_theme,
+        json!({
+            "site_id": site_id,
+            "page_id": page.page_id,
+            "theme": {"type": "built_in", "id": 2},
+            "user_id": SAMPLE_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+}
+
+#[tokio::test]
 async fn category_theme_change_invalidates_article_view_cache() {
     const SLUG: &str = "theme-cache-fixture";
     const BODY: &str = "theme cache fixture body";
@@ -24359,6 +24583,46 @@ async fn persisted_text_count(runner: &TestRunner) -> u64 {
         .count(runner.context().transaction())
         .await
         .expect("persisted text count should be readable")
+}
+
+async fn update_category_theme_for_test(
+    runner: &TestRunner,
+    site_id: i64,
+    category_slug: &str,
+    theme: ThemeSetting,
+) {
+    let category =
+        CategoryService::get_or_create(runner.context(), site_id, category_slug)
+            .await
+            .expect("theme test category should exist");
+    CategoryService::update(
+        runner.context(),
+        site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            theme: Maybe::Set(theme),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("theme test category update should be stored");
+}
+
+async fn get_page_model_for_test(
+    runner: &TestRunner,
+    site_id: i64,
+    slug: &'static str,
+) -> deepwell::models::page::Model {
+    PageService::get(
+        runner.context(),
+        site_id,
+        Reference::Slug(Cow::Borrowed(slug)),
+    )
+    .await
+    .expect("theme test page should exist")
 }
 
 async fn create_listpages_test_page(

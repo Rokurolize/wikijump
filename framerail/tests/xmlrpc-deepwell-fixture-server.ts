@@ -96,7 +96,7 @@ const handleDiagnosticRequest = (request: IncomingMessage, response: ServerRespo
   }
   if (request.method === "POST" && url.pathname === "/set-properties-failure") {
     const step = url.searchParams.get("step")
-    if (step !== "content" && step !== "parent") {
+    if (step !== "content" && step !== "parent" && step !== "theme") {
       response.writeHead(400).end("Unknown failure step")
       return true
     }
@@ -125,7 +125,13 @@ const handleDiagnosticRequest = (request: IncomingMessage, response: ServerRespo
       title: page.title,
       tags: page.tags,
       wikitext: page.wikitext,
-      parent: Array.isArray(parent) ? parent : parent ? [parent] : []
+      parent: Array.isArray(parent) ? parent : parent ? [parent] : [],
+      theme: {
+        type: page.theme_kind ?? "inherit",
+        id: page.theme_builtin_id ?? null,
+        url: page.theme_external_url ?? null,
+        css: page.theme_custom_css ?? null
+      }
     })
     return true
   }

@@ -10,6 +10,8 @@
   import { splitSpaceSeparated } from "$lib/wikidot/editor-properties"
   import type { EditorLabels } from "$lib/wikidot/editor-labels"
 
+  type ThemeKind = "inherit" | "built_in" | "external" | "custom"
+
   import type { PropertiesErrors, PropertiesReport } from "$lib/wikidot/editor-properties"
 
   let {
@@ -19,6 +21,13 @@
     comments = $bindable(""),
     parent = $bindable(""),
     layout = $bindable<Layout | null>(null),
+    themeType = $bindable<ThemeKind>("inherit"),
+    themeBuiltinId = $bindable(1),
+    themeExternalUrl = $bindable(""),
+    themeCustomCss = $bindable(""),
+    themeReport = $bindable(""),
+    themeSaving = false,
+    onSaveTheme,
     initialParent = $bindable<string[]>([]),
     parentReady = $bindable(false),
     canMove = $bindable(false),
@@ -39,6 +48,13 @@
     comments?: string
     parent?: string
     layout?: Layout | null
+    themeType?: ThemeKind
+    themeBuiltinId?: number
+    themeExternalUrl?: string
+    themeCustomCss?: string
+    themeReport?: string
+    themeSaving?: boolean
+    onSaveTheme?: () => void
     initialParent?: string[]
     parentReady?: boolean
     canMove?: boolean
@@ -176,6 +192,85 @@
     {/if}
   </div>
 
+  {#if !creating}
+    <div class="editor-properties-theme" data-properties="theme">
+      <h3>{labels.propertiesTheme}</h3>
+      <p>{labels.propertiesThemeDescription}</p>
+      <div class="editor-properties-field">
+        <label for="ed6-theme-type">{labels.propertiesThemeSource}</label>
+        <select
+          id="ed6-theme-type"
+          class="editor-theme-type"
+          disabled={!canMove || themeSaving}
+          bind:value={themeType}
+        >
+          <option value="inherit">{labels.propertiesThemeInherit}</option>
+          <option value="built_in">{labels.propertiesThemeBuiltIn}</option>
+          <option value="external">{labels.propertiesThemeExternal}</option>
+          <option value="custom">{labels.propertiesThemeCustom}</option>
+        </select>
+      </div>
+
+      {#if themeType === "built_in"}
+        <div class="editor-properties-field">
+          <label for="ed6-theme-built-in-id">{labels.propertiesThemeBuiltInId}</label>
+          <input
+            id="ed6-theme-built-in-id"
+            class="editor-theme-built-in-id"
+            min="1"
+            type="number"
+            disabled={!canMove || themeSaving}
+            bind:value={themeBuiltinId}
+          />
+        </div>
+      {:else if themeType === "external"}
+        <div class="editor-properties-field">
+          <label for="ed6-theme-external-url">{labels.propertiesThemeExternalUrl}</label>
+          <input
+            id="ed6-theme-external-url"
+            class="editor-theme-external-url"
+            type="url"
+            disabled={!canMove || themeSaving}
+            bind:value={themeExternalUrl}
+          />
+        </div>
+      {:else if themeType === "custom"}
+        <div class="editor-properties-field">
+          <label for="ed6-theme-custom-css">{labels.propertiesThemeCustomCss}</label>
+          <textarea
+            id="ed6-theme-custom-css"
+            class="editor-theme-custom-css"
+            rows="8"
+            disabled={!canMove || themeSaving}
+            bind:value={themeCustomCss}></textarea>
+        </div>
+      {/if}
+
+      <button
+        class="btn btn-primary editor-theme-save"
+        data-properties="save-theme"
+        type="button"
+        disabled={!canMove || themeSaving || !onSaveTheme}
+        onclick={onSaveTheme}
+      >
+        {labels.propertiesThemeSave}
+      </button>
+      {#if themeReport}
+        <p
+          class="editor-properties-report"
+          class:editor-properties-error={themeReport === labels.propertiesThemeFailure}
+          data-properties="theme-report"
+          role={themeReport === labels.propertiesThemeFailure ? "alert" : "status"}
+          aria-live={themeReport === labels.propertiesThemeFailure
+            ? "assertive"
+            : "polite"}
+        >
+          {themeReport}
+        </p>
+      {/if}
+    </div>
+  {/if}
+
   {@render children?.()}
 
   <div class="editor-properties-fields">
@@ -308,6 +403,7 @@
   }
 
   .editor-properties-fields,
+  .editor-properties-theme,
   .editor-properties-parent {
     display: flex;
     flex-direction: column;
@@ -315,6 +411,7 @@
     max-width: 100%;
   }
 
+  .editor-properties-theme,
   .editor-properties-parent {
     padding-top: 1em;
     border-top: 1px solid #ccc;
@@ -356,7 +453,8 @@
     overflow-wrap: anywhere;
   }
 
-  .editor-properties-retry {
+  .editor-properties-retry,
+  .editor-theme-save {
     align-self: flex-start;
   }
 

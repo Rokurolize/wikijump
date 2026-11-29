@@ -674,6 +674,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_rerender", page_rerender);
     register!("page_restore", page_restore);
     register!("page_set_layout", page_set_layout);
+    register!("page_set_theme", page_set_theme);
 
     // Page edit lock
     register!("page_edit_lock_acquire", page_edit_lock_acquire);
@@ -944,6 +945,7 @@ fn is_local_page_mutation_method(method_name: &str) -> bool {
             | "page_edit"
             | "page_delete"
             | "page_move"
+            | "page_set_theme"
             | "file_restore"
             | "file_rollback"
             // Read-only permission preflights for the same mutations. These
@@ -991,6 +993,7 @@ mod tests {
             "page_edit",
             "page_delete",
             "page_move",
+            "page_set_theme",
             "file_restore",
             "file_rollback",
             "page_create_permission",

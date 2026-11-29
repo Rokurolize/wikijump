@@ -2,7 +2,8 @@ import {
   layoutSchema,
   pageDeleteSchema,
   pageEditSchema,
-  pageMoveSchema
+  pageMoveSchema,
+  pageThemeSchema
 } from "$lib/server/load/page/page-edit-actions"
 import {
   pageFileEditSchema,
@@ -29,6 +30,7 @@ export const buildPageForms = async (request: Request) => {
     layoutForm,
     pageMoveForm,
     pageParentForm,
+    pageThemeForm,
     pageLockForm,
     pageRestoreForm
   ] = await Promise.all([
@@ -41,6 +43,7 @@ export const buildPageForms = async (request: Request) => {
     superValidate(request, valibot(layoutSchema)),
     superValidate(request, valibot(pageMoveSchema)),
     superValidate(request, valibot(pageParentFormSchema)),
+    superValidate(request, valibot(pageThemeSchema)),
     superValidate(request, valibot(pageLockSchema)),
     superValidate(request, valibot(pageRestoreSchema))
   ])
@@ -55,6 +58,7 @@ export const buildPageForms = async (request: Request) => {
     layoutForm,
     pageMoveForm,
     pageParentForm,
+    pageThemeForm,
     pageLockForm,
     pageRestoreForm
   }
