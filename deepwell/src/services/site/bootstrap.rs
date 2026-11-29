@@ -151,7 +151,7 @@ impl SiteService {
                 None => None,
             };
 
-            let role = RoleService::create(
+            let role = RoleService::create_platform_owned(
                 ctx,
                 InternalCreateRoleInput {
                     site_id,

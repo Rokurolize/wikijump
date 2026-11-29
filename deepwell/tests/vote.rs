@@ -84,7 +84,7 @@ async fn create_registered_rate_page(
     .await
     .expect("Rate test site should be created")
     .site_id;
-    let role = RoleService::create(
+    let role = RoleService::create_platform_owned(
         runner.context(),
         InternalCreateRoleInput {
             site_id,

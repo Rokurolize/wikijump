@@ -32,7 +32,8 @@ use deepwell::services::relation::{
 };
 use deepwell::services::role::{
     GetUserRolesInput, GrantUserRoleInput, InternalCreateRoleInput, RoleService,
-    UpdateRolePermissionsInput,
+    UpdateRolePermissionsInput, is_reserved_role_name,
+    normalize_role_name_for_reservation,
 };
 use deepwell::services::session::CreateSession;
 use deepwell::services::view::GetPageViewOutput;
@@ -553,6 +554,32 @@ async fn grant_role_management(runner: &TestRunner, site_id: i64, user_id: i64, 
     .expect("Failed to grant role manager role to user");
 }
 
+async fn filter_violation_count_for_values(
+    runner: &TestRunner,
+    values: &[&str],
+) -> usize {
+    let rows = AuditLog::find()
+        .filter(audit_log::Column::EventType.eq("filter.violation"))
+        .all(runner.context().transaction())
+        .await
+        .expect("filter violation audit rows should load");
+
+    rows.into_iter()
+        .filter(|row| {
+            let Some(metadata) = row.extra_string_1.as_deref() else {
+                return false;
+            };
+            let Ok(metadata) = serde_json::from_str::<JsonValue>(metadata) else {
+                return false;
+            };
+            metadata
+                .get("value")
+                .and_then(JsonValue::as_str)
+                .is_some_and(|value| values.contains(&value))
+        })
+        .count()
+}
+
 async fn create_role_via_service_bypassing_endpoint_validation(
     runner: &TestRunner,
     site_id: i64,
@@ -635,7 +662,7 @@ async fn role_create_and_list() {
         role_create,
         json!({
             "site_id": f.site_id,
-            "name": "Moderator",
+            "name": "Moderation Lead",
             "description": "A moderator role",
             "parent_role_id": -1,
             "creating_user_id": SYSTEM_USER_ID,
@@ -646,7 +673,10 @@ async fn role_create_and_list() {
     assert_contains_error!(err, ErrorType::RoleNotFound);
 
     let root_role = create_role_via_service_bypassing_endpoint_validation(
-        &runner, f.site_id, "Root", None,
+        &runner,
+        f.site_id,
+        "Top Level",
+        None,
     )
     .await;
 
@@ -655,7 +685,7 @@ async fn role_create_and_list() {
         role_create,
         json!({
             "site_id": f.site_id,
-            "name": "Moderator",
+            "name": "Moderation Lead",
             "description": "A moderator role",
             "parent_role_id": root_role.role_id,
             "creating_user_id": SYSTEM_USER_ID,
@@ -663,7 +693,7 @@ async fn role_create_and_list() {
         }),
     );
 
-    assert_eq!(role.name, "Moderator");
+    assert_eq!(role.name, "Moderation Lead");
     assert_eq!(role.description, "A moderator role");
     assert!(!role.is_virtual);
 
@@ -673,7 +703,7 @@ async fn role_create_and_list() {
         .find(|r| r.role_id == role.role_id)
         .expect("Created role not found in site role listing");
     assert_eq!(get.role_id, role.role_id);
-    assert_eq!(get.name, "Moderator");
+    assert_eq!(get.name, "Moderation Lead");
 }
 
 #[tokio::test]
@@ -706,11 +736,252 @@ async fn role_update_info() {
 }
 
 #[tokio::test]
+async fn reserved_role_names_are_rejected_on_create_and_rename_without_filter_audit() {
+    let mut runner = TestRunner::setup().await;
+    let f = RoleFixture::setup(&mut runner).await;
+    let parent = create_role_via_service_bypassing_endpoint_validation(
+        &runner,
+        f.site_id,
+        "Validation Parent",
+        None,
+    )
+    .await;
+    let exact_reserved_names = [
+        "root",
+        "member",
+        "guest",
+        "registered",
+        "anonymous",
+        "everyone",
+        "page-author",
+        "banned",
+        "admin",
+        "moderator",
+        "staff",
+    ];
+    let normalized_variants = [
+        "ADMIN",
+        "\tadmin  ",
+        "ａｄｍｉｎ",
+        "𝐚𝐝𝐦𝐢𝐧",
+        " PAGE \tAUTHOR ",
+        "page\nauthor",
+    ];
+    let reserved_inputs = exact_reserved_names
+        .iter()
+        .chain(normalized_variants.iter())
+        .copied()
+        .collect::<Vec<_>>();
+    let filter_count_before =
+        filter_violation_count_for_values(&runner, &reserved_inputs).await;
+
+    for name in &reserved_inputs {
+        let err = run_endpoint_err!(
+            runner,
+            role_create,
+            json!({
+                "site_id": f.site_id,
+                "name": name,
+                "description": "Reserved-name validation probe",
+                "parent_role_id": parent.role_id,
+                "creating_user_id": SYSTEM_USER_ID,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        assert_contains_error!(err, ErrorType::RoleNameReserved);
+        assert_no_error!(err, ErrorType::FilterViolation { .. });
+    }
+
+    let role = run_endpoint!(
+        runner,
+        role_create,
+        json!({
+            "site_id": f.site_id,
+            "name": "Community Moderator",
+            "description": "Similar but non-confusable custom role",
+            "parent_role_id": parent.role_id,
+            "creating_user_id": SYSTEM_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(role.name, "Community Moderator");
+
+    for name in &reserved_inputs {
+        let err = run_endpoint_err!(
+            runner,
+            role_update_info,
+            json!({
+                "site_id": f.site_id,
+                "role_id": role.role_id,
+                "expected_role_revision": role.revision,
+                "name": name,
+                "description": role.description.clone(),
+                "updating_user_id": SYSTEM_USER_ID,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        assert_contains_error!(err, ErrorType::RoleNameReserved);
+        assert_no_error!(err, ErrorType::FilterViolation { .. });
+    }
+
+    let updated = run_endpoint!(
+        runner,
+        role_update_info,
+        json!({
+            "site_id": f.site_id,
+            "role_id": role.role_id,
+            "expected_role_revision": role.revision,
+            "name": "Community Operations",
+            "description": role.description.clone(),
+            "updating_user_id": SYSTEM_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(updated.name, "Community Operations");
+
+    let filter_count_after =
+        filter_violation_count_for_values(&runner, &reserved_inputs).await;
+    assert_eq!(
+        filter_count_after, filter_count_before,
+        "reserved-name validation must not write filter-violation audit evidence",
+    );
+}
+
+#[tokio::test]
+async fn reserved_role_names_protect_builtin_roles_from_rename() {
+    let mut runner = TestRunner::setup().await;
+    let f = RoleFixture::setup(&mut runner).await;
+    let editable = run_endpoint!(runner, site_get, json!({"site": "scpaiueouiuiuiui"}))
+        .expect("seeded editable site should exist")
+        .site;
+    grant_role_management(&runner, editable.site_id, f.user_id, next_n()).await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(f.user_id),
+        ..Default::default()
+    });
+
+    for (current_name, attempted_name) in [
+        ("admin", "Site Operations"),
+        ("admin", "moderator"),
+        ("moderator", "Moderation Team"),
+    ] {
+        let role = RoleService::get(
+            runner.context(),
+            editable.site_id,
+            Reference::Slug(Cow::Borrowed(current_name)),
+        )
+        .await
+        .expect("seeded built-in role should exist");
+        let err = run_endpoint_err!(
+            runner,
+            role_update_info,
+            json!({
+                "site_id": editable.site_id,
+                "role_id": role.role_id,
+                "expected_role_revision": role.revision,
+                "name": attempted_name,
+                "description": role.description.clone(),
+                "updating_user_id": SYSTEM_USER_ID,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        assert_contains_error!(err, ErrorType::RoleNameReserved);
+        assert_no_error!(err, ErrorType::FilterViolation { .. });
+
+        let reloaded =
+            RoleService::get(runner.context(), editable.site_id, role.role_id.into())
+                .await
+                .expect("built-in role should reload after a rejected rename");
+        assert_eq!(reloaded.name, current_name);
+        assert_eq!(reloaded.revision, role.revision);
+    }
+}
+
+#[tokio::test]
+async fn platform_owned_role_provisioning_can_create_reserved_names() {
+    let mut runner = TestRunner::setup().await;
+    let f = RoleFixture::setup(&mut runner).await;
+
+    let role = RoleService::create_platform_owned(
+        runner.context(),
+        InternalCreateRoleInput {
+            site_id: f.site_id,
+            name: str!("everyone"),
+            description: Some(str!("Platform-provisioned virtual role")),
+            is_virtual: true,
+            parent_role_id: None,
+            creating_user_id: SYSTEM_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("platform-owned provisioning should create a reserved system role");
+
+    assert_eq!(role.name, "everyone");
+    assert!(role.is_virtual);
+}
+
+#[tokio::test]
+async fn provisioned_seed_roles_have_no_user_reserved_name_collisions() {
+    let runner = TestRunner::setup().await;
+    let role_templates =
+        serde_json::from_str::<Vec<JsonValue>>(include_str!("../seeder/roles.json"))
+            .expect("seed role templates should parse");
+    let canonical_names = role_templates
+        .iter()
+        .map(|template| {
+            template["name"]
+                .as_str()
+                .expect("seed role template name should be a string")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    let sites =
+        serde_json::from_str::<Vec<JsonValue>>(include_str!("../seeder/sites.json"))
+            .expect("seed site templates should parse");
+    let mut collisions = Vec::new();
+
+    for site_template in &sites {
+        let slug = site_template["slug"]
+            .as_str()
+            .expect("seed site slug should be a string");
+        let site = run_endpoint!(runner, site_get, json!({ "site": slug }))
+            .expect("seed site should be provisioned")
+            .site;
+        let roles = RoleService::get_all_roles_for_site(runner.context(), site.site_id)
+            .await
+            .expect("provisioned site roles should load");
+        for role in roles {
+            if is_reserved_role_name(&role.name)
+                && !canonical_names
+                    .iter()
+                    .any(|canonical| canonical == &role.name)
+            {
+                collisions.push(format!(
+                    "{slug} role ID {} {:?} normalizes to {:?}",
+                    role.role_id,
+                    role.name,
+                    normalize_role_name_for_reservation(&role.name),
+                ));
+            }
+        }
+    }
+
+    assert!(
+        collisions.is_empty(),
+        "active user-created role names collide with the reserved namespace: {collisions:?}",
+    );
+}
+
+#[tokio::test]
 async fn role_mutations_require_request_actor_with_role_edit_permission() {
     let mut runner = TestRunner::setup().await;
     let f = RoleFixture::setup(&mut runner).await;
     let root_role = create_role_via_service_bypassing_endpoint_validation(
-        &runner, f.site_id, "Root", None,
+        &runner,
+        f.site_id,
+        "Top Level",
+        None,
     )
     .await;
     let other_root = create_role_via_service_bypassing_endpoint_validation(
@@ -1130,7 +1401,10 @@ async fn grant_and_revoke_role() {
     let f = RoleFixture::setup(&mut runner).await;
 
     let role = create_role_via_service_bypassing_endpoint_validation(
-        &runner, f.site_id, "Member", None,
+        &runner,
+        f.site_id,
+        "Membership Fixture",
+        None,
     )
     .await;
 
@@ -1214,7 +1488,10 @@ async fn role_assignment_and_membership_require_role_assign() {
     let mut runner = TestRunner::setup().await;
     let f = RoleFixture::setup(&mut runner).await;
     let role = create_role_via_service_bypassing_endpoint_validation(
-        &runner, f.site_id, "Member", None,
+        &runner,
+        f.site_id,
+        "Membership Fixture",
+        None,
     )
     .await;
 
@@ -1549,7 +1826,10 @@ async fn role_grant_expiration() {
     let f = RoleFixture::setup(&mut runner).await;
 
     let role = create_role_via_service_bypassing_endpoint_validation(
-        &runner, f.site_id, "Member", None,
+        &runner,
+        f.site_id,
+        "Membership Fixture",
+        None,
     )
     .await;
 
@@ -1783,7 +2063,10 @@ async fn member_list_is_authorized_windowed_and_includes_join_state_and_roles() 
     let mut runner = TestRunner::setup().await;
     let f = RoleFixture::setup(&mut runner).await;
     let role = create_role_via_service_bypassing_endpoint_validation(
-        &runner, f.site_id, "Member", None,
+        &runner,
+        f.site_id,
+        "Membership Fixture",
+        None,
     )
     .await;
     let membership_metadata = json!({
@@ -1859,7 +2142,7 @@ async fn member_list_is_authorized_windowed_and_includes_join_state_and_roles() 
     );
     assert_eq!(target.roles.len(), 1);
     assert_eq!(target.roles[0].role_id, role.role_id);
-    assert_eq!(target.roles[0].name, "Member");
+    assert_eq!(target.roles[0].name, "Membership Fixture");
 
     let filtered = run_endpoint!(
         runner,

@@ -1515,7 +1515,7 @@ async fn active_site_ban_suppresses_view_permission_caching() {
     let f = PermissionFixture::setup(&runner).await;
     let ctx = runner.context();
 
-    let registered = RoleService::create(
+    let registered = RoleService::create_platform_owned(
         ctx,
         InternalCreateRoleInput {
             site_id: f.site_id,

@@ -131,7 +131,7 @@ async fn create_component_notice_fixture_site(
     .await
     .expect("isolated component notice fixture site should be created");
     let site_id = site.site_id;
-    let everyone_role = RoleService::create(
+    let everyone_role = RoleService::create_platform_owned(
         runner.context(),
         InternalCreateRoleInput {
             site_id,

@@ -160,7 +160,7 @@ impl VoteContentionFixture {
                     .await
                     .expect("vote contention page category should be created");
             }
-            let everyone = RoleService::create(
+            let everyone = RoleService::create_platform_owned(
                 &ctx,
                 InternalCreateRoleInput {
                     site_id: created.site_id,
