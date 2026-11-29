@@ -38,8 +38,8 @@ use ftml::data::PageRef;
 use ftml::includes::IncludeRef;
 use ftml::{self};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait,
-    QueryFilter, Statement,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter,
+    Statement,
 };
 use sea_query::Expr;
 use std::collections::{BTreeMap, HashMap};
