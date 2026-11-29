@@ -105,6 +105,14 @@ pub async fn file_create(
     .await
     .or_raise(|| Error::new("failed to check file create permission", ErrorType::File))?;
 
+    if input.bypass_filter {
+        crate::services::MutationAuthorization::require_filter_bypass_authority(
+            ctx,
+            input.site_id,
+            "bypass file filters",
+        )
+        .await?;
+    }
     ensure_page_not_fully_imported(ctx, input.site_id, input.page_id, "create a file")
         .await?;
 
@@ -139,6 +147,14 @@ pub async fn file_edit(
     .await
     .or_raise(|| Error::new("failed to check file edit permission", ErrorType::File))?;
 
+    if input.bypass_filter {
+        crate::services::MutationAuthorization::require_filter_bypass_authority(
+            ctx,
+            input.site_id,
+            "bypass file filters",
+        )
+        .await?;
+    }
     ensure_page_not_fully_imported(ctx, input.site_id, input.page_id, "edit a file")
         .await?;
 
@@ -350,6 +366,14 @@ pub async fn file_restore(
         })?;
     }
 
+    if input.bypass_filter {
+        crate::services::MutationAuthorization::require_filter_bypass_authority(
+            ctx,
+            input.site_id,
+            "bypass file filters",
+        )
+        .await?;
+    }
     ensure_page_not_fully_imported(ctx, input.site_id, input.page_id, "restore a file")
         .await?;
     if let Some(ref new_page) = input.new_page {
@@ -415,6 +439,14 @@ pub async fn file_rollback(
         Error::new("failed to check file rollback permission", ErrorType::File)
     })?;
 
+    if input.bypass_filter {
+        crate::services::MutationAuthorization::require_filter_bypass_authority(
+            ctx,
+            input.site_id,
+            "bypass file filters",
+        )
+        .await?;
+    }
     ensure_page_not_fully_imported(ctx, input.site_id, input.page_id, "roll back a file")
         .await?;
 

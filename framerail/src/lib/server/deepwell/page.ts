@@ -74,6 +74,7 @@ export interface PageEditInput {
   altTitle: Optional<string>
   tags: string[]
   layout: Optional<Nullable<Layout>>
+  bypassFilter?: boolean
 }
 export interface PageRedirectStatusOutput {
   effective: boolean
@@ -109,7 +110,8 @@ export async function pageEdit(
     title,
     altTitle,
     tags,
-    layout
+    layout,
+    bypassFilter
   } = input
   const pageReference = pageId ? { page: pageId, last_revision_id: lastRevisionId } : {}
   return client.request(
@@ -128,7 +130,8 @@ export async function pageEdit(
       layout:
         layout !== undefined
           ? (Layout[layout?.toUpperCase() as keyof typeof Layout] ?? null)
-          : undefined
+          : undefined,
+      bypass_filter: bypassFilter === true
     },
     requestContext
   )

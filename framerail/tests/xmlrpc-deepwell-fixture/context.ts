@@ -148,6 +148,38 @@ export const fixtureState = {
   >,
   nextUserCreateError: null as null | { code: number; message: string },
   siteCreateRequests: [] as Record<string, unknown>[],
+  filters: [
+    {
+      filter_id: 9101,
+      regex: "fixture-blocked-title",
+      description: "Fixture site filter",
+      site_id: 6000005,
+      affects_user: false,
+      affects_email: false,
+      affects_page: true,
+      affects_file: false,
+      affects_forum: false,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: null,
+      deleted_at: null
+    },
+    {
+      filter_id: 9201,
+      regex: "platform-only-filter",
+      description: "Fixture platform filter",
+      site_id: null,
+      affects_user: false,
+      affects_email: false,
+      affects_page: true,
+      affects_file: false,
+      affects_forum: false,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: null,
+      deleted_at: null
+    }
+  ] as Record<string, any>[],
+  nextFilterId: 9102,
+  filterAuditEvents: [] as Record<string, any>[],
   audit: {
     nextMonitorId: 801,
     monitors: [] as any[],

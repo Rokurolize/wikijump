@@ -46,6 +46,7 @@ pub mod all {
     pub use super::email::*;
     pub use super::file::*;
     pub use super::file_revision::*;
+    pub use super::filter::*;
     pub use super::forum::*;
     pub use super::forum_post::*;
     pub use super::health::*;
@@ -91,6 +92,7 @@ pub mod domain;
 pub mod email;
 pub mod file;
 pub mod file_revision;
+pub mod filter;
 pub mod forum;
 pub mod forum_post;
 pub mod health;

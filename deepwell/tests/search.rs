@@ -1005,6 +1005,7 @@ async fn search_hides_reserved_admin_page_from_actor_without_site_edit() {
                 ..Default::default()
             },
             ip_address: IP_ADDRESS,
+            bypass_filter: false,
             lease: None,
             system_writer: true,
         },

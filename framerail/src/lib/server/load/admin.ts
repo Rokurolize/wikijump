@@ -65,6 +65,15 @@ import {
   membershipApplicationReview
 } from "$lib/server/deepwell/membership"
 import {
+  filterCreate,
+  filterDelete,
+  filterList,
+  filterRestore,
+  filterUpdate,
+  filterValues,
+  type FilterType
+} from "$lib/server/deepwell/filter"
+import {
   platformSettingsGet,
   platformSettingUpdate,
   registrationPasscodeIssue,
@@ -177,6 +186,29 @@ export async function loadAdminPage(
       "admin-members.previous": {},
       "admin-members.next": {},
       "admin-members.deleted-user": {},
+      "admin-filters.heading": {},
+      "admin-filters.description": {},
+      "admin-filters.scope": {},
+      "admin-filters.scope-site": {},
+      "admin-filters.scope-platform": {},
+      "admin-filters.create": {},
+      "admin-filters.regex": {},
+      "admin-filters.description-label": {},
+      "admin-filters.types": {},
+      "admin-filters.case-sensitive": {},
+      "admin-filters.actions": {},
+      "admin-filters.update": {},
+      "admin-filters.delete": {},
+      "admin-filters.restore": {},
+      "admin-filters.active": {},
+      "admin-filters.deleted": {},
+      "admin-filters.empty": {},
+      "admin-filters.id": {},
+      "admin-filters.user": {},
+      "admin-filters.email": {},
+      "admin-filters.page": {},
+      "admin-filters.file": {},
+      "admin-filters.forum": {},
       "admin-audit.heading": {},
       "admin-audit.empty": {},
       "admin-audit.event": {},
@@ -325,6 +357,29 @@ export async function loadAdminPage(
   const platformSettings =
     isPlatformStaff && adminContext ? await platformSettingsGet(adminContext) : null
 
+  const loadFilters = async () => {
+    if (!adminContext) return null
+    try {
+      return await filterList(siteId, undefined, undefined, undefined, 100, adminContext)
+    } catch (error) {
+      if (isPermissionDeniedError(error) || isNotAuthenticatedError(error)) return null
+      throw error
+    }
+  }
+  const loadPlatformFilters = async () => {
+    if (!adminContext || !isPlatformStaff) return null
+    try {
+      return await filterList(null, undefined, undefined, undefined, 100, adminContext)
+    } catch (error) {
+      if (isPermissionDeniedError(error) || isNotAuthenticatedError(error)) return null
+      throw error
+    }
+  }
+  const [siteFilters, platformFilters] = await Promise.all([
+    loadFilters(),
+    loadPlatformFilters()
+  ])
+
   const viewData = {
     view: response.type,
     html: response.type === "admin_permissions" ? response.data.html : undefined,
@@ -360,7 +415,9 @@ export async function loadAdminPage(
     categories: response.type === "site_found" ? response.data.categories : [],
     pageTemplates: response.type === "site_found" ? response.data.page_templates : [],
     isPlatformStaff,
-    platformSettings
+    platformSettings,
+    siteFilters,
+    platformFilters
   }
 
   return { ...parentData, ...viewData }
@@ -1756,6 +1813,152 @@ const blockLookupSchema = object({
   siteId: number(),
   userId: number()
 })
+
+function parseFilterForm(formData: FormData):
+  | {
+      ok: true
+      regex: string
+      description: string
+      filterTypes: FilterType[]
+      caseSensitive: boolean
+    }
+  | { ok: false; response: ReturnType<typeof fail> } {
+  const regexText = String(formData.get("regex") ?? "").trim()
+  const description = String(formData.get("description") ?? "").trim()
+  const allowedTypes = new Set(["User", "Email", "Page", "File", "Forum"])
+  const filterTypes = formData
+    .getAll("filterTypes")
+    .map(String)
+    .filter((value): value is FilterType => allowedTypes.has(value as FilterType))
+  const caseSensitive = formData.get("caseSensitive") === "true"
+
+  if (regexText.length === 0 || regexText.length > 4096) {
+    return { ok: false, response: fail(400, { message: "invalid filter regex" }) }
+  }
+  if (filterTypes.length !== formData.getAll("filterTypes").length) {
+    return { ok: false, response: fail(400, { message: "invalid filter type" }) }
+  }
+  return { ok: true, regex: regexText, description, filterTypes, caseSensitive }
+}
+
+function filterActionContext(request: Request, cookies: Cookies) {
+  const { siteId } = loadSiteInfo(request.headers)
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) return null
+  return { sessionToken, siteId }
+}
+
+export async function filterCreateAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const context = filterActionContext(request, cookies)
+  if (!context) return fail(401, { message: "filter management session required" })
+
+  const formData = await request.formData()
+  const parsed = parseFilterForm(formData)
+  if (!parsed.ok) return parsed.response
+  const scope = String(formData.get("scope") ?? "site")
+  if (scope !== "site" && scope !== "platform") {
+    return fail(400, { message: "invalid filter scope" })
+  }
+
+  try {
+    const filter = await filterCreate(
+      scope === "platform" ? null : context.siteId,
+      filterValues(
+        parsed.regex,
+        parsed.description,
+        parsed.filterTypes,
+        parsed.caseSensitive
+      ),
+      getClientAddress(),
+      context
+    )
+    return { filterManagement: true, filter }
+  } catch (err) {
+    return failForActionError(err, { filterManagement: true })
+  }
+}
+
+export async function filterUpdateAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const context = filterActionContext(request, cookies)
+  if (!context) return fail(401, { message: "filter management session required" })
+
+  const formData = await request.formData()
+  const parsed = parseFilterForm(formData)
+  if (!parsed.ok) return parsed.response
+  const filterId = Math.trunc(Number(formData.get("filterId")))
+  if (!Number.isFinite(filterId) || filterId <= 0) {
+    return fail(400, { message: "invalid filterId" })
+  }
+
+  try {
+    const filter = await filterUpdate(
+      filterId,
+      filterValues(
+        parsed.regex,
+        parsed.description,
+        parsed.filterTypes,
+        parsed.caseSensitive
+      ),
+      getClientAddress(),
+      context
+    )
+    return { filterManagement: true, filter }
+  } catch (err) {
+    return failForActionError(err, { filterManagement: true })
+  }
+}
+
+export async function filterDeleteAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const context = filterActionContext(request, cookies)
+  if (!context) return fail(401, { message: "filter management session required" })
+
+  const formData = await request.formData()
+  const filterId = Math.trunc(Number(formData.get("filterId")))
+  if (!Number.isFinite(filterId) || filterId <= 0) {
+    return fail(400, { message: "invalid filterId" })
+  }
+
+  try {
+    const filter = await filterDelete(filterId, getClientAddress(), context)
+    return { filterManagement: true, filter }
+  } catch (err) {
+    return failForActionError(err, { filterManagement: true })
+  }
+}
+
+export async function filterRestoreAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const context = filterActionContext(request, cookies)
+  if (!context) return fail(401, { message: "filter management session required" })
+
+  const formData = await request.formData()
+  const filterId = Math.trunc(Number(formData.get("filterId")))
+  if (!Number.isFinite(filterId) || filterId <= 0) {
+    return fail(400, { message: "invalid filterId" })
+  }
+
+  try {
+    const filter = await filterRestore(filterId, getClientAddress(), context)
+    return { filterManagement: true, filter }
+  } catch (err) {
+    return failForActionError(err, { filterManagement: true })
+  }
+}
 
 export async function platformSettingUpdateAction({
   request,

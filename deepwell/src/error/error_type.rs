@@ -1133,6 +1133,7 @@ mod tests {
                     value: "blocked".to_string(),
                     failed: vec![FilterSummary {
                         filter_id: 7,
+                        site_id: None,
                         regex: "blocked".to_string(),
                         description: "blocked words".to_string(),
                     }],
@@ -1330,6 +1331,7 @@ mod tests {
                 value: "blocked".to_string(),
                 failed: vec![FilterSummary {
                     filter_id: 7,
+                    site_id: None,
                     regex: "blocked".to_string(),
                     description: "blocked words".to_string(),
                 }],

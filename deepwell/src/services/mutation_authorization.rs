@@ -86,6 +86,46 @@ impl MutationAuthorization {
         Ok(actor_user_id)
     }
 
+    pub async fn require_filter_bypass_authority(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        action: &str,
+    ) -> Result<i64> {
+        let actor_user_id = Self::require_authenticated(ctx, action)?;
+        if actor_user_id == ADMIN_USER_ID {
+            return Ok(actor_user_id);
+        }
+
+        let permitted = PermissionService::check_user_can(
+            ctx,
+            &CheckPermissionContext {
+                user_id: Some(actor_user_id),
+                site_id,
+                page_reference: None,
+            },
+            Permission {
+                resource_type: Resource::Filter,
+                resource_category: None,
+                action: crate::types::Action::Bypass,
+            },
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!("failed to check permission to {action}"),
+                ErrorType::Permission,
+            )
+        })?;
+        if !permitted {
+            return Err(Error::new(
+                format!("user does not have permission to {action}"),
+                ErrorType::PermissionDenied,
+            )
+            .into());
+        }
+        Ok(actor_user_id)
+    }
+
     pub async fn require_permission<'a>(
         ctx: &ServiceContext<'_>,
         site_id: i64,

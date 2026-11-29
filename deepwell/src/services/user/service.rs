@@ -283,11 +283,18 @@ impl UserService {
         }
         check_email_nfkc(&email)?;
 
-        if should_check_filter(bypass_filter, user_type, None) {
+        if should_check_filter(bypass_filter, user_type, None) || bypass_filter {
             let object = ObjectScope::User(user_id);
             let (result1, result2) = join!(
-                Self::run_name_filter(ctx, &name, &slug, object, ip_address),
-                Self::run_email_filter(ctx, &email, object, ip_address),
+                Self::run_name_filter(
+                    ctx,
+                    &name,
+                    &slug,
+                    object,
+                    ip_address,
+                    bypass_filter
+                ),
+                Self::run_email_filter(ctx, &email, object, ip_address, bypass_filter),
             );
             raise_multiple!(result1, result2; make_error);
         }
@@ -1076,6 +1083,7 @@ impl UserService {
                 &mut model,
                 should_check_filter,
                 ip_address,
+                input.bypass_filter,
             )
             .await
             .or_raise(make_error)?;
@@ -1097,12 +1105,13 @@ impl UserService {
             }
             check_email_nfkc(&email)?;
 
-            if should_check_filter {
+            if should_check_filter || input.bypass_filter {
                 Self::run_email_filter(
                     ctx,
                     &email,
                     ObjectScope::User(user.user_id),
                     ip_address,
+                    input.bypass_filter,
                 )
                 .await
                 .or_raise(make_error)?;
@@ -1503,6 +1512,7 @@ impl UserService {
         model: &mut user::ActiveModel,
         should_check_filter: bool,
         ip_address: IpAddr,
+        override_requested: bool,
     ) -> Result<()> {
         let new_slug = get_user_slug(&new_name, user.user_type);
         let old_slug = &user.slug;
@@ -1516,13 +1526,14 @@ impl UserService {
             )
         };
 
-        if should_check_filter {
+        if should_check_filter || override_requested {
             Self::run_name_filter(
                 ctx,
                 &new_name,
                 &new_slug,
                 ObjectScope::User(user.user_id),
                 ip_address,
+                override_requested,
             )
             .await
             .or_raise(make_error)?;
@@ -1946,6 +1957,7 @@ impl UserService {
         slug: &str,
         object: ObjectScope,
         ip_address: IpAddr,
+        override_requested: bool,
     ) -> Result<()> {
         info!("Checking user name data against filters...");
 
@@ -1957,8 +1969,24 @@ impl UserService {
                 .or_raise(make_error)?;
 
         let (result1, result2) = join!(
-            filter_matcher.verify(ctx, "name", name, object, ip_address),
-            filter_matcher.verify(ctx, "slug", slug, object, ip_address),
+            filter_matcher.verify_or_override(
+                ctx,
+                "name",
+                name,
+                object,
+                None,
+                ip_address,
+                override_requested,
+            ),
+            filter_matcher.verify_or_override(
+                ctx,
+                "slug",
+                slug,
+                object,
+                None,
+                ip_address,
+                override_requested,
+            ),
         );
         raise_multiple!(result1, result2; make_error);
 
@@ -1970,6 +1998,7 @@ impl UserService {
         email: &str,
         object: ObjectScope,
         ip_address: IpAddr,
+        override_requested: bool,
     ) -> Result<()> {
         info!("Checking user email data against filters...");
 
@@ -1981,7 +2010,15 @@ impl UserService {
                 .or_raise(make_error)?;
 
         filter_matcher
-            .verify(ctx, "email", email, object, ip_address)
+            .verify_or_override(
+                ctx,
+                "email",
+                email,
+                object,
+                None,
+                ip_address,
+                override_requested,
+            )
             .await
             .or_raise(make_error)?;
 

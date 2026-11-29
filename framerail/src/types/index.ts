@@ -31,6 +31,29 @@ export interface Locales {
   "admin-members.previous": string
   "admin-members.next": string
   "admin-members.deleted-user": string
+  "admin-filters.heading": string
+  "admin-filters.description": string
+  "admin-filters.scope": string
+  "admin-filters.scope-site": string
+  "admin-filters.scope-platform": string
+  "admin-filters.create": string
+  "admin-filters.regex": string
+  "admin-filters.description-label": string
+  "admin-filters.types": string
+  "admin-filters.case-sensitive": string
+  "admin-filters.actions": string
+  "admin-filters.update": string
+  "admin-filters.delete": string
+  "admin-filters.restore": string
+  "admin-filters.active": string
+  "admin-filters.deleted": string
+  "admin-filters.empty": string
+  "admin-filters.id": string
+  "admin-filters.user": string
+  "admin-filters.email": string
+  "admin-filters.page": string
+  "admin-filters.file": string
+  "admin-filters.forum": string
   "admin-audit": string
   "admin-audit.heading": string
   "admin-audit.empty": string

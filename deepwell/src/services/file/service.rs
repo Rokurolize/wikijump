@@ -128,11 +128,9 @@ impl FileService {
             .await
             .or_raise(make_error)?;
 
-        if !bypass_filter {
-            Self::run_filter(ctx, site_id, None, Some(&name), ip_address)
-                .await
-                .or_raise(make_error)?;
-        }
+        Self::run_filter(ctx, site_id, None, Some(&name), ip_address, bypass_filter)
+            .await
+            .or_raise(make_error)?;
 
         let model = file::ActiveModel {
             name: Set(name.clone()),
@@ -343,11 +341,16 @@ impl FileService {
                 .await
                 .or_raise(make_error)?;
 
-            if !bypass_filter {
-                Self::run_filter(ctx, site_id, Some(file_id), Some(name), ip_address)
-                    .await
-                    .or_raise(make_error)?;
-            }
+            Self::run_filter(
+                ctx,
+                site_id,
+                Some(file_id),
+                Some(name),
+                ip_address,
+                bypass_filter,
+            )
+            .await
+            .or_raise(make_error)?;
         }
 
         let blob = match uploaded_blob_id {
@@ -685,11 +688,16 @@ impl FileService {
             .await
             .or_raise(make_error)?;
 
-        if !bypass_filter {
-            Self::run_filter(ctx, site_id, Some(file_id), Some(&new_name), ip_address)
-                .await
-                .or_raise(make_error)?;
-        }
+        Self::run_filter(
+            ctx,
+            site_id,
+            Some(file_id),
+            Some(&new_name),
+            ip_address,
+            bypass_filter,
+        )
+        .await
+        .or_raise(make_error)?;
 
         let last_revision =
             FileRevisionService::get_latest(ctx, site_id, page_id, file_id)
@@ -827,11 +835,16 @@ impl FileService {
                 .await
                 .or_raise(make_error)?;
 
-            if !bypass_filter {
-                Self::run_filter(ctx, site_id, Some(file_id), Some(&name), ip_address)
-                    .await
-                    .or_raise(make_error)?;
-            }
+            Self::run_filter(
+                ctx,
+                site_id,
+                Some(file_id),
+                Some(&name),
+                ip_address,
+                bypass_filter,
+            )
+            .await
+            .or_raise(make_error)?;
         }
 
         let blob = if hide_s3_hash || hide_mime || hide_size {
@@ -1379,6 +1392,7 @@ impl FileService {
         file_id: Option<i64>,
         name: Option<&str>,
         ip_address: IpAddr,
+        override_requested: bool,
     ) -> Result<()> {
         info!("Checking file data against filters...");
 
@@ -1396,7 +1410,7 @@ impl FileService {
             let filter_matcher = FilterService::get_matcher(
                 ctx,
                 FilterClass::PlatformAndSite(site_id),
-                FilterType::Forum,
+                FilterType::File,
             )
             .await
             .or_raise(make_error)?;
@@ -1407,7 +1421,15 @@ impl FileService {
             };
 
             filter_matcher
-                .verify(ctx, "filename", name, object, ip_address)
+                .verify_or_override(
+                    ctx,
+                    "filename",
+                    name,
+                    object,
+                    Some(site_id),
+                    ip_address,
+                    override_requested,
+                )
                 .await
                 .or_raise(make_error)?;
         }

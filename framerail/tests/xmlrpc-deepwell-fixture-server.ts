@@ -320,6 +320,12 @@ const handleDiagnosticRequest = (request: IncomingMessage, response: ServerRespo
     sendJson(response, snapshot)
     return true
   }
+  if (request.url === "/filter-audit-events") {
+    const snapshot = fixtureState.filterAuditEvents.slice()
+    fixtureState.filterAuditEvents.length = 0
+    sendJson(response, snapshot)
+    return true
+  }
   if (request.url === "/last-file-requests") {
     const snapshot = structuredClone(fixtureState.fileRequests)
     resetRequestGroups(fixtureState.fileRequests)

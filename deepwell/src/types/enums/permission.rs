@@ -44,6 +44,7 @@ pub enum Resource {
     Role,
     Site,
     PageLock,
+    Filter,
 }
 
 #[derive(
@@ -70,4 +71,5 @@ pub enum Action {
     Delete,
     Rename,
     Assign,
+    Bypass,
 }

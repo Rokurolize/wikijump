@@ -19,16 +19,21 @@
  */
 
 use super::matcher::{FilterMatcher, FilterSummary};
-use super::structs::{CreateFilter, FilterClass, FilterType};
+use super::structs::{CreateFilter, FilterClass, FilterType, UpdateFilter};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::filter::{self, Entity as Filter, Model as FilterModel};
 use crate::services::ServiceContext;
+use crate::types::Maybe;
 use crate::utils::now;
 use pastey::paste;
-use regex::{Regex, RegexSet};
+use regex::{RegexBuilder, RegexSet};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, ExprTrait, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
 };
+
+pub const FILTER_REGEX_MAX_BYTES: usize = 4096;
+pub const FILTER_REGEX_COMPILED_SIZE_LIMIT: usize = 1024 * 1024;
 
 #[derive(Debug)]
 pub struct FilterService;
@@ -44,20 +49,21 @@ impl FilterService {
             affects_file,
             affects_forum,
             case_sensitive,
-            mut regex,
+            regex,
             description,
         }: CreateFilter,
     ) -> Result<FilterModel> {
         let txn = ctx.transaction();
+        let regex = Self::validate_and_normalize_regex(&regex, case_sensitive)?;
 
         info!("Creating filter with regex '{regex}' because '{description}'");
 
-        let regex_2 = regex.clone();
+        let regex_for_error = regex.clone();
         let make_error = || {
             Error::new(
                 format!(
                     "failed to create filter with base regex pattern '{}': user {}, email {}, page {}, file {}, forum {}, case sensitive {}",
-                    regex_2,
+                    regex_for_error,
                     affects_user,
                     affects_email,
                     affects_page,
@@ -69,21 +75,9 @@ impl FilterService {
             )
         };
 
-        Self::check_conflicts(ctx, site_id, &regex, "create")
+        Self::check_conflicts(ctx, site_id, &regex, None, "create")
             .await
             .or_raise(make_error)?;
-
-        if !case_sensitive {
-            regex = str!(regex.trim_start_matches("(?i)"));
-            regex.insert_str(0, "(?i)");
-        }
-
-        let _ = Regex::new(&regex).or_raise(|| {
-            Error::new(
-                format!("failed to create filter with regex pattern '{}'", regex),
-                ErrorType::FilterRegexInvalid { regex: str!(regex) },
-            )
-        })?;
 
         let model = filter::ActiveModel {
             site_id: Set(site_id),
@@ -96,11 +90,84 @@ impl FilterService {
             description: Set(description),
             ..Default::default()
         };
-        let filter = model.insert(txn).await.or_raise(make_error)?;
-        Ok(filter)
+        match model.insert(txn).await {
+            Ok(filter) => Ok(filter),
+            Err(error) if is_filter_active_unique_violation(&error) => {
+                Err(Error::new("filter already exists", ErrorType::FilterExists).into())
+            }
+            Err(error) => Err(error).or_raise(make_error),
+        }
     }
 
-    pub async fn delete(ctx: &ServiceContext<'_>, filter_id: i64) -> Result<()> {
+    pub async fn update(
+        ctx: &ServiceContext<'_>,
+        filter_id: i64,
+        input: UpdateFilter,
+    ) -> Result<FilterModel> {
+        let txn = ctx.transaction();
+        let current = Self::get(ctx, filter_id).await?;
+        let make_error = || {
+            Error::new(
+                format!("failed to update filter ID {}", filter_id),
+                ErrorType::Filter,
+            )
+        };
+
+        let affects_user = input.affects_user.clone().into_active_value();
+        let affects_email = input.affects_email.clone().into_active_value();
+        let affects_page = input.affects_page.clone().into_active_value();
+        let affects_file = input.affects_file.clone().into_active_value();
+        let affects_forum = input.affects_forum.clone().into_active_value();
+        let description = input.description.clone().into_active_value();
+
+        let current_case_sensitive = !current.regex.starts_with("(?i)");
+        let case_sensitive = match input.case_sensitive {
+            Maybe::Set(value) => value,
+            Maybe::Unset => current_case_sensitive,
+        };
+        let base_regex = match input.regex {
+            Maybe::Set(value) => value,
+            Maybe::Unset => current
+                .regex
+                .strip_prefix("(?i)")
+                .unwrap_or(&current.regex)
+                .to_owned(),
+        };
+        let regex = Self::validate_and_normalize_regex(&base_regex, case_sensitive)?;
+        if regex != current.regex {
+            Self::check_conflicts(
+                ctx,
+                current.site_id,
+                &regex,
+                Some(filter_id),
+                "update",
+            )
+            .await
+            .or_raise(make_error)?;
+        }
+
+        let model = filter::ActiveModel {
+            filter_id: Set(filter_id),
+            affects_user,
+            affects_email,
+            affects_page,
+            affects_file,
+            affects_forum,
+            regex: Set(regex),
+            description,
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        };
+        match model.update(txn).await {
+            Ok(filter) => Ok(filter),
+            Err(error) if is_filter_active_unique_violation(&error) => {
+                Err(Error::new("filter already exists", ErrorType::FilterExists).into())
+            }
+            Err(error) => Err(error).or_raise(make_error),
+        }
+    }
+
+    pub async fn delete(ctx: &ServiceContext<'_>, filter_id: i64) -> Result<FilterModel> {
         info!("Deleting filter with ID {filter_id}");
         let txn = ctx.transaction();
 
@@ -126,8 +193,8 @@ impl FilterService {
             deleted_at: Set(Some(now())),
             ..Default::default()
         };
-        model.update(txn).await.or_raise(make_error)?;
-        Ok(())
+        let filter = model.update(txn).await.or_raise(make_error)?;
+        Ok(filter)
     }
 
     pub async fn restore(
@@ -157,17 +224,28 @@ impl FilterService {
             ));
         }
 
-        Self::check_conflicts(ctx, filter.site_id, &filter.regex, "restore")
-            .await
-            .or_raise(make_error)?;
+        Self::check_conflicts(
+            ctx,
+            filter.site_id,
+            &filter.regex,
+            Some(filter_id),
+            "restore",
+        )
+        .await
+        .or_raise(make_error)?;
 
         let model = filter::ActiveModel {
             filter_id: Set(filter_id),
             deleted_at: Set(None),
             ..Default::default()
         };
-        let filter = model.update(txn).await.or_raise(make_error)?;
-        Ok(filter)
+        match model.update(txn).await {
+            Ok(filter) => Ok(filter),
+            Err(error) if is_filter_active_unique_violation(&error) => {
+                Err(Error::new("filter already exists", ErrorType::FilterExists).into())
+            }
+            Err(error) => Err(error).or_raise(make_error),
+        }
     }
 
     #[inline]
@@ -254,6 +332,46 @@ impl FilterService {
         Ok(filters)
     }
 
+    pub async fn list_page(
+        ctx: &ServiceContext<'_>,
+        filter_class: FilterClass,
+        filter_type: Option<FilterType>,
+        deleted: Option<bool>,
+        cursor: Option<i64>,
+        limit: u64,
+    ) -> Result<(Vec<FilterModel>, Option<i64>)> {
+        let txn = ctx.transaction();
+        let filter_condition =
+            filter_type.map(|filter_type| filter_type.into_column().eq(true));
+        let deleted_condition = match deleted {
+            Some(true) => Some(filter::Column::DeletedAt.is_not_null()),
+            Some(false) => Some(filter::Column::DeletedAt.is_null()),
+            None => None,
+        };
+        let cursor_condition = cursor.map(|cursor| filter::Column::FilterId.lt(cursor));
+
+        let mut filters = Filter::find()
+            .filter(
+                Condition::all()
+                    .add(filter_class.to_condition())
+                    .add_option(filter_condition)
+                    .add_option(deleted_condition)
+                    .add_option(cursor_condition),
+            )
+            .order_by_desc(filter::Column::FilterId)
+            .limit(limit.saturating_add(1))
+            .all(txn)
+            .await
+            .or_raise(|| Error::new("failed to list filters", ErrorType::Filter))?;
+
+        let next_cursor = if filters.len() as u64 > limit {
+            filters.pop().map(|filter| filter.filter_id)
+        } else {
+            None
+        };
+        Ok((filters, next_cursor))
+    }
+
     pub async fn get_matcher(
         ctx: &ServiceContext<'_>,
         filter_class: FilterClass,
@@ -270,6 +388,7 @@ impl FilterService {
 
         for FilterModel {
             filter_id,
+            site_id,
             regex,
             description,
             ..
@@ -277,6 +396,7 @@ impl FilterService {
         {
             filter_data.push(FilterSummary {
                 filter_id,
+                site_id,
                 regex: str!(regex.as_str()),
                 description,
             });
@@ -293,10 +413,55 @@ impl FilterService {
         Ok(FilterMatcher::new(regex_set, filter_data))
     }
 
+    pub fn validate_and_normalize_regex(
+        regex: &str,
+        case_sensitive: bool,
+    ) -> Result<String> {
+        if regex.trim().is_empty() {
+            bail!(Error::new(
+                "filter regex cannot be empty",
+                ErrorType::FilterRegexInvalid { regex: str!(regex) },
+            ));
+        }
+        if regex.len() > FILTER_REGEX_MAX_BYTES {
+            bail!(Error::new(
+                format!("filter regex exceeds {} bytes", FILTER_REGEX_MAX_BYTES,),
+                ErrorType::FilterRegexInvalid { regex: str!(regex) },
+            ));
+        }
+
+        let mut effective = regex.to_owned();
+        if !case_sensitive {
+            effective = str!(effective.trim_start_matches("(?i)"));
+            if effective.trim().is_empty() {
+                bail!(Error::new(
+                    "filter regex cannot be empty",
+                    ErrorType::FilterRegexInvalid { regex: str!(regex) },
+                ));
+            }
+            effective.insert_str(0, "(?i)");
+        }
+
+        let _ = RegexBuilder::new(&effective)
+            .size_limit(FILTER_REGEX_COMPILED_SIZE_LIMIT)
+            .build()
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to compile filter regex pattern '{}'", effective),
+                    ErrorType::FilterRegexInvalid {
+                        regex: str!(effective),
+                    },
+                )
+            })?;
+
+        Ok(effective)
+    }
+
     async fn check_conflicts(
         ctx: &ServiceContext<'_>,
         site_id: Option<i64>,
         regex: &str,
+        exclude_filter_id: Option<i64>,
         action: &str,
     ) -> Result<()> {
         let make_error = || {
@@ -314,12 +479,12 @@ impl FilterService {
             .filter(
                 Condition::all()
                     .add(filter::Column::SiteId.eq(site_id))
-                    .add(
-                        filter::Column::Regex
-                            .eq(regex)
-                            .or(filter::Column::Regex.eq(format!("(?i){regex}"))),
-                    )
-                    .add(filter::Column::DeletedAt.is_null()),
+                    .add(filter::Column::Regex.eq(regex))
+                    .add(filter::Column::DeletedAt.is_null())
+                    .add_option(
+                        exclude_filter_id
+                            .map(|filter_id| filter::Column::FilterId.ne(filter_id)),
+                    ),
             )
             .one(txn)
             .await
@@ -342,4 +507,10 @@ impl FilterService {
             }
         }
     }
+}
+
+fn is_filter_active_unique_violation(error: &sea_orm::DbErr) -> bool {
+    error
+        .to_string()
+        .contains("filter_active_scope_regex_unique_idx")
 }

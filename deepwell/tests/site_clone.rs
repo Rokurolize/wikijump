@@ -147,6 +147,7 @@ async fn edit_source_page(
                 ..Default::default()
             },
             ip_address: common::IP_ADDRESS,
+            bypass_filter: false,
             lease: None,
             system_writer: true,
         },

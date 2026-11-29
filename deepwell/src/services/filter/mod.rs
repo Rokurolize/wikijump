@@ -24,4 +24,4 @@ mod structs;
 
 pub use self::matcher::{FilterMatcher, FilterSummary};
 pub use self::service::FilterService;
-pub use self::structs::{CreateFilter, FilterClass, FilterType};
+pub use self::structs::{CreateFilter, FilterClass, FilterType, UpdateFilter};

@@ -188,6 +188,7 @@ mod tests {
                     value: "submitted title".to_owned(),
                     failed: vec![FilterSummary {
                         filter_id: 472,
+                        site_id: None,
                         regex: regex.to_owned(),
                         description: description.to_owned(),
                     }],

@@ -184,6 +184,9 @@ pub struct EditPage<'a> {
     pub ip_address: IpAddr,
 
     #[serde(default)]
+    pub bypass_filter: bool,
+
+    #[serde(default)]
     pub lease: Option<EditPageLease>,
 
     #[serde(skip)]

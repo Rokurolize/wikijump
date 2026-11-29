@@ -201,6 +201,8 @@ error-418 = 私はティーポットです
 
 editor-toolbar-label = Wikiテキスト編集ツールバー
 editor-toolbar-note = ソース編集：ボタンはWikidotのソースを挿入または囲みます。WYSIWYG出力は作成せず、テキストソースが常に優先されます。ショートカット：Ctrl/Cmd+B 太字、Ctrl/Cmd+I 斜体、Ctrl/Cmd+K リンク。他のショートカットはボタンのツールチップにあります。
+editor-filter-override = この保存でコンテンツフィルターを上書き
+editor-filter-override-hint = 保存がコンテンツフィルターによって拒否されました。このサイトのフィルター処理を上書きする権限がある場合にのみ使用してください。上書きは監査ログに記録されます。
 editor-toolbar-heading1 = 見出しレベル 1
 editor-toolbar-heading2 = 見出しレベル 2
 editor-toolbar-heading3 = 見出しレベル 3

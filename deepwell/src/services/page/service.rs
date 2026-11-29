@@ -230,19 +230,18 @@ WHERE page.site_id = $1
             )
         };
 
-        if !bypass_filter {
-            Self::run_filter(
-                ctx,
-                site_id,
-                None,
-                Some(&wikitext),
-                Some(&title),
-                alt_title.as_ref(),
-                ip_address,
-            )
-            .await
-            .or_raise(make_error)?;
-        }
+        Self::run_filter(
+            ctx,
+            site_id,
+            None,
+            Some(&wikitext),
+            Some(&title),
+            alt_title.as_ref(),
+            ip_address,
+            bypass_filter,
+        )
+        .await
+        .or_raise(make_error)?;
 
         let category_slug = str!(get_category_name(&slug));
         let category = CategoryService::get_or_create(ctx, site_id, &category_slug)
@@ -370,6 +369,7 @@ WHERE page.site_id = $1
                     tags,
                 },
             ip_address,
+            bypass_filter,
             lease,
             system_writer,
         }: EditPage<'_>,
@@ -394,6 +394,7 @@ WHERE page.site_id = $1
                         tags,
                     },
                     ip_address,
+                    bypass_filter,
                     lease: Some(lease),
                     system_writer,
                 },
@@ -465,6 +466,7 @@ WHERE page.site_id = $1
                 _ => None,
             },
             ip_address,
+            bypass_filter,
         )
         .await
         .or_raise(make_error)?;
@@ -554,6 +556,7 @@ WHERE page.site_id = $1
                     tags,
                 },
             ip_address,
+            bypass_filter,
             lease,
             system_writer: _,
         }: EditPage<'_>,
@@ -690,6 +693,7 @@ WHERE page.site_id = $1
             filter_title,
             filter_alt_title,
             ip_address,
+            bypass_filter,
         )
         .await
         .or_raise(make_error)?;
@@ -2274,6 +2278,7 @@ WHERE page.site_id = $1
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_filter<S: AsRef<str>>(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -2282,6 +2287,7 @@ WHERE page.site_id = $1
         title: Option<S>,
         alt_title: Option<S>,
         ip_address: IpAddr,
+        override_requested: bool,
     ) -> Result<()> {
         info!("Checking page data against filters...");
 
@@ -2309,7 +2315,15 @@ WHERE page.site_id = $1
                             };
 
                             filter_matcher
-                                .verify(ctx, field, value, object, ip_address)
+                                .verify_or_override(
+                                    ctx,
+                                    field,
+                                    value,
+                                    object,
+                                    Some(site_id),
+                                    ip_address,
+                                    override_requested,
+                                )
                                 .await
                                 .or_raise(make_error)
                         }

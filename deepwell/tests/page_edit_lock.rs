@@ -176,6 +176,7 @@ async fn edit(
             body,
             ip_address: common::IP_ADDRESS,
             lease,
+            bypass_filter: false,
             system_writer: false,
         },
     )
@@ -1709,6 +1710,7 @@ async fn system_writer_source_save_bypasses_the_lease_requirement() {
             user_id: USER_A,
             body: text_body("system v1"),
             ip_address: common::IP_ADDRESS,
+            bypass_filter: false,
             lease: None,
             system_writer: true,
         },

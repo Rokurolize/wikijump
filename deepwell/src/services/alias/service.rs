@@ -118,11 +118,9 @@ impl AliasService {
             SiteService::validate_site_slug(&slug).or_raise(make_error)?;
         }
 
-        if !bypass_filter {
-            Self::run_filter(ctx, alias_type, &slug, target_id, ip_address)
-                .await
-                .or_raise(make_error)?;
-        }
+        Self::run_filter(ctx, alias_type, &slug, target_id, ip_address, bypass_filter)
+            .await
+            .or_raise(make_error)?;
 
         match alias_type {
             AliasType::Site => {
@@ -510,6 +508,7 @@ impl AliasService {
         slug: &str,
         target_id: i64,
         ip_address: IpAddr,
+        override_requested: bool,
     ) -> Result<()> {
         info!("Checking alias name against filters...");
 
@@ -531,7 +530,15 @@ impl AliasService {
                 .or_raise(make_error)?;
 
         filter_matcher
-            .verify(ctx, "slug", slug, target_object, ip_address)
+            .verify_or_override(
+                ctx,
+                "slug",
+                slug,
+                target_object,
+                None,
+                ip_address,
+                override_requested,
+            )
             .await
             .or_raise(make_error)?;
 

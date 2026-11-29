@@ -170,6 +170,8 @@
   })
 
   let propertiesReport = $state<PropertiesReport>({ ...IDLE_PROPERTIES_REPORT })
+  let filterOverrideAvailable = $state(false)
+  let bypassFilter = $state(false)
   const initialParents = untrack(() =>
     splitSpaceSeparated(errorData.options?.parent ?? "")
   )
@@ -195,6 +197,7 @@
         }
         const submitForm = {
           ...$editForm,
+          ...(bypassFilter ? { bypassFilter: true } : {}),
           siteId: errorData.site.site_id,
           slug: page.params.slug ?? page.error?.site.default_page
         }
@@ -221,6 +224,9 @@
           })
         }
         if (result.type === "failure" && result.data) {
+          if ((result.data as { code?: number }).code === 5100) {
+            filterOverrideAvailable = true
+          }
           propertiesReport = {
             state: "failed",
             step: "content",
@@ -449,6 +455,19 @@
             bind:value={$editForm.wikitext}
           />
         </EditorPropertiesPanel>
+        {#if filterOverrideAvailable}
+          <div
+            class="filter-override"
+            role="group"
+            aria-label={editorLabels.filterOverride}
+          >
+            <label class="filter-override-label">
+              <input type="checkbox" bind:checked={bypassFilter} />
+              {editorLabels.filterOverride}
+            </label>
+            <p class="filter-override-hint">{editorLabels.filterOverrideHint}</p>
+          </div>
+        {/if}
         {#if pageLayoutContext.current === Layout.WIKIDOT}
           <div class="buttons">
             <input
@@ -697,6 +716,18 @@
 {/if}
 
 <style global lang="scss">
+  .filter-override-label {
+    display: flex;
+    gap: 0.5em;
+    align-items: center;
+    font-weight: 600;
+  }
+
+  .filter-override-hint {
+    margin: 0.25em 0 0;
+    font-size: 0.875em;
+  }
+
   .editor,
   .page-restore {
     display: flex;
