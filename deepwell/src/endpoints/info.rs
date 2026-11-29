@@ -36,6 +36,7 @@ pub struct Info {
     pub config_path: PathBuf,
     pub registration_open: bool,
     pub registration_mode: RegistrationMode,
+    pub registration_challenge_required: bool,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -66,6 +67,8 @@ pub async fn server_info(
 ) -> Result<Info> {
     let config = ctx.config();
     let registration_mode = PlatformSettingsService::registration_mode(ctx).await?;
+    let registration_challenge_required =
+        PlatformSettingsService::effective_registration_challenge_required(ctx).await?;
 
     Ok(Info {
         package: PackageInfo {
@@ -88,6 +91,7 @@ pub async fn server_info(
         config_path: config.raw_toml_path.clone(),
         registration_open: registration_mode == RegistrationMode::Open,
         registration_mode,
+        registration_challenge_required,
         hostname: &info::HOSTNAME,
         current_time: now(),
     })

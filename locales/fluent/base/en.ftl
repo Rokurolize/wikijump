@@ -114,6 +114,12 @@ register = Register
   .legal-conjunction = { " " }and{ " " }
   .legal-privacy = Privacy Policy
   .legal-suffix = .
+  .challenge = Security check
+  .challenge-instruction = Solve this arithmetic problem to continue:{ " " }
+  .challenge-placeholder = Enter the answer...
+  .failure-retry = We could not complete registration. Answer the new security check and try again.
+  .passcode = Registration passcode
+  .passcode-info = Open registration is disabled. Enter a valid temporary passcode to create an account.
 
 specifier = Email or Username
   .placeholder = Enter email or username...

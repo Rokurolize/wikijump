@@ -114,6 +114,12 @@ register = 가입하기
   .legal-conjunction = { " " }및{ " " }
   .legal-privacy = 개인정보 처리방침
   .legal-suffix = 에 동의하는 것으로 간주됩니다.
+  .challenge = 보안 확인
+  .challenge-instruction = 계속하려면 이 산수 문제를 풀어 주세요:{ " " }
+  .challenge-placeholder = 답을 입력하세요...
+  .failure-retry = 가입을 완료할 수 없습니다. 새 보안 확인을 풀고 다시 시도해 주세요.
+  .passcode = 가입 암호
+  .passcode-info = 공개 가입이 비활성화되어 있습니다. 계정을 만들려면 유효한 임시 암호를 입력하세요.
 
 specifier = 이메일 또는 사용자명
   .placeholder = 이메일 또는 사용자명을 입력하세요.

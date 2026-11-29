@@ -1528,11 +1528,24 @@ export async function platformSettingUpdateAction({
   const mode = String(formData.get("allowRegistrationMode") ?? "default")
   const allowRegistration = mode === "open" ? true : mode === "closed" ? false : null
 
+  const challengeMode = String(
+    formData.get("registrationChallengeRequiredMode") ?? "default"
+  )
+  const registrationChallengeRequired =
+    challengeMode === "required" ? true : challengeMode === "disabled" ? false : null
+
   try {
-    const settings = await platformSettingUpdate(allowRegistration, getClientAddress(), {
-      sessionToken,
-      siteId
-    })
+    const settings = await platformSettingUpdate(
+      {
+        allowRegistration,
+        registrationChallengeRequired,
+        ipAddress: getClientAddress()
+      },
+      {
+        sessionToken,
+        siteId
+      }
+    )
     return { settings }
   } catch (err) {
     return failForActionError(err, {})

@@ -14,6 +14,36 @@
   let isRegistered = $derived(
     actionData?.isRegistered === true || enhancedRegistrationSucceeded
   )
+  type RegistrationChallengeView = {
+    token: string
+    operation: "add" | "subtract" | "multiply"
+    left_operand: number
+    right_operand: number
+    expires_at: string
+  }
+
+  let currentChallenge = $derived(
+    ((
+      actionData as
+        { registrationChallenge?: RegistrationChallengeView | null } | undefined
+    )?.registrationChallenge ??
+      data.registrationChallenge) as RegistrationChallengeView | null
+  )
+  let registrationFailed = $derived(
+    (actionData as { registrationFailed?: boolean } | undefined)?.registrationFailed ===
+      true
+  )
+
+  function challengeOperationSymbol(operation: "add" | "subtract" | "multiply") {
+    switch (operation) {
+      case "add":
+        return "+"
+      case "subtract":
+        return "−"
+      case "multiply":
+        return "×"
+    }
+  }
 
   const cancelRegistration = async () => {
     await goto(resolve(authCancelDestination()), { replaceState: true })
@@ -145,8 +175,6 @@
       {data.internationalization?.["dashboard-account.language"]}
     </label>
     <div class="input-container">
-      <!-- Native multiple select remains until a component matches its form binding,
-           localized labels and keyboard semantics; replacing it is a UI change. -->
       <select id="locale" name="locale" multiple required bind:value={$form.locale}>
         {#each data.userInterfaceLocales as locale (locale.value)}
           <option value={locale.value}>{locale.label}</option>
@@ -155,7 +183,7 @@
     </div>
 
     {#if data.registrationMode === "passcode"}
-      <label for="passcode">Registration passcode</label>
+      <label for="passcode">{data.internationalization?.["register.passcode"]}</label>
       <div class="input-container">
         <input
           id="passcode"
@@ -166,20 +194,54 @@
           type="text"
           bind:value={$form.passcode}
         />
-        <p class="description">
-          Open registration is disabled. Enter a valid temporary passcode to create an
-          account.
-        </p>
+        <p class="description">{data.internationalization?.["register.passcode-info"]}</p>
       </div>
     {/if}
 
-    <!--
-      #2074 anti-bot honeypot mirroring the observed Wikidot signup control
-      ("Please leave this checkbox blank"): positioned off-screen so people
-      never see it, kept out of keyboard order and assistive tech, and left
-      uncontrolled so a bot-filled value reaches the server-side gate
-      unchanged. The server rejects a tripped gate before creating anything.
-    -->
+    {#if currentChallenge}
+      <label for="register-challenge-response">
+        {data.internationalization?.["register.challenge"]}
+      </label>
+      <div class="input-container register-challenge">
+        {#key currentChallenge.token}
+          <input type="hidden" name="challengeToken" value={currentChallenge.token} />
+        {/key}
+        <p class="challenge-prompt" id="register-challenge-prompt">
+          {data.internationalization?.["register.challenge-instruction"]}
+          <strong>
+            {currentChallenge.left_operand}
+            {challengeOperationSymbol(currentChallenge.operation)}
+            {currentChallenge.right_operand}
+          </strong>
+        </p>
+        <input
+          id="register-challenge-response"
+          name="challengeResponse"
+          class="register-challenge-response"
+          autocomplete="off"
+          inputmode="numeric"
+          pattern="-?[0-9]+"
+          aria-describedby={registrationFailed
+            ? "register-challenge-prompt register-challenge-failure"
+            : "register-challenge-prompt"}
+          placeholder={data.internationalization?.["register.challenge-placeholder"]}
+          required
+          type="text"
+          bind:value={$form.challengeResponse}
+        />
+        {#if registrationFailed}
+          <p
+            id="register-challenge-failure"
+            class="error"
+            role="status"
+            aria-live="polite"
+          >
+            {data.internationalization?.["register.failure-retry"]}
+          </p>
+        {/if}
+      </div>
+    {/if}
+
     <div class="register-honeypot" aria-hidden="true">
       <label for="register-leave-blank">Please leave this checkbox blank</label>
       <input
@@ -191,15 +253,6 @@
       />
     </div>
 
-    <!--
-      Wikidot states the account-creation contract directly above the Sign up
-      action: "By creating an account you accept our Terms of Service and
-      Privacy Policy." A generic footer link is not that disclosure, so the
-      sentence is part of the form, adjacent to Create Account, and the
-      Create Account button names it with `aria-describedby`. Links come from
-      the instance's authoritative legal destinations, never from the wiki
-      being viewed.
-    -->
     <p class="register-legal" id="register-legal-notice">
       {data.internationalization?.["register.legal-notice"]}<a
         class="register-legal-link"

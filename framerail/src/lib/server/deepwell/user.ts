@@ -186,6 +186,7 @@ interface UserCreateInput {
   password: string
   ipAddress: string
   passcode?: string
+  registrationProof?: string
   bypassFilter?: boolean
   bypassEmailVerification?: boolean
 }
@@ -198,6 +199,7 @@ export async function userCreate({
   password,
   ipAddress,
   passcode,
+  registrationProof,
   bypassFilter = false,
   bypassEmailVerification = false
 }: UserCreateInput): Promise<UserCreate> {
@@ -209,6 +211,7 @@ export async function userCreate({
     password,
     ip_address: ipAddress,
     ...(passcode !== undefined ? { passcode } : {}),
+    ...(registrationProof !== undefined ? { registration_proof: registrationProof } : {}),
     bypass_filter: bypassFilter,
     bypass_email_verification: bypassEmailVerification
   })

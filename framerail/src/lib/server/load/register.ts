@@ -5,10 +5,19 @@ import {
 } from "$lib/account-password-policy.js"
 
 import { emailVerifyIssue } from "$lib/server/deepwell/email-token"
-import { isUserExistsError } from "$lib/server/deepwell/public-error"
+import {
+  isInvalidRegistrationChallengeError,
+  isRateLimitedError,
+  isUserExistsError
+} from "$lib/server/deepwell/public-error"
 import { translate } from "$lib/server/deepwell/translate"
 import { info } from "$lib/server/deepwell"
 import { userCreate } from "$lib/server/deepwell/user"
+import {
+  registrationChallengeIssue,
+  registrationChallengeVerify,
+  type IssuedRegistrationChallenge
+} from "$lib/server/deepwell/registration-challenge"
 import {
   clearRegisterPasswords,
   redactAuthActionPayload
@@ -41,7 +50,11 @@ import {
   USER_INTERFACE_LOCALES
 } from "$lib/user-interface-locales"
 
-export async function loadRegisterPage(request: Request, preloadData: PreloadDataAsync) {
+export async function loadRegisterPage(
+  request: Request,
+  preloadData: PreloadDataAsync,
+  ipAddress: string
+) {
   loadSiteInfo(request.headers)
 
   const parentData = await preloadData()
@@ -66,6 +79,12 @@ export async function loadRegisterPage(request: Request, preloadData: PreloadDat
     "confirm-password": {},
     "register.toast": {},
     "register.disabled-notice": {},
+    "register.challenge": {},
+    "register.challenge-instruction": {},
+    "register.challenge-placeholder": {},
+    "register.failure-retry": {},
+    "register.passcode": {},
+    "register.passcode-info": {},
     "wiki-auth-verify-email.intro": {},
     "wiki-auth-verify-email.resend-email": {},
     "create-account": {},
@@ -88,18 +107,32 @@ export async function loadRegisterPage(request: Request, preloadData: PreloadDat
 
   const registerForm = await superValidate(valibot(registerSchema))
 
-  const { registration_open, registration_mode } = await info()
+  const { registration_open, registration_mode, registration_challenge_required } =
+    await info()
   const registrationMode = registration_mode ?? (registration_open ? "open" : "closed")
+  const registrationChallengeRequired = registration_challenge_required === true
+  const registrationChallenge =
+    registrationChallengeRequired && registrationMode !== "closed"
+      ? await registrationChallengeIssue(ipAddress)
+      : null
 
   return {
     isLoggedIn,
     registrationOpen: registration_open,
     registrationMode,
+    registrationChallengeRequired,
+    registrationChallenge,
     internationalization,
     registerForm,
     legalDestinations: legalDestinations(),
     userInterfaceLocales: USER_INTERFACE_LOCALES
   }
+}
+
+async function issueReplacementChallenge(ipAddress: string) {
+  return registrationChallengeIssue(ipAddress).catch(
+    (): IssuedRegistrationChallenge | null => null
+  )
 }
 
 export async function registerAction({ request, getClientAddress }: RequestEvent) {
@@ -113,15 +146,29 @@ export async function registerAction({ request, getClientAddress }: RequestEvent
     )
   }
 
-  if (isRegistrationHoneypotTripped(form.data.leaveBlank)) {
+  const ipAddress = getClientAddress()
+  const { registration_open, registration_mode, registration_challenge_required } =
+    await info()
+  const registrationMode = registration_mode ?? (registration_open ? "open" : "closed")
+  const registrationChallengeRequired = registration_challenge_required === true
+
+  const rejectChallengeLayer = async () => {
+    const registrationChallenge = registrationChallengeRequired
+      ? await issueReplacementChallenge(ipAddress)
+      : null
     return fail(
       400,
-      redactAuthActionPayload({ form: clearRegisterPasswords(form) }, submittedPasswords)
+      redactAuthActionPayload(
+        {
+          form: clearRegisterPasswords(form),
+          registrationFailed: true,
+          registrationChallenge
+        },
+        submittedPasswords
+      )
     )
   }
 
-  const { registration_open, registration_mode } = await info()
-  const registrationMode = registration_mode ?? (registration_open ? "open" : "closed")
   if (registrationMode === "closed") {
     return fail(
       403,
@@ -143,8 +190,47 @@ export async function registerAction({ request, getClientAddress }: RequestEvent
     )
   }
 
-  const ipAddress = getClientAddress()
+  if (isRegistrationHoneypotTripped(form.data.leaveBlank)) {
+    if (!registrationChallengeRequired) {
+      return fail(
+        400,
+        redactAuthActionPayload(
+          { form: clearRegisterPasswords(form) },
+          submittedPasswords
+        )
+      )
+    }
+    return rejectChallengeLayer()
+  }
+
   const { data } = form
+  let registrationProof: string | undefined
+  if (registrationChallengeRequired) {
+    const challengeToken = data.challengeToken?.trim()
+    const challengeResponse = data.challengeResponse?.trim()
+    if (!challengeToken || !challengeResponse) {
+      return rejectChallengeLayer()
+    }
+
+    try {
+      const verified = await registrationChallengeVerify(
+        challengeToken,
+        challengeResponse,
+        ipAddress
+      )
+      registrationProof = verified.proof_token
+    } catch (error) {
+      if (isInvalidRegistrationChallengeError(error)) {
+        return rejectChallengeLayer()
+      }
+      return failForActionError(
+        error,
+        { form: clearRegisterPasswords(form) },
+        500,
+        (payload) => redactAuthActionPayload(payload, submittedPasswords)
+      )
+    }
+  }
 
   try {
     const res = await userCreate({
@@ -154,7 +240,8 @@ export async function registerAction({ request, getClientAddress }: RequestEvent
       locales: data.locale,
       password: data.password,
       ipAddress,
-      ...(passcode ? { passcode } : {})
+      ...(passcode ? { passcode } : {}),
+      ...(registrationProof ? { registrationProof } : {})
     })
 
     await emailVerifyIssue({ email: data.email, ipAddress }).catch(() => undefined)
@@ -164,11 +251,25 @@ export async function registerAction({ request, getClientAddress }: RequestEvent
       submittedPasswords
     )
   } catch (error) {
+    if (
+      registrationChallengeRequired &&
+      (isRateLimitedError(error) || isInvalidRegistrationChallengeError(error))
+    ) {
+      return rejectChallengeLayer()
+    }
+
+    const registrationChallenge = registrationChallengeRequired
+      ? await issueReplacementChallenge(ipAddress)
+      : null
     if (isUserExistsError(error)) {
       return fail(
         400,
         redactAuthActionPayload(
-          { form: clearRegisterPasswords(form), ...normalizeActionError(error) },
+          {
+            form: clearRegisterPasswords(form),
+            registrationChallenge,
+            ...normalizeActionError(error)
+          },
           submittedPasswords
         )
       )
@@ -176,7 +277,7 @@ export async function registerAction({ request, getClientAddress }: RequestEvent
 
     return failForActionError(
       error,
-      { form: clearRegisterPasswords(form) },
+      { form: clearRegisterPasswords(form), registrationChallenge },
       500,
       (payload) => redactAuthActionPayload(payload, submittedPasswords)
     )
@@ -193,6 +294,8 @@ const registerSchema = pipe(
     ),
     confirmPassword: pipe(string(), minLength(1)),
     passcode: optional(string()),
+    challengeToken: optional(string()),
+    challengeResponse: optional(string()),
     leaveBlank: optional(string()),
     locale: pipe(
       optional(array(string()), ["en"]),

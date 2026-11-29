@@ -35,7 +35,9 @@ pub struct PlatformSettingsGetOutput {
 #[derive(Deserialize, Debug, Clone)]
 struct PlatformSettingUpdateInput {
     #[serde(default)]
-    allow_registration: Option<bool>,
+    allow_registration: Option<serde_json::Value>,
+    #[serde(default)]
+    registration_challenge_required: Option<serde_json::Value>,
     ip_address: IpAddr,
 }
 
@@ -73,6 +75,22 @@ pub async fn platform_settings_get(
     })
 }
 
+fn bool_update(
+    value: Option<serde_json::Value>,
+    key: &str,
+) -> Result<Option<Option<bool>>> {
+    match value {
+        None => Ok(None),
+        Some(serde_json::Value::Null) => Ok(Some(None)),
+        Some(serde_json::Value::Bool(flag)) => Ok(Some(Some(flag))),
+        Some(_) => Err(Error::new(
+            format!("platform setting {key} must be boolean or null"),
+            ErrorType::BadRequest,
+        )
+        .into()),
+    }
+}
+
 pub async fn platform_setting_update(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
@@ -80,14 +98,33 @@ pub async fn platform_setting_update(
     let actor_user_id =
         MutationAuthorization::require_platform_staff(ctx, "update platform settings")?;
     let input: PlatformSettingUpdateInput = parse!(params, Site);
+    let allow_registration = bool_update(input.allow_registration, "allow_registration")?;
+    let registration_challenge_required = bool_update(
+        input.registration_challenge_required,
+        "registration_challenge_required",
+    )?;
 
-    PlatformSettingsService::set_allow_registration(
-        ctx,
-        actor_user_id,
-        input.allow_registration,
-        input.ip_address,
-    )
-    .await
+    let mut settings = PlatformSettingsService::get_snapshot(ctx).await?;
+    if let Some(value) = allow_registration {
+        settings = PlatformSettingsService::set_allow_registration(
+            ctx,
+            actor_user_id,
+            value,
+            input.ip_address,
+        )
+        .await?;
+    }
+    if let Some(value) = registration_challenge_required {
+        settings = PlatformSettingsService::set_registration_challenge_required(
+            ctx,
+            actor_user_id,
+            value,
+            input.ip_address,
+        )
+        .await?;
+    }
+
+    Ok(settings)
 }
 
 pub async fn registration_passcode_issue(

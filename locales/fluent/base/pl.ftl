@@ -114,6 +114,12 @@ register = Zarejestruj się
   .legal-conjunction = { " " }oraz{ " " }
   .legal-privacy = Politykę prywatności
   .legal-suffix = .
+  .challenge = Weryfikacja zabezpieczająca
+  .challenge-instruction = Rozwiąż to działanie, aby kontynuować:{ " " }
+  .challenge-placeholder = Wpisz odpowiedź...
+  .failure-retry = Nie udało się ukończyć rejestracji. Rozwiąż nową weryfikację zabezpieczającą i spróbuj ponownie.
+  .passcode = Kod rejestracyjny
+  .passcode-info = Rejestracja otwarta jest wyłączona. Wpisz ważny kod tymczasowy, aby utworzyć konto.
 
 specifier = Email lub nazwa użytkownika
   .placeholder = Wprowadź email lub nazwę użytkownika...

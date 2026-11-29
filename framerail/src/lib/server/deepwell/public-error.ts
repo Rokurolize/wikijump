@@ -8,6 +8,8 @@ export const DEEPWELL_PAGE_EDIT_LOCK_CONFLICT = 4304
 export const DEEPWELL_PAGE_EDIT_LOCK_MISSING = 4305
 export const DEEPWELL_ROLE_REVISION_CONFLICT = 3110
 export const DEEPWELL_USER_REVISION_CONFLICT = 4112
+export const DEEPWELL_INVALID_REGISTRATION_CHALLENGE = 4114
+export const DEEPWELL_RATE_LIMITED = 1203
 export const DEEPWELL_LOCALE_MESSAGE_MISSING = 5002
 
 export const isUserExistsError = (error: unknown): boolean =>
@@ -15,6 +17,18 @@ export const isUserExistsError = (error: unknown): boolean =>
   typeof error === "object" &&
   "code" in error &&
   error.code === DEEPWELL_USER_EXISTS
+
+export const isInvalidRegistrationChallengeError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  error.code === DEEPWELL_INVALID_REGISTRATION_CHALLENGE
+
+export const isRateLimitedError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  error.code === DEEPWELL_RATE_LIMITED
 
 export const isNotLatestRevisionIdError = (error: unknown): boolean =>
   error !== null &&
