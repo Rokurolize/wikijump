@@ -6,6 +6,7 @@ import {
   isPageEditLockConflictError,
   isPageEditLockMissingError,
   isRoleRevisionConflictError,
+  isUserContactTargetUnavailableError,
   isUserRevisionConflictError
 } from "../deepwell/public-error.ts"
 import type { JsonValue } from "$lib/types"
@@ -113,14 +114,16 @@ export function failForActionError(
           ? 401
           : isInvalidAuthenticationError(error) || isNotAuthenticatedError(error)
             ? 401
-            : details.code === DEEPWELL_PERMISSION_DENIED
-              ? 403
-              : isPageEditLockConflictError(error) ||
-                  isPageEditLockMissingError(error) ||
-                  isUserRevisionConflictError(error) ||
-                  isRoleRevisionConflictError(error)
-                ? 409
-                : fallbackStatus
+            : isUserContactTargetUnavailableError(error)
+              ? 400
+              : details.code === DEEPWELL_PERMISSION_DENIED
+                ? 403
+                : isPageEditLockConflictError(error) ||
+                    isPageEditLockMissingError(error) ||
+                    isUserRevisionConflictError(error) ||
+                    isRoleRevisionConflictError(error)
+                  ? 409
+                  : fallbackStatus
   return fail(
     status,
     sanitizePayload({

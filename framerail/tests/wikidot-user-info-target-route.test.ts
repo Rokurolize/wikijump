@@ -113,7 +113,7 @@ test("UserInfo projects only evidenced public identity fields", async () => {
       label: "Write private message",
       authenticationPath: "/-/login"
     },
-    contactControl: { label: "Add to contacts" },
+    contactControl: { label: "Add to contacts", state: "anonymous" },
     abuseReportControl: { label: "flag user as abusive" }
   })
   assert.equal(JSON.stringify(result).includes("not-public"), false)

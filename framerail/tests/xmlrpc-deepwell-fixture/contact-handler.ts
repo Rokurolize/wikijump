@@ -104,6 +104,10 @@ export const handleContactRpc = ({
   if (rpcRequest.method === "contact_request_send") {
     if (!hasExactKeys(rpcRequest.params, ["user_id"])) return undefined
     const targetUserId = rpcRequest.params.user_id
+    if (targetUserId === 987659) {
+      sendRpcError(response, rpcRequest.id, 4115, "Contact target unavailable")
+      return { responded: true }
+    }
     if (!userView(targetUserId) || targetUserId === actor) {
       sendRpcError(response, rpcRequest.id, 4000, "Invalid contact target")
       return { responded: true }
@@ -122,7 +126,7 @@ export const handleContactRpc = ({
 
   if (rpcRequest.method === "contact_request_accept") {
     if (relation.relation_type !== "request" || relation.dest_id !== actor) {
-      sendRpcError(response, rpcRequest.id, 4006, "Permission denied")
+      sendRpcError(response, rpcRequest.id, 3106, "Permission denied")
       return { responded: true }
     }
     removeRelation(relationId)
@@ -132,7 +136,7 @@ export const handleContactRpc = ({
 
   if (rpcRequest.method === "contact_request_decline") {
     if (relation.relation_type !== "request" || relation.dest_id !== actor) {
-      sendRpcError(response, rpcRequest.id, 4006, "Permission denied")
+      sendRpcError(response, rpcRequest.id, 3106, "Permission denied")
       return { responded: true }
     }
     removeRelation(relationId)
@@ -141,7 +145,7 @@ export const handleContactRpc = ({
 
   if (rpcRequest.method === "contact_request_cancel") {
     if (relation.relation_type !== "request" || relation.from_id !== actor) {
-      sendRpcError(response, rpcRequest.id, 4006, "Permission denied")
+      sendRpcError(response, rpcRequest.id, 3106, "Permission denied")
       return { responded: true }
     }
     removeRelation(relationId)
@@ -153,7 +157,7 @@ export const handleContactRpc = ({
       relation.relation_type !== "contact" ||
       (relation.dest_id !== actor && relation.from_id !== actor)
     ) {
-      sendRpcError(response, rpcRequest.id, 4006, "Permission denied")
+      sendRpcError(response, rpcRequest.id, 3106, "Permission denied")
       return { responded: true }
     }
     removeRelation(relationId)

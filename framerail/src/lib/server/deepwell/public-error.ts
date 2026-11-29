@@ -8,6 +8,7 @@ export const DEEPWELL_PAGE_EDIT_LOCK_CONFLICT = 4304
 export const DEEPWELL_PAGE_EDIT_LOCK_MISSING = 4305
 export const DEEPWELL_ROLE_REVISION_CONFLICT = 3110
 export const DEEPWELL_USER_REVISION_CONFLICT = 4112
+export const DEEPWELL_USER_CONTACT_TARGET_UNAVAILABLE = 4115
 export const DEEPWELL_INVALID_REGISTRATION_CHALLENGE = 4114
 export const DEEPWELL_RATE_LIMITED = 1203
 export const DEEPWELL_LOCALE_MESSAGE_MISSING = 5002
@@ -53,6 +54,12 @@ export const isUserRevisionConflictError = (error: unknown): boolean =>
   typeof error === "object" &&
   "code" in error &&
   error.code === DEEPWELL_USER_REVISION_CONFLICT
+
+export const isUserContactTargetUnavailableError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  error.code === DEEPWELL_USER_CONTACT_TARGET_UNAVAILABLE
 
 export const isRoleRevisionConflictError = (error: unknown): boolean =>
   error !== null &&

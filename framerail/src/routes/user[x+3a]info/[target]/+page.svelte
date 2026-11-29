@@ -82,7 +82,7 @@
         </a>
       {:else if data.contactControl.state !== "self"}
         {#if data.contactControl.state === "none"}
-          <form method="POST" action="?/contact" class="profile-contact-form">
+          <form method="POST" action="?/contact" style="display: inline">
             <input type="hidden" name="targetUserId" value={data.user.userId} />
             <button
               class="btn btn-default btn-xs"
@@ -136,9 +136,3 @@
     </div>
   </div>
 {/if}
-
-<style lang="scss">
-  .profile-contact-form {
-    display: inline;
-  }
-</style>

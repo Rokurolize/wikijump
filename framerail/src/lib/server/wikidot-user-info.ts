@@ -14,7 +14,6 @@ export type LoadAvatar = (hash: number[]) => Promise<string>
 
 export interface PublicUser {
   userId: number
-  userType: UserType | "wikidot"
   name: string
   slug: string
   accountType?: UserType | "free"
@@ -99,7 +98,6 @@ const projectPublicUser = async (
 
   return {
     userId: user.user_id,
-    userType: user.user_type,
     name: user.name,
     slug: user.slug,
     ...(imported

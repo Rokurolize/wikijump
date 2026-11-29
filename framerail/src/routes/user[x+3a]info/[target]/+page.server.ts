@@ -9,6 +9,7 @@ import { loadWikidotUserInfo } from "$lib/server/wikidot-user-info"
 import { fail } from "@sveltejs/kit"
 
 import type { ContactControlState } from "$lib/server/wikidot-user-info"
+import type { UserType } from "$lib/types"
 
 async function loadAvatar(fileHash: number[]) {
   const avatar = await getFileByHash(new Uint8Array(fileHash))
@@ -95,11 +96,20 @@ export async function load({ params, request, parent, locals }) {
   const parentData = await parent()
   const { locales } = parentData
 
+  let targetUserType: UserType | "wikidot" | undefined
+  const observingUserView: typeof userView = async (...args) => {
+    const response = await userView(...args)
+    if (response.type === "user_found") {
+      targetUserType = response.data.user.user_type
+    }
+    return response
+  }
+
   const result = await loadWikidotUserInfo({
     siteId,
     locales,
     target: params.target,
-    userView,
+    userView: observingUserView,
     loadAvatar
   })
 
@@ -116,7 +126,7 @@ export async function load({ params, request, parent, locals }) {
       ? await contactList(getRequestContext(locals))
       : undefined
     const state =
-      result.user.userType === "wikidot"
+      targetUserType === "wikidot"
         ? { state: "unavailable" as const }
         : contactState(actorUserId, result.user.userId, contacts)
     result.contactControl = {
