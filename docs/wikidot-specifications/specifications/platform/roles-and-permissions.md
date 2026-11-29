@@ -32,6 +32,14 @@ These seams are recommendations. The implementation agent must present and confi
 
 - The corpus describes this capability at product level. Use live Wikidot evidence to resolve any implementation detail the snapshot does not define.
 
+### Wikijump reserved role-name contract
+
+This subsection is a Wikijump platform addition, not a claim about live Wikidot behavior. Custom role names are validated as namespace integrity, separately from administrator-configured content filters. Validation applies Unicode NFKC, then Unicode lowercase mapping, trims leading and trailing Unicode whitespace, and collapses each interior Unicode whitespace run to one ASCII hyphen. Because the reserved platform names are kebab-case, that final step makes whitespace word separators equivalent to the hyphen in names such as `page-author`; unrelated letters, additional words, underscores, punctuation, and homoglyphs without an NFKC compatibility mapping remain distinct. A user-created role name is reserved when its normalized form equals any `SystemRole` kebab-case name or one of `root`, `admin`, `moderator`, or `staff`.
+
+`staff` is a forward reservation for the planned #2842 staff marker. The marker does not exist yet, but allowing a user-created role to occupy that name first would make the later platform-owned marker ambiguous, so the platform reserves the name before implementing the marker.
+
+Role creation and rename rejection uses the typed `RoleNameReserved` validation error rather than `FilterViolation`, does not route through the content-filter engine, and does not write filter-violation audit evidence. Administrator-configured regex filters do not apply to custom role names under this contract. A rename that would move an existing reserved-name role to another name, or move a non-reserved role into the reserved namespace, is rejected. Platform-owned seeding and provisioning may create the canonical built-in rows, and platform migrations may repair legacy collisions explicitly; runtime role mutations must not silently normalize or clean up collisions.
+
 ## Source inventory
 
 - `~/src/Rokurolize/scp-wiki-translation/corpus/www/pages/features/source.wikidot.txt:106` through line 110 (supporting)

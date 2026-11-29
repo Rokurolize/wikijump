@@ -271,7 +271,7 @@ async fn scp744_full_closure_render_keeps_article_body() {
     .expect("admin should receive the reproduction role");
 
     for virtual_role in ["anonymous", "guest", "everyone"] {
-        let virtual_role_id = RoleService::create(
+        let virtual_role_id = RoleService::create_platform_owned(
             runner.context(),
             InternalCreateRoleInput {
                 site_id,

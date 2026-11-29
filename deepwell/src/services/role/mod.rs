@@ -18,9 +18,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use strum_macros::{Display, EnumString, IntoStaticStr};
+use strum_macros::{Display, EnumIter, EnumString, IntoStaticStr};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EnumString, Display, IntoStaticStr)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, EnumIter, EnumString, Display, IntoStaticStr,
+)]
 #[strum(serialize_all = "kebab_case", ascii_case_insensitive)]
 pub enum SystemRole {
     Root,
@@ -35,6 +37,7 @@ pub enum SystemRole {
 
 mod service;
 mod structs;
+mod validation;
 
 pub use self::service::RoleService;
 pub use self::structs::{
@@ -43,3 +46,4 @@ pub use self::structs::{
     InternalReparentRoleInput, ListSiteRolesInput, ReparentRoleInput,
     RevokeUserRoleInput, UpdateRoleInput, UpdateRolePermissionsInput,
 };
+pub use self::validation::{is_reserved_role_name, normalize_role_name_for_reservation};

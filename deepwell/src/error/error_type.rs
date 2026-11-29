@@ -165,6 +165,7 @@ pub enum ErrorType {
         current_revision: i64,
     },
     DeleteRoleWithChildren,
+    RoleNameReserved,
 
     BadRequest,
 
@@ -440,6 +441,7 @@ impl ErrorType {
             ErrorType::RoleHierarchyViolation { .. } => 3108,
             ErrorType::DeleteRoleWithChildren => 3109,
             ErrorType::RoleRevisionConflict { .. } => 3110,
+            ErrorType::RoleNameReserved => 3111,
 
             ErrorType::BadRequest => 4000,
 
@@ -677,6 +679,9 @@ impl ErrorType {
             }
             ErrorType::DeleteRoleWithChildren => {
                 "Cannot delete a role which has child roles, you must reparent or delete the child roles first"
+            }
+            ErrorType::RoleNameReserved => {
+                "Role name is reserved for a system or built-in role"
             }
 
             ErrorType::BadRequest => "The request is in some way malformed or incorrect",
@@ -1060,6 +1065,7 @@ mod tests {
                 },
                 3110,
             ),
+            (ErrorType::RoleNameReserved, 3111),
             (ErrorType::BadRequest, 4000),
             (ErrorType::UserNameTooShort, 4100),
             (ErrorType::UserNameInvalidCharacters, 4113),

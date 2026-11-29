@@ -273,7 +273,7 @@ async fn create_editable_site_fixture(state: &ServerState, site_slug: &str) -> i
                 .await
                 .expect("editable page category fixture should be created");
         }
-        let everyone = RoleService::create(
+        let everyone = RoleService::create_platform_owned(
             &ctx,
             InternalCreateRoleInput {
                 site_id: site.site_id,
@@ -603,7 +603,7 @@ impl SiteNavigationRpcFixture {
         .await
         .expect("side-inheriting category should be configured");
 
-        let everyone = RoleService::create(
+        let everyone = RoleService::create_platform_owned(
             &ctx,
             InternalCreateRoleInput {
                 site_id: site.site_id,

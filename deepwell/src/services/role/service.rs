@@ -31,7 +31,9 @@ use crate::models::user_role::{Entity as UserRole, Model as UserRoleModel};
 use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::permission::{PermissionCache, PermissionService};
 use crate::services::relation::{GetPageAttributions, GetSiteBan, GetSiteMember};
-use crate::services::role::SystemRole;
+use crate::services::role::{
+    SystemRole, is_reserved_role_name, normalize_role_name_for_reservation,
+};
 use crate::services::{PageService, RelationService, ServiceContext};
 use crate::types::Maybe;
 use crate::types::Reference;
@@ -50,6 +52,20 @@ pub struct RoleService;
 impl RoleService {
     pub async fn create(
         ctx: &ServiceContext<'_>,
+        input: InternalCreateRoleInput,
+    ) -> Result<RoleModel> {
+        Self::create_inner(ctx, input, false).await
+    }
+
+    pub async fn create_platform_owned(
+        ctx: &ServiceContext<'_>,
+        input: InternalCreateRoleInput,
+    ) -> Result<RoleModel> {
+        Self::create_inner(ctx, input, true).await
+    }
+
+    async fn create_inner(
+        ctx: &ServiceContext<'_>,
         InternalCreateRoleInput {
             site_id,
             name,
@@ -59,7 +75,16 @@ impl RoleService {
             creating_user_id,
             ip_address,
         }: InternalCreateRoleInput,
+        allow_reserved_name: bool,
     ) -> Result<RoleModel> {
+        if !allow_reserved_name && is_reserved_role_name(&name) {
+            let normalized_name = normalize_role_name_for_reservation(&name);
+            bail!(Error::new(
+                format!("role name '{name}' is reserved as '{normalized_name}'"),
+                ErrorType::RoleNameReserved,
+            ));
+        }
+
         let txn = ctx.transaction();
 
         let make_error = || {
@@ -160,6 +185,17 @@ impl RoleService {
         };
 
         if let Maybe::Set(name_val) = &name {
+            if name_val != &role.name
+                && (is_reserved_role_name(&role.name) || is_reserved_role_name(name_val))
+            {
+                bail!(Error::new(
+                    format!(
+                        "cannot rename role ID {role_id} from '{}' to '{name_val}' because the name is reserved",
+                        role.name,
+                    ),
+                    ErrorType::RoleNameReserved,
+                ));
+            }
             model.name = Set(name_val.clone());
         }
 

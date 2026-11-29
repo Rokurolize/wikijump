@@ -176,21 +176,26 @@ async fn create_role_maybe_virtual(
     permissions: Vec<Permission<'static>>,
     is_virtual: bool,
 ) -> i64 {
-    let role_id = RoleService::create(
-        ctx,
-        InternalCreateRoleInput {
-            site_id,
-            name: name.to_owned(),
-            description: None,
-            is_virtual,
-            parent_role_id: None,
-            creating_user_id: SYSTEM_USER_ID,
-            ip_address: common::IP_ADDRESS,
-        },
-    )
-    .await
-    .expect("role should be created")
-    .role_id;
+    let input = InternalCreateRoleInput {
+        site_id,
+        name: name.to_owned(),
+        description: None,
+        is_virtual,
+        parent_role_id: None,
+        creating_user_id: SYSTEM_USER_ID,
+        ip_address: common::IP_ADDRESS,
+    };
+    let role_id = if is_virtual {
+        RoleService::create_platform_owned(ctx, input)
+            .await
+            .expect("platform virtual role should be created")
+            .role_id
+    } else {
+        RoleService::create(ctx, input)
+            .await
+            .expect("role should be created")
+            .role_id
+    };
 
     PermissionService::update_permissions_for_role(
         ctx,
