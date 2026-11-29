@@ -1166,7 +1166,7 @@ async fn page_move_history_writer_records_rows_and_read_query_handles_slug_reuse
     let site_id = site.site.site_id;
     let run_id = cuid();
     let location = format!("fixture-mh-order-{run_id}");
-    let first_destination = format!("fixture-mh-order-{run_id}-first-destination");
+    let first_destination = format!("fixture-mh-order-{run_id}-cat:first-destination");
     let second_destination = format!("fixture-mh-order-{run_id}-second-destination");
 
     let first_revision = create_listpages_test_page(
@@ -1197,11 +1197,49 @@ async fn page_move_history_writer_records_rows_and_read_query_handles_slug_reuse
     .await;
     let second_page =
         get_page_move_history_fixture(&mut runner, site_id, &location).await;
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Id(second_page.page_id),
+    );
+    let second_edit_lease = common::acquire_page_edit_lease(
+        &runner,
+        site_id,
+        &json!(second_page.page_id),
+        ADMIN_USER_ID,
+    )
+    .await;
+    let second_edit = run_endpoint!(
+        runner,
+        page_edit,
+        json!({
+            "lease": second_edit_lease,
+            "site_id": site_id,
+            "page": second_page.page_id,
+            "last_revision_id": second_revision,
+            "revision_comments": "non-move writer control edit",
+            "user_id": ADMIN_USER_ID,
+            "title": "Move History Second Edited",
+            "wikitext": "second source edited",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    )
+    .expect("non-move control edit should create a revision");
+    let rows_after_control_edit = deepwell::models::page_move_history::Entity::find()
+        .filter(deepwell::models::page_move_history::Column::SiteId.eq(site_id))
+        .filter(
+            deepwell::models::page_move_history::Column::FromSlug.eq(location.clone()),
+        )
+        .count(runner.context().transaction())
+        .await
+        .expect("move-history row count should load");
+    assert_eq!(rows_after_control_edit, 1);
     let second_move = move_page_move_history_fixture(
         &mut runner,
         site_id,
         second_page.page_id,
-        second_revision,
+        second_edit.revision_id,
         &second_destination,
     )
     .await;
@@ -1209,6 +1247,16 @@ async fn page_move_history_writer_records_rows_and_read_query_handles_slug_reuse
     let category = CategoryService::get_or_create(runner.context(), site_id, "_default")
         .await
         .expect("default category should exist");
+    let first_destination_category = CategoryService::get_optional(
+        runner.context(),
+        site_id,
+        Reference::Slug(Cow::Borrowed(deepwell::utils::get_category_name(
+            &first_destination,
+        ))),
+    )
+    .await
+    .expect("destination category query should succeed")
+    .expect("category-changing move should create the destination category");
     let history =
         deepwell::services::page_move_history::PageMoveHistoryService::list_at_location(
             runner.context(),
@@ -1240,6 +1288,7 @@ async fn page_move_history_writer_records_rows_and_read_query_handles_slug_reuse
             && row.from_slug == location
             && row.to_slug == first_destination
             && row.from_category_id == category.category_id
+            && row.to_category_id == first_destination_category.category_id
     }));
 
     let moved_back = move_page_move_history_fixture(
