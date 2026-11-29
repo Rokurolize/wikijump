@@ -34,6 +34,7 @@ use crate::services::audit::{AuditEvent, AuditService, ObjectScope, PageThemeFie
 use crate::services::filter::{FilterClass, FilterType};
 use crate::services::moderation_review::ModerationReviewService;
 use crate::services::page_edit_lock;
+use crate::services::page_move_history::RecordPageMove;
 use crate::services::page_revision::{
     CreateFirstPageRevision, CreateFirstPageRevisionOutput, CreatePageRevision,
     CreatePageRevisionBody, CreatePageRevisionOutput, CreateResurrectionPageRevision,
@@ -42,7 +43,8 @@ use crate::services::page_revision::{
 use crate::services::permission::{PermissionService, PermissionTarget};
 use crate::services::{
     CategoryService, FilterService, PageEditLockService, PageLockService,
-    PageRevisionService, ParentService, TextBlockService, TextService,
+    PageMoveHistoryService, PageRevisionService, ParentService, TextBlockService,
+    TextService,
 };
 use crate::types::Maybe;
 use crate::types::{
@@ -1354,6 +1356,22 @@ WHERE page.site_id = $1
                 parser_errors,
                 ..
             }) => {
+                PageMoveHistoryService::record_move(
+                    ctx,
+                    RecordPageMove {
+                        site_id,
+                        page_id,
+                        revision_id,
+                        moved_by_user_id: user_id,
+                        from_category_id: locked_page.page_category_id,
+                        from_slug: &old_slug,
+                        to_category_id: category_id,
+                        to_slug: &new_slug,
+                    },
+                )
+                .await
+                .or_raise(make_error)?;
+
                 AuditService::log(
                     ctx,
                     ip_address,

@@ -112,6 +112,18 @@ impl RenderContext {
         }
     }
 
+    pub(super) fn missing_page(site_id: i64, category_id: Option<i64>) -> Self {
+        Self {
+            current_site_id: Some(site_id),
+            current_category_id: category_id,
+            current_page_id: None,
+            html_block_owner_slug: None,
+            text_block_page_id: None,
+            lifecycle: RenderLifecycle::Standalone,
+            suppress_nested_list_pages: false,
+        }
+    }
+
     pub(super) fn page(site_id: i64, category_id: i64, page_id: i64) -> Self {
         Self {
             current_site_id: Some(site_id),

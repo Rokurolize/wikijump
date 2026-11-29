@@ -23,6 +23,7 @@ mod admin_read_models;
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
+use ftml::data::PageInfo;
 use ftml::settings::WikitextSettings;
 use ftml::tree::{AttributeMap, Container, ContainerType, Element, Module, SyntaxTree};
 use regex::Regex;
@@ -30,10 +31,18 @@ use regex::Regex;
 use self::admin_read_models::{MANAGE_SITE_ADMIN_HTML, PETITION_ADMIN_ADMIN_HTML};
 use super::compat::CompatHtmlFragments;
 use super::literal_regions::LiteralRegionIndex;
+use super::module_arguments::wikidot_module_arguments;
+use super::service::{escape_list_pages_html_attr, escape_list_pages_html_text};
 use crate::error::prelude::Result;
 use crate::services::ServiceContext;
+use crate::services::category::CategoryService;
+use crate::services::page_move_history::{PageMoveHistoryEntry, PageMoveHistoryService};
 use crate::services::permission::{CheckPermissionContext, PermissionService};
-use crate::types::{Action, Permission, Resource};
+use crate::services::relation::{GetSiteMember, RelationService};
+use crate::types::{Action, Permission, Reference, Resource};
+use crate::utils::{get_category_name, trim_default};
+use time::format_description::well_known::Rfc3339;
+use wikidot_normalize::normalize;
 
 const CLONE_ANONYMOUS_HTML: &str =
     r#"<div class="error-block">You should be logged in to clone a site.</div>"#;
@@ -76,7 +85,7 @@ const MAX_SITE_UTILITY_MODULES_PER_RENDER: usize = 32;
 
 static SITE_UTILITY_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)\[\[module[ \t]+(?P<name>Clone|ManageSite|PetitionAdmin|SiteGrid)\b(?P<head>(?:[^\]"\r\n]+|"[^"\r\n]*")*)\]\]"#,
+        r#"(?i)\[\[module[ \t]+(?P<name>Clone|ManageSite|PetitionAdmin|PreviousPages|SiteGrid)\b(?P<head>(?:[^\]"\r\n]+|"[^"\r\n]*")*)\]\]"#,
     )
     .expect("site utility module expression is valid")
 });
@@ -98,6 +107,7 @@ pub(super) fn wikitext_requires_site_utility_runtime_render(wikitext: &str) -> b
                 name.as_str().eq_ignore_ascii_case("Clone")
                     || name.as_str().eq_ignore_ascii_case("ManageSite")
                     || name.as_str().eq_ignore_ascii_case("PetitionAdmin")
+                    || name.as_str().eq_ignore_ascii_case("PreviousPages")
             })
         })
 }
@@ -128,12 +138,121 @@ pub(crate) fn wikitext_has_manage_site_page_takeover(wikitext: &str) -> bool {
         })
 }
 
+fn previous_pages_location(page_info: &PageInfo<'_>, head: &str) -> Option<String> {
+    let arguments = wikidot_module_arguments(head)?;
+    if let Some(value) = arguments
+        .iter()
+        .rev()
+        .find(|argument| argument.key.eq_ignore_ascii_case("page"))
+        .map(|argument| argument.value.trim())
+    {
+        if value.is_empty() {
+            return None;
+        }
+        let mut slug = value.to_owned();
+        normalize(&mut slug);
+        let slug = trim_default(&slug).to_owned();
+        return (!slug.is_empty()).then_some(slug);
+    }
+
+    let page = page_info.page.trim();
+    if page.is_empty() {
+        return None;
+    }
+    Some(match page_info.category.as_deref() {
+        Some(category) => format!("{category}:{page}"),
+        None => page.to_owned(),
+    })
+}
+
+fn render_previous_pages_module_box(entries: &[PageMoveHistoryEntry]) -> String {
+    let mut output = String::from(
+        "\n        <div class=\"previous-pages-module\">\n            <h1>Pages previously at this location</h1>\n",
+    );
+    output.push_str(concat!(
+        "    <table class=\"form grid\" style=\"margin: 1em auto;\">\n",
+        "        <tr>\n",
+        "            <th>\n",
+        "                Page            </th>\n",
+        "            <th>\n",
+        "                Moved            </th>\n",
+        "        </tr>\n",
+    ));
+    for entry in entries {
+        let moved_at = entry.moved_at.format(&Rfc3339).unwrap_or_default();
+        output.push_str(concat!(
+            "                    <tr>\n",
+            "                <td>\n",
+            "                    <a href=\"/",
+        ));
+        output.push_str(&escape_list_pages_html_attr(&entry.current_slug));
+        output.push_str("\">");
+        output.push_str(&escape_list_pages_html_text(&entry.current_title));
+        output.push_str(r#"</a> <span style="color: #999">("#);
+        output.push_str(&escape_list_pages_html_text(&entry.current_slug));
+        output.push_str(concat!(
+            ")</span>\n",
+            "                </td>\n",
+            "                <td>\n",
+            "                    <time datetime=\"",
+        ));
+        output.push_str(&escape_list_pages_html_attr(&moved_at));
+        output.push_str("\">");
+        output.push_str(&escape_list_pages_html_text(&moved_at));
+        output.push_str(concat!(
+            "</time>\n",
+            "                </td>\n",
+            "            </tr>\n",
+        ));
+    }
+    output.push_str("            </table>\n    </div> \n");
+    output
+}
+
+async fn render_previous_pages_module(
+    ctx: &ServiceContext<'_>,
+    current_site_id: i64,
+    viewer_user_id: Option<i64>,
+    page_info: &PageInfo<'_>,
+    head: &str,
+) -> Result<Option<String>> {
+    let Some(location) = previous_pages_location(page_info, head) else {
+        return Ok(None);
+    };
+    let category_slug = get_category_name(&location);
+    let category = CategoryService::get_optional(
+        ctx,
+        current_site_id,
+        Reference::Slug(Cow::Borrowed(category_slug)),
+    )
+    .await?;
+    let entries = match category {
+        Some(category) => {
+            let history = PageMoveHistoryService::list_at_location(
+                ctx,
+                current_site_id,
+                category.category_id,
+                &location,
+                viewer_user_id,
+            )
+            .await?;
+            if history.scan_exceeded {
+                return Ok(None);
+            }
+            history.entries
+        }
+        None => Vec::new(),
+    };
+    Ok(Some(render_previous_pages_module_box(&entries)))
+}
+
 pub(super) async fn expand_site_utility_modules(
     ctx: &ServiceContext<'_>,
     wikitext: String,
     settings: &WikitextSettings,
     current_site_id: Option<i64>,
     viewer_user_id: Option<i64>,
+    page_info: &PageInfo<'_>,
     compat_html: &mut CompatHtmlFragments,
 ) -> Result<String> {
     if !settings.enable_page_syntax || !SITE_UTILITY_MODULE_REGEX.is_match(&wikitext) {
@@ -184,6 +303,7 @@ pub(super) async fn expand_site_utility_modules(
     let mut output = String::with_capacity(wikitext.len());
     let mut cursor = 0;
     let mut expanded_count = 0;
+    let mut previous_pages_member_visible = None;
     for captures in SITE_UTILITY_MODULE_REGEX.captures_iter(&wikitext) {
         let matched = captures
             .get(0)
@@ -201,36 +321,71 @@ pub(super) async fn expand_site_utility_modules(
         let head = captures.name("head").map_or("", |head| head.as_str());
         let is_standalone = head.trim().is_empty()
             && !opens_module_body(last_module_close_start, matched.end());
-        let rendered = if name.eq_ignore_ascii_case("Clone") {
+        let rendered: Option<String> = if name.eq_ignore_ascii_case("Clone") {
             (viewer_user_id.is_none() && head.trim().is_empty())
-                .then_some(CLONE_ANONYMOUS_HTML)
+                .then_some(CLONE_ANONYMOUS_HTML.to_owned())
         } else if name.eq_ignore_ascii_case("ManageSite") {
             match (is_standalone, viewer_user_id, viewer_can_edit_site) {
-                (true, None, _) => Some(MANAGE_SITE_ANONYMOUS_HTML),
-                (true, Some(_), Some(false)) => Some(MANAGE_SITE_NON_ADMIN_HTML),
-                (true, Some(_), Some(true)) => Some(MANAGE_SITE_ADMIN_HTML),
+                (true, None, _) => Some(MANAGE_SITE_ANONYMOUS_HTML.to_owned()),
+                (true, Some(_), Some(false)) => {
+                    Some(MANAGE_SITE_NON_ADMIN_HTML.to_owned())
+                }
+                (true, Some(_), Some(true)) => Some(MANAGE_SITE_ADMIN_HTML.to_owned()),
                 _ => None,
             }
         } else if name.eq_ignore_ascii_case("PetitionAdmin") {
             match (is_standalone, viewer_user_id, viewer_can_edit_site) {
                 (true, None, _) | (true, Some(_), Some(false)) => {
-                    Some(PETITION_ADMIN_ANONYMOUS_HTML)
+                    Some(PETITION_ADMIN_ANONYMOUS_HTML.to_owned())
                 }
-                (true, Some(_), Some(true)) => Some(PETITION_ADMIN_ADMIN_HTML),
+                (true, Some(_), Some(true)) => Some(PETITION_ADMIN_ADMIN_HTML.to_owned()),
                 _ => None,
+            }
+        } else if name.eq_ignore_ascii_case("PreviousPages") {
+            let Some(site_id) = current_site_id else {
+                continue;
+            };
+            let visible = match previous_pages_member_visible {
+                Some(visible) => visible,
+                None => {
+                    let visible = match viewer_user_id {
+                        Some(user_id) => {
+                            RelationService::site_member_exists(
+                                ctx,
+                                GetSiteMember { site_id, user_id },
+                            )
+                            .await?
+                        }
+                        None => false,
+                    };
+                    previous_pages_member_visible = Some(visible);
+                    visible
+                }
+            };
+            if !visible {
+                Some(String::new())
+            } else {
+                render_previous_pages_module(
+                    ctx,
+                    site_id,
+                    viewer_user_id,
+                    page_info,
+                    head,
+                )
+                .await?
             }
         } else {
             debug_assert!(name.eq_ignore_ascii_case("SiteGrid"));
             (head.trim().is_empty()
                 && !opens_module_body(last_module_close_start, matched.end()))
-            .then_some(SITE_GRID_EMPTY_HTML)
+            .then_some(SITE_GRID_EMPTY_HTML.to_owned())
         };
         let Some(rendered) = rendered else {
             continue;
         };
 
         output.push_str(&wikitext[cursor..matched.start()]);
-        output.push_str(&compat_html.push_block_html(rendered.to_owned()));
+        output.push_str(&compat_html.push_block_html(rendered));
         cursor = matched.end();
         expanded_count += 1;
     }

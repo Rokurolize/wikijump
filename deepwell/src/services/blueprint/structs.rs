@@ -20,7 +20,7 @@
 
 use crate::services::render::RenderOutput;
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy)]
 #[serde(rename_all = "kebab-case")]
 pub enum BlueprintPageType {
     Template,
