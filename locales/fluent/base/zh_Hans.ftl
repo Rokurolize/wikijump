@@ -321,6 +321,34 @@ account-settings =
     .delete-account = 删除账号
     .delete-account-warning = 删除账号是永久性的。您的维基将继续托管。我们会向您的账号邮箱发送确认链接。请打开链接，然后用密码确认。
 
+### Private messages
+
+private-messages =
+    .compose = 撰写消息
+    .drafts = 草稿
+    .edit-draft = 编辑草稿
+    .reply = 回复
+    .recipients = 收件人
+    .recipients-help = 输入账户用户名，用逗号分隔。
+    .subject = 主题
+    .body = 消息
+    .from = 发件人
+    .to = 收件人
+    .date = 日期
+    .open = 打开
+    .back = 返回
+    .unread = 未读
+    .read = 已读
+    .inbox-empty = 没有收到的消息。
+    .sent-empty = 没有已发送的消息。
+    .drafts-empty = 没有草稿。
+    .missing = 此消息或草稿不可用。
+    .error-recipients = 请输入至少一个收件人。
+    .error-recipient-missing = 一个或多个收件人没有本地账户。
+    .error-recipient-imported = 一个或多个收件人是没有本地账户的已导入 Wikidot 身份，无法接收私信。
+    .error-subject = 请输入主题。
+    .error-body = 请输入消息正文。
+    .error-send = 无法发送消息。
 user-display-preferences =
   .color-scheme = 配色方案
   .color-scheme-system = 跟随系统

@@ -322,6 +322,34 @@ account-settings =
     .delete-account = アカウントの削除
     .delete-account-warning = アカウントの削除は取り消せません。あなたのウィキは引き続き運営されます。確認リンクをアカウントのメールアドレス宛に送信します。リンクを開き、パスワードで確認してください。
 
+### Private messages
+
+private-messages =
+    .compose = メッセージを作成
+    .drafts = 下書き
+    .edit-draft = 下書きを編集
+    .reply = 返信
+    .recipients = 宛先
+    .recipients-help = アカウントのユーザー名をカンマ区切りで入力してください。
+    .subject = 件名
+    .body = メッセージ
+    .from = 差出人
+    .to = 宛先
+    .date = 日時
+    .open = 開く
+    .back = 戻る
+    .unread = 未読
+    .read = 既読
+    .inbox-empty = 受信したメッセージはありません。
+    .sent-empty = 送信したメッセージはありません。
+    .drafts-empty = 下書きはありません。
+    .missing = このメッセージまたは下書きは利用できません。
+    .error-recipients = 宛先を1人以上入力してください。
+    .error-recipient-missing = 一部の宛先にローカルアカウントがありません。
+    .error-recipient-imported = 一部の宛先はローカルアカウントを持たないインポート済み Wikidot ID のため、プライベートメッセージを受信できません。
+    .error-subject = 件名を入力してください。
+    .error-body = 本文を入力してください。
+    .error-send = メッセージを送信できませんでした。
 user-display-preferences =
   .color-scheme = 配色
   .color-scheme-system = システムに従う

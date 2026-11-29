@@ -18,7 +18,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::structs::{CreateMessageDraft, DraftRecipients, UpdateMessageDraft};
+use super::structs::{
+    CreateMessageDraft, DraftRecipients, ListUserMessages, MessageDraftListView,
+    MessageDraftView, MessageListView, MessageRecipientView, MessageSummaryView,
+    MessageUserView, MessageView, UpdateMessageDraft,
+};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::message::{self, Entity as Message, Model as MessageModel};
 use crate::models::message_draft::{
@@ -41,7 +45,11 @@ use ftml::layout::Layout;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use pastey::paste;
 use sea_orm::DatabaseTransaction;
-use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set,
+};
+use std::collections::BTreeSet;
 
 #[derive(Debug)]
 pub struct MessageService;
@@ -691,6 +699,357 @@ impl MessageService {
         Ok(model.is_some())
     }
 
+    pub async fn list_inbox(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        input: ListUserMessages,
+    ) -> Result<MessageListView> {
+        Self::list_messages(ctx, user_id, input, MessageListKind::Inbox).await
+    }
+
+    pub async fn list_sent(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        input: ListUserMessages,
+    ) -> Result<MessageListView> {
+        Self::list_messages(ctx, user_id, input, MessageListKind::Sent).await
+    }
+
+    async fn list_messages(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        input: ListUserMessages,
+        kind: MessageListKind,
+    ) -> Result<MessageListView> {
+        let make_error = || {
+            Error::new(
+                format!("failed to list messages for user ID {user_id}"),
+                ErrorType::Message,
+            )
+        };
+        let limit = input.limit.unwrap_or(25).clamp(1, 100);
+        let offset = input.offset.unwrap_or(0);
+        let txn = ctx.transaction();
+        let filter = || {
+            let mut condition = Condition::all()
+                .add(message::Column::UserId.eq(user_id))
+                .add(message::Column::FlagTrash.eq(false));
+            match kind {
+                MessageListKind::Inbox => {
+                    condition = condition.add(message::Column::FlagInbox.eq(true));
+                }
+                MessageListKind::Sent => {
+                    condition = condition.add(message::Column::FlagOutbox.eq(true));
+                }
+            }
+            condition
+        };
+        let total = Message::find()
+            .filter(filter())
+            .count(txn)
+            .await
+            .or_raise(make_error)?;
+        let rows = Message::find()
+            .filter(filter())
+            .order_by_desc(message::Column::InternalId)
+            .offset(offset)
+            .limit(limit)
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+
+        let record_ids = rows
+            .iter()
+            .map(|row| row.record_id.clone())
+            .collect::<Vec<_>>();
+        let records = if record_ids.is_empty() {
+            Vec::new()
+        } else {
+            MessageRecord::find()
+                .filter(message_record::Column::ExternalId.is_in(record_ids))
+                .all(txn)
+                .await
+                .or_raise(make_error)?
+        };
+        let mut records = records
+            .into_iter()
+            .map(|record| (record.external_id.clone(), record))
+            .collect::<std::collections::BTreeMap<_, _>>();
+
+        let mut messages = Vec::with_capacity(rows.len());
+        for row in rows {
+            let Some(record) = records.remove(&row.record_id) else {
+                return Err(make_error().into());
+            };
+            let recipients = Self::recipient_views_for_record(
+                ctx,
+                &row.record_id,
+                user_id,
+                record.sender_id == user_id,
+            )
+            .await
+            .or_raise(make_error)?;
+            messages.push(
+                Self::message_summary(ctx, row, record, recipients)
+                    .await
+                    .or_raise(make_error)?,
+            );
+        }
+
+        Ok(MessageListView {
+            messages,
+            total,
+            offset,
+            limit,
+        })
+    }
+
+    pub async fn get_message_view(
+        ctx: &ServiceContext<'_>,
+        record_id: &str,
+        user_id: i64,
+    ) -> Result<MessageView> {
+        let row = Self::get_message_optional(ctx, record_id, user_id)
+            .await
+            .or_raise(|| Self::message_not_found("requested", record_id))?
+            .ok_or_else(|| Self::message_not_found("requested", record_id))?;
+        let record = Self::get_record_optional(ctx, record_id)
+            .await
+            .or_raise(|| Self::message_not_found("requested", record_id))?
+            .ok_or_else(|| Self::message_not_found("requested", record_id))?;
+        let recipients = Self::recipient_views_for_record(
+            ctx,
+            record_id,
+            user_id,
+            record.sender_id == user_id,
+        )
+        .await
+        .or_raise(|| Self::message_not_found("requested", record_id))?;
+        let summary = Self::message_summary(ctx, row, record.clone(), recipients)
+            .await
+            .or_raise(|| Self::message_not_found("requested", record_id))?;
+        let body_html = TextService::get(ctx, &record.compiled_hash)
+            .await
+            .or_raise(|| Self::message_not_found("requested", record_id))?;
+
+        Ok(MessageView { summary, body_html })
+    }
+
+    async fn message_summary(
+        ctx: &ServiceContext<'_>,
+        row: MessageModel,
+        record: MessageRecordModel,
+        recipients: Vec<MessageRecipientView>,
+    ) -> Result<MessageSummaryView> {
+        let sender_ids = BTreeSet::from([record.sender_id]);
+        let mut identities =
+            UserService::get_public_identities_or_tombstones(ctx, &sender_ids).await?;
+        let identity = identities.remove(&record.sender_id).flatten();
+        Ok(MessageSummaryView {
+            record_id: row.record_id,
+            sender: MessageUserView {
+                user_id: record.sender_id,
+                user_name: identity
+                    .as_ref()
+                    .map(|identity| identity.user_name.to_string()),
+                user_slug: identity
+                    .as_ref()
+                    .map(|identity| identity.user_slug.to_string()),
+            },
+            recipients,
+            subject: record.subject,
+            created_at: record.created_at,
+            drafted_at: record.drafted_at,
+            flag_read: row.flag_read,
+            flag_inbox: row.flag_inbox,
+            flag_outbox: row.flag_outbox,
+            flag_self: row.flag_self,
+            flag_trash: row.flag_trash,
+            flag_star: row.flag_star,
+            tags: row.tags,
+            reply_to: record.reply_to,
+            forwarded_from: record.forwarded_from,
+        })
+    }
+
+    async fn recipient_views_for_record(
+        ctx: &ServiceContext<'_>,
+        record_id: &str,
+        viewer_user_id: i64,
+        viewer_is_sender: bool,
+    ) -> Result<Vec<MessageRecipientView>> {
+        let txn = ctx.transaction();
+        let recipients = MessageRecipient::find()
+            .filter(message_recipient::Column::RecordId.eq(record_id))
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to get recipients for message record ID {record_id}"),
+                    ErrorType::MessageRecord,
+                )
+            })?;
+        Self::recipient_views(
+            ctx,
+            recipients
+                .into_iter()
+                .filter(|recipient| {
+                    recipient.recipient_type != MessageRecipientType::Bcc
+                        || viewer_is_sender
+                        || recipient.recipient_id == viewer_user_id
+                })
+                .map(|recipient| (recipient.recipient_id, recipient.recipient_type))
+                .collect(),
+        )
+        .await
+    }
+
+    async fn recipient_views(
+        ctx: &ServiceContext<'_>,
+        recipients: Vec<(i64, MessageRecipientType)>,
+    ) -> Result<Vec<MessageRecipientView>> {
+        let user_ids = recipients
+            .iter()
+            .map(|(user_id, _)| *user_id)
+            .collect::<BTreeSet<_>>();
+        let mut identities =
+            UserService::get_public_identities_or_tombstones(ctx, &user_ids).await?;
+        let mut views = Vec::with_capacity(recipients.len());
+        for (user_id, recipient_type) in recipients {
+            let identity = identities.remove(&user_id).flatten();
+            views.push(MessageRecipientView {
+                user_id,
+                user_name: identity
+                    .as_ref()
+                    .map(|identity| identity.user_name.to_string()),
+                user_slug: identity
+                    .as_ref()
+                    .map(|identity| identity.user_slug.to_string()),
+                recipient_type,
+            });
+        }
+        Ok(views)
+    }
+
+    pub async fn list_drafts(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        input: ListUserMessages,
+    ) -> Result<MessageDraftListView> {
+        let make_error = || {
+            Error::new(
+                format!("failed to list message drafts for user ID {user_id}"),
+                ErrorType::MessageDraft,
+            )
+        };
+        let limit = input.limit.unwrap_or(25).clamp(1, 100);
+        let offset = input.offset.unwrap_or(0);
+        let txn = ctx.transaction();
+        let filter = || Condition::all().add(message_draft::Column::UserId.eq(user_id));
+        let total = MessageDraft::find()
+            .filter(filter())
+            .count(txn)
+            .await
+            .or_raise(make_error)?;
+        let drafts = MessageDraft::find()
+            .filter(filter())
+            .order_by_desc(message_draft::Column::CreatedAt)
+            .offset(offset)
+            .limit(limit)
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+
+        let mut views = Vec::with_capacity(drafts.len());
+        for draft in drafts {
+            views.push(Self::draft_view(ctx, draft).await.or_raise(make_error)?);
+        }
+
+        Ok(MessageDraftListView {
+            drafts: views,
+            total,
+            offset,
+            limit,
+        })
+    }
+
+    pub async fn get_draft_view(
+        ctx: &ServiceContext<'_>,
+        draft_id: &str,
+        user_id: i64,
+    ) -> Result<MessageDraftView> {
+        let draft = Self::get_draft_optional(ctx, draft_id)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "the requested message draft with ID {draft_id} does not exist"
+                    ),
+                    ErrorType::MessageDraftNotFound,
+                )
+            })?
+            .filter(|draft| draft.user_id == user_id)
+            .ok_or_else(|| {
+                Error::new(
+                    format!(
+                        "the requested message draft with ID {draft_id} does not exist"
+                    ),
+                    ErrorType::MessageDraftNotFound,
+                )
+            })?;
+        Self::draft_view(ctx, draft).await.or_raise(|| {
+            Error::new(
+                format!("the requested message draft with ID {draft_id} does not exist"),
+                ErrorType::MessageDraftNotFound,
+            )
+        })
+    }
+
+    async fn draft_view(
+        ctx: &ServiceContext<'_>,
+        draft: MessageDraftModel,
+    ) -> Result<MessageDraftView> {
+        let recipients: DraftRecipients = serde_json::from_value(draft.recipients)
+            .or_raise(|| {
+                Error::new(
+                    "failed to decode message draft recipients",
+                    ErrorType::MessageDraft,
+                )
+            })?;
+        let recipient_ids = recipients
+            .regular
+            .iter()
+            .copied()
+            .map(|user_id| (user_id, MessageRecipientType::Regular))
+            .chain(
+                recipients
+                    .carbon_copy
+                    .iter()
+                    .copied()
+                    .map(|user_id| (user_id, MessageRecipientType::Cc)),
+            )
+            .chain(
+                recipients
+                    .blind_carbon_copy
+                    .iter()
+                    .copied()
+                    .map(|user_id| (user_id, MessageRecipientType::Bcc)),
+            )
+            .collect();
+        let recipients = Self::recipient_views(ctx, recipient_ids).await?;
+        let wikitext = TextService::get(ctx, &draft.wikitext_hash).await?;
+        Ok(MessageDraftView {
+            message_draft_id: draft.external_id,
+            created_at: draft.created_at,
+            updated_at: draft.updated_at,
+            recipients,
+            subject: draft.subject,
+            wikitext,
+            reply_to: draft.reply_to,
+            forwarded_from: draft.forwarded_from,
+        })
+    }
+
     async fn render(
         ctx: &ServiceContext<'_>,
         wikitext: String,
@@ -719,6 +1078,12 @@ impl MessageService {
 
         Ok(output)
     }
+}
+
+#[derive(Debug, Copy, Clone)]
+enum MessageListKind {
+    Inbox,
+    Sent,
 }
 
 #[derive(Debug)]

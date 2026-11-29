@@ -40,7 +40,7 @@ export interface UserGetOutput {
 }
 
 export async function userGet(
-  userId: number,
+  userId: number | string,
   requestContext: RequestContext = {}
 ): Promise<Nullable<UserGetOutput>> {
   return client.request("user_get", { user: userId }, requestContext)

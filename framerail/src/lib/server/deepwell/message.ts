@@ -1,0 +1,175 @@
+import { client } from "$lib/server/deepwell"
+
+import type { RequestContext } from "../request-context"
+
+export type MessageRecipientType = "regular" | "cc" | "bcc"
+
+export interface MessageUserView {
+  user_id: number
+  user_name: string | null
+  user_slug: string | null
+}
+
+export interface MessageRecipientView extends MessageUserView {
+  recipient_type: MessageRecipientType
+}
+
+export interface MessageSummaryView {
+  record_id: string
+  sender: MessageUserView
+  recipients: MessageRecipientView[]
+  subject: string
+  created_at: string
+  drafted_at: string
+  flag_read: boolean
+  flag_inbox: boolean
+  flag_outbox: boolean
+  flag_self: boolean
+  flag_trash: boolean
+  flag_star: boolean
+  tags: string[]
+  reply_to: string | null
+  forwarded_from: string | null
+}
+
+export interface MessageListView {
+  messages: MessageSummaryView[]
+  total: number
+  offset: number
+  limit: number
+}
+
+export interface MessageView extends MessageSummaryView {
+  body_html: string
+}
+
+export interface MessageDraftView {
+  message_draft_id: string
+  created_at: string
+  updated_at: string | null
+  recipients: MessageRecipientView[]
+  subject: string
+  wikitext: string
+  reply_to: string | null
+  forwarded_from: string | null
+}
+
+export interface MessageDraftListView {
+  drafts: MessageDraftView[]
+  total: number
+  offset: number
+  limit: number
+}
+
+export interface MessageDraftModel {
+  external_id: string
+  user_id: number
+  subject: string
+  reply_to: string | null
+  forwarded_from: string | null
+}
+
+export interface MessageRecordModel {
+  external_id: string
+  sender_id: number
+  subject: string
+}
+
+const listParams = { offset: 0, limit: 100 }
+
+export async function messageInboxList(
+  context: RequestContext
+): Promise<MessageListView> {
+  return client.request("message_inbox_list", listParams, context)
+}
+
+export async function messageSentList(context: RequestContext): Promise<MessageListView> {
+  return client.request("message_sent_list", listParams, context)
+}
+
+export async function messageDraftList(
+  context: RequestContext
+): Promise<MessageDraftListView> {
+  return client.request("message_draft_list", listParams, context)
+}
+
+export async function messageGet(
+  recordId: string,
+  context: RequestContext
+): Promise<MessageView> {
+  return client.request("message_get", { record_id: recordId }, context)
+}
+
+export async function messageDraftGet(
+  draftId: string,
+  context: RequestContext
+): Promise<MessageDraftView> {
+  return client.request("message_draft_get", { message_draft_id: draftId }, context)
+}
+
+export async function messageDraftCreate(
+  input: {
+    userId: number
+    recipients: number[]
+    locale: string
+    subject: string
+    wikitext: string
+    replyTo?: string | null
+  },
+  context: RequestContext
+): Promise<MessageDraftModel> {
+  return client.request(
+    "message_draft_create",
+    {
+      user_id: input.userId,
+      recipients: input.recipients,
+      carbon_copy: [],
+      blind_carbon_copy: [],
+      locale: input.locale,
+      subject: input.subject,
+      wikitext: input.wikitext,
+      reply_to: input.replyTo ?? null,
+      forwarded_from: null
+    },
+    context
+  )
+}
+
+export async function messageDraftEdit(
+  input: {
+    draftId: string
+    recipients: number[]
+    locale: string
+    subject: string
+    wikitext: string
+  },
+  context: RequestContext
+): Promise<MessageDraftModel> {
+  return client.request(
+    "message_draft_edit",
+    {
+      message_draft_id: input.draftId,
+      recipients: input.recipients,
+      carbon_copy: [],
+      blind_carbon_copy: [],
+      locale: input.locale,
+      subject: input.subject,
+      wikitext: input.wikitext
+    },
+    context
+  )
+}
+
+export async function messageDraftSend(
+  draftId: string,
+  context: RequestContext
+): Promise<MessageRecordModel> {
+  return client.request("message_draft_send", { message_draft_id: draftId }, context)
+}
+
+export async function messageDraftDelete(
+  draftId: string,
+  context: RequestContext
+): Promise<void> {
+  return client.request("message_draft_delete", { message_draft_id: draftId }, context)
+}

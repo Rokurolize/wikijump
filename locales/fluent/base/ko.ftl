@@ -322,6 +322,34 @@ account-settings =
     .delete-account = 계정 삭제
     .delete-account-warning = 계정 삭제는 영구적입니다. 내 위키는 계속 호스팅됩니다. 계정 이메일 주소로 확인 링크를 보내드립니다. 링크를 연 뒤 비밀번호로 확인해 주세요.
 
+### Private messages
+
+private-messages =
+    .compose = 메시지 작성
+    .drafts = 임시 보관함
+    .edit-draft = 임시 저장 편집
+    .reply = 답장
+    .recipients = 받는 사람
+    .recipients-help = 계정 사용자 이름을 쉼표로 구분해 입력하세요.
+    .subject = 제목
+    .body = 메시지
+    .from = 보낸 사람
+    .to = 받는 사람
+    .date = 날짜
+    .open = 열기
+    .back = 뒤로
+    .unread = 읽지 않음
+    .read = 읽음
+    .inbox-empty = 받은 메시지가 없습니다.
+    .sent-empty = 보낸 메시지가 없습니다.
+    .drafts-empty = 임시 저장된 메시지가 없습니다.
+    .missing = 이 메시지 또는 임시 저장을 사용할 수 없습니다.
+    .error-recipients = 받는 사람을 한 명 이상 입력하세요.
+    .error-recipient-missing = 하나 이상의 받는 사람에게 로컬 계정이 없습니다.
+    .error-recipient-imported = 하나 이상의 받는 사람은 로컬 계정이 없는 가져온 Wikidot ID라서 비공개 메시지를 받을 수 없습니다.
+    .error-subject = 제목을 입력하세요.
+    .error-body = 메시지 본문을 입력하세요.
+    .error-send = 메시지를 보낼 수 없습니다.
 user-display-preferences =
   .color-scheme = 색상 모드
   .color-scheme-system = 시스템 설정 따르기

@@ -584,3 +584,176 @@ async fn message_reference_drafts_require_sender_or_recipient_access() {
         "unauthorized and absent forward targets must have the same public error",
     );
 }
+
+#[tokio::test]
+async fn message_read_views_list_owned_messages_and_hide_foreign_records() {
+    const UNRELATED_USER_ID: i64 = -6;
+    const ABSENT_MESSAGE_ID: &str = "c00000000000000000000000";
+
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params("Readable subject", "Readable **body**"),
+    );
+    let draft_view = run_endpoint!(
+        runner,
+        message_draft_get,
+        json!({"message_draft_id": draft.external_id}),
+    );
+    assert_eq!(draft_view.message_draft_id, draft.external_id);
+    assert_eq!(draft_view.wikitext, "Readable **body**");
+    assert_eq!(draft_view.recipients.len(), 1);
+    assert_eq!(draft_view.recipients[0].user_id, SAMPLE_USER_ID);
+
+    let draft_list = run_endpoint!(
+        runner,
+        message_draft_list,
+        json!({"offset": 0, "limit": 10}),
+    );
+    assert!(
+        draft_list
+            .drafts
+            .iter()
+            .any(|listed| listed.message_draft_id == draft.external_id),
+    );
+
+    let record = run_endpoint!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": draft.external_id}),
+    );
+
+    let sent =
+        run_endpoint!(runner, message_sent_list, json!({"offset": 0, "limit": 10}),);
+    let sent_message = sent
+        .messages
+        .iter()
+        .find(|message| message.record_id == record.external_id)
+        .expect("sender should see the record in the sent list");
+    assert!(sent_message.flag_outbox);
+    assert_eq!(sent_message.sender.user_id, ADMIN_USER_ID);
+    assert_eq!(sent_message.recipients[0].user_id, SAMPLE_USER_ID);
+
+    let sender_view = run_endpoint!(
+        runner,
+        message_get,
+        json!({"record_id": record.external_id}),
+    );
+    assert!(sender_view.body_html.contains("<strong>body</strong>"));
+    assert_eq!(sender_view.summary.subject, "Readable subject");
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(SAMPLE_USER_ID),
+        ..Default::default()
+    });
+    let inbox = run_endpoint!(
+        runner,
+        message_inbox_list,
+        json!({"offset": 0, "limit": 10}),
+    );
+    let inbox_message = inbox
+        .messages
+        .iter()
+        .find(|message| message.record_id == record.external_id)
+        .expect("recipient should see the record in the inbox");
+    assert!(inbox_message.flag_inbox);
+    assert!(!inbox_message.flag_read);
+
+    let recipient_view = run_endpoint!(
+        runner,
+        message_get,
+        json!({"record_id": record.external_id}),
+    );
+    assert_eq!(recipient_view.summary.record_id, record.external_id);
+    assert!(!recipient_view.summary.flag_read);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(UNRELATED_USER_ID),
+        ..Default::default()
+    });
+    let foreign_error = run_endpoint_err!(
+        runner,
+        message_get,
+        json!({"record_id": record.external_id}),
+    );
+    let absent_error =
+        run_endpoint_err!(runner, message_get, json!({"record_id": ABSENT_MESSAGE_ID}),);
+    let foreign_rpc_error = exn_error_to_rpc_error(foreign_error);
+    let absent_rpc_error = exn_error_to_rpc_error(absent_error);
+    assert_eq!(
+        foreign_rpc_error.code(),
+        absent_rpc_error.code(),
+        "foreign and absent messages must have the same public error code",
+    );
+    assert_eq!(
+        foreign_rpc_error.message(),
+        absent_rpc_error.message(),
+        "foreign and absent messages must have the same public error message",
+    );
+
+    let foreign_inbox = run_endpoint!(
+        runner,
+        message_inbox_list,
+        json!({"offset": 0, "limit": 100}),
+    );
+    assert!(
+        foreign_inbox
+            .messages
+            .iter()
+            .all(|message| message.record_id != record.external_id),
+    );
+}
+
+#[tokio::test]
+async fn message_draft_read_views_do_not_reveal_foreign_drafts() {
+    const UNRELATED_USER_ID: i64 = -6;
+    const ABSENT_DRAFT_ID: &str = "c00000000000000000000000";
+
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params("Private readable draft", "Private readable body"),
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(UNRELATED_USER_ID),
+        ..Default::default()
+    });
+    let foreign_error = run_endpoint_err!(
+        runner,
+        message_draft_get,
+        json!({"message_draft_id": draft.external_id}),
+    );
+    let absent_error = run_endpoint_err!(
+        runner,
+        message_draft_get,
+        json!({"message_draft_id": ABSENT_DRAFT_ID}),
+    );
+    let foreign_rpc_error = exn_error_to_rpc_error(foreign_error);
+    let absent_rpc_error = exn_error_to_rpc_error(absent_error);
+    assert_eq!(foreign_rpc_error.code(), absent_rpc_error.code(),);
+    assert_eq!(foreign_rpc_error.message(), absent_rpc_error.message(),);
+
+    let foreign_drafts = run_endpoint!(
+        runner,
+        message_draft_list,
+        json!({"offset": 0, "limit": 100}),
+    );
+    assert!(
+        foreign_drafts
+            .drafts
+            .iter()
+            .all(|listed| listed.message_draft_id != draft.external_id),
+    );
+}

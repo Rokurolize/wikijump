@@ -80,6 +80,14 @@
         >
           {data.abuseReportControl.label}
         </a>
+      {:else}
+        <a
+          href={resolve(`-/messages/compose?to=${encodeURIComponent(data.user.slug)}`)}
+          data-action="write-private-message"
+          data-target-user-id={data.user.userId}
+        >
+          {data.privateMessageControl.label}
+        </a>
       {/if}
 
       <h1 class="profile-title">
