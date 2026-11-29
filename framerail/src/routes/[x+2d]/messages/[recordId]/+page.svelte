@@ -49,7 +49,9 @@
     <p>
       <a
         class="private-message-reply"
-        href={`${resolve("-/messages/compose")}?replyTo=${data.message.record_id}&to=${encodeURIComponent(data.message.sender.user_slug ?? "")}`}
+        href={resolve(
+          `-/messages/compose?replyTo=${data.message.record_id}&to=${encodeURIComponent(data.message.sender.user_slug ?? "")}`
+        )}
       >
         {data.internationalization?.["private-messages.reply"]}
       </a>

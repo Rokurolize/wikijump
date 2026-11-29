@@ -82,7 +82,7 @@
         </a>
       {:else}
         <a
-          href={`${resolve("-/messages/compose")}?to=${encodeURIComponent(data.user.slug)}`}
+          href={resolve(`-/messages/compose?to=${encodeURIComponent(data.user.slug)}`)}
           data-action="write-private-message"
           data-target-user-id={data.user.userId}
         >
