@@ -536,9 +536,9 @@ fn object_id_condition(
         .add(column.eq(id))
 }
 
-fn apply_audit_query<'a>(
+fn apply_audit_query(
     mut select: sea_orm::Select<AuditLog>,
-    query: &'a AuditLogQuery,
+    query: &AuditLogQuery,
 ) -> sea_orm::Select<AuditLog> {
     select = select.filter(scope_condition(&query.scope));
 
