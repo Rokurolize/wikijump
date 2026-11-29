@@ -308,9 +308,10 @@ editor-lease-dialog-title = Blokada edycji strony
 
 ### Account settings entry points
 
-account-settings.heading = Bezpieczeństwo konta
-account-settings.email-verified = Twój adres e-mail został zweryfikowany.
-account-settings.email-not-verified = Twój adres e-mail nie został zweryfikowany.
-account-settings.password-reset-note = Jeśli zapomniałeś hasła, poproś o link do jego resetowania.
-account-settings.delete-account = Usuń konto
-account-settings.delete-account-warning = Usunięcie konta jest trwałe. Twoje wiki pozostaną hostowane. Wyślemy link potwierdzający na adres e-mail przypisany do konta. Otwórz go, a następnie potwierdź hasłem.
+account-settings =
+    .heading = Bezpieczeństwo konta
+    .email-verified = Twój adres e-mail został zweryfikowany.
+    .email-not-verified = Twój adres e-mail nie został zweryfikowany.
+    .password-reset-note = Jeśli zapomniałeś hasła, poproś o link do jego resetowania.
+    .delete-account = Usuń konto
+    .delete-account-warning = Usunięcie konta jest trwałe. Twoje wiki pozostaną hostowane. Wyślemy link potwierdzający na adres e-mail przypisany do konta. Otwórz go, a następnie potwierdź hasłem.

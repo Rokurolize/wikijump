@@ -308,9 +308,10 @@ editor-lease-dialog-title = ページの編集ロック
 
 ### Account settings entry points
 
-account-settings.heading = アカウントのセキュリティ
-account-settings.email-verified = メールアドレスは確認済みです。
-account-settings.email-not-verified = メールアドレスは未確認です。
-account-settings.password-reset-note = パスワードを忘れた場合は、パスワード再設定用のリンクを要求できます。
-account-settings.delete-account = アカウントの削除
-account-settings.delete-account-warning = アカウントの削除は取り消せません。あなたのウィキは引き続き運営されます。確認リンクをアカウントのメールアドレス宛に送信します。リンクを開き、パスワードで確認してください。
+account-settings =
+    .heading = アカウントのセキュリティ
+    .email-verified = メールアドレスは確認済みです。
+    .email-not-verified = メールアドレスは未確認です。
+    .password-reset-note = パスワードを忘れた場合は、パスワード再設定用のリンクを要求できます。
+    .delete-account = アカウントの削除
+    .delete-account-warning = アカウントの削除は取り消せません。あなたのウィキは引き続き運営されます。確認リンクをアカウントのメールアドレス宛に送信します。リンクを開き、パスワードで確認してください。

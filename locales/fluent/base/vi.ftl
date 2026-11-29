@@ -308,9 +308,10 @@ editor-lease-dialog-title = Khóa chỉnh sửa trang
 
 ### Account settings entry points
 
-account-settings.heading = Bảo mật tài khoản
-account-settings.email-verified = Địa chỉ email của bạn đã được xác minh.
-account-settings.email-not-verified = Địa chỉ email của bạn chưa được xác minh.
-account-settings.password-reset-note = Yêu cầu liên kết đặt lại mật khẩu nếu bạn quên mật khẩu.
-account-settings.delete-account = Xóa tài khoản
-account-settings.delete-account-warning = Việc xóa tài khoản là vĩnh viễn. Các wiki của bạn vẫn được lưu trữ. Chúng tôi sẽ gửi liên kết xác nhận đến địa chỉ email của tài khoản. Hãy mở liên kết, sau đó xác nhận bằng mật khẩu của bạn.
+account-settings =
+    .heading = Bảo mật tài khoản
+    .email-verified = Địa chỉ email của bạn đã được xác minh.
+    .email-not-verified = Địa chỉ email của bạn chưa được xác minh.
+    .password-reset-note = Yêu cầu liên kết đặt lại mật khẩu nếu bạn quên mật khẩu.
+    .delete-account = Xóa tài khoản
+    .delete-account-warning = Việc xóa tài khoản là vĩnh viễn. Các wiki của bạn vẫn được lưu trữ. Chúng tôi sẽ gửi liên kết xác nhận đến địa chỉ email của tài khoản. Hãy mở liên kết, sau đó xác nhận bằng mật khẩu của bạn.
