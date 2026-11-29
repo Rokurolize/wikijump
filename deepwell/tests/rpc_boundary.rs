@@ -630,13 +630,14 @@ async fn production_filter_rejection_audit_survives_endpoint_rollback() {
         "the seeded wikidot user filter must reject registration: {rejected}",
     );
     assert_eq!(rejected["error"]["code"], json!(5100));
-    assert_eq!(rejected["error"]["data"]["field"], json!("name"));
-    assert_eq!(rejected["error"]["data"]["value"], json!(blocked_name),);
+    let filter_error_data = rejected["error"]["data"]["extra"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["field"].is_string()))
+        .unwrap_or_else(|| panic!("filter failure payload is missing: {rejected}"));
+    assert_eq!(filter_error_data["field"], json!("name"));
+    assert_eq!(filter_error_data["value"], json!(blocked_name));
     assert!(
-        rejected["error"]["data"]["failed_count"]
-            .as_u64()
-            .unwrap_or(0)
-            >= 1,
+        filter_error_data["failed_count"].as_u64().unwrap_or(0) >= 1,
         "filter failure shape must retain its failed count: {rejected}",
     );
     let public_error = rejected["error"].to_string();
