@@ -320,3 +320,17 @@ account-settings =
     .password-reset-note = 如果忘记了密码，您可以请求密码重置链接。
     .delete-account = 删除账号
     .delete-account-warning = 删除账号是永久性的。您的维基将继续托管。我们会向您的账号邮箱发送确认链接。请打开链接，然后用密码确认。
+
+user-display-preferences =
+  .color-scheme = 配色方案
+  .color-scheme-system = 跟随系统
+  .color-scheme-light = 浅色
+  .color-scheme-dark = 深色
+  .font = 字体
+  .font-default = 默认
+  .font-open-dyslexic = OpenDyslexic
+  .font-open-dyslexic-note = 此安装未捆绑 OpenDyslexic。如果设备上已安装该字体，则会使用它；否则应用宽体系统无衬线回退字体。
+
+chrome-locale-switcher =
+  .label = 显示语言
+  .switch = 切换语言

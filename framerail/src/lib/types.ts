@@ -127,6 +127,8 @@ export interface UserModel {
   multi_factor_secret: Nullable<string>
   multi_factor_recovery_codes: Nullable<string[]>
   locales: string[]
+  color_scheme: "system" | "light" | "dark"
+  font_preference: "default" | "open-dyslexic"
   avatar_s3_hash: Nullable<number[]>
   forum_signature: Nullable<string>
   real_name: Nullable<string>

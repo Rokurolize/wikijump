@@ -321,3 +321,17 @@ account-settings =
     .password-reset-note = 비밀번호를 잊으셨다면 비밀번호 재설정 링크를 요청할 수 있습니다.
     .delete-account = 계정 삭제
     .delete-account-warning = 계정 삭제는 영구적입니다. 내 위키는 계속 호스팅됩니다. 계정 이메일 주소로 확인 링크를 보내드립니다. 링크를 연 뒤 비밀번호로 확인해 주세요.
+
+user-display-preferences =
+  .color-scheme = 색상 모드
+  .color-scheme-system = 시스템 설정 따르기
+  .color-scheme-light = 라이트
+  .color-scheme-dark = 다크
+  .font = 글꼴
+  .font-default = 기본
+  .font-open-dyslexic = OpenDyslexic
+  .font-open-dyslexic-note = 이 설치에는 OpenDyslexic이 포함되어 있지 않습니다. 기기에 설치되어 있으면 해당 글꼴을 사용하고, 없으면 넓은 시스템 산세리프 대체 글꼴을 적용합니다.
+
+chrome-locale-switcher =
+  .label = 표시 언어
+  .switch = 언어 전환

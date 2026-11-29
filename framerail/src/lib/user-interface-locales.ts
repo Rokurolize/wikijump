@@ -1,3 +1,12 @@
+export const USER_INTERFACE_LOCALE_VALUES = [
+  "en",
+  "ja",
+  "ko",
+  "pl",
+  "vi",
+  "zh-Hans"
+] as const
+
 export const USER_INTERFACE_LOCALES = [
   { value: "en", label: "English" },
   { value: "ja", label: "日本語" },
@@ -7,9 +16,7 @@ export const USER_INTERFACE_LOCALES = [
   { value: "zh-Hans", label: "简体中文" }
 ] as const
 
-const supportedLocaleValues: ReadonlySet<string> = new Set(
-  USER_INTERFACE_LOCALES.map(({ value }) => value)
-)
+const supportedLocaleValues: ReadonlySet<string> = new Set(USER_INTERFACE_LOCALE_VALUES)
 
 export function isSupportedUserInterfaceLocale(locale: string): boolean {
   return supportedLocaleValues.has(locale)

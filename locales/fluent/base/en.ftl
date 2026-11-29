@@ -321,3 +321,17 @@ account-settings =
     .password-reset-note = Request a password reset link if you have forgotten your password.
     .delete-account = Delete account
     .delete-account-warning = Deleting your account is permanent. Your wikis will stay hosted. We will email a confirmation link to your account address. Follow it, then confirm with your password.
+
+user-display-preferences =
+  .color-scheme = Color scheme
+  .color-scheme-system = Follow system
+  .color-scheme-light = Light
+  .color-scheme-dark = Dark
+  .font = Font
+  .font-default = Default
+  .font-open-dyslexic = OpenDyslexic
+  .font-open-dyslexic-note = OpenDyslexic is not bundled in this installation. If it is installed on your device it is used; otherwise a wide system sans-serif fallback is applied.
+
+chrome-locale-switcher =
+  .label = Display language
+  .switch = Switch language

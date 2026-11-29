@@ -307,6 +307,8 @@ test("display settings persist the forum signature through the existing account 
         bypass_filter: false,
         locales: ["en-US", "en"],
         forum_signature: "**Forum signature**\nSecond line",
+        color_scheme: "system",
+        font_preference: "default",
         expected_user_revision: 7
       },
       context: { siteId: 17, page: "-/settings", sessionToken: "account-session" }

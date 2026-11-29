@@ -154,6 +154,8 @@ fn update_body() -> UpdateUserBody {
         email_verified: Maybe::Unset,
         password: Maybe::Unset,
         locales: Maybe::Unset,
+        color_scheme: Maybe::Unset,
+        font_preference: Maybe::Unset,
         avatar_uploaded_blob_id: Maybe::Unset,
         forum_signature: Maybe::Unset,
         real_name: Maybe::Unset,
@@ -189,6 +191,8 @@ fn full_record_body(stored: &user::Model, expected_revision: i64) -> UpdateUserB
     body.name = Maybe::Set(stored.name.clone());
     body.email = Maybe::Set(stored.email.clone());
     body.locales = Maybe::Set(stored.locales.clone());
+    body.color_scheme = Maybe::Set(stored.color_scheme);
+    body.font_preference = Maybe::Set(stored.font_preference);
     body.forum_signature = Maybe::Set(stored.forum_signature.clone());
     body.real_name = Maybe::Set(stored.real_name.clone());
     body.gender = Maybe::Set(stored.gender.clone());

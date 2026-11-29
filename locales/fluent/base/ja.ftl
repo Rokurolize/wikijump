@@ -321,3 +321,17 @@ account-settings =
     .password-reset-note = パスワードを忘れた場合は、パスワード再設定用のリンクを要求できます。
     .delete-account = アカウントの削除
     .delete-account-warning = アカウントの削除は取り消せません。あなたのウィキは引き続き運営されます。確認リンクをアカウントのメールアドレス宛に送信します。リンクを開き、パスワードで確認してください。
+
+user-display-preferences =
+  .color-scheme = 配色
+  .color-scheme-system = システムに従う
+  .color-scheme-light = ライト
+  .color-scheme-dark = ダーク
+  .font = フォント
+  .font-default = 既定
+  .font-open-dyslexic = OpenDyslexic
+  .font-open-dyslexic-note = このインストールには OpenDyslexic は同梱されていません。デバイスにインストールされている場合はそれを使用し、ない場合は幅の広いシステムのサンセリフ代替フォントを適用します。
+
+chrome-locale-switcher =
+  .label = 表示言語
+  .switch = 言語を切り替える

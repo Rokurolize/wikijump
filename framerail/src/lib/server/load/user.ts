@@ -243,6 +243,8 @@ export function sanitizeUserData(
       "email_validation_info",
       "email_validation_at",
       "locales",
+      "color_scheme",
+      "font_preference",
       "forum_signature",
       "real_name",
       "gender",
