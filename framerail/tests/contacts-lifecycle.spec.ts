@@ -6,6 +6,16 @@ const SITE_HEADERS = {
   "X-Wikijump-Site-Slug": "scp-wiki"
 }
 const PROFILE_PATH = "/user:info/profile-action-probe"
+
+const clickAndWaitForNavigation = async (
+  page: import("@playwright/test").Page,
+  locator: import("@playwright/test").Locator
+) => {
+  const navigation = page.waitForNavigation({ waitUntil: "load" })
+  await locator.click()
+  await navigation
+}
+
 const MEMBER_TOKEN = "fixture-authenticated-session-token"
 const TARGET_TOKEN = "fixture-contact-target-session-token"
 const PAIR_ALPHA_TOKEN = "fixture-contact-alpha-session-token"
@@ -16,7 +26,7 @@ const login = async (page: import("@playwright/test").Page) => {
   await page.goto("/-/login")
   await page.locator("#login-name-or-email").fill("fixture-member")
   await page.locator("#login-password").fill("fixture-member-password")
-  await page.locator("#login button[type='submit']").click()
+  await clickAndWaitForNavigation(page, page.locator("#login button[type='submit']"))
   await expect
     .poll(async () =>
       (await page.context().cookies()).some((cookie) => cookie.name === "wikijump_token")
@@ -38,7 +48,7 @@ const replaceSession = async (page: import("@playwright/test").Page, token: stri
 
 const sendRequestFromProfile = async (page: import("@playwright/test").Page) => {
   await page.goto(PROFILE_PATH)
-  await page.locator('[data-action="add-to-contacts"]').click()
+  await clickAndWaitForNavigation(page, page.locator('[data-action="add-to-contacts"]'))
   await expect(page.locator('[data-contact-state="outgoing-request"]')).toHaveText(
     /Contact request sent/
   )
@@ -64,28 +74,34 @@ test("contacts complete request, decline, cancel, accept, list, and removal flow
   await expect(page.locator("#incoming-contact-requests li")).toContainText(
     "Fixture Member"
   )
-  await page
-    .locator("#incoming-contact-requests li", { hasText: "Fixture Member" })
-    .getByRole("button", { name: "Decline" })
-    .click()
+  await clickAndWaitForNavigation(
+    page,
+    page
+      .locator("#incoming-contact-requests li", { hasText: "Fixture Member" })
+      .getByRole("button", { name: "Decline" })
+  )
   await expect(page.locator("#incoming-contact-requests")).toHaveCount(0)
 
   await replaceSession(page, MEMBER_TOKEN)
   await sendRequestFromProfile(page)
   await page.goto("/-/contacts")
-  await page
-    .locator("#outgoing-contact-requests li", { hasText: "Profile Action Probe" })
-    .getByRole("button", { name: "Cancel request" })
-    .click()
+  await clickAndWaitForNavigation(
+    page,
+    page
+      .locator("#outgoing-contact-requests li", { hasText: "Profile Action Probe" })
+      .getByRole("button", { name: "Cancel request" })
+  )
   await expect(page.locator("#outgoing-contact-requests")).toHaveCount(0)
 
   await sendRequestFromProfile(page)
   await replaceSession(page, TARGET_TOKEN)
   await page.goto("/-/contacts")
-  await page
-    .locator("#incoming-contact-requests li", { hasText: "Fixture Member" })
-    .getByRole("button", { name: "Accept" })
-    .click()
+  await clickAndWaitForNavigation(
+    page,
+    page
+      .locator("#incoming-contact-requests li", { hasText: "Fixture Member" })
+      .getByRole("button", { name: "Accept" })
+  )
   await expect(page.locator("#contact-list li")).toContainText("Fixture Member")
 
   await page.goto("/user:info/fixture-member")
@@ -99,10 +115,12 @@ test("contacts complete request, decline, cancel, accept, list, and removal flow
 
   await replaceSession(page, TARGET_TOKEN)
   await page.goto("/-/contacts")
-  await page
-    .locator("#contact-list li", { hasText: "Fixture Member" })
-    .getByRole("button", { name: "Remove" })
-    .click()
+  await clickAndWaitForNavigation(
+    page,
+    page
+      .locator("#contact-list li", { hasText: "Fixture Member" })
+      .getByRole("button", { name: "Remove" })
+  )
   await expect(page.locator("#contact-list")).toHaveCount(0)
   await expect(page.locator("#page-content")).toContainText("No contacts yet.")
 
@@ -117,29 +135,33 @@ test("a second contact pair exercises cancel and decline", async ({ page }) => {
   await replaceSession(page, PAIR_ALPHA_TOKEN)
 
   await page.goto("/user:info/contact-pair-beta")
-  await page.locator('[data-action="add-to-contacts"]').click()
+  await clickAndWaitForNavigation(page, page.locator('[data-action="add-to-contacts"]'))
   await expect(page.locator('[data-contact-state="outgoing-request"]')).toHaveText(
     /Contact request sent/
   )
 
   await page.goto("/-/contacts")
-  await page
-    .locator("#outgoing-contact-requests li", { hasText: "Contact Pair Beta" })
-    .getByRole("button", { name: "Cancel request" })
-    .click()
+  await clickAndWaitForNavigation(
+    page,
+    page
+      .locator("#outgoing-contact-requests li", { hasText: "Contact Pair Beta" })
+      .getByRole("button", { name: "Cancel request" })
+  )
   await expect(page.locator("#outgoing-contact-requests")).toHaveCount(0)
 
   await page.goto("/user:info/contact-pair-beta")
-  await page.locator('[data-action="add-to-contacts"]').click()
+  await clickAndWaitForNavigation(page, page.locator('[data-action="add-to-contacts"]'))
   await replaceSession(page, PAIR_BETA_TOKEN)
   await page.goto("/-/contacts")
   await expect(page.locator("#incoming-contact-requests li")).toContainText(
     "Contact Pair Alpha"
   )
-  await page
-    .locator("#incoming-contact-requests li", { hasText: "Contact Pair Alpha" })
-    .getByRole("button", { name: "Decline" })
-    .click()
+  await clickAndWaitForNavigation(
+    page,
+    page
+      .locator("#incoming-contact-requests li", { hasText: "Contact Pair Alpha" })
+      .getByRole("button", { name: "Decline" })
+  )
   await expect(page.locator("#incoming-contact-requests")).toHaveCount(0)
 })
 
