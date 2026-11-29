@@ -24,12 +24,12 @@ use crate::services::DomainService;
 use crate::services::email::{EmailService, InvitationEmail};
 use crate::services::membership::{
     AcceptMembershipEmailInvitation, CreateMembershipEmailInvitation,
-    ListMembershipApplications, MembershipApplicationOutcome,
+    ListMembershipApplications, ListSiteMembers, MembershipApplicationOutcome,
     MembershipApplicationStatus, MembershipApplicationView,
     MembershipEmailInvitationCreation, MembershipEmailInvitationListView,
     MembershipEmailInvitationOutcome, MembershipJoinOutcome, MembershipPasswordOutcome,
-    MembershipService, ReviewMembershipApplication, SubmitMembershipApplication,
-    SubmitMembershipPassword,
+    MembershipService, ReviewMembershipApplication, SiteMemberListView,
+    SubmitMembershipApplication, SubmitMembershipPassword,
 };
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::relation::{CreateSiteMember, GetSiteMember, RemoveSiteMember};
@@ -251,6 +251,15 @@ async fn require_role_assign_permission(
     }
 
     Ok(actor_user_id)
+}
+
+pub async fn membership_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SiteMemberListView> {
+    let input: ListSiteMembers = parse!(params, SiteMembership);
+    require_role_assign_permission(ctx, input.site_id).await?;
+    MembershipService::list_members(ctx, input).await
 }
 
 pub async fn membership_get(

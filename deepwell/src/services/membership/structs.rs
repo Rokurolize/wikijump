@@ -102,6 +102,43 @@ pub enum MembershipApplicationStatus {
     Declined,
 }
 
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListSiteMembers {
+    pub site_id: i64,
+    pub user_id: Option<i64>,
+    pub offset: Option<u64>,
+    pub limit: Option<u64>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteMemberRoleView {
+    pub role_id: i64,
+    pub name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub assigned_at: time::OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<time::OffsetDateTime>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteMemberView {
+    pub user_id: i64,
+    pub user_name: Option<String>,
+    pub user_slug: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub joined_at: time::OffsetDateTime,
+    pub accepted: crate::services::relation::SiteMemberAccepted,
+    pub roles: Vec<SiteMemberRoleView>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteMemberListView {
+    pub members: Vec<SiteMemberView>,
+    pub total: u64,
+    pub offset: u64,
+    pub limit: u64,
+}
+
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct MembershipApplicationView {
     pub user_id: i64,

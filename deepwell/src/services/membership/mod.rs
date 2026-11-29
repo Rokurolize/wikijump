@@ -16,12 +16,13 @@ mod structs;
 pub use self::service::MembershipService;
 pub use self::structs::{
     AcceptMembershipEmailInvitation, CreateMembershipEmailInvitation, JoinActorState,
-    JoinMembership, JoinModuleState, ListMembershipApplications,
+    JoinMembership, JoinModuleState, ListMembershipApplications, ListSiteMembers,
     MembershipApplicationData, MembershipApplicationOutcome,
     MembershipApplicationReviewDecision, MembershipApplicationStatus,
     MembershipApplicationView, MembershipBrowserAction,
     MembershipEmailInvitationCreation, MembershipEmailInvitationListView,
     MembershipEmailInvitationOutcome, MembershipEmailInvitationView,
     MembershipJoinOutcome, MembershipPasswordOutcome, MembershipPolicy,
-    ReviewMembershipApplication, SubmitMembershipApplication, SubmitMembershipPassword,
+    ReviewMembershipApplication, SiteMemberListView, SiteMemberRoleView, SiteMemberView,
+    SubmitMembershipApplication, SubmitMembershipPassword,
 };

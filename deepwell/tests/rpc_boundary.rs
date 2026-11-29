@@ -229,6 +229,55 @@ async fn production_rpc_binds_local_page_actor_only_to_the_editable_site() {
 }
 
 #[tokio::test]
+async fn production_rpc_stack_registers_member_admin_methods() {
+    let member_list = rpc_request(
+        "member_list",
+        json!({"site_id": 42, "user_id": null, "offset": 0, "limit": 1}),
+    )
+    .await;
+    assert_eq!(
+        member_list["error"]["code"],
+        ErrorType::NotAuthenticated.code(),
+        "member_list should reach its authorization check rather than method-missing: {member_list}",
+    );
+
+    let grant = rpc_request(
+        "user_role_grant",
+        json!({
+            "site_id": 42,
+            "user_id": 42,
+            "role_id": 42,
+            "assigning_user_id": -1,
+            "expires_at": null,
+            "ip_address": "127.0.0.1",
+        }),
+    )
+    .await;
+    assert_eq!(
+        grant["error"]["code"],
+        ErrorType::NotAuthenticated.code(),
+        "user_role_grant should reach its authorization check rather than method-missing: {grant}",
+    );
+
+    let revoke = rpc_request(
+        "user_role_revoke",
+        json!({
+            "site_id": 42,
+            "user_id": 42,
+            "role_id": 42,
+            "revoking_user_id": -1,
+            "ip_address": "127.0.0.1",
+        }),
+    )
+    .await;
+    assert_eq!(
+        revoke["error"]["code"],
+        ErrorType::NotAuthenticated.code(),
+        "user_role_revoke should reach its authorization check rather than method-missing: {revoke}",
+    );
+}
+
+#[tokio::test]
 async fn production_rpc_stack_dispatches_registered_method() {
     let response = rpc_request("echo", json!({"value": 42})).await;
     assert_eq!(response["result"], json!({"value": 42}));

@@ -50,6 +50,23 @@ const siteBan = {
   deleted_at: null
 }
 
+const makeMemberRoster = (roles: any[] = []) => ({
+  total: 1,
+  offset: 0,
+  limit: 25,
+  members: [
+    {
+      user_id: 42,
+      user_name: "Test User",
+      user_slug: "test-user",
+      joined_at: "2026-02-03T04:05:06Z",
+      accepted: { cause: "accepted", user_id: 41 },
+      roles
+    }
+  ]
+})
+let memberRoster = makeMemberRoster()
+
 let previousWorkingDirectory: any
 let vite: any
 let render: any
@@ -61,6 +78,7 @@ let loadAdminPage: any
 let domainComponent: any
 let rolesComponent: any
 let blocksComponent: any
+let memberComponent: any
 let serverModule: any
 
 const parentData = async () => ({
@@ -99,6 +117,7 @@ const adminViewData = () => ({
 })
 
 const installRpcMock = (calls: any[], data = adminViewData()) => {
+  memberRoster = makeMemberRoster()
   client.request = async (method: string, params: any, context: any) => {
     calls.push({ method, params, context })
     if (method === "admin_view") {
@@ -109,6 +128,7 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     if (method === "site_domain") return data.site_domain
     if (method === "custom_domain_list") return data.custom_domains
     if (method === "list_site_roles") return data.roles
+    if (method === "member_list") return memberRoster
     if (method === "get_decorated_role_permissions") return data.role_permissions
     if (method === "session_get") return { user_id: 41 }
     if (method === "user_get") return { user_id: 42, name: "Test User" }
@@ -120,6 +140,22 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     if (method === "role_update_info") return role
     if (method === "role_update_permissions") return undefined
     if (method === "site_ban_set") return undefined
+    if (method === "user_role_grant") {
+      memberRoster.members[0].roles.push({
+        role_id: params.role_id,
+        name: "Moderator",
+        expires_at: null,
+        immutable: false
+      })
+      return undefined
+    }
+    if (method === "user_role_revoke") {
+      memberRoster.members[0].roles = memberRoster.members[0].roles.filter(
+        (entry: any) => entry.role_id !== params.role_id
+      )
+      return undefined
+    }
+    if (method === "member_remove") return siteBan
     if (method === "site_ban_remove") return siteBan
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
@@ -207,6 +243,9 @@ before(async () => {
   ;({ default: blocksComponent } = await vite.ssrLoadModule(
     "/src/routes/[x+2d]/admin/BlocksSettings.svelte"
   ))
+  ;({ default: memberComponent } = await vite.ssrLoadModule(
+    "/src/routes/[x+2d]/admin/MemberManagementSettings.svelte"
+  ))
   serverModule = await vite.ssrLoadModule("/src/routes/[x+2d]/admin/+page.server.ts")
 })
 
@@ -228,6 +267,7 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
       "site_domain",
       "custom_domain_list",
       "list_site_roles",
+      "member_list",
       "get_decorated_role_permissions"
     ]
   )
@@ -253,6 +293,8 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
   assert.equal(data.domainForm.valid, true)
   assert.equal(data.roleForm.valid, true)
   assert.equal(data.blockLookupForm.valid, true)
+  assert.equal(data.siteMembers.total, 1)
+  assert.equal(data.siteMembers.members[0].user_id, 42)
 
   const domainBody = render(domainComponent, {
     props: { data },
@@ -282,6 +324,15 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
   }).body
   assert.match(blocksBody, /Block user|Check user/u)
   assert.match(blocksBody, /\?\/blockLookup/u)
+
+  const memberBody = render(memberComponent, {
+    props: { data },
+    context: requestContext(data)
+  }).body
+  assert.match(memberBody, /Test User/u)
+  assert.match(memberBody, /Moderator/u)
+  assert.match(memberBody, /\?\/memberRoles/u)
+  assert.match(memberBody, /\?\/memberRemove/u)
 })
 
 test("custom domain actions use real endpoints and reject other sites", async () => {
@@ -558,6 +609,99 @@ test("block actions use the site ban endpoints with matching actor and IP", asyn
   assert.deepEqual(calls, [])
 })
 
+test("member actions compare live role assignments before granting or revoking", async () => {
+  const calls: any[] = []
+  installRpcMock(calls)
+  const granted = await actions.memberRolesAction(
+    actionEvent("memberRoles", { siteId, userId: 42, roleIds: [role.role_id] })
+  )
+  assert.equal(granted.res, true)
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["session_get", "list_site_roles", "member_list", "user_role_grant"]
+  )
+  assert.deepEqual(calls.at(-1), {
+    method: "user_role_grant",
+    params: {
+      site_id: siteId,
+      user_id: 42,
+      role_id: role.role_id,
+      assigning_user_id: 41,
+      expires_at: null,
+      ip_address: ipAddress
+    },
+    context: { sessionToken, siteId }
+  })
+
+  calls.length = 0
+  const unchanged = await actions.memberRolesAction(
+    actionEvent("memberRoles", { siteId, userId: 42, roleIds: [role.role_id] })
+  )
+  assert.equal(unchanged.res, true)
+  assert.equal(
+    calls.some(
+      (call) => call.method === "user_role_grant" || call.method === "user_role_revoke"
+    ),
+    false
+  )
+
+  calls.length = 0
+  const removedRole = await actions.memberRolesAction(
+    actionEvent("memberRoles", { siteId, userId: 42 })
+  )
+  assert.equal(removedRole.res, true)
+  assert.deepEqual(calls.at(-1), {
+    method: "user_role_revoke",
+    params: {
+      site_id: siteId,
+      user_id: 42,
+      role_id: role.role_id,
+      revoking_user_id: 41,
+      ip_address: ipAddress
+    },
+    context: { sessionToken, siteId }
+  })
+
+  calls.length = 0
+  const invalidRole = await actions.memberRolesAction(
+    actionEvent("memberRoles", { siteId, userId: 42, roleIds: [999] })
+  )
+  assert.equal(invalidRole.status, 403)
+  assert.equal(
+    calls.some(
+      (call) => call.method === "user_role_grant" || call.method === "user_role_revoke"
+    ),
+    false
+  )
+})
+
+test("member removal uses the membership endpoint with actor reason and IP", async () => {
+  const calls: any[] = []
+  installRpcMock(calls)
+  const removed = await actions.memberRemoveAction(
+    actionEvent("memberRemove", { siteId, userId: 42, reason: "Left the project" })
+  )
+  assert.equal(removed.res.relation_id, siteBan.relation_id)
+  assert.deepEqual(calls.at(-1), {
+    method: "member_remove",
+    params: {
+      site_id: siteId,
+      user_id: 42,
+      removed_by: 41,
+      reason: "Left the project",
+      ip_address: ipAddress
+    },
+    context: { sessionToken, siteId }
+  })
+
+  calls.length = 0
+  const anonymous = await actions.memberRemoveAction(
+    actionEvent("memberRemove", { siteId, userId: 42, reason: "Left" }, null)
+  )
+  assert.equal(anonymous.status, 401)
+  assert.deepEqual(calls, [])
+})
+
 test("the admin route exposes every new action", () => {
   assert.equal(typeof serverModule.actions.customDomainCreate, "function")
   assert.equal(typeof serverModule.actions.customDomainRemove, "function")
@@ -568,4 +712,6 @@ test("the admin route exposes every new action", () => {
   assert.equal(typeof serverModule.actions.blockLookup, "function")
   assert.equal(typeof serverModule.actions.blockSet, "function")
   assert.equal(typeof serverModule.actions.blockRemove, "function")
+  assert.equal(typeof serverModule.actions.memberRoles, "function")
+  assert.equal(typeof serverModule.actions.memberRemove, "function")
 })
