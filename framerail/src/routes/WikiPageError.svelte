@@ -456,7 +456,11 @@
           />
         </EditorPropertiesPanel>
         {#if filterOverrideAvailable}
-          <div class="filter-override" role="group" aria-label={editorLabels.filterOverride}>
+          <div
+            class="filter-override"
+            role="group"
+            aria-label={editorLabels.filterOverride}
+          >
             <label class="filter-override-label">
               <input type="checkbox" bind:checked={bypassFilter} />
               {editorLabels.filterOverride}
