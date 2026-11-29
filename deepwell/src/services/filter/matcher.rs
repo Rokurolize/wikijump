@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::error::prelude::{Error, ErrorType, Result};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService, ObjectScope};
 use regex::RegexSet;
@@ -65,16 +65,6 @@ impl FilterMatcher {
         object: ObjectScope,
         ip_address: IpAddr,
     ) -> Result<()> {
-        let make_error = || {
-            Error::new(
-                format!(
-                    "failed to verify filter (field '{}', value '{}')",
-                    field, value,
-                ),
-                ErrorType::Filter,
-            )
-        };
-
         let matches = self.regex_set.matches(value);
         if !matches.matched_any() {
             info!("String passed all filters, is clear");
@@ -86,7 +76,7 @@ impl FilterMatcher {
             let info = &self.filter_data[index];
             error!("String failed filter: {info:?}");
 
-            AuditService::log(
+            if let Err(audit_error) = AuditService::log_durable_rejection(
                 ctx,
                 ip_address,
                 AuditEvent::FilterViolation {
@@ -97,7 +87,12 @@ impl FilterMatcher {
                 },
             )
             .await
-            .or_raise(make_error)?;
+            {
+                error!(
+                    "failed to durably record rejected filter violation: {}",
+                    audit_error,
+                );
+            }
 
             failed.push(info.clone());
         }

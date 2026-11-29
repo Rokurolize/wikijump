@@ -9,7 +9,12 @@ const memberManagementMethods = new Set([
   "member_list",
   "user_role_grant",
   "user_role_revoke",
-  "member_remove"
+  "member_remove",
+  "audit_log_list",
+  "audit_monitor_create",
+  "audit_monitor_list",
+  "audit_monitor_delete",
+  "audit_log_get"
 ])
 
 export const handleAuthRpc = (input: {
@@ -19,7 +24,9 @@ export const handleAuthRpc = (input: {
 }): { result?: any; responded?: boolean } | undefined => {
   if (
     memberManagementMethods.has(input.rpcRequest.method) &&
-    input.request.headers["x-deepwell-session-token"] !== "fixture-session-token"
+    !["fixture-session-token", "fixture-platform-session-token"].includes(
+      input.request.headers["x-deepwell-session-token"] as string
+    )
   ) {
     sendRpcError(
       input.response,

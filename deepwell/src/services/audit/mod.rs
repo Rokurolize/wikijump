@@ -18,9 +18,15 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod read;
 mod service;
 mod structs;
 
+pub use self::read::{
+    AuditEventView, AuditLogListView, AuditLogQuery, AuditMonitorView, AuditQueryScope,
+    create_audit_monitor, delete_audit_monitor, get_audit_event, list_audit_events,
+    list_audit_monitors, update_audit_monitor,
+};
 pub use self::service::AuditService;
 pub use self::structs::{
     AuditEvent, ObjectScope, PageCategoryFields, PageThemeFields, SiteFields,

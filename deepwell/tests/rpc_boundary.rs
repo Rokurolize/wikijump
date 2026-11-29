@@ -578,6 +578,134 @@ async fn production_rpc_stack_rolls_back_internal_failure_writes() {
 }
 
 #[tokio::test]
+async fn production_filter_rejection_audit_survives_endpoint_rollback() {
+    let state = build_server_state_without_workers(
+        Config::integration_testing(),
+        Secrets::load_for_test(),
+    )
+    .await
+    .expect("Unable to set up server state");
+
+    let session_token = {
+        let txn = state
+            .database
+            .begin()
+            .await
+            .expect("Unable to start session transaction");
+        let ctx = ServiceContext::new(&state, &txn);
+        let token = SessionService::create(
+            &ctx,
+            CreateSession {
+                user_id: ADMIN_USER_ID,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                user_agent: "rpc-boundary-filter-audit-probe".to_owned(),
+                restricted: false,
+            },
+        )
+        .await
+        .expect("admin session should be created");
+        txn.commit()
+            .await
+            .expect("session transaction should commit");
+        token
+    };
+
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock should be after the Unix epoch")
+        .as_nanos();
+    let blocked_name = format!("wikidot-audit-durability-{suffix}");
+    let rejected = create_user_with_registration_challenge(json!({
+        "user_type": "regular",
+        "name": blocked_name,
+        "email": format!("audit-durability-{suffix}@example.com"),
+        "locales": ["en"],
+        "password": "audit-durability-password",
+        "ip_address": "192.0.2.73",
+    }))
+    .await;
+
+    assert!(
+        rejected.get("result").is_none(),
+        "the seeded wikidot user filter must reject registration: {rejected}",
+    );
+    assert_eq!(rejected["error"]["code"], json!(5100));
+    assert_eq!(rejected["error"]["data"]["field"], json!("name"));
+    assert_eq!(rejected["error"]["data"]["value"], json!(blocked_name),);
+    assert!(
+        rejected["error"]["data"]["failed_count"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1,
+        "filter failure shape must retain its failed count: {rejected}",
+    );
+    let public_error = rejected["error"].to_string();
+    assert!(!public_error.contains("\"regex\""));
+    assert!(!public_error.contains("Reserved name"));
+
+    let needle = blocked_name.replace('\'', "''");
+    let row = state
+        .database
+        .query_one_raw(Statement::from_sql_and_values(
+            state.database.get_database_backend(),
+            "SELECT event_id FROM audit_log WHERE event_type = 'filter.violation' AND extra_string_1 LIKE '%' || $1 || '%' ORDER BY event_id DESC LIMIT 1",
+            [SqlValue::from(needle)],
+        ))
+        .await
+        .expect("durable audit lookup should succeed")
+        .unwrap_or_else(|| {
+            panic!("filter rejection must commit audit evidence even though the endpoint rolled back")
+        });
+    let event_id: i64 = row
+        .try_get("", "event_id")
+        .expect("durable audit event id should be an integer");
+
+    let audit = rpc_request_with_session(
+        &session_token,
+        "audit_log_get",
+        json!({"event_id": event_id}),
+    )
+    .await;
+    assert_eq!(
+        audit["result"]["event_type"],
+        json!("filter.violation"),
+        "{audit}"
+    );
+    assert_eq!(
+        audit["result"]["metadata"]["field"],
+        json!("name"),
+        "{audit}"
+    );
+    assert!(
+        audit["result"]["ip_address"].as_str().is_some(),
+        "platform staff must receive the rejection IP through the typed audit view: {audit}",
+    );
+    assert_eq!(
+        audit["result"]["metadata"]["regex_redacted"],
+        json!(true),
+        "{audit}",
+    );
+    assert_eq!(
+        audit["result"]["metadata"]["submitted_value_redacted"],
+        json!(true),
+        "{audit}",
+    );
+    let projected = audit["result"].to_string();
+    assert!(!projected.contains(&blocked_name));
+    assert!(!projected.contains("Reserved name"));
+    assert!(!projected.contains("extra_string"));
+
+    state
+        .database
+        .execute_unprepared(&format!(
+            "DELETE FROM session WHERE session_token = '{}'",
+            session_token.replace('\'', "''"),
+        ))
+        .await
+        .ok();
+}
+
+#[tokio::test]
 async fn production_rpc_stack_commits_terminal_mfa_rejection_state() {
     let state = build_server_state_without_workers(
         Config::integration_testing(),
@@ -1461,6 +1589,25 @@ async fn production_rpc_stack_rejects_nul_in_params() {
             response["error"]["code"],
             ErrorType::BadRequest.code(),
             "{method}: {response}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn audit_surface_methods_are_registered_on_the_production_stack() {
+    for method in [
+        "audit_log_list",
+        "audit_log_get",
+        "audit_monitor_create",
+        "audit_monitor_list",
+        "audit_monitor_update",
+        "audit_monitor_delete",
+    ] {
+        let response = rpc_request(method, json!({})).await;
+        assert_ne!(
+            response["error"]["code"],
+            json!(-32601),
+            "{method}: {response}"
         );
     }
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import AccessPolicySettings from "./AccessPolicySettings.svelte"
   import AnalyticsSettings from "./AnalyticsSettings.svelte"
+  import AuditLogSettings from "./AuditLogSettings.svelte"
   import AutonumberSettings from "./AutonumberSettings.svelte"
   import BackupSettings from "./BackupSettings.svelte"
   import BlocksSettings from "./BlocksSettings.svelte"
@@ -48,6 +49,7 @@
 <CustomDomainSettings {data} />
 <PermissionsSettings {data} actionData={form} />
 <BlocksSettings {data} />
+<AuditLogSettings {data} />
 <PlatformSettings {data} actionData={form} />
 
 <style global lang="scss">

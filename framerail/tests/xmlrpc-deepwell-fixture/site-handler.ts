@@ -1,6 +1,12 @@
 import { fixtureState, hasExactKeys, isFixtureSiteId } from "./context.ts"
 
-export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
+export const handleSiteRpc = ({
+  rpcRequest,
+  request
+}: {
+  rpcRequest: any
+  request?: any
+}) => {
   let result
 
   if (
@@ -13,6 +19,7 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
       rpcRequest.params.session_token === undefined ||
       [
         "fixture-session-token",
+        "fixture-platform-session-token",
         "fixture-authenticated-session-token",
         "fixture-other-session-token",
         "fixture-owner-session-token",
@@ -151,11 +158,16 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
     hasExactKeys(rpcRequest.params, ["site_id", "locales", "session_token"]) &&
     rpcRequest.params?.site_id === 6000005 &&
     Array.isArray(rpcRequest.params.locales) &&
-    rpcRequest.params.session_token === "fixture-session-token"
+    ["fixture-session-token", "fixture-platform-session-token"].includes(
+      rpcRequest.params.session_token
+    )
   ) {
     result = {
       type: "site_found",
       data: {
+        is_master_admin: true,
+        is_platform_staff:
+          rpcRequest.params.session_token === "fixture-platform-session-token",
         categories: [
           {
             category_id: 100,
@@ -273,6 +285,117 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
     rpcRequest.params?.site_id === 6000005
   ) {
     result = []
+  } else if (rpcRequest.method === "platform_settings_get") {
+    result = {
+      settings: {
+        allow_registration_config: true,
+        allow_registration_override: null,
+        effective_allow_registration: true,
+        registration_mode: "open",
+        active_passcode_count: 0,
+        registration_challenge_required_override: null,
+        effective_registration_challenge_required: false
+      },
+      passcodes: []
+    }
+  } else if (
+    rpcRequest.method === "audit_log_list" &&
+    typeof rpcRequest.params?.query === "object" &&
+    rpcRequest.params.query !== null
+  ) {
+    const query = rpcRequest.params.query
+    let events = fixtureState.audit.events.filter(
+      (event) => query.scope !== "site" || event.site_id === query.site_id
+    )
+    if (typeof query.event_type === "string" && query.event_type !== "") {
+      events = events.filter((event) => event.event_type === query.event_type)
+    }
+    if (typeof query.event_type_prefix === "string" && query.event_type_prefix !== "") {
+      events = events.filter((event) =>
+        event.event_type.startsWith(query.event_type_prefix)
+      )
+    }
+    if (typeof query.cursor === "number") {
+      events = events.filter((event) => event.event_id < query.cursor)
+    }
+    events = events.sort((left, right) => right.event_id - left.event_id)
+    if (
+      request?.headers?.["x-deepwell-session-token"] === "fixture-platform-session-token"
+    ) {
+      events = events.map((event) => ({
+        ...event,
+        ip_address: "192.0.2.123",
+        redacted_fields: event.redacted_fields.filter(
+          (field: string) => field !== "ip_address"
+        )
+      }))
+    }
+    const limit = typeof query.limit === "number" ? query.limit : 50
+    const page = events.slice(0, limit)
+    result = {
+      events: page,
+      next_cursor: events.length > limit ? page[page.length - 1]?.event_id : null
+    }
+  } else if (
+    rpcRequest.method === "audit_monitor_create" &&
+    typeof rpcRequest.params?.name === "string" &&
+    typeof rpcRequest.params?.query === "object"
+  ) {
+    const monitor = {
+      monitor_id: fixtureState.audit.nextMonitorId++,
+      site_id: rpcRequest.params.query.site_id ?? null,
+      name: rpcRequest.params.name,
+      query: rpcRequest.params.query,
+      created_by: 123,
+      created_at: "2026-01-04T00:03:00Z",
+      updated_at: "2026-01-04T00:03:00Z"
+    }
+    fixtureState.audit.monitors.push(monitor)
+    fixtureState.audit.events.unshift({
+      event_id: 1000 + monitor.monitor_id,
+      event_type: "audit_monitor.create",
+      created_at: "2026-01-04T00:03:00Z",
+      site_id: monitor.site_id,
+      page_id: null,
+      actor_user_id: 123,
+      subject_user_id: null,
+      ip_address: null,
+      metadata: { monitor_id: monitor.monitor_id, name: monitor.name },
+      metadata_redacted: false,
+      redacted_fields: ["ip_address"]
+    })
+    result = monitor
+  } else if (
+    rpcRequest.method === "audit_monitor_list" &&
+    rpcRequest.params?.scope === "site"
+  ) {
+    result = fixtureState.audit.monitors
+      .filter((monitor) => monitor.deleted_at === undefined)
+      .filter((monitor) => monitor.site_id === rpcRequest.params.site_id)
+      .sort((left, right) => right.monitor_id - left.monitor_id)
+  } else if (
+    rpcRequest.method === "audit_monitor_delete" &&
+    typeof rpcRequest.params?.monitor_id === "number"
+  ) {
+    const monitor = fixtureState.audit.monitors.find(
+      (entry) => entry.monitor_id === rpcRequest.params.monitor_id
+    )
+    if (!monitor) return undefined
+    monitor.deleted_at = "2026-01-04T00:04:00Z"
+    fixtureState.audit.events.unshift({
+      event_id: 2000 + monitor.monitor_id,
+      event_type: "audit_monitor.delete",
+      created_at: "2026-01-04T00:04:00Z",
+      site_id: monitor.site_id,
+      page_id: null,
+      actor_user_id: 123,
+      subject_user_id: null,
+      ip_address: null,
+      metadata: { monitor_id: monitor.monitor_id, name: monitor.name },
+      metadata_redacted: false,
+      redacted_fields: ["ip_address"]
+    })
+    result = monitor
   } else if (
     rpcRequest.method === "member_list" &&
     hasExactKeys(rpcRequest.params, ["site_id", "user_id", "offset", "limit"]) &&
@@ -657,6 +780,31 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
           "wiki-page-vote.who-rated": "Look who rated this page",
           "wiki-page-vote.user": "User"
         }
+    const auditLabels: Record<string, string> = {
+      "admin-audit.heading": "Audit log",
+      "admin-audit.empty": "No audit events match this query.",
+      "admin-audit.event": "Event",
+      "admin-audit.time": "Time",
+      "admin-audit.actor": "Actor",
+      "admin-audit.subject": "Subject",
+      "admin-audit.site": "Site",
+      "admin-audit.page": "Page",
+      "admin-audit.ip-address": "IP address",
+      "admin-audit.metadata": "Metadata",
+      "admin-audit.redacted": "Redacted",
+      "admin-audit.filter-event-type": "Event type or prefix",
+      "admin-audit.apply-filter": "Apply filter",
+      "admin-audit.clear-filter": "Clear filter",
+      "admin-audit.next": "Next",
+      "admin-audit.monitors-heading": "Saved audit monitors",
+      "admin-audit.monitor-name": "Monitor name",
+      "admin-audit.monitor-event-type": "Exact event type (optional)",
+      "admin-audit.monitor-event-prefix": "Event type prefix (optional)",
+      "admin-audit.monitor-save": "Save monitor",
+      "admin-audit.monitor-delete": "Delete",
+      "admin-audit.monitor-apply": "Apply",
+      "admin-audit.monitors-empty": "No audit monitors are saved."
+    }
     const adminMemberLabels: Record<string, string> = {
       "admin-members.heading": "Members",
       "admin-members.empty": "This site has no members.",
@@ -685,7 +833,8 @@ export const handleSiteRpc = ({ rpcRequest }: { rpcRequest: any }) => {
       ...authLabels,
       ...basePageActionLabels,
       ...pageActionLabels,
-      ...adminMemberLabels
+      ...adminMemberLabels,
+      ...auditLabels
     }
     result = Object.fromEntries(
       Object.keys(rpcRequest.params.messages).map((key) => [
