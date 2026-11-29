@@ -67,6 +67,10 @@ export interface Locales {
   "admin-review.description": string
   "admin-review.empty": string
   "admin-review.item": string
+  "admin-review.type": string
+  "admin-review.reporter": string
+  "admin-review.reason": string
+  "admin-review.report-body": string
   "admin-review.object": string
   "admin-review.field": string
   "admin-review.submitted-value": string

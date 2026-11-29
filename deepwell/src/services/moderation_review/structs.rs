@@ -6,6 +6,8 @@ use std::net::IpAddr;
 pub struct ListModerationReviewItems {
     pub site_id: Option<i64>,
     pub status: Option<String>,
+    pub item_type: Option<String>,
+    pub object_type: Option<String>,
     pub cursor: Option<i64>,
     pub limit: Option<u64>,
 }
@@ -41,12 +43,16 @@ pub struct ModerationReviewItemView {
     pub object_type: String,
     pub object_id: String,
     pub filter_id: Option<i64>,
-    pub field: String,
+    pub field: Option<String>,
     pub status: String,
     pub resolution_outcome: Option<String>,
     pub resolved_by: Option<i64>,
     pub resolution_note: Option<String>,
     pub occurrence_count: i64,
+    pub reporter_user_id: Option<i64>,
+    pub report_reason: Option<String>,
+    pub report_body: Option<String>,
+    pub resolution_note_visibility: String,
 }
 
 #[derive(Serialize, Debug, Clone)]

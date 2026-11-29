@@ -17,13 +17,17 @@ pub struct Model {
     pub object_type: String,
     pub object_id: String,
     pub filter_id: Option<i64>,
-    pub field: String,
+    pub field: Option<String>,
     pub status: String,
     pub resolution_outcome: Option<String>,
     pub resolved_by: Option<i64>,
     pub resolution_note: Option<String>,
     pub dedupe_key: String,
     pub occurrence_count: i64,
+    pub reporter_user_id: Option<i64>,
+    pub report_reason: Option<String>,
+    pub report_body: Option<String>,
+    pub resolution_note_visibility: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

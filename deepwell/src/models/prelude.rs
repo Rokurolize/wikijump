@@ -20,7 +20,6 @@ pub use super::message::Entity as Message;
 pub use super::message_draft::Entity as MessageDraft;
 pub use super::message_recipient::Entity as MessageRecipient;
 pub use super::message_record::Entity as MessageRecord;
-pub use super::message_report::Entity as MessageReport;
 pub use super::mirror_scope::Entity as MirrorScope;
 pub use super::moderation_review_incidence::Entity as ModerationReviewIncidence;
 pub use super::moderation_review_item::Entity as ModerationReviewItem;

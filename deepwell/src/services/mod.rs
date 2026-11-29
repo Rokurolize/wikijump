@@ -74,6 +74,7 @@ pub mod public_cache;
 pub mod registration_challenge;
 pub mod relation;
 pub mod render;
+pub mod report;
 pub mod role;
 pub mod score;
 pub mod search;

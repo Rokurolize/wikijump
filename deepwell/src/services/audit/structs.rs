@@ -261,6 +261,13 @@ pub enum AuditEvent<'a> {
         outcome: &'a str,
         note: Option<&'a str>,
     },
+    ReportCreate {
+        user_id: i64,
+        review_item_id: i64,
+        object_type: &'a str,
+        object_id: &'a str,
+        reason: &'a str,
+    },
     FilterCreate {
         user_id: i64,
         site_id: Option<i64>,
@@ -1016,6 +1023,39 @@ impl<'a> AuditEvent<'a> {
                 extra_string_2: note.map(Cow::Borrowed),
                 extra_number: None,
             },
+            AuditEvent::ReportCreate {
+                user_id,
+                review_item_id,
+                object_type,
+                object_id,
+                reason,
+            } => {
+                #[derive(Serialize, Debug)]
+                struct Metadata<'a> {
+                    object_type: &'a str,
+                    object_id: &'a str,
+                    reason: &'a str,
+                }
+
+                let metadata_json = serde_json::to_string(&Metadata {
+                    object_type,
+                    object_id,
+                    reason,
+                })
+                .or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "report.create",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id: None,
+                    page_id: None,
+                    extra_id_1: Some(review_item_id),
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(metadata_json)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
             AuditEvent::FilterCreate {
                 user_id,
                 site_id,
