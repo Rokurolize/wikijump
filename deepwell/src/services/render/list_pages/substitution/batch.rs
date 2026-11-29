@@ -258,6 +258,7 @@ pub(in crate::services::render) fn union_found_page_fields(
     left.page_category_id |= right.page_category_id;
     left.page_revision_id |= right.page_revision_id;
     left.tags |= right.tags;
+    left.preview |= right.preview;
     left.created_at |= right.created_at;
     left.created_by |= right.created_by;
     left.updated_at |= right.updated_at;

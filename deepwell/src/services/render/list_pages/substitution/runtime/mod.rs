@@ -69,6 +69,7 @@ pub(in crate::services::render) struct ListPagesSubstitutionContext<'a> {
         Option<&'a WikidotCompatLinkTitleMap>,
     pub(in crate::services::render) page_rendered_first_paragraph: Option<&'a str>,
     pub(in crate::services::render) page_compiled_body_html: Option<&'a str>,
+    pub(in crate::services::render) page_stored_preview: Option<&'a str>,
     pub(in crate::services::render) page_wikitext_scalar_count: Option<usize>,
     pub(in crate::services::render) page_parent_fullname: Option<&'a str>,
     pub(in crate::services::render) page_parent_display:
@@ -812,19 +813,19 @@ pub(in crate::services::render::list_pages) fn substitute_list_pages_variables_i
                 "summary" | "description" | "short" => summary.to_owned(),
                 "first_paragraph" => first_paragraph.clone(),
                 "preview" => {
-                    let preview = context
-                        .page_compiled_body_html
-                        .map(|compiled_html| {
-                            list_pages_preview(
-                                &list_pages_plain_text(compiled_html),
-                                captures
-                                    .name("length")
-                                    .and_then(|length| {
-                                        list_pages_preview_length(length.as_str())
-                                    }),
-                            )
-                        })
-                        .unwrap_or_default();
+                    let preview_text = context.page_stored_preview.map(str::to_owned).or_else(|| {
+                        context
+                            .page_compiled_body_html
+                            .map(list_pages_plain_text)
+                    });
+                    let preview = preview_text.map_or_else(String::new, |text| {
+                        list_pages_preview(
+                            &text,
+                            captures
+                                .name("length")
+                                .and_then(|length| list_pages_preview_length(length.as_str())),
+                        )
+                    });
                     protect_list_pages_generated_html(
                         format!(
                             r#"<span data-wikijump-compat-listpages-preview="1" style="white-space: pre-wrap;">{}</span>"#,

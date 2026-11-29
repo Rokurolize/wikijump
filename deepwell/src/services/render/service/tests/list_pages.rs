@@ -47,6 +47,7 @@ fn list_pages_substitution_context_with_mode<'a>(
         fallback_link_titles: None,
         page_rendered_first_paragraph: None,
         page_compiled_body_html: page_wikitext,
+        page_stored_preview: None,
         page_wikitext_scalar_count: page_wikitext
             .map(|wikitext| wikitext.chars().count()),
         page_parent_fullname: None,
@@ -1865,6 +1866,7 @@ fn expanded_list_pages_wrapper_preserves_the_following_paragraph_boundary() {
 #[test]
 fn neutralizes_compat_markers_composed_by_list_pages_substitution() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some(
@@ -2109,6 +2111,7 @@ fn generated_list_pages_pager_links_to_the_previous_page() {
 #[test]
 fn list_pages_content_variable_substitutes_the_raw_wikitext() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Ant".to_owned()),
@@ -2351,6 +2354,7 @@ fn accepts_corpus_list_pages_comments_placeholder() {
     let substituted = substitute_list_pages_variables(
         body,
         &FoundPageRow {
+            preview: None,
             page_id: 1,
             site_id: 1,
             title: Some("SCP-655-JP".to_owned()),
@@ -2384,6 +2388,7 @@ fn accepts_corpus_list_pages_comments_placeholder() {
 #[test]
 fn substitutes_wikidot_list_pages_size_from_saved_source_scalar_values() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Unicode fixture".to_owned()),
@@ -2434,6 +2439,7 @@ fn substitutes_wikidot_list_pages_size_from_saved_source_scalar_values() {
 #[test]
 fn substitutes_wikidot_list_pages_content_sections() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("SCP-2693".to_owned()),
@@ -2510,6 +2516,7 @@ fn substitutes_wikidot_list_pages_content_sections() {
 #[test]
 fn substitutes_static_wikidot_data_form_variables() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Codex data form fixture".to_owned()),
@@ -2726,6 +2733,7 @@ fn render_list_pages_title_variables_through_outer_pipeline(
     parent: Option<&ListPagesParentDisplay>,
 ) -> String {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some(title.to_owned()),
@@ -2802,6 +2810,7 @@ fn render_list_pages_title_variables_through_outer_pipeline(
 #[test]
 fn list_pages_plain_tag_variables_keep_visible_and_hidden_tags_disjoint() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Tag matrix".to_owned()),
@@ -2951,6 +2960,7 @@ fn substitutes_wikidot_list_pages_author_and_created_at_variables() {
     let created_at = time::OffsetDateTime::from_unix_timestamp(1_782_003_564)
         .expect("fixture timestamp should be valid");
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Codex virtual Wikidot DOM 001".to_owned()),
@@ -3033,6 +3043,7 @@ fn substitutes_wikidot_list_pages_author_and_created_at_variables() {
     assert_eq!(rendered, "[/dom-001 Codex virtual Wikidot DOM 001]");
 
     let ellipsis_title_page = FoundPageRow {
+        preview: None,
         title: Some("Now watch and learn, here's the deal...".to_owned()),
         ..page.clone()
     };
@@ -3059,6 +3070,7 @@ fn substitutes_wikidot_list_pages_author_and_created_at_variables() {
     assert!(rendered.contains("user:info/scpaiueouiuiuiui"));
 
     let local_author = FoundPageRow {
+        preview: None,
         created_by: Some(ADMIN_USER_ID),
         ..page
     };
@@ -3084,6 +3096,7 @@ fn substitutes_wikidot_list_pages_author_and_created_at_variables() {
         },
     );
     let local_mirror_author = FoundPageRow {
+        preview: None,
         created_by: Some(-20),
         ..local_author
     };
@@ -3112,6 +3125,7 @@ fn substitutes_wikidot_list_pages_author_and_created_at_variables() {
 #[test]
 fn substitutes_wikidot_list_pages_site_domain_and_parent_fullname() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Offset 0".to_owned()),
@@ -3154,6 +3168,7 @@ fn substitutes_wikidot_list_pages_site_domain_and_parent_fullname() {
 #[test]
 fn substitutes_wikidot_list_pages_child_count_and_leaves_rating_percent_literal() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Offset timeline".to_owned()),
@@ -3202,6 +3217,7 @@ fn substitutes_wikidot_list_pages_child_count_and_leaves_rating_percent_literal(
 #[test]
 fn substitutes_wikidot_list_pages_revision_count() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Devereaux".to_owned()),
@@ -3238,6 +3254,7 @@ fn substitutes_wikidot_list_pages_revision_count() {
 #[test]
 fn resolves_wikidot_list_pages_parent_fullname_from_import_before_relations() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 101,
         site_id: 1,
         title: Some("Offset 0".to_owned()),
@@ -3312,6 +3329,7 @@ fn resolves_wikidot_list_pages_parent_fullname_from_import_before_relations() {
 #[test]
 fn substitutes_wikidot_list_pages_created_by_unix_from_account_unix_name() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Identity fixture".to_owned()),
@@ -3387,6 +3405,7 @@ fn substitutes_wikidot_list_pages_created_by_unix_from_account_unix_name() {
         },
     )]);
     let imported_page = FoundPageRow {
+        preview: None,
         created_by: Some(-1),
         ..page
     };
@@ -3432,6 +3451,7 @@ fn substitutes_wikidot_list_pages_created_by_unix_from_account_unix_name() {
 fn substitutes_wikidot_list_pages_limit_variable() {
     let body = "%%index%%/%%total%% limit=%%limit%% %%title%%";
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Codex fixture".to_owned()),
@@ -3479,6 +3499,7 @@ fn substitutes_wikidot_list_pages_limit_variable() {
 #[test]
 fn distinguishes_wikidot_list_pages_link_and_fullname() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Fixture component".to_owned()),
@@ -3528,6 +3549,7 @@ fn substitutes_wikidot_list_pages_author_tool_variables() {
     let updated_at = time::OffsetDateTime::from_unix_timestamp(1_782_005_400)
         .expect("fixture timestamp should be valid");
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("SCP-2693".to_owned()),
@@ -3599,6 +3621,7 @@ fn substitutes_wikidot_list_pages_author_tool_variables() {
 #[test]
 fn substitutes_wikidot_list_pages_hidden_tags_as_links() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Hidden tags".to_owned()),
@@ -3643,6 +3666,7 @@ fn substitutes_wikidot_list_pages_hidden_tags_as_links() {
     assert!(!rendered.contains(">safe<"));
 
     let no_hidden_tags = FoundPageRow {
+        preview: None,
         tags: Some(vec!["scp".to_owned(), "safe".to_owned()]),
         ..page
     };
@@ -3722,6 +3746,7 @@ fn substitutes_imported_wikidot_snapshot_metadata_for_list_pages_rows() {
     let source_commented_at = time::OffsetDateTime::from_unix_timestamp(1_781_934_132)
         .expect("fixture timestamp should be valid");
     let page = FoundPageRow {
+        preview: None,
         page_id: 101,
         site_id: 1,
         title: Some("Aspenq Pride Art 2026".to_owned()),
@@ -3808,6 +3833,7 @@ fn snapshot_commenter_without_local_thread_resolves_commented_by_id_and_unix_to_
     let source_commented_at = time::OffsetDateTime::from_unix_timestamp(1_781_934_132)
         .expect("fixture timestamp should be valid");
     let page = FoundPageRow {
+        preview: None,
         page_id: 101,
         site_id: 1,
         title: Some("Aspenq Pride Art 2026".to_owned()),
@@ -3878,6 +3904,7 @@ fn snapshot_commenter_without_local_thread_resolves_commented_by_id_and_unix_to_
 #[test]
 fn missing_snapshot_vote_count_uses_zero_vote_ratio_state() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 101,
         site_id: 1,
         title: Some("Ratio page".to_owned()),
@@ -3916,6 +3943,7 @@ fn substitutes_wikidot_list_pages_table_body_generated_variables_as_html() {
     let created_at = time::OffsetDateTime::from_unix_timestamp(1_782_003_564)
         .expect("fixture timestamp should be valid");
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Codex virtual Wikidot DOM 001".to_owned()),
@@ -3982,6 +4010,7 @@ fn substitutes_artwork_hub_listpages_body_without_visible_html_or_parser_functio
     let created_at = time::OffsetDateTime::from_unix_timestamp(1_781_900_521)
         .expect("fixture timestamp should be valid");
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Aspenq Pride Art 2026".to_owned()),
@@ -4105,6 +4134,7 @@ fn substituted_identity_and_tag_values_render_as_literal_text() {
         "_wj-pentest-hidden".to_owned(),
     ];
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("WJ Pentest Host".to_owned()),
@@ -4153,6 +4183,7 @@ fn substituted_identity_and_tag_values_render_as_literal_text() {
 fn substituted_payload_values_cannot_form_modules_for_the_page_parser() {
     let template = "By %%created_by%% tags %%tags%%";
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("WJ Pentest Host".to_owned()),
@@ -4235,6 +4266,7 @@ fn substituted_issue_exact_closed_module_payloads_render_as_literal_text() {
         "wjpentest".to_owned(),
     ];
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("WJ Pentest Host".to_owned()),
@@ -4319,6 +4351,7 @@ fn substituted_form_data_values_cannot_form_modules_for_the_page_parser() {
     data_form_values.insert("x".to_owned(), payload.to_owned());
 
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("WJ Pentest Host".to_owned()),
@@ -4376,6 +4409,7 @@ fn substituted_quote_breakout_values_cannot_escape_double_quoted_attributes() {
     let template =
         "[[div class=\"%%tags%%\" data-author=\"%%created_by%%\"]]\nx\n[[/div]]";
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("WJ Pentest Host".to_owned()),
@@ -4449,6 +4483,7 @@ fn substituted_quote_breakout_values_cannot_escape_double_quoted_attributes() {
 fn substituted_title_cannot_escape_double_quoted_attributes() {
     let template = "[[div class=\"%%title%%\"]]\nx\n[[/div]]";
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("x\" data-injected=\"yes".to_owned()),
@@ -4498,6 +4533,7 @@ fn substituted_title_cannot_escape_double_quoted_attributes() {
 #[test]
 fn substituted_sibling_title_variables_cannot_escape_quoted_attributes() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Host page".to_owned()),
@@ -4583,6 +4619,7 @@ fn substituted_sibling_title_variables_cannot_escape_quoted_attributes() {
 #[test]
 fn substituted_sibling_title_variables_escape_html_inside_html_blocks() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Host page".to_owned()),
@@ -4655,6 +4692,7 @@ fn substituted_sibling_title_variables_escape_html_inside_html_blocks() {
 fn substituted_identity_and_tag_values_escape_html_inside_html_blocks() {
     let template = "[[html]]\nBy %%created_by%% (%%updated_by%%) comment %%commented_by%% tags %%tags%% hidden %%_tags%%\n[[/html]]";
     let page = FoundPageRow {
+        preview: None,
         page_id: 7,
         site_id: 1,
         title: Some("WJ HTML Host".to_owned()),
@@ -4754,6 +4792,7 @@ fn substituted_tag_values_escape_html_blocks_at_any_line_position() {
         ("Summary\n[[html]]\n<b>%%tags%%</b>[[/html]]", true),
     ];
     let page = FoundPageRow {
+        preview: None,
         page_id: 7,
         site_id: 1,
         title: Some("WJ HTML Host".to_owned()),
@@ -4831,6 +4870,7 @@ fn substituted_tag_values_escape_html_blocks_at_any_line_position() {
 fn substituted_ordinary_values_keep_visible_output_inside_html_blocks() {
     let template = "[[html]]\nBy %%created_by%% (%%updated_by%%) tags %%tags%% hidden %%_tags%%\n[[/html]]";
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Lt Masipag".to_owned()),
@@ -4872,6 +4912,7 @@ fn substituted_ordinary_values_keep_visible_output_inside_html_blocks() {
 #[test]
 fn substituted_ordinary_identity_and_tag_values_pass_through_verbatim() {
     let page = FoundPageRow {
+        preview: None,
         page_id: 1,
         site_id: 1,
         title: Some("Lt Masipag".to_owned()),

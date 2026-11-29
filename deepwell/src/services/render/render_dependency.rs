@@ -261,6 +261,9 @@ fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClass
             continue;
         }
 
+        if name == "preview" {
+            continue;
+        }
         if name == "css" {
             if css_module_arguments_have_conditional_show(arguments) {
                 classes.insert(RenderDependencyClass::PageMetadataDependent);
@@ -347,6 +350,19 @@ mod tests {
 
         assert!(classes.contains(RenderDependencyClass::RevisionLocal));
         assert!(!classes.contains(RenderDependencyClass::SourceDependent));
+        assert!(!classes.contains(RenderDependencyClass::QueryDependent));
+        assert!(!classes.contains(RenderDependencyClass::ViewerDependent));
+        assert!(!classes.contains(RenderDependencyClass::RequestDependent));
+        assert!(!classes.contains(RenderDependencyClass::UnsupportedUnverified));
+    }
+
+    #[test]
+    fn render_dependency_preview_is_revision_local() {
+        let classes = classify_render_dependencies(
+            "[[module Preview]]\nStored **plaintext** metadata.\n[[/module]]",
+        );
+
+        assert!(classes.contains(RenderDependencyClass::RevisionLocal));
         assert!(!classes.contains(RenderDependencyClass::QueryDependent));
         assert!(!classes.contains(RenderDependencyClass::ViewerDependent));
         assert!(!classes.contains(RenderDependencyClass::RequestDependent));

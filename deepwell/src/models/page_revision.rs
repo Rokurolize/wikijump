@@ -44,6 +44,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub slug: String,
     pub tags: Vec<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub preview: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

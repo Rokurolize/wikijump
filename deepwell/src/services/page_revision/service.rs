@@ -39,6 +39,7 @@ use crate::services::data_form::{
     parse_observed_wikidot_data_form_values, parse_wikidot_data_form_definition,
 };
 use crate::services::page_query::parse_static_wikidot_data_form_values;
+use crate::services::render::extract_preview_module_metadata;
 use crate::services::render::render_dependency::wikitext_needs_latest_revision_for_render;
 use crate::services::render::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, RenderPageOutput, StageGuard,
@@ -196,6 +197,7 @@ struct PageRevisionDraft {
     compiled_side_bar_html_hash: Option<Vec<u8>>,
     compiled_at: time::OffsetDateTime,
     compiled_generator: String,
+    preview: Option<String>,
     hidden: Vec<String>,
     title: String,
     alt_title: Option<String>,
@@ -227,6 +229,7 @@ impl PageRevisionDraft {
             compiled_side_bar_html_hash,
             compiled_at,
             compiled_generator,
+            preview,
             hidden,
             mut title,
             mut alt_title,
@@ -289,6 +292,7 @@ impl PageRevisionDraft {
             compiled_side_bar_html_hash,
             compiled_at,
             compiled_generator,
+            preview,
             hidden,
             title,
             alt_title,
@@ -344,6 +348,7 @@ impl PageRevisionDraft {
         );
         self.compiled_generator = output.compiled_generator;
         self.compiled_at = output.compiled_at;
+        self.preview = output.preview;
         Ok(())
     }
 
@@ -373,6 +378,7 @@ impl PageRevisionDraft {
             compiled_side_bar_html_hash: Set(self.compiled_side_bar_html_hash),
             compiled_at: Set(self.compiled_at),
             compiled_generator: Set(self.compiled_generator),
+            preview: Set(self.preview),
             comments: Set(comments),
             hidden: Set(self.hidden),
             title: Set(self.title),
@@ -709,6 +715,7 @@ impl PageRevisionService {
             compiled_side_bar_html_hash,
             compiled_at,
             compiled_generator,
+            preview,
         } = Self::render_and_update_links(
             ctx,
             id,
@@ -735,6 +742,7 @@ impl PageRevisionService {
             compiled_side_bar_html_hash: Set(compiled_side_bar_html_hash.map(Vec::from)),
             compiled_at: Set(compiled_at),
             compiled_generator: Set(compiled_generator),
+            preview: Set(preview),
             comments: Set(comments),
             hidden: Set(vec![]),
             title: Set(title),
@@ -826,6 +834,7 @@ impl PageRevisionService {
             compiled_side_bar_html_hash,
             compiled_at,
             compiled_generator,
+            preview,
             title,
             alt_title,
             slug,
@@ -864,6 +873,7 @@ impl PageRevisionService {
             compiled_side_bar_html_hash: Set(compiled_side_bar_html_hash),
             compiled_at: Set(compiled_at),
             compiled_generator: Set(compiled_generator),
+            preview: Set(preview),
             comments: Set(comments),
             hidden: Set(vec![]),
             title: Set(title),
@@ -987,6 +997,7 @@ impl PageRevisionService {
             compiled_side_bar_html_hash: new_side_bar_html_hash,
             compiled_at,
             compiled_generator,
+            preview,
         } = Self::render_and_update_links(
             ctx,
             PageId {
@@ -1036,6 +1047,7 @@ impl PageRevisionService {
             compiled_side_bar_html_hash: Set(compiled_side_bar_html_hash),
             compiled_at: Set(compiled_at),
             compiled_generator: Set(compiled_generator),
+            preview: Set(preview),
             comments: Set(comments),
             hidden: Set(hidden),
             title: Set(title),
@@ -1153,6 +1165,8 @@ impl PageRevisionService {
         )
         .await
         .or_raise(make_error)?;
+        let preview_extraction = extract_preview_module_metadata(&wikitext);
+        let wikitext = preview_extraction.wikitext;
         let page_info = PageInfo {
             page: cow!(page_slug),
             category: cow_opt!(category_slug),
@@ -1185,6 +1199,8 @@ impl PageRevisionService {
             .await
         }
         .or_raise(make_error)?;
+
+        output.preview = preview_extraction.preview;
 
         output
             .html_output
@@ -1428,6 +1444,7 @@ impl PageRevisionService {
             compiled_side_bar_html_hash,
             compiled_at,
             compiled_generator,
+            preview,
         } = Self::render_revision(ctx, id, &revision, allow_corpus_dense_includes, trace)
             .await
             .or_raise(make_error)?
@@ -1466,6 +1483,7 @@ impl PageRevisionService {
                     ),
                     compiled_at: Set(compiled_at),
                     compiled_generator: Set(compiled_generator),
+                    preview: Set(preview),
                     ..Default::default()
                 }
             }
@@ -1479,6 +1497,7 @@ impl PageRevisionService {
                 ),
                 compiled_at: Set(compiled_at),
                 compiled_generator: Set(compiled_generator),
+                preview: Set(preview),
                 ..Default::default()
             },
         };

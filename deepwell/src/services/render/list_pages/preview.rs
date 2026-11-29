@@ -45,7 +45,7 @@ pub(super) fn list_pages_preview_length(value: &str) -> Option<usize> {
     value.parse().ok()
 }
 
-pub(super) fn list_pages_plain_text(html: &str) -> String {
+pub(in crate::services::render) fn list_pages_plain_text(html: &str) -> String {
     static PREVIEW_CHROME: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?is)<div\b[^>]*class="[^"]*(?:page-rate-widget-box|error-block)[^"]*"[^>]*>.*?</div\s*>"#,

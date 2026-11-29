@@ -311,6 +311,7 @@ async fn filter_and_populate_revision(
         mut alt_title,
         slug,
         tags,
+        preview: _,
     } = model;
 
     let author = match (author, anonymous_author_ip) {

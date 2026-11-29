@@ -206,8 +206,11 @@ pub(super) async fn project_page_query_results(
         page_ids = pages.iter().map(|page| page.page_id).collect();
     }
 
-    let revision_fields_requested =
-        fields.title || fields.alt_title || fields.tags || fields.updated_by;
+    let revision_fields_requested = fields.title
+        || fields.alt_title
+        || fields.tags
+        || fields.updated_by
+        || fields.preview;
     let revisions_by_id: BTreeMap<i64, page_revision::Model> =
         if revision_fields_requested {
             let revision_ids = pages
@@ -287,6 +290,10 @@ pub(super) async fn project_page_query_results(
                 tags: fields
                     .tags
                     .then(|| revision.map(|revision| revision.tags.clone()))
+                    .flatten(),
+                preview: fields
+                    .preview
+                    .then(|| revision.and_then(|revision| revision.preview.clone()))
                     .flatten(),
                 created_by: fields
                     .created_by

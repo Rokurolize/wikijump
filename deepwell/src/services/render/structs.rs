@@ -46,6 +46,7 @@ pub struct RenderPageOutput {
     #[serde(with = "time::serde::rfc3339")]
     pub compiled_at: OffsetDateTime,
     pub compiled_generator: String,
+    pub preview: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]

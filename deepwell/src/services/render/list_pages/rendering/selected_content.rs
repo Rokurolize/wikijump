@@ -858,6 +858,7 @@ mod tests {
 
     fn row(page_id: i64, tags: Option<&[&str]>) -> FoundPageRow {
         FoundPageRow {
+            preview: None,
             page_id,
             site_id: 1,
             title: None,

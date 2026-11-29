@@ -34,7 +34,7 @@
     "observation_count": 97,
     "source_file": "live-observations.json"
   },
-  "feature_count": 211,
+  "feature_count": 212,
   "categories": {
     "api": 15,
     "data-forms": 27,
@@ -2726,6 +2726,25 @@
         "Framerail HTTP/browser boundary when the module is interactive or URL-driven"
       ],
       "related_features": [],
+      "live_observation_ids": []
+    },
+    {
+      "id": "module-preview",
+      "title": "Preview Module",
+      "category": "module",
+      "documentation_status": "native-no-live-contract",
+      "specification": "specifications/module/module-preview.md",
+      "summary": "Implement the Wikijump-native `Preview` body module as revision-owned plaintext page metadata consumed by ListPages.",
+      "source_count": 0,
+      "sources": [],
+      "suggested_tdd_seams": [
+        "Revision extraction and rollback tests through public page mutation interfaces",
+        "ListPages stored-preview and fallback substitution tests",
+        "Framerail browser evidence for listing changes after editing the module body"
+      ],
+      "related_features": [
+        "module-listpages"
+      ],
       "live_observation_ids": []
     },
     {

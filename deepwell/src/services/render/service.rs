@@ -1319,6 +1319,7 @@ impl RenderService {
             compiled_side_bar_html_hash,
             compiled_at: now(),
             compiled_generator: COMPILED_GENERATOR.clone(),
+            preview: None,
         })
     }
 
@@ -1507,6 +1508,10 @@ impl RenderService {
         );
         if settings.layout.legacy() {
             Self::trim_wikidot_document_leading_whitespace(&mut wikitext);
+        }
+        if settings.enable_page_syntax {
+            wikitext = super::preview_module::extract_preview_module_metadata(&wikitext)
+                .wikitext;
         }
         let mut wikidot_compat_text = CompatTextFragments::new(&wikitext);
         let mut included_pages = {
