@@ -1,6 +1,9 @@
 import Prism from "prismjs"
 
-const WIKIDOT_CODE_SELECTOR = ".code[data-wj-language]"
+import { registerPrismWikitext } from "./prism-wikitext.ts"
+
+const WIKIDOT_CODE_SELECTOR = ".code[data-wj-language], wj-code.wj-code"
+const WIKIJUMP_LANGUAGE_CLASS_PREFIX = "wj-language-"
 const MAX_HIGHLIGHT_CODE_UNITS = 100_000
 
 type LanguageLoader = () => Promise<unknown>
@@ -22,6 +25,8 @@ const languageAliases: Record<string, string> = {
   svg: "markup",
   ts: "typescript",
   webmanifest: "json",
+  wikidot: "wikitext",
+  wikijump: "wikitext",
   xml: "markup",
   yml: "yaml"
 }
@@ -61,6 +66,9 @@ const languageLoaders: Record<string, LanguageLoader> = {
     return import("prismjs/components/prism-tsx.js")
   },
   typescript: () => import("prismjs/components/prism-typescript.js"),
+  wikitext: async () => {
+    registerPrismWikitext(Prism)
+  },
   yaml: () => import("prismjs/components/prism-yaml.js")
 }
 
@@ -82,6 +90,17 @@ Prism.hooks.add("wrap", (environment) => {
 function canonicalLanguage(language: string): string {
   const normalized = language.trim().toLowerCase()
   return languageAliases[normalized] ?? normalized
+}
+
+function wikidotCodeLanguage(block: HTMLElement): string | undefined {
+  const dataLanguage = block.dataset.wjLanguage?.trim()
+  if (dataLanguage) return dataLanguage
+  for (const className of block.classList) {
+    if (className.startsWith(WIKIJUMP_LANGUAGE_CLASS_PREFIX)) {
+      return className.slice(WIKIJUMP_LANGUAGE_CLASS_PREFIX.length)
+    }
+  }
+  return undefined
 }
 
 async function loadLanguage(language: string): Promise<boolean> {
@@ -133,7 +152,7 @@ export function highlightWikidotCodeBlock(block: HTMLElement): Promise<void> {
   const job = (async () => {
     for (;;) {
       const code = block.querySelector<HTMLElement>("pre > code")
-      const requestedLanguage = block.dataset.wjLanguage?.trim()
+      const requestedLanguage = wikidotCodeLanguage(block)
       if (!code || !requestedLanguage) return
 
       const source = code.textContent ?? ""
@@ -148,7 +167,7 @@ export function highlightWikidotCodeBlock(block: HTMLElement): Promise<void> {
 
       const highlighted = await highlightWikidotCodeSource(source, requestedLanguage)
       if (
-        block.dataset.wjLanguage?.trim() !== requestedLanguage ||
+        wikidotCodeLanguage(block) !== requestedLanguage ||
         block.querySelector("pre > code") !== code ||
         code.textContent !== source
       ) {
@@ -175,6 +194,102 @@ export function highlightWikidotCodeBlocks(root: ParentNode): Promise<void[]> {
   return Promise.all(Array.from(blocks, (block) => highlightWikidotCodeBlock(block)))
 }
 
+const copyFeedbackTimers = new WeakMap<HTMLElement, number>()
+const copyListenerDocuments = new WeakSet<Document>()
+
+function fallbackCopyText(text: string): void {
+  const textarea = document.createElement("textarea")
+  textarea.value = text
+  textarea.style.position = "fixed"
+  textarea.style.opacity = "0"
+  document.body.append(textarea)
+  textarea.select()
+  const copied = document.execCommand("copy")
+  textarea.remove()
+  if (!copied) throw new Error("copy command failed")
+}
+
+function setCopyFeedback(button: HTMLElement, state: "copied" | "failed" | null): void {
+  const previousTimer = copyFeedbackTimers.get(button)
+  if (previousTimer !== undefined) window.clearTimeout(previousTimer)
+  copyFeedbackTimers.delete(button)
+
+  const status = button.querySelector<HTMLElement>(".wj-code-copy-status")
+  button.classList.remove("wj-code-copy-copied", "wj-code-copy-failed")
+  button.removeAttribute("data-copy-state")
+  if (status) status.textContent = ""
+
+  if (state === null) return
+  button.classList.add(`wj-code-copy-${state}`)
+  button.dataset.copyState = state
+  if (status) status.textContent = state === "copied" ? "Copied" : "Copy failed"
+  copyFeedbackTimers.set(
+    button,
+    window.setTimeout(() => setCopyFeedback(button, null), 2_000)
+  )
+}
+
+export async function copyWikijumpCodeBlock(button: HTMLElement): Promise<boolean> {
+  const block = button.closest("wj-code")
+  const code = block?.querySelector<HTMLElement>("pre > code")
+  if (!code) return false
+
+  try {
+    const text = code.textContent ?? ""
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
+    else fallbackCopyText(text)
+    setCopyFeedback(button, "copied")
+    return true
+  } catch {
+    setCopyFeedback(button, "failed")
+    return false
+  }
+}
+
+export function prepareWikijumpCodeCopies(root: ParentNode): void {
+  const buttons: HTMLElement[] = []
+  if (root instanceof Element && root.matches("wj-code-copy")) {
+    buttons.push(root as HTMLElement)
+  }
+  root
+    .querySelectorAll<HTMLElement>("wj-code-copy")
+    .forEach((button) => buttons.push(button))
+
+  for (const button of buttons) {
+    if (!button.hasAttribute("role")) button.setAttribute("role", "button")
+    if (!button.hasAttribute("tabindex")) button.setAttribute("tabindex", "0")
+    if (!button.hasAttribute("aria-label") && !button.textContent?.trim()) {
+      button.setAttribute("aria-label", button.getAttribute("title") ?? "Copy code")
+    }
+    if (!button.querySelector(".wj-code-copy-status")) {
+      const status = document.createElement("span")
+      status.className = "wj-code-copy-status"
+      status.setAttribute("role", "status")
+      button.append(status)
+    }
+  }
+}
+
+function handleWikijumpCopyActivation(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  const button = target.closest("wj-code-copy")
+  if (!(button instanceof HTMLElement)) return false
+  void copyWikijumpCodeBlock(button)
+  return true
+}
+
+function initializeWikijumpCopyInteractions(doc: Document): void {
+  if (copyListenerDocuments.has(doc)) return
+  copyListenerDocuments.add(doc)
+  doc.addEventListener("click", (event) => {
+    if (handleWikijumpCopyActivation(event.target)) event.preventDefault()
+  })
+  doc.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return
+    if (handleWikijumpCopyActivation(event.target)) event.preventDefault()
+  })
+}
+
 export function observeWikidotCodeBlocks(
   root: Document | Element = document
 ): () => void {
@@ -182,6 +297,16 @@ export function observeWikidotCodeBlocks(
 
   const observationRoot = root instanceof Document ? root.documentElement : root
   if (!observationRoot) return () => {}
+
+  const ownerDocument = observationRoot.ownerDocument ?? document
+  initializeWikijumpCopyInteractions(ownerDocument)
+  prepareWikijumpCodeCopies(observationRoot)
+  const rescan = () => void highlightWikidotCodeBlocks(root)
+  if (ownerDocument.readyState === "loading") {
+    ownerDocument.addEventListener("DOMContentLoaded", rescan, { once: true })
+  } else {
+    queueMicrotask(rescan)
+  }
 
   const observer = new MutationObserver((records) => {
     const blocks = new Set<HTMLElement>()
@@ -198,6 +323,7 @@ export function observeWikidotCodeBlocks(
         })
       })
     }
+    prepareWikijumpCodeCopies(observationRoot)
     for (const block of blocks) void highlightWikidotCodeBlock(block)
   })
   observer.observe(observationRoot, { childList: true, subtree: true })

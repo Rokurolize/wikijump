@@ -38,7 +38,7 @@ static REDIRECT_ARGUMENT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         .expect("Redirect argument regular expression should compile")
 });
 
-pub(super) fn wikidot_redirect_location(
+pub(crate) fn wikidot_redirect_location(
     source: &str,
     current_slug: &str,
     no_redirect: bool,
@@ -48,6 +48,10 @@ pub(super) fn wikidot_redirect_location(
     }
 
     wikidot_redirect_module(source, current_slug).map(|module| module.location)
+}
+
+pub(crate) fn wikidot_redirect_module_active(source: &str, current_slug: &str) -> bool {
+    wikidot_redirect_module(source, current_slug).is_some()
 }
 
 pub(super) fn wikidot_redirect_noredirect_body_html(
@@ -248,7 +252,8 @@ pub(crate) fn escape_wikidot_html_text(value: &str) -> String {
 mod tests {
     use super::{
         WikidotRedirectModule, replace_preserved_redirect_module_html,
-        wikidot_redirect_location, wikidot_redirect_noredirect_body_html,
+        wikidot_redirect_location, wikidot_redirect_module_active,
+        wikidot_redirect_noredirect_body_html,
     };
     use serde::Deserialize;
 
@@ -377,6 +382,50 @@ mod tests {
         for destination in ["source", "/source", "source?again=1", "/source#again"] {
             let source = format!("[[module Redirect destination=\"{destination}\"]]");
             assert_eq!(wikidot_redirect_location(&source, "source", false), None);
+        }
+    }
+
+    #[test]
+    fn active_predicate_matches_redirect_location_verdicts() {
+        let cases = [
+            (r#"[[module Redirect destination="target"]]"#, true),
+            (
+                "ordinary content\n[[module Redirect destination=\"target\"]]\nmore content",
+                true,
+            ),
+            (
+                r#"[[module Redirect destination="https://example.com/target?q=1#part"]]"#,
+                true,
+            ),
+            (
+                "[[module Redirect destination='http://example.test/target']]",
+                false,
+            ),
+            ("[[module Redirect destination=target]]", false),
+            (r#"[[module Redirect destination=""]]"#, false),
+            (r#"[[module Redirect destination="target path"]]"#, false),
+            (
+                "[[module Redirect destination=\"one\"]]\n[[module Redirect destination=\"two\"]]",
+                false,
+            ),
+            (r#"prefix [[module Redirect destination="target"]]"#, false),
+            (
+                "[[code]]\n[[module Redirect destination=\"target\"]]\n[[/code]]",
+                false,
+            ),
+        ];
+
+        for (source, expected) in cases {
+            assert_eq!(
+                wikidot_redirect_module_active(source, "source"),
+                expected,
+                "{source}",
+            );
+            assert_eq!(
+                wikidot_redirect_location(source, "source", false).is_some(),
+                expected,
+                "{source}",
+            );
         }
     }
 

@@ -76,6 +76,69 @@ async fn rpc_request(method: &str, params: Value) -> Value {
     response
 }
 
+fn solve_registration_challenge(
+    operation: &str,
+    left_operand: i64,
+    right_operand: i64,
+) -> String {
+    match operation {
+        "add" => (left_operand + right_operand).to_string(),
+        "subtract" => (left_operand - right_operand).to_string(),
+        "multiply" => (left_operand * right_operand).to_string(),
+        operation => panic!("unknown registration challenge operation: {operation}"),
+    }
+}
+
+async fn create_user_with_registration_challenge(mut payload: Value) -> Value {
+    let ip_address = payload["ip_address"]
+        .as_str()
+        .expect("user creation fixture must carry an ip_address")
+        .to_owned();
+
+    let issued = rpc_request(
+        "registration_challenge_issue",
+        json!({ "ip_address": ip_address }),
+    )
+    .await;
+    let token = issued["result"]["token"]
+        .as_str()
+        .unwrap_or_else(|| {
+            panic!("registration challenge issue should return a token: {issued}")
+        })
+        .to_owned();
+    let operation = issued["result"]["operation"]
+        .as_str()
+        .expect("registration challenge should name its operation");
+    let left_operand = issued["result"]["left_operand"]
+        .as_i64()
+        .expect("registration challenge should carry a left operand");
+    let right_operand = issued["result"]["right_operand"]
+        .as_i64()
+        .expect("registration challenge should carry a right operand");
+    let response = solve_registration_challenge(operation, left_operand, right_operand);
+
+    let verified = rpc_request(
+        "registration_challenge_verify",
+        json!({
+            "token": token,
+            "response": response,
+            "ip_address": ip_address,
+        }),
+    )
+    .await;
+    let proof_token = verified["result"]["proof_token"]
+        .as_str()
+        .unwrap_or_else(|| {
+            panic!(
+                "registration challenge verify should return a proof token: {verified}"
+            )
+        })
+        .to_owned();
+
+    payload["registration_proof"] = json!(proof_token);
+    rpc_request("user_create", payload).await
+}
+
 async fn authentication_bucket_attempts(
     database: &sea_orm::DatabaseConnection,
     bucket_key: &str,
@@ -382,6 +445,16 @@ async fn production_rpc_stack_registers_message_read_methods() {
 }
 
 #[tokio::test]
+async fn production_rpc_stack_registers_text_block_get() {
+    let response = rpc_request("text_block_get", json!({})).await;
+    assert_ne!(
+        response["error"]["code"],
+        json!(-32601),
+        "text_block_get should be registered on the production RPC stack: {response}",
+    );
+}
+
+#[tokio::test]
 async fn production_rpc_stack_dispatches_registered_method() {
     let response = rpc_request("echo", json!({"value": 42})).await;
     assert_eq!(response["result"], json!({"value": 42}));
@@ -586,17 +659,14 @@ async fn production_rpc_stack_commits_terminal_mfa_rejection_state() {
     let email = format!("rpc-boundary-mfa-{suffix}@example.com");
     let password = "rpc-boundary-mfa-password";
 
-    let created = rpc_request(
-        "user_create",
-        json!({
-            "user_type": "regular",
-            "name": name,
-            "email": email,
-            "locales": ["en"],
-            "password": password,
-            "ip_address": "192.0.2.1",
-        }),
-    )
+    let created = create_user_with_registration_challenge(json!({
+        "user_type": "regular",
+        "name": name,
+        "email": email,
+        "locales": ["en"],
+        "password": password,
+        "ip_address": "192.0.2.1",
+    }))
     .await;
     let user_id = created["result"]["user_id"]
         .as_i64()
@@ -795,17 +865,14 @@ async fn production_rpc_stack_commits_password_failure_buckets() {
     let name = format!("Rpc Boundary Login {suffix}");
     let ip_address = "198.51.100.17";
 
-    let created = rpc_request(
-        "user_create",
-        json!({
-            "user_type": "regular",
-            "name": name,
-            "email": format!("rpc-boundary-login-{suffix}@example.com"),
-            "locales": ["en"],
-            "password": "rpc-boundary-login-password",
-            "ip_address": ip_address,
-        }),
-    )
+    let created = create_user_with_registration_challenge(json!({
+        "user_type": "regular",
+        "name": name,
+        "email": format!("rpc-boundary-login-{suffix}@example.com"),
+        "locales": ["en"],
+        "password": "rpc-boundary-login-password",
+        "ip_address": ip_address,
+    }))
     .await;
     let user_id = created["result"]["user_id"]
         .as_i64()
@@ -915,17 +982,14 @@ async fn production_rpc_login_lockout_is_scoped_to_the_source_ip() {
     let attacker_ip = "203.0.113.9";
     let owner_ip = "192.0.2.77";
 
-    let created = rpc_request(
-        "user_create",
-        json!({
-            "user_type": "regular",
-            "name": name,
-            "email": format!("rpc-boundary-lockout-{suffix}@example.com"),
-            "locales": ["en"],
-            "password": password,
-            "ip_address": attacker_ip,
-        }),
-    )
+    let created = create_user_with_registration_challenge(json!({
+        "user_type": "regular",
+        "name": name,
+        "email": format!("rpc-boundary-lockout-{suffix}@example.com"),
+        "locales": ["en"],
+        "password": password,
+        "ip_address": attacker_ip,
+    }))
     .await;
     let user_id = created["result"]["user_id"]
         .as_i64()
@@ -1041,17 +1105,14 @@ async fn production_rpc_successful_login_keeps_shared_ip_bucket() {
         let email = format!("rpc-boundary-spray-{label}-{suffix}@example.com");
         let password = user_password.to_owned();
         async move {
-            let created = rpc_request(
-                "user_create",
-                json!({
-                    "user_type": "regular",
-                    "name": name,
-                    "email": email,
-                    "locales": ["en"],
-                    "password": password,
-                    "ip_address": ip_address,
-                }),
-            )
+            let created = create_user_with_registration_challenge(json!({
+                "user_type": "regular",
+                "name": name,
+                "email": email,
+                "locales": ["en"],
+                "password": password,
+                "ip_address": ip_address,
+            }))
             .await;
             let user_id = created["result"]["user_id"].as_i64().unwrap_or_else(|| {
                 panic!("user_create should return a user id: {created}")
@@ -1187,17 +1248,14 @@ async fn production_rpc_mfa_disable_attempts_persist_and_lock_out() {
         let name = format!("Rpc Boundary Mfa Disable {label} {suffix}");
         let email = format!("rpc-boundary-mfa-disable-{label}-{suffix}@example.com");
         async move {
-            let created = rpc_request(
-                "user_create",
-                json!({
-                    "user_type": "regular",
-                    "name": name,
-                    "email": email,
-                    "locales": ["en"],
-                    "password": password,
-                    "ip_address": ip_address,
-                }),
-            )
+            let created = create_user_with_registration_challenge(json!({
+                "user_type": "regular",
+                "name": name,
+                "email": email,
+                "locales": ["en"],
+                "password": password,
+                "ip_address": ip_address,
+            }))
             .await;
             let user_id = created["result"]["user_id"].as_i64().unwrap_or_else(|| {
                 panic!("user_create should return a user id: {created}")
@@ -1340,17 +1398,14 @@ async fn production_rpc_serializes_recovery_code_use_across_sessions() {
     let password = "rpc-boundary-recovery-password";
     let ip_address = "203.0.113.29";
 
-    let created = rpc_request(
-        "user_create",
-        json!({
-            "user_type": "regular",
-            "name": name,
-            "email": email,
-            "locales": ["en"],
-            "password": password,
-            "ip_address": ip_address,
-        }),
-    )
+    let created = create_user_with_registration_challenge(json!({
+        "user_type": "regular",
+        "name": name,
+        "email": email,
+        "locales": ["en"],
+        "password": password,
+        "ip_address": ip_address,
+    }))
     .await;
     let user_id = created["result"]["user_id"]
         .as_i64()

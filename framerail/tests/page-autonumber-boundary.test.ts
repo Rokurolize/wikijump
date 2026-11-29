@@ -40,6 +40,7 @@ test("page creation binds parent follow-up to the assigned autonumbered slug", a
       }
       if (method === "page_draft_remove") return null
       if (method === "parent_update") return { added: [], removed: [] }
+      if (method === "page_redirect_status") return { effective: false }
       throw new Error(`Unexpected Deepwell method ${method}`)
     }
 
@@ -81,7 +82,13 @@ test("page creation binds parent follow-up to the assigned autonumbered slug", a
     assert.equal(result.res.slug, "104")
     assert.deepEqual(
       calls.map(({ method }) => method),
-      ["session_get", "page_create", "page_draft_remove", "parent_update"]
+      [
+        "session_get",
+        "page_create",
+        "page_draft_remove",
+        "parent_update",
+        "page_redirect_status"
+      ]
     )
     assert.equal(calls[3].params.child, "104")
     assert.equal(calls[3].context.page, "104")

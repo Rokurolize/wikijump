@@ -76,6 +76,24 @@ export interface PageEditInput {
   layout: Optional<Nullable<Layout>>
   bypassFilter?: boolean
 }
+export interface PageRedirectStatusOutput {
+  effective: boolean
+}
+export async function pageRedirectStatus(
+  siteId: number,
+  page: number | string,
+  requestContext: RequestContext = {}
+): Promise<PageRedirectStatusOutput> {
+  return client.request(
+    "page_redirect_status",
+    {
+      site_id: siteId,
+      page
+    },
+    requestContext
+  )
+}
+
 export async function pageEdit(
   input: PageEditInput,
   requestContext: RequestContext

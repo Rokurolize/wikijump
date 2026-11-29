@@ -84,6 +84,7 @@ export const fixtureState = {
     pageRevisionDiff: [],
     pageRevisionGet: [],
     pageView: [],
+    pageRedirectStatus: [],
     pageViewPermission: [],
     pageSelect: [],
     parentDirectMetadata: [],

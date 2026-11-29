@@ -20,7 +20,7 @@
 
 use super::prelude::*;
 use crate::services::permission::PermissionService;
-use crate::services::text_block::TextBlockIndex;
+use crate::services::text_block::{TextBlockContents, TextBlockIndex};
 use crate::types::{Reference, TextBlockType};
 
 #[derive(Deserialize, Debug, Clone)]
@@ -106,6 +106,67 @@ pub async fn text_block_get_index(
         _ => Err(Error::new(
             "text block lookup must provide exactly one index, name, or HTML SHA-1",
             ErrorType::Request,
+        )
+        .into()),
+    }
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct GetContentsInput {
+    site_id: i64,
+    page_id: Option<i64>,
+    block_type: TextBlockType,
+    name: Option<String>,
+    session_token: Option<String>,
+}
+
+pub async fn text_block_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<TextBlockContents> {
+    let GetContentsInput {
+        site_id,
+        page_id,
+        block_type,
+        name,
+        session_token,
+    } = parse!(params);
+
+    let (page_id, name) = match (page_id, name) {
+        (Some(page_id), Some(name)) => (page_id, name),
+        _ => {
+            return Err(Error::new(
+                "text block retrieval requires a page ID and name",
+                ErrorType::Request,
+            )
+            .into());
+        }
+    };
+
+    ensure_parent_page_view_permission(ctx, site_id, page_id, session_token.as_deref())
+        .await?;
+
+    let block =
+        TextBlockService::get_block_contents_by_name(ctx, page_id, block_type, &name)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "failed to get text block {:?} '{}' for page ID {}",
+                        block_type, name, page_id,
+                    ),
+                    ErrorType::Request,
+                )
+            })?;
+
+    match block {
+        Some(block) => Ok(block),
+        None => Err(Error::new(
+            format!(
+                "text block '{}' does not exist on page ID {}",
+                name, page_id
+            ),
+            ErrorType::TextBlockNotFound,
         )
         .into()),
     }

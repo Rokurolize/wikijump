@@ -686,6 +686,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     // Page
     register!("page_create", page_create);
     register!("page_get", page_get);
+    register!("page_redirect_status", page_redirect_status);
     register!("page_view_permission", page_view_permission);
     register!("page_lifecycle_identity", page_lifecycle_identity);
     register!("page_watchers", page_watchers);
@@ -775,6 +776,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("child_get_all", child_get_all);
 
     // Hosted text blocks
+    register!("text_block_get", text_block_get);
     register!("text_block_get_index", text_block_get_index);
 
     // Blob data

@@ -53,6 +53,23 @@ export type FixtureForumPost = {
   title: string
 }
 
+const wikijumpCodePanel = (language: string, code: string) =>
+  [
+    `<wj-code class="wj-code wj-language-${language}">`,
+    '<div class="wj-code-panel">',
+    '<wj-code-copy type="button" class="wj-code-copy" title="Copy code">',
+    '<svg class="wj-sprite sprite-wj-clipboard" viewBox="0 0 24 24"><use href="/files--static/media/ui.svg#wj-clipboard"></use></svg>',
+    '<svg class="wj-sprite sprite-wj-clipboard-success" viewBox="0 0 24 24"><use href="/files--static/media/ui.svg#wj-clipboard-success"></use></svg>',
+    "</wj-code-copy>",
+    `<span class="wj-code-language">${language}</span>`,
+    "</div>",
+    `<pre><code>${code}</code></pre>`,
+    "</wj-code>"
+  ].join("")
+
+const wikijumpWikitextCodeSource =
+  "[[div class=&quot;panel&quot;]]\n+ Heading **bold**\n[[/div]]"
+
 export const pages: Record<string, FixturePage> = {
   main: {
     page_id: 3000001,
@@ -509,6 +526,46 @@ export const pages: Record<string, FixturePage> = {
     compiled_body_html:
       '<div class="code" data-wj-language="css"><pre><code>#header h2 span { color: red; }</code></pre></div>'
   },
+  "wikijump-code-highlighting": {
+    page_id: 3000352,
+    revision_id: 9000352,
+    page_created_at: "2026-11-27T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-11-27T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Wikijump Code Highlighting",
+    slug: "wikijump-code-highlighting",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: [
+      '[[code type="wikitext"]]',
+      '[[div class="panel"]]',
+      "+ Heading **bold**",
+      "[[/div]]",
+      "[[/code]]",
+      '[[code type="wikijump"]]',
+      '[[div class="panel"]]',
+      "+ Heading **bold**",
+      "[[/div]]",
+      "[[/code]]",
+      '[[code type="wikidot"]]',
+      '[[div class="panel"]]',
+      "+ Heading **bold**",
+      "[[/div]]",
+      "[[/code]]",
+      '[[code type="css"]]',
+      ".panel { color: red; }",
+      "[[/code]]"
+    ].join("\n"),
+    compiled_body_html: [
+      wikijumpCodePanel("wikitext", wikijumpWikitextCodeSource),
+      wikijumpCodePanel("wikijump", wikijumpWikitextCodeSource),
+      wikijumpCodePanel("wikidot", wikijumpWikitextCodeSource),
+      wikijumpCodePanel("css", ".panel { color: red; }")
+    ].join("")
+  },
   "wikidot-code-math": {
     page_id: 3000355,
     revision_id: 9000355,
@@ -581,6 +638,55 @@ x^2 + y^2 = z^2
       "<p>[[[page-workflow-probe|Fixture link]]]</p>",
       "<p>%%title%% {$fixture_variable}</p>"
     ].join("\n")
+  },
+  "editor-save-redirect-probe": {
+    page_id: 3000640,
+    revision_id: 9000640,
+    page_created_at: "2026-11-28T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-11-28T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Editor Save Redirect Probe",
+    slug: "editor-save-redirect-probe",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: "Ordinary redirect-save fixture text.",
+    compiled_body_html: "<p>Ordinary redirect-save fixture text.</p>"
+  },
+  "editor-save-ordinary-probe": {
+    page_id: 3000641,
+    revision_id: 9000641,
+    page_created_at: "2026-11-28T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-11-28T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Editor Save Ordinary Probe",
+    slug: "editor-save-ordinary-probe",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: "Ordinary save fixture text.",
+    compiled_body_html: "<p>Ordinary save fixture text.</p>"
+  },
+  "editor-save-redirect-removal-probe": {
+    page_id: 3000642,
+    revision_id: 9000642,
+    page_created_at: "2026-11-28T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-11-28T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Editor Save Redirect Removal Probe",
+    slug: "editor-save-redirect-removal-probe",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: '[[module Redirect destination="editor-save-ordinary-probe"]]',
+    compiled_body_html:
+      "<p>[[module Redirect destination=&quot;editor-save-ordinary-probe&quot;]]</p>"
   },
   "editor-live-preview-probe": {
     page_id: 3000602,
