@@ -38,7 +38,7 @@ fn set_actor(runner: &mut TestRunner, user_id: Option<i64>) {
     });
 }
 
-fn create_user(runner: &TestRunner, prefix: &str, fixture_id: &str) -> i64 {
+async fn create_user(runner: &TestRunner, prefix: &str, fixture_id: &str) -> i64 {
     let user = run_endpoint!(
         runner,
         user_create,
@@ -90,9 +90,9 @@ async fn user_contact_lifecycle_and_authorization() {
     let mut runner = TestRunner::setup().await;
     set_actor(&mut runner, Some(ADMIN_USER_ID));
     let fixture_id = cuid();
-    let alpha = create_user(&runner, "contact-alpha", &fixture_id);
-    let beta = create_user(&runner, "contact-beta", &fixture_id);
-    let gamma = create_user(&runner, "contact-gamma", &fixture_id);
+    let alpha = create_user(&runner, "contact-alpha", &fixture_id).await;
+    let beta = create_user(&runner, "contact-beta", &fixture_id).await;
+    let gamma = create_user(&runner, "contact-gamma", &fixture_id).await;
 
     set_actor(&mut runner, None);
     let error = run_endpoint_err!(runner, contact_list);
@@ -223,8 +223,8 @@ async fn user_contact_rejects_invalid_targets_and_wrong_relation_roles() {
     let mut runner = TestRunner::setup().await;
     set_actor(&mut runner, Some(ADMIN_USER_ID));
     let fixture_id = cuid();
-    let alpha = create_user(&runner, "contact-target-alpha", &fixture_id);
-    let beta = create_user(&runner, "contact-target-beta", &fixture_id);
+    let alpha = create_user(&runner, "contact-target-alpha", &fixture_id).await;
+    let beta = create_user(&runner, "contact-target-beta", &fixture_id).await;
 
     set_actor(&mut runner, Some(alpha));
     let error =

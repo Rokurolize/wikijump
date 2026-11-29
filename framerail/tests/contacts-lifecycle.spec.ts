@@ -93,6 +93,11 @@ test("contacts complete request, decline, cancel, accept, list, and removal flow
     /In your contacts/
   )
 
+  await replaceSession(page, MEMBER_TOKEN)
+  await page.goto("/-/contacts")
+  await expect(page.locator("#contact-list li")).toContainText("Profile Action Probe")
+
+  await replaceSession(page, TARGET_TOKEN)
   await page.goto("/-/contacts")
   await page
     .locator("#contact-list li", { hasText: "Fixture Member" })
