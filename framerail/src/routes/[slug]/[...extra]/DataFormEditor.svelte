@@ -15,6 +15,7 @@
   import WikitextEditor from "$lib/component/WikitextEditor.svelte"
   import WikitextPreviewPane from "$lib/component/WikitextPreviewPane.svelte"
   import { currentEditorLabels } from "$lib/wikidot/editor-labels-client"
+  import { canceledPageRoute, savedPageRoute } from "$lib/wikidot/page-save-navigation"
   import WikidotDataFormMatchWorker from "$lib/wikidot/wikidot-data-form-match.worker.ts?worker"
   import { superForm } from "sveltekit-superforms"
   import { onDestroy, onMount, tick, untrack } from "svelte"
@@ -59,6 +60,8 @@
     lastRevisionId,
     slug,
     creating,
+    noRedirect = false,
+    noRender = false,
     leaseSaveFields,
     onLeaseSaveSuccess,
     onLeaseSaveFailure
@@ -78,6 +81,8 @@
     lastRevisionId?: number
     slug: string
     creating: boolean
+    noRedirect?: boolean
+    noRender?: boolean
     leaseSaveFields?: () => LeaseSaveFields | undefined
     onLeaseSaveSuccess?: (res: unknown) => void
     onLeaseSaveFailure?: (failure: LeaseSaveFailure) => boolean
@@ -452,7 +457,12 @@
             }
             return
           }
-          goto(resolve(`${destinationSlug}`), { reset: false })
+          goto(
+            resolve(
+              savedPageRoute(destinationSlug, result.data.redirectEffective === true)
+            ),
+            { reset: false }
+          )
         }
         if (result.type === "failure" && result.data) {
           const handled = onLeaseSaveFailure?.({
@@ -504,7 +514,15 @@
   })
 
   function cancelEdit() {
-    goto(resolve(`${slug}`), { reset: false })
+    goto(
+      resolve(
+        canceledPageRoute(slug, {
+          noRender,
+          noRedirect
+        })
+      ),
+      { reset: false }
+    )
   }
 </script>
 

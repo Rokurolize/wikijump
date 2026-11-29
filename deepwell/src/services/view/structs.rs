@@ -51,6 +51,17 @@ pub struct GetPageView {
 }
 
 #[derive(Deserialize, Debug, Clone)]
+pub struct GetPageRedirectStatus<'a> {
+    pub site_id: i64,
+    pub page: Reference<'a>,
+}
+
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageRedirectStatusOutput {
+    pub effective: bool,
+}
+
+#[derive(Deserialize, Debug, Clone)]
 pub struct PageRoute {
     pub slug: String,
     pub extra: String,

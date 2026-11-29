@@ -10,6 +10,7 @@
     formatEditorLabel
   } from "$lib/wikidot/editor-labels-client"
   import { classifyEditLeaseSaveError } from "$lib/wikidot/wikidot-edit-lease.js"
+  import { canceledPageRoute, savedPageRoute } from "$lib/wikidot/page-save-navigation"
   import { defaultPageTitleFromSlug } from "$lib/wikidot/wikidot-page-title"
   import { superForm } from "sveltekit-superforms"
   import { onDestroy, onMount, untrack } from "svelte"
@@ -93,6 +94,7 @@
   let canMoveParent = $state(false)
   let propertiesReport = $state<PropertiesReport>({ ...IDLE_PROPERTIES_REPORT })
   let pendingParentChange: ParentChange | null = null
+  let saveRedirectEffective = $state(false)
   let parentResultResolve: ((applied: boolean) => void) | null = null
   type ThemeKind = "inherit" | "built_in" | "external" | "custom"
   let themeType = $state<ThemeKind>(untrack(() => data.page?.theme_kind ?? "inherit"))
@@ -221,16 +223,17 @@
 
   function cancelEdit() {
     void leaseSession.close()
-    const options: string[] = Object.entries({
-      norender: data.options.no_render,
-      noredirect: data.options.no_redirect
-    })
-      .filter(([, enabled]) => enabled)
-      .map(([key]) => `/${key}`)
-
-    void goto(resolve(`${params.slug}${options.join("")}`), {
-      reset: false
-    }).then(focusAfterNavigation)
+    void goto(
+      resolve(
+        canceledPageRoute(params.slug, {
+          noRender: data.options.no_render,
+          noRedirect: data.options.no_redirect
+        })
+      ),
+      {
+        reset: false
+      }
+    ).then(focusAfterNavigation)
   }
 
   const forceLease = async () => {
@@ -351,8 +354,9 @@
             const applied = await runParentMutation()
             if (!applied) return
           }
+          saveRedirectEffective = result.data.redirectEffective === true
           announcement = labels.saveResult
-          void goto(resolve(`${params.slug}`), {
+          void goto(resolve(savedPageRoute(params.slug, saveRedirectEffective)), {
             reset: false
           }).then(focusAfterNavigation)
         }
@@ -492,7 +496,7 @@
     }
     void runParentMutation().then((applied) => {
       if (applied) {
-        goto(resolve(`${params.slug}`), {
+        goto(resolve(savedPageRoute(params.slug, saveRedirectEffective)), {
           reset: false
         })
       }
@@ -582,6 +586,8 @@
         initialTitle={data.page_revision?.title ?? ""}
         initialValues={data.data_form.values}
         lastRevisionId={data.page_revision?.revision_id}
+        noRedirect={data.options.no_redirect}
+        noRender={data.options.no_render}
         leaseSaveFields={() => (leaseRequired ? leaseSession.saveFields() : undefined)}
         onLeaseSaveFailure={(failure) => {
           const kind = classifyEditLeaseSaveError(failure.code)

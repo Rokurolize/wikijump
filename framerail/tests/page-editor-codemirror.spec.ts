@@ -24,12 +24,13 @@ const typedWikitext = [
 
 const openEditor = async (
   page: import("@playwright/test").Page,
-  request: import("@playwright/test").APIRequestContext
+  request: import("@playwright/test").APIRequestContext,
+  editorPath = EDITOR_PATH
 ) => {
   await request.post(`${FIXTURE_URL}/clear-page-edit-locks`)
   await request.post(`${FIXTURE_URL}/clear-page-drafts`)
   await page.setExtraHTTPHeaders(AUTHENTICATED_HEADERS)
-  await page.goto(EDITOR_PATH)
+  await page.goto(editorPath)
   await expect(page.locator(".wikitext-editor .cm-content")).toBeVisible({
     timeout: 30_000
   })
@@ -138,6 +139,61 @@ test("CodeMirror preview and save use the exact typed wikitext and the server pa
       params: expect.objectContaining({ page: "editor-codemirror-probe", mode: "page" })
     })
   ])
+})
+
+test("saving a redirect page lands on its noredirect URL", async ({ page, request }) => {
+  const source = '[[module Redirect destination="editor-save-ordinary-probe"]]'
+  await openEditor(page, request, "/editor-save-redirect-probe/edit")
+  await typeEditorText(page, source)
+  await page
+    .locator("#editor")
+    .locator("button[type='submit'], input[type='submit']")
+    .click()
+  await expect(page).toHaveURL(/\/editor-save-redirect-probe\/noredirect\/true$/u)
+  await expect(page.locator("#page-content")).toContainText(
+    "[[module Redirect destination="
+  )
+
+  const statuses = await request
+    .get(`${FIXTURE_URL}/last-page-read-requests`)
+    .then((response) => response.json())
+  expect(statuses.pageRedirectStatus.at(-1)?.params).toEqual(
+    expect.objectContaining({ page: "editor-save-redirect-probe" })
+  )
+})
+
+test("saving an ordinary page lands on the bare slug exactly as before", async ({
+  page,
+  request
+}) => {
+  await openEditor(page, request, "/editor-save-ordinary-probe/edit")
+  await typeEditorText(page, "Ordinary saved editor text")
+  await page
+    .locator("#editor")
+    .locator("button[type='submit'], input[type='submit']")
+    .click()
+  await expect(page).toHaveURL(/\/editor-save-ordinary-probe$/u)
+  await expect(page.locator("#page-content")).toContainText("Ordinary saved editor text")
+})
+
+test("removing a redirect module in the edit lands on the bare slug again", async ({
+  page,
+  request
+}) => {
+  await openEditor(
+    page,
+    request,
+    "/editor-save-redirect-removal-probe/noredirect/true/edit"
+  )
+  await typeEditorText(page, "Redirect removed by this edit")
+  await page
+    .locator("#editor")
+    .locator("button[type='submit'], input[type='submit']")
+    .click()
+  await expect(page).toHaveURL(/\/editor-save-redirect-removal-probe$/u)
+  await expect(page.locator("#page-content")).toContainText(
+    "Redirect removed by this edit"
+  )
 })
 
 test("keyboard-only editing reaches the editor, preview, and save without Tab trapping", async ({

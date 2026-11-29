@@ -39,7 +39,8 @@ pub use self::site_tools::{
 };
 pub use self::structs::{
     GetAdminView, GetAdminViewOutput, GetArticleViewCacheMetadataOutput,
-    GetArticleViewOutput, GetPageView, GetPageViewOutput, GetPreloadView,
-    GetPreloadViewOutput, GetUserView, GetUserViewOutput, PageRedirectKind, PageRoute,
-    PageTemplateSummary, ViewType, ViewerLicenseKind,
+    GetArticleViewOutput, GetPageRedirectStatus, GetPageView, GetPageViewOutput,
+    GetPreloadView, GetPreloadViewOutput, GetUserView, GetUserViewOutput,
+    PageRedirectKind, PageRedirectStatusOutput, PageRoute, PageTemplateSummary, ViewType,
+    ViewerLicenseKind,
 };

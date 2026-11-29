@@ -639,6 +639,55 @@ x^2 + y^2 = z^2
       "<p>%%title%% {$fixture_variable}</p>"
     ].join("\n")
   },
+  "editor-save-redirect-probe": {
+    page_id: 3000640,
+    revision_id: 9000640,
+    page_created_at: "2026-11-28T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-11-28T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Editor Save Redirect Probe",
+    slug: "editor-save-redirect-probe",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: "Ordinary redirect-save fixture text.",
+    compiled_body_html: "<p>Ordinary redirect-save fixture text.</p>"
+  },
+  "editor-save-ordinary-probe": {
+    page_id: 3000641,
+    revision_id: 9000641,
+    page_created_at: "2026-11-28T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-11-28T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Editor Save Ordinary Probe",
+    slug: "editor-save-ordinary-probe",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: "Ordinary save fixture text.",
+    compiled_body_html: "<p>Ordinary save fixture text.</p>"
+  },
+  "editor-save-redirect-removal-probe": {
+    page_id: 3000642,
+    revision_id: 9000642,
+    page_created_at: "2026-11-28T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-11-28T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Editor Save Redirect Removal Probe",
+    slug: "editor-save-redirect-removal-probe",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: '[[module Redirect destination="editor-save-ordinary-probe"]]',
+    compiled_body_html:
+      "<p>[[module Redirect destination=&quot;editor-save-ordinary-probe&quot;]]</p>"
+  },
   "editor-live-preview-probe": {
     page_id: 3000602,
     revision_id: 9000602,
