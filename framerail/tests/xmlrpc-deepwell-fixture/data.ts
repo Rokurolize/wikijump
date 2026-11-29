@@ -53,7 +53,21 @@ export type FixtureForumPost = {
   title: string
 }
 
-const wikijumpCodePanel = (language: string, code: string) =>
+const wikijumpCodeLineNumbers = (code: string) => {
+  const lines = code.split("\n")
+  if (code.endsWith("\n")) lines.pop()
+  return lines.map((_, index) => index + 1).join("\n")
+}
+
+const wikijumpCodePanel = (
+  language: string,
+  code: string,
+  {
+    index,
+    showLines = true,
+    showLink = true
+  }: { index: number; showLines?: boolean; showLink?: boolean }
+) =>
   [
     `<wj-code class="wj-code wj-language-${language}">`,
     '<div class="wj-code-panel">',
@@ -62,8 +76,9 @@ const wikijumpCodePanel = (language: string, code: string) =>
     '<svg class="wj-sprite sprite-wj-clipboard-success" viewBox="0 0 24 24"><use href="/files--static/media/ui.svg#wj-clipboard-success"></use></svg>',
     "</wj-code-copy>",
     `<span class="wj-code-language">${language}</span>`,
+    showLink ? `<a class="wj-code-link" href="/code/${index}">/code/${index}</a>` : "",
     "</div>",
-    `<pre><code>${code}</code></pre>`,
+    `<pre>${showLines ? `<wj-code-lines class="wj-code-lines" aria-hidden="true">${wikijumpCodeLineNumbers(code)}</wj-code-lines>` : ""}<code>${code}</code></pre>`,
     "</wj-code>"
   ].join("")
 
@@ -522,7 +537,8 @@ export const pages: Record<string, FixturePage> = {
     slug: "wikidot-code-highlighting",
     tags: ["fixture"],
     rating: 0,
-    wikitext: '[[code type="css"]]\n#header h2 span { color: red; }\n[[/code]]',
+    wikitext:
+      '[[code type="css" lines="no" link="no"]]\n#header h2 span { color: red; }\n[[/code]]',
     compiled_body_html:
       '<div class="code" data-wj-language="css"><pre><code>#header h2 span { color: red; }</code></pre></div>'
   },
@@ -557,13 +573,21 @@ export const pages: Record<string, FixturePage> = {
       "[[/code]]",
       '[[code type="css"]]',
       ".panel { color: red; }",
+      "[[/code]]",
+      '[[code type="rust" lines="no" link="no"]]',
+      "fn main() {}",
       "[[/code]]"
     ].join("\n"),
     compiled_body_html: [
-      wikijumpCodePanel("wikitext", wikijumpWikitextCodeSource),
-      wikijumpCodePanel("wikijump", wikijumpWikitextCodeSource),
-      wikijumpCodePanel("wikidot", wikijumpWikitextCodeSource),
-      wikijumpCodePanel("css", ".panel { color: red; }")
+      wikijumpCodePanel("wikitext", wikijumpWikitextCodeSource, { index: 1 }),
+      wikijumpCodePanel("wikijump", wikijumpWikitextCodeSource, { index: 2 }),
+      wikijumpCodePanel("wikidot", wikijumpWikitextCodeSource, { index: 3 }),
+      wikijumpCodePanel("css", ".panel { color: red; }", { index: 4 }),
+      wikijumpCodePanel("rust", "fn main() {}", {
+        index: 5,
+        showLines: false,
+        showLink: false
+      })
     ].join("")
   },
   "wikidot-code-math": {
