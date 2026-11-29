@@ -39,20 +39,29 @@ pub(crate) fn extract_preview_module_metadata(wikitext: &str) -> PreviewModuleEx
     let mut output = String::with_capacity(wikitext.len());
     let mut cursor = 0usize;
     let mut preview = None;
+    let mut ownership_claimed = false;
     for module in modules {
         let valid = module.head.trim().is_empty()
-            && module
+            && (module
                 .body
-                .is_some_and(|body| !preview_body_has_forbidden_construct(body));
+                .is_some_and(|body| !preview_body_has_forbidden_construct(body))
+                || module.blank_body_close_end.is_some());
         if !valid {
             continue;
         }
         output.push_str(&wikitext[cursor..module.start]);
-        cursor = module.end;
-        if preview.is_none()
-            && let Some(body) = module.body
-        {
-            preview = render_preview_body_plain_text(body);
+        cursor = if module.body.is_some() {
+            module.end
+        } else {
+            module
+                .blank_body_close_end
+                .expect("valid blank Preview module")
+        };
+        if !ownership_claimed {
+            ownership_claimed = true;
+            if let Some(body) = module.body {
+                preview = render_preview_body_plain_text(body);
+            }
         }
     }
     if cursor == 0 {
@@ -149,5 +158,15 @@ mod tests {
 
         assert_eq!(extraction.wikitext, "\nmiddle\n");
         assert_eq!(extraction.preview.as_deref(), Some("First"));
+    }
+
+    #[test]
+    fn empty_first_valid_preview_claims_ownership_without_fallback_replacement() {
+        let extraction = extract_preview_module_metadata(
+            "[[module Preview]]\n[[/module]]\nmiddle\n[[module Preview]]\nSecond\n[[/module]]",
+        );
+
+        assert_eq!(extraction.wikitext, "\nmiddle\n");
+        assert_eq!(extraction.preview, None);
     }
 }
