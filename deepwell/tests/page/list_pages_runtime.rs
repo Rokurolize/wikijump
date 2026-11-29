@@ -1925,12 +1925,9 @@ async fn listpages_self_preview_rerender_stops_recursive_rendering() {
         ),
     )
     .await;
-    let page = run_endpoint!(
-        runner,
-        page_get,
-        json!({"site_id": site_id, "page": SLUG}),
-    )
-    .expect("self-preview recursion fixture should exist");
+    let page =
+        run_endpoint!(runner, page_get, json!({"site_id": site_id, "page": SLUG}),)
+            .expect("self-preview recursion fixture should exist");
     run_endpoint!(
         runner,
         page_rerender,
