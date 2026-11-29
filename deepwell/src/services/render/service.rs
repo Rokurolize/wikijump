@@ -3084,9 +3084,7 @@ impl RenderService {
     ) -> Result<TextHash> {
         let _stage = StageGuard::new(trace, CorpusRenderStage::CompiledText);
         if persist_compiled_text {
-            TextService::create(ctx, html.to_owned())
-                .await
-                .or_raise(make_error)
+            TextService::create_deferred(ctx, html.to_owned()).or_raise(make_error)
         } else {
             Ok(k12_hash(html.as_bytes()))
         }
@@ -3406,6 +3404,15 @@ impl RenderService {
                     expanded_include_count: 0,
                 });
             }
+
+            RenderRuntime::new(ctx)
+                .prefetch_include_sources(
+                    expansion_context.current_site_id,
+                    &includes,
+                    expansion_context.imported_source_site.as_deref(),
+                    include_source_cache,
+                )
+                .await?;
 
             let scope_key = if includes.is_empty() {
                 String::new()

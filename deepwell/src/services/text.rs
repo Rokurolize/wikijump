@@ -261,6 +261,42 @@ impl TextService {
         }
     }
 
+    pub(crate) fn create_deferred(
+        ctx: &ServiceContext<'_>,
+        contents: String,
+    ) -> Result<TextHash> {
+        let hash = k12_hash(contents.as_bytes());
+        ctx.defer_text_write(hash, contents)?;
+        Ok(hash)
+    }
+
+    pub(crate) async fn flush_deferred(ctx: &ServiceContext<'_>) -> Result<()> {
+        let make_error =
+            || Error::new("failed to flush compiled text entries", ErrorType::Text);
+        let mut pending = ctx.take_pending_text_writes()?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        pending.sort_unstable_by_key(|(hash, _)| *hash);
+        let models = pending
+            .into_iter()
+            .map(|(hash, contents)| text::ActiveModel {
+                hash: Set(hash.to_vec()),
+                contents: Set(contents),
+            })
+            .collect::<Vec<_>>();
+        Text::insert_many(models)
+            .on_conflict(
+                OnConflict::column(text::Column::Hash)
+                    .do_nothing()
+                    .to_owned(),
+            )
+            .exec_without_returning(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+        Ok(())
+    }
+
     pub async fn create(ctx: &ServiceContext<'_>, contents: String) -> Result<TextHash> {
         let make_error =
             || Error::new("failed to create new text entry", ErrorType::Text);

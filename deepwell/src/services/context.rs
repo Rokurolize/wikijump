@@ -20,6 +20,7 @@
 
 use crate::config::Config;
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
+use crate::hash::TextHash;
 use crate::locales::Localizations;
 use crate::models::page_category::Model as PageCategoryModel;
 use crate::models::session::Model as SessionModel;
@@ -105,6 +106,7 @@ pub struct ServiceContext<'txn> {
     request_ctx: RequestContext,
     user_permissions: OnceCell<HashSet<Permission<'static>>>,
     post_commit_actions: Mutex<Vec<PostCommitAction>>,
+    pending_texts: Mutex<HashMap<TextHash, String>>,
     uncommitted_text_blocks: Mutex<Vec<String>>,
     commit_authentication_rejection: AtomicBool,
     link_graph_read: AtomicBool,
@@ -171,6 +173,7 @@ impl<'txn> ServiceContext<'txn> {
             request_ctx: RequestContext::default(),
             user_permissions: OnceCell::new(),
             post_commit_actions: Mutex::new(Vec::new()),
+            pending_texts: Mutex::new(HashMap::new()),
             uncommitted_text_blocks: Mutex::new(Vec::new()),
             commit_authentication_rejection: AtomicBool::new(false),
             link_graph_read: AtomicBool::new(false),
@@ -546,6 +549,25 @@ impl<'txn> ServiceContext<'txn> {
         Ok(())
     }
 
+    pub(crate) fn defer_text_write(
+        &self,
+        hash: TextHash,
+        contents: String,
+    ) -> Result<()> {
+        let mut pending = self.pending_texts.lock().map_err(|_| {
+            Error::new("failed to queue compiled text write", ErrorType::Text).raise()
+        })?;
+        pending.entry(hash).or_insert(contents);
+        Ok(())
+    }
+
+    pub(crate) fn take_pending_text_writes(&self) -> Result<Vec<(TextHash, String)>> {
+        let mut pending = self.pending_texts.lock().map_err(|_| {
+            Error::new("failed to drain compiled text writes", ErrorType::Text).raise()
+        })?;
+        Ok(std::mem::take(&mut *pending).into_iter().collect())
+    }
+
     pub(crate) fn defer_text_block_cleanup(&self, filenames: Vec<String>) -> Result<()> {
         let Some(action) = PostCommitAction::delete_text_block_objects(filenames) else {
             return Ok(());
@@ -611,6 +633,7 @@ impl<'txn> ServiceContext<'txn> {
             request_ctx: self.request_ctx.clone(),
             user_permissions: OnceCell::new(),
             post_commit_actions: Mutex::new(Vec::new()),
+            pending_texts: Mutex::new(HashMap::new()),
             uncommitted_text_blocks: Mutex::new(Vec::new()),
             commit_authentication_rejection: AtomicBool::new(false),
             link_graph_read: AtomicBool::new(false),
