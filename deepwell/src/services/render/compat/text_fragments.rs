@@ -146,7 +146,22 @@ impl CompatTextFragments {
         text: &str,
         tracked: &BTreeSet<usize>,
     ) -> Option<usize> {
-        if tracked.is_empty() || !text.contains(&self.namespace) {
+        if tracked.is_empty() {
+            return Some(text.len());
+        }
+        self.logical_len_inner(text, Some(tracked))
+    }
+
+    pub(in crate::services::render) fn logical_len(&self, text: &str) -> Option<usize> {
+        self.logical_len_inner(text, None)
+    }
+
+    fn logical_len_inner(
+        &self,
+        text: &str,
+        tracked: Option<&BTreeSet<usize>>,
+    ) -> Option<usize> {
+        if self.fragments.is_empty() || !text.contains(&self.namespace) {
             return Some(text.len());
         }
 
@@ -155,7 +170,11 @@ impl CompatTextFragments {
         while let Some(offset) = text[cursor..].find(&self.namespace) {
             let start = cursor + offset;
             if let Some((index, marker_len)) = self.marker_at(&text[start..]) {
-                if tracked.contains(&index) {
+                let count_fragment = match tracked {
+                    Some(tracked) => tracked.contains(&index),
+                    None => true,
+                };
+                if count_fragment {
                     logical_len = logical_len
                         .checked_sub(marker_len)?
                         .checked_add(self.fragments[index].len())?;
@@ -425,6 +444,21 @@ mod tests {
                 "&lt;script&gt;&amp;&quot;&#39;|[[module ListPages]]|{authored_marker}"
             ),
         );
+    }
+
+    #[test]
+    fn logical_length_counts_every_registered_fragment() {
+        let mut fragments = CompatTextFragments::new("");
+        let first = fragments.push_escaped_html_text("[[<unsafe>&]]");
+        let second = fragments.push("ordinary");
+        let source = format!("before{first}middle{second}after");
+        let expected = "before".len()
+            + escape_html_text("[[<unsafe>&]]").len()
+            + "middle".len()
+            + "ordinary".len()
+            + "after".len();
+
+        assert_eq!(fragments.logical_len(&source), Some(expected));
     }
 
     #[test]
