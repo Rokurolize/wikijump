@@ -33,10 +33,9 @@ use ftml::{self};
 
 pub(super) const MAX_INCLUDE_VARIABLE_EXPANDED_BYTES: usize = 768_000;
 
-pub(in crate::services::render) fn apply_include_variables_with_budget(
+pub(in crate::services::render) fn apply_include_variables(
     content: &mut String,
     include: &IncludeRef<'_>,
-    render_cost_budget: Option<&SharedRenderCostBudget>,
 ) -> Result<()> {
     let arguments = include.arguments();
     let names = arguments
@@ -72,22 +71,15 @@ pub(in crate::services::render) fn apply_include_variables_with_budget(
         .into());
     }
 
-    if let Some(budget) = render_cost_budget {
-        budget
-            .charge_expanded_bytes(content.len(), "include variable expansion")
-            .map_err(|error| Error::new(error.to_string(), ErrorType::Render))?;
-    }
-
     Ok(())
 }
 
-pub(in crate::services::render) fn apply_include_variables_before_resolving_iftags_with_budget(
+pub(in crate::services::render) fn apply_include_variables_before_resolving_iftags(
     content: &mut String,
     include: &IncludeRef<'_>,
     page_info: &PageInfo<'_>,
-    render_cost_budget: Option<&SharedRenderCostBudget>,
 ) -> Result<()> {
-    apply_include_variables_with_budget(content, include, render_cost_budget)?;
+    apply_include_variables(content, include)?;
     resolve_include_variable_iftags(content, include.variables(), page_info);
     Ok(())
 }
@@ -99,13 +91,16 @@ pub(in crate::services::render) fn prepare_include_source_variables_and_comment_
     compat_text: &mut CompatTextFragments,
     render_cost_budget: Option<&SharedRenderCostBudget>,
 ) -> Result<()> {
-    apply_include_variables_before_resolving_iftags_with_budget(
-        content,
-        include,
-        page_info,
-        render_cost_budget,
-    )?;
+    apply_include_variables_before_resolving_iftags(content, include, page_info)?;
     remove_unresolved_include_comment_branches_source_local(content, compat_text);
+
+    if let Some(budget) = render_cost_budget {
+        let logical_len = compat_text.logical_len(content).unwrap_or(usize::MAX);
+        budget
+            .charge_expanded_bytes(logical_len, "include variable expansion")
+            .map_err(|error| Error::new(error.to_string(), ErrorType::Render))?;
+    }
+
     Ok(())
 }
 
@@ -181,7 +176,7 @@ mod tests {
         let include = include(&[("x", "{$y}{$y}{$y}{$y}"), ("y", "{$x}{$x}{$x}{$x}")]);
         let mut content = "{$x}".to_owned();
 
-        apply_include_variables_with_budget(&mut content, &include, None)
+        apply_include_variables(&mut content, &include)
             .expect("two-step fold must stay within budget");
 
         assert_eq!(content, "{$x}".repeat(16));
@@ -203,7 +198,7 @@ mod tests {
         );
         let mut content = "{$x}{$y}".to_owned();
 
-        let error = apply_include_variables_with_budget(&mut content, &include, None)
+        let error = apply_include_variables(&mut content, &include)
             .expect_err("the two-step fold must exceed the byte ceiling");
 
         assert_eq!(content.len(), MAX_INCLUDE_VARIABLE_EXPANDED_BYTES + 2);
@@ -216,7 +211,7 @@ mod tests {
             include_with_arguments(&[("first", "{$second}"), ("second", "final")]);
         let mut content = "{$first}".to_owned();
 
-        apply_include_variables_with_budget(&mut content, &include, None)
+        apply_include_variables(&mut content, &include)
             .expect("fold must stay within budget");
 
         assert_eq!(content, "final");
@@ -228,7 +223,7 @@ mod tests {
             include_with_arguments(&[("first", "kept"), ("second", "{$first}")]);
         let mut content = "{$second}".to_owned();
 
-        apply_include_variables_with_budget(&mut content, &include, None)
+        apply_include_variables(&mut content, &include)
             .expect("fold must stay within budget");
 
         assert_eq!(content, "{$first}");
@@ -239,7 +234,7 @@ mod tests {
         let include = include_with_arguments(&[("x", "prefix {$x}")]);
         let mut content = "{$x}".to_owned();
 
-        apply_include_variables_with_budget(&mut content, &include, None)
+        apply_include_variables(&mut content, &include)
             .expect("fold must stay within budget");
 
         assert_eq!(content, "prefix {$x}");
@@ -251,10 +246,72 @@ mod tests {
             include_with_arguments(&[("author", "{$shadow}"), ("shadow", "yes")]);
         let mut content = "{$author}|{$shadow}".to_owned();
 
-        apply_include_variables_with_budget(&mut content, &include, None)
+        apply_include_variables(&mut content, &include)
             .expect("fold must stay within budget");
 
         assert_eq!(content, "yes|yes");
+    }
+
+    fn test_page_info() -> PageInfo<'static> {
+        PageInfo {
+            page: Cow::Borrowed("consumer"),
+            category: None,
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Consumer"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        }
+    }
+
+    fn prepare_with_budget(
+        content: &mut String,
+        include: &IncludeRef<'_>,
+        budget: Option<&SharedRenderCostBudget>,
+    ) -> Result<()> {
+        let page_info = test_page_info();
+        let mut compat_text = CompatTextFragments::new(content);
+        prepare_include_source_variables_and_comment_branches_with_budget(
+            content,
+            include,
+            &page_info,
+            &mut compat_text,
+            budget,
+        )
+    }
+
+    #[test]
+    fn unselected_comment_branch_payload_is_not_charged_to_expanded_budget() {
+        use super::super::render_budget::RenderCostBudget;
+
+        let payload = "x".repeat(4_096);
+        let include = include_with_arguments(&[]);
+        let mut content = format!(
+            "visible-before\n[!-- {{$feature}}\n{payload}\n[!----]\nvisible-after\n"
+        );
+        let budget = RenderCostBudget::with_expanded_byte_budget(1_024, 128);
+
+        prepare_with_budget(&mut content, &include, Some(&budget)).expect(
+            "dead comment-branch bytes must not consume the expanded byte budget",
+        );
+
+        assert_eq!(content, "visible-before\nvisible-after\n");
+    }
+
+    #[test]
+    fn unclosed_comment_branch_logical_bytes_remain_charged_to_expanded_budget() {
+        use super::super::render_budget::RenderCostBudget;
+
+        let payload = "x".repeat(4_096);
+        let include = include_with_arguments(&[]);
+        let mut content = format!("visible-before\n[!-- {{$feature}}\n{payload}\n");
+        let budget = RenderCostBudget::with_expanded_byte_budget(1_024, 128);
+
+        let error = prepare_with_budget(&mut content, &include, Some(&budget))
+            .expect_err("preserved unclosed branch bytes must remain charged");
+
+        assert!(format!("{error:?}").contains("render cost budget exhausted"));
     }
 
     #[test]
@@ -263,8 +320,6 @@ mod tests {
 
         let budget = RenderCostBudget::new_default();
         let payload = "a".repeat(500_000);
-        let include = include_with_arguments(&[("x", "")]);
-        let _ = include;
         let variables = [(Cow::Borrowed("x"), Cow::Borrowed(payload.as_str()))]
             .into_iter()
             .collect::<VariableMap<'_>>();
@@ -279,7 +334,7 @@ mod tests {
         );
         let mut content = "{$x}".to_owned();
 
-        apply_include_variables_with_budget(&mut content, &inc, Some(&budget))
+        prepare_with_budget(&mut content, &inc, Some(&budget))
             .expect("single sub-cap include must succeed");
 
         assert_eq!(content.len(), 500_000);
@@ -307,7 +362,7 @@ mod tests {
             let budget = RenderCostBudget::new_default();
             for _ in 0..fanout {
                 let mut content = "{$x}".to_owned();
-                apply_include_variables_with_budget(&mut content, &inc, Some(&budget))
+                prepare_with_budget(&mut content, &inc, Some(&budget))
                     .expect("fanout <= 8x 500kB fits in 4 MiB budget");
             }
         }
@@ -316,9 +371,7 @@ mod tests {
         let mut rejected_at = None;
         for ordinal in 1..=16 {
             let mut content = "{$x}".to_owned();
-            if apply_include_variables_with_budget(&mut content, &inc, Some(&budget))
-                .is_err()
-            {
+            if prepare_with_budget(&mut content, &inc, Some(&budget)).is_err() {
                 rejected_at = Some(ordinal);
                 break;
             }
@@ -349,9 +402,7 @@ mod tests {
         'outer: for count in [1usize, 2, 4, 8, 16] {
             for _ in 0..count {
                 let mut content = "{$x}".to_owned();
-                if apply_include_variables_with_budget(&mut content, &inc, Some(&budget))
-                    .is_err()
-                {
+                if prepare_with_budget(&mut content, &inc, Some(&budget)).is_err() {
                     rejected = true;
                     break 'outer;
                 }
