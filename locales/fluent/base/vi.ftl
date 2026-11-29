@@ -342,6 +342,35 @@ contacts = Liên hệ
     .existing = Có trong liên hệ của bạn
     .imported-unavailable = Không thể dùng liên hệ vì người dùng này không có tài khoản cục bộ.
     .error = Không thể hoàn tất thao tác liên hệ.
+
+### Private messages
+
+private-messages =
+    .compose = Soạn tin nhắn
+    .drafts = Bản nháp
+    .edit-draft = Sửa bản nháp
+    .reply = Trả lời
+    .recipients = Người nhận
+    .recipients-help = Nhập tên người dùng của tài khoản, cách nhau bằng dấu phẩy.
+    .subject = Chủ đề
+    .body = Tin nhắn
+    .from = Từ
+    .to = Đến
+    .date = Ngày
+    .open = Mở
+    .back = Quay lại
+    .unread = Chưa đọc
+    .read = Đã đọc
+    .inbox-empty = Không có tin nhắn đến.
+    .sent-empty = Không có tin nhắn đã gửi.
+    .drafts-empty = Không có bản nháp.
+    .missing = Tin nhắn hoặc bản nháp này không khả dụng.
+    .error-recipients = Nhập ít nhất một người nhận.
+    .error-recipient-missing = Một hoặc nhiều người nhận không có tài khoản cục bộ.
+    .error-recipient-imported = Một hoặc nhiều người nhận là danh tính Wikidot đã nhập không có tài khoản cục bộ nên không thể nhận tin nhắn riêng.
+    .error-subject = Nhập chủ đề.
+    .error-body = Nhập nội dung tin nhắn.
+    .error-send = Không thể gửi tin nhắn.
 user-display-preferences =
   .color-scheme = Bảng màu
   .color-scheme-system = Theo hệ thống

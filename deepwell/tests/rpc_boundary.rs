@@ -303,6 +303,30 @@ async fn contact_methods_are_registered_on_the_production_stack() {
 }
 
 #[tokio::test]
+async fn production_rpc_stack_registers_message_read_methods() {
+    for (method, params) in [
+        ("message_inbox_list", json!({"offset": 0, "limit": 1})),
+        ("message_sent_list", json!({"offset": 0, "limit": 1})),
+        (
+            "message_get",
+            json!({"record_id": "c00000000000000000000000"}),
+        ),
+        ("message_draft_list", json!({"offset": 0, "limit": 1})),
+        (
+            "message_draft_get",
+            json!({"message_draft_id": "c00000000000000000000000"}),
+        ),
+    ] {
+        let response = rpc_request(method, params).await;
+        assert_eq!(
+            response["error"]["code"],
+            ErrorType::NotAuthenticated.code(),
+            "{method} should reach its authorization check rather than method-missing: {response}",
+        );
+    }
+}
+
+#[tokio::test]
 async fn production_rpc_stack_dispatches_registered_method() {
     let response = rpc_request("echo", json!({"value": 42})).await;
     assert_eq!(response["result"], json!({"value": 42}));

@@ -342,6 +342,35 @@ contacts = 連絡先
     .existing = 連絡先に登録済みです
     .imported-unavailable = このユーザーにはローカルアカウントがないため、連絡先を利用できません。
     .error = 連絡先の操作を完了できませんでした。
+
+### Private messages
+
+private-messages =
+    .compose = メッセージを作成
+    .drafts = 下書き
+    .edit-draft = 下書きを編集
+    .reply = 返信
+    .recipients = 宛先
+    .recipients-help = アカウントのユーザー名をカンマ区切りで入力してください。
+    .subject = 件名
+    .body = メッセージ
+    .from = 差出人
+    .to = 宛先
+    .date = 日時
+    .open = 開く
+    .back = 戻る
+    .unread = 未読
+    .read = 既読
+    .inbox-empty = 受信したメッセージはありません。
+    .sent-empty = 送信したメッセージはありません。
+    .drafts-empty = 下書きはありません。
+    .missing = このメッセージまたは下書きは利用できません。
+    .error-recipients = 宛先を1人以上入力してください。
+    .error-recipient-missing = 一部の宛先にローカルアカウントがありません。
+    .error-recipient-imported = 一部の宛先はローカルアカウントを持たないインポート済み Wikidot ID のため、プライベートメッセージを受信できません。
+    .error-subject = 件名を入力してください。
+    .error-body = 本文を入力してください。
+    .error-send = メッセージを送信できませんでした。
 user-display-preferences =
   .color-scheme = 配色
   .color-scheme-system = システムに従う

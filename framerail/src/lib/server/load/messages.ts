@@ -1,0 +1,340 @@
+import { authGetSession } from "$lib/server/auth/get-session"
+import {
+  messageDraftCreate,
+  messageDraftDelete,
+  messageDraftEdit,
+  messageDraftGet,
+  messageDraftSend,
+  messageGet,
+  messageDraftList,
+  messageInboxList,
+  messageSentList
+} from "$lib/server/deepwell/message"
+import { userGet } from "$lib/server/deepwell/user"
+import {
+  failForActionError,
+  failForMissingSession,
+  requireActionSession
+} from "$lib/server/load/action-error"
+import { getRequestContext } from "$lib/server/request-context"
+import { isMessageNotFoundError } from "$lib/server/deepwell/public-error"
+import { translate } from "$lib/server/deepwell/translate"
+import { fail, redirect } from "@sveltejs/kit"
+
+import type { RequestEvent } from "@sveltejs/kit"
+import type { PreloadDataAsync } from "$lib/server/deepwell/views"
+
+export const privateMessageKeys = {
+  messages: {},
+  inbox: {},
+  sent: {},
+  save: {},
+  send: {},
+  delete: {},
+  edit: {},
+  cancel: {},
+  "private-messages.compose": {},
+  "private-messages.drafts": {},
+  "private-messages.edit-draft": {},
+  "private-messages.reply": {},
+  "private-messages.recipients": {},
+  "private-messages.recipients-help": {},
+  "private-messages.subject": {},
+  "private-messages.body": {},
+  "private-messages.from": {},
+  "private-messages.to": {},
+  "private-messages.date": {},
+  "private-messages.open": {},
+  "private-messages.back": {},
+  "private-messages.unread": {},
+  "private-messages.read": {},
+  "private-messages.inbox-empty": {},
+  "private-messages.sent-empty": {},
+  "private-messages.drafts-empty": {},
+  "private-messages.missing": {},
+  "private-messages.error-recipients": {},
+  "private-messages.error-recipient-missing": {},
+  "private-messages.error-recipient-imported": {},
+  "private-messages.error-subject": {},
+  "private-messages.error-body": {},
+  "private-messages.error-send": {}
+}
+
+type MessageParent = PreloadDataAsync
+
+export async function loadPrivateMessageBase(parent: MessageParent, locals: App.Locals) {
+  const parentData = await parent()
+  if (!parentData.user_session?.user.user_id) {
+    redirect(303, "/-/login")
+  }
+
+  const internationalization = await translate(parentData.locales, privateMessageKeys, [])
+  return {
+    parentData,
+    context: getRequestContext(locals),
+    internationalization
+  }
+}
+
+export async function loadMessageList(
+  parent: MessageParent,
+  locals: App.Locals,
+  folder: "inbox" | "sent" | "drafts"
+) {
+  const base = await loadPrivateMessageBase(parent, locals)
+  const list =
+    folder === "inbox"
+      ? await messageInboxList(base.context)
+      : folder === "sent"
+        ? await messageSentList(base.context)
+        : await messageDraftList(base.context)
+
+  return {
+    ...base.parentData,
+    internationalization: base.internationalization,
+    folder,
+    list
+  }
+}
+
+export async function loadMessageRecord(
+  parent: MessageParent,
+  locals: App.Locals,
+  recordId: string
+) {
+  const base = await loadPrivateMessageBase(parent, locals)
+  try {
+    const message = await messageGet(recordId, base.context)
+    return {
+      ...base.parentData,
+      internationalization: base.internationalization,
+      message
+    }
+  } catch {
+    return {
+      ...base.parentData,
+      internationalization: base.internationalization,
+      message: null
+    }
+  }
+}
+
+export async function loadComposeMessage(
+  parent: MessageParent,
+  locals: App.Locals,
+  url: URL
+) {
+  const base = await loadPrivateMessageBase(parent, locals)
+  const replyTo = url.searchParams.get("replyTo")
+  let recipient = url.searchParams.get("to") ?? ""
+  let subject = ""
+  if (replyTo) {
+    try {
+      const original = await messageGet(replyTo, base.context)
+      recipient =
+        original.sender.user_slug &&
+        original.sender.user_id !== base.parentData.user_session?.user.user_id
+          ? original.sender.user_slug
+          : (original.recipients.find(
+              ({ user_slug, recipient_type }) => user_slug && recipient_type === "regular"
+            )?.user_slug ?? recipient)
+      subject = original.subject.startsWith("Re: ")
+        ? original.subject
+        : `Re: ${original.subject}`
+    } catch {
+      return {
+        ...base.parentData,
+        internationalization: base.internationalization,
+        compose: null,
+        missingReplyTo: replyTo
+      }
+    }
+  }
+
+  return {
+    ...base.parentData,
+    internationalization: base.internationalization,
+    compose: {
+      recipient,
+      subject,
+      wikitext: "",
+      replyTo
+    },
+    missingReplyTo: null
+  }
+}
+
+export async function loadMessageDraft(
+  parent: MessageParent,
+  locals: App.Locals,
+  draftId: string
+) {
+  const base = await loadPrivateMessageBase(parent, locals)
+  try {
+    const draft = await messageDraftGet(draftId, base.context)
+    return {
+      ...base.parentData,
+      internationalization: base.internationalization,
+      draft
+    }
+  } catch {
+    return {
+      ...base.parentData,
+      internationalization: base.internationalization,
+      draft: null
+    }
+  }
+}
+
+function fieldStrings(formData: FormData) {
+  return {
+    draftId: String(formData.get("draftId") ?? ""),
+    recipientsText: String(formData.get("recipients") ?? ""),
+    subject: String(formData.get("subject") ?? "").trim(),
+    wikitext: String(formData.get("wikitext") ?? "").trim(),
+    replyTo: String(formData.get("replyTo") ?? "") || null,
+    locale: String(formData.get("locale") ?? "en") || "en"
+  }
+}
+
+function actionValues(input: ReturnType<typeof fieldStrings>) {
+  return {
+    recipients: input.recipientsText,
+    subject: input.subject,
+    wikitext: input.wikitext
+  }
+}
+
+async function resolveRecipients(recipientsText: string, locals: App.Locals) {
+  const names = recipientsText
+    .split(/[\n,]+/)
+    .map((name) => name.trim())
+    .filter(Boolean)
+  const uniqueNames = [...new Set(names)]
+  const recipients: number[] = []
+  for (const name of uniqueNames) {
+    const normalizedName = name
+      .normalize("NFKC")
+      .toLowerCase()
+      .replaceAll(":", "-")
+      .replace(/[\s_]+/gu, "-")
+      .replace(/[^\p{Letter}\p{Number}-]+/gu, "")
+      .replace(/-+/gu, "-")
+      .replace(/^-|-$/gu, "")
+    const user =
+      (await userGet(name, getRequestContext(locals))) ??
+      (normalizedName !== name
+        ? await userGet(normalizedName, getRequestContext(locals))
+        : null)
+    if (!user) {
+      return { errorKey: "private-messages.error-recipient-missing" as const }
+    }
+    if (user.user_type === "wikidot") {
+      return { errorKey: "private-messages.error-recipient-imported" as const }
+    }
+    if (!recipients.includes(user.user_id)) {
+      recipients.push(user.user_id)
+    }
+  }
+  if (recipients.length === 0) {
+    return { errorKey: "private-messages.error-recipients" as const }
+  }
+  return { recipients }
+}
+
+async function prepareDraft(event: RequestEvent) {
+  const { request, cookies, locals } = event
+  const formData = await request.formData()
+  const input = fieldStrings(formData)
+  const values = actionValues(input)
+  if (!input.recipientsText.trim()) {
+    return fail(400, { ...values, errorKey: "private-messages.error-recipients" })
+  }
+  if (!input.subject) {
+    return fail(400, { ...values, errorKey: "private-messages.error-subject" })
+  }
+  if (!input.wikitext) {
+    return fail(400, { ...values, errorKey: "private-messages.error-body" })
+  }
+
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) return failForMissingSession(values)
+
+  try {
+    const session = requireActionSession(await authGetSession(sessionToken))
+    const resolved = await resolveRecipients(input.recipientsText, locals)
+    if ("errorKey" in resolved) {
+      return fail(400, { ...values, errorKey: resolved.errorKey })
+    }
+    const context = getRequestContext(locals)
+    const draftInput = {
+      recipients: resolved.recipients,
+      locale: input.locale,
+      subject: input.subject,
+      wikitext: input.wikitext
+    }
+    const draft = input.draftId
+      ? await messageDraftEdit({ draftId: input.draftId, ...draftInput }, context)
+      : await messageDraftCreate(
+          { userId: session.user_id, replyTo: input.replyTo, ...draftInput },
+          context
+        )
+    return { draft, values }
+  } catch (error) {
+    if (isMessageNotFoundError(error)) {
+      return fail(404, { ...values, errorKey: "private-messages.missing" })
+    }
+    return failForActionError(error, values)
+  }
+}
+
+export async function messageSaveDraftAction(event: RequestEvent) {
+  const prepared = await prepareDraft(event)
+  if ("draft" in prepared) {
+    redirect(303, `/-/messages/drafts/${prepared.draft.external_id}`)
+  }
+  return prepared
+}
+
+export async function messageSendDraftAction(event: RequestEvent) {
+  const prepared = await prepareDraft(event)
+  if (!("draft" in prepared)) {
+    return prepared
+  }
+
+  let record
+  try {
+    record = await messageDraftSend(
+      prepared.draft.external_id,
+      getRequestContext(event.locals)
+    )
+  } catch (error) {
+    if (isMessageNotFoundError(error)) {
+      return fail(404, { ...prepared.values, errorKey: "private-messages.missing" })
+    }
+    return failForActionError(error, prepared.values, 400)
+  }
+  redirect(303, `/-/messages/${record.external_id}`)
+}
+
+export async function messageDeleteDraftAction({
+  request,
+  cookies,
+  locals
+}: RequestEvent) {
+  const formData = await request.formData()
+  const draftId = String(formData.get("draftId") ?? "")
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) return failForMissingSession()
+
+  try {
+    requireActionSession(await authGetSession(sessionToken))
+    await messageDraftDelete(draftId, getRequestContext(locals))
+  } catch (error) {
+    if (isMessageNotFoundError(error)) {
+      return fail(404, { errorKey: "private-messages.missing" })
+    }
+    return failForActionError(error)
+  }
+  redirect(303, "/-/messages/drafts")
+}

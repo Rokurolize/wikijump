@@ -12,6 +12,8 @@ export const DEEPWELL_USER_CONTACT_TARGET_UNAVAILABLE = 4115
 export const DEEPWELL_INVALID_REGISTRATION_CHALLENGE = 4114
 export const DEEPWELL_RATE_LIMITED = 1203
 export const DEEPWELL_LOCALE_MESSAGE_MISSING = 5002
+export const DEEPWELL_MESSAGE_NOT_FOUND = 2014
+export const DEEPWELL_MESSAGE_DRAFT_NOT_FOUND = 2015
 
 export const isUserExistsError = (error: unknown): boolean =>
   error !== null &&
@@ -118,3 +120,10 @@ export const stripPrivateDeepwellErrorData = <T>(response: T): T => {
   delete publicError.data
   return { ...response, error: publicError } as T
 }
+
+export const isMessageNotFoundError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  (error.code === DEEPWELL_MESSAGE_NOT_FOUND ||
+    error.code === DEEPWELL_MESSAGE_DRAFT_NOT_FOUND)

@@ -342,6 +342,35 @@ contacts = Kontakty
     .existing = W twoich kontaktach
     .imported-unavailable = Kontakty są niedostępne, ponieważ ten użytkownik nie ma lokalnego konta.
     .error = Nie udało się ukończyć działania na kontaktach.
+
+### Private messages
+
+private-messages =
+    .compose = Napisz wiadomość
+    .drafts = Wersje robocze
+    .edit-draft = Edytuj wersję roboczą
+    .reply = Odpowiedz
+    .recipients = Odbiorcy
+    .recipients-help = Wpisz nazwy kont, oddzielając je przecinkami.
+    .subject = Temat
+    .body = Wiadomość
+    .from = Od
+    .to = Do
+    .date = Data
+    .open = Otwórz
+    .back = Wstecz
+    .unread = Nieprzeczytana
+    .read = Przeczytana
+    .inbox-empty = Brak odebranych wiadomości.
+    .sent-empty = Brak wysłanych wiadomości.
+    .drafts-empty = Brak wersji roboczych.
+    .missing = Ta wiadomość lub wersja robocza jest niedostępna.
+    .error-recipients = Wpisz co najmniej jednego odbiorcę.
+    .error-recipient-missing = Co najmniej jeden odbiorca nie ma konta lokalnego.
+    .error-recipient-imported = Co najmniej jeden odbiorca jest zaimportowaną tożsamością Wikidot bez konta lokalnego i nie może otrzymywać wiadomości prywatnych.
+    .error-subject = Wpisz temat.
+    .error-body = Wpisz treść wiadomości.
+    .error-send = Nie można wysłać wiadomości.
 user-display-preferences =
   .color-scheme = Schemat kolorów
   .color-scheme-system = Zgodnie z systemem

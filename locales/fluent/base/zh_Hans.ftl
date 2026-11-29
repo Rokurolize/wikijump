@@ -341,6 +341,35 @@ contacts = 联系人
     .existing = 已在您的联系人中
     .imported-unavailable = 此用户没有本地账号，因此无法使用联系人功能。
     .error = 无法完成联系人操作。
+
+### Private messages
+
+private-messages =
+    .compose = 撰写消息
+    .drafts = 草稿
+    .edit-draft = 编辑草稿
+    .reply = 回复
+    .recipients = 收件人
+    .recipients-help = 输入账户用户名，用逗号分隔。
+    .subject = 主题
+    .body = 消息
+    .from = 发件人
+    .to = 收件人
+    .date = 日期
+    .open = 打开
+    .back = 返回
+    .unread = 未读
+    .read = 已读
+    .inbox-empty = 没有收到的消息。
+    .sent-empty = 没有已发送的消息。
+    .drafts-empty = 没有草稿。
+    .missing = 此消息或草稿不可用。
+    .error-recipients = 请输入至少一个收件人。
+    .error-recipient-missing = 一个或多个收件人没有本地账户。
+    .error-recipient-imported = 一个或多个收件人是没有本地账户的已导入 Wikidot 身份，无法接收私信。
+    .error-subject = 请输入主题。
+    .error-body = 请输入消息正文。
+    .error-send = 无法发送消息。
 user-display-preferences =
   .color-scheme = 配色方案
   .color-scheme-system = 跟随系统

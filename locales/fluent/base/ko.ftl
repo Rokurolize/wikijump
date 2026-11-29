@@ -342,6 +342,35 @@ contacts = 연락처
     .existing = 내 연락처에 있습니다
     .imported-unavailable = 이 사용자는 로컬 계정이 없어 연락처를 사용할 수 없습니다.
     .error = 연락처 작업을 완료할 수 없습니다.
+
+### Private messages
+
+private-messages =
+    .compose = 메시지 작성
+    .drafts = 임시 보관함
+    .edit-draft = 임시 저장 편집
+    .reply = 답장
+    .recipients = 받는 사람
+    .recipients-help = 계정 사용자 이름을 쉼표로 구분해 입력하세요.
+    .subject = 제목
+    .body = 메시지
+    .from = 보낸 사람
+    .to = 받는 사람
+    .date = 날짜
+    .open = 열기
+    .back = 뒤로
+    .unread = 읽지 않음
+    .read = 읽음
+    .inbox-empty = 받은 메시지가 없습니다.
+    .sent-empty = 보낸 메시지가 없습니다.
+    .drafts-empty = 임시 저장된 메시지가 없습니다.
+    .missing = 이 메시지 또는 임시 저장을 사용할 수 없습니다.
+    .error-recipients = 받는 사람을 한 명 이상 입력하세요.
+    .error-recipient-missing = 하나 이상의 받는 사람에게 로컬 계정이 없습니다.
+    .error-recipient-imported = 하나 이상의 받는 사람은 로컬 계정이 없는 가져온 Wikidot ID라서 비공개 메시지를 받을 수 없습니다.
+    .error-subject = 제목을 입력하세요.
+    .error-body = 메시지 본문을 입력하세요.
+    .error-send = 메시지를 보낼 수 없습니다.
 user-display-preferences =
   .color-scheme = 색상 모드
   .color-scheme-system = 시스템 설정 따르기

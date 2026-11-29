@@ -134,6 +134,31 @@ export interface Locales {
   "contacts.existing": string
   "contacts.imported-unavailable": string
   "contacts.error": string
+  "private-messages.compose": string
+  "private-messages.drafts": string
+  "private-messages.edit-draft": string
+  "private-messages.reply": string
+  "private-messages.recipients": string
+  "private-messages.recipients-help": string
+  "private-messages.subject": string
+  "private-messages.body": string
+  "private-messages.from": string
+  "private-messages.to": string
+  "private-messages.date": string
+  "private-messages.open": string
+  "private-messages.back": string
+  "private-messages.unread": string
+  "private-messages.read": string
+  "private-messages.inbox-empty": string
+  "private-messages.sent-empty": string
+  "private-messages.drafts-empty": string
+  "private-messages.missing": string
+  "private-messages.error-recipients": string
+  "private-messages.error-recipient-missing": string
+  "private-messages.error-recipient-imported": string
+  "private-messages.error-subject": string
+  "private-messages.error-body": string
+  "private-messages.error-send": string
   sidebar: string
   tags: string
   terminology: string

@@ -80,29 +80,39 @@
         >
           {data.abuseReportControl.label}
         </a>
-      {:else if data.contactControl.state !== "self"}
-        {#if data.contactControl.state === "none"}
-          <form method="POST" action="?/contact" style="display: inline">
-            <input type="hidden" name="targetUserId" value={data.user.userId} />
-            <button
-              class="btn btn-default btn-xs"
-              type="submit"
-              data-action="add-to-contacts"
+      {:else}
+        <a
+          href={resolve(`-/messages/compose?to=${encodeURIComponent(data.user.slug)}`)}
+          data-action="write-private-message"
+          data-target-user-id={data.user.userId}
+        >
+          {data.privateMessageControl.label}
+        </a>
+
+        {#if data.contactControl.state !== "self"}
+          {#if data.contactControl.state === "none"}
+            <form method="POST" action="?/contact" style="display: inline">
+              <input type="hidden" name="targetUserId" value={data.user.userId} />
+              <button
+                class="btn btn-default btn-xs"
+                type="submit"
+                data-action="add-to-contacts"
+                data-target-user-id={data.user.userId}
+              >
+                <i class="icon-book" aria-hidden="true"></i>
+                {data.contactControl.label}
+              </button>
+            </form>
+          {:else}
+            <span
+              class="btn btn-default btn-xs disabled"
+              data-contact-state={data.contactControl.state}
               data-target-user-id={data.user.userId}
             >
               <i class="icon-book" aria-hidden="true"></i>
               {data.contactControl.label}
-            </button>
-          </form>
-        {:else}
-          <span
-            class="btn btn-default btn-xs disabled"
-            data-contact-state={data.contactControl.state}
-            data-target-user-id={data.user.userId}
-          >
-            <i class="icon-book" aria-hidden="true"></i>
-            {data.contactControl.label}
-          </span>
+            </span>
+          {/if}
         {/if}
       {/if}
 
