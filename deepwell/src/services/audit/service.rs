@@ -18,13 +18,22 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::structs::{AuditEvent, RawAuditEvent};
+use super::structs::{
+    AuditEvent, PageEditDenialCause, PageEditDeniedMetadata, RawAuditEvent,
+};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::audit_log::{self, Entity as AuditLog};
 use crate::services::ServiceContext;
+use crate::utils::now;
 use sea_orm::prelude::IpNetwork;
-use sea_orm::{ConnectionTrait, EntityTrait, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, Statement, TransactionTrait, Value,
+};
 use std::net::IpAddr;
+use time::Duration;
+
+const PAGE_EDIT_DENIAL_WINDOW: Duration = Duration::minutes(15);
 
 #[derive(Debug)]
 pub struct AuditService;
@@ -89,5 +98,123 @@ impl AuditService {
     ) -> Result<i64> {
         let state = ctx.state();
         Self::insert(&state.database, ip_address, event).await
+    }
+
+    pub async fn log_durable_page_edit_denial(
+        ctx: &ServiceContext<'_>,
+        ip_address: IpAddr,
+        user_id: Option<i64>,
+        site_id: i64,
+        page_id: i64,
+        action: &'static str,
+        cause: PageEditDenialCause,
+    ) -> Result<i64> {
+        let make_error = || {
+            Error::new(
+                "failed to write durable page edit denial audit",
+                ErrorType::AuditLog,
+            )
+        };
+        let state = ctx.state();
+        let txn = state.database.begin().await.or_raise(make_error)?;
+        let occurred_at = now();
+        let actor_key = match user_id {
+            Some(user_id) => format!("user:{user_id}"),
+            None => format!("ip:{ip_address}"),
+        };
+        let lock_key = format!(
+            "wikijump-page-edit-denied:{site_id}:{page_id}:{action}:{}:{actor_key}",
+            cause.value(),
+        );
+        txn.execute_raw(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            "SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 0))",
+            [Value::from(lock_key)],
+        ))
+        .await
+        .or_raise(make_error)?;
+
+        let window_start = occurred_at - PAGE_EDIT_DENIAL_WINDOW;
+        let query_start = window_start - Duration::minutes(1);
+        let mut select = AuditLog::find()
+            .filter(audit_log::Column::EventType.eq("page.edit_denied"))
+            .filter(audit_log::Column::SiteId.eq(site_id))
+            .filter(audit_log::Column::PageId.eq(page_id))
+            .filter(audit_log::Column::CreatedAt.gte(query_start));
+        select = match user_id {
+            Some(user_id) => select.filter(audit_log::Column::UserId.eq(user_id)),
+            None => select
+                .filter(audit_log::Column::UserId.is_null())
+                .filter(audit_log::Column::IpAddress.eq(IpNetwork::from(ip_address))),
+        };
+        let candidates = select
+            .order_by_desc(audit_log::Column::EventId)
+            .limit(100)
+            .all(&txn)
+            .await
+            .or_raise(make_error)?;
+        let existing = candidates.into_iter().find(|model| {
+            model
+                .extra_string_1
+                .as_deref()
+                .and_then(|metadata| {
+                    serde_json::from_str::<PageEditDeniedMetadata>(metadata).ok()
+                })
+                .is_some_and(|metadata| {
+                    metadata.action == action
+                        && metadata.cause == cause
+                        && metadata.first_occurred_at >= window_start
+                })
+        });
+
+        let event_id = match existing {
+            Some(existing) => {
+                let event_id = existing.event_id;
+                let mut metadata: PageEditDeniedMetadata = serde_json::from_str(
+                    existing
+                        .extra_string_1
+                        .as_deref()
+                        .expect("coalesced edit denial should have metadata"),
+                )
+                .or_raise(make_error)?;
+                metadata.last_occurred_at = occurred_at;
+                let metadata_json =
+                    serde_json::to_string(&metadata).or_raise(make_error)?;
+                let occurrence_count = existing.extra_number.unwrap_or(1) + 1;
+                audit_log::ActiveModel {
+                    event_id: Set(event_id),
+                    extra_string_1: Set(Some(metadata_json)),
+                    extra_number: Set(Some(occurrence_count)),
+                    ..Default::default()
+                }
+                .update(&txn)
+                .await
+                .or_raise(make_error)?;
+                event_id
+            }
+            None => {
+                let metadata = PageEditDeniedMetadata {
+                    action: action.to_owned(),
+                    cause,
+                    first_occurred_at: occurred_at,
+                    last_occurred_at: occurred_at,
+                };
+                Self::insert(
+                    &txn,
+                    ip_address,
+                    AuditEvent::PageEditDenied {
+                        user_id,
+                        site_id,
+                        page_id,
+                        occurrence_count: 1,
+                        metadata,
+                    },
+                )
+                .await?
+            }
+        };
+
+        txn.commit().await.or_raise(make_error)?;
+        Ok(event_id)
     }
 }

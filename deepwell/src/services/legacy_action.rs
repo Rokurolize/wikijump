@@ -12,6 +12,7 @@
 
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::services::action_throttle::LEGACY_SET_TAGS_THROTTLE;
+use crate::services::audit::{AuditService, PageEditDenialCause};
 use crate::services::page::{EditPage, EditPageBody, EditPageOutput};
 use crate::services::render::LegacyActionRegistry;
 use crate::services::{
@@ -99,6 +100,19 @@ impl LegacyActionService {
             )
         })?;
         if !lock.can_edit {
+            if let Err(audit_error) = AuditService::log_durable_page_edit_denial(
+                ctx,
+                input.ip_address,
+                Some(input.user_id),
+                site_id,
+                page.page_id,
+                "set-tags",
+                PageEditDenialCause::PageLock,
+            )
+            .await
+            {
+                error!("failed to durably record page edit denial: {audit_error}");
+            }
             return Err(Error::new(
                 "legacy action page is locked",
                 ErrorType::PermissionDenied,

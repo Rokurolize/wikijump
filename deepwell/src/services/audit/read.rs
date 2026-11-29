@@ -46,6 +46,7 @@ const ACTOR_USER_ID_EVENTS: &[&str] = &[
     "page_category.update",
     "page.create",
     "page.edit",
+    "page.edit_denied",
     "page_revision.update_visibility",
     "page.move",
     "page.delete",
@@ -412,6 +413,34 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
             json_object([("target_revision_number", json!(model.extra_number))])
         }
         "page_layout.update" => json_object([("layout", json!(model.extra_string_1))]),
+        "page.edit_denied" => {
+            let stored = parse_metadata_json(model.extra_string_1.as_deref());
+            json_object([
+                (
+                    "action",
+                    stored.get("action").cloned().unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "cause",
+                    stored.get("cause").cloned().unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "first_occurred_at",
+                    stored
+                        .get("first_occurred_at")
+                        .cloned()
+                        .unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "last_occurred_at",
+                    stored
+                        .get("last_occurred_at")
+                        .cloned()
+                        .unwrap_or(JsonValue::Null),
+                ),
+                ("occurrence_count", json!(model.extra_number)),
+            ])
+        }
         "filter.violation" => {
             let stored = parse_metadata_json(model.extra_string_1.as_deref());
             let filter_id = stored.get("filter_id").cloned().unwrap_or(JsonValue::Null);

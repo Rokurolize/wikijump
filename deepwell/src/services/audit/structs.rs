@@ -82,6 +82,36 @@ struct FilterManagementMetadata<'a> {
     after: Option<&'a FilterAuditRule>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum PageEditDenialCause {
+    Permission,
+    PageLock,
+    EditLease,
+    ReservedAdmin,
+}
+
+impl PageEditDenialCause {
+    pub fn value(self) -> &'static str {
+        match self {
+            PageEditDenialCause::Permission => "permission",
+            PageEditDenialCause::PageLock => "page-lock",
+            PageEditDenialCause::EditLease => "edit-lease",
+            PageEditDenialCause::ReservedAdmin => "reserved-admin",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PageEditDeniedMetadata {
+    pub action: String,
+    pub cause: PageEditDenialCause,
+    #[serde(with = "time::serde::rfc3339")]
+    pub first_occurred_at: TimeDateTimeWithTimeZone,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_occurred_at: TimeDateTimeWithTimeZone,
+}
+
 #[derive(Debug, Clone)]
 pub enum AuditEvent<'a> {
     UserCreate {
@@ -150,6 +180,13 @@ pub enum AuditEvent<'a> {
         site_id: i64,
         page_id: i64,
         revision_id: Option<i64>,
+    },
+    PageEditDenied {
+        user_id: Option<i64>,
+        site_id: i64,
+        page_id: i64,
+        occurrence_count: i32,
+        metadata: PageEditDeniedMetadata,
     },
     PageRevisionVisibilityUpdate {
         user_id: i64,
@@ -665,6 +702,28 @@ impl<'a> AuditEvent<'a> {
                 extra_string_2: None,
                 extra_number: None,
             },
+            AuditEvent::PageEditDenied {
+                user_id,
+                site_id,
+                page_id,
+                occurrence_count,
+                ref metadata,
+            } => {
+                let metadata_json =
+                    serde_json::to_string(metadata).or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "page.edit_denied",
+                    ip_address,
+                    user_id,
+                    site_id: Some(site_id),
+                    page_id: Some(page_id),
+                    extra_id_1: None,
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(metadata_json)),
+                    extra_string_2: None,
+                    extra_number: Some(occurrence_count),
+                }
+            }
             AuditEvent::PageRevisionVisibilityUpdate {
                 user_id,
                 site_id,
@@ -1983,6 +2042,32 @@ mod tests {
         });
         assert_event_type(&raw, "page.edit");
         assert_eq!(raw.extra_id_1, None);
+
+        let occurred_at = time::OffsetDateTime::UNIX_EPOCH;
+        let metadata = PageEditDeniedMetadata {
+            action: "edit".into(),
+            cause: PageEditDenialCause::PageLock,
+            first_occurred_at: occurred_at,
+            last_occurred_at: occurred_at,
+        };
+        let raw = extract(AuditEvent::PageEditDenied {
+            user_id: Some(60),
+            site_id: 70,
+            page_id: 80,
+            occurrence_count: 3,
+            metadata: metadata.clone(),
+        });
+        assert_event_type(&raw, "page.edit_denied");
+        assert_eq!(raw.user_id, Some(60));
+        assert_eq!(raw.site_id, Some(70));
+        assert_eq!(raw.page_id, Some(80));
+        assert_eq!(raw.extra_number, Some(3));
+        assert_eq!(raw.extra_id_1, None);
+        assert_eq!(raw.extra_id_2, None);
+        assert_eq!(raw.extra_string_2, None);
+        let stored: PageEditDeniedMetadata =
+            serde_json::from_str(raw.extra_string_1.as_deref().unwrap()).unwrap();
+        assert_eq!(stored, metadata);
 
         let raw = extract(AuditEvent::PageRevisionVisibilityUpdate {
             user_id: 31,
