@@ -20,6 +20,7 @@
 
 use super::corpus::{parse_boolish, parse_positive_i64, parse_positive_usize};
 use super::generator::COMPILED_GENERATOR;
+use super::{CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, StageGuard};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::runtime::ServerState;
 use crate::services::public_cache::PublicContentCache;
@@ -28,6 +29,7 @@ use crate::types::PageId;
 use exn::ErrorExt;
 use futures::{StreamExt, stream};
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait, Value};
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
 use std::time::Instant;
@@ -83,6 +85,7 @@ pub struct RenderAheadSettings {
     pub not_before: Option<OffsetDateTime>,
     pub page_ids: Option<Vec<i64>>,
     pub dry_run: bool,
+    pub trace: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -103,6 +106,7 @@ pub struct RenderAheadSummary {
     failures: Vec<RenderAheadFailure>,
     slow_renders: usize,
     slowest_renders: Vec<RenderAheadTiming>,
+    trace_timings: BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -153,6 +157,11 @@ impl RenderAheadSettings {
                 get("DEEPWELL_RENDER_AHEAD_DRY_RUN"),
             )?
             .unwrap_or(true),
+            trace: parse_boolish(
+                "DEEPWELL_RENDER_AHEAD_TRACE",
+                get("DEEPWELL_RENDER_AHEAD_TRACE"),
+            )?
+            .unwrap_or(false),
         })
     }
 }
@@ -168,6 +177,7 @@ impl RenderAheadService {
         let mut failed_page_ids = Vec::new();
         let mut link_reader_page_ids = Vec::new();
         let mut timings = Vec::new();
+        let mut trace_timings = BTreeMap::<String, u64>::new();
 
         let mut candidates = Vec::new();
         let mut after_page_id = 0;
@@ -182,13 +192,15 @@ impl RenderAheadService {
         let candidate_count = candidates.len();
 
         if !settings.dry_run {
+            let trace_enabled = settings.trace;
             let mut results = stream::iter(candidates)
                 .map(|id| {
                     let task = tokio::spawn({
                         let state = state.clone();
                         async move {
                             let started_at = Instant::now();
-                            let result = Self::render_page(&state, id).await;
+                            let result =
+                                Self::render_page(&state, id, trace_enabled).await;
                             result.map(|rendered| (rendered, elapsed_ms(started_at)))
                         }
                     });
@@ -210,8 +222,17 @@ impl RenderAheadService {
 
             while let Some((id, result)) = results.next().await {
                 match result {
-                    Ok((RenderedAhead { reads_link_graph }, elapsed_ms)) => {
+                    Ok((
+                        RenderedAhead {
+                            reads_link_graph,
+                            trace_timings: page_trace_timings,
+                        },
+                        elapsed_ms,
+                    )) => {
                         rendered += 1;
+                        for (stage, micros) in page_trace_timings {
+                            *trace_timings.entry(stage).or_insert(0) += micros;
+                        }
                         timings.push(RenderAheadTiming {
                             site_id: id.site_id,
                             page_id: id.page_id,
@@ -267,6 +288,7 @@ impl RenderAheadService {
             failures,
             slow_renders,
             slowest_renders,
+            trace_timings,
         })
     }
 
@@ -443,33 +465,61 @@ impl RenderAheadService {
         row.try_get("", "stale").or_raise(make_error)
     }
 
-    async fn render_page(state: &ServerState, id: PageId) -> Result<RenderedAhead> {
+    async fn render_page(
+        state: &ServerState,
+        id: PageId,
+        trace_enabled: bool,
+    ) -> Result<RenderedAhead> {
         let make_error = || {
             Error::new(
                 format!("failed to render ahead page ID {}", id.page_id),
                 ErrorType::Render,
             )
         };
-        let txn = state.database.begin().await.or_raise(make_error)?;
+        let trace = trace_enabled.then(CorpusRenderTrace::new);
+        let trace_ref = trace.as_ref();
+        let txn = {
+            let _stage = StageGuard::new(
+                trace_ref.map(|trace| (trace, CorpusRenderScope::Rerender)),
+                CorpusRenderStage::TxBegin,
+            );
+            state.database.begin().await.or_raise(make_error)?
+        };
         let result: Result<_> = async {
             let ctx = ServiceContext::new(state, &txn);
-            PageRevisionService::render_ahead(&ctx, id).await?;
+            PageRevisionService::render_ahead(&ctx, id, trace_ref).await?;
             let actions = ctx.drain_post_commit_actions()?;
             let rendered = RenderedAhead {
                 reads_link_graph: ctx.link_graph_was_read(),
+                trace_timings: BTreeMap::new(),
             };
             Ok((rendered, actions))
         }
         .await;
 
         match result {
-            Ok((rendered, actions)) => {
-                txn.commit().await.or_raise(make_error)?;
-                ServiceContext::run_post_commit_actions_for_corpus_finalizer(
-                    state, actions,
-                )
-                .await
-                .or_raise(make_error)?;
+            Ok((mut rendered, actions)) => {
+                {
+                    let _stage = StageGuard::new(
+                        trace_ref.map(|trace| (trace, CorpusRenderScope::Rerender)),
+                        CorpusRenderStage::Commit,
+                    );
+                    txn.commit().await.or_raise(make_error)?;
+                }
+                {
+                    let _stage = StageGuard::new(
+                        trace_ref.map(|trace| (trace, CorpusRenderScope::Rerender)),
+                        CorpusRenderStage::PostCommit,
+                    );
+                    ServiceContext::run_post_commit_actions_for_corpus_finalizer(
+                        state, actions,
+                    )
+                    .await
+                    .or_raise(make_error)?;
+                }
+                if let Some(trace) = trace_ref {
+                    rendered.trace_timings = trace.snapshot().timings;
+                }
                 Ok(rendered)
             }
             Err(error) => {
@@ -480,9 +530,10 @@ impl RenderAheadService {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct RenderedAhead {
     reads_link_graph: bool,
+    trace_timings: BTreeMap<String, u64>,
 }
 
 fn elapsed_ms(started_at: Instant) -> u64 {
@@ -563,6 +614,7 @@ mod tests {
                 not_before: None,
                 page_ids: None,
                 dry_run: true,
+                trace: false,
             },
         );
     }
@@ -575,6 +627,7 @@ mod tests {
             ("DEEPWELL_RENDER_AHEAD_NOT_BEFORE", "2026-10-14T12:00:00Z"),
             ("DEEPWELL_RENDER_AHEAD_PAGE_IDS", "7, 3"),
             ("DEEPWELL_RENDER_AHEAD_DRY_RUN", "false"),
+            ("DEEPWELL_RENDER_AHEAD_TRACE", "true"),
         ])
         .expect("configured settings should parse");
         assert_eq!(configured.batch_size, 50);
@@ -585,6 +638,7 @@ mod tests {
         );
         assert_eq!(configured.page_ids, Some(vec![7, 3]));
         assert!(!configured.dry_run);
+        assert!(configured.trace);
     }
 
     #[test]
@@ -621,6 +675,7 @@ mod tests {
             ("DEEPWELL_RENDER_AHEAD_PAGE_IDS", ""),
             ("DEEPWELL_RENDER_AHEAD_PAGE_IDS", "1,x"),
             ("DEEPWELL_RENDER_AHEAD_DRY_RUN", "maybe"),
+            ("DEEPWELL_RENDER_AHEAD_TRACE", "maybe"),
         ] {
             assert!(settings(&[(name, value)]).is_err(), "{name}={value:?}");
         }

@@ -21,7 +21,7 @@
 use super::service::PageRevisionService;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::ServiceContext;
-use crate::services::render::RenderPageOutput;
+use crate::services::render::{CorpusRenderTrace, RenderPageOutput};
 use crate::types::PageId;
 use sea_orm::{ConnectionTrait, Statement, Value};
 
@@ -29,6 +29,7 @@ impl PageRevisionService {
     pub(crate) async fn render_ahead(
         ctx: &ServiceContext<'_>,
         id: PageId,
+        trace: Option<&CorpusRenderTrace>,
     ) -> Result<i64> {
         let PageId {
             site_id,
@@ -48,7 +49,7 @@ impl PageRevisionService {
             .await
             .or_raise(make_error)?;
         let fresh_render =
-            Self::render_revision(ctx, id, &revision, revision.from_wikidot, None)
+            Self::render_revision(ctx, id, &revision, revision.from_wikidot, trace)
                 .await
                 .or_raise(make_error)?;
         let rendered_revision_id = fresh_render.checked_revision_id();
