@@ -11,12 +11,16 @@ export interface ModerationReviewItem {
   object_type: string
   object_id: string
   filter_id: number | null
-  field: string
+  field: string | null
   status: string
   resolution_outcome: string | null
   resolved_by: number | null
   resolution_note: string | null
   occurrence_count: number
+  reporter_user_id: number | null
+  report_reason: string | null
+  report_body: string | null
+  resolution_note_visibility: string
 }
 
 export interface ModerationReviewIncidence {
@@ -29,7 +33,7 @@ export interface ModerationReviewIncidence {
   severity: string
   object_type: string
   object_id: string
-  field: string
+  field: string | null
   public_reason: string | null
   submitted_value: string
   context: unknown

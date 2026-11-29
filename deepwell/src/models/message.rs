@@ -36,8 +36,6 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     MessageRecord,
-    #[sea_orm(has_many = "super::message_report::Entity")]
-    MessageReport,
 }
 
 impl Related<super::known_user::Entity> for Entity {
@@ -49,21 +47,6 @@ impl Related<super::known_user::Entity> for Entity {
 impl Related<super::message_record::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::MessageRecord.def()
-    }
-}
-
-impl Related<super::message_report::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::MessageReport.def()
-    }
-}
-
-impl Related<super::site::Entity> for Entity {
-    fn to() -> RelationDef {
-        super::message_report::Relation::Site.def()
-    }
-    fn via() -> Option<RelationDef> {
-        Some(super::message_report::Relation::Message.def().rev())
     }
 }
 

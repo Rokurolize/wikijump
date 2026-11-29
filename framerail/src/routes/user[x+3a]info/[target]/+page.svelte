@@ -11,9 +11,11 @@
 
   import type { PageProps } from "./$types"
 
-  let { data }: PageProps = $props()
+  let { data, form }: PageProps = $props()
 
   let tabState = $state(initialUserInfoTabState())
+  let reportDialogOpen = $state(false)
+  let reportTarget = $derived("user" in data ? data.user : undefined)
 </script>
 
 {#if data.view === "user_missing" && "error" in data}
@@ -114,6 +116,27 @@
             </span>
           {/if}
         {/if}
+
+        <!-- svelte-ignore a11y_invalid_attribute -->
+        <a
+          class="btn btn-danger btn-xs pull-right"
+          href="javascript:;"
+          role="button"
+          data-action="flag-user-as-abusive"
+          data-target-user-id={data.user.userId}
+          onclick={(event) => {
+            event.preventDefault()
+            reportDialogOpen = true
+          }}
+        >
+          {data.abuseReportControl.label}
+        </a>
+      {/if}
+
+      {#if (form as any)?.report}
+        <div class="report-success" data-report-id={(form as any).report.report_id}>
+          Report submitted.
+        </div>
       {/if}
 
       <h1 class="profile-title">
@@ -146,3 +169,59 @@
     </div>
   </div>
 {/if}
+
+{#if reportDialogOpen && reportTarget}
+  <div
+    class="report-dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="report-dialog-title"
+  >
+    <div class="title modal-header" id="report-dialog-title">Flag user</div>
+    <div class="content modal-body">
+      <h1>Is <em>{reportTarget.name}</em> an abusive user?</h1>
+      <p>
+        If you think this user violates wikidot.com <a
+          href="https://www.wikidot.com/legal:terms-of-service"
+          target="_blank"
+          rel="noreferrer">Terms of Service</a
+        >, posts objectionable content, may offend by his/her actions etc., you can flag
+        him/her as abusive.
+        <br /><br />
+        No user will be automatically blocked, banned nor removed but the responsible authorities
+        will be notified about the user and (if necessary) take some action.
+        <br /><br />
+        Click below to toggle the flag.
+      </p>
+      <form method="POST" action="?/report">
+        <input type="hidden" name="targetUserId" value={reportTarget.userId} />
+        <p id="flag-user-options-flag" style="text-align: center">
+          <span class="flag-user-ok btn btn-success">This user is OK</span>
+          <button class="flag-user-abusive btn btn-default" type="submit"
+            >This user is abusive</button
+          >
+        </p>
+      </form>
+    </div>
+    <div class="button-bar">
+      <button type="button" onclick={() => (reportDialogOpen = false)}
+        >Close this window</button
+      >
+    </div>
+  </div>
+{/if}
+
+<style>
+  .report-dialog {
+    position: fixed;
+    z-index: 1000;
+    top: 20%;
+    left: 50%;
+    width: min(36rem, 90vw);
+    padding: 1rem;
+    background: white;
+    border: 1px solid #999;
+    box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 35%);
+    transform: translateX(-50%);
+  }
+</style>

@@ -130,7 +130,8 @@ test("an authenticated viewer gets a live contact action without dead profile ac
   await expect(page.locator(privateMessageAction)).toHaveCount(0)
   await expect(page.locator(contactAction)).toBeVisible()
   await expect(page.locator(contactAction)).toHaveText(/Add to contacts/)
-  await expect(page.locator(flagAction)).toHaveCount(0)
+  await expect(page.locator(flagAction)).toBeVisible()
+  await expect(page.locator(flagAction)).toHaveText("flag user as abusive")
   await expect(page.locator("#odialog-container")).toHaveCount(0)
 })
 

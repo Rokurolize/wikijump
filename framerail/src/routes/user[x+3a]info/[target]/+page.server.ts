@@ -1,4 +1,5 @@
 import { contactList, contactRequestSend } from "$lib/server/deepwell/contacts"
+import { reportCreate } from "$lib/server/deepwell/report"
 import { getFileByHash } from "$lib/server/deepwell/file"
 import { translate } from "$lib/server/deepwell/translate"
 import { userView } from "$lib/server/deepwell/user"
@@ -140,6 +141,26 @@ export async function load({ params, request, parent, locals }) {
 }
 
 export const actions = {
+  report: async ({ request, locals, getClientAddress }) => {
+    const formData = await request.formData()
+    const targetUserId = Number(formData.get("targetUserId"))
+    if (!Number.isSafeInteger(targetUserId) || targetUserId <= 0) {
+      return fail(400, { message: "Invalid report target." })
+    }
+    try {
+      const report = await reportCreate(
+        "user",
+        String(targetUserId),
+        "abusive",
+        null,
+        getClientAddress(),
+        getRequestContext(locals)
+      )
+      return { report }
+    } catch (error) {
+      return failForActionError(error)
+    }
+  },
   contact: async ({ request, locals }) => {
     const formData = await request.formData()
     const targetUserId = Number(formData.get("targetUserId"))

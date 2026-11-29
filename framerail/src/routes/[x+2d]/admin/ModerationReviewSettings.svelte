@@ -11,6 +11,10 @@
     | "admin-review.description"
     | "admin-review.empty"
     | "admin-review.item"
+    | "admin-review.type"
+    | "admin-review.reporter"
+    | "admin-review.reason"
+    | "admin-review.report-body"
     | "admin-review.object"
     | "admin-review.field"
     | "admin-review.submitted-value"
@@ -56,10 +60,26 @@
         <article class="review-item" data-review-item-id={review.item.review_item_id}>
           <h3>{label("admin-review.item")} #{review.item.review_item_id}</h3>
           <dl>
+            <dt>{label("admin-review.type")}</dt>
+            <dd>{review.item.item_type}</dd>
             <dt>{label("admin-review.object")}</dt>
             <dd>{review.item.object_type}:{review.item.object_id}</dd>
-            <dt>{label("admin-review.field")}</dt>
-            <dd>{review.item.field}</dd>
+            {#if review.item.reporter_user_id}
+              <dt>{label("admin-review.reporter")}</dt>
+              <dd>{review.item.reporter_user_id}</dd>
+            {/if}
+            {#if review.item.report_reason}
+              <dt>{label("admin-review.reason")}</dt>
+              <dd>{review.item.report_reason}</dd>
+            {/if}
+            {#if review.item.report_body}
+              <dt>{label("admin-review.report-body")}</dt>
+              <dd><pre>{review.item.report_body}</pre></dd>
+            {/if}
+            {#if review.item.field}
+              <dt>{label("admin-review.field")}</dt>
+              <dd>{review.item.field}</dd>
+            {/if}
             <dt>{label("admin-review.occurrences")}</dt>
             <dd>{review.item.occurrence_count}</dd>
             {#if incidence?.public_reason}

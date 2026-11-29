@@ -128,7 +128,7 @@ This callback replay proves rendering, not a server-side report submission.
 OZONE retains an empty hidden `odialog-container` after closing, removes the
 shader and blank iframe after 200ms, and does not bind Escape/outside dismissal.
 Bug opening retains focus on its invoking control; closing remains visible during that delay; ErrorDialog fades out for 100ms.
-Unobserved authenticated flag reporting and JA error chrome remain unsupported.
+Authenticated user-profile abuse reporting is implemented through the platform report workflow rather than Wikidot's mutable abuse-flag storage. The frozen sandbox form has no reason/category selector or free-text body. It presents the copy captured in the F4 lane freeze, offers an explicit abusive-state submit control and a close control, and canceling closes without a mutation. Wikidot also exposes an unflag toggle after submission; the R7 report contract has no reporter withdrawal or unflag operation, so that mutable-toggle half is deliberately not reproduced. Self-report remains centrally rejected with the evidenced `not_yourself` policy. JA error chrome remains unsupported.
 
 
 ## Suggested public TDD seams

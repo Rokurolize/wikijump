@@ -778,6 +778,12 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("moderation_review_get", moderation_review_get);
     register!("moderation_review_resolve", moderation_review_resolve);
 
+    // Reports
+    register!("report_create", report_create);
+    register!("report_list", report_list);
+    register!("report_get", report_get);
+    register!("report_resolve", report_resolve);
+
     // Forum creation
     register!("forum_group_create", forum_group_create);
     register!("forum_category_create", forum_category_create);

@@ -87,8 +87,6 @@ pub enum Relation {
     ForumPostRevision,
     #[sea_orm(has_many = "super::forum_thread::Entity")]
     ForumThread,
-    #[sea_orm(has_many = "super::message_report::Entity")]
-    MessageReport,
     #[sea_orm(has_many = "super::page::Entity")]
     Page,
     #[sea_orm(has_many = "super::page_meta_tag::Entity")]
@@ -167,12 +165,6 @@ impl Related<super::forum_thread::Entity> for Entity {
     }
 }
 
-impl Related<super::message_report::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::MessageReport.def()
-    }
-}
-
 impl Related<super::page::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Page.def()
@@ -230,15 +222,6 @@ impl Related<super::site_icon::Entity> for Entity {
 impl Related<super::user_role::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::UserRole.def()
-    }
-}
-
-impl Related<super::message::Entity> for Entity {
-    fn to() -> RelationDef {
-        super::message_report::Relation::Message.def()
-    }
-    fn via() -> Option<RelationDef> {
-        Some(super::message_report::Relation::Site.def().rev())
     }
 }
 

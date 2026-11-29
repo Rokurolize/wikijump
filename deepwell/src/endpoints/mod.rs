@@ -68,6 +68,7 @@ pub mod all {
     pub use super::parent::*;
     pub use super::platform_settings::*;
     pub use super::registration_challenge::*;
+    pub use super::report::*;
     pub use super::role::*;
     pub use super::routing::*;
     pub use super::search::*;
@@ -128,3 +129,5 @@ pub mod user_bot;
 pub mod user_contact;
 pub mod view;
 pub mod vote;
+
+pub mod report;

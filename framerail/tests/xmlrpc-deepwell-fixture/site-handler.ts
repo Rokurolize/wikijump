@@ -1,11 +1,14 @@
 import { fixtureState, hasExactKeys, isFixtureSiteId } from "./context.ts"
+import { sendRpcError } from "./response.ts"
 
 export const handleSiteRpc = ({
   rpcRequest,
-  request
+  request,
+  response
 }: {
   rpcRequest: any
   request?: any
+  response?: any
 }) => {
   let result
 
@@ -330,6 +333,66 @@ export const handleSiteRpc = ({
       rpcRequest.method === "filter_delete" ? "2026-01-03T00:00:00Z" : null
     filter.updated_at = "2026-01-03T00:00:00Z"
     result = filter
+  } else if (rpcRequest.method === "report_create") {
+    const token = request?.headers?.["x-deepwell-session-token"]
+    const actor =
+      token === "fixture-authenticated-session-token"
+        ? 6000008
+        : token === "fixture-session-token" || token === "fixture-platform-session-token"
+          ? 123
+          : undefined
+    if (
+      actor === undefined ||
+      !hasExactKeys(rpcRequest.params, [
+        "object_type",
+        "object_id",
+        "reason",
+        "body",
+        "ip_address"
+      ]) ||
+      rpcRequest.params.object_type !== "user" ||
+      rpcRequest.params.object_id === String(actor)
+    ) {
+      sendRpcError(response, rpcRequest.id, 4000, "Invalid report target")
+      return { responded: true }
+    }
+    const existing = fixtureState.moderationReviewItems.find(
+      (entry) =>
+        entry.item_type === "report" &&
+        entry.object_type === rpcRequest.params.object_type &&
+        entry.object_id === rpcRequest.params.object_id &&
+        entry.reporter_user_id === actor &&
+        entry.status === "open"
+    )
+    if (existing) {
+      result = { report_id: existing.review_item_id, created: false }
+    } else {
+      const now = "2026-01-05T00:00:00Z"
+      const item = {
+        review_item_id: fixtureState.nextModerationReviewItemId++,
+        created_at: now,
+        updated_at: now,
+        resolved_at: null,
+        site_id: null,
+        item_type: "report",
+        object_type: rpcRequest.params.object_type,
+        object_id: rpcRequest.params.object_id,
+        filter_id: null,
+        field: null,
+        status: "open",
+        resolution_outcome: null,
+        resolved_by: null,
+        resolution_note: null,
+        dedupe_key: `fixture-report-${fixtureState.nextModerationReviewItemId}`,
+        occurrence_count: 1,
+        reporter_user_id: actor,
+        report_reason: rpcRequest.params.reason,
+        report_body: rpcRequest.params.body,
+        resolution_note_visibility: "reviewer_only"
+      }
+      fixtureState.moderationReviewItems.push(item)
+      result = { report_id: item.review_item_id, created: true }
+    }
   } else if (rpcRequest.method === "moderation_review_list") {
     let items = fixtureState.moderationReviewItems.filter(
       (item) =>
@@ -968,6 +1031,10 @@ export const handleSiteRpc = ({
       "admin-review.description": "Review content held for moderator attention.",
       "admin-review.empty": "No open review items.",
       "admin-review.item": "Review item",
+      "admin-review.type": "Type",
+      "admin-review.reporter": "Reporter",
+      "admin-review.reason": "Reason",
+      "admin-review.report-body": "Report body",
       "admin-review.object": "Object",
       "admin-review.field": "Field",
       "admin-review.submitted-value": "Submitted content",

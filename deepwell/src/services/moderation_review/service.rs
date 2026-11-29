@@ -89,7 +89,7 @@ impl ModerationReviewService {
                         object_type: Set(str!(object_type)),
                         object_id: Set(str!(object_id)),
                         filter_id: Set(Some(flag.info.filter_id)),
-                        field: Set(flag.field.clone()),
+                        field: Set(Some(flag.field.clone())),
                         status: Set(str!("open")),
                         dedupe_key: Set(dedupe_key),
                         occurrence_count: Set(0),
@@ -202,6 +202,12 @@ impl ModerationReviewService {
                         }))
                         .add_option(query.status.map(|status| {
                             moderation_review_item::Column::Status.eq(status)
+                        }))
+                        .add_option(query.item_type.map(|item_type| {
+                            moderation_review_item::Column::ItemType.eq(item_type)
+                        }))
+                        .add_option(query.object_type.map(|object_type| {
+                            moderation_review_item::Column::ObjectType.eq(object_type)
                         }))
                         .add_option(query.cursor.map(|cursor| {
                             moderation_review_item::Column::ReviewItemId.lt(cursor)
@@ -328,7 +334,7 @@ impl ModerationReviewService {
         Ok(Self::project_item(updated))
     }
 
-    async fn get_item(
+    pub(crate) async fn get_item(
         ctx: &ServiceContext<'_>,
         review_item_id: i64,
     ) -> Result<ItemModel> {
@@ -350,7 +356,7 @@ impl ModerationReviewService {
             })
     }
 
-    async fn authorize_scope(
+    pub(crate) async fn authorize_scope(
         ctx: &ServiceContext<'_>,
         site_id: Option<i64>,
     ) -> Result<bool> {
@@ -371,7 +377,7 @@ impl ModerationReviewService {
         Ok(false)
     }
 
-    async fn authorize_item(
+    pub(crate) async fn authorize_item(
         ctx: &ServiceContext<'_>,
         site_id: Option<i64>,
     ) -> Result<bool> {
@@ -424,7 +430,7 @@ impl ModerationReviewService {
         hex::encode(Sha256::digest(input.as_bytes()))
     }
 
-    fn project_item(model: ItemModel) -> ModerationReviewItemView {
+    pub(crate) fn project_item(model: ItemModel) -> ModerationReviewItemView {
         ModerationReviewItemView {
             review_item_id: model.review_item_id,
             created_at: model.created_at,
@@ -441,6 +447,10 @@ impl ModerationReviewService {
             resolved_by: model.resolved_by,
             resolution_note: model.resolution_note,
             occurrence_count: model.occurrence_count,
+            reporter_user_id: model.reporter_user_id,
+            report_reason: model.report_reason,
+            report_body: model.report_body,
+            resolution_note_visibility: model.resolution_note_visibility,
         }
     }
 
