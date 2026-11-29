@@ -11328,13 +11328,21 @@ async fn saved_rate_sidecar_binds_exact_revision_and_mutates_idempotently() {
             "locales": ["en-US", "en"],
         }),
     );
-    assert!(matches!(
-        locked_view,
+    match &locked_view {
         GetPageViewOutput::Found {
             rate_actions: None,
+            compiled_body_html,
             ..
+        } => {
+            assert!(
+                compiled_body_html.contains(r#"class="page-rate-widget-box""#)
+                    && compiled_body_html.contains(r#"class="rateup btn btn-default""#)
+                    && !compiled_body_html.contains("page-rate-widget-disabled"),
+                "{compiled_body_html}",
+            );
         }
-    ));
+        other => panic!("expected locked Rate sidecar suppression, got {other:?}"),
+    }
     let locked = run_endpoint_err!(runner, wikidot_legacy_rate, activate(&actions[0]),);
     assert_contains_error!(locked, ErrorType::PermissionDenied);
     PageLockService::remove(
@@ -11361,6 +11369,196 @@ async fn saved_rate_sidecar_binds_exact_revision_and_mutates_idempotently() {
         .expect("Rate deletion fixture should be soft deleted");
     let deleted = run_endpoint_err!(runner, wikidot_legacy_rate, activate(&actions[0]),);
     assert_contains_error!(deleted, ErrorType::PageVote);
+}
+
+#[tokio::test]
+async fn saved_rate_view_switches_between_enabled_and_explicit_disabled_states() {
+    const SLUG: &str = "fixture-rate-disabled-view";
+    const SOURCE: &str = "[[module Rate]]";
+    const DISABLED_HTML: &str = concat!(
+        r#"<div class="page-rate-widget-box page-rate-widget-disabled">"#,
+        r#"<span class="rate-points">Rating is disabled for this page.</span>"#,
+        "</div>",
+    );
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        SLUG,
+        "Fixture Rate Disabled View",
+        SOURCE,
+    )
+    .await;
+    let page =
+        run_endpoint!(runner, page_get, json!({"site_id": site_id, "page": SLUG}),)
+            .expect("Rate disabled page should exist");
+
+    let enabled_view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": null,
+            "route": {"slug": SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    let enabled_html = match enabled_view {
+        GetPageViewOutput::Found {
+            rate_actions: Some(registry),
+            compiled_body_html,
+            ..
+        } => {
+            assert_eq!(registry.current_value(), None);
+            assert!(
+                compiled_body_html.contains(r#"class="page-rate-widget-box""#)
+                    && compiled_body_html.contains(r#"class="rateup btn btn-default""#)
+                    && compiled_body_html.contains(r#"class="ratedown btn btn-default""#)
+                    && compiled_body_html.contains(r#"class="cancel btn btn-default""#)
+                    && !compiled_body_html.contains("page-rate-widget-disabled"),
+                "{compiled_body_html}",
+            );
+            compiled_body_html
+        }
+        other => panic!("expected anonymous enabled Rate view, got {other:?}"),
+    };
+
+    set_page_rating_policy(&runner, page.page_category_id, false, "registered").await;
+    let disabled_view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": null,
+            "route": {"slug": SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    match disabled_view {
+        GetPageViewOutput::Found {
+            rate_actions: None,
+            compiled_body_html,
+            ..
+        } => {
+            assert!(
+                compiled_body_html.contains(DISABLED_HTML),
+                "{compiled_body_html}",
+            );
+            assert!(
+                !compiled_body_html.contains("rateup btn btn-default")
+                    && !compiled_body_html.contains("ratedown btn btn-default")
+                    && !compiled_body_html.contains("cancel btn btn-default")
+                    && !compiled_body_html.contains("PageRateWidgetModule.listeners")
+                    && !compiled_body_html.contains("page-rate-widget-start")
+                    && !compiled_body_html.contains("prw54353"),
+                "{compiled_body_html}",
+            );
+        }
+        other => panic!("expected anonymous disabled Rate view, got {other:?}"),
+    }
+
+    set_page_rating_policy(&runner, page.page_category_id, true, "registered").await;
+    let reenabled_view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": null,
+            "route": {"slug": SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    match reenabled_view {
+        GetPageViewOutput::Found {
+            rate_actions: Some(_),
+            compiled_body_html,
+            ..
+        } => {
+            assert_eq!(
+                compiled_body_html, enabled_html,
+                "the enabled widget output should remain byte-for-byte unchanged",
+            );
+        }
+        other => panic!("expected re-enabled anonymous Rate view, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn listpages_embedded_rate_view_uses_disabled_state_without_actions() {
+    const CATEGORY: &str = "ratedisabledlp";
+    const ITEM_SLUG: &str = "ratedisabledlp:item";
+    const HOLDER_SLUG: &str = "fixture-rate-disabled-listpages";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        ITEM_SLUG,
+        "Rate Disabled ListPages Item",
+        "Item body",
+    )
+    .await;
+    let source = format!(
+        "[[module ListPages category=\"{CATEGORY}\" order=\"title\"]]\n[[module Rate]]\n[[/module]]"
+    );
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "Fixture Rate Disabled ListPages",
+        &source,
+    )
+    .await;
+    let holder = run_endpoint!(
+        runner,
+        page_get,
+        json!({"site_id": site_id, "page": HOLDER_SLUG}),
+    )
+    .expect("Rate disabled ListPages holder should exist");
+    set_page_rating_policy(&runner, holder.page_category_id, false, "registered").await;
+
+    let view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": null,
+            "route": {"slug": HOLDER_SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    match view {
+        GetPageViewOutput::Found {
+            rate_actions: None,
+            compiled_body_html,
+            ..
+        } => {
+            assert_eq!(
+                compiled_body_html
+                    .matches("page-rate-widget-box page-rate-widget-disabled")
+                    .count(),
+                1,
+                "{compiled_body_html}",
+            );
+            assert!(
+                compiled_body_html.contains("Rating is disabled for this page.")
+                    && !compiled_body_html.contains("rateup btn btn-default")
+                    && !compiled_body_html.contains("ratedown btn btn-default")
+                    && !compiled_body_html.contains("cancel btn btn-default")
+                    && !compiled_body_html.contains("PageRateWidgetModule.listeners")
+                    && !compiled_body_html.contains("page-rate-widget-start"),
+                "{compiled_body_html}",
+            );
+        }
+        other => panic!("expected disabled ListPages Rate view, got {other:?}"),
+    }
 }
 
 #[tokio::test]
