@@ -951,7 +951,33 @@ fn strip_wikidot_generated_spec_markers(wikitext: &mut String) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PositiveConditionMode {
+    Required,
+    Present,
+}
+
 pub(super) fn wikidot_tag_conditions_match(spec: &str, tags: &[Cow<'_, str>]) -> bool {
+    wikidot_conditions_match(spec, tags, PositiveConditionMode::Required, true, true)
+}
+
+pub(super) fn wikidot_category_conditions_match(spec: &str, category: &str) -> bool {
+    wikidot_conditions_match(
+        spec,
+        &[Cow::Borrowed(category)],
+        PositiveConditionMode::Present,
+        false,
+        false,
+    )
+}
+
+fn wikidot_conditions_match(
+    spec: &str,
+    values: &[Cow<'_, str>],
+    positive_mode: PositiveConditionMode,
+    skip_generated_marker: bool,
+    skip_empty_conditions: bool,
+) -> bool {
     if spec.trim().is_empty() {
         return false;
     }
@@ -964,25 +990,32 @@ pub(super) fn wikidot_tag_conditions_match(spec: &str, tags: &[Cow<'_, str>]) ->
     let mut saw_generated_marker = false;
 
     for raw_condition in spec.split_whitespace() {
-        if raw_condition == WIKIDOT_GENERATED_SPEC_MARKER {
+        if skip_generated_marker && raw_condition == WIKIDOT_GENERATED_SPEC_MARKER {
             saw_generated_marker = true;
             continue;
         }
         had_condition = true;
-        let (operator, tag) = raw_condition.split_at(usize::from(
+        let (operator, value) = raw_condition.split_at(usize::from(
             raw_condition.starts_with('+') || raw_condition.starts_with('-'),
         ));
-        if tag.is_empty() {
+        if value.is_empty() {
+            if !skip_empty_conditions {
+                return false;
+            }
             continue;
         }
 
-        let has_tag = tags.iter().any(|value| value.as_ref() == tag);
-        match operator {
-            "+" => required &= has_tag,
-            "-" => prohibited &= !has_tag,
+        let has_value = values.iter().any(|candidate| candidate.as_ref() == value);
+        match (operator, positive_mode) {
+            ("+", PositiveConditionMode::Required) => required &= has_value,
+            ("+", PositiveConditionMode::Present) => {
+                had_present = true;
+                present |= has_value;
+            }
+            ("-", _) => prohibited &= !has_value,
             _ => {
                 had_present = true;
-                present |= has_tag;
+                present |= has_value;
             }
         }
     }
@@ -1031,6 +1064,30 @@ mod tests {
         assert!(!wikidot_tag_conditions_match("  ", &tags));
         assert!(!wikidot_tag_conditions_match("", &[]));
         assert!(!wikidot_tag_conditions_match("  ", &[]));
+    }
+
+    #[test]
+    fn category_conditions_use_ifcategory_presence_semantics() {
+        assert!(wikidot_category_conditions_match("fragment", "fragment"));
+        assert!(wikidot_category_conditions_match("+fragment", "fragment"));
+        assert!(wikidot_category_conditions_match(
+            "+fragment other",
+            "fragment"
+        ));
+        assert!(!wikidot_category_conditions_match(
+            "fragment -fragment",
+            "fragment"
+        ));
+        assert!(wikidot_category_conditions_match(
+            "fragment other",
+            "fragment"
+        ));
+        assert!(!wikidot_category_conditions_match("fragment", "other"));
+        assert!(wikidot_category_conditions_match("-fragment", "other"));
+        assert!(!wikidot_category_conditions_match("", "fragment"));
+        assert!(!wikidot_category_conditions_match("+", "fragment"));
+        assert!(!wikidot_category_conditions_match("-", "fragment"));
+        assert!(!wikidot_category_conditions_match("fragment -", "fragment"));
     }
 
     #[test]

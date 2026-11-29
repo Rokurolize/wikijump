@@ -18,6 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::super::iftags::{
+    wikidot_category_conditions_match, wikidot_tag_conditions_match,
+};
 use super::super::list_pages::scanner::first_list_pages_module_opening_candidate;
 use super::super::literal_regions::{LiteralRegionIndex, WikidotNativeQuoteIndex};
 use super::CompatHtmlFragments;
@@ -206,7 +209,7 @@ pub(in crate::services::render) fn extract_css_modules(
         let flags = css_module_flags(open.as_str());
         output.push_str(&source[cursor..open.start()]);
         let replacement_start = output.len();
-        if flags.show {
+        if flags.show.is_visible(page_info) {
             output.push_str(&compat_html.push_block_html(render_css_module_code_block(
                 body, page_info, settings,
             )));
@@ -281,9 +284,46 @@ pub(in crate::services::render) fn extract_css_modules_with_runtime_insertions(
     styles
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CssModuleShow {
+    Hidden,
+    Shown,
+    IfTags(String),
+    IfCategory(String),
+}
+
+impl Default for CssModuleShow {
+    fn default() -> Self {
+        Self::Hidden
+    }
+}
+
+impl CssModuleShow {
+    fn is_visible(&self, page_info: &PageInfo<'_>) -> bool {
+        match self {
+            Self::Hidden => false,
+            Self::Shown => true,
+            Self::IfTags(spec) => {
+                css_module_condition_spec_is_valid(spec)
+                    && wikidot_tag_conditions_match(spec, &page_info.tags)
+            }
+            Self::IfCategory(spec) => {
+                if !css_module_condition_spec_is_valid(spec) {
+                    return false;
+                }
+                let category = page_info
+                    .category
+                    .as_ref()
+                    .map_or("_default", |category| category.as_ref());
+                wikidot_category_conditions_match(spec, category)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CssModuleFlags {
-    show: bool,
+    show: CssModuleShow,
     disable: bool,
 }
 
@@ -301,10 +341,9 @@ fn css_module_flags(open: &str) -> CssModuleFlags {
         }
 
         if let Some((key, value, next)) = css_module_exact_argument_at(head, cursor) {
-            let enabled = matches!(value, "true" | "yes");
             match key {
-                "show" => flags.show = enabled,
-                "disable" => flags.disable = enabled,
+                "show" => flags.show = css_module_show_value(value),
+                "disable" => flags.disable = matches!(value, "true" | "yes"),
                 _ => {}
             }
             cursor = next;
@@ -313,6 +352,50 @@ fn css_module_flags(open: &str) -> CssModuleFlags {
         }
     }
     flags
+}
+
+fn css_module_show_value(value: &str) -> CssModuleShow {
+    if matches!(value, "true" | "yes") {
+        return CssModuleShow::Shown;
+    }
+    if let Some(spec) = value.strip_prefix("iftags:") {
+        return CssModuleShow::IfTags(spec.to_owned());
+    }
+    if let Some(spec) = value.strip_prefix("ifcategory:") {
+        return CssModuleShow::IfCategory(spec.to_owned());
+    }
+    CssModuleShow::Hidden
+}
+
+fn css_module_condition_spec_is_valid(spec: &str) -> bool {
+    !spec.trim().is_empty()
+        && spec.split_whitespace().all(|condition| {
+            usize::from(condition.starts_with('+') || condition.starts_with('-'))
+                < condition.len()
+        })
+}
+
+pub(in crate::services::render) fn css_module_arguments_have_conditional_show(
+    head: &str,
+) -> bool {
+    let mut cursor = 0;
+    while cursor < head.len() {
+        skip_css_module_whitespace(head, &mut cursor);
+        if cursor >= head.len() {
+            break;
+        }
+        if let Some((key, value, next)) = css_module_exact_argument_at(head, cursor) {
+            if key == "show"
+                && (value.starts_with("iftags:") || value.starts_with("ifcategory:"))
+            {
+                return true;
+            }
+            cursor = next;
+        } else {
+            skip_css_module_non_whitespace(head, &mut cursor);
+        }
+    }
+    false
 }
 
 fn css_module_exact_argument_at(
@@ -623,6 +706,134 @@ mod tests {
                 "</pre></div>\n</div>",
             ),
         );
+    }
+
+    #[test]
+    fn conditional_css_module_show_evaluates_page_tags_and_category() {
+        fn page_info(tags: &[&str], category: Option<&str>) -> PageInfo<'static> {
+            PageInfo {
+                page: Cow::Borrowed("test"),
+                category: category.map(|category| Cow::Owned(category.to_owned())),
+                site: Cow::Borrowed("test"),
+                title: Cow::Borrowed("Test"),
+                alt_title: None,
+                score: ScoreValue::Integer(0),
+                tags: tags
+                    .iter()
+                    .map(|tag| Cow::Owned((*tag).to_owned()))
+                    .collect(),
+                language: Cow::Borrowed("en"),
+            }
+        }
+
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (show, tags, category, visible) in [
+            ("iftags:+alpha", &["alpha"][..], None, true),
+            ("iftags:+alpha", &["beta"][..], None, false),
+            ("iftags:alpha -beta", &["alpha"][..], None, true),
+            ("iftags:alpha -beta", &["alpha", "beta"][..], None, false),
+            ("iftags:+alpha +beta", &["alpha"][..], None, false),
+            ("ifcategory:fragment", &[][..], Some("fragment"), true),
+            ("ifcategory:+fragment", &[][..], Some("fragment"), true),
+            (
+                "ifcategory:fragment -fragment",
+                &[][..],
+                Some("fragment"),
+                false,
+            ),
+            ("ifcategory:_default", &[][..], None, true),
+            ("ifcategory:fragment", &[][..], None, false),
+        ] {
+            let source = format!(
+                "[[module CSS show=\"{show}\"]]\n.conditional {{ color: red; }}\n[[/module]]"
+            );
+            let mut wikitext = source.clone();
+            let info = page_info(tags, category);
+            let mut compat_html = CompatHtmlFragments::new(&wikitext);
+            let (styles, edits) =
+                extract_css_modules(&mut wikitext, &info, &settings, &mut compat_html);
+            assert_eq!(styles, [".conditional { color: red; }"], "{show}");
+            assert_eq!(edits.len(), 1, "{show}");
+            assert_eq!(edits[0].replacement_len > 0, visible, "{show}");
+        }
+    }
+
+    #[test]
+    fn malformed_conditional_css_module_show_is_hidden() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test"),
+            category: Some(Cow::Borrowed("fragment")),
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: vec![Cow::Borrowed("alpha")],
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for show in [
+            "iftags:",
+            "iftags:   ",
+            "iftags:+",
+            "iftags:-",
+            "iftags:+alpha -",
+            "ifcategory:",
+            "ifcategory:+",
+            "ifcategory:fragment -",
+            "ifTags:+alpha",
+            "yes please",
+        ] {
+            let source = format!(
+                "[[module CSS show=\"{show}\"]]\n.conditional {{ color: red; }}\n[[/module]]"
+            );
+            let mut wikitext = source.clone();
+            let mut compat_html = CompatHtmlFragments::new(&wikitext);
+            let (_, edits) = extract_css_modules(
+                &mut wikitext,
+                &page_info,
+                &settings,
+                &mut compat_html,
+            );
+            assert_eq!(edits.len(), 1, "{show}");
+            assert_eq!(edits[0].replacement_len, 0, "{show}");
+        }
+    }
+
+    #[test]
+    fn legacy_boolean_css_module_show_is_unchanged() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test"),
+            category: None,
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: vec![Cow::Borrowed("alpha")],
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (show, visible) in [
+            ("true", true),
+            ("yes", true),
+            ("false", false),
+            ("no", false),
+            ("1", false),
+            ("TRUE", false),
+        ] {
+            let source = format!(
+                "[[module CSS show=\"{show}\"]]\n.legacy {{ color: red; }}\n[[/module]]"
+            );
+            let mut wikitext = source.clone();
+            let mut compat_html = CompatHtmlFragments::new(&wikitext);
+            let (_, edits) = extract_css_modules(
+                &mut wikitext,
+                &page_info,
+                &settings,
+                &mut compat_html,
+            );
+            assert_eq!(edits.len(), 1, "{show}");
+            assert_eq!(edits[0].replacement_len > 0, visible, "{show}");
+        }
     }
 
     #[test]

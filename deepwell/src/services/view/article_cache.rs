@@ -97,6 +97,7 @@ impl ArticlePageCache {
             compiled_body_styles_hash: Option<Vec<u8>>,
             compiled_top_bar_html_hash: Option<Vec<u8>>,
             compiled_side_bar_html_hash: Option<Vec<u8>>,
+            revision_tags: Option<Vec<String>>,
             source_contents: Option<String>,
         }
 
@@ -122,6 +123,7 @@ impl ArticlePageCache {
                     revision.compiled_body_styles_hash,
                     revision.compiled_top_bar_html_hash,
                     revision.compiled_side_bar_html_hash,
+                    revision.tags AS revision_tags,
                     source_text.contents AS source_contents
                 FROM site
                 JOIN page
@@ -166,6 +168,7 @@ impl ArticlePageCache {
             compiled_body_styles_hash,
             compiled_top_bar_html_hash,
             compiled_side_bar_html_hash,
+            revision_tags,
             source_contents,
         } = row;
         let Some(latest_revision_id) = row_latest_revision_id else {
@@ -219,6 +222,10 @@ impl ArticlePageCache {
         let page_updated_at = row_page_updated_at
             .map(|value| value.unix_timestamp_nanos())
             .unwrap_or_default();
+        let page_metadata_fingerprint = page_metadata_cache_fingerprint(
+            &revision_tags.unwrap_or_default(),
+            own_category_slug,
+        );
         let public_content_cache_fence = match public_content_cache_fence {
             Some(fence) => fence,
             None => PublicContentCache::cache_fence(ctx, input.site_id).await?,
@@ -249,6 +256,7 @@ impl ArticlePageCache {
                 locales: &locales,
                 theme_fingerprint: &theme_fingerprint,
             },
+            Some(&page_metadata_fingerprint),
         )
         .map(|cache_key| ArticlePageCacheMetadata {
             cache_key,
@@ -417,16 +425,36 @@ struct ArticlePageCacheKeyParts<'a> {
     theme_fingerprint: &'a [u8],
 }
 
-fn format_article_page_cache_key(parts: ArticlePageCacheKeyParts<'_>) -> String {
+fn page_metadata_cache_fingerprint(tags: &[String], category_slug: &str) -> Vec<u8> {
+    let mut tags = tags.to_vec();
+    tags.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(category_slug.as_bytes());
+    hasher.update([0]);
+    for tag in tags {
+        hasher.update(tag.as_bytes());
+        hasher.update([0]);
+    }
+    hasher.finalize().to_vec()
+}
+
+fn format_article_page_cache_key(
+    parts: ArticlePageCacheKeyParts<'_>,
+    page_metadata_fingerprint: Option<&[u8]>,
+) -> String {
     let body_hash = optional_hash_hex(parts.compiled_body_html_hash);
     let styles_hash = optional_hash_hex(parts.compiled_body_styles_hash);
     let top_bar_hash = optional_hash_hex(parts.compiled_top_bar_html_hash);
     let side_bar_hash = optional_hash_hex(parts.compiled_side_bar_html_hash);
     let template_hash = optional_hash_hex(parts.template_source_hash);
     let theme_hash = hex::encode(parts.theme_fingerprint);
+    let metadata_suffix = page_metadata_fingerprint
+        .map_or_else(String::new, |fingerprint| {
+            format!(":metadata={}", hex::encode(fingerprint))
+        });
 
     format!(
-        "{ARTICLE_VIEW_PAGE_CACHE_PREFIX}:v{DEEPWELL_RENDERER_EPOCH}:site={}:page={}:rev={}:updated={}:public={}:permission={}:template={}:body={}:styles={}:top={}:side={}:slug={}:extra={}:locales={}:theme={}",
+        "{ARTICLE_VIEW_PAGE_CACHE_PREFIX}:v{DEEPWELL_RENDERER_EPOCH}:site={}:page={}:rev={}:updated={}:public={}:permission={}:template={}:body={}:styles={}:top={}:side={}:slug={}:extra={}:locales={}:theme={}{metadata_suffix}",
         parts.site_id,
         parts.page_id,
         parts.latest_revision_id,
@@ -449,6 +477,7 @@ fn format_article_page_cache_key_if_source_eligible(
     source_contents: Option<&str>,
     template_source: Option<&str>,
     parts: ArticlePageCacheKeyParts<'_>,
+    page_metadata_fingerprint: Option<&[u8]>,
 ) -> Option<String> {
     let source_contents = source_contents?;
     let composed_source =
@@ -457,8 +486,16 @@ fn format_article_page_cache_key_if_source_eligible(
     if !anonymous_article_cache_source_eligible(effective_source) {
         return None;
     }
+    let classes = classify_anonymous_render_dependencies(effective_source);
+    let page_metadata_fingerprint = classes
+        .contains(RenderDependencyClass::PageMetadataDependent)
+        .then_some(page_metadata_fingerprint)
+        .flatten();
 
-    Some(format_article_page_cache_key(parts))
+    Some(format_article_page_cache_key(
+        parts,
+        page_metadata_fingerprint,
+    ))
 }
 
 pub(super) fn anonymous_article_cache_source_eligible(source: &str) -> bool {
@@ -483,23 +520,26 @@ mod tests {
 
     #[test]
     fn article_page_cache_key_includes_compiled_body_hash() {
-        let key = format_article_page_cache_key(ArticlePageCacheKeyParts {
-            site_id: 7,
-            page_id: 11,
-            latest_revision_id: 13,
-            page_updated_at: 17,
-            public_content_cache_fence: "29",
-            permission_fence: "site=19,user=23",
-            template_source_hash: Some(&[0x89, 0xab]),
-            compiled_body_html_hash: Some(&[0x01, 0x23]),
-            compiled_body_styles_hash: Some(&[0x34]),
-            compiled_top_bar_html_hash: Some(&[0x45]),
-            compiled_side_bar_html_hash: Some(&[0x67]),
-            route_slug: "start",
-            page_extra: "noredirect",
-            locales: "en,ja",
-            theme_fingerprint: &[0xaa],
-        });
+        let key = format_article_page_cache_key(
+            ArticlePageCacheKeyParts {
+                site_id: 7,
+                page_id: 11,
+                latest_revision_id: 13,
+                page_updated_at: 17,
+                public_content_cache_fence: "29",
+                permission_fence: "site=19,user=23",
+                template_source_hash: Some(&[0x89, 0xab]),
+                compiled_body_html_hash: Some(&[0x01, 0x23]),
+                compiled_body_styles_hash: Some(&[0x34]),
+                compiled_top_bar_html_hash: Some(&[0x45]),
+                compiled_side_bar_html_hash: Some(&[0x67]),
+                route_slug: "start",
+                page_extra: "noredirect",
+                locales: "en,ja",
+                theme_fingerprint: &[0xaa],
+            },
+            None,
+        );
 
         assert_eq!(
             key,
@@ -512,23 +552,26 @@ mod tests {
     #[test]
     fn article_page_cache_key_changes_with_assigned_template_source() {
         let key = |template_source_hash| {
-            format_article_page_cache_key(ArticlePageCacheKeyParts {
-                site_id: 7,
-                page_id: 11,
-                latest_revision_id: 13,
-                page_updated_at: 17,
-                public_content_cache_fence: "29",
-                permission_fence: "site=19,user=23",
-                template_source_hash,
-                compiled_body_html_hash: Some(&[0x01, 0x23]),
-                compiled_body_styles_hash: Some(&[0x34]),
-                compiled_top_bar_html_hash: Some(&[0x45]),
-                compiled_side_bar_html_hash: Some(&[0x67]),
-                route_slug: "category:article",
-                page_extra: "",
-                locales: "en",
-                theme_fingerprint: &[0xaa],
-            })
+            format_article_page_cache_key(
+                ArticlePageCacheKeyParts {
+                    site_id: 7,
+                    page_id: 11,
+                    latest_revision_id: 13,
+                    page_updated_at: 17,
+                    public_content_cache_fence: "29",
+                    permission_fence: "site=19,user=23",
+                    template_source_hash,
+                    compiled_body_html_hash: Some(&[0x01, 0x23]),
+                    compiled_body_styles_hash: Some(&[0x34]),
+                    compiled_top_bar_html_hash: Some(&[0x45]),
+                    compiled_side_bar_html_hash: Some(&[0x67]),
+                    route_slug: "category:article",
+                    page_extra: "",
+                    locales: "en",
+                    theme_fingerprint: &[0xaa],
+                },
+                None,
+            )
         };
 
         assert_ne!(key(Some(&[0x01])), key(Some(&[0x02])));
@@ -558,6 +601,7 @@ mod tests {
                     locales: "en",
                     theme_fingerprint: &[0xaa],
                 },
+                None,
             )
             .expect("static imported article source must remain cache-eligible")
         };
@@ -596,6 +640,7 @@ mod tests {
                     locales: "en,ja",
                     theme_fingerprint: &[0xaa],
                 },
+                Some(&[0xbb]),
             );
 
             assert_eq!(
@@ -606,6 +651,67 @@ mod tests {
                 "{source}",
             );
         }
+    }
+
+    #[test]
+    fn article_page_cache_metadata_is_an_input_only_for_conditional_css() {
+        let parts = || ArticlePageCacheKeyParts {
+            site_id: 7,
+            page_id: 11,
+            latest_revision_id: 13,
+            page_updated_at: 17,
+            public_content_cache_fence: "29",
+            permission_fence: "site=19,user=23",
+            template_source_hash: None,
+            compiled_body_html_hash: Some(&[0x01, 0x23]),
+            compiled_body_styles_hash: Some(&[0x34]),
+            compiled_top_bar_html_hash: Some(&[0x45]),
+            compiled_side_bar_html_hash: Some(&[0x67]),
+            route_slug: "start",
+            page_extra: "",
+            locales: "en",
+            theme_fingerprint: &[0xaa],
+        };
+        let conditional =
+            "[[module CSS show=\"iftags:+alpha\"]]\n.x { color: red; }\n[[/module]]";
+        let boolean = "[[module CSS show=\"true\"]]\n.x { color: red; }\n[[/module]]";
+        let key = |source, metadata| {
+            format_article_page_cache_key_if_source_eligible(
+                Some(source),
+                None,
+                parts(),
+                metadata,
+            )
+            .expect("CSS module sources must remain cache-eligible")
+        };
+
+        let conditional_a = key(conditional, Some(&[0x01]));
+        let conditional_b = key(conditional, Some(&[0x02]));
+        assert_ne!(conditional_a, conditional_b);
+        assert!(conditional_a.contains(":metadata=01"));
+        assert!(conditional_b.contains(":metadata=02"));
+
+        assert_eq!(key(boolean, Some(&[0x01])), key(boolean, Some(&[0x02])),);
+        assert!(!key(boolean, Some(&[0x01])).contains(":metadata="));
+    }
+
+    #[test]
+    fn page_metadata_cache_fingerprint_tracks_tags_and_category() {
+        let tags = || vec!["alpha".to_owned(), "beta".to_owned()];
+        let base = page_metadata_cache_fingerprint(&tags(), "fragment");
+        assert_eq!(
+            base,
+            page_metadata_cache_fingerprint(
+                &["beta".to_owned(), "alpha".to_owned()],
+                "fragment",
+            ),
+        );
+        assert_ne!(
+            base,
+            page_metadata_cache_fingerprint(&["alpha".to_owned()], "fragment"),
+        );
+        assert_ne!(base, page_metadata_cache_fingerprint(&tags(), "other"));
+        assert_ne!(base, page_metadata_cache_fingerprint(&tags(), "_default"));
     }
 
     #[test]
@@ -629,7 +735,7 @@ mod tests {
         };
 
         assert_eq!(
-            format_article_page_cache_key_if_source_eligible(None, None, parts),
+            format_article_page_cache_key_if_source_eligible(None, None, parts, None),
             None
         );
 
@@ -670,6 +776,7 @@ mod tests {
                     Some(source),
                     None,
                     parts,
+                    None,
                 ),
                 None,
                 "{source}",
@@ -706,6 +813,7 @@ mod tests {
                 Some("cache-safe page source"),
                 Some("cache-safe template\n%%content%%"),
                 parts(),
+                None,
             )
             .is_some(),
         );
@@ -714,6 +822,7 @@ mod tests {
                 Some(request_dependent_list_pages),
                 None,
                 parts(),
+                None,
             ),
             None,
         );
@@ -722,6 +831,7 @@ mod tests {
                 Some("cache-safe page source"),
                 Some(request_dependent_list_pages),
                 parts(),
+                None,
             ),
             None,
         );
@@ -730,6 +840,7 @@ mod tests {
                 Some("RL|1"),
                 Some(split_request_dependent_template),
                 parts(),
+                None,
             ),
             None,
         );
@@ -794,23 +905,26 @@ mod tests {
     #[test]
     fn article_page_cache_key_changes_with_theme_fingerprint() {
         let key = |theme_fingerprint: &[u8]| {
-            format_article_page_cache_key(ArticlePageCacheKeyParts {
-                site_id: 7,
-                page_id: 11,
-                latest_revision_id: 13,
-                page_updated_at: 17,
-                public_content_cache_fence: "29",
-                permission_fence: "site=19,user=23",
-                template_source_hash: None,
-                compiled_body_html_hash: Some(&[0x01, 0x23]),
-                compiled_body_styles_hash: Some(&[0x34]),
-                compiled_top_bar_html_hash: Some(&[0x45]),
-                compiled_side_bar_html_hash: Some(&[0x67]),
-                route_slug: "category:article",
-                page_extra: "",
-                locales: "en",
-                theme_fingerprint,
-            })
+            format_article_page_cache_key(
+                ArticlePageCacheKeyParts {
+                    site_id: 7,
+                    page_id: 11,
+                    latest_revision_id: 13,
+                    page_updated_at: 17,
+                    public_content_cache_fence: "29",
+                    permission_fence: "site=19,user=23",
+                    template_source_hash: None,
+                    compiled_body_html_hash: Some(&[0x01, 0x23]),
+                    compiled_body_styles_hash: Some(&[0x34]),
+                    compiled_top_bar_html_hash: Some(&[0x45]),
+                    compiled_side_bar_html_hash: Some(&[0x67]),
+                    route_slug: "category:article",
+                    page_extra: "",
+                    locales: "en",
+                    theme_fingerprint,
+                },
+                None,
+            )
         };
 
         assert_ne!(key(&[0x01]), key(&[0x02]));
