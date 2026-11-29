@@ -22,6 +22,7 @@ mod matcher;
 mod service;
 mod structs;
 
+pub(crate) use self::matcher::normalize_substring_text;
 pub use self::matcher::{FilterFlag, FilterMatcher, FilterSummary};
 pub use self::service::FilterService;
 pub use self::structs::{CreateFilter, FilterClass, FilterType, UpdateFilter};

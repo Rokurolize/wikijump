@@ -34,11 +34,14 @@ use crate::models::message_record::{
     self, Entity as MessageRecord, Model as MessageRecordModel,
 };
 use crate::services::ServiceContext;
-use crate::services::filter::{FilterClass, FilterService, FilterType};
+use crate::services::filter::{
+    FilterClass, FilterFlag, FilterService, FilterSummary, FilterType,
+    normalize_substring_text,
+};
 use crate::services::moderation_review::ModerationReviewService;
 use crate::services::render::{RenderOutput, RenderService};
 use crate::services::{RelationService, TextService, UserService};
-use crate::types::{Maybe, Reference};
+use crate::types::{FilterMatchKind, Maybe, Reference};
 use crate::types::{MessageRecipientType, UserType};
 use crate::utils::now;
 use crate::utils::validate_locale;
@@ -47,12 +50,86 @@ use ftml::data::{PageInfo, ScoreValue};
 use ftml::layout::Layout;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use pastey::paste;
+use regex::Regex;
 use sea_orm::DatabaseTransaction;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
 };
+use std::borrow::Cow;
 use std::collections::BTreeSet;
+
+const MESSAGE_REVIEW_EXCERPT_CHARS: usize = 240;
+
+fn byte_index_at_char(value: &str, char_index: usize) -> usize {
+    value
+        .char_indices()
+        .nth(char_index)
+        .map(|(index, _)| index)
+        .unwrap_or(value.len())
+}
+
+fn excerpt_window(value: &str, match_start: usize, match_end: usize) -> String {
+    let total_chars = value.chars().count();
+    if total_chars <= MESSAGE_REVIEW_EXCERPT_CHARS {
+        return value.to_owned();
+    }
+
+    let match_start_char = value[..match_start].chars().count();
+    let match_end_char = value[..match_end].chars().count();
+    let match_chars = match_end_char.saturating_sub(match_start_char);
+    let context_chars = MESSAGE_REVIEW_EXCERPT_CHARS.saturating_sub(match_chars) / 2;
+    let mut start_char = match_start_char.saturating_sub(context_chars);
+    let mut end_char = start_char + MESSAGE_REVIEW_EXCERPT_CHARS;
+    if end_char > total_chars {
+        end_char = total_chars;
+        start_char = end_char.saturating_sub(MESSAGE_REVIEW_EXCERPT_CHARS);
+    }
+
+    let byte_start = byte_index_at_char(value, start_char);
+    let byte_end = byte_index_at_char(value, end_char);
+    let mut excerpt = String::new();
+    if start_char > 0 {
+        excerpt.push('…');
+    }
+    excerpt.push_str(&value[byte_start..byte_end]);
+    if end_char < total_chars {
+        excerpt.push('…');
+    }
+    excerpt
+}
+
+fn message_review_excerpt(info: &FilterSummary, value: &str) -> String {
+    let (source, matched_range) = match info.match_kind {
+        FilterMatchKind::Regex => {
+            let range = Regex::new(&info.regex)
+                .ok()
+                .and_then(|regex| regex.find(value))
+                .map(|found| (found.start(), found.end()));
+            (Cow::Borrowed(value), range)
+        }
+        FilterMatchKind::Substring => {
+            let normalized = normalize_substring_text(value);
+            let range = normalized
+                .find(&info.regex)
+                .map(|start| (start, start + info.regex.len()));
+            (Cow::Owned(normalized), range)
+        }
+    };
+    let (start, end) = matched_range.unwrap_or((0, 0));
+    excerpt_window(&source, start, end)
+}
+
+fn narrow_message_review_flag(flag: FilterFlag) -> FilterFlag {
+    if flag.field != "wikitext" {
+        return flag;
+    }
+
+    FilterFlag {
+        value: message_review_excerpt(&flag.info, &flag.value),
+        ..flag
+    }
+}
 
 #[derive(Debug)]
 pub struct MessageService;
@@ -447,7 +524,11 @@ impl MessageService {
         );
         let (subject_flags, wikitext_flags) =
             raise_multiple!(result1, result2; make_error);
-        let filter_flags = [subject_flags, wikitext_flags].concat();
+        let filter_flags = [subject_flags, wikitext_flags]
+            .concat()
+            .into_iter()
+            .map(narrow_message_review_flag)
+            .collect();
         let sender_id = draft.user_id;
         let model = message_record::ActiveModel {
             external_id: Set(draft.external_id),
@@ -1163,5 +1244,69 @@ mod tests {
                 format!("the {purpose} message record with ID record-1 does not exist"),
             );
         }
+    }
+
+    #[test]
+    fn message_review_excerpt_keeps_regex_match_context_bounded() {
+        let info = FilterSummary {
+            filter_id: 1,
+            site_id: None,
+            match_kind: FilterMatchKind::Regex,
+            severity: crate::types::FilterSeverity::Flag,
+            public_reason: None,
+            regex: "needle-[0-9]+".to_owned(),
+            description: "unit test filter".to_owned(),
+        };
+        let body = format!(
+            "start-marker-{} needle-123 {}-end-marker",
+            "a".repeat(320),
+            "z".repeat(320),
+        );
+        let excerpt = message_review_excerpt(&info, &body);
+        assert!(excerpt.contains("needle-123"));
+        assert!(!excerpt.contains("start-marker"));
+        assert!(!excerpt.contains("end-marker"));
+        assert!(excerpt.starts_with('…'));
+        assert!(excerpt.ends_with('…'));
+        assert!(excerpt.chars().count() <= MESSAGE_REVIEW_EXCERPT_CHARS + 2);
+    }
+
+    #[test]
+    fn message_review_excerpt_uses_normalized_substring_context() {
+        let info = FilterSummary {
+            filter_id: 2,
+            site_id: None,
+            match_kind: FilterMatchKind::Substring,
+            severity: crate::types::FilterSeverity::Flag,
+            public_reason: None,
+            regex: "needle".to_owned(),
+            description: "unit test filter".to_owned(),
+        };
+        let body = format!(
+            "start-marker-{} NEEDLE {}-end-marker",
+            "a".repeat(320),
+            "z".repeat(320),
+        );
+        let excerpt = message_review_excerpt(&info, &body);
+        assert!(excerpt.contains("needle"));
+        assert!(!excerpt.contains("start-marker"));
+        assert!(!excerpt.contains("end-marker"));
+    }
+
+    #[test]
+    fn message_review_excerpt_keeps_short_body_intact() {
+        let info = FilterSummary {
+            filter_id: 3,
+            site_id: None,
+            match_kind: FilterMatchKind::Regex,
+            severity: crate::types::FilterSeverity::Flag,
+            public_reason: None,
+            regex: "needle".to_owned(),
+            description: "unit test filter".to_owned(),
+        };
+        assert_eq!(
+            message_review_excerpt(&info, "short body with needle"),
+            "short body with needle",
+        );
     }
 }
