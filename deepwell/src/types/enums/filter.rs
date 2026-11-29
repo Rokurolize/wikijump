@@ -47,9 +47,3 @@ pub enum FilterSeverity {
     Block,
     Flag,
 }
-
-impl Default for FilterSeverity {
-    fn default() -> Self {
-        FilterSeverity::Block
-    }
-}
