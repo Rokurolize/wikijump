@@ -1,10 +1,23 @@
 <script lang="ts">
   import { wikidotCollapsibles } from "$lib/wikidot/wikidot-collapsibles"
 
-  let { header, topBar, content, footer } = $props()
+  let {
+    header,
+    topBar,
+    content,
+    footer,
+    userColorScheme = "system",
+    userFontPreference = "default"
+  } = $props()
 </script>
 
-<div class="sigma-esque-container" use:wikidotCollapsibles>
+<div
+  class="sigma-esque-container"
+  class:user-color-scheme-light={userColorScheme === "light"}
+  class:user-color-scheme-dark={userColorScheme === "dark"}
+  class:user-font-open-dyslexic={userFontPreference === "open-dyslexic"}
+  use:wikidotCollapsibles
+>
   <header class="header">
     {@render header?.()}
   </header>

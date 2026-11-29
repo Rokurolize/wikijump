@@ -342,3 +342,16 @@ contacts = Kontakty
     .existing = W twoich kontaktach
     .imported-unavailable = Kontakty są niedostępne, ponieważ ten użytkownik nie ma lokalnego konta.
     .error = Nie udało się ukończyć działania na kontaktach.
+user-display-preferences =
+  .color-scheme = Schemat kolorów
+  .color-scheme-system = Zgodnie z systemem
+  .color-scheme-light = Jasny
+  .color-scheme-dark = Ciemny
+  .font = Czcionka
+  .font-default = Domyślna
+  .font-open-dyslexic = OpenDyslexic
+  .font-open-dyslexic-note = Ta instalacja nie zawiera czcionki OpenDyslexic. Jeżeli jest zainstalowana na urządzeniu, zostanie użyta; w przeciwnym razie zastosowana zostanie szeroka systemowa czcionka bezszeryfowa.
+
+chrome-locale-switcher =
+  .label = Język interfejsu
+  .switch = Zmień język

@@ -341,3 +341,16 @@ contacts = 联系人
     .existing = 已在您的联系人中
     .imported-unavailable = 此用户没有本地账号，因此无法使用联系人功能。
     .error = 无法完成联系人操作。
+user-display-preferences =
+  .color-scheme = 配色方案
+  .color-scheme-system = 跟随系统
+  .color-scheme-light = 浅色
+  .color-scheme-dark = 深色
+  .font = 字体
+  .font-default = 默认
+  .font-open-dyslexic = OpenDyslexic
+  .font-open-dyslexic-note = 此安装未捆绑 OpenDyslexic。如果设备上已安装该字体，则会使用它；否则应用宽体系统无衬线回退字体。
+
+chrome-locale-switcher =
+  .label = 显示语言
+  .switch = 切换语言

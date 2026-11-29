@@ -342,3 +342,16 @@ contacts = Contacts
     .existing = In your contacts
     .imported-unavailable = Contacts are unavailable because this user does not have a local account.
     .error = The contact action could not be completed.
+user-display-preferences =
+  .color-scheme = Color scheme
+  .color-scheme-system = Follow system
+  .color-scheme-light = Light
+  .color-scheme-dark = Dark
+  .font = Font
+  .font-default = Default
+  .font-open-dyslexic = OpenDyslexic
+  .font-open-dyslexic-note = OpenDyslexic is not bundled in this installation. If it is installed on your device it is used; otherwise a wide system sans-serif fallback is applied.
+
+chrome-locale-switcher =
+  .label = Display language
+  .switch = Switch language

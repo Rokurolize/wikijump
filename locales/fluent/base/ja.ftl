@@ -342,3 +342,16 @@ contacts = 連絡先
     .existing = 連絡先に登録済みです
     .imported-unavailable = このユーザーにはローカルアカウントがないため、連絡先を利用できません。
     .error = 連絡先の操作を完了できませんでした。
+user-display-preferences =
+  .color-scheme = 配色
+  .color-scheme-system = システムに従う
+  .color-scheme-light = ライト
+  .color-scheme-dark = ダーク
+  .font = フォント
+  .font-default = 既定
+  .font-open-dyslexic = OpenDyslexic
+  .font-open-dyslexic-note = このインストールには OpenDyslexic は同梱されていません。デバイスにインストールされている場合はそれを使用し、ない場合は幅の広いシステムのサンセリフ代替フォントを適用します。
+
+chrome-locale-switcher =
+  .label = 表示言語
+  .switch = 言語を切り替える

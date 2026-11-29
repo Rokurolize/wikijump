@@ -33,6 +33,7 @@ mod page_revision;
 mod permission;
 mod relation;
 mod text_block_type;
+mod user_display_preferences;
 mod user_type;
 
 pub use self::access_policy::AccessPolicy;
@@ -47,4 +48,5 @@ pub use self::page_revision::{PageRevisionChange, PageRevisionType};
 pub use self::permission::{Action, Resource};
 pub use self::relation::{RelationObjectType, RelationType};
 pub use self::text_block_type::TextBlockType;
+pub use self::user_display_preferences::{UserColorScheme, UserFontPreference};
 pub use self::user_type::UserType;

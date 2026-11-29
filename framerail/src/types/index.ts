@@ -100,6 +100,16 @@ export interface Locales {
   send: string
   sent: string
   settings: string
+  "user-display-preferences.color-scheme": string
+  "user-display-preferences.color-scheme-system": string
+  "user-display-preferences.color-scheme-light": string
+  "user-display-preferences.color-scheme-dark": string
+  "user-display-preferences.font": string
+  "user-display-preferences.font-default": string
+  "user-display-preferences.font-open-dyslexic": string
+  "user-display-preferences.font-open-dyslexic-note": string
+  "chrome-locale-switcher.label": string
+  "chrome-locale-switcher.switch": string
   "account-settings.heading": string
   "account-settings.email-verified": string
   "account-settings.email-not-verified": string

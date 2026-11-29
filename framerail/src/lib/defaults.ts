@@ -20,7 +20,17 @@ const defaults = {
     "message-loading": {},
 
     "field-required": {},
-    "hold-to-show-password": {}
+    "hold-to-show-password": {},
+    "user-display-preferences.color-scheme": {},
+    "user-display-preferences.color-scheme-system": {},
+    "user-display-preferences.color-scheme-light": {},
+    "user-display-preferences.color-scheme-dark": {},
+    "user-display-preferences.font": {},
+    "user-display-preferences.font-default": {},
+    "user-display-preferences.font-open-dyslexic": {},
+    "user-display-preferences.font-open-dyslexic-note": {},
+    "chrome-locale-switcher.label": {},
+    "chrome-locale-switcher.switch": {}
   },
   translateStripKeys: ["footer-license-unless"],
   page: {

@@ -1,4 +1,4 @@
-use crate::types::UserType;
+use crate::types::{UserColorScheme, UserFontPreference, UserType};
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +38,8 @@ pub struct Model {
     pub multi_factor_recovery_codes: Option<Vec<String>>,
     pub multi_factor_last_totp_step: Option<i64>,
     pub locales: Vec<String>,
+    pub color_scheme: UserColorScheme,
+    pub font_preference: UserFontPreference,
     #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
     pub avatar_s3_hash: Option<Vec<u8>>,
     #[sea_orm(column_type = "Text", nullable)]

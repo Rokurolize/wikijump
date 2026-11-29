@@ -5,6 +5,7 @@
   // documents must not carry one (tests/wikidot-document-context).
   const uiSpriteMarkup = uiSprite.replace(' xmlns="http://www.w3.org/2000/svg"', "")
 
+  import ChromeLocaleSwitcher from "$lib/ChromeLocaleSwitcher.svelte"
   import SigmaEsque from "$lib/sigma-esque/sigma-esque.svelte"
   import Wikidot from "$lib/sigma-esque/wikidot.svelte"
   import ErrorPopup from "$lib/popup/error.svelte"
@@ -238,6 +239,22 @@
   )
   const wikidotSiteTagline = $derived(resolveWikidotSiteTagline(viewData))
   const wikidotSessionUserName = $derived(resolveWikidotSessionUserName(viewData))
+  const sessionUser = $derived(viewData?.user_session?.user)
+  const userColorScheme = $derived.by(() => {
+    const value = sessionUser?.color_scheme
+    return value === "light" || value === "dark" ? value : "system"
+  })
+  const userFontPreference = $derived(
+    sessionUser?.font_preference === "open-dyslexic" ? "open-dyslexic" : "default"
+  )
+  const chromeLocaleUserLocales = $derived(
+    Array.isArray(sessionUser?.locales) ? sessionUser.locales : []
+  )
+  const chromeLocaleResolvedLocales = $derived(
+    Array.isArray(viewData?.locales) ? viewData.locales : []
+  )
+  const chromeLocaleCatalogue = $derived(viewData?.internationalization ?? {})
+  const chromeLocaleReturnTo = $derived(`${page.url.pathname}${page.url.search}`)
   const sideBarHasOwnCloseMenu = $derived(sideBarHasCloseMenu(viewData))
   const pageLayoutContext = $state<PageLayoutContext>({
     current: resolveCurrentLayout()
@@ -405,6 +422,8 @@
     <div id="navi-bar-shadow">&nbsp;</div>
   {/if}
   <Wikidot
+    {userColorScheme}
+    {userFontPreference}
     showCloseMenu={!sideBarHasOwnCloseMenu}
     footerStyle={isImportedWikidotLayout ? WIKIDOT_FOOTER_STYLE : undefined}
     footerLocale={wikidotLocale}
@@ -430,6 +449,14 @@
             >
               <span class="printuser">{wikidotSessionUserName}</span>
             </button>
+            {#if viewData?.user_session}
+              <ChromeLocaleSwitcher
+                userLocales={chromeLocaleUserLocales}
+                resolvedLocales={chromeLocaleResolvedLocales}
+                returnTo={chromeLocaleReturnTo}
+                catalogue={chromeLocaleCatalogue}
+              />
+            {/if}
           </div>
         </div>
       {/if}
@@ -445,6 +472,12 @@
     {#snippet loginStatus()}
       {#if !useSandboxWikidotChrome && wikidotSessionUserName}
         <div id="login-status">
+          <ChromeLocaleSwitcher
+            userLocales={chromeLocaleUserLocales}
+            resolvedLocales={chromeLocaleResolvedLocales}
+            returnTo={chromeLocaleReturnTo}
+            catalogue={chromeLocaleCatalogue}
+          />
           <a id="my-account" href={resolve("-/user")}>{wikidotSessionUserName}</a>
           <span class="printuser">{wikidotSessionUserName}</span>
           <!-- svelte-ignore a11y_invalid_attribute -- Wikidot-compatible legacy account toggle -->
@@ -538,12 +571,20 @@
     {@html buildWikidotHovertipContainersHtml(wikidotLocale)}
   {/if}
 {:else}
-  <SigmaEsque>
+  <SigmaEsque {userColorScheme} {userFontPreference}>
     {#snippet header()}
       <h1 class="header-wordmark">Wikijump</h1>
     {/snippet}
 
     {#snippet topBar()}
+      {#if viewData?.user_session}
+        <ChromeLocaleSwitcher
+          userLocales={chromeLocaleUserLocales}
+          resolvedLocales={chromeLocaleResolvedLocales}
+          returnTo={chromeLocaleReturnTo}
+          catalogue={chromeLocaleCatalogue}
+        />
+      {/if}
       {@html viewData?.compiled_top_bar_html ?? ""}
     {/snippet}
 
@@ -583,6 +624,66 @@
   }
 
   $tablet-max-width: 767px;
+
+  .user-color-scheme-light {
+    color-scheme: light;
+    --wj-text: #111;
+    --wj-background: #fff;
+    --wj-border: #0006;
+    --wj-mild-text: #f0f0f0;
+    --wj-accent: #0066cc;
+    color: var(--wj-text);
+    background-color: var(--wj-background);
+  }
+
+  .user-color-scheme-dark {
+    color-scheme: dark;
+    --wj-text: #b6c2cf;
+    --wj-background: #222;
+    --wj-border: #b6c2cf;
+    --wj-mild-text: #bbb;
+    --wj-accent: #44aaff;
+    color: var(--wj-text);
+    background-color: var(--wj-background);
+  }
+
+  body:has(.user-color-scheme-light) {
+    color-scheme: light;
+    color: #111 !important;
+    background-color: #fff !important;
+  }
+
+  body:has(.user-color-scheme-dark) {
+    color-scheme: dark;
+    color: #b6c2cf !important;
+    background-color: #222 !important;
+  }
+
+  body:has(.user-color-scheme-light) #container-wrap,
+  body:has(.user-color-scheme-dark) #container-wrap {
+    background-image: none !important;
+  }
+
+  body:has(.user-color-scheme-light) #main-content,
+  body:has(.user-color-scheme-light) #page-content {
+    color: inherit !important;
+    background-color: transparent !important;
+  }
+
+  body:has(.user-color-scheme-dark) #main-content,
+  body:has(.user-color-scheme-dark) #page-content {
+    color: inherit !important;
+    background-color: transparent !important;
+  }
+
+  .user-font-open-dyslexic,
+  .user-font-open-dyslexic
+    *:not(svg):not(symbol):not(path):not(script):not(style):not(.fa):not(
+      [class*="fa-"]
+    ):not(iconify-icon) {
+    font-family:
+      "OpenDyslexic", "OpenDyslexic3", Verdana, ui-sans-serif, system-ui, sans-serif !important;
+  }
 
   .header-wordmark {
     margin: 0;

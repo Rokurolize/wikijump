@@ -342,3 +342,16 @@ contacts = Liên hệ
     .existing = Có trong liên hệ của bạn
     .imported-unavailable = Không thể dùng liên hệ vì người dùng này không có tài khoản cục bộ.
     .error = Không thể hoàn tất thao tác liên hệ.
+user-display-preferences =
+  .color-scheme = Bảng màu
+  .color-scheme-system = Theo hệ thống
+  .color-scheme-light = Sáng
+  .color-scheme-dark = Tối
+  .font = Phông chữ
+  .font-default = Mặc định
+  .font-open-dyslexic = OpenDyslexic
+  .font-open-dyslexic-note = Bản cài đặt này không kèm OpenDyslexic. Nếu phông chữ này đã được cài trên thiết bị của bạn thì nó sẽ được dùng; nếu không, một phông sans-serif hệ thống rộng sẽ được áp dụng.
+
+chrome-locale-switcher =
+  .label = Ngôn ngữ hiển thị
+  .switch = Chuyển ngôn ngữ
