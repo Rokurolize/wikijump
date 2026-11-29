@@ -178,7 +178,10 @@ test("compose send resolves recipient names, creates a draft as the session user
   assert.deepEqual(create.params.recipients, [42])
   assert.equal(create.params.reply_to, null)
   const send = calls.find(({ method }) => method === "message_draft_send")
-  assert.deepEqual(send.params, { message_draft_id: "draft-fixture" })
+  assert.deepEqual(send.params, {
+    message_draft_id: "draft-fixture",
+    ip_address: "192.0.2.80"
+  })
 })
 
 test("compose rejects an imported Wikidot identity before creating a draft", async () => {
