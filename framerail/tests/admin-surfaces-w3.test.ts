@@ -124,6 +124,8 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
       return { type: "site_found", data: { categories: [], page_templates: [] } }
     }
     if (method === "translate") return {}
+    if (method === "audit_log_list") return { events: [], next_cursor: null }
+    if (method === "audit_monitor_list") return []
     if (method === "membership_application_list") return []
     if (method === "site_domain") return data.site_domain
     if (method === "custom_domain_list") return data.custom_domains

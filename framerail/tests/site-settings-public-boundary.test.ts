@@ -120,6 +120,8 @@ before(async () => {
     if (method === "list_site_roles") return []
     if (method === "member_list") return { members: [], total: 0, offset: 0, limit: 25 }
     if (method === "translate") return {}
+    if (method === "audit_log_list") return { events: [], next_cursor: null }
+    if (method === "audit_monitor_list") return []
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
   try {
