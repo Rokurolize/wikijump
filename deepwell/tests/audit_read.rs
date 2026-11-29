@@ -215,6 +215,7 @@ async fn log_page_create(
 async fn log_filter_violation(runner: &TestRunner, site_id: i64) -> i64 {
     let info = FilterSummary {
         filter_id: 987_001,
+        site_id: Some(site_id),
         regex: "SECRET_ADMIN_REGEX".into(),
         description: "PRIVATE administrator description".into(),
     };
