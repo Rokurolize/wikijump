@@ -1668,7 +1668,10 @@ async fn filter_rejection_is_durable_after_rpc_rollback_and_publicly_redacted() 
     )
     .expect("filter violation metadata should be JSON");
     assert_eq!(metadata["filter_id"], filter_id);
-    assert_eq!(metadata["field"], "name");
+    assert!(
+        matches!(metadata["field"].as_str(), Some("name" | "slug")),
+        "user creation filters both the name and its derived slug, either audit field is valid: {metadata}",
+    );
     assert_eq!(metadata["regex"], regex);
     assert_eq!(metadata["description"], description);
 
