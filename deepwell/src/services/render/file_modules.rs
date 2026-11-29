@@ -195,7 +195,7 @@ fn fresh_files_module_suffix(used_suffixes: &mut Vec<u32>, page_id: i64) -> u32 
 }
 
 enum FilesModulePageAccess {
-    Viewable(PageModel),
+    Viewable(Box<PageModel>),
     Unavailable,
 }
 
@@ -214,7 +214,7 @@ async fn resolve_files_module_page(
     if !authorized.check_page_viewability(&page).await? {
         return Ok(FilesModulePageAccess::Unavailable);
     }
-    Ok(FilesModulePageAccess::Viewable(page))
+    Ok(FilesModulePageAccess::Viewable(Box::new(page)))
 }
 
 async fn load_files_module_state(
