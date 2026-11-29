@@ -19,6 +19,12 @@
   let savedSignature = $state(
     untrack(() => data.user_session?.user.forum_signature ?? "")
   )
+  let savedColorScheme = $state(
+    untrack(() => data.displaySettingsForm.data.colorScheme ?? "system")
+  )
+  let savedFontPreference = $state(
+    untrack(() => data.displaySettingsForm.data.fontPreference ?? "default")
+  )
   let localeToAdd = $state("")
   let localeOrderAnnouncement = $state("")
   let availableLocales = $derived(
@@ -73,6 +79,8 @@
         if (result.type === "success") {
           savedLocales = [...$form.locales]
           savedSignature = $form.signature
+          savedColorScheme = $form.colorScheme
+          savedFontPreference = $form.fontPreference
           await invalidateAll()
         } else if (result.type === "failure" && result.data) {
           errorPopupState.current = {
@@ -157,6 +165,27 @@
   <p class="visually-hidden" role="status" aria-live="polite">
     {localeOrderAnnouncement}
   </p>
+  <label for="user-color-scheme">{data.displayPreferenceLabels.colorScheme}</label>
+  <select id="user-color-scheme" name="colorScheme" bind:value={$form.colorScheme}>
+    <option value="system">{data.displayPreferenceLabels.colorSchemeSystem}</option>
+    <option value="light">{data.displayPreferenceLabels.colorSchemeLight}</option>
+    <option value="dark">{data.displayPreferenceLabels.colorSchemeDark}</option>
+  </select>
+  <label for="user-font-preference">{data.displayPreferenceLabels.font}</label>
+  <select
+    id="user-font-preference"
+    name="fontPreference"
+    aria-describedby="user-font-preference-note"
+    bind:value={$form.fontPreference}
+  >
+    <option value="default">{data.displayPreferenceLabels.fontDefault}</option>
+    <option value="open-dyslexic">
+      {data.displayPreferenceLabels.fontOpenDyslexic}
+    </option>
+  </select>
+  <p id="user-font-preference-note" class="settings-note">
+    {data.displayPreferenceLabels.fontOpenDyslexicNote}
+  </p>
   <label for="forum-signature-source"> Forum signature </label>
   <textarea
     id="forum-signature-source"
@@ -174,6 +203,8 @@
         $form.locales = [...savedLocales]
         localeToAdd = ""
         $form.signature = savedSignature
+        $form.colorScheme = savedColorScheme
+        $form.fontPreference = savedFontPreference
       }}
       type="button"
     >

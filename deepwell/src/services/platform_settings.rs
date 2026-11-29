@@ -37,6 +37,8 @@ use crate::services::{AuditService, ServiceContext};
 use crate::utils::{assert_is_csprng, now};
 
 const ALLOW_REGISTRATION_KEY: &str = "allow_registration";
+const REGISTRATION_CHALLENGE_REQUIRED_KEY: &str = "registration_challenge_required";
+const DEFAULT_REGISTRATION_CHALLENGE_REQUIRED: bool = true;
 const DEFAULT_PASSCODE_TTL_SECONDS: i64 = 86_400;
 const GENERATED_PASSCODE_LENGTH: usize = 16;
 const MAX_PASSCODE_LENGTH: usize = 128;
@@ -56,6 +58,8 @@ pub struct PlatformSettingsSnapshot {
     pub effective_allow_registration: bool,
     pub registration_mode: RegistrationMode,
     pub active_passcode_count: i64,
+    pub registration_challenge_required_override: Option<bool>,
+    pub effective_registration_challenge_required: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +153,39 @@ impl PlatformSettingsService {
         Ok(override_val.unwrap_or(ctx.config().allow_registration))
     }
 
+    pub async fn get_registration_challenge_required_override(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<Option<bool>> {
+        let row = PlatformSetting::find_by_id(REGISTRATION_CHALLENGE_REQUIRED_KEY)
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to query platform setting registration_challenge_required",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+
+        match row {
+            None => Ok(None),
+            Some(model) => model.value.as_bool().map(Some).ok_or_else(|| {
+                Error::new(
+                    "platform setting registration_challenge_required has non-boolean value",
+                    ErrorType::DatabaseQuery,
+                )
+                .into()
+            }),
+        }
+    }
+
+    pub async fn effective_registration_challenge_required(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<bool> {
+        let override_val =
+            Self::get_registration_challenge_required_override(ctx).await?;
+        Ok(override_val.unwrap_or(DEFAULT_REGISTRATION_CHALLENGE_REQUIRED))
+    }
+
     pub async fn count_active_passcodes(ctx: &ServiceContext<'_>) -> Result<i64> {
         #[derive(Debug, FromQueryResult)]
         struct CountRow {
@@ -207,6 +244,11 @@ WHERE revoked_at IS NULL
         } else {
             RegistrationMode::Closed
         };
+        let registration_challenge_required_override =
+            Self::get_registration_challenge_required_override(ctx).await?;
+        let effective_registration_challenge_required =
+            registration_challenge_required_override
+                .unwrap_or(DEFAULT_REGISTRATION_CHALLENGE_REQUIRED);
 
         Ok(PlatformSettingsSnapshot {
             allow_registration_config,
@@ -214,6 +256,8 @@ WHERE revoked_at IS NULL
             effective_allow_registration,
             registration_mode,
             active_passcode_count,
+            registration_challenge_required_override,
+            effective_registration_challenge_required,
         })
     }
 
@@ -289,6 +333,82 @@ WHERE revoked_at IS NULL
             AuditEvent::PlatformSettingUpdate {
                 user_id: actor_user_id,
                 key: ALLOW_REGISTRATION_KEY,
+                previous_value: prev_str,
+                new_value: next_str,
+            },
+        )
+        .await?;
+
+        Self::get_snapshot(ctx).await
+    }
+
+    pub async fn set_registration_challenge_required(
+        ctx: &ServiceContext<'_>,
+        actor_user_id: i64,
+        value: Option<bool>,
+        ip_address: IpAddr,
+    ) -> Result<PlatformSettingsSnapshot> {
+        let previous = Self::get_registration_challenge_required_override(ctx).await?;
+        let txn = ctx.transaction();
+        let current_time = now();
+
+        match value {
+            Some(flag) => {
+                let json_value = serde_json::Value::Bool(flag);
+                let existing =
+                    PlatformSetting::find_by_id(REGISTRATION_CHALLENGE_REQUIRED_KEY)
+                        .one(txn)
+                        .await
+                        .or_raise(|| {
+                            Error::new(
+                                "failed to query platform setting registration_challenge_required",
+                                ErrorType::DatabaseQuery,
+                            )
+                        })?;
+
+                let active = platform_setting::ActiveModel {
+                    key: Set(str!(REGISTRATION_CHALLENGE_REQUIRED_KEY)),
+                    value: Set(json_value),
+                    updated_at: Set(current_time),
+                    updated_by: Set(Some(actor_user_id)),
+                };
+                if existing.is_some() {
+                    active.update(txn).await.or_raise(|| {
+                        Error::new(
+                            "failed to update platform setting registration_challenge_required",
+                            ErrorType::DatabaseQuery,
+                        )
+                    })?;
+                } else {
+                    active.insert(txn).await.or_raise(|| {
+                        Error::new(
+                            "failed to insert platform setting registration_challenge_required",
+                            ErrorType::DatabaseQuery,
+                        )
+                    })?;
+                }
+            }
+            None => {
+                PlatformSetting::delete_by_id(REGISTRATION_CHALLENGE_REQUIRED_KEY)
+                    .exec(txn)
+                    .await
+                    .or_raise(|| {
+                        Error::new(
+                            "failed to reset platform setting registration_challenge_required",
+                            ErrorType::DatabaseQuery,
+                        )
+                    })?;
+            }
+        }
+
+        let prev_str = previous.map(|b| if b { "true" } else { "false" });
+        let next_str = value.map(|b| if b { "true" } else { "false" });
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PlatformSettingUpdate {
+                user_id: actor_user_id,
+                key: REGISTRATION_CHALLENGE_REQUIRED_KEY,
                 previous_value: prev_str,
                 new_value: next_str,
             },

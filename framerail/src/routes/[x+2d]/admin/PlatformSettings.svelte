@@ -11,6 +11,7 @@
 
   let platformSettings = $derived(data.platformSettings)
   let selectedMode = $state<"default" | "open" | "closed">("default")
+  let selectedChallengeMode = $state<"default" | "required" | "disabled">("default")
   let label = $state("")
   let expiresInSeconds = $state("86400")
   let maxUses = $state("")
@@ -25,6 +26,17 @@
       selectedMode = "closed"
     } else {
       selectedMode = "default"
+    }
+  })
+
+  $effect(() => {
+    const override = platformSettings?.settings.registration_challenge_required_override
+    if (override === true) {
+      selectedChallengeMode = "required"
+    } else if (override === false) {
+      selectedChallengeMode = "disabled"
+    } else {
+      selectedChallengeMode = "default"
     }
   })
 
@@ -61,6 +73,12 @@
           ? "true"
           : "false"}
       </code>, active passcodes: {platformSettings.settings.active_passcode_count}).
+      Registration challenge:
+      <strong>
+        {platformSettings.settings.effective_registration_challenge_required
+          ? "required"
+          : "disabled"}
+      </strong>
     </p>
 
     <form
@@ -98,6 +116,21 @@
           <option value="closed">
             Closed unless valid temporary passcode is provided
           </option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="platform-registration-challenge"
+          >Registration challenge override</label
+        >
+        <select
+          id="platform-registration-challenge"
+          name="registrationChallengeRequiredMode"
+          bind:value={selectedChallengeMode}
+        >
+          <option value="default">Use default (required)</option>
+          <option value="required">Require registration challenge</option>
+          <option value="disabled">Disable registration challenge</option>
         </select>
       </div>
 

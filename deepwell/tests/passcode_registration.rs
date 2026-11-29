@@ -69,6 +69,12 @@ fn create_user_payload(suffix: &str, passcode: Option<&str>) -> serde_json::Valu
 #[tokio::test]
 async fn staff_only_gates_protect_platform_settings_and_passcodes() {
     let mut runner = TestRunner::setup_with_config(closed_registration_config()).await;
+    runner.set_request_context(staff_context());
+    run_endpoint!(
+        runner,
+        platform_setting_update,
+        json!({ "registration_challenge_required": false, "ip_address": "127.0.0.1" })
+    );
     runner.set_request_context(non_staff_context());
 
     let get_err = run_endpoint_err!(runner, platform_settings_get, json!({}));
@@ -100,8 +106,13 @@ async fn staff_only_gates_protect_platform_settings_and_passcodes() {
 async fn passcode_lifecycle_expiry_revocation_and_runtime_override_work_without_restart()
 {
     let mut runner = TestRunner::setup_with_config(closed_registration_config()).await;
-
-    // 1. Closed by default when allow_registration = false and no passcodes exist.
+    runner.set_request_context(staff_context());
+    run_endpoint!(
+        runner,
+        platform_setting_update,
+        json!({ "registration_challenge_required": false, "ip_address": "127.0.0.1" })
+    );
+    runner.set_request_context(RequestContext::default());
     let info = run_endpoint!(runner, server_info, json!({}));
     assert!(!info.registration_open);
     assert_eq!(info.registration_mode, RegistrationMode::Closed);
@@ -109,8 +120,6 @@ async fn passcode_lifecycle_expiry_revocation_and_runtime_override_work_without_
     let closed_err =
         run_endpoint_err!(runner, user_create, create_user_payload("closed1", None));
     assert_contains_error!(closed_err, ErrorType::PermissionDenied);
-
-    // 2. Staff issues a single-use passcode -> mode becomes Passcode without restart.
     runner.set_request_context(staff_context());
     let issued_single = run_endpoint!(
         runner,
@@ -127,8 +136,6 @@ async fn passcode_lifecycle_expiry_revocation_and_runtime_override_work_without_
     let info_passcode = run_endpoint!(runner, server_info, json!({}));
     assert!(!info_passcode.registration_open);
     assert_eq!(info_passcode.registration_mode, RegistrationMode::Passcode);
-
-    // 3. Visitor registers with the single-use passcode; second attempt fails and mode returns Closed.
     runner.set_request_context(RequestContext::default());
     let suffix1 = &cuid()[..8];
     let created = run_endpoint!(
@@ -150,8 +157,6 @@ async fn passcode_lifecycle_expiry_revocation_and_runtime_override_work_without_
         info_after_exhaust.registration_mode,
         RegistrationMode::Closed
     );
-
-    // 4. Expiry without restart: issue a passcode, backdate expires_at in DB, verify rejection & mode.
     runner.set_request_context(staff_context());
     let issued_expiring = run_endpoint!(
         runner,
@@ -187,8 +192,6 @@ async fn passcode_lifecycle_expiry_revocation_and_runtime_override_work_without_
         info_after_expiry.registration_mode,
         RegistrationMode::Closed
     );
-
-    // 5. Revocation without restart: issue a passcode, revoke it, verify rejection & audit log.
     runner.set_request_context(staff_context());
     let issued_revoked = run_endpoint!(
         runner,
@@ -222,8 +225,6 @@ async fn passcode_lifecycle_expiry_revocation_and_runtime_override_work_without_
         info_after_revoke.registration_mode,
         RegistrationMode::Closed
     );
-
-    // 6. Runtime platform_setting_update overrides config.allow_registration=false and reverts on null.
     runner.set_request_context(staff_context());
     let opened = run_endpoint!(
         runner,
@@ -251,7 +252,6 @@ async fn passcode_lifecycle_expiry_revocation_and_runtime_override_work_without_
     assert!(!reset.effective_allow_registration);
     assert_eq!(reset.registration_mode, RegistrationMode::Closed);
 
-    // Verify audit log entries were recorded.
     let audit_events = AuditLogTable::find()
         .filter(AuditLogColumn::EventType.is_in([
             "platform-setting.update",
@@ -289,6 +289,11 @@ async fn passcode_registration_shares_identical_rate_limiting() {
 
     let mut runner = TestRunner::setup_with_config(config).await;
     runner.set_request_context(staff_context());
+    run_endpoint!(
+        runner,
+        platform_setting_update,
+        json!({ "registration_challenge_required": false, "ip_address": "127.0.0.1" })
+    );
     let issued = run_endpoint!(
         runner,
         registration_passcode_issue,
@@ -300,7 +305,6 @@ async fn passcode_registration_shares_identical_rate_limiting() {
     );
     runner.set_request_context(RequestContext::default());
 
-    // 1st attempt: wrong passcode (consumes 1 IP rate-limit slot).
     let err1 = run_endpoint_err!(
         runner,
         user_create,
@@ -308,7 +312,6 @@ async fn passcode_registration_shares_identical_rate_limiting() {
     );
     assert_contains_error!(err1, ErrorType::PermissionDenied);
 
-    // 2nd attempt: valid passcode succeeds (consumes 2nd IP rate-limit slot).
     let ok2 = run_endpoint!(
         runner,
         user_create,
@@ -316,7 +319,6 @@ async fn passcode_registration_shares_identical_rate_limiting() {
     );
     assert!(ok2.user_id > 0);
 
-    // 3rd attempt from same IP: hits RateLimited even with valid passcode.
     let err3 = run_endpoint_err!(
         runner,
         user_create,

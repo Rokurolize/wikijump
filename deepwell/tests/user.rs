@@ -575,7 +575,7 @@ async fn regular_account_password_policy_rejects_short_create_passwords() {
 }
 
 #[tokio::test]
-async fn display_locale_preferences_round_trip_only_for_the_session_actor() {
+async fn display_preferences_round_trip_only_for_the_session_actor() {
     let mut runner = TestRunner::setup().await;
     runner.set_request_context(RequestContext {
         user_id: Some(ADMIN_USER_ID),
@@ -605,16 +605,22 @@ async fn display_locale_preferences_round_trip_only_for_the_session_actor() {
         json!({
             "user": user.user_id,
             "locales": ["ja-JP", "en"],
+            "color_scheme": "dark",
+            "font_preference": "open-dyslexic",
             "ip_address": common::IP_ADDRESS,
         }),
     );
     assert_eq!(updated.locales, ["ja-JP", "en"]);
+    assert_eq!(updated.color_scheme.as_str(), "dark");
+    assert_eq!(updated.font_preference.as_str(), "open-dyslexic");
     let persisted = run_endpoint!(runner, user_get, json!({"user": user.user_id}))
         .expect("display locale settings user should remain readable")
         .user
         .unwrap_wikijump()
         .expect("display locale settings belong to a Wikijump user");
     assert_eq!(persisted.locales, ["ja-JP", "en"]);
+    assert_eq!(persisted.color_scheme.as_str(), "dark");
+    assert_eq!(persisted.font_preference.as_str(), "open-dyslexic");
 
     let invalid = run_endpoint_err!(
         runner,
@@ -637,6 +643,8 @@ async fn display_locale_preferences_round_trip_only_for_the_session_actor() {
         json!({
             "user": user.user_id,
             "locales": ["ko"],
+            "color_scheme": "light",
+            "font_preference": "default",
             "ip_address": common::IP_ADDRESS,
         }),
     );
@@ -648,6 +656,8 @@ async fn display_locale_preferences_round_trip_only_for_the_session_actor() {
         .unwrap_wikijump()
         .expect("display locale settings belong to a Wikijump user");
     assert_eq!(unchanged.locales, ["ja-JP", "en"]);
+    assert_eq!(unchanged.color_scheme.as_str(), "dark");
+    assert_eq!(unchanged.font_preference.as_str(), "open-dyslexic");
 }
 
 #[tokio::test]

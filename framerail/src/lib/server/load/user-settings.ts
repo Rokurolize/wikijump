@@ -2,9 +2,13 @@ import {
   buildAccountSettingsLabels,
   accountSettingsLabelKeys
 } from "$lib/account-settings-labels"
+import {
+  buildDisplayPreferenceLabels,
+  displayPreferenceLabelKeys
+} from "$lib/display-preference-labels"
 import { authGetSession } from "$lib/server/auth/get-session"
 import { translate } from "$lib/server/deepwell/translate"
-import { userEdit, userPasswordChange } from "$lib/server/deepwell/user"
+import { userEdit, userGet, userPasswordChange } from "$lib/server/deepwell/user"
 import {
   ACCOUNT_PASSWORD_TOO_SHORT,
   accountPasswordMeetsMinimum
@@ -20,7 +24,8 @@ import { parseUserLocalePreferences } from "$lib/user-settings.js"
 import { uniqueLocales } from "$lib/locales.js"
 import {
   USER_INTERFACE_LOCALES,
-  isSupportedUserInterfaceLocale
+  isSupportedUserInterfaceLocale,
+  USER_INTERFACE_LOCALE_VALUES
 } from "$lib/user-interface-locales"
 import { fail, redirect } from "@sveltejs/kit"
 import { superValidate } from "sveltekit-superforms"
@@ -36,6 +41,7 @@ import {
   number,
   object,
   partialCheck,
+  picklist,
   pipe,
   string
 } from "valibot"
@@ -61,6 +67,8 @@ export async function loadUserSettings(parent: PreloadDataAsync) {
     {
       locales,
       signature: parentData.user_session.user.forum_signature ?? "",
+      colorScheme: parentData.user_session.user.color_scheme ?? "system",
+      fontPreference: parentData.user_session.user.font_preference ?? "default",
       expectedUserRevision: parentData.user_session.user.revision
     },
     valibot(userDisplaySettingsSchema)
@@ -75,6 +83,9 @@ export async function loadUserSettings(parent: PreloadDataAsync) {
       cancel: {},
       "user-profile-info.locales": {},
       ...Object.fromEntries(
+        Object.values(displayPreferenceLabelKeys).map((key) => [key, {}])
+      ),
+      ...Object.fromEntries(
         Object.values(accountSettingsLabelKeys).map((key) => [key, {}])
       )
     },
@@ -88,6 +99,7 @@ export async function loadUserSettings(parent: PreloadDataAsync) {
     internationalization,
     userInterfaceLocales,
     accountSettingsLabels: buildAccountSettingsLabels(internationalization),
+    displayPreferenceLabels: buildDisplayPreferenceLabels(internationalization),
     emailVerified: Boolean(parentData.user_session.user.email_verified_at)
   }
 }
@@ -124,6 +136,8 @@ export async function userDisplaySettingsAction({
       {
         locales,
         forumSignature: signature || null,
+        colorScheme: form.data.colorScheme,
+        fontPreference: form.data.fontPreference,
         expectedUserRevision: form.data.expectedUserRevision
       },
       getRequestContext(locals)
@@ -146,7 +160,51 @@ export const userDisplaySettingsSchema = object({
   signature: pipe(
     string(),
     maxLength(400, "Forum signatures are limited to 400 characters.")
-  )
+  ),
+  colorScheme: picklist(["system", "light", "dark"]),
+  fontPreference: picklist(["default", "open-dyslexic"])
+})
+
+export async function userLocaleSwitchAction({
+  request,
+  cookies,
+  getClientAddress,
+  locals
+}: RequestEvent) {
+  const form = await superValidate(request, valibot(userLocaleSwitchSchema))
+  if (!form.valid) {
+    return fail(400, { form })
+  }
+
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) return failForMissingSession({ form })
+
+  try {
+    const session = requireActionSession(await authGetSession(sessionToken))
+    const requestContext = getRequestContext(locals)
+    const account = await userGet(session.user_id, requestContext)
+    const existingLocales = uniqueLocales(
+      Array.isArray(account?.locales) ? account.locales : []
+    )
+    const locales = uniqueLocales([
+      form.data.locale,
+      ...existingLocales.filter((locale) => locale !== form.data.locale)
+    ])
+
+    await userEdit(session.user_id, getClientAddress(), { locales }, requestContext)
+  } catch (error) {
+    return failForActionError(error, { form })
+  }
+
+  const returnTo = form.data.returnTo
+  const safeReturnTo =
+    returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/"
+  redirect(303, safeReturnTo)
+}
+
+export const userLocaleSwitchSchema = object({
+  locale: picklist(USER_INTERFACE_LOCALE_VALUES),
+  returnTo: string()
 })
 
 const clearPasswordChange = <T extends { data: Record<string, string> }>(form: T) => {

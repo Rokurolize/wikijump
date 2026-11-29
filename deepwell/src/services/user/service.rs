@@ -694,6 +694,8 @@ impl UserService {
                 email_verified: Maybe::Unset,
                 password: Maybe::Unset,
                 locales: Maybe::Unset,
+                color_scheme: Maybe::Unset,
+                font_preference: Maybe::Unset,
 
                 avatar_uploaded_blob_id: Maybe::Unset,
                 forum_signature: Maybe::Unset,
@@ -995,6 +997,16 @@ impl UserService {
 
             add_changed_field!(email);
             add_changed_field!(locales);
+
+            if let Maybe::Set(value) = &input.color_scheme {
+                previous_fields.color_scheme = Maybe::Set(user.color_scheme.as_str());
+                changed_fields.color_scheme = Maybe::Set(value.as_str());
+            }
+            if let Maybe::Set(value) = &input.font_preference {
+                previous_fields.font_preference =
+                    Maybe::Set(user.font_preference.as_str());
+                changed_fields.font_preference = Maybe::Set(value.as_str());
+            }
             add_changed_field!(ref real_name);
             add_changed_field!(ref gender);
             add_changed_field!(move birthday);
@@ -1193,6 +1205,14 @@ impl UserService {
         if let Maybe::Set(locales) = input.locales {
             validate_locales(user.user_type, &locales)?;
             model.locales = Set(locales);
+        }
+
+        if let Maybe::Set(color_scheme) = input.color_scheme {
+            model.color_scheme = Set(color_scheme);
+        }
+
+        if let Maybe::Set(font_preference) = input.font_preference {
+            model.font_preference = Set(font_preference);
         }
 
         if let Maybe::Set(real_name) = input.real_name {

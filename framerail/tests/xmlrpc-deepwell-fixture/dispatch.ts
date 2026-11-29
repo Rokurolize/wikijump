@@ -29,7 +29,7 @@ export const dispatchFixtureRpc = ({
 
   if (outcome && "responded" in outcome && outcome.responded) return
   if (outcome) {
-    sendRpcResult(response, rpcRequest.id, outcome.result)
+    sendRpcResult(response, rpcRequest.id, (outcome as { result: unknown }).result)
     return
   }
 

@@ -46,6 +46,8 @@ export const createAuthenticatedUser = () => ({
   multi_factor_secret: null,
   multi_factor_recovery_codes: null,
   locales: ["en"],
+  color_scheme: "system" as "system" | "light" | "dark",
+  font_preference: "default" as "default" | "open-dyslexic",
   avatar_s3_hash: [17, 34, 51],
   forum_signature: null,
   real_name: null,
@@ -57,8 +59,17 @@ export const createAuthenticatedUser = () => ({
   user_page: null
 })
 
+export const createOtherAuthenticatedUser = () => ({
+  ...createAuthenticatedUser(),
+  user_id: 6000010,
+  name: "Fixture Member Other",
+  slug: "fixture-member-other",
+  email: "fixture-member-other@example.test"
+})
+
 export const fixtureState = {
   authenticatedUser: createAuthenticatedUser(),
+  otherAuthenticatedUser: createOtherAuthenticatedUser(),
   lastPageTagsSelectRequest: null as RecordedRpcRequest | null,
   lastPageSelectParams: null as RpcParams | null,
   pageReadRequests: {
@@ -113,6 +124,24 @@ export const fixtureState = {
   } as Record<string, (RecordedRpcRequest | { paramKeys: string[] })[]>,
   userCreateRequests: [] as Record<string, unknown>[],
   emailVerifyIssueRequests: [] as Record<string, unknown>[],
+  registrationChallengeRequired: false,
+  registrationChallenges: {} as Record<
+    string,
+    {
+      answer: string
+      ipAddress: string
+      consumed: boolean
+      expired: boolean
+    }
+  >,
+  registrationProofs: {} as Record<
+    string,
+    {
+      ipAddress: string
+      consumed: boolean
+    }
+  >,
+  nextUserCreateError: null as null | { code: number; message: string },
   siteCreateRequests: [] as Record<string, unknown>[],
   memberManagement: {
     roles: [

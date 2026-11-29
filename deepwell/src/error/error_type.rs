@@ -174,6 +174,7 @@ pub enum ErrorType {
     DisallowedEmail,
     InvalidEmail,
     InvalidEmailToken,
+    InvalidRegistrationChallenge,
     Email,
     UserPasswordTooShort {
         length: usize,
@@ -444,6 +445,7 @@ impl ErrorType {
             ErrorType::InvalidEmail => 4105,
             ErrorType::DisallowedEmail => 4106,
             ErrorType::InvalidEmailToken => 4110,
+            ErrorType::InvalidRegistrationChallenge => 4114,
             ErrorType::Email => 4111,
             ErrorType::ExpectedWikijumpUser { .. } => 4107,
             ErrorType::ExpectedWikidotUser { .. } => 4108,
@@ -679,6 +681,9 @@ impl ErrorType {
             ErrorType::DisallowedEmail => "The user's email is disallowed",
             ErrorType::InvalidEmail => "The user's email is invalid",
             ErrorType::InvalidEmailToken => "The email token is invalid or expired",
+            ErrorType::InvalidRegistrationChallenge => {
+                "The registration challenge is invalid or expired"
+            }
             ErrorType::Email => "Email service error",
             ErrorType::UserPasswordTooShort { .. } => "The user's password is too short",
             ErrorType::UserRevisionConflict { .. } => {

@@ -264,6 +264,31 @@ const handleDiagnosticRequest = (request: IncomingMessage, response: ServerRespo
     sendJson(response, snapshot)
     return true
   }
+  if (url.pathname === "/set-registration-challenge-required") {
+    fixtureState.registrationChallengeRequired = url.searchParams.get("value") === "1"
+    fixtureState.registrationChallenges = {}
+    fixtureState.registrationProofs = {}
+    fixtureState.nextUserCreateError = null
+    sendJson(response, {
+      registrationChallengeRequired: fixtureState.registrationChallengeRequired
+    })
+    return true
+  }
+  if (url.pathname === "/expire-registration-challenge") {
+    const token = url.searchParams.get("token") ?? ""
+    const challenge = fixtureState.registrationChallenges[token]
+    if (challenge) challenge.expired = true
+    sendJson(response, { expired: Boolean(challenge) })
+    return true
+  }
+  if (url.pathname === "/set-next-user-create-error") {
+    fixtureState.nextUserCreateError = {
+      code: Number(url.searchParams.get("code") ?? "1203"),
+      message: url.searchParams.get("message") ?? "fixture user_create failure"
+    }
+    sendJson(response, { armed: true })
+    return true
+  }
   if (request.url === "/last-user-create-requests") {
     const snapshot = fixtureState.userCreateRequests.slice()
     fixtureState.userCreateRequests.length = 0
