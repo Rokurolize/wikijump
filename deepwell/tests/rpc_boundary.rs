@@ -1608,17 +1608,14 @@ async fn filter_rejection_is_durable_after_rpc_rollback_and_publicly_redacted() 
         filter.filter_id
     };
 
-    let response = rpc_request(
-        "user_create",
-        json!({
-            "user_type": "regular",
-            "name": submitted_name,
-            "email": format!("blocked-rpc-{suffix}@example.com"),
-            "locales": ["en"],
-            "password": "filter-boundary-password",
-            "ip_address": "192.0.2.1",
-        }),
-    )
+    let response = create_user_with_registration_challenge(json!({
+        "user_type": "regular",
+        "name": submitted_name,
+        "email": format!("blocked-rpc-{suffix}@example.com"),
+        "locales": ["en"],
+        "password": "filter-boundary-password",
+        "ip_address": "192.0.2.1",
+    }))
     .await;
     let serialized = response.to_string();
     assert_eq!(
