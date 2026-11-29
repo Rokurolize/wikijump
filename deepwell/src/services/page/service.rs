@@ -2278,6 +2278,7 @@ WHERE page.site_id = $1
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_filter<S: AsRef<str>>(
         ctx: &ServiceContext<'_>,
         site_id: i64,

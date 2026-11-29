@@ -163,14 +163,14 @@ async fn require_filter_management_authority(
 }
 
 async fn validate_scope(ctx: &ServiceContext<'_>, site_id: Option<i64>) -> Result<()> {
-    if let Some(site_id) = site_id {
-        if site_id <= 0 || !SiteService::exists(ctx, Reference::Id(site_id)).await? {
-            return Err(Error::new(
-                "filter scope site does not exist",
-                ErrorType::BadRequest,
-            )
-            .into());
-        }
+    if let Some(site_id) = site_id
+        && (site_id <= 0 || !SiteService::exists(ctx, Reference::Id(site_id)).await?)
+    {
+        return Err(Error::new(
+            "filter scope site does not exist",
+            ErrorType::BadRequest,
+        )
+        .into());
     }
     Ok(())
 }

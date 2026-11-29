@@ -96,6 +96,7 @@ impl FilterMatcher {
         ));
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn verify_or_override(
         &self,
         ctx: &ServiceContext<'_>,
