@@ -3405,6 +3405,15 @@ impl RenderService {
                 });
             }
 
+            RenderRuntime::new(ctx)
+                .prefetch_include_sources(
+                    expansion_context.current_site_id,
+                    &includes,
+                    expansion_context.imported_source_site.as_deref(),
+                    include_source_cache,
+                )
+                .await?;
+
             let scope_key = if includes.is_empty() {
                 String::new()
             } else {

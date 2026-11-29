@@ -26,15 +26,22 @@ use super::runtime_page_queries::{
 use super::service::site_matches_wikidot_slug;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::hash::TextHash;
+use crate::models::page::{self, Entity as Page};
 use crate::models::site::Model as SiteModel;
+use crate::services::page::foreign_snapshot_exclusion_sql;
 use crate::services::page_query::{PageQuery, PageQueryScoreFilterCache};
 use crate::services::permission::PermissionService;
 use crate::services::{PageRevisionService, PageService, ServiceContext, SiteService};
 use crate::types::Reference;
 use crate::utils::trim_default;
 use ftml::data::PageRef;
+use ftml::includes::IncludeRef;
 use ftml::{self};
-use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait,
+    QueryFilter, Statement,
+};
+use sea_query::Expr;
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -112,6 +119,106 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
             true,
         )
         .await
+    }
+
+    pub(super) async fn prefetch_include_sources(
+        &self,
+        current_site_id: i64,
+        includes: &[IncludeRef<'_>],
+        imported_source_site: Option<&str>,
+        cache: &mut IncludeSourceCache,
+    ) -> Result<()> {
+        if imported_source_site.is_some() {
+            return Ok(());
+        }
+        let mut page_slugs = Vec::new();
+        let mut seen = BTreeMap::new();
+        for include in includes {
+            if include.page_ref().site().is_some() {
+                continue;
+            }
+            let page_slug = trim_default(include.page_ref().page()).to_owned();
+            if cache.get(current_site_id, &page_slug).is_none()
+                && seen.insert(page_slug.clone(), ()).is_none()
+            {
+                page_slugs.push(page_slug);
+            }
+        }
+        if page_slugs.is_empty() {
+            return Ok(());
+        }
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to prefetch {} include sources in site ID {}",
+                    page_slugs.len(),
+                    current_site_id,
+                ),
+                ErrorType::Page,
+            )
+        };
+        let pages = Page::find()
+            .filter(
+                Condition::all()
+                    .add(page::Column::SiteId.eq(current_site_id))
+                    .add(page::Column::Slug.is_in(page_slugs.iter().cloned()))
+                    .add(page::Column::DeletedAt.is_null())
+                    .add(Expr::cust(foreign_snapshot_exclusion_sql(
+                        "page.page_id",
+                        current_site_id,
+                    ))),
+            )
+            .all(self.ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+        let pages_by_slug = pages
+            .into_iter()
+            .map(|page| (page.slug.clone(), page))
+            .collect::<HashMap<_, _>>();
+        let mut viewable = Vec::new();
+        for page_slug in &page_slugs {
+            let Some(page) = pages_by_slug.get(page_slug) else {
+                cache.insert_source(current_site_id, page_slug, None);
+                continue;
+            };
+            let can_view =
+                PermissionService::check_user_can_view_page(self.ctx, None, page).await?;
+            if !can_view {
+                cache.insert_source(current_site_id, page_slug, None);
+                continue;
+            }
+            if let Some(inflight) = cache.inflight_include_source.as_ref()
+                && inflight.site_id == current_site_id
+                && inflight.page_id == page.page_id
+            {
+                cache.insert_source(
+                    current_site_id,
+                    page_slug,
+                    Some(inflight.wikitext.to_string()),
+                );
+                continue;
+            }
+            viewable.push((page_slug.clone(), page.page_id));
+        }
+        let page_ids = viewable
+            .iter()
+            .map(|(_, page_id)| *page_id)
+            .collect::<Vec<_>>();
+        let wikitext = PageRevisionService::get_wikitext_optional_batch(
+            self.ctx,
+            current_site_id,
+            &page_ids,
+        )
+        .await?;
+        for (page_slug, page_id) in viewable {
+            cache.insert_source(
+                current_site_id,
+                &page_slug,
+                wikitext.get(&page_id).cloned().flatten(),
+            );
+        }
+        Ok(())
     }
 
     pub(super) async fn fetch_include_source(
@@ -539,6 +646,17 @@ impl IncludeSourceCache {
         value: CachedIncludeExpansion,
     ) {
         self.expanded_includes.insert(key, value);
+    }
+
+    fn insert_source(&mut self, site_id: i64, page_slug: &str, wikitext: Option<String>) {
+        let entry = match wikitext {
+            Some(wikitext) => IncludeSourceCacheEntry::Available(wikitext),
+            None => IncludeSourceCacheEntry::Unavailable,
+        };
+        self.sources_by_site
+            .entry(site_id)
+            .or_default()
+            .insert(trim_default(page_slug).to_owned(), entry);
     }
 
     fn get(&self, site_id: i64, page_slug: &str) -> Option<&IncludeSourceCacheEntry> {
