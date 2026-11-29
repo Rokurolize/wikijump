@@ -203,6 +203,7 @@ editor-toolbar-label = Wikitext source editing toolbar
 editor-toolbar-note = Source editing: buttons insert or wrap Wikidot source; they do not create WYSIWYG output, and the text source remains authoritative. Shortcuts: Ctrl/Cmd+B bold, Ctrl/Cmd+I italic, Ctrl/Cmd+K link. Other shortcuts are listed in button tooltips.
 editor-filter-override = Override content filters for this save
 editor-filter-override-hint = Saving was rejected by a content filter. Only use this if you are authorized to override filtering for this site. The override is recorded in the audit log.
+editor-content-flag-warning = Saved. This content was flagged for moderator review.
 editor-toolbar-heading1 = Heading level 1
 editor-toolbar-heading2 = Heading level 2
 editor-toolbar-heading3 = Heading level 3

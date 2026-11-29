@@ -174,6 +174,11 @@ $ sqlx migrate run
 
 Basic database setup (creating the `wikijump` database and user) is done when building the container. See [`/install/files/postgres/init/`](https://github.com/Rokurolize/wikijump/tree/develop/install/files/postgres/init).
 
+
+### Tiered content filters
+
+Substring content-filter matching applies one shared normalization step to both the stored literal and every submitted value: Unicode NFKC followed by Unicode lowercase mapping. Case-sensitive matching is not configurable for substring rules. Whitespace is otherwise significant after compatibility normalization, homoglyphs are not folded or transliterated, and invisible characters are not stripped. Regex rules keep the existing regex behavior and do not use this literal normalization path.
+
 #### Adding new migrations
 
 Database migrations are applied using [`sqlx` migrations](https://docs.rs/sqlx/latest/sqlx/macro.migrate.html), which uses the simple structure that can be seen in the `migrations/` directory. New migrations can be added using the `sqlx` command-line utility:

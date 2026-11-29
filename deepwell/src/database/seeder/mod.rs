@@ -146,7 +146,7 @@ pub async fn seed(state: &ServerState) -> Result<()> {
             panic!("Seed user '{}' has positive ID {}", user.name, user.id);
         }
 
-        let CreateUserOutput { user_id, slug } = UserService::create(
+        let CreateUserOutput { user_id, slug, .. } = UserService::create(
             &ctx,
             CreateUser {
                 user_type: user.user_type,
@@ -562,6 +562,10 @@ pub async fn seed(state: &ServerState) -> Result<()> {
                 affects_page: filter.page,
                 affects_file: filter.file,
                 affects_forum: filter.forum,
+                affects_message: false,
+                match_kind: crate::types::FilterMatchKind::Regex,
+                severity: crate::types::FilterSeverity::Block,
+                public_reason: None,
                 case_sensitive: filter.case_sensitive,
                 regex: filter.regex,
                 description: filter.description,

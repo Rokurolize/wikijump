@@ -203,6 +203,7 @@ editor-toolbar-label = Pasek edytora źródła Wikitext
 editor-toolbar-note = Edycja źródła: przyciski wstawiają lub otaczają źródło Wikidot; nie tworzą WYSIWYG, a tekst źródłowy pozostaje nadrzędny. Skróty: Ctrl/Cmd+B pogrubienie, Ctrl/Cmd+I kursywa, Ctrl/Cmd+K odnośnik. Pozostałe skróty są w podpowiedziach przycisków.
 editor-filter-override = Pomiń filtry treści przy tym zapisie
 editor-filter-override-hint = Zapis został odrzucony przez filtr treści. Użyj tej opcji tylko wtedy, gdy masz uprawnienia do pomijania filtrowania w tej witrynie. Pominięcie jest rejestrowane w dzienniku audytu.
+editor-content-flag-warning = Zapisano. Ta treść została oznaczona do przeglądu przez moderatora.
 editor-toolbar-heading1 = Nagłówek poziomu 1
 editor-toolbar-heading2 = Nagłówek poziomu 2
 editor-toolbar-heading3 = Nagłówek poziomu 3

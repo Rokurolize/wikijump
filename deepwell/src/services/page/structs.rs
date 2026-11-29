@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::services::moderation_review::ContentFlagWarning;
 use crate::services::page_lock::PageLockStatus;
 use crate::services::page_revision::CreatePageRevisionOutput;
 use crate::services::score::ScoreValue;
@@ -57,6 +58,7 @@ pub struct CreatePageOutput {
     pub slug: String,
     pub revision_id: i64,
     pub parser_errors: Vec<ParseError>,
+    pub content_flags: Vec<ContentFlagWarning>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -381,6 +383,7 @@ mod tests {
                 revision_number: 4,
                 parser_errors: None,
                 lock_recreated: false,
+                content_flags: Vec::new(),
             },
             20,
         ));
@@ -398,6 +401,7 @@ mod tests {
                 revision_number: 5,
                 parser_errors: Some(Vec::new()),
                 lock_recreated: false,
+                content_flags: Vec::new(),
             },
             str!("restored-page"),
         ));
@@ -417,6 +421,7 @@ mod tests {
                 revision_number: 5,
                 parser_errors: None,
                 lock_recreated: false,
+                content_flags: Vec::new(),
             },
             str!("restored-page"),
         ));

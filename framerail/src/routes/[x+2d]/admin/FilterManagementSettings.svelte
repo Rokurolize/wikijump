@@ -32,6 +32,14 @@
     | "admin-filters.page"
     | "admin-filters.file"
     | "admin-filters.forum"
+    | "admin-filters.message"
+    | "admin-filters.match-kind"
+    | "admin-filters.match-kind-regex"
+    | "admin-filters.match-kind-substring"
+    | "admin-filters.severity"
+    | "admin-filters.severity-block"
+    | "admin-filters.severity-flag"
+    | "admin-filters.public-reason"
 
   function label(key: FilterLabelKey): string {
     return data.internationalization[key] ?? key
@@ -42,7 +50,8 @@
     { value: "Email", key: "admin-filters.email" },
     { value: "Page", key: "admin-filters.page" },
     { value: "File", key: "admin-filters.file" },
-    { value: "Forum", key: "admin-filters.forum" }
+    { value: "Forum", key: "admin-filters.forum" },
+    { value: "Message", key: "admin-filters.message" }
   ]
 
   function typesFor(rule: FilterRule): FilterType[] {
@@ -52,6 +61,7 @@
     if (rule.affects_page) result.push("Page")
     if (rule.affects_file) result.push("File")
     if (rule.affects_forum) result.push("Forum")
+    if (rule.affects_message) result.push("Message")
     return result
   }
 
@@ -117,6 +127,26 @@
         >
         <input id="filter-description-create" name="description" maxlength="4096" />
       </div>
+      <div class="form-group">
+        <label for="filter-match-kind-create">{label("admin-filters.match-kind")}</label>
+        <select id="filter-match-kind-create" name="matchKind">
+          <option value="regex">{label("admin-filters.match-kind-regex")}</option>
+          <option value="substring">{label("admin-filters.match-kind-substring")}</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="filter-severity-create">{label("admin-filters.severity")}</label>
+        <select id="filter-severity-create" name="severity">
+          <option value="block">{label("admin-filters.severity-block")}</option>
+          <option value="flag">{label("admin-filters.severity-flag")}</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="filter-public-reason-create"
+          >{label("admin-filters.public-reason")}</label
+        >
+        <input id="filter-public-reason-create" name="publicReason" maxlength="300" />
+      </div>
       <fieldset>
         <legend>{label("admin-filters.types")}</legend>
         {#each filterTypes as filterType (filterType.value)}
@@ -147,6 +177,8 @@
             <tr>
               <th>{label("admin-filters.id")}</th>
               <th>{label("admin-filters.regex")}</th>
+              <th>{label("admin-filters.match-kind")}</th>
+              <th>{label("admin-filters.severity")}</th>
               <th>{label("admin-filters.types")}</th>
               <th>{label("admin-filters.description-label")}</th>
               <th>{label("admin-filters.actions")}</th>
@@ -164,6 +196,20 @@
                       : label("admin-filters.deleted")}
                   </div>
                 </td>
+                <td
+                  >{label(
+                    rule.match_kind === "substring"
+                      ? "admin-filters.match-kind-substring"
+                      : "admin-filters.match-kind-regex"
+                  )}</td
+                >
+                <td
+                  >{label(
+                    rule.severity === "flag"
+                      ? "admin-filters.severity-flag"
+                      : "admin-filters.severity-block"
+                  )}</td
+                >
                 <td
                   >{typesFor(rule)
                     .map((type) =>
@@ -202,6 +248,38 @@
                           name="description"
                           maxlength="4096"
                           value={rule.description ?? ""}
+                        />
+                      </label>
+                      <label>
+                        {label("admin-filters.match-kind")}
+                        <select name="matchKind">
+                          <option value="regex" selected={rule.match_kind === "regex"}
+                            >{label("admin-filters.match-kind-regex")}</option
+                          >
+                          <option
+                            value="substring"
+                            selected={rule.match_kind === "substring"}
+                            >{label("admin-filters.match-kind-substring")}</option
+                          >
+                        </select>
+                      </label>
+                      <label>
+                        {label("admin-filters.severity")}
+                        <select name="severity">
+                          <option value="block" selected={rule.severity === "block"}
+                            >{label("admin-filters.severity-block")}</option
+                          >
+                          <option value="flag" selected={rule.severity === "flag"}
+                            >{label("admin-filters.severity-flag")}</option
+                          >
+                        </select>
+                      </label>
+                      <label>
+                        {label("admin-filters.public-reason")}
+                        <input
+                          name="publicReason"
+                          maxlength="300"
+                          value={rule.public_reason ?? ""}
                         />
                       </label>
                       <fieldset>

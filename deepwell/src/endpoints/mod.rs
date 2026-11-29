@@ -57,6 +57,7 @@ pub mod all {
     pub use super::mail_form::*;
     pub use super::message::*;
     pub use super::mirror_scope::*;
+    pub use super::moderation_review::*;
     pub use super::normalize::*;
     pub use super::page::*;
     pub use super::page_attribution::*;
@@ -103,6 +104,7 @@ pub mod locale;
 pub mod mail_form;
 pub mod message;
 pub mod mirror_scope;
+pub mod moderation_review;
 pub mod normalize;
 pub mod page;
 pub mod page_attribution;

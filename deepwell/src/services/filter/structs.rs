@@ -19,6 +19,7 @@
  */
 
 use crate::models::filter;
+use crate::types::{FilterMatchKind, FilterSeverity};
 use sea_orm::{ColumnTrait, Condition};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -69,6 +70,8 @@ pub enum FilterType {
     File,
 
     Forum,
+
+    Message,
 }
 
 impl FilterType {
@@ -87,6 +90,7 @@ impl From<FilterType> for filter::Column {
             FilterType::Page => filter::Column::AffectsPage,
             FilterType::File => filter::Column::AffectsFile,
             FilterType::Forum => filter::Column::AffectsForum,
+            FilterType::Message => filter::Column::AffectsMessage,
         }
     }
 }
@@ -98,6 +102,14 @@ pub struct CreateFilter {
     pub affects_page: bool,
     pub affects_file: bool,
     pub affects_forum: bool,
+    #[serde(default)]
+    pub affects_message: bool,
+    #[serde(default)]
+    pub match_kind: FilterMatchKind,
+    #[serde(default)]
+    pub severity: FilterSeverity,
+    #[serde(default)]
+    pub public_reason: Option<String>,
     pub case_sensitive: bool,
     pub regex: String,
     pub description: String,
@@ -115,6 +127,14 @@ pub struct UpdateFilter {
     pub affects_file: crate::types::Maybe<bool>,
     #[serde(default, skip_serializing_if = "Maybe::is_unset")]
     pub affects_forum: crate::types::Maybe<bool>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub affects_message: crate::types::Maybe<bool>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub match_kind: crate::types::Maybe<FilterMatchKind>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub severity: crate::types::Maybe<FilterSeverity>,
+    #[serde(default, skip_serializing_if = "Maybe::is_unset")]
+    pub public_reason: crate::types::Maybe<Option<String>>,
     #[serde(default, skip_serializing_if = "Maybe::is_unset")]
     pub case_sensitive: crate::types::Maybe<bool>,
     #[serde(default, skip_serializing_if = "Maybe::is_unset")]

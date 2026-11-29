@@ -54,7 +54,30 @@ export interface Locales {
   "admin-filters.page": string
   "admin-filters.file": string
   "admin-filters.forum": string
+  "admin-filters.message": string
+  "admin-filters.match-kind": string
+  "admin-filters.match-kind-regex": string
+  "admin-filters.match-kind-substring": string
+  "admin-filters.severity": string
+  "admin-filters.severity-block": string
+  "admin-filters.severity-flag": string
+  "admin-filters.public-reason": string
   "admin-audit": string
+  "admin-review.heading": string
+  "admin-review.description": string
+  "admin-review.empty": string
+  "admin-review.item": string
+  "admin-review.object": string
+  "admin-review.field": string
+  "admin-review.submitted-value": string
+  "admin-review.occurrences": string
+  "admin-review.public-reason": string
+  "admin-review.outcome": string
+  "admin-review.outcome-action-taken": string
+  "admin-review.outcome-no-action": string
+  "admin-review.outcome-invalid-spam": string
+  "admin-review.note": string
+  "admin-review.resolve": string
   "admin-audit.heading": string
   "admin-audit.empty": string
   "admin-audit.event": string

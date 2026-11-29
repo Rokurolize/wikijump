@@ -73,6 +73,8 @@ const ACTOR_USER_ID_EVENTS: &[&str] = &[
     "audit_monitor.create",
     "audit_monitor.update",
     "audit_monitor.delete",
+    "filter.flag",
+    "moderation_review.resolve",
 ];
 
 const ACTOR_EXTRA_ID1_EVENTS: &[&str] = &[
@@ -422,6 +424,38 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
                 ("submitted_value_redacted", json!(true)),
             ])
         }
+        "filter.flag" => {
+            let stored = parse_metadata_json(model.extra_string_1.as_deref());
+            let filter_id = stored.get("filter_id").cloned().unwrap_or(JsonValue::Null);
+            let object_type = stored
+                .get("object_type")
+                .cloned()
+                .unwrap_or(JsonValue::Null);
+            let object_id = stored.get("object_id").cloned().unwrap_or(JsonValue::Null);
+            let field = stored.get("field").cloned().unwrap_or(JsonValue::Null);
+            let public_reason = stored
+                .get("public_reason")
+                .cloned()
+                .unwrap_or(JsonValue::Null);
+            redacted_fields.extend(["regex", "description", "submitted-value"]);
+            json_object([
+                ("filter_id", filter_id),
+                ("review_item_id", json!(model.extra_id_1)),
+                ("incidence_id", json!(model.extra_id_2)),
+                ("object_type", object_type),
+                ("object_id", object_id),
+                ("field", field),
+                ("public_reason", public_reason),
+                ("regex_redacted", json!(true)),
+                ("description_redacted", json!(true)),
+                ("submitted_value_redacted", json!(true)),
+            ])
+        }
+        "moderation_review.resolve" => json_object([
+            ("review_item_id", json!(model.extra_id_1)),
+            ("outcome", json!(model.extra_string_1)),
+            ("note", json!(model.extra_string_2)),
+        ]),
         "role.update" => json_object([
             ("name", json!(model.extra_string_1)),
             ("description", json!(model.extra_string_2)),

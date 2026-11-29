@@ -452,7 +452,9 @@ pub async fn user_edit(
             .await
             .or_raise(|| Error::new("failed to update user", ErrorType::User))?;
 
-    Ok(WikijumpUserOutput::new(updated, ctx.request().user_id))
+    let content_flags = updated.content_flags.clone();
+    Ok(WikijumpUserOutput::new(updated.user, ctx.request().user_id)
+        .with_content_flags(content_flags))
 }
 
 pub async fn user_delete(

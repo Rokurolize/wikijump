@@ -147,6 +147,7 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     if (method === "list_site_roles") return data.roles
     if (method === "member_list") return memberRoster
     if (method === "filter_list") return { filters: [filterRule], next_cursor: null }
+    if (method === "moderation_review_list") return { items: [], next_cursor: null }
     if (method === "filter_create") return filterRule
     if (method === "filter_update") return filterRule
     if (method === "filter_delete")
@@ -294,7 +295,8 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
       "audit_log_list",
       "audit_monitor_list",
       "get_decorated_role_permissions",
-      "filter_list"
+      "filter_list",
+      "moderation_review_list"
     ]
   )
   assert.deepEqual(calls.find((call) => call.method === "site_domain").params, [siteId])
@@ -751,6 +753,10 @@ test("filter actions use the filter endpoints with IP and authenticated context"
       affects_page: true,
       affects_file: true,
       affects_forum: false,
+      affects_message: false,
+      match_kind: "regex",
+      severity: "block",
+      public_reason: null,
       case_sensitive: true,
       regex: "blocked-title",
       description: "Fixture filter",

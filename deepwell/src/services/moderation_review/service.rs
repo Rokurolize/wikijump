@@ -1,0 +1,467 @@
+use super::structs::{
+    ContentFlagWarning, GetModerationReviewItem, ListModerationReviewItems,
+    ModerationReviewIncidenceView, ModerationReviewItemDetailView,
+    ModerationReviewItemListView, ModerationReviewItemView, ResolveModerationReviewItem,
+};
+use crate::constants::ADMIN_USER_ID;
+use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::models::moderation_review_incidence::{
+    self, ActiveModel as IncidenceActiveModel, Entity as ModerationReviewIncidence,
+    Model as IncidenceModel,
+};
+use crate::models::moderation_review_item::{
+    self, ActiveModel as ItemActiveModel, Entity as ModerationReviewItem,
+    Model as ItemModel,
+};
+use crate::services::ServiceContext;
+use crate::services::audit::{AuditEvent, AuditService};
+use crate::services::filter::FilterFlag;
+use crate::services::permission::{CheckPermissionContext, PermissionService};
+use crate::types::{Action, Permission, Resource};
+use crate::utils::now;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement, Value,
+};
+use sha2::{Digest, Sha256};
+use std::net::IpAddr;
+
+const DEFAULT_REVIEW_LIMIT: u64 = 50;
+const MAX_REVIEW_LIMIT: u64 = 100;
+
+#[derive(Debug)]
+pub struct ModerationReviewService;
+
+impl ModerationReviewService {
+    pub async fn commit_filter_flags(
+        ctx: &ServiceContext<'_>,
+        flags: Vec<FilterFlag>,
+        site_id: Option<i64>,
+        object_type: &str,
+        object_id: &str,
+        ip_address: IpAddr,
+    ) -> Result<Vec<ContentFlagWarning>> {
+        let mut warnings = Vec::new();
+        for flag in flags {
+            let dedupe_key = Self::dedupe_key(
+                object_type,
+                object_id,
+                flag.info.filter_id,
+                &flag.field,
+            );
+            ctx.transaction()
+                .execute_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "SELECT pg_advisory_xact_lock(hashtextextended('moderation-review:' || $1::TEXT, 0))",
+                    [Value::from(dedupe_key.clone())],
+                ))
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "failed to lock moderation review item",
+                        ErrorType::ModerationReview,
+                    )
+                })?;
+
+            let mut item = ModerationReviewItem::find()
+                .filter(
+                    Condition::all()
+                        .add(
+                            moderation_review_item::Column::DedupeKey
+                                .eq(dedupe_key.clone()),
+                        )
+                        .add(moderation_review_item::Column::Status.eq("open")),
+                )
+                .one(ctx.transaction())
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "failed to load moderation review item",
+                        ErrorType::ModerationReview,
+                    )
+                })?;
+
+            if item.is_none() {
+                item = Some(
+                    ItemActiveModel {
+                        site_id: Set(site_id),
+                        item_type: Set(str!("content_flag")),
+                        object_type: Set(str!(object_type)),
+                        object_id: Set(str!(object_id)),
+                        filter_id: Set(Some(flag.info.filter_id)),
+                        field: Set(flag.field.clone()),
+                        status: Set(str!("open")),
+                        dedupe_key: Set(dedupe_key),
+                        occurrence_count: Set(0),
+                        ..Default::default()
+                    }
+                    .insert(ctx.transaction())
+                    .await
+                    .or_raise(|| {
+                        Error::new(
+                            "failed to create moderation review item",
+                            ErrorType::ModerationReview,
+                        )
+                    })?,
+                );
+            }
+
+            let item = item.expect("review item present");
+            let incidence = IncidenceActiveModel {
+                review_item_id: Set(item.review_item_id),
+                actor_user_id: Set(ctx.request().user_id),
+                ip_address: Set(ip_address.into()),
+                filter_id: Set(flag.info.filter_id),
+                severity: Set(str!("flag")),
+                object_type: Set(str!(object_type)),
+                object_id: Set(str!(object_id)),
+                field: Set(flag.field.clone()),
+                public_reason: Set(flag.info.public_reason.clone()),
+                submitted_value: Set(flag.value.clone()),
+                ..Default::default()
+            }
+            .insert(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to create moderation review incidence",
+                    ErrorType::ModerationReview,
+                )
+            })?;
+
+            let next_count = item.occurrence_count + 1;
+            ItemActiveModel {
+                review_item_id: Set(item.review_item_id),
+                occurrence_count: Set(next_count),
+                updated_at: Set(now()),
+                ..Default::default()
+            }
+            .update(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to update moderation review item",
+                    ErrorType::ModerationReview,
+                )
+            })?;
+
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::FilterFlag {
+                    user_id: ctx.request().user_id,
+                    site_id,
+                    review_item_id: item.review_item_id,
+                    incidence_id: incidence.incidence_id,
+                    info: &flag.info,
+                    object_type,
+                    object_id,
+                    field: &flag.field,
+                    value: &flag.value,
+                },
+            )
+            .await
+            .or_raise(|| {
+                Error::new("failed to audit filter flag", ErrorType::ModerationReview)
+            })?;
+
+            warnings.push(ContentFlagWarning {
+                field: flag.field,
+                reason_category: str!("content_flag"),
+                public_reason: flag.info.public_reason.clone(),
+            });
+        }
+        Ok(warnings)
+    }
+
+    pub async fn list(
+        ctx: &ServiceContext<'_>,
+        query: ListModerationReviewItems,
+    ) -> Result<ModerationReviewItemListView> {
+        Self::authorize_scope(ctx, query.site_id).await?;
+        let limit = query
+            .limit
+            .unwrap_or(DEFAULT_REVIEW_LIMIT)
+            .min(MAX_REVIEW_LIMIT);
+        if let Some(status) = query.status.as_deref()
+            && !matches!(status, "open" | "resolved")
+        {
+            return Err(Error::new(
+                "invalid moderation review status",
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+
+        let mut rows =
+            ModerationReviewItem::find()
+                .filter(
+                    Condition::all()
+                        .add_option(query.site_id.map(|site_id| {
+                            moderation_review_item::Column::SiteId.eq(site_id)
+                        }))
+                        .add_option(query.status.map(|status| {
+                            moderation_review_item::Column::Status.eq(status)
+                        }))
+                        .add_option(query.cursor.map(|cursor| {
+                            moderation_review_item::Column::ReviewItemId.lt(cursor)
+                        })),
+                )
+                .order_by_desc(moderation_review_item::Column::ReviewItemId)
+                .limit(limit.saturating_add(1))
+                .all(ctx.transaction())
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "failed to list moderation review items",
+                        ErrorType::ModerationReview,
+                    )
+                })?;
+
+        let next_cursor = if rows.len() as u64 > limit {
+            rows.pop().map(|row| row.review_item_id)
+        } else {
+            None
+        };
+        Ok(ModerationReviewItemListView {
+            items: rows.into_iter().map(Self::project_item).collect(),
+            next_cursor,
+        })
+    }
+
+    pub async fn get(
+        ctx: &ServiceContext<'_>,
+        input: GetModerationReviewItem,
+    ) -> Result<ModerationReviewItemDetailView> {
+        let item = Self::get_item(ctx, input.review_item_id).await?;
+        let include_ip = Self::authorize_item(ctx, item.site_id).await?;
+        let incidences = ModerationReviewIncidence::find()
+            .filter(
+                moderation_review_incidence::Column::ReviewItemId.eq(item.review_item_id),
+            )
+            .order_by_desc(moderation_review_incidence::Column::IncidenceId)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load moderation review incidences",
+                    ErrorType::ModerationReview,
+                )
+            })?;
+        Ok(ModerationReviewItemDetailView {
+            item: Self::project_item(item),
+            incidences: incidences
+                .into_iter()
+                .map(|row| Self::project_incidence(row, include_ip))
+                .collect(),
+        })
+    }
+
+    pub async fn resolve(
+        ctx: &ServiceContext<'_>,
+        input: ResolveModerationReviewItem,
+    ) -> Result<ModerationReviewItemView> {
+        if !matches!(
+            input.outcome.as_str(),
+            "action_taken" | "no_action" | "invalid_spam"
+        ) {
+            return Err(Error::new(
+                "invalid moderation review outcome",
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        let item = Self::get_item(ctx, input.review_item_id).await?;
+        Self::authorize_item(ctx, item.site_id).await?;
+        if item.status != "open" {
+            return Err(Error::new(
+                "moderation review item is already resolved",
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        let actor_user_id = ctx.request().user_id.ok_or_else(|| {
+            Error::new("not authenticated", ErrorType::NotAuthenticated)
+        })?;
+        let resolved_at = now();
+        let resolution_note = input.resolution_note.and_then(|note| {
+            let note = note.trim().to_owned();
+            (!note.is_empty()).then_some(note)
+        });
+        let updated = ItemActiveModel {
+            review_item_id: Set(item.review_item_id),
+            status: Set(str!("resolved")),
+            resolution_outcome: Set(Some(input.outcome.clone())),
+            resolved_by: Set(Some(actor_user_id)),
+            resolution_note: Set(resolution_note.clone()),
+            resolved_at: Set(Some(resolved_at)),
+            updated_at: Set(resolved_at),
+            ..Default::default()
+        }
+        .update(ctx.transaction())
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to resolve moderation review item",
+                ErrorType::ModerationReview,
+            )
+        })?;
+
+        AuditService::log(
+            ctx,
+            input.ip_address,
+            AuditEvent::ModerationReviewResolve {
+                user_id: actor_user_id,
+                site_id: item.site_id,
+                review_item_id: item.review_item_id,
+                outcome: &input.outcome,
+                note: resolution_note.as_deref(),
+            },
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to audit moderation review resolution",
+                ErrorType::ModerationReview,
+            )
+        })?;
+        Ok(Self::project_item(updated))
+    }
+
+    async fn get_item(
+        ctx: &ServiceContext<'_>,
+        review_item_id: i64,
+    ) -> Result<ItemModel> {
+        ModerationReviewItem::find_by_id(review_item_id)
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load moderation review item",
+                    ErrorType::ModerationReview,
+                )
+            })?
+            .ok_or_else(|| {
+                Error::new(
+                    format!("moderation review item {review_item_id} does not exist"),
+                    ErrorType::ModerationReviewNotFound,
+                )
+                .into()
+            })
+    }
+
+    async fn authorize_scope(
+        ctx: &ServiceContext<'_>,
+        site_id: Option<i64>,
+    ) -> Result<bool> {
+        let actor_user_id = ctx.request().user_id.ok_or_else(|| {
+            Error::new("not authenticated", ErrorType::NotAuthenticated)
+        })?;
+        if actor_user_id == ADMIN_USER_ID {
+            return Ok(true);
+        }
+        let Some(site_id) = site_id else {
+            return Err(Error::new(
+                "platform moderation review requires platform staff authority",
+                ErrorType::PermissionDenied,
+            )
+            .into());
+        };
+        Self::check_site_admin(ctx, actor_user_id, site_id).await?;
+        Ok(false)
+    }
+
+    async fn authorize_item(
+        ctx: &ServiceContext<'_>,
+        site_id: Option<i64>,
+    ) -> Result<bool> {
+        Self::authorize_scope(ctx, site_id).await
+    }
+
+    async fn check_site_admin(
+        ctx: &ServiceContext<'_>,
+        actor_user_id: i64,
+        site_id: i64,
+    ) -> Result<()> {
+        let permitted = PermissionService::check_user_can(
+            ctx,
+            &CheckPermissionContext {
+                user_id: Some(actor_user_id),
+                site_id,
+                page_reference: None,
+            },
+            Permission {
+                resource_type: Resource::Site,
+                resource_category: None,
+                action: Action::Edit,
+            },
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to check moderation review permission",
+                ErrorType::Permission,
+            )
+        })?;
+        if !permitted {
+            return Err(Error::new(
+                "user does not have moderation review authority for this site",
+                ErrorType::PermissionDenied,
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    fn dedupe_key(
+        object_type: &str,
+        object_id: &str,
+        filter_id: i64,
+        field: &str,
+    ) -> String {
+        let input =
+            format!("content_flag\0{object_type}\0{object_id}\0{filter_id}\0{field}");
+        hex::encode(Sha256::digest(input.as_bytes()))
+    }
+
+    fn project_item(model: ItemModel) -> ModerationReviewItemView {
+        ModerationReviewItemView {
+            review_item_id: model.review_item_id,
+            created_at: model.created_at,
+            updated_at: model.updated_at,
+            resolved_at: model.resolved_at,
+            site_id: model.site_id,
+            item_type: model.item_type,
+            object_type: model.object_type,
+            object_id: model.object_id,
+            filter_id: model.filter_id,
+            field: model.field,
+            status: model.status,
+            resolution_outcome: model.resolution_outcome,
+            resolved_by: model.resolved_by,
+            resolution_note: model.resolution_note,
+            occurrence_count: model.occurrence_count,
+        }
+    }
+
+    fn project_incidence(
+        model: IncidenceModel,
+        include_ip: bool,
+    ) -> ModerationReviewIncidenceView {
+        ModerationReviewIncidenceView {
+            incidence_id: model.incidence_id,
+            review_item_id: model.review_item_id,
+            created_at: model.created_at,
+            actor_user_id: model.actor_user_id,
+            ip_address: include_ip.then(|| model.ip_address.ip()),
+            filter_id: model.filter_id,
+            severity: model.severity,
+            object_type: model.object_type,
+            object_id: model.object_id,
+            field: model.field,
+            public_reason: model.public_reason,
+            submitted_value: model.submitted_value,
+            context: model.context,
+        }
+    }
+}

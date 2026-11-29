@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::services::moderation_review::ContentFlagWarning;
 use crate::types::Maybe;
 use crate::types::{FetchDirection, PageDetails, PageId, PageRevisionType};
 use ftml::data::UserInfo;
@@ -86,6 +87,7 @@ pub struct CreatePageRevisionOutput {
     pub revision_number: i32,
     pub parser_errors: Option<Vec<ParseError>>,
     pub lock_recreated: bool,
+    pub content_flags: Vec<ContentFlagWarning>,
 }
 
 #[derive(Serialize, Debug, Clone)]

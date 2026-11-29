@@ -1,3 +1,4 @@
+use crate::types::{FilterMatchKind, FilterSeverity};
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,10 @@ pub struct Model {
     pub affects_page: bool,
     pub affects_file: bool,
     pub affects_forum: bool,
+    pub affects_message: bool,
+    pub match_kind: FilterMatchKind,
+    pub severity: FilterSeverity,
+    pub public_reason: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub regex: String,
     #[sea_orm(column_type = "Text")]

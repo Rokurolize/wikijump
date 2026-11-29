@@ -18,15 +18,15 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::matcher::{FilterMatcher, FilterSummary};
+use super::matcher::{FilterMatcher, FilterSummary, normalize_substring_text};
 use super::structs::{CreateFilter, FilterClass, FilterType, UpdateFilter};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::filter::{self, Entity as Filter, Model as FilterModel};
 use crate::services::ServiceContext;
-use crate::types::Maybe;
+use crate::types::{FilterMatchKind, FilterSeverity, Maybe};
 use crate::utils::now;
 use pastey::paste;
-use regex::{RegexBuilder, RegexSet};
+use regex::{RegexBuilder, RegexSet, escape};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set,
@@ -48,13 +48,20 @@ impl FilterService {
             affects_page,
             affects_file,
             affects_forum,
+            affects_message,
+            match_kind,
+            severity,
+            public_reason,
             case_sensitive,
             regex,
             description,
         }: CreateFilter,
     ) -> Result<FilterModel> {
         let txn = ctx.transaction();
-        let regex = Self::validate_and_normalize_regex(&regex, case_sensitive)?;
+        let regex =
+            Self::validate_and_normalize_pattern(&regex, case_sensitive, match_kind)?;
+        let public_reason =
+            Self::validate_public_reason(public_reason, match_kind, severity)?;
 
         info!("Creating filter with regex '{regex}' because '{description}'");
 
@@ -62,20 +69,23 @@ impl FilterService {
         let make_error = || {
             Error::new(
                 format!(
-                    "failed to create filter with base regex pattern '{}': user {}, email {}, page {}, file {}, forum {}, case sensitive {}",
+                    "failed to create filter with base regex pattern '{}': user {}, email {}, page {}, file {}, forum {}, message {}, match kind {}, severity {}, case sensitive {}",
                     regex_for_error,
                     affects_user,
                     affects_email,
                     affects_page,
                     affects_file,
                     affects_forum,
+                    affects_message,
+                    match_kind,
+                    severity,
                     case_sensitive,
                 ),
                 ErrorType::Filter,
             )
         };
 
-        Self::check_conflicts(ctx, site_id, &regex, None, "create")
+        Self::check_conflicts(ctx, site_id, match_kind, &regex, None, "create")
             .await
             .or_raise(make_error)?;
 
@@ -86,6 +96,10 @@ impl FilterService {
             affects_page: Set(affects_page),
             affects_file: Set(affects_file),
             affects_forum: Set(affects_forum),
+            affects_message: Set(affects_message),
+            match_kind: Set(match_kind),
+            severity: Set(severity),
+            public_reason: Set(public_reason),
             regex: Set(regex),
             description: Set(description),
             ..Default::default()
@@ -118,7 +132,22 @@ impl FilterService {
         let affects_page = input.affects_page.clone().into_active_value();
         let affects_file = input.affects_file.clone().into_active_value();
         let affects_forum = input.affects_forum.clone().into_active_value();
+        let affects_message = input.affects_message.clone().into_active_value();
         let description = input.description.clone().into_active_value();
+        let match_kind = match input.match_kind.clone() {
+            Maybe::Set(value) => value,
+            Maybe::Unset => current.match_kind,
+        };
+        let severity = match input.severity.clone() {
+            Maybe::Set(value) => value,
+            Maybe::Unset => current.severity,
+        };
+        let public_reason = match input.public_reason.clone() {
+            Maybe::Set(value) => value,
+            Maybe::Unset => current.public_reason.clone(),
+        };
+        let public_reason =
+            Self::validate_public_reason(public_reason, match_kind, severity)?;
 
         let current_case_sensitive = !current.regex.starts_with("(?i)");
         let case_sensitive = match input.case_sensitive {
@@ -133,11 +162,16 @@ impl FilterService {
                 .unwrap_or(&current.regex)
                 .to_owned(),
         };
-        let regex = Self::validate_and_normalize_regex(&base_regex, case_sensitive)?;
-        if regex != current.regex {
+        let regex = Self::validate_and_normalize_pattern(
+            &base_regex,
+            case_sensitive,
+            match_kind,
+        )?;
+        if regex != current.regex || match_kind != current.match_kind {
             Self::check_conflicts(
                 ctx,
                 current.site_id,
+                match_kind,
                 &regex,
                 Some(filter_id),
                 "update",
@@ -153,6 +187,10 @@ impl FilterService {
             affects_page,
             affects_file,
             affects_forum,
+            affects_message,
+            match_kind: Set(match_kind),
+            severity: Set(severity),
+            public_reason: Set(public_reason),
             regex: Set(regex),
             description,
             updated_at: Set(Some(now())),
@@ -227,6 +265,7 @@ impl FilterService {
         Self::check_conflicts(
             ctx,
             filter.site_id,
+            filter.match_kind,
             &filter.regex,
             Some(filter_id),
             "restore",
@@ -384,23 +423,36 @@ impl FilterService {
             .or_raise(make_error)?;
 
         let mut regexes = Vec::new();
-        let mut filter_data = Vec::new();
+        let mut regex_filters = Vec::new();
+        let mut literal_filters = Vec::new();
 
         for FilterModel {
             filter_id,
             site_id,
+            match_kind,
+            severity,
+            public_reason,
             regex,
             description,
             ..
         } in filters
         {
-            filter_data.push(FilterSummary {
+            let summary = FilterSummary {
                 filter_id,
                 site_id,
+                match_kind,
+                severity,
+                public_reason,
                 regex: str!(regex.as_str()),
                 description,
-            });
-            regexes.push(regex);
+            };
+            match match_kind {
+                FilterMatchKind::Regex => {
+                    regexes.push(regex);
+                    regex_filters.push(summary);
+                }
+                FilterMatchKind::Substring => literal_filters.push(summary),
+            }
         }
 
         let regex_set = RegexSet::new(regexes).or_raise(|| {
@@ -410,33 +462,78 @@ impl FilterService {
             )
         })?;
 
-        Ok(FilterMatcher::new(regex_set, filter_data))
+        Ok(FilterMatcher::new(
+            regex_set,
+            regex_filters,
+            literal_filters,
+        ))
     }
 
-    pub fn validate_and_normalize_regex(
-        regex: &str,
+    pub fn validate_and_normalize_pattern(
+        pattern: &str,
         case_sensitive: bool,
+        match_kind: FilterMatchKind,
     ) -> Result<String> {
-        if regex.trim().is_empty() {
+        if pattern.is_empty() {
             bail!(Error::new(
-                "filter regex cannot be empty",
-                ErrorType::FilterRegexInvalid { regex: str!(regex) },
+                "filter pattern cannot be empty",
+                ErrorType::FilterRegexInvalid {
+                    regex: str!(pattern)
+                },
             ));
         }
-        if regex.len() > FILTER_REGEX_MAX_BYTES {
+        if pattern.len() > FILTER_REGEX_MAX_BYTES {
             bail!(Error::new(
-                format!("filter regex exceeds {} bytes", FILTER_REGEX_MAX_BYTES,),
-                ErrorType::FilterRegexInvalid { regex: str!(regex) },
+                format!("filter pattern exceeds {} bytes", FILTER_REGEX_MAX_BYTES,),
+                ErrorType::FilterRegexInvalid {
+                    regex: str!(pattern)
+                },
             ));
         }
 
-        let mut effective = regex.to_owned();
+        if match_kind == FilterMatchKind::Substring {
+            let normalized = normalize_substring_text(pattern);
+            if normalized.len() > FILTER_REGEX_MAX_BYTES {
+                bail!(Error::new(
+                    format!("filter pattern exceeds {} bytes", FILTER_REGEX_MAX_BYTES,),
+                    ErrorType::FilterRegexInvalid {
+                        regex: str!(pattern)
+                    },
+                ));
+            }
+            let escaped = escape(&normalized);
+            let _ = RegexBuilder::new(&escaped)
+                .size_limit(FILTER_REGEX_COMPILED_SIZE_LIMIT)
+                .build()
+                .or_raise(|| {
+                    Error::new(
+                        "failed to compile literal filter pattern",
+                        ErrorType::FilterRegexInvalid {
+                            regex: str!(pattern),
+                        },
+                    )
+                })?;
+            return Ok(normalized);
+        }
+
+        if pattern.trim().is_empty() {
+            bail!(Error::new(
+                "filter regex cannot be empty",
+                ErrorType::FilterRegexInvalid {
+                    regex: str!(pattern)
+                },
+            ));
+        }
+
+        let mut effective = pattern.to_owned();
         if !case_sensitive {
             effective = str!(effective.trim_start_matches("(?i)"));
             if effective.trim().is_empty() {
                 bail!(Error::new(
                     "filter regex cannot be empty",
-                    ErrorType::FilterRegexInvalid { regex: str!(regex) },
+                    ErrorType::FilterRegexInvalid {
+                        regex: str!(pattern)
+                    },
                 ));
             }
             effective.insert_str(0, "(?i)");
@@ -457,9 +554,31 @@ impl FilterService {
         Ok(effective)
     }
 
+    fn validate_public_reason(
+        public_reason: Option<String>,
+        match_kind: FilterMatchKind,
+        severity: FilterSeverity,
+    ) -> Result<Option<String>> {
+        let normalized = public_reason.and_then(|reason| {
+            let reason = reason.trim().to_owned();
+            (!reason.is_empty()).then_some(reason)
+        });
+        if match_kind == FilterMatchKind::Substring
+            && severity == FilterSeverity::Block
+            && normalized.is_none()
+        {
+            bail!(Error::new(
+                "literal block filters require a public reason",
+                ErrorType::Filter,
+            ));
+        }
+        Ok(normalized)
+    }
+
     async fn check_conflicts(
         ctx: &ServiceContext<'_>,
         site_id: Option<i64>,
+        match_kind: FilterMatchKind,
         regex: &str,
         exclude_filter_id: Option<i64>,
         action: &str,
@@ -479,6 +598,7 @@ impl FilterService {
             .filter(
                 Condition::all()
                     .add(filter::Column::SiteId.eq(site_id))
+                    .add(filter::Column::MatchKind.eq(match_kind))
                     .add(filter::Column::Regex.eq(regex))
                     .add(filter::Column::DeletedAt.is_null())
                     .add_option(
@@ -512,5 +632,5 @@ impl FilterService {
 fn is_filter_active_unique_violation(error: &sea_orm::DbErr) -> bool {
     error
         .to_string()
-        .contains("filter_active_scope_regex_unique_idx")
+        .contains("filter_active_scope_pattern_unique_idx")
 }

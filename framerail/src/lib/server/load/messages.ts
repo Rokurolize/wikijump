@@ -306,6 +306,7 @@ export async function messageSendDraftAction(event: RequestEvent) {
   try {
     record = await messageDraftSend(
       prepared.draft.external_id,
+      event.getClientAddress(),
       getRequestContext(event.locals)
     )
   } catch (error) {

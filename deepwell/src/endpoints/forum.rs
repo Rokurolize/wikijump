@@ -22,8 +22,10 @@ use super::prelude::*;
 use crate::models::forum_category::Model as ForumCategoryModel;
 use crate::models::forum_group::Model as ForumGroupModel;
 use crate::models::forum_thread::Model as ForumThreadModel;
+use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum::{CreateForumCategory, CreateForumGroup, ForumService};
 use crate::services::forum_thread::{CreateForumThread, ForumThreadService};
+use crate::services::moderation_review::{ContentFlagWarning, ModerationReviewService};
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::types::{Action, Permission, Reference, Resource};
 
@@ -66,6 +68,24 @@ struct ForumThreadCreateInput {
     description: String,
     #[serde(default)]
     sticky: bool,
+    ip_address: std::net::IpAddr,
+    #[serde(default)]
+    bypass_filter: bool,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct ForumThreadCreateOutput {
+    #[serde(flatten)]
+    pub thread: ForumThreadModel,
+    pub content_flags: Vec<ContentFlagWarning>,
+}
+
+impl std::ops::Deref for ForumThreadCreateOutput {
+    type Target = ForumThreadModel;
+
+    fn deref(&self) -> &Self::Target {
+        &self.thread
+    }
 }
 
 #[inline]
@@ -189,7 +209,7 @@ pub async fn forum_category_create(
 pub async fn forum_thread_create(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
-) -> Result<ForumThreadModel> {
+) -> Result<ForumThreadCreateOutput> {
     let input: ForumThreadCreateInput = parse!(params, ForumThread);
     require_matching_site(ctx, input.site_id)?;
     let user_id = require_authenticated_user(ctx)?;
@@ -210,7 +230,37 @@ pub async fn forum_thread_create(
         ));
     }
 
-    ForumThreadService::create(
+    let matcher = FilterService::get_matcher(
+        ctx,
+        FilterClass::PlatformAndSite(input.site_id),
+        FilterType::Forum,
+    )
+    .await?;
+    let (result1, result2) = futures::join!(
+        matcher.verify_or_override(
+            ctx,
+            "title",
+            &input.title,
+            crate::services::audit::ObjectScope::Other,
+            Some(input.site_id),
+            input.ip_address,
+            input.bypass_filter,
+        ),
+        matcher.verify_or_override(
+            ctx,
+            "description",
+            &input.description,
+            crate::services::audit::ObjectScope::Other,
+            Some(input.site_id),
+            input.ip_address,
+            input.bypass_filter,
+        ),
+    );
+    let title_flags = result1?;
+    let description_flags = result2?;
+    let filter_flags = [title_flags, description_flags].concat();
+
+    let thread = ForumThreadService::create(
         ctx,
         CreateForumThread {
             forum_category_id: input.forum_category_id,
@@ -222,5 +272,18 @@ pub async fn forum_thread_create(
             from_wikidot: false,
         },
     )
-    .await
+    .await?;
+    let content_flags = ModerationReviewService::commit_filter_flags(
+        ctx,
+        filter_flags,
+        Some(input.site_id),
+        "forum_thread",
+        &thread.forum_thread_id.to_string(),
+        input.ip_address,
+    )
+    .await?;
+    Ok(ForumThreadCreateOutput {
+        thread,
+        content_flags,
+    })
 }

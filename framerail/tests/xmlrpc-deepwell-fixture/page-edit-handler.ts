@@ -1,6 +1,11 @@
 import { fixtureState, pageById, requestContextHeaders } from "./context.ts"
 import { pages } from "./data.ts"
-import { canBypassFilters, pageFilterMatches, recordFilterAudit } from "./filter-match.ts"
+import {
+  canBypassFilters,
+  pageFilterMatches,
+  recordContentFlagReview,
+  recordFilterAudit
+} from "./filter-match.ts"
 import { renderFixtureWikitext } from "./render-fixture.ts"
 import { sendRpcError } from "./response.ts"
 
@@ -134,8 +139,12 @@ export const handlePageEditRpc = ({
     rpcRequest.params.alt_title,
     rpcRequest.params.wikitext
   ])
-  if (filterMatches.length > 0 && rpcRequest.params.bypass_filter !== true) {
-    recordFilterAudit("filter.violation", sessionToken, filterMatches, "title")
+  const blockMatches = filterMatches.filter(
+    (filter) => (filter.severity ?? "block") === "block"
+  )
+  const flagMatches = filterMatches.filter((filter) => filter.severity === "flag")
+  if (blockMatches.length > 0 && rpcRequest.params.bypass_filter !== true) {
+    recordFilterAudit("filter.violation", sessionToken, blockMatches, "title")
     sendRpcError(
       response,
       rpcRequest.id,
@@ -144,8 +153,8 @@ export const handlePageEditRpc = ({
     )
     return { responded: true }
   }
-  if (filterMatches.length > 0) {
-    recordFilterAudit("filter.override", sessionToken, filterMatches, "title")
+  if (blockMatches.length > 0) {
+    recordFilterAudit("filter.override", sessionToken, blockMatches, "title")
   }
 
   const { counters, pageWriteRequests } = fixtureState
@@ -193,10 +202,23 @@ export const handlePageEditRpc = ({
   page.revision_user_id = rpcRequest.params.user_id
   page.revision_id = counters.nextRevisionId++
   page.page_revision_count += 1
+  const contentFlags =
+    rpcRequest.params.bypass_filter === true
+      ? []
+      : recordContentFlagReview(
+          flagMatches,
+          "page",
+          String(page.page_id),
+          String(rpcRequest.params.wikitext ?? "")
+        )
+  if (flagMatches.length > 0) {
+    recordFilterAudit("filter.flag", sessionToken, flagMatches, "wikitext")
+  }
   return {
     result: {
       revision_id: page.revision_id,
-      revision_number: page.page_revision_count - 1
+      revision_number: page.page_revision_count - 1,
+      content_flags: contentFlags
     }
   }
 }

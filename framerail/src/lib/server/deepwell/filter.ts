@@ -1,7 +1,9 @@
 import type { RequestContext } from "../request-context"
 import { client } from "$lib/server/deepwell"
 
-export type FilterType = "User" | "Email" | "Page" | "File" | "Forum"
+export type FilterType = "User" | "Email" | "Page" | "File" | "Forum" | "Message"
+export type FilterMatchKind = "regex" | "substring"
+export type FilterSeverity = "block" | "flag"
 
 export interface FilterRule {
   filter_id: number
@@ -13,6 +15,10 @@ export interface FilterRule {
   affects_page: boolean
   affects_file: boolean
   affects_forum: boolean
+  affects_message: boolean
+  match_kind: FilterMatchKind
+  severity: FilterSeverity
+  public_reason: string | null
   created_at: string
   updated_at: string | null
   deleted_at: string | null
@@ -50,6 +56,10 @@ export interface FilterRuleValues {
   affects_page: boolean
   affects_file: boolean
   affects_forum: boolean
+  affects_message: boolean
+  match_kind: FilterMatchKind
+  severity: FilterSeverity
+  public_reason: string | null
   case_sensitive: boolean
   regex: string
   description: string
@@ -59,7 +69,10 @@ export function filterValues(
   regex: string,
   description: string,
   filterTypes: FilterType[],
-  caseSensitive: boolean
+  caseSensitive: boolean,
+  matchKind: FilterMatchKind,
+  severity: FilterSeverity,
+  publicReason: string | null
 ): FilterRuleValues {
   return {
     affects_user: filterTypes.includes("User"),
@@ -67,6 +80,10 @@ export function filterValues(
     affects_page: filterTypes.includes("Page"),
     affects_file: filterTypes.includes("File"),
     affects_forum: filterTypes.includes("Forum"),
+    affects_message: filterTypes.includes("Message"),
+    match_kind: matchKind,
+    severity,
+    public_reason: publicReason,
     case_sensitive: caseSensitive,
     regex,
     description
