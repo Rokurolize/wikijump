@@ -45,8 +45,12 @@
   )
 
   $effect(() => {
-    $form.siteId = data.site.site_id
-    $form.userId = lookupUser?.user_id ?? $form.userId
+    const siteId = data.site.site_id
+    const lookupUserId = lookupUser?.user_id
+    untrack(() => {
+      $form.siteId = siteId
+      if (lookupUserId !== undefined) $form.userId = lookupUserId
+    })
   })
 </script>
 
