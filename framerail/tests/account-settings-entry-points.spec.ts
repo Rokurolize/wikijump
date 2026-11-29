@@ -8,16 +8,28 @@ const SITE_HEADERS = {
 const DELETE_WARNING =
   "Deleting your account is permanent. Your wikis will stay hosted. We will email a confirmation link to your account address. Follow it, then confirm with your password."
 
+const clickAndWaitForNavigation = async (
+  page: import("@playwright/test").Page,
+  locator: import("@playwright/test").Locator
+) => {
+  const navigation = page.waitForNavigation({ waitUntil: "domcontentloaded" })
+  await locator.click()
+  await navigation
+}
+
+const gotoApp = (page: import("@playwright/test").Page, path: string) =>
+  page.goto(path, { waitUntil: "domcontentloaded" })
+
 test.afterEach(async ({ request }) => {
   await request.post(`${FIXTURE_URL}/reset-authenticated-profile`)
 })
 
 const login = async (page: import("@playwright/test").Page) => {
   await page.setExtraHTTPHeaders(SITE_HEADERS)
-  await page.goto("/-/login")
+  await gotoApp(page, "/-/login")
   await page.locator("#login-name-or-email").fill("fixture-member")
   await page.locator("#login-password").fill("fixture-member-password")
-  await page.locator("#login button[type='submit']").click()
+  await clickAndWaitForNavigation(page, page.locator("#login button[type='submit']"))
   await expect
     .poll(async () =>
       (await page.context().cookies()).some((cookie) => cookie.name === "wikijump_token")
@@ -33,7 +45,7 @@ test("settings entry points reach verification, password recovery, and account d
   await request.post(`${FIXTURE_URL}/reset-authenticated-profile`)
   await login(page)
 
-  await page.goto("/-/settings")
+  await gotoApp(page, "/-/settings")
   await expect(page.locator("#user-account-security-heading")).toHaveText(
     "Account security"
   )
@@ -53,11 +65,11 @@ test("settings entry points reach verification, password recovery, and account d
     "href",
     "../-/verify-email"
   )
-  await page.locator("#user-email-verification-link").click()
+  await clickAndWaitForNavigation(page, page.locator("#user-email-verification-link"))
   await expect(page).toHaveURL(/\/-\/verify-email$/u)
   await expect(page.locator("article h1")).toHaveText("Verify Email")
 
-  await page.goto("/-/settings")
+  await gotoApp(page, "/-/settings")
   await expect(page.locator("#user-contacts-link")).toHaveAttribute(
     "href",
     "../-/contacts"
@@ -66,16 +78,16 @@ test("settings entry points reach verification, password recovery, and account d
     "href",
     "../-/forgot"
   )
-  await page.locator("#user-password-reset-link").click()
+  await clickAndWaitForNavigation(page, page.locator("#user-password-reset-link"))
   await expect(page).toHaveURL(/\/-\/forgot$/u)
   await expect(page.locator("article h1")).toHaveText("Password Recovery")
 
-  await page.goto("/-/settings")
+  await gotoApp(page, "/-/settings")
   await expect(page.locator("#user-delete-account-link")).toHaveAttribute(
     "href",
     "../-/delete-account"
   )
-  await page.locator("#user-delete-account-link").click()
+  await clickAndWaitForNavigation(page, page.locator("#user-delete-account-link"))
   await expect(page).toHaveURL(/\/-\/delete-account$/u)
   await expect(page.locator("article h1")).toHaveText("Delete Account")
   await expect(page.locator(".auth-notice")).toHaveText(DELETE_WARNING)
@@ -83,7 +95,7 @@ test("settings entry points reach verification, password recovery, and account d
 
 test("anonymous settings access still redirects to login", async ({ page }) => {
   await page.setExtraHTTPHeaders(SITE_HEADERS)
-  await page.goto("/-/settings")
+  await gotoApp(page, "/-/settings")
   await expect(page).toHaveURL(/\/-\/login$/u)
   await expect(page.locator("#user-account-security-heading")).toHaveCount(0)
 })
