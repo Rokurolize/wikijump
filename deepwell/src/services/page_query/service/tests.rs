@@ -27,6 +27,10 @@ fn ordering_page(page_id: i64, slug: &str) -> page::Model {
         slug: slug.to_owned(),
         discussion_thread_id: None,
         layout: None,
+        theme_kind: String::from("inherit"),
+        theme_builtin_id: None,
+        theme_external_url: None,
+        theme_custom_css: None,
     }
 }
 
