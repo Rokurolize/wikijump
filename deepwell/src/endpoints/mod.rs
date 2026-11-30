@@ -41,6 +41,7 @@ pub mod all {
     pub use super::basic_error::*;
     pub use super::blob::*;
     pub use super::category::*;
+    pub use super::content_warning::*;
     pub use super::diagnostics::*;
     pub use super::domain::*;
     pub use super::email::*;
@@ -89,6 +90,7 @@ pub mod auth;
 pub mod basic_error;
 pub mod blob;
 pub mod category;
+pub mod content_warning;
 pub mod diagnostics;
 pub mod domain;
 pub mod email;

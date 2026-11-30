@@ -8,7 +8,14 @@ import {
 } from "$lib/display-preference-labels"
 import { authGetSession } from "$lib/server/auth/get-session"
 import { translate } from "$lib/server/deepwell/translate"
-import { userEdit, userGet, userPasswordChange } from "$lib/server/deepwell/user"
+import {
+  userContentWarningTagDelete,
+  userContentWarningTagSet,
+  userContentWarningTagsGet,
+  userEdit,
+  userGet,
+  userPasswordChange
+} from "$lib/server/deepwell/user"
 import {
   ACCOUNT_PASSWORD_TOO_SHORT,
   accountPasswordMeetsMinimum
@@ -49,7 +56,7 @@ import {
 import type { PreloadDataAsync } from "$lib/server/deepwell/views"
 import type { RequestEvent } from "@sveltejs/kit"
 
-export async function loadUserSettings(parent: PreloadDataAsync) {
+export async function loadUserSettings(parent: PreloadDataAsync, locals?: App.Locals) {
   const parentData = await parent()
   if (!parentData.user_session?.user.user_id) {
     redirect(303, "/-/login")
@@ -82,6 +89,15 @@ export async function loadUserSettings(parent: PreloadDataAsync) {
       save: {},
       cancel: {},
       "user-profile-info.locales": {},
+      "user-content-warning-settings": {},
+      "user-content-warning-settings.note": {},
+      "user-content-warning-settings.tag": {},
+      "user-content-warning-settings.mode": {},
+      "user-content-warning-settings.warn": {},
+      "user-content-warning-settings.hide": {},
+      "user-content-warning-settings.add": {},
+      "user-content-warning-settings.remove": {},
+      "user-content-warning-settings.empty": {},
       ...Object.fromEntries(
         Object.values(displayPreferenceLabelKeys).map((key) => [key, {}])
       ),
@@ -92,8 +108,13 @@ export async function loadUserSettings(parent: PreloadDataAsync) {
     []
   )
 
+  const contentWarningPreferences = locals
+    ? await userContentWarningTagsGet(getRequestContext(locals))
+    : []
+
   return {
     ...parentData,
+    contentWarningPreferences,
     displaySettingsForm,
     passwordChangeForm,
     internationalization,
@@ -164,6 +185,43 @@ export const userDisplaySettingsSchema = object({
   colorScheme: picklist(["system", "light", "dark"]),
   fontPreference: picklist(["default", "open-dyslexic"])
 })
+
+export async function userContentWarningTagSetAction({
+  request,
+  cookies,
+  locals
+}: RequestEvent) {
+  const formData = await request.formData()
+  const tag = String(formData.get("tag") ?? "").trim()
+  const mode = String(formData.get("mode") ?? "")
+  if (!tag || (mode !== "warn" && mode !== "hide")) {
+    return fail(400, { message: "Choose a tag and warning mode." })
+  }
+  try {
+    requireActionSession(await authGetSession(cookies.get("wikijump_token")))
+    await userContentWarningTagSet(tag, mode, getRequestContext(locals))
+    return { contentWarningSaved: true }
+  } catch (error) {
+    return failForActionError(error, {})
+  }
+}
+
+export async function userContentWarningTagDeleteAction({
+  request,
+  cookies,
+  locals
+}: RequestEvent) {
+  const formData = await request.formData()
+  const tag = String(formData.get("tag") ?? "").trim()
+  if (!tag) return fail(400, { message: "Choose a tag to remove." })
+  try {
+    requireActionSession(await authGetSession(cookies.get("wikijump_token")))
+    await userContentWarningTagDelete(tag, getRequestContext(locals))
+    return { contentWarningRemoved: true }
+  } catch (error) {
+    return failForActionError(error, {})
+  }
+}
 
 export async function userLocaleSwitchAction({
   request,

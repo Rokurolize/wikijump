@@ -26,6 +26,7 @@ use crate::models::session::Model as SessionModel;
 use crate::models::site::Model as SiteModel;
 use crate::models::user::Model as WikijumpUserModel;
 use crate::services::DataFormEditor;
+use crate::services::content_warning::ContentWarningPageMatches;
 use crate::services::membership::MembershipBrowserAction;
 use crate::services::page_lock::PageLockStatus;
 use crate::services::page_meta_tag::PageMetaTag;
@@ -133,6 +134,8 @@ pub enum GetPageViewOutput {
         rate_actions: Option<RateBrowserActionRegistry>,
         #[serde(default)]
         membership_actions: Vec<MembershipBrowserAction>,
+        #[serde(default)]
+        content_warning_matches: ContentWarningPageMatches,
         #[serde(default)]
         page_lock_status: Option<PageLockStatus>,
         #[serde(default)]

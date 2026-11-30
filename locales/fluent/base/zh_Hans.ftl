@@ -400,3 +400,16 @@ user-display-preferences =
 chrome-locale-switcher =
   .label = 显示语言
   .switch = 切换语言
+
+user-content-warning-settings = 内容警告
+  .note = 此私有列表中的标签只影响您自己的浏览。警告页面会显示提示；隐藏页面会从您查看的列表中省略。
+  .tag = 标签
+  .mode = 模式
+  .warn = 警告
+  .hide = 隐藏
+  .add = 保存标签
+  .remove = 移除
+  .empty = 尚未保存内容警告标签。
+
+wiki-page-content-warning = 内容警告：此页面带有标签 { $tags }。
+wiki-page-content-warning-dismiss = 关闭内容警告

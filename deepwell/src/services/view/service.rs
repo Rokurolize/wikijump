@@ -45,6 +45,7 @@ use crate::models::page_revision::Model as PageRevisionModel;
 use crate::models::site::{self, Entity as Site};
 use crate::services::ServiceContext;
 use crate::services::blueprint::{BlueprintPageType, GetBlueprintPageOutput};
+use crate::services::content_warning::ContentWarningPreferenceService;
 use crate::services::data_form::{
     load_data_form_definitions, load_wikidot_data_form_pagepaths,
     parse_observed_wikidot_data_form_values,
@@ -1651,6 +1652,14 @@ impl ViewService {
                 )
                 .await
                 .or_raise(make_error)?;
+                let content_warning_matches =
+                    ContentWarningPreferenceService::page_matches(
+                        ctx,
+                        user_session.as_ref().map(|session| session.user.user_id),
+                        &page_revision.tags,
+                    )
+                    .await
+                    .or_raise(make_error)?;
                 GetPageViewOutput::Found {
                     options: Box::new(options),
                     page,
@@ -1665,6 +1674,7 @@ impl ViewService {
                     legacy_actions,
                     rate_actions,
                     membership_actions,
+                    content_warning_matches,
                     page_lock_status: Some(page_lock_status),
                     theme_previewer_no_ui,
                     theme_previewer_blank,

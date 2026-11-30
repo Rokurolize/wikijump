@@ -401,3 +401,16 @@ user-display-preferences =
 chrome-locale-switcher =
   .label = 표시 언어
   .switch = 언어 전환
+
+user-content-warning-settings = 콘텐츠 경고
+  .note = 이 비공개 목록의 태그는 본인의 열람에만 적용됩니다. 경고 페이지에는 알림을 표시하고 숨김 페이지는 본인이 보는 목록에서 제외합니다.
+  .tag = 태그
+  .mode = 모드
+  .warn = 경고
+  .hide = 숨기기
+  .add = 태그 저장
+  .remove = 제거
+  .empty = 저장된 콘텐츠 경고 태그가 없습니다.
+
+wiki-page-content-warning = 콘텐츠 경고: 이 페이지에는 태그 { $tags }가 있습니다.
+wiki-page-content-warning-dismiss = 콘텐츠 경고 닫기
