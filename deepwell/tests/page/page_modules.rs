@@ -9098,19 +9098,18 @@ async fn listrevisions_visibility_hidden_deleted_and_lifecycle_rows() {
         },
     )
     .await;
-    PageRevisionService::update(
-        runner.context(),
-        deepwell::services::page_revision::UpdatePageRevision {
-            site_id,
-            page_id: hidden_page,
-            revision_id: hidden_create_revision,
-            user_id: ADMIN_USER_ID,
-            ip_address: common::IP_ADDRESS,
-            hidden: vec![str!("title")],
-        },
-    )
-    .await
-    .expect("ListRevisions hidden revision should update");
+    run_endpoint!(
+        runner,
+        page_revision_edit,
+        json!({
+            "site_id": site_id,
+            "page_id": hidden_page,
+            "revision_id": hidden_create_revision,
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+            "hidden": ["title"],
+        }),
+    );
 
     let (deleted_page, mut deleted_revision) = create_listrevisions_test_page(
         &mut runner,
@@ -9332,6 +9331,8 @@ async fn listrevisions_scan_bound_crosses_batches_and_enforces_the_cap() {
                 "[[module ListRevisions name=\"{PRIVATE_SLUG}\" perPage=\"20\"]]Z%%revision_number%%;[[/module]]\n\n",
                 "CAP_END"
             ),
+            TARGET_SLUG = TARGET_SLUG,
+            PRIVATE_SLUG = PRIVATE_SLUG,
         ),
         Vec::new(),
     )
