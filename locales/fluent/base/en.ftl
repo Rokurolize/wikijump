@@ -415,3 +415,13 @@ user-display-preferences =
 chrome-locale-switcher =
   .label = Display language
   .switch = Switch language
+
+user-content-warning-settings = Content warnings
+  .note = Tags in this private list affect only your own browsing. Warned pages show a notice; hidden pages are omitted from listings you view.
+  .tag = Tag
+  .mode = Mode
+  .warn = Warn
+  .hide = Hide
+  .add = Save tag
+  .remove = Remove
+  .empty = No content-warning tags are saved.

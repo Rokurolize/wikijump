@@ -262,3 +262,6 @@ wiki-page-banned = + Twoje konto jest zbanowane
     Twoje konto jest obecnie zbanowane w tej witrynie, a jej ustawienia nie pozwalają zbanowanym użytkownikom przeglądać strony.
 
 wiki-page-no-render = Treść nie została wyświetlona.
+
+wiki-page-content-warning = Ostrzeżenie o treści: ta strona ma tag { $tags }.
+wiki-page-content-warning-dismiss = Zamknij ostrzeżenie o treści

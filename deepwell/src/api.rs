@@ -821,6 +821,15 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("user_edit", user_edit);
     register!("user_password_change", user_password_change);
     register!("user_delete", user_delete);
+    register!(
+        "user_content_warning_tags_get",
+        user_content_warning_tags_get
+    );
+    register!("user_content_warning_tag_set", user_content_warning_tag_set);
+    register!(
+        "user_content_warning_tag_delete",
+        user_content_warning_tag_delete
+    );
     register!("user_add_name_change", user_add_name_change);
 
     // Contacts

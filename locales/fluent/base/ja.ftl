@@ -415,3 +415,13 @@ user-display-preferences =
 chrome-locale-switcher =
   .label = 表示言語
   .switch = 言語を切り替える
+
+user-content-warning-settings = コンテンツ警告
+  .note = この非公開リストのタグは自分の閲覧だけに適用されます。警告対象のページには通知を表示し、非表示対象のページは自分が見る一覧から除きます。
+  .tag = タグ
+  .mode = モード
+  .warn = 警告
+  .hide = 非表示
+  .add = タグを保存
+  .remove = 削除
+  .empty = 保存済みのコンテンツ警告タグはありません。

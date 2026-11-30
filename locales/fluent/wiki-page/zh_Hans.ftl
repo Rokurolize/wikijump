@@ -259,3 +259,6 @@ wiki-page-banned = + 您已经被封禁
     您已经被本站封禁，而本站设定并不允许被封禁用户访问页面。
 
 wiki-page-no-render = 内容停止显示。
+
+wiki-page-content-warning = 内容警告：此页面带有标签 { $tags }。
+wiki-page-content-warning-dismiss = 关闭内容警告

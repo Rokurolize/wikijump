@@ -415,3 +415,13 @@ user-display-preferences =
 chrome-locale-switcher =
   .label = Język interfejsu
   .switch = Zmień język
+
+user-content-warning-settings = Ostrzeżenia o treści
+  .note = Tagi z tej prywatnej listy wpływają tylko na twoje przeglądanie. Ostrzegane strony pokazują powiadomienie, a ukrywane strony są pomijane na przeglądanych przez ciebie listach.
+  .tag = Tag
+  .mode = Tryb
+  .warn = Ostrzegaj
+  .hide = Ukrywaj
+  .add = Zapisz tag
+  .remove = Usuń
+  .empty = Nie zapisano tagów ostrzeżeń o treści.

@@ -202,6 +202,17 @@ export interface Locales {
   "user-display-preferences.font": string
   "user-display-preferences.font-default": string
   "user-display-preferences.font-open-dyslexic": string
+  "user-content-warning-settings": string
+  "user-content-warning-settings.note": string
+  "user-content-warning-settings.tag": string
+  "user-content-warning-settings.mode": string
+  "user-content-warning-settings.warn": string
+  "user-content-warning-settings.hide": string
+  "user-content-warning-settings.add": string
+  "user-content-warning-settings.remove": string
+  "user-content-warning-settings.empty": string
+  "wiki-page-content-warning": string
+  "wiki-page-content-warning-dismiss": string
   "user-display-preferences.font-open-dyslexic-note": string
   "chrome-locale-switcher.label": string
   "chrome-locale-switcher.switch": string

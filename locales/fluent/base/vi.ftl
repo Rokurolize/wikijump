@@ -415,3 +415,13 @@ user-display-preferences =
 chrome-locale-switcher =
   .label = Ngôn ngữ hiển thị
   .switch = Chuyển ngôn ngữ
+
+user-content-warning-settings = Cảnh báo nội dung
+  .note = Các thẻ trong danh sách riêng tư này chỉ ảnh hưởng đến việc duyệt của chính bạn. Trang được cảnh báo sẽ hiển thị thông báo; trang bị ẩn sẽ không xuất hiện trong các danh sách bạn xem.
+  .tag = Thẻ
+  .mode = Chế độ
+  .warn = Cảnh báo
+  .hide = Ẩn
+  .add = Lưu thẻ
+  .remove = Gỡ
+  .empty = Chưa có thẻ cảnh báo nội dung nào được lưu.

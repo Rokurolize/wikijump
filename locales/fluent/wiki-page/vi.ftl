@@ -262,3 +262,6 @@ wiki-page-banned = + Bạn đã bị cấm
     Bạn hiện đang bị cấm khỏi trang web này, và cài đặt của trang web không cho phép người dùng bị cấm xem các trang.
 
 wiki-page-no-render = Không hiển thị nội dung.
+
+wiki-page-content-warning = Cảnh báo nội dung: trang này có thẻ { $tags }.
+wiki-page-content-warning-dismiss = Đóng cảnh báo nội dung

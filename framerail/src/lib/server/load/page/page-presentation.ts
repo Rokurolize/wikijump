@@ -82,6 +82,10 @@ const foundPageTranslateKeys = (
       date: new Date(updatedAt).toLocaleString(toIntlLocales(locales)),
       days: daysDiff
     },
+    "wiki-page-content-warning": {
+      tags: (response.data.content_warning_matches?.warned_tags ?? []).join(", ")
+    },
+    "wiki-page-content-warning-dismiss": {},
     "wiki-page-attributions": {},
     "wiki-page-attribution-kind.author": {},
     "wiki-page-attribution-kind.rewrite": {},

@@ -12,7 +12,7 @@
 
   import type { PageProps } from "./$types"
 
-  let { data }: PageProps = $props()
+  let { data, form: actionData }: PageProps = $props()
   let savedLocales = $state(
     untrack(() => [...(data.displaySettingsForm.data.locales ?? ["en"])])
   )
@@ -216,6 +216,63 @@
   </div>
 </form>
 
+<h2 id="user-content-warning-heading">
+  {data.internationalization?.["user-content-warning-settings"]}
+</h2>
+<section
+  id="user-content-warning-settings"
+  aria-labelledby="user-content-warning-heading"
+>
+  <p class="settings-note">
+    {data.internationalization?.["user-content-warning-settings.note"]}
+  </p>
+  <form action="?/contentWarningSet" method="POST" class="content-warning-add-form">
+    <label for="content-warning-tag">
+      {data.internationalization?.["user-content-warning-settings.tag"]}
+    </label>
+    <input id="content-warning-tag" name="tag" maxlength="256" required />
+    <label for="content-warning-mode">
+      {data.internationalization?.["user-content-warning-settings.mode"]}
+    </label>
+    <select id="content-warning-mode" name="mode">
+      <option value="warn">
+        {data.internationalization?.["user-content-warning-settings.warn"]}
+      </option>
+      <option value="hide">
+        {data.internationalization?.["user-content-warning-settings.hide"]}
+      </option>
+    </select>
+    <button class="action-button button-save clickable" type="submit">
+      {data.internationalization?.["user-content-warning-settings.add"]}
+    </button>
+  </form>
+  {#if actionData?.message}
+    <p role="alert">{actionData.message}</p>
+  {/if}
+  {#if data.contentWarningPreferences.length === 0}
+    <p>{data.internationalization?.["user-content-warning-settings.empty"]}</p>
+  {:else}
+    <ul class="content-warning-preference-list">
+      {#each data.contentWarningPreferences as preference (preference.tag)}
+        <li>
+          <span class="content-warning-tag">{preference.tag}</span>
+          <span>
+            {preference.mode === "warn"
+              ? data.internationalization?.["user-content-warning-settings.warn"]
+              : data.internationalization?.["user-content-warning-settings.hide"]}
+          </span>
+          <form action="?/contentWarningDelete" method="POST">
+            <input type="hidden" name="tag" value={preference.tag} />
+            <button class="action-button button-cancel clickable" type="submit">
+              {data.internationalization?.["user-content-warning-settings.remove"]}
+            </button>
+          </form>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</section>
+
 <h2 id="user-password-heading">Change password</h2>
 <form
   id="user-password-form"
@@ -330,7 +387,8 @@
   }
 
   #user-settings-form,
-  #user-password-form {
+  #user-password-form,
+  #user-content-warning-settings {
     display: grid;
     gap: 0.75rem;
     max-width: 40rem;
@@ -363,6 +421,26 @@
 
   .locale-preference span {
     flex: 1;
+  }
+
+  .content-warning-add-form,
+  .content-warning-preference-list li {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .content-warning-preference-list {
+    display: grid;
+    gap: 0.5rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .content-warning-tag {
+    font-weight: bold;
   }
 
   .visually-hidden {
