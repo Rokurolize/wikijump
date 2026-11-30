@@ -129,6 +129,8 @@ struct ListRevisionsRow {
     slug: String,
     tags: Vec<String>,
     preview: Option<String>,
+    override_title: Option<String>,
+    override_description: Option<String>,
     latest_revision_id: i64,
     page_category_id: i64,
     current_slug: String,
@@ -703,7 +705,8 @@ fn build_list_revisions_query(
     let sql = format!(
         "SELECT pr.revision_id, pr.revision_type, pr.created_at, pr.revision_number, \
                 pr.page_id, pr.site_id, pr.user_id, pr.changes, pr.comments, pr.title, \
-                pr.slug, pr.tags, pr.preview, p.latest_revision_id, p.page_category_id, \
+                pr.slug, pr.tags, pr.preview, pr.override_title, pr.override_description, \
+                p.latest_revision_id, p.page_category_id, \
                 p.slug AS current_slug, wikidot_user.name AS wikidot_user_name, \
                 wikidot_user.slug AS wikidot_user_slug, local_user.name AS local_user_name, \
                 local_user.slug AS local_user_slug \
@@ -1005,6 +1008,8 @@ fn render_list_revisions_row(
         page_revision_id: Some(row.revision_id),
         tags: Some(row.tags.clone()),
         preview: row.preview.clone(),
+        override_title: row.override_title.clone(),
+        override_description: row.override_description.clone(),
         created_at: Some(row.created_at.into()),
         created_by: Some(row.user_id),
         updated_at: Some(row.created_at.into()),
