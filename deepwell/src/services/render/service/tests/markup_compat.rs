@@ -1050,23 +1050,22 @@ fn mailto_enabled_setting_controls_detected_email_links() {
     let result = ftml::parse(&tokens, &page_info, &settings);
     let (tree, _) = result.into();
     let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    let rendered =
-        RenderService::restore_protected_generated_wikidot_compat_html(rendered, &fragments);
+    let rendered = RenderService::restore_protected_generated_wikidot_compat_html(
+        rendered, &fragments,
+    );
 
     let site = wikidot_site("email-test-site", Some("email-test.wikidot.com"));
     let config = Config::integration_testing();
 
-    let mailto_on = RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
-        &rendered,
-        Some(&site),
-        &config,
-        false,
-        &[],
-    );
-    assert!(
-        mailto_on.contains(r#"class="wiki-email""#),
-        "{mailto_on}"
-    );
+    let mailto_on =
+        RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
+            &rendered,
+            Some(&site),
+            &config,
+            false,
+            &[],
+        );
+    assert!(mailto_on.contains(r#"class="wiki-email""#), "{mailto_on}");
     assert!(
         !mailto_on.contains(r#">test@example.com</a>"#),
         "{mailto_on}"
@@ -1074,25 +1073,17 @@ fn mailto_enabled_setting_controls_detected_email_links() {
 
     let mut site_off = site.clone();
     site_off.mailto_enabled = false;
-    let mailto_off = RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
-        &rendered,
-        Some(&site_off),
-        &config,
-        false,
-        &[],
-    );
-    assert!(
-        !mailto_off.contains("mailto:"),
-        "{mailto_off}"
-    );
-    assert!(
-        !mailto_off.contains("wiki-email"),
-        "{mailto_off}"
-    );
-    assert!(
-        mailto_off.contains("test@example.com"),
-        "{mailto_off}"
-    );
+    let mailto_off =
+        RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
+            &rendered,
+            Some(&site_off),
+            &config,
+            false,
+            &[],
+        );
+    assert!(!mailto_off.contains("mailto:"), "{mailto_off}");
+    assert!(!mailto_off.contains("wiki-email"), "{mailto_off}");
+    assert!(mailto_off.contains("test@example.com"), "{mailto_off}");
 }
 
 #[test]
@@ -1107,20 +1098,22 @@ fn mailto_disabled_preserves_explicit_mailto_links() {
     let result = ftml::parse(&tokens, &page_info, &settings);
     let (tree, _) = result.into();
     let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    let rendered =
-        RenderService::restore_protected_generated_wikidot_compat_html(rendered, &fragments);
+    let rendered = RenderService::restore_protected_generated_wikidot_compat_html(
+        rendered, &fragments,
+    );
 
     let mut site = wikidot_site("email-test-site", Some("email-test.wikidot.com"));
     site.mailto_enabled = false;
     let config = Config::integration_testing();
 
-    let output = RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
-        &rendered,
-        Some(&site),
-        &config,
-        false,
-        &[],
-    );
+    let output =
+        RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
+            &rendered,
+            Some(&site),
+            &config,
+            false,
+            &[],
+        );
     assert!(
         output.contains(r#"href="mailto:test@example.com""#),
         "{output}"

@@ -71,7 +71,10 @@ impl RenderService {
         let mut parts = encoded_address.split('|');
         let reversed_domain = parts.next()?;
         let reversed_local = parts.next()?;
-        if parts.next().is_some() || reversed_domain.is_empty() || reversed_local.is_empty() {
+        if parts.next().is_some()
+            || reversed_domain.is_empty()
+            || reversed_local.is_empty()
+        {
             return None;
         }
 
@@ -99,7 +102,8 @@ impl RenderService {
             .replace_all(html, |captures: &regex::Captures<'_>| {
                 let visible_email = captures.get(2).map_or("", |m| m.as_str());
                 let visible_email = decode_wikidot_email_html_entities(visible_email);
-                let (email, trailing) = Self::split_trailing_email_punctuation(&visible_email);
+                let (email, trailing) =
+                    Self::split_trailing_email_punctuation(&visible_email);
                 format!(
                     "{}{}",
                     super::escape_list_pages_html_text(email),
@@ -113,8 +117,12 @@ impl RenderService {
                 let body = captures.name("body").map_or("", |mtch| mtch.as_str());
                 if let Some(label) = Self::decode_wikidot_email_obfuscated_body(body) {
                     super::escape_list_pages_html_text(&label)
-                } else if let Some(recovered) = Self::recover_reversed_wikidot_email_body(body) {
-                    if let Some(label) = Self::decode_wikidot_email_obfuscated_body(&recovered) {
+                } else if let Some(recovered) =
+                    Self::recover_reversed_wikidot_email_body(body)
+                {
+                    if let Some(label) =
+                        Self::decode_wikidot_email_obfuscated_body(&recovered)
+                    {
                         super::escape_list_pages_html_text(&label)
                     } else {
                         format!("<span>{body}</span>")
