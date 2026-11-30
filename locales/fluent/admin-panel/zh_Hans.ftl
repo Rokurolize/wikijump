@@ -79,6 +79,11 @@ admin-mailto =
   .enabled-description = 控制本网站检测到的电子邮件地址是否转换为可点击的 mailto 链接。作者明确编写的 mailto 链接不受影响。
   .enabled-toggle = 将检测到的电子邮件地址转换为 mailto 链接
   .enabled-submit = 保存邮件链接设置
+admin-access-policy =
+  .cross-site-includes-heading = 跨站点包含
+  .cross-site-includes-description = 控制其他站点是否可以通过跨站点包含嵌入此站点的页面。
+  .cross-site-includes-label = 阻止其他站点跨站点包含此站点的页面
+  .cross-site-includes-save = 保存
 
 admin-filters =
     .heading = 内容过滤器

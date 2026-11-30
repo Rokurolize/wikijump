@@ -79,6 +79,11 @@ admin-mailto =
   .enabled-description = 이 사이트에서 감지된 이메일 주소를 클릭 가능한 mailto 링크로 변환할지 여부를 제어합니다. 작성자가 명시적으로 작성한 mailto 링크는 영향을 받지 않습니다.
   .enabled-toggle = 감지된 이메일 주소를 mailto 링크로 변환
   .enabled-submit = 이메일 링크 설정 저장
+admin-access-policy =
+  .cross-site-includes-heading = 교차 사이트 포함
+  .cross-site-includes-description = 다른 사이트가 교차 사이트 포함으로 이 사이트의 페이지를 삽입할 수 있는지 제어합니다.
+  .cross-site-includes-label = 이 사이트 페이지의 교차 사이트 포함 차단
+  .cross-site-includes-save = 저장
 
 admin-filters =
     .heading = 콘텐츠 필터

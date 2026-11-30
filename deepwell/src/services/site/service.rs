@@ -372,6 +372,8 @@ impl SiteService {
             forum_enabled: Set(true),
             mailto_enabled: Set(true),
             forum_signatures_enabled: Set(true),
+            block_cross_site_includes: Set(false),
+f503579281 (feat: block cross-site includes per source site (issue #2952))
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -790,6 +792,11 @@ impl SiteService {
             if let Maybe::Set(value) = input.forum_enabled {
                 previous_fields.forum_enabled = Maybe::Set(site.forum_enabled);
                 changed_fields.forum_enabled = Maybe::Set(value);
+            if let Maybe::Set(value) = input.block_cross_site_includes {
+                previous_fields.block_cross_site_includes =
+                    Maybe::Set(site.block_cross_site_includes);
+                changed_fields.block_cross_site_includes = Maybe::Set(value);
+f503579281 (feat: block cross-site includes per source site (issue #2952))
             }
 
             if let Maybe::Set(value) = input.mailto_enabled {
@@ -984,6 +991,9 @@ impl SiteService {
 
         if let Maybe::Set(forum_enabled) = input.forum_enabled {
             model.forum_enabled = Set(forum_enabled);
+        if let Maybe::Set(block_cross_site_includes) = input.block_cross_site_includes {
+            model.block_cross_site_includes = Set(block_cross_site_includes);
+f503579281 (feat: block cross-site includes per source site (issue #2952))
         }
 
         if let Maybe::Set(mailto_enabled) = input.mailto_enabled {

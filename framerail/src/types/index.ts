@@ -70,6 +70,10 @@ export interface Locales {
   "admin-forum.signatures-enabled-toggle": string
   "admin-forum.signatures-enabled-submit": string
   "admin-forum.signatures-disabled-notice": string
+  "admin-access-policy.cross-site-includes-heading": string
+  "admin-access-policy.cross-site-includes-description": string
+  "admin-access-policy.cross-site-includes-label": string
+  "admin-access-policy.cross-site-includes-save": string
   "admin-filters.heading": string
   "admin-filters.description": string
   "admin-filters.scope": string

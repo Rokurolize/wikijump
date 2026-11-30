@@ -50,6 +50,8 @@ import {
   siteForumEnabledUpdate,
   siteMailtoEnabledUpdate,
   siteForumSignaturesEnabledUpdate,
+  siteBlockCrossSiteIncludesUpdate,
+f503579281 (feat: block cross-site includes per source site (issue #2952))
   siteForumNestingUpdate,
   siteIconsUpdate,
   siteMembershipUpdate,
@@ -236,6 +238,11 @@ export async function loadAdminPage(
       "admin-forum.signatures-enabled-toggle": {},
       "admin-forum.signatures-enabled-submit": {},
       "admin-forum.signatures-disabled-notice": {},
+      "admin-access-policy.cross-site-includes-heading": {},
+      "admin-access-policy.cross-site-includes-description": {},
+      "admin-access-policy.cross-site-includes-label": {},
+      "admin-access-policy.cross-site-includes-save": {},
+f503579281 (feat: block cross-site includes per source site (issue #2952))
       "admin-filters.heading": {},
       "admin-filters.description": {},
       "admin-filters.scope": {},
@@ -875,6 +882,45 @@ export async function banSearchSettingsAction({
       session.user_id,
       getClientAddress(),
       form.banSearchEnabled,
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function crossSiteIncludesSettingsAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    expectedSettingsRevision: submittedInteger(data, "expectedSettingsRevision"),
+    blockCrossSiteIncludes: data.get("blockCrossSiteIncludes") === "on"
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to manage site settings"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const session = requireActionSession(await authGetSession(sessionToken))
+    if (form.expectedSettingsRevision < 0) {
+      return fail(400, { ...form, message: "Invalid cross-site include settings." })
+    }
+    const res = await siteBlockCrossSiteIncludesUpdate(
+      siteId,
+      form.expectedSettingsRevision,
+      session.user_id,
+      getClientAddress(),
+      form.blockCrossSiteIncludes,
       { sessionToken, siteId }
     )
     return { ...form, res }

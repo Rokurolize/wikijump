@@ -39,6 +39,10 @@
     $form.expectedSettingsRevision = data.site.settings_revision
     $form.accessPolicy = data.site_settings.access_policy ?? "open"
   })
+
+  function label(key: string): string {
+    return (data.internationalization as Record<string, string>)[key] ?? key
+  }
 </script>
 
 <section id="wikidot-access-policy-settings" class="admin-section">
@@ -59,4 +63,32 @@
       <button type="submit">Save access policy</button>
     </div>
   </form>
+
+  <div class="cross-site-includes-settings">
+    <h3>{label("admin-access-policy.cross-site-includes-heading")}</h3>
+    <p>{label("admin-access-policy.cross-site-includes-description")}</p>
+    <form class="editor" action="?/crossSiteIncludesSettings" method="POST">
+      <input name="siteId" type="hidden" value={data.site.site_id} />
+      <input
+        name="expectedSettingsRevision"
+        type="hidden"
+        value={data.site.settings_revision}
+      />
+      <label class="checkbox-label" for="block-cross-site-includes">
+        <input
+          id="block-cross-site-includes"
+          name="blockCrossSiteIncludes"
+          type="checkbox"
+          value="on"
+          checked={data.site_settings.block_cross_site_includes}
+        />
+        {label("admin-access-policy.cross-site-includes-label")}
+      </label>
+      <div class="action-row">
+        <button type="submit">
+          {label("admin-access-policy.cross-site-includes-save")}
+        </button>
+      </div>
+    </form>
+  </div>
 </section>

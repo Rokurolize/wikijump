@@ -79,6 +79,11 @@ admin-mailto =
   .enabled-description = Control whether detected email addresses on this site become clickable mailto links. Explicit mailto links written by authors are not affected.
   .enabled-toggle = Convert detected email addresses to mailto links
   .enabled-submit = Save email link settings
+admin-access-policy =
+  .cross-site-includes-heading = Cross-site includes
+  .cross-site-includes-description = Control whether other sites can embed pages from this site with cross-site includes.
+  .cross-site-includes-label = Block cross-site includes of this site's pages
+  .cross-site-includes-save = Save
 
 admin-filters =
     .heading = Content filters
