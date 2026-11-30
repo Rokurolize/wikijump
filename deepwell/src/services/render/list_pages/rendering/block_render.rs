@@ -538,55 +538,8 @@ impl RenderService {
             || current_page_only
             || prefetched_pages.is_some()
             || link_to_has_no_viewable_targets;
-        let exact_total_from_scan = if template.uses_total() {
-            if let Some(total) = listing_cache.exact_total(&total_match_key) {
-                Some(total)
-            } else if !rows_are_complete_without_query {
-                let total = {
-                    let total_query = list_pages_total_query(&query, exact_visible_tags);
-                    let target_count = MAX_LISTPAGES_RENDER_SCAN_ROWS as usize;
-                    let found = if relative_range.is_none() {
-                        RenderRuntime::for_viewer(ctx, viewer_user_id)
-                            .find_viewable_count_pages_rows_unordered(
-                                total_query,
-                                target_count,
-                                permission_cache,
-                            )
-                            .await?
-                    } else {
-                        RenderRuntime::for_viewer(ctx, viewer_user_id)
-                            .find_viewable_count_pages_rows(
-                                total_query,
-                                target_count,
-                                permission_cache,
-                            )
-                            .await?
-                    };
-                    if page_query_cap_requires_original_module(&found.metadata)
-                        || !found.sample.is_complete()
-                    {
-                        return Ok(ListPagesBlockRenderResult::PreserveOriginal(
-                            "exact total scan incomplete",
-                        ));
-                    }
-                    select_list_pages_matched_rows(
-                        found.sample.into_pages().pages,
-                        exact_visible_tags,
-                        &current_visible_tags,
-                        relative_range,
-                        current_page_id,
-                        exclude_current_page,
-                    )
-                    .len()
-                };
-                listing_cache.cache_exact_total(total_match_key.clone(), total);
-                Some(total)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let scan_target_usize = scan_target.min(usize::MAX as u64) as usize;
+        let mut row_scan_exhausted = false;
         let pages = if zero_page_size
             || current_page_date_missing
             || votes_equal_current_zero_votes
@@ -630,12 +583,13 @@ impl RenderService {
                 cached.metadata.clone(),
                 cached.view_permission_filtering_applied,
             ));
+            row_scan_exhausted = cached.scan_exhausted;
             cached.pages
         } else {
             let found = RenderRuntime::for_viewer(ctx, viewer_user_id)
                 .find_viewable_list_pages_rows(
-                    query,
-                    scan_target.min(usize::MAX as u64) as usize,
+                    query.clone(),
+                    scan_target_usize,
                     permission_cache,
                     Some(score_filter_cache),
                 )
@@ -645,6 +599,8 @@ impl RenderService {
                     "page-query scan cap exceeded",
                 ));
             }
+            row_scan_exhausted =
+                found.scan_complete && found.pages.pages.len() < scan_target_usize;
             list_pages_metadata = Some((
                 found.metadata.clone(),
                 found.view_permission_filtering_applied,
@@ -656,6 +612,7 @@ impl RenderService {
                     metadata: found.metadata.clone(),
                     view_permission_filtering_applied: found
                         .view_permission_filtering_applied,
+                    scan_exhausted: row_scan_exhausted,
                 },
             );
             found.pages
@@ -687,6 +644,57 @@ impl RenderService {
             exclude_current_page,
         );
         let total_matched = all_matched_pages.len();
+        let exact_total_from_scan = if template.uses_total()
+            && !rows_are_complete_without_query
+        {
+            if row_scan_exhausted {
+                Some(total_matched)
+            } else if let Some(total) = listing_cache.exact_total(&total_match_key) {
+                Some(total)
+            } else {
+                let total = {
+                    let total_query = list_pages_total_query(&query, exact_visible_tags);
+                    let target_count = MAX_LISTPAGES_RENDER_SCAN_ROWS as usize;
+                    let found = if relative_range.is_none() {
+                        RenderRuntime::for_viewer(ctx, viewer_user_id)
+                            .find_viewable_count_pages_rows_unordered(
+                                total_query,
+                                target_count,
+                                permission_cache,
+                            )
+                            .await?
+                    } else {
+                        RenderRuntime::for_viewer(ctx, viewer_user_id)
+                            .find_viewable_count_pages_rows(
+                                total_query,
+                                target_count,
+                                permission_cache,
+                            )
+                            .await?
+                    };
+                    if page_query_cap_requires_original_module(&found.metadata)
+                        || !found.sample.is_complete()
+                    {
+                        return Ok(ListPagesBlockRenderResult::PreserveOriginal(
+                            "exact total scan incomplete",
+                        ));
+                    }
+                    select_list_pages_matched_rows(
+                        found.sample.into_pages().pages,
+                        exact_visible_tags,
+                        &current_visible_tags,
+                        relative_range,
+                        current_page_id,
+                        exclude_current_page,
+                    )
+                    .len()
+                };
+                listing_cache.cache_exact_total(total_match_key.clone(), total);
+                Some(total)
+            }
+        } else {
+            None
+        };
         let offset = if u64::from(offset) > 1_000 && (offset as usize) > total_matched {
             if url_page.unwrap_or(1) > 1 {
                 offset % (per_page as u32)

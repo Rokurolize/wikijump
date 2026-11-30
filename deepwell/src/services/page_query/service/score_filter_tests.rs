@@ -33,17 +33,15 @@ fn broad_score_filter_aggregates_site_votes_once() {
             .contains("page.page_id IN (SELECT filtered_score.page_id")
     );
     assert!(statement.sql.contains("WHERE scored_page.site_id = $1"));
-    assert!(
-            statement
-                .sql
-                .contains("GROUP BY scored_page.page_id, score_snapshot.imported_rating, score_category.rating_type, score_default_category.rating_type")
-        );
-    assert!(statement.sql.contains("score_vote.rating_system = 'stars'"));
-    assert!(
-        statement
-            .sql
-            .contains("score_vote.rating_system = 'points'")
-    );
+    assert_eq!(statement.sql.matches("FROM page_vote vote_page").count(), 1);
+    assert!(statement.sql.contains(
+        "AVG(vote_page.value) FILTER (WHERE vote_page.rating_system = 'stars')"
+    ));
+    assert!(statement.sql.contains(
+        "SUM(vote_page.value) FILTER (WHERE vote_page.rating_system = 'points')"
+    ));
+    assert!(statement.sql.contains("GROUP BY vote_page.page_id"));
+    assert!(!statement.sql.contains("GROUP BY scored_page.page_id"));
     assert!(statement.sql.contains(
         "WHERE filtered_score.effective_score >= $2 AND filtered_score.effective_score <= $3"
     ));
@@ -191,8 +189,30 @@ fn repeated_score_selectors_share_one_aggregate_and_preserve_bind_order() {
             .filter(score_selectors_condition(&selectors, plan))
             .build(DatabaseBackend::Postgres);
 
-        assert_eq!(statement.sql.matches("SUM(score_vote.value)").count(), 1);
-        assert_eq!(statement.sql.matches("AVG(score_vote.value)").count(), 1);
+        let vote_alias = if matches!(plan, ScoreFilterPlan::SiteWide { .. }) {
+            "vote_page"
+        } else {
+            "score_vote"
+        };
+        let expected_sum_count = if matches!(plan, ScoreFilterPlan::SiteWide { .. }) {
+            2
+        } else {
+            1
+        };
+        assert_eq!(
+            statement
+                .sql
+                .matches(&format!("SUM({vote_alias}.value)"))
+                .count(),
+            expected_sum_count
+        );
+        assert_eq!(
+            statement
+                .sql
+                .matches(&format!("AVG({vote_alias}.value)"))
+                .count(),
+            1
+        );
         assert_eq!(statement.sql.matches("FROM page scored_page").count(), 1);
         assert!(
             statement.sql.contains(expected_conditions),

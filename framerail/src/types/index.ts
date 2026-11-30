@@ -254,6 +254,18 @@ export interface Locales {
   "private-messages.error-subject": string
   "private-messages.error-body": string
   "private-messages.error-send": string
+  "site-blocks.heading": string
+  "site-blocks.description": string
+  "site-blocks.site-label": string
+  "site-blocks.site-help": string
+  "site-blocks.block": string
+  "site-blocks.unblock": string
+  "site-blocks.empty": string
+  "site-blocks.blocked": string
+  "site-blocks.unblocked": string
+  "site-blocks.error": string
+  "site-blocks.error-site": string
+  "site-blocks.error-member": string
   sidebar: string
   tags: string
   terminology: string

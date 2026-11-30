@@ -115,12 +115,24 @@ fn author_selectors_scope_first_revisions_to_the_queried_site() {
         (&not_any, "page.page_id NOT IN ("),
     ] {
         assert!(sql.contains(operator), "{sql}");
-        assert!(sql.contains("DISTINCT ON (pr.page_id)"), "{sql}");
+        assert!(!sql.contains("DISTINCT ON (pr.page_id)"), "{sql}");
+        assert!(sql.contains("first_author.revision_number = 0"), "{sql}");
         assert!(sql.contains("first_author.user_id IN ($1, $2)"), "{sql}");
-        assert!(sql.contains("pr.site_id = 6000000"), "{sql}");
+        assert!(sql.contains("first_author.site_id = 6000000"), "{sql}");
         assert!(!sql.contains("WHERE pr2.page_id = pr.page_id"), "{sql}");
         assert!(!sql.contains("pr.page_id = page.page_id"), "{sql}");
     }
+
+    let snapshot_names = [std::borrow::Cow::Owned("example-author".to_owned())];
+    let combined = sql(AuthorSelector::Any {
+        user_ids: &user_ids,
+        wikidot_snapshot_names: &snapshot_names,
+    });
+    assert!(combined.contains(" UNION ALL "), "{combined}");
+    assert!(
+        combined.contains("snapshot.page_id FROM wikidot_page_snapshot snapshot"),
+        "{combined}"
+    );
 }
 
 #[test]

@@ -315,7 +315,7 @@ async fn find_viewable_render_page_rows_uncached(
         let mut query = query;
         query.offset = 0;
         query.pagination.limit = Some(random_page_query_scan_limit(target_count));
-        let mut found = Box::pin(PageQueryService::find_with_metadata_cached(
+        let mut found = Box::pin(PageQueryService::find_with_metadata_cached_for_render(
             ctx,
             query,
             score_filter_cache.as_deref_mut(),
@@ -364,15 +364,17 @@ async fn find_viewable_render_page_rows_uncached(
         query.pagination.limit = Some(batch_limit);
 
         let found = if ignore_order {
-            Box::pin(PageQueryService::find_with_metadata_unordered_cached(
-                ctx,
-                query,
-                score_filter_cache.as_deref_mut(),
-                retain_score_filter_session.then_some(&mut score_filter_session),
-            ))
+            Box::pin(
+                PageQueryService::find_with_metadata_unordered_cached_for_render(
+                    ctx,
+                    query,
+                    score_filter_cache.as_deref_mut(),
+                    retain_score_filter_session.then_some(&mut score_filter_session),
+                ),
+            )
             .await?
         } else {
-            Box::pin(PageQueryService::find_with_metadata_cached(
+            Box::pin(PageQueryService::find_with_metadata_cached_for_render(
                 ctx,
                 query,
                 score_filter_cache.as_deref_mut(),

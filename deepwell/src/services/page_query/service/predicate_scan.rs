@@ -68,9 +68,7 @@ fn first_revision_author_sql(
     format!(
         "SELECT pr.page_id FROM page_revision pr WHERE pr.page_id = {page_id} \
          AND pr.user_id IN ({user_placeholders}) AND pr.site_id = {site_id} \
-         AND pr.revision_id = (SELECT pr2.revision_id FROM page_revision pr2 \
-         WHERE pr2.page_id = pr.page_id \
-         ORDER BY pr2.revision_number ASC, pr2.revision_id ASC LIMIT 1)"
+         AND pr.revision_number = 0"
     )
 }
 
@@ -222,15 +220,10 @@ pub(super) fn combined_predicate_condition(
                     AND (length(score_snapshot.meta_json ->> 'votes_count') < 19 \
                         OR score_snapshot.meta_json ->> 'votes_count' <= '9223372036854775807') \
                 THEN (score_snapshot.meta_json ->> 'votes_count')::bigint \
-                ELSE COUNT(score_vote.page_vote_id) FILTER (WHERE score_vote.from_wikidot = TRUE) \
-            END, 0) + COUNT(score_vote.page_vote_id) FILTER (WHERE score_vote.from_wikidot = FALSE) \
+                ELSE score_vote_totals.wikidot_vote_count \
+            END, 0) + COALESCE(score_vote_totals.native_vote_count, 0) \
             AS effective_votes",
         )
-    };
-    let votes_group_by = if votes.is_empty() {
-        String::new()
-    } else {
-        ", score_snapshot.meta_json".to_owned()
     };
 
     let score_column = if score.is_empty() {
@@ -239,8 +232,12 @@ pub(super) fn combined_predicate_condition(
         String::from(
             ", CASE \
                 WHEN COALESCE(score_category.rating_type, score_default_category.rating_type, 'plus_minus') = 'stars' \
-                THEN COALESCE(AVG(score_vote.value) FILTER (WHERE score_vote.rating_system = 'stars'), 0) \
-                ELSE COALESCE(score_snapshot.imported_rating, 0) + COALESCE(SUM(score_vote.value) FILTER (WHERE score_vote.rating_system = 'points' AND (score_snapshot.imported_rating IS NULL OR score_vote.from_wikidot = FALSE)), 0) \
+                THEN COALESCE(score_vote_totals.stars_average, 0) \
+                ELSE COALESCE(score_snapshot.imported_rating, 0) + COALESCE(CASE \
+                    WHEN score_snapshot.imported_rating IS NULL \
+                    THEN score_vote_totals.points_sum_unconditional \
+                    ELSE score_vote_totals.native_points_sum \
+                END, 0) \
             END AS effective_score",
         )
     };
@@ -258,13 +255,20 @@ pub(super) fn combined_predicate_condition(
                         AND score_default_category.slug = '_default' \
                     LEFT JOIN wikidot_page_snapshot score_snapshot \
                         ON score_snapshot.page_id = scored_page.page_id \
-                    LEFT JOIN page_vote score_vote \
-                        ON score_vote.page_id = scored_page.page_id \
-                        AND score_vote.deleted_at IS NULL \
-                        AND score_vote.disabled_at IS NULL \
-                    WHERE scored_page.site_id = $1 AND scored_page.deleted_at IS NULL \
-                    GROUP BY scored_page.page_id, score_snapshot.imported_rating{votes_group_by}, \
-                        score_category.rating_type, score_default_category.rating_type\
+                    LEFT JOIN (\
+                        SELECT vote_page.page_id, \
+                            AVG(vote_page.value) FILTER (WHERE vote_page.rating_system = 'stars') AS stars_average, \
+                            SUM(vote_page.value) FILTER (WHERE vote_page.rating_system = 'points') AS points_sum_unconditional, \
+                            SUM(vote_page.value) FILTER (WHERE vote_page.rating_system = 'points' AND vote_page.from_wikidot = FALSE) AS native_points_sum, \
+                            COUNT(*) FILTER (WHERE vote_page.from_wikidot = TRUE) AS wikidot_vote_count, \
+                            COUNT(*) FILTER (WHERE vote_page.from_wikidot = FALSE) AS native_vote_count \
+                        FROM page_vote vote_page \
+                        WHERE vote_page.deleted_at IS NULL \
+                            AND vote_page.disabled_at IS NULL \
+                        GROUP BY vote_page.page_id\
+                    ) score_vote_totals \
+                        ON score_vote_totals.page_id = scored_page.page_id \
+                    WHERE scored_page.site_id = $1 AND scored_page.deleted_at IS NULL\
                 ) computed WHERE {conditions}\
             )"
         ),
@@ -384,6 +388,7 @@ mod tests {
         assert!(sql.contains("computed.page_id IN (SELECT pr.page_id"));
         assert!(sql.contains("pr.user_id IN ($3, $4)"), "{sql}");
         assert!(sql.contains("pr.site_id = 6000006"));
+        assert!(sql.contains("pr.revision_number = 0"), "{sql}");
         assert_eq!(
             values,
             vec![

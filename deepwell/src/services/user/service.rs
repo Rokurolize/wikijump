@@ -2208,7 +2208,7 @@ fn check_user_name(config: &Config, slug: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn nfkc_email_eq(email: &str) -> SimpleExpr {
+pub(crate) fn nfkc_email_eq(email: &str) -> SimpleExpr {
     Expr::cust_with_values(
         "lower(normalize(email, nfkc)) = lower(normalize($1, nfkc))",
         [email.to_owned()],
