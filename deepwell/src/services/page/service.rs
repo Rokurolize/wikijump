@@ -403,6 +403,12 @@ WHERE page.site_id = $1
         .await
         .or_raise(make_error)?;
 
+        if PageLockService::is_seeded_system_page_slug(&slug) {
+            PageLockService::create_seeded_lock(ctx, site_id, page_id, ip_address)
+                .await
+                .or_raise(make_error)?;
+        }
+
         Ok(CreatePageOutput {
             site_id,
             page_id,
@@ -1845,6 +1851,16 @@ WHERE page.site_id = $1
         )
         .await
         .or_raise(make_error)?;
+
+        if PageLockService::is_seeded_system_page_slug(&slug)
+            && !PageLockService::active_lock_exists(ctx, page_id)
+                .await
+                .or_raise(make_error)?
+        {
+            PageLockService::create_seeded_lock(ctx, site_id, page_id, ip_address)
+                .await
+                .or_raise(make_error)?;
+        }
 
         Ok((output, slug).into())
     }
