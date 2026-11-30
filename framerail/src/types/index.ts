@@ -15,6 +15,7 @@ export interface Locales {
   "admin-members.joined": string
   "admin-members.join-state": string
   "admin-members.roles": string
+  "admin-members.staff-designation": string
   "admin-members.actions": string
   "admin-members.join-state-created-site": string
   "admin-members.join-state-self-joined": string

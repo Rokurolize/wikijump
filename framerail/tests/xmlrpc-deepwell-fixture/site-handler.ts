@@ -981,6 +981,7 @@ export const handleSiteRpc = ({
       "admin-members.joined": "Joined",
       "admin-members.join-state": "Join state",
       "admin-members.roles": "Roles",
+      "admin-members.staff-designation": "designation only",
       "admin-members.actions": "Actions",
       "admin-members.join-state-created-site": "Created the site",
       "admin-members.join-state-self-joined": "Self-joined",

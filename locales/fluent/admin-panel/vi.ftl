@@ -17,6 +17,7 @@ admin-members =
   .user = Người dùng
   .joined = Ngày tham gia
   .join-state = Trạng thái tham gia
+  .staff-designation = chỉ là danh hiệu
   .roles = Vai trò
   .actions = Thao tác
   .join-state-created-site = Đã tạo trang web

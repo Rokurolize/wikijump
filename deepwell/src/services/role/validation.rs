@@ -24,7 +24,6 @@ use unicode_normalization::UnicodeNormalization;
 
 const RESERVED_OPERATIONAL_ROLE_NAMES: &[&str] = &["root", "admin", "moderator", "staff"];
 
-// `staff` is reserved before the #2842 marker exists so a custom role cannot occupy that namespace first.
 pub fn normalize_role_name_for_reservation(name: &str) -> String {
     let normalized = name.nfkc().collect::<String>().to_lowercase();
     let mut output = String::with_capacity(normalized.len());

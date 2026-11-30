@@ -17,6 +17,7 @@ admin-members =
   .user = 사용자
   .joined = 가입일
   .join-state = 가입 상태
+  .staff-designation = 지정 표시(권한 없음)
   .roles = 역할
   .actions = 작업
   .join-state-created-site = 사이트를 만듦

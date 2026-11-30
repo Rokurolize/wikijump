@@ -66,6 +66,14 @@
         ]
     },
     {
+        "name": "staff",
+        "description": "Staff designation marker without inherent permissions",
+        "is-virtual": false,
+        "is-system": true,
+        "parent_role": "member",
+        "permissions": []
+    },
+    {
         "name": "guest",
         "description": "Virtual role for all non-members, including registered and anonymous users.",
         "is-virtual": true,

@@ -26,6 +26,7 @@ use strum_macros::{Display, EnumIter, EnumString, IntoStaticStr};
 #[strum(serialize_all = "kebab_case", ascii_case_insensitive)]
 pub enum SystemRole {
     Root,
+    Staff,
     Member,
     Guest,
     Registered,
