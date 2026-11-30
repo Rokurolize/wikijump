@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
+  import { SvelteURLSearchParams } from "svelte/reactivity"
 
   import type { SiteMemberAccepted } from "$lib/server/deepwell/membership"
   import type { PageProps } from "./$types"
@@ -32,6 +33,11 @@
     | "admin-members.previous"
     | "admin-members.next"
     | "admin-members.deleted-user"
+    | "admin-members.search-label"
+    | "admin-members.search-help"
+    | "admin-members.search-submit"
+    | "admin-members.search-clear"
+    | "admin-members.empty-search"
 
   function label(key: MemberLabelKey): string {
     return data.internationalization[key] ?? key
@@ -82,6 +88,16 @@
     Math.max(0, siteMembers.offset - siteMembers.limit)
   )
   const nextMembersOffset = $derived(siteMembers.offset + siteMembers.limit)
+  const membersSearch = $derived(data.membersSearch ?? "")
+
+  function membersPageHref(offset: number): string {
+    const params = new SvelteURLSearchParams()
+    if (membersSearch) params.set("membersSearch", membersSearch)
+    if (offset > 0) params.set("membersOffset", String(offset))
+    const query = params.toString()
+    const adminPath = resolve("-/admin")
+    return query ? `${adminPath}?${query}` : adminPath
+  }
 </script>
 
 {#if data.siteMembers !== null}
@@ -93,8 +109,34 @@
       </div>
     {/if}
 
+    <form class="member-search-form" action={resolve("-/admin")} method="GET">
+      <div class="member-search-controls">
+        <label class="member-search-label" for="member-roster-search">
+          {label("admin-members.search-label")}
+        </label>
+        <input
+          id="member-roster-search"
+          name="membersSearch"
+          type="search"
+          maxlength="200"
+          value={membersSearch}
+        />
+        <button type="submit">{label("admin-members.search-submit")}</button>
+        {#if membersSearch}
+          <a class="member-search-clear" href={resolve("-/admin")}>
+            {label("admin-members.search-clear")}
+          </a>
+        {/if}
+      </div>
+      <p class="member-search-help">{label("admin-members.search-help")}</p>
+    </form>
+
     {#if siteMembers.members.length === 0}
-      <p>{label("admin-members.empty")}</p>
+      <p>
+        {membersSearch
+          ? label("admin-members.empty-search")
+          : label("admin-members.empty")}
+      </p>
     {:else}
       <div class="member-pagination">
         <span>
@@ -103,12 +145,14 @@
         </span>
         <span class="member-pagination-links">
           {#if hasPreviousMembers}
-            <a href="{resolve('-/admin')}?membersOffset={previousMembersOffset}">
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- query-preserving href built from the resolved admin route -->
+            <a href={membersPageHref(previousMembersOffset)}>
               {label("admin-members.previous")}
             </a>
           {/if}
           {#if hasNextMembers}
-            <a href="{resolve('-/admin')}?membersOffset={nextMembersOffset}">
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- query-preserving href built from the resolved admin route -->
+            <a href={membersPageHref(nextMembersOffset)}>
               {label("admin-members.next")}
             </a>
           {/if}
@@ -238,6 +282,41 @@
 {/if}
 
 <style>
+  .member-search-form {
+    margin: 0 0 0.9rem;
+  }
+
+  .member-search-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .member-search-label {
+    font-weight: 600;
+  }
+
+  .member-search-controls input {
+    min-width: 18rem;
+    max-width: 100%;
+    padding: 0.35rem 0.5rem;
+  }
+
+  .member-search-controls button {
+    padding: 0.35rem 0.7rem;
+  }
+
+  .member-search-clear {
+    white-space: nowrap;
+  }
+
+  .member-search-help {
+    margin: 0.3rem 0 0;
+    font-size: 0.9rem;
+    color: #555;
+  }
+
   .member-pagination {
     display: flex;
     gap: 1rem;

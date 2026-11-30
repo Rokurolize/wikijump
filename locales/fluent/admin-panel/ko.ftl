@@ -35,6 +35,11 @@ admin-members =
   .previous = 이전
   .next = 다음
   .deleted-user = 삭제된 사용자
+  .search-label = 구성원 검색
+  .search-help = 사용자 ID 전체 일치, 사용자 슬러그 전체 일치 또는 접두사 일치, 표시 이름의 부분 문자열로 검색할 수 있습니다.
+  .search-submit = 검색
+  .search-clear = 지우기
+  .empty-search = 이 검색과 일치하는 구성원이 없습니다.
 
 admin-filters =
     .heading = 콘텐츠 필터

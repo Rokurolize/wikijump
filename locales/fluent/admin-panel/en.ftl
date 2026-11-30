@@ -35,6 +35,11 @@ admin-members =
   .previous = Previous
   .next = Next
   .deleted-user = Deleted user
+  .search-label = Search members
+  .search-help = Match a user ID exactly, a user slug exactly or by prefix, or text in a display name.
+  .search-submit = Search
+  .search-clear = Clear
+  .empty-search = No members match this search.
 
 admin-filters =
     .heading = Content filters

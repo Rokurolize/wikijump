@@ -175,11 +175,12 @@ export async function memberList(
   offset: number,
   limit: number,
   context: Exclude<RequestContext, void>,
-  userId: number | null = null
+  userId: number | null = null,
+  search: string | null = null
 ): Promise<SiteMemberListView> {
   return client.request(
     "member_list",
-    { site_id: siteId, user_id: userId, offset, limit },
+    { site_id: siteId, user_id: userId, search, offset, limit },
     context
   )
 }

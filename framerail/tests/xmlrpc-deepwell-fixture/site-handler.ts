@@ -567,13 +567,37 @@ export const handleSiteRpc = ({
     result = monitor
   } else if (
     rpcRequest.method === "member_list" &&
-    hasExactKeys(rpcRequest.params, ["site_id", "user_id", "offset", "limit"]) &&
+    hasExactKeys(rpcRequest.params, [
+      "site_id",
+      "user_id",
+      "search",
+      "offset",
+      "limit"
+    ]) &&
     rpcRequest.params.site_id === 6000005
   ) {
-    const allMembers = fixtureState.memberManagement.members.filter(
-      (member) =>
-        rpcRequest.params.user_id === null || member.user_id === rpcRequest.params.user_id
-    )
+    const search =
+      typeof rpcRequest.params.search === "string"
+        ? rpcRequest.params.search.trim().toLowerCase()
+        : ""
+    const numericSearch = /^-?\d+$/.test(search) ? Number(search) : null
+    const allMembers = fixtureState.memberManagement.members
+      .filter(
+        (member) =>
+          rpcRequest.params.user_id === null ||
+          member.user_id === rpcRequest.params.user_id
+      )
+      .filter((member) => {
+        if (!search) return true
+        const slug = member.user_slug?.toLowerCase() ?? ""
+        const name = member.user_name?.toLowerCase() ?? ""
+        return (
+          member.user_id === numericSearch ||
+          slug === search ||
+          slug.startsWith(search) ||
+          name.includes(search)
+        )
+      })
     result = {
       members: allMembers.slice(
         rpcRequest.params.offset,
@@ -998,6 +1022,12 @@ export const handleSiteRpc = ({
       "admin-members.previous": "Previous",
       "admin-members.next": "Next",
       "admin-members.deleted-user": "Deleted user",
+      "admin-members.search-label": "Search members",
+      "admin-members.search-help":
+        "Match a user ID exactly, a user slug exactly or by prefix, or text in a display name.",
+      "admin-members.search-submit": "Search",
+      "admin-members.search-clear": "Clear",
+      "admin-members.empty-search": "No members match this search.",
       "admin-filters.heading": "Content filters",
       "admin-filters.description": "Manage content-filter rules for this site.",
       "admin-filters.scope-site": "Site rules",
