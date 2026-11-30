@@ -40,10 +40,10 @@ use deepwell::services::role::{
 };
 use deepwell::services::user::{CreateUser, UserService};
 use deepwell::services::{PageService, PermissionService, RequestContext};
-use deepwell::types::{
-    Action, PageLockType, Permission, Reference, Resource, UserType,
+use deepwell::types::{Action, PageLockType, Permission, Reference, Resource, UserType};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set,
 };
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set};
 use serde_json::json;
 use std::borrow::Cow;
 
@@ -97,7 +97,12 @@ async fn create_member(runner: &TestRunner, site_id: i64, label: &str) -> i64 {
     user_id
 }
 
-async fn grant_editor_role(runner: &TestRunner, site_id: i64, category_id: i64, user_id: i64) {
+async fn grant_editor_role(
+    runner: &TestRunner,
+    site_id: i64,
+    category_id: i64,
+    user_id: i64,
+) {
     let role = RoleService::create(
         runner.context(),
         InternalCreateRoleInput {
@@ -158,7 +163,12 @@ async fn grant_editor_role(runner: &TestRunner, site_id: i64, category_id: i64, 
     .expect("whitelist editor role should be granted");
 }
 
-async fn grant_bypass_role(runner: &TestRunner, site_id: i64, category_id: i64, user_id: i64) {
+async fn grant_bypass_role(
+    runner: &TestRunner,
+    site_id: i64,
+    category_id: i64,
+    user_id: i64,
+) {
     let role = RoleService::create(
         runner.context(),
         InternalCreateRoleInput {
@@ -342,7 +352,12 @@ async fn get_whitelist(runner: &mut TestRunner, fixture: &Fixture) -> Vec<i64> {
     )
 }
 
-fn edit_params(fixture: &Fixture, user_id: i64, wikitext: &str, lease: Option<serde_json::Value>) -> serde_json::Value {
+fn edit_params(
+    fixture: &Fixture,
+    user_id: i64,
+    wikitext: &str,
+    lease: Option<serde_json::Value>,
+) -> serde_json::Value {
     let mut params = json!({
         "site_id": fixture.site_id,
         "page": fixture.page_id,
@@ -365,7 +380,12 @@ async fn whitelisted_user_edits_locked_page() {
     create_lock(&runner, &fixture, "editor").await;
     set_whitelist(&mut runner, &fixture, &[fixture.allowed_user]).await;
 
-    set_context(&mut runner, fixture.allowed_user, fixture.site_id, fixture.page_id);
+    set_context(
+        &mut runner,
+        fixture.allowed_user,
+        fixture.site_id,
+        fixture.page_id,
+    );
     let lease = run_endpoint!(
         runner,
         page_edit_lock_acquire,
@@ -382,7 +402,12 @@ async fn whitelisted_user_edits_locked_page() {
     let output = run_endpoint!(
         runner,
         page_edit,
-        edit_params(&fixture, fixture.allowed_user, "whitelisted edit committed", Some(lease))
+        edit_params(
+            &fixture,
+            fixture.allowed_user,
+            "whitelisted edit committed",
+            Some(lease)
+        )
     )
     .expect("whitelisted user should edit the locked page");
     assert_eq!(output.revision_number, 1);
@@ -395,7 +420,12 @@ async fn non_whitelisted_user_gets_the_existing_lock_denial() {
     create_lock(&runner, &fixture, "denial").await;
     set_whitelist(&mut runner, &fixture, &[fixture.allowed_user]).await;
 
-    set_context(&mut runner, fixture.blocked_user, fixture.site_id, fixture.page_id);
+    set_context(
+        &mut runner,
+        fixture.blocked_user,
+        fixture.site_id,
+        fixture.page_id,
+    );
     let error = run_endpoint_err!(
         runner,
         page_edit_lock_acquire,
@@ -441,7 +471,12 @@ async fn lock_manager_without_whitelist_keeps_lock_management() {
     assert_ne!(first_lock, second_lock);
     assert!(get_whitelist(&mut runner, &fixture).await.is_empty());
 
-    set_context(&mut runner, fixture.allowed_user, fixture.site_id, fixture.page_id);
+    set_context(
+        &mut runner,
+        fixture.allowed_user,
+        fixture.site_id,
+        fixture.page_id,
+    );
     let error = run_endpoint_err!(
         runner,
         page_lock_whitelist_set,
@@ -472,7 +507,12 @@ async fn whitelist_edits_require_lock_authority() {
     create_lock(&runner, &fixture, "authority").await;
     set_whitelist(&mut runner, &fixture, &[fixture.allowed_user]).await;
 
-    set_context(&mut runner, fixture.blocked_user, fixture.site_id, fixture.page_id);
+    set_context(
+        &mut runner,
+        fixture.blocked_user,
+        fixture.site_id,
+        fixture.page_id,
+    );
     let error = run_endpoint_err!(
         runner,
         page_lock_whitelist_set,

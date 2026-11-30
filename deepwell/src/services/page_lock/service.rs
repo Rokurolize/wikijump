@@ -263,7 +263,10 @@ impl PageLockService {
             .await
             .or_raise(make_error)?
             .page_id;
-        let Some(lock) = Self::get_active_lock_for_page(ctx, page_id).await.or_raise(make_error)? else {
+        let Some(lock) = Self::get_active_lock_for_page(ctx, page_id)
+            .await
+            .or_raise(make_error)?
+        else {
             return Ok(Vec::new());
         };
         Ok(Self::whitelist_for_lock(txn, lock.page_lock_id)
@@ -333,7 +336,9 @@ impl PageLockService {
         if !removed.is_empty() {
             PageLockWhitelist::delete_many()
                 .filter(page_lock_whitelist::Column::PageLockId.eq(lock.page_lock_id))
-                .filter(page_lock_whitelist::Column::UserId.is_in(removed.iter().copied()))
+                .filter(
+                    page_lock_whitelist::Column::UserId.is_in(removed.iter().copied()),
+                )
                 .exec(txn)
                 .await
                 .or_raise(make_error)?;

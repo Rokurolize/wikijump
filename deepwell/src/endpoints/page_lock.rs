@@ -210,7 +210,9 @@ pub async fn page_lock_whitelist_get(
 
     PageLockService::get_whitelist(ctx, site_id, Reference::Id(page_id))
         .await
-        .or_raise(|| Error::new("failed to fetch page lock whitelist", ErrorType::PageLock))
+        .or_raise(|| {
+            Error::new("failed to fetch page lock whitelist", ErrorType::PageLock)
+        })
 }
 
 pub async fn page_lock_whitelist_set(
@@ -223,7 +225,8 @@ pub async fn page_lock_whitelist_set(
     let site_id = request
         .site_id()
         .or_raise(|| Error::new("no site ID found", ErrorType::PageLock))?;
-    let user_id = MutationAuthorization::require_authenticated(ctx, "edit a page lock whitelist")?;
+    let user_id =
+        MutationAuthorization::require_authenticated(ctx, "edit a page lock whitelist")?;
     let page_ref = input.page.clone();
     let page_id = resolve_page_id(ctx, site_id, page_ref.borrow()).await?;
     require_page_lock_permission(
