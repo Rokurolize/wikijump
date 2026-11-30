@@ -34,6 +34,11 @@ admin-members =
   .previous = Poprzednia
   .next = Następna
   .deleted-user = Usunięty użytkownik
+  .search-label = Szukaj członków
+  .search-help = Dopasuj dokładnie identyfikator użytkownika, dokładny slug użytkownika lub jego prefiks albo fragment nazwy wyświetlanej.
+  .search-submit = Szukaj
+  .search-clear = Wyczyść
+  .empty-search = Żaden członek nie pasuje do tego wyszukiwania.
 
 admin-filters =
     .heading = Filtry treści

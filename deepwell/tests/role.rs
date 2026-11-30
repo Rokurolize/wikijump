@@ -37,23 +37,26 @@ use deepwell::services::role::{
 };
 use deepwell::services::session::CreateSession;
 use deepwell::services::view::GetPageViewOutput;
-use deepwell::utils::now;
+use deepwell::utils::{normalize_slug_without_category_separator, now};
 use std::sync::atomic::{AtomicU64, Ordering};
 use str_macro::str;
 use time::format_description::well_known::Rfc3339;
+use time::macros::datetime;
 
 use self::common::TestRunner;
 use deepwell::constants::SYSTEM_USER_ID;
 use deepwell::error::prelude::*;
 use deepwell::license::License;
 use deepwell::models::audit_log::{self, Entity as AuditLog};
+use deepwell::models::known_user;
 use deepwell::models::role::Model as RoleModel;
+use deepwell::models::wikidot_user;
 use deepwell::services::SessionService;
 use deepwell::services::page::{CreatePage, PageService};
 use deepwell::services::site::{CreateSite, SiteService};
 use deepwell::services::user::{CreateUser, UserService};
 use deepwell::types::{Action, Permission, Reference, RelationType, Resource, UserType};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use serde_json::{Value as JsonValue, json};
 use std::borrow::Cow;
 
@@ -419,6 +422,7 @@ struct RoleFixture {
     site_id: i64,
     user_id: i64,
     target_user_id: i64,
+    n: u64,
 }
 
 impl RoleFixture {
@@ -457,8 +461,44 @@ impl RoleFixture {
             site_id: site.site_id,
             user_id,
             target_user_id,
+            n,
         }
     }
+}
+
+async fn insert_wikidot_roster_user(
+    runner: &TestRunner,
+    user_id: i32,
+    name: &str,
+    slug: &str,
+) {
+    known_user::ActiveModel {
+        user_id: Set(i64::from(user_id)),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("known_user roster fixture should insert");
+
+    wikidot_user::ActiveModel {
+        user_id: Set(user_id),
+        created_at: Set(datetime!(2008-07-19 21:26:10 UTC)),
+        fetched_at: Set(datetime!(2026-08-13 00:00:00 UTC)),
+        is_deleted: Set(false),
+        name: Set(Some(name.to_owned())),
+        slug: Set(Some(slug.to_owned())),
+        avatar_s3_hash: Set(None),
+        real_name: Set(None),
+        gender: Set(None),
+        birthday: Set(None),
+        location: Set(None),
+        biography: Set(None),
+        website: Set(None),
+        karma: Set(0),
+        is_pro: Set(false),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("wikidot_user roster fixture should insert");
 }
 
 async fn create_test_user(runner: &TestRunner, n: u64, label: &str) -> i64 {
@@ -2170,6 +2210,19 @@ async fn member_list_is_authorized_windowed_and_includes_join_state_and_roles() 
     );
     assert_contains_error!(error, ErrorType::NotAuthenticated);
 
+    let error = run_endpoint_err!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "search": "target",
+            "offset": 0,
+            "limit": 25,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::NotAuthenticated);
+
     let n = next_n();
     let unauthorized_user_id = create_test_user(&runner, n, "member-list-denied").await;
     runner.set_request_context(RequestContext {
@@ -2187,4 +2240,281 @@ async fn member_list_is_authorized_windowed_and_includes_join_state_and_roles() 
         }),
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
+
+    let error = run_endpoint_err!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "search": "target",
+            "offset": 0,
+            "limit": 25,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+}
+
+#[tokio::test]
+async fn member_list_search_matches_four_forms_and_hides_nonmembers() {
+    let mut runner = TestRunner::setup().await;
+    let f = RoleFixture::setup(&mut runner).await;
+    let n = f.n;
+    runner.set_request_context(RequestContext {
+        user_id: Some(f.user_id),
+        ..Default::default()
+    });
+    RelationService::create_site_member(
+        runner.context(),
+        CreateSiteMember {
+            site_id: f.site_id,
+            user_id: f.target_user_id,
+            metadata: SiteMemberData {
+                accepted: SiteMemberAccepted::SelfJoined,
+            },
+            created_by: SYSTEM_USER_ID,
+        },
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("search target membership should insert");
+
+    let target_slug = normalize_slug_without_category_separator(format!(
+        "Role Test User {} target",
+        f.n
+    ));
+    for search in [
+        f.target_user_id.to_string(),
+        target_slug.clone(),
+        format!("role-test-user-{}-tar", f.n),
+        format!("USER {} TARG", f.n),
+    ] {
+        let result = run_endpoint!(
+            runner,
+            membership_list,
+            json!({
+                "site_id": f.site_id,
+                "user_id": null,
+                "search": search,
+                "offset": 0,
+                "limit": 25,
+            }),
+        );
+        assert_eq!(
+            result.total, 1,
+            "search {search:?} should match exactly one member"
+        );
+        assert_eq!(result.members.len(), 1);
+        assert_eq!(result.members[0].user_id, f.target_user_id);
+    }
+
+    let negative = run_endpoint!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "search": format!("no-such-roster-member-{}", n),
+            "offset": 0,
+            "limit": 25,
+        }),
+    );
+    assert_eq!(negative.total, 0);
+    assert!(negative.members.is_empty());
+
+    let escaped_wildcards = run_endpoint!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "search": "Role_Test_User%",
+            "offset": 0,
+            "limit": 25,
+        }),
+    );
+    assert_eq!(escaped_wildcards.total, 0);
+    assert!(escaped_wildcards.members.is_empty());
+
+    let broad_search = format!("Role Test User {}", f.n);
+    let first_page = run_endpoint!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "search": broad_search,
+            "offset": 0,
+            "limit": 1,
+        }),
+    );
+    let second_page = run_endpoint!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "search": format!("Role Test User {}", f.n),
+            "offset": 1,
+            "limit": 1,
+        }),
+    );
+    assert_eq!(first_page.total, 2);
+    assert_eq!(second_page.total, 2);
+    assert_eq!(first_page.members.len(), 1);
+    assert_eq!(second_page.members.len(), 1);
+    assert_eq!(first_page.members[0].user_id, f.user_id);
+    assert_eq!(second_page.members[0].user_id, f.target_user_id);
+    let page_ids = [
+        first_page.members[0].user_id,
+        second_page.members[0].user_id,
+    ];
+    assert_eq!(
+        page_ids
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        2
+    );
+
+    let outsider_id = create_test_user(&runner, n, "outsider").await;
+    let outsider_slug =
+        normalize_slug_without_category_separator(format!("Role Test User {n} outsider"));
+    for search in [
+        outsider_id.to_string(),
+        outsider_slug,
+        format!("Role Test User {n} OUTSIDER"),
+    ] {
+        let result = run_endpoint!(
+            runner,
+            membership_list,
+            json!({
+                "site_id": f.site_id,
+                "user_id": null,
+                "search": search,
+                "offset": 0,
+                "limit": 25,
+            }),
+        );
+        assert_eq!(
+            result.total, 0,
+            "nonmember search {search:?} must disclose nothing"
+        );
+        assert!(result.members.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn member_list_search_tombstones_deleted_members() {
+    let mut runner = TestRunner::setup().await;
+    let f = RoleFixture::setup(&mut runner).await;
+    let n = f.n;
+    let deleted_user_id = create_test_user(&runner, n, "deleted").await;
+    RelationService::create_site_member(
+        runner.context(),
+        CreateSiteMember {
+            site_id: f.site_id,
+            user_id: deleted_user_id,
+            metadata: SiteMemberData {
+                accepted: SiteMemberAccepted::SelfJoined,
+            },
+            created_by: SYSTEM_USER_ID,
+        },
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("deleted-member fixture should insert");
+    UserService::delete(
+        runner.context(),
+        Reference::Id(deleted_user_id),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("deleted-member fixture should delete");
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(f.user_id),
+        ..Default::default()
+    });
+    let result = run_endpoint!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": null,
+            "search": format!("role-test-user-{n}-del"),
+            "offset": 0,
+            "limit": 25,
+        }),
+    );
+    assert_eq!(result.total, 1);
+    assert_eq!(result.members.len(), 1);
+    assert_eq!(result.members[0].user_id, deleted_user_id);
+    assert_eq!(result.members[0].user_name, None);
+    assert_eq!(result.members[0].user_slug, None);
+    assert_eq!(result.members[0].accepted, SiteMemberAccepted::SelfJoined);
+}
+
+#[tokio::test]
+async fn member_list_search_includes_imported_wikidot_members() {
+    let mut runner = TestRunner::setup().await;
+    let f = RoleFixture::setup(&mut runner).await;
+    let n = f.n;
+    let wikidot_user_id = 1_800_000_000i32 + n as i32;
+    let wikidot_name = format!("Imported Roster Person {n}");
+    let wikidot_slug = format!("imported-roster-person-{n}");
+    insert_wikidot_roster_user(&runner, wikidot_user_id, &wikidot_name, &wikidot_slug)
+        .await;
+    RelationService::create_site_member(
+        runner.context(),
+        CreateSiteMember {
+            site_id: f.site_id,
+            user_id: i64::from(wikidot_user_id),
+            metadata: SiteMemberData {
+                accepted: SiteMemberAccepted::Imported,
+            },
+            created_by: SYSTEM_USER_ID,
+        },
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("imported-member fixture should insert");
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(f.user_id),
+        ..Default::default()
+    });
+    for search in [
+        format!("imported-roster-person-{n}"),
+        format!("imported-roster-pe"),
+        format!("ROSTER PERSON {n}"),
+    ] {
+        let result = run_endpoint!(
+            runner,
+            membership_list,
+            json!({
+                "site_id": f.site_id,
+                "user_id": null,
+                "search": search,
+                "offset": 0,
+                "limit": 25,
+            }),
+        );
+        assert_eq!(
+            result.total, 1,
+            "imported-member search {search:?} should match"
+        );
+        assert_eq!(result.members[0].user_id, i64::from(wikidot_user_id));
+        assert_eq!(
+            result.members[0].user_name.as_deref(),
+            Some(wikidot_name.as_str())
+        );
+        assert_eq!(
+            result.members[0].user_slug.as_deref(),
+            Some(wikidot_slug.as_str())
+        );
+        assert_eq!(result.members[0].accepted, SiteMemberAccepted::Imported);
+    }
 }

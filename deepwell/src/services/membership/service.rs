@@ -32,7 +32,7 @@ use crate::services::action_throttle::{
 };
 use crate::services::relation::{
     CreateSiteMember, GetSiteBan, GetSiteMember, RelationDirection, RelationObject,
-    RelationReference, SiteMemberAccepted, SiteMemberData,
+    RelationReference, SiteMemberAccepted, SiteMemberData, relation_type_condition,
 };
 use crate::services::render::{MembershipActionKind, MembershipActionRegistry};
 use crate::services::user::User;
@@ -41,6 +41,7 @@ use crate::services::{
     PasswordService, RelationService, ServiceContext, TextService, UserService,
 };
 use crate::types::{Action, Permission, Reference, RelationType, Resource};
+use crate::utils::normalize_slug_without_category_separator;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement, Value,
@@ -62,6 +63,88 @@ struct EmailInvitationRow {
 #[derive(Debug, FromQueryResult)]
 struct EmailInvitationCreatedRow {
     invitation_id: i64,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct MemberSearchNormalizedRow {
+    normalized: String,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct MemberSearchCountRow {
+    total: i64,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct MemberSearchRelationRow {
+    relation_id: i64,
+}
+
+const MEMBER_SEARCH_MATCHED_CTE: &str = r#"
+WITH matched AS (
+    SELECT r.relation_id, r.created_at
+    FROM "user" AS wj
+    JOIN relation AS r
+      ON r.from_id = wj.user_id
+     AND r.relation_type IN ('member', 'site-member')
+     AND r.dest_type = 'site'
+     AND r.dest_id = $1
+     AND r.from_type = 'user'
+     AND r.overwritten_at IS NULL
+     AND r.deleted_at IS NULL
+     AND ($6::BIGINT IS NULL OR r.from_id = $6)
+    WHERE ($2::TEXT IS NOT NULL AND wj.slug = $2)
+       OR ($3::TEXT IS NOT NULL AND wj.slug LIKE $3 ESCAPE '\')
+       OR lower(normalize(wj.name, nfkc)) LIKE $4 ESCAPE '\'
+    UNION ALL
+    SELECT r.relation_id, r.created_at
+    FROM wikidot_user AS wdu
+    JOIN relation AS r
+      ON r.from_id = wdu.user_id::BIGINT
+     AND r.relation_type IN ('member', 'site-member')
+     AND r.dest_type = 'site'
+     AND r.dest_id = $1
+     AND r.from_type = 'user'
+     AND r.overwritten_at IS NULL
+     AND r.deleted_at IS NULL
+     AND ($6::BIGINT IS NULL OR r.from_id = $6)
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM "user" AS wj_existing
+        WHERE wj_existing.user_id = r.from_id
+    )
+      AND (
+        ($2::TEXT IS NOT NULL AND wdu.slug = $2)
+        OR ($3::TEXT IS NOT NULL AND wdu.slug LIKE $3 ESCAPE '\')
+        OR lower(normalize(wdu.name, nfkc)) LIKE $4 ESCAPE '\'
+      )
+    UNION ALL
+    SELECT r.relation_id, r.created_at
+    FROM relation AS r
+    WHERE $5::BIGINT IS NOT NULL
+      AND r.from_id = $5
+      AND r.relation_type IN ('member', 'site-member')
+      AND r.dest_type = 'site'
+      AND r.dest_id = $1
+      AND r.from_type = 'user'
+      AND r.overwritten_at IS NULL
+      AND r.deleted_at IS NULL
+      AND ($6::BIGINT IS NULL OR r.from_id = $6)
+), unique_matches AS (
+    SELECT DISTINCT relation_id, created_at
+    FROM matched
+)
+"#;
+
+fn escape_member_search_like_literal(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 #[derive(Debug)]
@@ -855,6 +938,84 @@ WHERE invitation_id = $1 AND accepted = FALSE
         Ok(applications)
     }
 
+    async fn search_member_relation_ids(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        explicit_user_id: Option<i64>,
+        search: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<(u64, Vec<i64>)> {
+        let make_error = || {
+            Error::new(
+                format!("failed to search members for site ID {}", site_id),
+                ErrorType::SiteMembership,
+            )
+        };
+        let txn = ctx.transaction();
+        let normalized =
+            MemberSearchNormalizedRow::find_by_statement(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                "SELECT lower(normalize($1, nfkc)) AS normalized",
+                [Value::String(Some(search.to_owned()))],
+            ))
+            .one(txn)
+            .await
+            .or_raise(make_error)?
+            .ok_or_raise(make_error)?
+            .normalized;
+        let slug = normalize_slug_without_category_separator(search);
+        let slug = (!slug.is_empty()).then_some(slug);
+        let slug_prefix = slug
+            .as_ref()
+            .map(|slug| format!("{}%", escape_member_search_like_literal(slug)));
+        let display_pattern =
+            format!("%{}%", escape_member_search_like_literal(&normalized));
+        let search_user_id = search.parse::<i64>().ok();
+        let base_values = vec![
+            Value::BigInt(Some(site_id)),
+            Value::String(slug),
+            Value::String(slug_prefix),
+            Value::String(Some(display_pattern)),
+            Value::BigInt(search_user_id),
+            Value::BigInt(explicit_user_id),
+        ];
+        let count_sql = format!(
+            "{MEMBER_SEARCH_MATCHED_CTE}\nSELECT COUNT(*)::BIGINT AS total FROM unique_matches"
+        );
+        let count =
+            MemberSearchCountRow::find_by_statement(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                count_sql,
+                base_values.clone(),
+            ))
+            .one(txn)
+            .await
+            .or_raise(make_error)?
+            .ok_or_raise(make_error)?;
+        let mut page_values = base_values;
+        page_values.push(Value::BigInt(Some(
+            i64::try_from(offset).unwrap_or(i64::MAX),
+        )));
+        page_values.push(Value::BigInt(Some(i64::try_from(limit).unwrap_or(100))));
+        let page_sql = format!(
+            "{MEMBER_SEARCH_MATCHED_CTE}\nSELECT relation_id FROM unique_matches ORDER BY created_at ASC, relation_id ASC OFFSET $7 LIMIT $8"
+        );
+        let rows =
+            MemberSearchRelationRow::find_by_statement(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                page_sql,
+                page_values,
+            ))
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+        Ok((
+            count.total as u64,
+            rows.into_iter().map(|row| row.relation_id).collect(),
+        ))
+    }
+
     pub async fn list_members(
         ctx: &ServiceContext<'_>,
         input: ListSiteMembers,
@@ -870,7 +1031,7 @@ WHERE invitation_id = $1 AND accepted = FALSE
         let txn = ctx.transaction();
         let member_filter = || {
             let mut condition = Condition::all()
-                .add(relation::Column::RelationType.eq(RelationType::SiteMember))
+                .add(relation_type_condition(RelationType::SiteMember))
                 .add(
                     relation::Column::DestType.eq(crate::types::RelationObjectType::Site),
                 )
@@ -885,20 +1046,61 @@ WHERE invitation_id = $1 AND accepted = FALSE
             }
             condition
         };
-        let total = RelationEntry::find()
-            .filter(member_filter())
-            .count(txn)
-            .await
-            .or_raise(make_error)?;
-        let relations = RelationEntry::find()
-            .filter(member_filter())
-            .order_by_asc(relation::Column::CreatedAt)
-            .order_by_asc(relation::Column::RelationId)
-            .offset(offset)
-            .limit(limit)
-            .all(txn)
-            .await
-            .or_raise(make_error)?;
+        let search = input
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|search| !search.is_empty());
+        let (total, relations) = if let Some(search) = search {
+            let (total, relation_ids) = Self::search_member_relation_ids(
+                ctx,
+                input.site_id,
+                input.user_id,
+                search,
+                offset,
+                limit,
+            )
+            .await?;
+            let relation_rows = if relation_ids.is_empty() {
+                Vec::new()
+            } else {
+                RelationEntry::find()
+                    .filter(
+                        relation::Column::RelationId.is_in(relation_ids.iter().copied()),
+                    )
+                    .all(txn)
+                    .await
+                    .or_raise(make_error)?
+            };
+            let mut relations_by_id = relation_rows
+                .into_iter()
+                .map(|relation| (relation.relation_id, relation))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let mut ordered = Vec::with_capacity(relation_ids.len());
+            for relation_id in relation_ids {
+                let Some(relation) = relations_by_id.remove(&relation_id) else {
+                    return Err(make_error().into());
+                };
+                ordered.push(relation);
+            }
+            (total, ordered)
+        } else {
+            let total = RelationEntry::find()
+                .filter(member_filter())
+                .count(txn)
+                .await
+                .or_raise(make_error)?;
+            let relations = RelationEntry::find()
+                .filter(member_filter())
+                .order_by_asc(relation::Column::CreatedAt)
+                .order_by_asc(relation::Column::RelationId)
+                .offset(offset)
+                .limit(limit)
+                .all(txn)
+                .await
+                .or_raise(make_error)?;
+            (total, relations)
+        };
 
         let user_ids = relations
             .iter()

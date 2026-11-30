@@ -364,6 +364,37 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
   assert.match(memberBody, /\?\/memberRemove/u)
 })
 
+test("admin member search query reaches the roster endpoint", async () => {
+  const calls: any[] = []
+  installRpcMock(calls)
+  const request = new Request(
+    "https://wikijump.test/--/admin?membersSearch=Fixture+Member",
+    {
+      headers: {
+        "X-Wikijump-Site-Id": String(siteId),
+        "X-Wikijump-Site-Slug": "test"
+      }
+    }
+  )
+  const data = await loadAdminPage(request, { get: () => sessionToken }, parentData)
+  const memberCall = calls.find((call) => call.method === "member_list")
+  assert.deepEqual(memberCall.params, {
+    site_id: siteId,
+    user_id: null,
+    search: "Fixture Member",
+    offset: 0,
+    limit: 25
+  })
+  assert.equal(data.membersSearch, "Fixture Member")
+
+  const memberBody = render(memberComponent, {
+    props: { data },
+    context: requestContext(data)
+  }).body
+  assert.match(memberBody, /name="membersSearch"/u)
+  assert.match(memberBody, /value="Fixture Member"/u)
+})
+
 test("custom domain actions use real endpoints and reject other sites", async () => {
   const calls: any[] = []
   installRpcMock(calls)

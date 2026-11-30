@@ -34,6 +34,11 @@ admin-members =
   .previous = 前へ
   .next = 次へ
   .deleted-user = 削除されたユーザー
+  .search-label = メンバーを検索
+  .search-help = ユーザーIDの完全一致、ユーザースラッグの完全一致または前方一致、表示名の部分文字列で検索できます。
+  .search-submit = 検索
+  .search-clear = クリア
+  .empty-search = この検索に一致するメンバーはいません。
 
 admin-filters =
     .heading = コンテンツフィルタ

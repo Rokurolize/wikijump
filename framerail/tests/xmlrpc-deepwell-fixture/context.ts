@@ -314,6 +314,21 @@ export const fixtureState = {
             expires_at: null
           }
         ]
+      },
+      {
+        user_id: 6000009,
+        user_name: "Search Target",
+        user_slug: "search-target",
+        joined_at: "2026-01-03T00:00:00Z",
+        accepted: { cause: "self_joined" },
+        roles: [
+          {
+            role_id: 702,
+            name: "Member",
+            assigned_at: "2026-01-03T00:00:00Z",
+            expires_at: null
+          }
+        ]
       }
     ],
     requests: [] as RecordedRpcRequest[]

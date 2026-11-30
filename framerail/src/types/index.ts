@@ -31,6 +31,11 @@ export interface Locales {
   "admin-members.previous": string
   "admin-members.next": string
   "admin-members.deleted-user": string
+  "admin-members.search-label": string
+  "admin-members.search-help": string
+  "admin-members.search-submit": string
+  "admin-members.search-clear": string
+  "admin-members.empty-search": string
   "admin-filters.heading": string
   "admin-filters.description": string
   "admin-filters.scope": string

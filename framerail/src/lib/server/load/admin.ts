@@ -125,6 +125,7 @@ export async function loadAdminPage(
   const { siteId } = loadSiteInfo(request.headers)
   const sessionToken = cookies.get("wikijump_token")
   const membersOffset = requestedMembersOffset(request)
+  const membersSearch = requestedMembersSearch(request)
   const auditQuery = requestedAuditQuery(request, siteId)
 
   const parentData = await preloadData()
@@ -191,6 +192,11 @@ export async function loadAdminPage(
       "admin-members.previous": {},
       "admin-members.next": {},
       "admin-members.deleted-user": {},
+      "admin-members.search-label": {},
+      "admin-members.search-help": {},
+      "admin-members.search-submit": {},
+      "admin-members.search-clear": {},
+      "admin-members.empty-search": {},
       "admin-filters.heading": {},
       "admin-filters.description": {},
       "admin-filters.scope": {},
@@ -348,7 +354,14 @@ export async function loadAdminPage(
   }
   const loadSiteMembers = async () =>
     loadAuthorizedAdminData(() =>
-      memberList(siteId, membersOffset, MEMBER_LIST_PAGE_SIZE, adminContext!)
+      memberList(
+        siteId,
+        membersOffset,
+        MEMBER_LIST_PAGE_SIZE,
+        adminContext!,
+        null,
+        membersSearch || null
+      )
     )
   const [siteAuthority, customDomains, roles, siteMembers, auditEvents, auditMonitors] =
     adminContext
@@ -458,6 +471,7 @@ export async function loadAdminPage(
     roles,
     rolePermissions,
     siteMembers,
+    membersSearch,
     auditEvents,
     auditMonitors,
     auditQuery,
@@ -905,6 +919,10 @@ function requestedMembersOffset(request: Request): number {
   if (raw === null) return 0
   const offset = Number(raw)
   return Number.isSafeInteger(offset) && offset > 0 ? offset : 0
+}
+
+function requestedMembersSearch(request: Request): string {
+  return new URL(request.url).searchParams.get("membersSearch")?.trim() ?? ""
 }
 
 function requestedAuditQuery(request: Request, siteId: number): AuditLogQuery {

@@ -39,6 +39,37 @@ test("non-admin members are denied the panel and management actions", async ({
   expect(removalResponse.status()).toBe(403)
 })
 
+test("admin member search finds members by display name substring and slug prefix", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders(AUTHENTICATED_HEADERS)
+  const response = await page.goto("/_admin")
+  expect(response?.status()).toBe(200)
+
+  const panel = page.locator("#wikidot-member-management")
+  await expect(panel).toBeVisible()
+  await panel.getByLabel("Search members").fill("earch Targ")
+  await panel.getByRole("button", { name: "Search" }).click()
+  await page.waitForURL((url) => url.searchParams.get("membersSearch") === "earch Targ")
+
+  const nameMatchRow = panel.locator('[data-member-user-id="6000009"]')
+  await expect(nameMatchRow).toBeVisible()
+  await expect(nameMatchRow).toContainText("Search Target")
+  await expect(nameMatchRow).toContainText("Member")
+  await expect(panel.locator('[data-member-user-id="6000008"]')).toHaveCount(0)
+  await expect(panel.locator('[data-member-user-id="123"]')).toHaveCount(0)
+
+  await panel.getByLabel("Search members").fill("search-tar")
+  await panel.getByRole("button", { name: "Search" }).click()
+  await page.waitForURL((url) => url.searchParams.get("membersSearch") === "search-tar")
+
+  const slugMatchRow = panel.locator('[data-member-user-id="6000009"]')
+  await expect(slugMatchRow).toBeVisible()
+  await expect(slugMatchRow).toContainText("Search Target")
+  await expect(slugMatchRow).toContainText("Member")
+  await expect(panel.locator('[data-member-user-id="6000008"]')).toHaveCount(0)
+})
+
 test("admin member management changes roles and removes members persistently", async ({
   page
 }) => {
@@ -63,6 +94,7 @@ test("admin member management changes roles and removes members persistently", a
   )
   await memberRow.getByRole("button", { name: "Save roles" }).click()
   expect((await rolesActionResponse).status()).toBe(200)
+  await page.waitForLoadState("networkidle")
   await page.goto("/_admin")
 
   const updatedRow = panel.locator('[data-member-user-id="6000008"]')
@@ -79,6 +111,7 @@ test("admin member management changes roles and removes members persistently", a
   )
   await updatedRow.getByRole("button", { name: "Remove member" }).click()
   expect((await removalActionResponse).status()).toBe(200)
+  await page.waitForLoadState("networkidle")
   await page.goto("/_admin")
   await expect(panel.locator('[data-member-user-id="6000008"]')).toHaveCount(0)
   await expect(panel.locator('[data-member-user-id="123"]')).toBeVisible()

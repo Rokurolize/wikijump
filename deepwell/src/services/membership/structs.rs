@@ -102,10 +102,11 @@ pub enum MembershipApplicationStatus {
     Declined,
 }
 
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ListSiteMembers {
     pub site_id: i64,
     pub user_id: Option<i64>,
+    pub search: Option<String>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
 }

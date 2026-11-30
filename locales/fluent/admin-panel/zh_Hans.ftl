@@ -34,6 +34,11 @@ admin-members =
   .previous = 上一页
   .next = 下一页
   .deleted-user = 已删除用户
+  .search-label = 搜索成员
+  .search-help = 可按用户 ID 精确匹配、用户 slug 精确或前缀匹配，或按显示名称中的子字符串搜索。
+  .search-submit = 搜索
+  .search-clear = 清除
+  .empty-search = 没有符合此搜索的成员。
 
 admin-filters =
     .heading = 内容过滤器

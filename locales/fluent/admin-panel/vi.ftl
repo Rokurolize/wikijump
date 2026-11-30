@@ -34,6 +34,11 @@ admin-members =
   .previous = Trước
   .next = Sau
   .deleted-user = Người dùng đã xóa
+  .search-label = Tìm thành viên
+  .search-help = Khớp chính xác ID người dùng, khớp chính xác hoặc theo tiền tố slug người dùng, hoặc chuỗi con trong tên hiển thị.
+  .search-submit = Tìm kiếm
+  .search-clear = Xóa
+  .empty-search = Không có thành viên nào khớp với tìm kiếm này.
 
 admin-filters =
     .heading = Bộ lọc nội dung
