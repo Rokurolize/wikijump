@@ -17,6 +17,7 @@ admin-members =
   .user = User
   .joined = Joined
   .join-state = Join state
+  .staff-designation = designation only
   .roles = Roles
   .actions = Actions
   .join-state-created-site = Created the site

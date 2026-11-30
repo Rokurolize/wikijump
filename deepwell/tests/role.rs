@@ -50,6 +50,7 @@ use deepwell::license::License;
 use deepwell::models::audit_log::{self, Entity as AuditLog};
 use deepwell::models::known_user;
 use deepwell::models::role::Model as RoleModel;
+use deepwell::models::user_role;
 use deepwell::models::wikidot_user;
 use deepwell::services::SessionService;
 use deepwell::services::page::{CreatePage, PageService};
@@ -802,6 +803,8 @@ async fn reserved_role_names_are_rejected_on_create_and_rename_without_filter_au
     let normalized_variants = [
         "ADMIN",
         "\tadmin  ",
+        "STAFF",
+        "ｓｔａｆｆ",
         "ａｄｍｉｎ",
         "𝐚𝐝𝐦𝐢𝐧",
         " PAGE \tAUTHOR ",
@@ -904,6 +907,7 @@ async fn reserved_role_names_protect_builtin_roles_from_rename() {
         ("admin", "Site Operations"),
         ("admin", "moderator"),
         ("moderator", "Moderation Team"),
+        ("staff", "Operations Staff"),
     ] {
         let role = RoleService::get(
             runner.context(),
@@ -2517,4 +2521,443 @@ async fn member_list_search_includes_imported_wikidot_members() {
         );
         assert_eq!(result.members[0].accepted, SiteMemberAccepted::Imported);
     }
+}
+
+async fn create_site_member_for_test(runner: &TestRunner, site_id: i64, user_id: i64) {
+    RelationService::create_site_member(
+        runner.context(),
+        CreateSiteMember {
+            site_id,
+            user_id,
+            metadata: SiteMemberData {
+                accepted: SiteMemberAccepted::Accepted(SYSTEM_USER_ID),
+            },
+            created_by: SYSTEM_USER_ID,
+        },
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("test site member should be created");
+}
+
+#[tokio::test]
+async fn staff_marker_grants_no_authority_by_itself() {
+    let mut runner = TestRunner::setup().await;
+    let f = RoleFixture::setup(&mut runner).await;
+    let staff_role = RoleService::get(
+        runner.context(),
+        f.site_id,
+        Reference::Slug(Cow::Borrowed("staff")),
+    )
+    .await
+    .expect("new sites should bootstrap the staff marker");
+    let member_role = RoleService::get(
+        runner.context(),
+        f.site_id,
+        Reference::Slug(Cow::Borrowed("member")),
+    )
+    .await
+    .expect("new sites should bootstrap the member role");
+    assert_eq!(staff_role.name, "staff");
+    assert!(!staff_role.is_virtual);
+    assert_eq!(staff_role.parent_role_id, Some(member_role.role_id));
+    assert!(
+        PermissionService::get_permissions_for_role(
+            runner.context(),
+            deepwell::services::role::GetRolePermissionsInput {
+                site_id: f.site_id,
+                role_reference: Reference::Id(staff_role.role_id),
+                human_readable_categories: false,
+            },
+        )
+        .await
+        .expect("staff role permissions should load")
+        .is_empty(),
+        "the staff marker itself must not carry permission rows",
+    );
+
+    let staff_permission_update = PermissionService::update_permissions_for_role(
+        runner.context(),
+        UpdateRolePermissionsInput {
+            site_id: f.site_id,
+            role_reference: Reference::Id(staff_role.role_id),
+            expected_role_revision: staff_role.revision,
+            new_permissions: vec![Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }],
+            cascade_removals: false,
+            updating_user_id: SYSTEM_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await;
+    assert!(
+        staff_permission_update.is_err(),
+        "the staff marker must remain permissionless",
+    );
+    assert!(
+        PermissionService::get_permissions_for_role(
+            runner.context(),
+            deepwell::services::role::GetRolePermissionsInput {
+                site_id: f.site_id,
+                role_reference: Reference::Id(staff_role.role_id),
+                human_readable_categories: false,
+            },
+        )
+        .await
+        .expect("staff role permissions should reload")
+        .is_empty(),
+    );
+
+    let n = next_n();
+    let ordinary_user_id = create_test_user(&runner, n, "ordinary").await;
+    let staff_user_id = create_test_user(&runner, n, "staff-only").await;
+    let staff_power_user_id = create_test_user(&runner, n, "staff-power").await;
+    for user_id in [ordinary_user_id, staff_user_id, staff_power_user_id] {
+        create_site_member_for_test(&runner, f.site_id, user_id).await;
+    }
+    for user_id in [staff_user_id, staff_power_user_id] {
+        RoleService::grant_role_to_user(
+            runner.context(),
+            GrantUserRoleInput {
+                user_id,
+                role_id: staff_role.role_id,
+                site_id: f.site_id,
+                assigning_user_id: SYSTEM_USER_ID,
+                expires_at: None,
+                ip_address: common::IP_ADDRESS,
+            },
+        )
+        .await
+        .expect("staff marker should be assignable");
+    }
+
+    let ordinary_permissions = PermissionService::get_permissions_for_user(
+        runner.context(),
+        Some(ordinary_user_id),
+        f.site_id,
+        None,
+    )
+    .await
+    .expect("ordinary member permissions should load");
+    let staff_permissions = PermissionService::get_permissions_for_user(
+        runner.context(),
+        Some(staff_user_id),
+        f.site_id,
+        None,
+    )
+    .await
+    .expect("staff member permissions should load");
+    assert_eq!(
+        staff_permissions, ordinary_permissions,
+        "the marker alone must add nothing to an ordinary member's permission set",
+    );
+
+    for (label, user_id) in [
+        ("ordinary", ordinary_user_id),
+        ("staff-only", staff_user_id),
+    ] {
+        runner.set_request_context(RequestContext {
+            user_id: Some(user_id),
+            site_id: Some(f.site_id),
+            ..Default::default()
+        });
+        let denied = run_endpoint_err!(
+            runner,
+            moderation_review_list,
+            json!({"site_id": f.site_id, "status": "open"}),
+        );
+        assert_contains_error!(denied, ErrorType::PermissionDenied);
+        let denied = run_endpoint_err!(
+            runner,
+            audit_log_list,
+            json!({"query": {"scope": "site", "site_id": f.site_id, "limit": 1}}),
+        );
+        assert_contains_error!(denied, ErrorType::PermissionDenied);
+        let denied = run_endpoint_err!(
+            runner,
+            page_create,
+            json!({
+                "site_id": f.site_id,
+                "wikitext": "marker authorization probe",
+                "title": "marker authorization probe",
+                "alt_title": null,
+                "slug": format!("staff-marker-denied-{n}-{label}"),
+                "layout": "wikidot",
+                "revision_comments": "staff marker test",
+                "user_id": user_id,
+                "bypass_filter": true,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        assert_contains_error!(denied, ErrorType::PermissionDenied);
+    }
+
+    let operations_role = RoleService::create(
+        runner.context(),
+        InternalCreateRoleInput {
+            site_id: f.site_id,
+            name: str!("Operations Authority"),
+            description: None,
+            is_virtual: false,
+            parent_role_id: None,
+            creating_user_id: SYSTEM_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("real authority role should be created");
+    PermissionService::update_permissions_for_role(
+        runner.context(),
+        UpdateRolePermissionsInput {
+            site_id: f.site_id,
+            role_reference: Reference::Id(operations_role.role_id),
+            expected_role_revision: operations_role.revision,
+            new_permissions: vec![
+                Permission {
+                    resource_type: Resource::Site,
+                    resource_category: None,
+                    action: Action::Edit,
+                },
+                Permission {
+                    resource_type: Resource::Filter,
+                    resource_category: None,
+                    action: Action::Bypass,
+                },
+            ],
+            cascade_removals: false,
+            updating_user_id: SYSTEM_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("real authority permissions should be stored");
+    RoleService::grant_role_to_user(
+        runner.context(),
+        GrantUserRoleInput {
+            user_id: staff_power_user_id,
+            role_id: operations_role.role_id,
+            site_id: f.site_id,
+            assigning_user_id: SYSTEM_USER_ID,
+            expires_at: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("real authority role should be assignable beside staff");
+
+    let power_permissions = PermissionService::get_permissions_for_user(
+        runner.context(),
+        Some(staff_power_user_id),
+        f.site_id,
+        None,
+    )
+    .await
+    .expect("combined role permissions should load");
+    let mut expected_permissions = ordinary_permissions;
+    expected_permissions.insert(Permission {
+        resource_type: Resource::Site,
+        resource_category: None,
+        action: Action::Edit,
+    });
+    expected_permissions.insert(Permission {
+        resource_type: Resource::Filter,
+        resource_category: None,
+        action: Action::Bypass,
+    });
+    assert_eq!(
+        power_permissions, expected_permissions,
+        "staff plus a real role must equal that role's permissions and ordinary membership, no more",
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(staff_power_user_id),
+        site_id: Some(f.site_id),
+        ..Default::default()
+    });
+    run_endpoint!(
+        runner,
+        moderation_review_list,
+        json!({"site_id": f.site_id, "status": "open"}),
+    );
+    run_endpoint!(
+        runner,
+        audit_log_list,
+        json!({"query": {"scope": "site", "site_id": f.site_id, "limit": 1}}),
+    );
+    let created = run_endpoint!(
+        runner,
+        page_create,
+        json!({
+            "site_id": f.site_id,
+            "wikitext": "marker authorization probe",
+            "title": "marker authorization probe",
+            "alt_title": null,
+            "slug": format!("staff-marker-allowed-{n}"),
+            "layout": "wikidot",
+            "revision_comments": "staff marker test",
+            "user_id": staff_power_user_id,
+            "bypass_filter": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(created.page_id > 0);
+}
+
+#[tokio::test]
+async fn staff_marker_is_assignable_and_removable_through_existing_role_endpoints() {
+    let mut runner = TestRunner::setup().await;
+    let f = RoleFixture::setup(&mut runner).await;
+    create_site_member_for_test(&runner, f.site_id, f.target_user_id).await;
+    let staff_role = RoleService::get(
+        runner.context(),
+        f.site_id,
+        Reference::Slug(Cow::Borrowed("staff")),
+    )
+    .await
+    .expect("staff marker should exist");
+    runner.set_request_context(RequestContext {
+        user_id: Some(f.user_id),
+        site_id: Some(f.site_id),
+        ..Default::default()
+    });
+
+    run_endpoint!(
+        runner,
+        grant_role_to_user,
+        json!({
+            "site_id": f.site_id,
+            "user_id": f.target_user_id,
+            "role_id": staff_role.role_id,
+            "assigning_user_id": SYSTEM_USER_ID,
+            "expires_at": null,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let filtered = run_endpoint!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": f.target_user_id,
+            "offset": 0,
+            "limit": 25,
+        }),
+    );
+    assert!(
+        filtered.members[0]
+            .roles
+            .iter()
+            .any(|role| role.role_id == staff_role.role_id && role.name == "staff"),
+        "the member roster should show the staff assignment",
+    );
+
+    run_endpoint!(
+        runner,
+        revoke_role_from_user,
+        json!({
+            "site_id": f.site_id,
+            "user_id": f.target_user_id,
+            "role_id": staff_role.role_id,
+            "revoking_user_id": SYSTEM_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let filtered = run_endpoint!(
+        runner,
+        membership_list,
+        json!({
+            "site_id": f.site_id,
+            "user_id": f.target_user_id,
+            "offset": 0,
+            "limit": 25,
+        }),
+    );
+    assert!(
+        filtered.members[0]
+            .roles
+            .iter()
+            .all(|role| role.role_id != staff_role.role_id),
+        "the member roster should no longer show staff after revocation",
+    );
+}
+
+#[tokio::test]
+async fn migrated_seed_staff_role_preserves_existing_roles_and_assignments() {
+    let runner = TestRunner::setup().await;
+    let editable = run_endpoint!(runner, site_get, json!({"site": "scpaiueouiuiuiui"}))
+        .expect("seeded editable site should exist")
+        .site;
+    let roles = RoleService::get_all_roles_for_site(runner.context(), editable.site_id)
+        .await
+        .expect("seeded roles should load");
+    for name in [
+        "root",
+        "admin",
+        "moderator",
+        "member",
+        "guest",
+        "registered",
+        "anonymous",
+        "everyone",
+        "page-author",
+        "staff",
+    ] {
+        assert!(
+            roles.iter().any(|role| role.name == name),
+            "seeded role {name} should remain present",
+        );
+    }
+
+    let staff = roles
+        .iter()
+        .find(|role| role.name == "staff")
+        .expect("migration or bootstrap should provide staff");
+    let member = roles
+        .iter()
+        .find(|role| role.name == "member")
+        .expect("member role should remain present");
+    assert!(!staff.is_virtual);
+    assert_eq!(staff.parent_role_id, Some(member.role_id));
+    assert!(
+        PermissionService::get_permissions_for_role(
+            runner.context(),
+            deepwell::services::role::GetRolePermissionsInput {
+                site_id: editable.site_id,
+                role_reference: Reference::Id(staff.role_id),
+                human_readable_categories: false,
+            },
+        )
+        .await
+        .expect("staff permissions should load")
+        .is_empty(),
+    );
+
+    let staff_assignments = user_role::Entity::find()
+        .filter(user_role::Column::RoleId.eq(staff.role_id))
+        .filter(user_role::Column::DeletedAt.is_null())
+        .all(runner.context().transaction())
+        .await
+        .expect("staff assignments should load");
+    assert!(
+        staff_assignments.is_empty(),
+        "the migration must not grant the marker to anyone automatically",
+    );
+
+    let admin = roles
+        .iter()
+        .find(|role| role.name == "admin")
+        .expect("admin role should remain present");
+    let admin_assignments = user_role::Entity::find()
+        .filter(user_role::Column::RoleId.eq(admin.role_id))
+        .filter(user_role::Column::DeletedAt.is_null())
+        .all(runner.context().transaction())
+        .await
+        .expect("admin assignments should load");
+    assert!(
+        !admin_assignments.is_empty(),
+        "pre-existing admin assignments should remain after the insert-only staff migration",
+    );
 }

@@ -176,6 +176,7 @@ export async function loadAdminPage(
       "admin-members.joined": {},
       "admin-members.join-state": {},
       "admin-members.roles": {},
+      "admin-members.staff-designation": {},
       "admin-members.actions": {},
       "admin-members.join-state-created-site": {},
       "admin-members.join-state-self-joined": {},

@@ -85,8 +85,45 @@ test("admin member management changes roles and removes members persistently", a
   await expect(memberRow).toContainText("Self-joined")
   await expect(memberRow).toContainText("Member")
 
-  await memberRow.getByLabel("Moderator").check()
-  await memberRow.getByLabel("Member").uncheck()
+  const staffCheckbox = memberRow.locator('input[name="roleIds"][value="703"]')
+  await expect(staffCheckbox).toBeVisible()
+  await expect(memberRow).toContainText("designation only")
+  await staffCheckbox.check()
+  const staffActionResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/_admin?/memberRoles") &&
+      response.request().method() === "POST"
+  )
+  await memberRow.getByRole("button", { name: "Save roles" }).click()
+  expect((await staffActionResponse).status()).toBe(200)
+  await page.goto("/_admin")
+
+  const staffRow = panel.locator('[data-member-user-id="6000008"]')
+  await expect(staffRow.locator(".member-current-roles")).toContainText("staff")
+  await expect(staffRow.locator(".member-current-roles")).toContainText(
+    "designation only"
+  )
+  await expect(staffRow.locator('input[name="roleIds"][value="703"]')).toBeChecked()
+  await staffRow.locator('input[name="roleIds"][value="703"]').uncheck()
+  const staffRemovalResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/_admin?/memberRoles") &&
+      response.request().method() === "POST"
+  )
+  await staffRow.getByRole("button", { name: "Save roles" }).click()
+  expect((await staffRemovalResponse).status()).toBe(200)
+  await page.goto("/_admin")
+
+  const staffRemovedRow = panel.locator('[data-member-user-id="6000008"]')
+  await expect(staffRemovedRow.locator(".member-current-roles")).not.toContainText(
+    "staff"
+  )
+  await expect(
+    staffRemovedRow.locator('input[name="roleIds"][value="703"]')
+  ).not.toBeChecked()
+
+  await staffRemovedRow.getByLabel("Moderator").check()
+  await staffRemovedRow.getByLabel("Member").uncheck()
   const rolesActionResponse = page.waitForResponse(
     (response) =>
       response.url().includes("/_admin?/memberRoles") &&

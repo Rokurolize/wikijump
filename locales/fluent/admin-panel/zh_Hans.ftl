@@ -17,6 +17,7 @@ admin-members =
   .user = 用户
   .joined = 加入时间
   .join-state = 加入状态
+  .staff-designation = 仅标识（无权限）
   .roles = 角色
   .actions = 操作
   .join-state-created-site = 创建了网站

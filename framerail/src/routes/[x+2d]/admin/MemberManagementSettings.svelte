@@ -16,6 +16,7 @@
     | "admin-members.joined"
     | "admin-members.join-state"
     | "admin-members.roles"
+    | "admin-members.staff-designation"
     | "admin-members.actions"
     | "admin-members.join-state-created-site"
     | "admin-members.join-state-self-joined"
@@ -40,6 +41,10 @@
 
   function label(key: MemberLabelKey): string {
     return data.internationalization[key] ?? key
+  }
+
+  function isStaffRole(name: string): boolean {
+    return name === "staff"
   }
 
   function joinStateLabel(accepted: SiteMemberAccepted): string {
@@ -183,7 +188,19 @@
                   {#if member.roles.length !== 0}
                     <div class="member-current-roles">
                       {#each member.roles as memberRole (memberRole.role_id)}
-                        <span>{memberRole.name}</span>
+                        <span
+                          class="member-role-chip"
+                          class:member-role-chip-designation={isStaffRole(
+                            memberRole.name
+                          )}
+                        >
+                          {memberRole.name}
+                          {#if isStaffRole(memberRole.name)}
+                            <span class="member-role-designation-label">
+                              {label("admin-members.staff-designation")}
+                            </span>
+                          {/if}
+                        </span>
                       {/each}
                     </div>
                   {/if}
@@ -204,7 +221,14 @@
                                 (memberRole) => memberRole.role_id === role.role_id
                               )}
                             />
-                            {role.name}
+                            <span class="member-role-checkbox-text">
+                              {role.name}
+                              {#if isStaffRole(role.name)}
+                                <span class="member-role-designation-label">
+                                  {label("admin-members.staff-designation")}
+                                </span>
+                              {/if}
+                            </span>
                           </label>
                         {/each}
                       </span>
@@ -347,10 +371,30 @@
     margin-bottom: 0.5rem;
   }
 
-  .member-current-roles span {
+  .member-role-chip {
     padding: 0.1rem 0.35rem;
     background: #eee;
     border-radius: 0.25rem;
+  }
+
+  .member-role-chip-designation {
+    background: #eef4ff;
+    border: 1px solid #7597c9;
+  }
+
+  .member-role-designation-label {
+    margin-left: 0.25rem;
+    padding: 0 0.25rem;
+    color: #294f83;
+    font-size: 0.85em;
+    border: 1px solid currentcolor;
+    border-radius: 0.25rem;
+  }
+
+  .member-role-checkbox-text {
+    display: inline-flex;
+    gap: 0.25rem;
+    align-items: center;
   }
 
   .member-role-expiry {
