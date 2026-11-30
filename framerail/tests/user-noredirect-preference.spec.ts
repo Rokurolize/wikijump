@@ -11,9 +11,9 @@ const ALIAS_SLUG = "PAGE-WORKFLOW-PROBE"
 const CANONICAL_SLUG = "page-workflow-probe"
 
 const addSessionCookie = async (page: any) => {
-  await page.context().addCookies([
-    { name: "wikijump_token", value: SESSION_TOKEN, url: APP_URL }
-  ])
+  await page
+    .context()
+    .addCookies([{ name: "wikijump_token", value: SESSION_TOKEN, url: APP_URL }])
 }
 
 const saveSettings = async (page: any) => {
