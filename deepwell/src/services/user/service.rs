@@ -236,7 +236,7 @@ impl UserService {
                 ));
             }
             Some(user_id) => {
-                info!("Attempting to create user '{name}' ('{slug}', ID {user_id})");
+                info!("Attempting to create a user with an explicit ID");
 
                 let known_user_exists = KnownUser::find_by_id(user_id)
                     .one(txn)
@@ -330,10 +330,7 @@ impl UserService {
                     && found_user_slug != slug
                     && !reuse_existing_known_user
                 {
-                    error!(
-                        "Wikidot user exists with user ID {}, but has an incompatible user slug: {} != {}",
-                        user_id, found_user_slug, slug,
-                    );
+                    error!("Wikidot user exists with an incompatible user slug");
                     bail!(Error::new(
                         format!(
                             "cannot create user, a wikidot user with the same ID exists and has a different slug. ID is {}, Wikidot had slug '{}', request had slug '{}'",
@@ -396,10 +393,6 @@ impl UserService {
 
         if let Some(found_user) = result {
             error!("User with conflicting name or slug already exists, cannot create");
-            error!(
-                "Checked name '{name}', slug '{slug}', found existing user ID {} with slug '{}'",
-                found_user.user_id, found_user.slug,
-            );
             bail!(Error::new(
                 format!(
                     "cannot create user, another with a conflicting name or slug already exists. checked name '{}', slug '{}', found user '{}' (ID {})",
@@ -441,12 +434,8 @@ impl UserService {
                 .await
                 .or_raise(make_error)?;
 
-            if let Some(found_user) = result {
+            if result.is_some() {
                 error!("User with conflicting email already exists, cannot create");
-                error!(
-                    "Email conflict detected, found existing user ID {} with slug '{}'",
-                    found_user.user_id, found_user.slug,
-                );
                 bail!(Error::new(
                     "cannot create user, another with a conflicting email already exists",
                     ErrorType::UserExists,
@@ -796,7 +785,7 @@ impl UserService {
 
         if let Some(user) = wikijump_user {
             if matches!(user.user_type, UserType::Regular | UserType::Bot) {
-                debug!("Found Wikijump user '{}' (ID {})", user.slug, user.user_id);
+                debug!("Found Wikijump user");
                 return Ok(Some(User::Wikijump(Box::new(user))));
             }
 
@@ -815,7 +804,7 @@ impl UserService {
                 }
             }
 
-            debug!("Found Wikijump user '{}' (ID {})", user.slug, user.user_id);
+            debug!("Found Wikijump user");
             return Ok(Some(User::Wikijump(Box::new(user))));
         }
 
