@@ -195,7 +195,9 @@
 
 <section id="mailto-settings" class="admin-section">
   <div class="page-header">
-    <h2>{data.internationalization?.["admin-mailto.enabled-heading"] ?? "Email links"}</h2>
+    <h2>
+      {data.internationalization?.["admin-mailto.enabled-heading"] ?? "Email links"}
+    </h2>
   </div>
   <p>
     {data.internationalization?.["admin-mailto.enabled-description"] ??
