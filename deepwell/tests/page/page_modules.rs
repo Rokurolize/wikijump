@@ -9193,7 +9193,7 @@ async fn listrevisions_visibility_hidden_deleted_and_lifecycle_rows() {
         site_id,
         HOLDER_SLUG,
         "ListRevisions Visibility Holder",
-        &wikitext,
+        wikitext,
         Vec::new(),
     )
     .await;
