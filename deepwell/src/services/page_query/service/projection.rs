@@ -295,6 +295,10 @@ pub(super) async fn project_page_query_results(
                     .preview
                     .then(|| revision.and_then(|revision| revision.preview.clone()))
                     .flatten(),
+                override_title: revision
+                    .and_then(|revision| revision.override_title.clone()),
+                override_description: revision
+                    .and_then(|revision| revision.override_description.clone()),
                 created_by: fields
                     .created_by
                     .then(|| created_by_by_page_id.get(&page.page_id).copied())

@@ -1377,6 +1377,8 @@ impl RenderService {
             compiled_at: now(),
             compiled_generator: COMPILED_GENERATOR.clone(),
             preview: None,
+            override_title: None,
+            override_description: None,
         })
     }
 
@@ -1569,6 +1571,9 @@ impl RenderService {
         if settings.enable_page_syntax {
             wikitext = super::preview_module::extract_preview_module_metadata(&wikitext)
                 .wikitext;
+            wikitext =
+                super::overrides_module::extract_metadata_override_modules(&wikitext)
+                    .wikitext;
         }
         let mut wikidot_compat_text = CompatTextFragments::new(&wikitext);
         let mut included_pages = {

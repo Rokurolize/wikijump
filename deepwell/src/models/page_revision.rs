@@ -46,6 +46,10 @@ pub struct Model {
     pub tags: Vec<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub preview: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub override_title: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub override_description: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

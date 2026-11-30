@@ -648,6 +648,8 @@ mod tests {
     fn row(page_id: i64, created_by: Option<i64>) -> FoundPageRow {
         FoundPageRow {
             preview: None,
+            override_title: None,
+            override_description: None,
             page_id,
             site_id: 1,
             title: None,
