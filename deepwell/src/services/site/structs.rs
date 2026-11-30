@@ -239,5 +239,6 @@ pub struct UpdateSiteBody {
     pub ban_search_enabled: Maybe<bool>,
     pub forum_enabled: Maybe<bool>,
     pub mailto_enabled: Maybe<bool>,
+    pub forum_signatures_enabled: Maybe<bool>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

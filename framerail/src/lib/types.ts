@@ -87,6 +87,7 @@ export interface SiteSettings {
   ban_search_enabled: boolean
   forum_enabled: boolean
   mailto_enabled: boolean
+  forum_signatures_enabled: boolean
 }
 
 export type ThemeSetting =

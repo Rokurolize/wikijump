@@ -58,6 +58,7 @@ pub struct Model {
     pub ban_search_enabled: bool,
     pub forum_enabled: bool,
     pub mailto_enabled: bool,
+    pub forum_signatures_enabled: bool,
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,

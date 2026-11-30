@@ -68,6 +68,11 @@ admin-forum =
   .enabled-toggle = Enable forums on this site
   .enabled-submit = Save forum availability
   .disabled-notice = Forums are disabled on this site.
+  .signatures-enabled-heading = Forum signatures
+  .signatures-enabled-description = Turn off forum signatures to hide user signatures on forum posts. Signature text saved on user profiles is kept and shown again when re-enabled.
+  .signatures-enabled-toggle = Enable forum signatures on this site
+  .signatures-enabled-submit = Save forum signature settings
+  .signatures-disabled-notice = Forum signatures are hidden on this site.
 
 admin-mailto =
   .enabled-heading = Email links

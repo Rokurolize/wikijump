@@ -68,6 +68,11 @@ admin-forum =
   .enabled-toggle = Włącz forum w tej witrynie
   .enabled-submit = Zapisz dostępność forum
   .disabled-notice = Forum w tej witrynie jest wyłączone.
+  .signatures-enabled-heading = Sygnatury na forum
+  .signatures-enabled-description = Wyłączenie sygnatur na forum ukrywa sygnatury użytkowników w postach na forum. Tekst sygnatury zapisany w profilach użytkowników jest zachowany i zostanie ponownie wyświetlony po włączeniu.
+  .signatures-enabled-toggle = Włącz sygnatury na forum w tej witrynie
+  .signatures-enabled-submit = Zapisz ustawienia sygnatur na forum
+  .signatures-disabled-notice = Sygnatury na forum są ukryte w tej witrynie.
 
 admin-mailto =
   .enabled-heading = Linki e-mail

@@ -14,6 +14,11 @@
     | "admin-forum.enabled-toggle"
     | "admin-forum.enabled-submit"
     | "admin-forum.disabled-notice"
+    | "admin-forum.signatures-enabled-heading"
+    | "admin-forum.signatures-enabled-description"
+    | "admin-forum.signatures-enabled-toggle"
+    | "admin-forum.signatures-enabled-submit"
+    | "admin-forum.signatures-disabled-notice"
 
   function label(key: ForumLabelKey): string {
     return data.internationalization[key] ?? key
@@ -138,6 +143,39 @@
     />
     <div class="action-row">
       <button type="submit">{label("admin-forum.enabled-submit")}</button>
+    </div>
+  </form>
+</section>
+
+<section id="forum-signatures-settings" class="admin-section">
+  <div class="page-header">
+    <h2>{label("admin-forum.signatures-enabled-heading")}</h2>
+  </div>
+  <p>{label("admin-forum.signatures-enabled-description")}</p>
+  {#if !data.site_settings.forum_signatures_enabled}
+    <p class="forum-disabled-notice">
+      {label("admin-forum.signatures-disabled-notice")}
+    </p>
+  {/if}
+  <form class="editor" action="?/forumSignaturesEnabled" method="POST">
+    <input name="siteId" type="hidden" value={data.site.site_id} />
+    <input
+      name="expectedSettingsRevision"
+      type="hidden"
+      value={data.site.settings_revision}
+    />
+    <label class="control-label" for="forum-signatures-enabled">
+      {label("admin-forum.signatures-enabled-toggle")}
+    </label>
+    <input
+      id="forum-signatures-enabled"
+      name="forumSignaturesEnabled"
+      type="checkbox"
+      value="on"
+      checked={data.site_settings.forum_signatures_enabled}
+    />
+    <div class="action-row">
+      <button type="submit">{label("admin-forum.signatures-enabled-submit")}</button>
     </div>
   </form>
 </section>

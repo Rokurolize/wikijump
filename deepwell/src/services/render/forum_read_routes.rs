@@ -638,6 +638,9 @@ pub(super) async fn hydrate_forum_posts(
 ) -> Result<Vec<ForumThreadPostView>> {
     let make_error =
         || Error::new("failed to load forum thread posts", ErrorType::Render);
+    let signatures_enabled = SiteService::get(ctx, Reference::Id(site_id))
+        .await?
+        .forum_signatures_enabled;
     let hashes = candidates
         .iter()
         .map(|candidate| candidate.compiled_html_hash.clone())
@@ -688,20 +691,26 @@ pub(super) async fn hydrate_forum_posts(
             created_at: candidate.created_at,
             title: candidate.title,
             compiled_html,
-            signature_html: match candidate.forum_signature.as_deref() {
-                Some(source) if !source.is_empty() => {
-                    if let Some(rendered) = signature_cache.get(source) {
-                        Some(rendered.clone())
-                    } else {
-                        let rendered =
-                            render_forum_signature_html(ctx, site_id, Some(source))
-                                .await?
-                                .expect("non-empty signature source renders a signature");
-                        signature_cache.insert(source.to_owned(), rendered.clone());
-                        Some(rendered)
+            signature_html: if signatures_enabled {
+                match candidate.forum_signature.as_deref() {
+                    Some(source) if !source.is_empty() => {
+                        if let Some(rendered) = signature_cache.get(source) {
+                            Some(rendered.clone())
+                        } else {
+                            let rendered =
+                                render_forum_signature_html(ctx, site_id, Some(source))
+                                    .await?
+                                    .expect(
+                                        "non-empty signature source renders a signature",
+                                    );
+                            signature_cache.insert(source.to_owned(), rendered.clone());
+                            Some(rendered)
+                        }
                     }
+                    _ => None,
                 }
-                _ => None,
+            } else {
+                None
             },
             edit: candidate
                 .source_has_edit

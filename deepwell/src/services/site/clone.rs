@@ -263,6 +263,7 @@ impl SiteCloneService {
         site.ban_search_enabled = Set(source.ban_search_enabled);
         site.forum_enabled = Set(source.forum_enabled);
         site.mailto_enabled = Set(source.mailto_enabled);
+        site.forum_signatures_enabled = Set(source.forum_signatures_enabled);
         site.membership_password_hash = Set(source.membership_password_hash);
         site.master_admin_user_id = Set(Some(actor_user_id));
         site.educational = Set(source.educational);

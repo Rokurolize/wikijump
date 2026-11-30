@@ -49,6 +49,7 @@ import {
   siteBanSearchUpdate,
   siteForumEnabledUpdate,
   siteMailtoEnabledUpdate,
+  siteForumSignaturesEnabledUpdate,
   siteForumNestingUpdate,
   siteIconsUpdate,
   siteMembershipUpdate,
@@ -230,6 +231,11 @@ export async function loadAdminPage(
       "admin-mailto.enabled-description": {},
       "admin-mailto.enabled-toggle": {},
       "admin-mailto.enabled-submit": {},
+      "admin-forum.signatures-enabled-heading": {},
+      "admin-forum.signatures-enabled-description": {},
+      "admin-forum.signatures-enabled-toggle": {},
+      "admin-forum.signatures-enabled-submit": {},
+      "admin-forum.signatures-disabled-notice": {},
       "admin-filters.heading": {},
       "admin-filters.description": {},
       "admin-filters.scope": {},
@@ -1125,6 +1131,45 @@ export async function mailtoEnabledAction({
       session.user_id,
       getClientAddress(),
       form.mailtoEnabled,
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function forumSignaturesEnabledAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    expectedSettingsRevision: submittedInteger(data, "expectedSettingsRevision"),
+    forumSignaturesEnabled: data.get("forumSignaturesEnabled") === "on"
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to edit this site's forum settings"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const session = requireActionSession(await authGetSession(sessionToken))
+    if (form.expectedSettingsRevision < 0) {
+      return fail(400, { ...form, message: "Invalid forum signature settings." })
+    }
+    const res = await siteForumSignaturesEnabledUpdate(
+      siteId,
+      form.expectedSettingsRevision,
+      session.user_id,
+      getClientAddress(),
+      form.forumSignaturesEnabled,
       { sessionToken, siteId }
     )
     return { ...form, res }

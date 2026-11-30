@@ -66,6 +66,7 @@ impl SettingsService {
             ban_search_enabled: site.ban_search_enabled,
             forum_enabled: site.forum_enabled,
             mailto_enabled: site.mailto_enabled,
+            forum_signatures_enabled: site.forum_signatures_enabled,
         }
     }
 
