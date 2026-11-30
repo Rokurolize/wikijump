@@ -2328,7 +2328,7 @@ async fn member_list_search_matches_four_forms_and_hides_nonmembers() {
         json!({
             "site_id": f.site_id,
             "user_id": null,
-            "search": "Role_Test_User%",
+            "search": "%",
             "offset": 0,
             "limit": 25,
         }),
