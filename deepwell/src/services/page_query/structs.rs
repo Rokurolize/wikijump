@@ -121,7 +121,7 @@ pub enum PageParentSelector<'a> {
 
     ChildOf,
 
-    HasParents(&'a [Reference<'a>]),
+    HasParents(Vec<Reference<'a>>),
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]

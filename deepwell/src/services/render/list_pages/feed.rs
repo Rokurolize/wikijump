@@ -192,7 +192,7 @@ impl RenderService {
             Some(parent) => {
                 parent_reference = Reference::Slug(Cow::Owned(parent.to_owned()));
                 parent_references = [parent_reference];
-                PageParentSelector::HasParents(&parent_references)
+                PageParentSelector::HasParents(parent_references.to_vec())
             }
         };
 
