@@ -61,6 +61,10 @@ export interface Locales {
   "admin-forum.enabled-toggle": string
   "admin-forum.enabled-submit": string
   "admin-forum.disabled-notice": string
+  "admin-mailto.enabled-heading": string
+  "admin-mailto.enabled-description": string
+  "admin-mailto.enabled-toggle": string
+  "admin-mailto.enabled-submit": string
   "admin-filters.heading": string
   "admin-filters.description": string
   "admin-filters.scope": string

@@ -69,6 +69,12 @@ admin-forum =
   .enabled-submit = Save forum availability
   .disabled-notice = Forums are disabled on this site.
 
+admin-mailto =
+  .enabled-heading = Email links
+  .enabled-description = Control whether detected email addresses on this site become clickable mailto links. Explicit mailto links written by authors are not affected.
+  .enabled-toggle = Convert detected email addresses to mailto links
+  .enabled-submit = Save email link settings
+
 admin-filters =
     .heading = Content filters
     .description = Manage content-filter rules for this site. Platform-wide rules are shown only to platform staff.

@@ -192,3 +192,37 @@
     >
   </div>
 </form>
+
+<section id="mailto-settings" class="admin-section">
+  <div class="page-header">
+    <h2>{data.internationalization?.["admin-mailto.enabled-heading"] ?? "Email links"}</h2>
+  </div>
+  <p>
+    {data.internationalization?.["admin-mailto.enabled-description"] ??
+      "Control whether detected email addresses become clickable mailto links."}
+  </p>
+  <form class="editor" action="?/mailtoEnabled" method="POST">
+    <input name="siteId" type="hidden" value={data.site.site_id} />
+    <input
+      name="expectedSettingsRevision"
+      type="hidden"
+      value={data.site.settings_revision}
+    />
+    <label class="control-label" for="mailto-enabled">
+      {data.internationalization?.["admin-mailto.enabled-toggle"] ??
+        "Convert detected email addresses to mailto links"}
+    </label>
+    <input
+      id="mailto-enabled"
+      name="mailtoEnabled"
+      type="checkbox"
+      value="on"
+      checked={data.site_settings.mailto_enabled}
+    />
+    <div class="action-row">
+      <button type="submit">
+        {data.internationalization?.["admin-mailto.enabled-submit"] ?? "Save"}
+      </button>
+    </div>
+  </form>
+</section>

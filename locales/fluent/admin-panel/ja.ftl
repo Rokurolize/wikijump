@@ -69,6 +69,12 @@ admin-forum =
   .enabled-submit = フォーラムの利用可否を保存
   .disabled-notice = このサイトではフォーラムが無効です。
 
+admin-mailto =
+  .enabled-heading = メールリンク
+  .enabled-description = このサイトで検出されたメールアドレスをクリック可能な mailto リンクに変換するかどうかを制御します。著者が明示的に記述した mailto リンクには影響しません。
+  .enabled-toggle = 検出されたメールアドレスを mailto リンクに変換する
+  .enabled-submit = メールリンク設定を保存
+
 admin-filters =
     .heading = コンテンツフィルタ
     .description = このサイトのコンテンツフィルタルールを管理します。プラットフォーム全体のルールはプラットフォームスタッフにだけ表示されます。

@@ -1039,6 +1039,95 @@ fn preserves_recoverable_wikidot_email_classes_after_render() {
 }
 
 #[test]
+fn mailto_enabled_setting_controls_detected_email_links() {
+    let page_info = fallback_test_page_info("email-test", "Email Test");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut wikitext = "Contact test@example.com for help.".to_owned();
+    let fragments =
+        RenderService::protect_generated_wikidot_compat_html(&mut wikitext, &settings);
+    ftml::preprocess_for_layout(&mut wikitext, settings.layout);
+    let tokens = ftml::tokenize(&wikitext);
+    let result = ftml::parse(&tokens, &page_info, &settings);
+    let (tree, _) = result.into();
+    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
+    let rendered =
+        RenderService::restore_protected_generated_wikidot_compat_html(rendered, &fragments);
+
+    let site = wikidot_site("email-test-site", Some("email-test.wikidot.com"));
+    let config = Config::integration_testing();
+
+    let mailto_on = RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
+        &rendered,
+        Some(&site),
+        &config,
+        false,
+        &[],
+    );
+    assert!(
+        mailto_on.contains(r#"class="wiki-email""#),
+        "{mailto_on}"
+    );
+    assert!(
+        !mailto_on.contains(r#">test@example.com</a>"#),
+        "{mailto_on}"
+    );
+
+    let mut site_off = site.clone();
+    site_off.mailto_enabled = false;
+    let mailto_off = RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
+        &rendered,
+        Some(&site_off),
+        &config,
+        false,
+        &[],
+    );
+    assert!(
+        !mailto_off.contains("mailto:"),
+        "{mailto_off}"
+    );
+    assert!(
+        !mailto_off.contains("wiki-email"),
+        "{mailto_off}"
+    );
+    assert!(
+        mailto_off.contains("test@example.com"),
+        "{mailto_off}"
+    );
+}
+
+#[test]
+fn mailto_disabled_preserves_explicit_mailto_links() {
+    let page_info = fallback_test_page_info("email-test", "Email Test");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut wikitext = r#"[[[mailto:test@example.com|Email me]]]"#.to_owned();
+    let fragments =
+        RenderService::protect_generated_wikidot_compat_html(&mut wikitext, &settings);
+    ftml::preprocess_for_layout(&mut wikitext, settings.layout);
+    let tokens = ftml::tokenize(&wikitext);
+    let result = ftml::parse(&tokens, &page_info, &settings);
+    let (tree, _) = result.into();
+    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
+    let rendered =
+        RenderService::restore_protected_generated_wikidot_compat_html(rendered, &fragments);
+
+    let mut site = wikidot_site("email-test-site", Some("email-test.wikidot.com"));
+    site.mailto_enabled = false;
+    let config = Config::integration_testing();
+
+    let output = RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
+        &rendered,
+        Some(&site),
+        &config,
+        false,
+        &[],
+    );
+    assert!(
+        output.contains(r#"href="mailto:test@example.com""#),
+        "{output}"
+    );
+}
+
+#[test]
 fn localizes_matching_wikidot_local_file_urls() {
     let site = wikidot_site(
         "scp-wiki-en-corpus-scp9506-slice-v2",

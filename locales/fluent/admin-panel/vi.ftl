@@ -69,6 +69,12 @@ admin-forum =
   .enabled-submit = Lưu tính khả dụng của diễn đàn
   .disabled-notice = Diễn đàn bị tắt trên trang web này.
 
+admin-mailto =
+  .enabled-heading = Liên kết email
+  .enabled-description = Kiểm soát việc các địa chỉ email được phát hiện trên trang web này có được chuyển thành liên kết mailto có thể nhấp hay không. Các liên kết mailto do tác giả viết rõ ràng không bị ảnh hưởng.
+  .enabled-toggle = Chuyển các địa chỉ email được phát hiện thành liên kết mailto
+  .enabled-submit = Lưu cài đặt liên kết email
+
 admin-filters =
     .heading = Bộ lọc nội dung
     .description = Quản lý các quy tắc lọc nội dung cho trang này. Quy tắc toàn nền tảng chỉ hiển thị với nhân viên nền tảng.

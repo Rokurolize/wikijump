@@ -438,6 +438,27 @@ export async function siteForumEnabledUpdate(
   )
 }
 
+export async function siteMailtoEnabledUpdate(
+  siteId: number,
+  expectedSettingsRevision: number,
+  userId: number,
+  userIpAddr: string,
+  enabled: boolean,
+  requestContext: SiteUpdateRequestContext
+): Promise<SiteModel> {
+  return client.request(
+    "site_update",
+    {
+      site: siteId,
+      expected_settings_revision: expectedSettingsRevision,
+      user_id: userId,
+      mailto_enabled: enabled,
+      ip_address: userIpAddr
+    },
+    requestContext
+  )
+}
+
 export async function categoryThemeUpdate(
   siteId: number,
   categoryId: number,

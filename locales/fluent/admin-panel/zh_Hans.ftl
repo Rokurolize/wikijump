@@ -69,6 +69,12 @@ admin-forum =
   .enabled-submit = 保存论坛可用性
   .disabled-notice = 本网站已禁用论坛。
 
+admin-mailto =
+  .enabled-heading = 邮件链接
+  .enabled-description = 控制本网站检测到的电子邮件地址是否转换为可点击的 mailto 链接。作者明确编写的 mailto 链接不受影响。
+  .enabled-toggle = 将检测到的电子邮件地址转换为 mailto 链接
+  .enabled-submit = 保存邮件链接设置
+
 admin-filters =
     .heading = 内容过滤器
     .description = 管理此站点的内容过滤规则。全平台规则仅对平台工作人员显示。
