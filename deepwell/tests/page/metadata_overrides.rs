@@ -363,7 +363,7 @@ async fn malformed_metadata_override_modules_fail_closed() {
     assert!(
         syntax_only
             .body
-            .contains("[[module Overrides title=\"Syntax-only hidden value\"]]"),
+            .contains("[[module Overrides title=&quot;Syntax-only hidden value&quot;]]"),
         "{}",
         syntax_only.body,
     );
