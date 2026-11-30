@@ -2488,7 +2488,7 @@ async fn member_list_search_includes_imported_wikidot_members() {
     });
     for search in [
         format!("imported-roster-person-{n}"),
-        format!("imported-roster-pe"),
+        "imported-roster-pe".to_string(),
         format!("ROSTER PERSON {n}"),
     ] {
         let result = run_endpoint!(
