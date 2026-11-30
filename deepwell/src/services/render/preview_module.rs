@@ -44,7 +44,7 @@ pub(crate) fn extract_preview_module_metadata(wikitext: &str) -> PreviewModuleEx
         let valid = module.head.trim().is_empty()
             && (module
                 .body
-                .is_some_and(|body| !preview_body_has_forbidden_construct(body))
+                .is_some_and(|body| !metadata_body_has_forbidden_construct(body))
                 || module.blank_body_close_end.is_some());
         if !valid {
             continue;
@@ -60,7 +60,7 @@ pub(crate) fn extract_preview_module_metadata(wikitext: &str) -> PreviewModuleEx
         if !ownership_claimed {
             ownership_claimed = true;
             if let Some(body) = module.body {
-                preview = render_preview_body_plain_text(body);
+                preview = render_metadata_body_plain_text(body);
             }
         }
     }
@@ -78,7 +78,7 @@ pub(crate) fn extract_preview_module_metadata(wikitext: &str) -> PreviewModuleEx
     }
 }
 
-fn preview_body_has_forbidden_construct(body: &str) -> bool {
+pub(super) fn metadata_body_has_forbidden_construct(body: &str) -> bool {
     let literals = LiteralRegionIndex::new_wikidot_module_recognition(body);
     let lower = body.to_ascii_lowercase();
     for token in ["[[module", "[[include"] {
@@ -94,7 +94,7 @@ fn preview_body_has_forbidden_construct(body: &str) -> bool {
     false
 }
 
-fn render_preview_body_plain_text(body: &str) -> Option<String> {
+pub(super) fn render_metadata_body_plain_text(body: &str) -> Option<String> {
     let mut source = body.trim().to_owned();
     if source.is_empty() {
         return None;

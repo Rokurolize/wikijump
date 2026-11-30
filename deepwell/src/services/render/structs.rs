@@ -47,6 +47,8 @@ pub struct RenderPageOutput {
     pub compiled_at: OffsetDateTime,
     pub compiled_generator: String,
     pub preview: Option<String>,
+    pub override_title: Option<String>,
+    pub override_description: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]

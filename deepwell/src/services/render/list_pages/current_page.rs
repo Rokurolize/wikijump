@@ -107,6 +107,8 @@ pub(in crate::services::render) fn current_page_info_list_pages_row(
 
     Some(FoundPageRow {
         preview: None,
+        override_title: None,
+        override_description: None,
         page_id: current_page_id,
         site_id: current_site_id,
         title: fields.title.then(|| page_info.title.to_string()),
@@ -280,6 +282,10 @@ impl RenderService {
                 } else {
                     None
                 },
+                override_title: latest_revision
+                    .and_then(|revision| revision.override_title.clone()),
+                override_description: latest_revision
+                    .and_then(|revision| revision.override_description.clone()),
                 title: if fields.title {
                     Some(
                         latest_revision

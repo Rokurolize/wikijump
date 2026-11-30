@@ -801,6 +801,8 @@ mod tests {
             ListPagesTemplatePlan::compile(source).expect("supported template");
         let page = FoundPageRow {
             preview: None,
+            override_title: None,
+            override_description: None,
             page_id: 1,
             site_id: 1,
             title: Some("Generated".to_owned()),
@@ -900,6 +902,8 @@ mod tests {
                 ListPagesTemplatePlan::compile(source).expect("supported template");
             let page = FoundPageRow {
                 preview: None,
+                override_title: None,
+                override_description: None,
                 page_id: 1,
                 site_id: 1,
                 title: Some("Placestyle".to_owned()),
@@ -1004,6 +1008,8 @@ mod tests {
             ListPagesTemplatePlan::compile(source).expect("supported template");
         let page = FoundPageRow {
             preview: None,
+            override_title: None,
+            override_description: None,
             page_id: 1,
             site_id: 1,
             title: Some(
@@ -1154,6 +1160,8 @@ mod tests {
             ListPagesTemplatePlan::compile(source).expect("supported template");
         let page = FoundPageRow {
             preview: None,
+            override_title: None,
+            override_description: None,
             page_id: 1,
             site_id: 1,
             title: Some("Generated...".to_owned()),
@@ -1257,6 +1265,8 @@ mod tests {
     fn unknown_variables_are_runtime_text_inside_recovered_owners() {
         let page = FoundPageRow {
             preview: None,
+            override_title: None,
+            override_description: None,
             page_id: 1,
             site_id: 1,
             title: Some("Generated".to_owned()),
@@ -1371,6 +1381,8 @@ mod tests {
             ListPagesTemplatePlan::compile(source).expect("supported template");
         let page = FoundPageRow {
             preview: None,
+            override_title: None,
+            override_description: None,
             page_id: 1,
             site_id: 1,
             title: Some("Generated...".to_owned()),
@@ -1463,6 +1475,8 @@ mod tests {
             ListPagesTemplatePlan::compile(source).expect("supported template");
         let page = FoundPageRow {
             preview: None,
+            override_title: None,
+            override_description: None,
             page_id: 1,
             site_id: 1,
             title: Some("Generated".to_owned()),
@@ -1542,6 +1556,8 @@ mod tests {
             ListPagesTemplatePlan::compile(source).expect("supported template");
         let page = FoundPageRow {
             preview: None,
+            override_title: None,
+            override_description: None,
             page_id: 1,
             site_id: 1,
             title: Some("Generated".to_owned()),
@@ -1607,6 +1623,8 @@ mod tests {
             ListPagesTemplatePlan::compile(source).expect("supported template");
         let page = FoundPageRow {
             preview: None,
+            override_title: None,
+            override_description: None,
             page_id: 1,
             site_id: 1,
             title: Some("Target".to_owned()),

@@ -34,7 +34,7 @@
     "observation_count": 97,
     "source_file": "live-observations.json"
   },
-  "feature_count": 214,
+  "feature_count": 215,
   "categories": {
     "api": 15,
     "data-forms": 27,
@@ -2573,6 +2573,26 @@
       "live_observation_ids": [
         "link-modules-live-orphaned-and-wanted-pages"
       ]
+    },
+    {
+      "id": "module-overrides",
+      "title": "Overrides Module",
+      "category": "module",
+      "documentation_status": "native-no-live-contract",
+      "specification": "specifications/module/module-overrides.md",
+      "summary": "Implement Wikijump-native revision-owned title and description presentation metadata overrides consumed by ListPages and HTML description metadata.",
+      "source_count": 0,
+      "sources": [],
+      "suggested_tdd_seams": [
+        "Revision extraction, malformed-input, removal, and rollback tests through public page mutation interfaces",
+        "ListPages override substitution and canonical-field fallback tests",
+        "Article-view HTML description metadata and browser hidden-output evidence"
+      ],
+      "related_features": [
+        "module-preview",
+        "module-listpages"
+      ],
+      "live_observation_ids": []
     },
     {
       "id": "module-pagecalendar",

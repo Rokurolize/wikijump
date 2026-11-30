@@ -54,6 +54,7 @@ use crate::services::data_form::{
 use crate::services::membership::{
     JoinActorState, MembershipBrowserAction, MembershipPolicy, MembershipService,
 };
+use crate::services::page_meta_tag::PageMetaTag;
 use crate::services::page_revision::RerenderType;
 use crate::services::permission::{
     CheckPermissionContext, PermissionService, PermissionTarget,
@@ -1637,10 +1638,25 @@ impl ViewService {
                 )
                 .await
                 .or_raise(make_error)?;
-                let meta_tags =
+                let mut meta_tags =
                     PageMetaTagService::effective(ctx, page.site_id, page.page_id)
                         .await
                         .or_raise(make_error)?;
+                if let Some(description) = &page_revision.override_description {
+                    let position = meta_tags
+                        .iter()
+                        .position(|tag| tag.name == "description")
+                        .unwrap_or(meta_tags.len());
+                    meta_tags.retain(|tag| tag.name != "description");
+                    meta_tags.insert(
+                        position,
+                        PageMetaTag {
+                            name: str!("description"),
+                            content: description.clone(),
+                            all_pages: false,
+                        },
+                    );
+                }
                 let page_lock_status = PageLockService::get_status(
                     ctx,
                     &page,

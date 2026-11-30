@@ -39,10 +39,12 @@ use crate::services::data_form::{
     parse_observed_wikidot_data_form_values, parse_wikidot_data_form_definition,
 };
 use crate::services::page_query::parse_static_wikidot_data_form_values;
-use crate::services::render::extract_preview_module_metadata;
 use crate::services::render::render_dependency::wikitext_needs_latest_revision_for_render;
 use crate::services::render::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, RenderPageOutput, StageGuard,
+};
+use crate::services::render::{
+    extract_metadata_override_modules, extract_preview_module_metadata,
 };
 use crate::services::score::ScoreValue;
 use crate::services::settings::NavigationPageWikitext;
@@ -198,6 +200,8 @@ struct PageRevisionDraft {
     compiled_at: time::OffsetDateTime,
     compiled_generator: String,
     preview: Option<String>,
+    override_title: Option<String>,
+    override_description: Option<String>,
     hidden: Vec<String>,
     title: String,
     alt_title: Option<String>,
@@ -230,6 +234,8 @@ impl PageRevisionDraft {
             compiled_at,
             compiled_generator,
             preview,
+            override_title,
+            override_description,
             hidden,
             mut title,
             mut alt_title,
@@ -293,6 +299,8 @@ impl PageRevisionDraft {
             compiled_at,
             compiled_generator,
             preview,
+            override_title,
+            override_description,
             hidden,
             title,
             alt_title,
@@ -349,6 +357,8 @@ impl PageRevisionDraft {
         self.compiled_generator = output.compiled_generator;
         self.compiled_at = output.compiled_at;
         self.preview = output.preview;
+        self.override_title = output.override_title;
+        self.override_description = output.override_description;
         Ok(())
     }
 
@@ -379,6 +389,8 @@ impl PageRevisionDraft {
             compiled_at: Set(self.compiled_at),
             compiled_generator: Set(self.compiled_generator),
             preview: Set(self.preview),
+            override_title: Set(self.override_title),
+            override_description: Set(self.override_description),
             comments: Set(comments),
             hidden: Set(self.hidden),
             title: Set(self.title),
@@ -563,10 +575,17 @@ impl PageRevisionService {
         );
         let (score, layout) = raise_multiple!(score_result, layout_result; make_error);
 
-        let tasks = PageRevisionTasks::determine(&draft.changes);
+        let mut tasks = PageRevisionTasks::determine(&draft.changes);
+        let previous_override_title = draft.override_title.clone();
+        let previous_override_description = draft.override_description.clone();
 
         if tasks.render_and_update_links {
             draft.render(ctx, id, layout, score).await?;
+        }
+        if draft.override_title != previous_override_title
+            || draft.override_description != previous_override_description
+        {
+            tasks.rerender_incoming_links = true;
         }
 
         let followups = PageRevisionFollowups {
@@ -717,6 +736,8 @@ impl PageRevisionService {
             compiled_at,
             compiled_generator,
             preview,
+            override_title,
+            override_description,
         } = Self::render_and_update_links(
             ctx,
             id,
@@ -744,6 +765,8 @@ impl PageRevisionService {
             compiled_at: Set(compiled_at),
             compiled_generator: Set(compiled_generator),
             preview: Set(preview),
+            override_title: Set(override_title),
+            override_description: Set(override_description),
             comments: Set(comments),
             hidden: Set(vec![]),
             title: Set(title),
@@ -836,6 +859,8 @@ impl PageRevisionService {
             compiled_at,
             compiled_generator,
             preview,
+            override_title,
+            override_description,
             title,
             alt_title,
             slug,
@@ -875,6 +900,8 @@ impl PageRevisionService {
             compiled_at: Set(compiled_at),
             compiled_generator: Set(compiled_generator),
             preview: Set(preview),
+            override_title: Set(override_title),
+            override_description: Set(override_description),
             comments: Set(comments),
             hidden: Set(vec![]),
             title: Set(title),
@@ -1000,6 +1027,8 @@ impl PageRevisionService {
             compiled_at,
             compiled_generator,
             preview,
+            override_title,
+            override_description,
         } = Self::render_and_update_links(
             ctx,
             PageId {
@@ -1050,6 +1079,8 @@ impl PageRevisionService {
             compiled_at: Set(compiled_at),
             compiled_generator: Set(compiled_generator),
             preview: Set(preview),
+            override_title: Set(override_title),
+            override_description: Set(override_description),
             comments: Set(comments),
             hidden: Set(hidden),
             title: Set(title),
@@ -1169,7 +1200,9 @@ impl PageRevisionService {
         .await
         .or_raise(make_error)?;
         let preview_extraction = extract_preview_module_metadata(&wikitext);
-        let wikitext = preview_extraction.wikitext;
+        let overrides_extraction =
+            extract_metadata_override_modules(&preview_extraction.wikitext);
+        let wikitext = overrides_extraction.wikitext;
         let page_info = PageInfo {
             page: cow!(page_slug),
             category: cow_opt!(category_slug),
@@ -1204,6 +1237,8 @@ impl PageRevisionService {
         .or_raise(make_error)?;
 
         output.preview = preview_extraction.preview;
+        output.override_title = overrides_extraction.override_title;
+        output.override_description = overrides_extraction.override_description;
 
         output
             .html_output
@@ -1458,6 +1493,8 @@ impl PageRevisionService {
             compiled_at,
             compiled_generator,
             preview,
+            override_title,
+            override_description,
         } = Self::render_revision(ctx, id, &revision, allow_corpus_dense_includes, trace)
             .await
             .or_raise(make_error)?
@@ -1497,6 +1534,8 @@ impl PageRevisionService {
                     compiled_at: Set(compiled_at),
                     compiled_generator: Set(compiled_generator),
                     preview: Set(preview),
+                    override_title: Set(override_title),
+                    override_description: Set(override_description),
                     ..Default::default()
                 }
             }
@@ -1511,6 +1550,8 @@ impl PageRevisionService {
                 compiled_at: Set(compiled_at),
                 compiled_generator: Set(compiled_generator),
                 preview: Set(preview),
+                override_title: Set(override_title),
+                override_description: Set(override_description),
                 ..Default::default()
             },
         };
