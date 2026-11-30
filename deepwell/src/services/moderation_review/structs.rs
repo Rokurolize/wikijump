@@ -53,6 +53,7 @@ pub struct ModerationReviewItemView {
     pub report_reason: Option<String>,
     pub report_body: Option<String>,
     pub resolution_note_visibility: String,
+    pub vandalism_score_id: Option<i64>,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -83,4 +84,6 @@ pub struct ModerationReviewItemListView {
 pub struct ModerationReviewItemDetailView {
     pub item: ModerationReviewItemView,
     pub incidences: Vec<ModerationReviewIncidenceView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vandalism_score: Option<crate::services::vandalism::VandalismScoreView>,
 }

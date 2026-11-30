@@ -783,6 +783,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("moderation_review_list", moderation_review_list);
     register!("moderation_review_get", moderation_review_get);
     register!("moderation_review_resolve", moderation_review_resolve);
+    register!("vandalism_config_get", vandalism_config_get);
+    register!("vandalism_config_update", vandalism_config_update);
 
     // Reports
     register!("report_create", report_create);

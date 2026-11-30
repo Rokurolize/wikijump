@@ -53,5 +53,6 @@ pub mod text_block;
 pub mod user;
 pub mod user_content_warning_tag;
 pub mod user_role;
+pub mod vandalism_score;
 pub mod wikidot_claim_token;
 pub mod wikidot_user;

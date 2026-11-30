@@ -44,9 +44,28 @@ export interface ModerationReviewListOutput {
   next_cursor: number | null
 }
 
+export interface VandalismScore {
+  score_id: number
+  created_at: string
+  site_id: number
+  page_id: number
+  revision_id: number
+  actor_user_id: number | null
+  event_type: string
+  score: number
+  threshold: number
+  flagged: boolean
+  model_version: string
+  heuristic_version: string
+  config_snapshot: Record<string, unknown>
+  factors: Record<string, unknown>
+  inputs: Record<string, unknown>
+}
+
 export interface ModerationReviewDetailOutput {
   item: ModerationReviewItem
   incidences: ModerationReviewIncidence[]
+  vandalism_score?: VandalismScore | null
 }
 
 export async function moderationReviewList(
