@@ -107,6 +107,12 @@ export interface Locales {
   "admin-review.outcome-invalid-spam": string
   "admin-review.note": string
   "admin-review.resolve": string
+  "admin-review.vandalism-score": string
+  "admin-review.score-value": string
+  "admin-review.threshold": string
+  "admin-review.model-version": string
+  "admin-review.heuristic-version": string
+  "admin-review.factors": string
   "admin-audit.heading": string
   "admin-audit.empty": string
   "admin-audit.event": string

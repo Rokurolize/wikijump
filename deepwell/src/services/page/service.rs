@@ -43,6 +43,7 @@ use crate::services::page_revision::{
     CreateTombstonePageRevision, GetPageRevision, RerenderType,
 };
 use crate::services::permission::{PermissionService, PermissionTarget};
+use crate::services::vandalism::{ScorePageEdit, VandalismScoringService};
 use crate::services::{
     CategoryService, FilterService, PageEditLockService, PageLockService,
     PageMoveHistoryService, PageRevisionService, ParentService, TextBlockService,
@@ -242,6 +243,7 @@ WHERE page.site_id = $1
         }: CreatePage,
     ) -> Result<CreatePageOutput> {
         check_page_source_length(&wikitext)?;
+        let scored_wikitext = wikitext.clone();
 
         let txn = ctx.transaction();
 
@@ -372,6 +374,7 @@ WHERE page.site_id = $1
         .await
         .or_raise(make_error)?;
 
+        let tiered_flag_count = filter_flags.len();
         let content_flags = ModerationReviewService::commit_filter_flags(
             ctx,
             filter_flags,
@@ -379,6 +382,23 @@ WHERE page.site_id = $1
             "page",
             &page_id.to_string(),
             ip_address,
+        )
+        .await
+        .or_raise(make_error)?;
+
+        VandalismScoringService::score_and_flag(
+            ctx,
+            ScorePageEdit {
+                site_id,
+                page_id,
+                revision_id,
+                actor_user_id: user_id,
+                event_type: "create",
+                wikitext: &scored_wikitext,
+                previous_wikitext: None,
+                tiered_flag_count,
+                ip_address,
+            },
         )
         .await
         .or_raise(make_error)?;
@@ -540,6 +560,14 @@ WHERE page.site_id = $1
         let last_revision = PageRevisionService::get_latest(ctx, site_id, page_id)
             .await
             .or_raise(make_error)?;
+        let previous_wikitext = PageRevisionService::get_wikitext_optional(
+            ctx,
+            site_id,
+            Reference::Id(page_id),
+        )
+        .await
+        .or_raise(make_error)?;
+        let scored_wikitext = wikitext.to_option().map(|text| text.to_string());
 
         check_last_revision(Some(&last_revision), latest_revision_id, last_revision_id)
             .or_raise(make_error)?;
@@ -590,6 +618,7 @@ WHERE page.site_id = $1
             None => None,
         };
         if let Some(output) = &mut revision_output {
+            let tiered_flag_count = filter_flags.len();
             output.content_flags = ModerationReviewService::commit_filter_flags(
                 ctx,
                 filter_flags,
@@ -597,6 +626,26 @@ WHERE page.site_id = $1
                 "page",
                 &page_id.to_string(),
                 ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+
+            VandalismScoringService::score_and_flag(
+                ctx,
+                ScorePageEdit {
+                    site_id,
+                    page_id,
+                    revision_id: output.revision_id,
+                    actor_user_id: user_id,
+                    event_type: "edit",
+                    wikitext: scored_wikitext
+                        .as_deref()
+                        .or(previous_wikitext.as_deref())
+                        .unwrap_or(""),
+                    previous_wikitext: previous_wikitext.as_deref(),
+                    tiered_flag_count,
+                    ip_address,
+                },
             )
             .await
             .or_raise(make_error)?;
@@ -703,6 +752,13 @@ WHERE page.site_id = $1
         let last_revision = PageRevisionService::get_latest(ctx, site_id, page_id)
             .await
             .or_raise(make_error)?;
+        let previous_wikitext = PageRevisionService::get_wikitext_optional(
+            ctx,
+            site_id,
+            Reference::Id(page_id),
+        )
+        .await
+        .or_raise(make_error)?;
 
         let decision_result = Self::decide_lease_save(
             ctx,
@@ -808,6 +864,7 @@ WHERE page.site_id = $1
         .await
         .or_raise(make_error)?;
 
+        let scored_wikitext = effective_wikitext.clone();
         let revision_body = match lease.mode {
             PageEditLockMode::Page => CreatePageRevisionBody {
                 wikitext: effective_wikitext,
@@ -869,6 +926,7 @@ WHERE page.site_id = $1
         };
 
         if let Some(output) = &mut revision_output {
+            let tiered_flag_count = filter_flags.len();
             output.content_flags = ModerationReviewService::commit_filter_flags(
                 ctx,
                 filter_flags,
@@ -876,6 +934,27 @@ WHERE page.site_id = $1
                 "page",
                 &page_id.to_string(),
                 ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+
+            VandalismScoringService::score_and_flag(
+                ctx,
+                ScorePageEdit {
+                    site_id,
+                    page_id,
+                    revision_id: output.revision_id,
+                    actor_user_id: user_id,
+                    event_type: "edit",
+                    wikitext: scored_wikitext
+                        .to_option()
+                        .map(String::as_str)
+                        .or(previous_wikitext.as_deref())
+                        .unwrap_or(""),
+                    previous_wikitext: previous_wikitext.as_deref(),
+                    tiered_flag_count,
+                    ip_address,
+                },
             )
             .await
             .or_raise(make_error)?;

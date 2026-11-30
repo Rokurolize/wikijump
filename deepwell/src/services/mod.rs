@@ -85,6 +85,7 @@ pub mod site;
 pub mod text;
 pub mod text_block;
 pub mod user;
+pub mod vandalism;
 pub mod view;
 pub mod vote;
 
@@ -154,5 +155,9 @@ pub use self::site::{
 pub use self::text::TextService;
 pub use self::text_block::TextBlockService;
 pub use self::user::UserService;
+pub use self::vandalism::{
+    VandalismConfig, VandalismConfigService, VandalismScoreView, VandalismScoringService,
+    VandalismWeights,
+};
 pub use self::view::ViewService;
 pub use self::vote::VoteService;

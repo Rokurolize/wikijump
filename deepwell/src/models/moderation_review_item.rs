@@ -28,6 +28,7 @@ pub struct Model {
     pub report_reason: Option<String>,
     pub report_body: Option<String>,
     pub resolution_note_visibility: String,
+    pub vandalism_score_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

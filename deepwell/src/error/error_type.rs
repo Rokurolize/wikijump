@@ -97,6 +97,7 @@ pub enum ErrorType {
     ForumPost,
     ForumPostRevision,
     ModerationReview,
+    Vandalism,
 
     AliasNotFound,
     RelationNotFound,
@@ -389,6 +390,7 @@ impl ErrorType {
             ErrorType::Permission => 1328,
             ErrorType::Role => 1329,
             ErrorType::ModerationReview => 1330,
+            ErrorType::Vandalism => 1331,
 
             ErrorType::AliasNotFound => 2001,
             ErrorType::RelationNotFound => 2002,
@@ -606,6 +608,7 @@ impl ErrorType {
             ErrorType::Permission => "Failed to act on a permission",
             ErrorType::Role => "Failed to act on a role",
             ErrorType::ModerationReview => "Moderation review operation failed",
+            ErrorType::Vandalism => "Vandalism scoring operation failed",
 
             ErrorType::AliasNotFound => "Alias does not exist",
             ErrorType::RelationNotFound => "Relation value does not exist",

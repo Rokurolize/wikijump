@@ -26,6 +26,12 @@
     | "admin-review.outcome-invalid-spam"
     | "admin-review.note"
     | "admin-review.resolve"
+    | "admin-review.vandalism-score"
+    | "admin-review.score-value"
+    | "admin-review.threshold"
+    | "admin-review.model-version"
+    | "admin-review.heuristic-version"
+    | "admin-review.factors"
 
   function label(key: ReviewLabelKey): string {
     return data.internationalization[key] ?? key
@@ -89,6 +95,24 @@
             {#if incidence}
               <dt>{label("admin-review.submitted-value")}</dt>
               <dd><pre>{incidence.submitted_value}</pre></dd>
+            {/if}
+            {#if review.vandalism_score}
+              {@const score = review.vandalism_score}
+              <dt>{label("admin-review.vandalism-score")}</dt>
+              <dd>
+                <dl>
+                  <dt>{label("admin-review.score-value")}</dt>
+                  <dd>{score.score.toFixed(3)}</dd>
+                  <dt>{label("admin-review.threshold")}</dt>
+                  <dd>{score.threshold.toFixed(3)}</dd>
+                  <dt>{label("admin-review.model-version")}</dt>
+                  <dd>{score.model_version}</dd>
+                  <dt>{label("admin-review.heuristic-version")}</dt>
+                  <dd>{score.heuristic_version}</dd>
+                  <dt>{label("admin-review.factors")}</dt>
+                  <dd><pre>{JSON.stringify(score.factors, null, 2)}</pre></dd>
+                </dl>
+              </dd>
             {/if}
           </dl>
           <form

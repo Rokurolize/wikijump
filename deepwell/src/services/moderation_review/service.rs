@@ -13,10 +13,14 @@ use crate::models::moderation_review_item::{
     self, ActiveModel as ItemActiveModel, Entity as ModerationReviewItem,
     Model as ItemModel,
 };
+use crate::models::vandalism_score::{
+    Entity as VandalismScore, Model as VandalismScoreModel,
+};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::filter::FilterFlag;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
+use crate::services::vandalism::VandalismScoreView;
 use crate::types::{Action, Permission, Resource};
 use crate::utils::now;
 use sea_orm::{
@@ -174,6 +178,88 @@ impl ModerationReviewService {
         Ok(warnings)
     }
 
+    pub async fn commit_vandalism_score(
+        ctx: &ServiceContext<'_>,
+        score: &VandalismScoreModel,
+        ip_address: IpAddr,
+    ) -> Result<i64> {
+        let dedupe_key = Self::vandalism_dedupe_key(score.page_id, score.revision_id);
+        ctx.transaction()
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT pg_advisory_xact_lock(hashtextextended('moderation-review:' || $1::TEXT, 0))",
+                [Value::from(dedupe_key.clone())],
+            ))
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to lock vandalism review item",
+                    ErrorType::ModerationReview,
+                )
+            })?;
+
+        let existing = ModerationReviewItem::find()
+            .filter(moderation_review_item::Column::DedupeKey.eq(dedupe_key.clone()))
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load vandalism review item",
+                    ErrorType::ModerationReview,
+                )
+            })?;
+        if let Some(item) = existing {
+            return Ok(item.review_item_id);
+        }
+
+        let item = ItemActiveModel {
+            site_id: Set(Some(score.site_id)),
+            item_type: Set(str!("vandalism_score")),
+            object_type: Set(str!("page")),
+            object_id: Set(score.page_id.to_string()),
+            filter_id: Set(None),
+            field: Set(Some(str!("vandalism"))),
+            status: Set(str!("open")),
+            dedupe_key: Set(dedupe_key),
+            occurrence_count: Set(1),
+            vandalism_score_id: Set(Some(score.score_id)),
+            ..Default::default()
+        }
+        .insert(ctx.transaction())
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to create vandalism review item",
+                ErrorType::ModerationReview,
+            )
+        })?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::VandalismFlag {
+                user_id: ctx.request().user_id,
+                site_id: score.site_id,
+                review_item_id: item.review_item_id,
+                score_id: score.score_id,
+                page_id: score.page_id,
+                revision_id: score.revision_id,
+                score: score.score,
+                model_version: &score.model_version,
+                heuristic_version: &score.heuristic_version,
+            },
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to audit vandalism flag",
+                ErrorType::ModerationReview,
+            )
+        })?;
+
+        Ok(item.review_item_id)
+    }
+
     pub async fn list(
         ctx: &ServiceContext<'_>,
         query: ListModerationReviewItems,
@@ -254,12 +340,47 @@ impl ModerationReviewService {
                     ErrorType::ModerationReview,
                 )
             })?;
+        let vandalism_score = if item.item_type == "vandalism_score" {
+            match item.vandalism_score_id {
+                Some(score_id) => VandalismScore::find_by_id(score_id)
+                    .one(ctx.transaction())
+                    .await
+                    .or_raise(|| {
+                        Error::new(
+                            "failed to load vandalism score detail",
+                            ErrorType::ModerationReview,
+                        )
+                    })?
+                    .map(|row| VandalismScoreView {
+                        score_id: row.score_id,
+                        created_at: row.created_at,
+                        site_id: row.site_id,
+                        page_id: row.page_id,
+                        revision_id: row.revision_id,
+                        actor_user_id: row.actor_user_id,
+                        event_type: row.event_type,
+                        score: row.score,
+                        threshold: row.threshold,
+                        flagged: row.flagged,
+                        model_version: row.model_version,
+                        heuristic_version: row.heuristic_version,
+                        config_snapshot: row.config_snapshot,
+                        factors: row.factors,
+                        inputs: row.inputs,
+                    }),
+                None => None,
+            }
+        } else {
+            None
+        };
+
         Ok(ModerationReviewItemDetailView {
             item: Self::project_item(item),
             incidences: incidences
                 .into_iter()
                 .map(|row| Self::project_incidence(row, include_ip))
                 .collect(),
+            vandalism_score,
         })
     }
 
@@ -430,6 +551,11 @@ impl ModerationReviewService {
         hex::encode(Sha256::digest(input.as_bytes()))
     }
 
+    fn vandalism_dedupe_key(page_id: i64, revision_id: i64) -> String {
+        let input = format!("vandalism_score\0{page_id}\0{revision_id}");
+        hex::encode(Sha256::digest(input.as_bytes()))
+    }
+
     pub(crate) fn project_item(model: ItemModel) -> ModerationReviewItemView {
         ModerationReviewItemView {
             review_item_id: model.review_item_id,
@@ -451,6 +577,7 @@ impl ModerationReviewService {
             report_reason: model.report_reason,
             report_body: model.report_body,
             resolution_note_visibility: model.resolution_note_visibility,
+            vandalism_score_id: model.vandalism_score_id,
         }
     }
 

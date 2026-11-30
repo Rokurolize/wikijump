@@ -76,6 +76,7 @@ const ACTOR_USER_ID_EVENTS: &[&str] = &[
     "audit_monitor.delete",
     "filter.flag",
     "moderation_review.resolve",
+    "vandalism.flag",
     "report.create",
     "ban_search.lookup",
 ];
@@ -519,6 +520,39 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
             ("outcome", json!(model.extra_string_1)),
             ("note", json!(model.extra_string_2)),
         ]),
+        "vandalism.flag" => {
+            let stored = parse_metadata_json(model.extra_string_1.as_deref());
+            json_object([
+                ("review_item_id", json!(model.extra_id_1)),
+                ("score_id", json!(model.extra_id_2)),
+                ("page_id", json!(model.page_id)),
+                (
+                    "revision_id",
+                    stored
+                        .get("revision_id")
+                        .cloned()
+                        .unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "score",
+                    stored.get("score").cloned().unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "model_version",
+                    stored
+                        .get("model_version")
+                        .cloned()
+                        .unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "heuristic_version",
+                    stored
+                        .get("heuristic_version")
+                        .cloned()
+                        .unwrap_or(JsonValue::Null),
+                ),
+            ])
+        }
         "report.create" => {
             let stored = parse_metadata_json(model.extra_string_1.as_deref());
             json_object([
