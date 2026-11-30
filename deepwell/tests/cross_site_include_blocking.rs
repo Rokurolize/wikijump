@@ -131,8 +131,6 @@ async fn set_block_cross_site_includes(
     );
 }
 
-
-
 async fn rerender_page(runner: &mut TestRunner, site_id: i64, page_id: i64) {
     let page = PageService::get(runner.context(), site_id, Reference::Id(page_id))
         .await
@@ -188,7 +186,8 @@ async fn cross_site_include_blocking_respects_source_site_setting() {
         before.contains(&shared_canary),
         "default/off should render cross-site include as today:\n{before}",
     );
-    let same_site_before = page_html(&mut runner, source_site_id, same_site_page_id).await;
+    let same_site_before =
+        page_html(&mut runner, source_site_id, same_site_page_id).await;
     assert!(
         same_site_before.contains(&shared_canary),
         "same-site include should render before blocking:\n{same_site_before}",
@@ -203,7 +202,9 @@ async fn cross_site_include_blocking_respects_source_site_setting() {
         "blocked cross-site include must not render source content:\n{blocked}",
     );
     assert!(
-        blocked.contains("error-block") || blocked.contains("does not exist") || blocked.contains("存在しません"),
+        blocked.contains("error-block")
+            || blocked.contains("does not exist")
+            || blocked.contains("存在しません"),
         "blocked cross-site include should fail closed in the unresolvable-include shape:\n{blocked}",
     );
 
