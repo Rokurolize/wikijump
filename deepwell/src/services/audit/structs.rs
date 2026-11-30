@@ -1792,6 +1792,8 @@ pub struct UserFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub font_preference: Maybe<&'a str>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub no_redirect: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub avatar: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_signature: Maybe<bool>,

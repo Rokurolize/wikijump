@@ -25,6 +25,9 @@
   let savedFontPreference = $state(
     untrack(() => data.displaySettingsForm.data.fontPreference ?? "default")
   )
+  let savedNoRedirect = $state(
+    untrack(() => data.displaySettingsForm.data.noRedirect ?? false)
+  )
   let localeToAdd = $state("")
   let localeOrderAnnouncement = $state("")
   let availableLocales = $derived(
@@ -81,6 +84,7 @@
           savedSignature = $form.signature
           savedColorScheme = $form.colorScheme
           savedFontPreference = $form.fontPreference
+          savedNoRedirect = $form.noRedirect
           await invalidateAll()
         } else if (result.type === "failure" && result.data) {
           errorPopupState.current = {
@@ -186,6 +190,17 @@
   <p id="user-font-preference-note" class="settings-note">
     {data.displayPreferenceLabels.fontOpenDyslexicNote}
   </p>
+  <label for="user-no-redirect">{data.displayPreferenceLabels.noRedirect}</label>
+  <input
+    id="user-no-redirect"
+    name="noRedirect"
+    type="checkbox"
+    aria-describedby="user-no-redirect-note"
+    bind:checked={$form.noRedirect}
+  />
+  <p id="user-no-redirect-note" class="settings-note">
+    {data.displayPreferenceLabels.noRedirectNote}
+  </p>
   <label for="forum-signature-source"> Forum signature </label>
   <textarea
     id="forum-signature-source"
@@ -205,6 +220,7 @@
         $form.signature = savedSignature
         $form.colorScheme = savedColorScheme
         $form.fontPreference = savedFontPreference
+        $form.noRedirect = savedNoRedirect
       }}
       type="button"
     >

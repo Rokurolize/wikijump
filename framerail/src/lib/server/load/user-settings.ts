@@ -39,6 +39,7 @@ import { superValidate } from "sveltekit-superforms"
 import { valibot } from "sveltekit-superforms/adapters"
 import {
   array,
+  boolean,
   check,
   forward,
   integer,
@@ -76,6 +77,7 @@ export async function loadUserSettings(parent: PreloadDataAsync, locals?: App.Lo
       signature: parentData.user_session.user.forum_signature ?? "",
       colorScheme: parentData.user_session.user.color_scheme ?? "system",
       fontPreference: parentData.user_session.user.font_preference ?? "default",
+      noRedirect: parentData.user_session.user.no_redirect ?? false,
       expectedUserRevision: parentData.user_session.user.revision
     },
     valibot(userDisplaySettingsSchema)
@@ -159,6 +161,7 @@ export async function userDisplaySettingsAction({
         forumSignature: signature || null,
         colorScheme: form.data.colorScheme,
         fontPreference: form.data.fontPreference,
+        noRedirect: form.data.noRedirect,
         expectedUserRevision: form.data.expectedUserRevision
       },
       getRequestContext(locals)
@@ -183,7 +186,8 @@ export const userDisplaySettingsSchema = object({
     maxLength(400, "Forum signatures are limited to 400 characters.")
   ),
   colorScheme: picklist(["system", "light", "dark"]),
-  fontPreference: picklist(["default", "open-dyslexic"])
+  fontPreference: picklist(["default", "open-dyslexic"]),
+  noRedirect: boolean()
 })
 
 export async function userContentWarningTagSetAction({

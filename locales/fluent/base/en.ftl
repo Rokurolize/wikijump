@@ -411,6 +411,8 @@ user-display-preferences =
   .font-default = Default
   .font-open-dyslexic = OpenDyslexic
   .font-open-dyslexic-note = OpenDyslexic is not bundled in this installation. If it is installed on your device it is used; otherwise a wide system sans-serif fallback is applied.
+  .no-redirect = Do not follow redirects
+  .no-redirect-note = Stay on pages containing a Redirect module instead of following them, as if /noredirect/true were used on every view. An explicit /noredirect option on a page still wins for that view.
 
 chrome-locale-switcher =
   .label = Display language

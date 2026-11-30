@@ -156,6 +156,7 @@ fn update_body() -> UpdateUserBody {
         locales: Maybe::Unset,
         color_scheme: Maybe::Unset,
         font_preference: Maybe::Unset,
+        no_redirect: Maybe::Unset,
         avatar_uploaded_blob_id: Maybe::Unset,
         forum_signature: Maybe::Unset,
         real_name: Maybe::Unset,

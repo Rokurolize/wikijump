@@ -137,7 +137,8 @@ export const handleSiteRpc = ({
                     forum_signature: fixtureState.authenticatedUser.forum_signature,
                     locales: [...fixtureState.authenticatedUser.locales],
                     color_scheme: fixtureState.authenticatedUser.color_scheme,
-                    font_preference: fixtureState.authenticatedUser.font_preference
+                    font_preference: fixtureState.authenticatedUser.font_preference,
+                    no_redirect: fixtureState.authenticatedUser.no_redirect
                   }
                 }
               : contactSession

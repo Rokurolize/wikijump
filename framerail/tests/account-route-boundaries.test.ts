@@ -309,6 +309,7 @@ test("display settings persist the forum signature through the existing account 
         forum_signature: "**Forum signature**\nSecond line",
         color_scheme: "system",
         font_preference: "default",
+        no_redirect: false,
         expected_user_revision: 7
       },
       context: { siteId: 17, page: "-/settings", sessionToken: "account-session" }

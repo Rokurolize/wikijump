@@ -410,6 +410,8 @@ user-display-preferences =
   .font-default = 默认
   .font-open-dyslexic = OpenDyslexic
   .font-open-dyslexic-note = 此安装未捆绑 OpenDyslexic。如果设备上已安装该字体，则会使用它；否则应用宽体系统无衬线回退字体。
+  .no-redirect = 不跟随重定向
+  .no-redirect-note = 停留在包含 Redirect 模块的页面而不跟随重定向，等同于每次浏览都使用 /noredirect/true。若页面上显式指定了 /noredirect 选项，则该次浏览以该选项为准。
 
 chrome-locale-switcher =
   .label = 显示语言

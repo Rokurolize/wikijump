@@ -1,0 +1,2 @@
+ALTER TABLE "user"
+    ADD COLUMN no_redirect BOOLEAN NOT NULL DEFAULT false;

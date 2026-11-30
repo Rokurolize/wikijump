@@ -594,6 +594,15 @@ const noRenderOptionFromExtra = (extra: string) => {
   return !(match[1] === "0" || match[1].toLowerCase() === "false")
 }
 
+const noRedirectOptionFromExtra = (extra: string): boolean | null => {
+  const segments = extra.split("/")
+  const index = segments.indexOf("noredirect")
+  if (index === -1) return null
+  const value = segments[index + 1]
+  if (value === undefined) return true
+  return !(value === "0" || value.toLowerCase() === "false")
+}
+
 const pageForArticleRoute = (requestRoute: { slug: string; extra: string }) => {
   const route = {
     ...requestRoute,
@@ -664,7 +673,9 @@ const pageForArticleRoute = (requestRoute: { slug: string; extra: string }) => {
   ) {
     return page
   }
-  if (route.extra === "noredirect/true") return resolvedPage
+  if (route.extra === "noredirect/true" || route.extra === "noredirect/false") {
+    return resolvedPage
+  }
   return route.extra === "" ? resolvedPage : null
 }
 
@@ -885,9 +896,15 @@ export const handleArticleRpc = ({
       result = toArticleViewResult(page, rpcRequest.params.site_id)
       result.page.data.options.no_render =
         noRenderOptionFromExtra(articleRoute.extra) === true
-      if (articleRoute.extra === "noredirect/true") {
-        result.page.data.options.no_redirect = true
-      }
+      const explicitNoRedirect = noRedirectOptionFromExtra(articleRoute.extra)
+      const preferenceNoRedirect =
+        rpcRequest.params.session_token === "fixture-authenticated-session-token" &&
+        fixtureState.authenticatedUser.no_redirect === true
+      const effectiveNoRedirect =
+        explicitNoRedirect ??
+        (preferenceNoRedirect || result.page.data.options.no_redirect === true)
+      result.page.data.options.no_redirect = effectiveNoRedirect
+      if (effectiveNoRedirect) result.page.data.redirect_page = null
       if (rpcRequest.params.session_token === "fixture-owner-session-token") {
         result.user_session = {
           session_id: 6000009,

@@ -48,6 +48,7 @@ export const createAuthenticatedUser = () => ({
   locales: ["en"],
   color_scheme: "system" as "system" | "light" | "dark",
   font_preference: "default" as "default" | "open-dyslexic",
+  no_redirect: false,
   avatar_s3_hash: [17, 34, 51],
   forum_signature: null,
   real_name: null,
