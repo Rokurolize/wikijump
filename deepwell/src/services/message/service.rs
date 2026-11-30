@@ -324,6 +324,7 @@ impl MessageService {
         } = Self::render(ctx, wikitext, &locale, config.message_layout)
             .await
             .or_raise(make_error)?;
+        TextService::flush_deferred(ctx).await.or_raise(make_error)?;
 
         Ok(message_draft::ActiveModel {
             updated_at: Set(if is_update { Some(now()) } else { None }),
@@ -530,6 +531,29 @@ impl MessageService {
             .map(narrow_message_review_flag)
             .collect();
         let sender_id = draft.user_id;
+        let sender_user = UserService::get_real(ctx, Reference::Id(sender_id))
+            .await
+            .or_raise(make_error)?;
+        let sender_site_id = if sender_user.user_type == UserType::Site {
+            Some(
+                RelationService::get_site_id_for_site_user(ctx, sender_id)
+                    .await
+                    .or_raise(make_error)?,
+            )
+        } else {
+            None
+        };
+        let site_blocked_recipients = match sender_site_id {
+            Some(site_id) => RelationService::site_blocked_recipient_ids(
+                ctx,
+                site_id,
+                recipients.iter(),
+            )
+            .await
+            .or_raise(make_error)?,
+            None => Default::default(),
+        };
+
         let model = message_record::ActiveModel {
             external_id: Set(draft.external_id),
             drafted_at: Set(draft.created_at),
@@ -580,6 +604,10 @@ impl MessageService {
 
             if sender_id == user_id {
                 has_self = true;
+                continue;
+            }
+
+            if site_blocked_recipients.contains(&user_id) {
                 continue;
             }
 

@@ -22,6 +22,7 @@ mod page_attribution;
 mod page_star;
 mod page_watch;
 mod site_ban;
+mod site_block;
 mod site_member;
 mod site_user;
 mod structs;
@@ -37,6 +38,7 @@ pub use self::page_attribution::{
 pub use self::page_star::{CreatePageStar, GetPageStar, RemovePageStar};
 pub use self::page_watch::{CreatePageWatch, GetPageWatch, RemovePageWatch};
 pub use self::site_ban::{CreateSiteBan, GetSiteBan, RemoveSiteBan, SiteBanData};
+pub use self::site_block::{SiteBlockListView, SiteBlockView};
 pub use self::site_member::{
     CreateSiteMember, GetSiteMember, RemoveSiteMember, SiteMemberAccepted, SiteMemberData,
 };

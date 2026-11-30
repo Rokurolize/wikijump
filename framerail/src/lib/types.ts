@@ -1,4 +1,5 @@
 import type { Locales } from "../types"
+export type { Locales }
 export type Optional<T> = T | undefined
 export type Nullable<T> = T | null
 export type JsonValue =

@@ -421,6 +421,22 @@ async fn contact_methods_are_registered_on_the_production_stack() {
 }
 
 #[tokio::test]
+async fn site_block_methods_are_registered_on_the_production_stack() {
+    for (method, params) in [
+        ("site_block_create", json!({"site": "test"})),
+        ("site_block_remove", json!({"relation_id": 42})),
+        ("site_block_list", json!({})),
+    ] {
+        let response = rpc_request(method, params).await;
+        assert_eq!(
+            response["error"]["code"],
+            ErrorType::NotAuthenticated.code(),
+            "{method} should reach its authorization check rather than method-missing: {response}",
+        );
+    }
+}
+
+#[tokio::test]
 async fn production_rpc_stack_registers_message_read_methods() {
     for (method, params) in [
         ("message_inbox_list", json!({"offset": 0, "limit": 1})),
