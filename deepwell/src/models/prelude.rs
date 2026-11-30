@@ -30,6 +30,7 @@ pub use super::page_connection_missing::Entity as PageConnectionMissing;
 pub use super::page_draft::Entity as PageDraft;
 pub use super::page_link::Entity as PageLink;
 pub use super::page_lock::Entity as PageLock;
+pub use super::page_lock_whitelist::Entity as PageLockWhitelist;
 pub use super::page_meta_tag::Entity as PageMetaTag;
 pub use super::page_move_history::Entity as PageMoveHistory;
 pub use super::page_parent::Entity as PageParent;

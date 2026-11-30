@@ -412,6 +412,14 @@ pub enum AuditEvent<'a> {
         page_lock_id: i64,
         lock_type: PageLockType,
     },
+    PageLockWhitelistUpdate {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        page_lock_id: i64,
+        added: Vec<i64>,
+        removed: Vec<i64>,
+    },
     AuthorizationTokenCreate {
         user_id: i64,
         object_type: AuthorizedObject,
@@ -1486,6 +1494,29 @@ impl<'a> AuditEvent<'a> {
                 extra_string_2: None,
                 extra_number: None,
             },
+            AuditEvent::PageLockWhitelistUpdate {
+                user_id,
+                site_id,
+                page_id,
+                page_lock_id,
+                ref added,
+                ref removed,
+            } => RawAuditEvent {
+                event_type: "page_lock.whitelist_update",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: Some(page_lock_id),
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Owned(
+                    serde_json::to_string(added).or_raise(make_error)?,
+                )),
+                extra_string_2: Some(Cow::Owned(
+                    serde_json::to_string(removed).or_raise(make_error)?,
+                )),
+                extra_number: None,
+            },
             AuditEvent::AuthorizationTokenCreate {
                 user_id,
                 object_type,
@@ -2484,6 +2515,20 @@ mod tests {
         assert_eq!(raw.page_id, Some(63));
         assert_eq!(raw.extra_id_1, Some(64));
         assert_eq!(raw.extra_string_1.as_deref(), Some("wikidot"));
+
+        let raw = extract(AuditEvent::PageLockWhitelistUpdate {
+            user_id: 65,
+            site_id: 59,
+            page_id: 66,
+            page_lock_id: 67,
+            added: vec![68],
+            removed: vec![69],
+        });
+        assert_event_type(&raw, "page_lock.whitelist_update");
+        assert_eq!(raw.page_id, Some(66));
+        assert_eq!(raw.extra_id_1, Some(67));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("[68]"));
+        assert_eq!(raw.extra_string_2.as_deref(), Some("[69]"));
     }
 
     #[test]

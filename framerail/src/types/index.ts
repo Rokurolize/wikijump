@@ -781,6 +781,11 @@ export interface Locales {
   "wiki-page-lock.toast": string
   "wiki-page-lock.toast-remove": string
   "wiki-page-lock.toast-override": string
+  "wiki-page-lock.whitelist": string
+  "wiki-page-lock.whitelist-add": string
+  "wiki-page-lock.whitelist-user": string
+  "wiki-page-lock.whitelist-none": string
+  "wiki-page-lock.whitelist-toast": string
   "wiki-page-parent": string
   "wiki-page-parent.toast": string
   "wiki-page-children": string

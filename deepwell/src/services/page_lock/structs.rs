@@ -48,6 +48,18 @@ pub struct GetPageLockHistoryInput {
     pub page: Reference<'static>,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetPageLockWhitelistInput {
+    pub page: Reference<'static>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SetPageLockWhitelistInput {
+    pub page: Reference<'static>,
+    pub user_ids: Vec<i64>,
+    pub ip_address: IpAddr,
+}
+
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct CheckLockBypassOutput {
     pub lock_present: bool,

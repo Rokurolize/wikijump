@@ -1176,6 +1176,30 @@ export async function pageLockRemove(
   )
 }
 
+export async function pageLockWhitelistGet(
+  pageId: number,
+  reqContext: RequestContext
+): Promise<number[]> {
+  return client.request("page_lock_whitelist_get", { page: pageId }, reqContext)
+}
+
+export async function pageLockWhitelistSet(
+  pageId: number,
+  userIds: number[],
+  userIpAddr: string,
+  reqContext: RequestContext
+): Promise<number[]> {
+  return client.request(
+    "page_lock_whitelist_set",
+    {
+      page: pageId,
+      user_ids: userIds,
+      ip_address: userIpAddr
+    },
+    reqContext
+  )
+}
+
 export async function pageLockCreate(
   pageId: number,
   lockType: PageLockType,

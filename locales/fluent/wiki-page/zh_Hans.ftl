@@ -235,6 +235,11 @@ wiki-page-lock = 锁定页面
   .toast = 页面锁定成功。
   .toast-remove = 页面锁定移除成功。
   .toast-override = 页面锁定覆盖成功。
+  .whitelist = 允许编辑的用户（白名单）
+  .whitelist-add = 添加用户
+  .whitelist-user = 用户 ID
+  .whitelist-none = 此锁定没有白名单用户。
+  .whitelist-toast = 锁定白名单已更新。
 
 ### 维基页面父页面
 

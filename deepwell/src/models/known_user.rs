@@ -36,6 +36,8 @@ pub enum Relation {
     MessageRecord,
     #[sea_orm(has_many = "super::page_lock::Entity")]
     PageLock,
+    #[sea_orm(has_many = "super::page_lock_whitelist::Entity")]
+    PageLockWhitelist,
     #[sea_orm(has_many = "super::page_revision::Entity")]
     PageRevision,
     #[sea_orm(has_many = "super::session::Entity")]
@@ -121,6 +123,12 @@ impl Related<super::message_record::Entity> for Entity {
 impl Related<super::page_lock::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::PageLock.def()
+    }
+}
+
+impl Related<super::page_lock_whitelist::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::PageLockWhitelist.def()
     }
 }
 

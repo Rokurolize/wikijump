@@ -238,6 +238,11 @@ wiki-page-lock = Lock Page
   .toast = Page locked.
   .toast-remove = Page lock removed.
   .toast-override = Page lock overridden.
+  .whitelist = Allowed editors (whitelist)
+  .whitelist-add = Add user
+  .whitelist-user = User ID
+  .whitelist-none = No users are whitelisted for this lock.
+  .whitelist-toast = Lock whitelist updated.
 
 ### Wiki page parents
 

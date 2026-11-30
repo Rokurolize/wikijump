@@ -83,7 +83,9 @@ test("previously unattributed public route actions stay wired to their owning ha
     "layout",
     "lockCreate",
     "lockHistory",
-    "lockRemove"
+    "lockRemove",
+    "lockWhitelistGet",
+    "lockWhitelistSet"
   ]) {
     assert.equal(routes.rootPage.actions[action], owners.page.pageActions[action], action)
     assert.equal(routes.slugPage.actions[action], owners.page.pageActions[action], action)
