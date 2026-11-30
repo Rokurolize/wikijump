@@ -60,6 +60,7 @@
   import PageHead from "./PageHead.svelte"
   import RevisionBanner from "./RevisionBanner.svelte"
   import PagePaneContent from "./PagePaneContent.svelte"
+  import PageTreePanel from "./PageTreePanel.svelte"
   import WikidotFoundPageTags from "./WikidotFoundPageTags.svelte"
   import WikidotPageInfoBreak from "./WikidotPageInfoBreak.svelte"
 
@@ -691,6 +692,10 @@
     <PageLockStatus status={data.page_lock_status} />
   {/if}
 
+  {#if data.page && !showRevision && !data.options?.edit && !data.options?.debug && !data.options?.no_render}
+    <PageTreePanel {...props} />
+  {/if}
+
   {#if data.options?.edit}
     <div id="page-options-container" class:hidden={dataFormEditing}>
       <div id="page-info">
@@ -1107,6 +1112,10 @@
 
   {#if !data.options?.edit}
     <PageLockStatus status={data.page_lock_status} />
+  {/if}
+
+  {#if data.page && !showRevision && !data.options?.edit && !data.options?.debug && !data.options?.no_render}
+    <PageTreePanel {...props} />
   {/if}
 
   {#if data.options?.edit}
