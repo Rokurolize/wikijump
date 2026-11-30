@@ -892,7 +892,7 @@ fn protect_unsupported_list_revisions_variables(template: &str) -> (String, Vec<
         protected.push_str(&template[cursor..matched.start()]);
         protected.push_str("\u{e000}LISTREVISIONS");
         protected.push_str(&variables.len().to_string());
-        protected.push_str("\u{e000}");
+        protected.push('\u{e000}');
         variables.push(matched.as_str().to_owned());
         cursor = matched.end();
     }
@@ -959,6 +959,7 @@ fn substitute_revision_variables(
     output
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_list_revisions_row(
     template: &str,
     row: &ListRevisionsRow,
@@ -1010,9 +1011,9 @@ fn render_list_revisions_row(
         preview: row.preview.clone(),
         override_title: row.override_title.clone(),
         override_description: row.override_description.clone(),
-        created_at: Some(row.created_at.into()),
+        created_at: Some(row.created_at),
         created_by: Some(row.user_id),
-        updated_at: Some(row.created_at.into()),
+        updated_at: Some(row.created_at),
         updated_by: Some(row.user_id),
         score: None,
         revision_count: None,
@@ -1154,6 +1155,7 @@ fn push_list_revisions_pager(
     output.push_str("</div>\n");
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn render_list_revisions_invocation(
     ctx: &ServiceContext<'_>,
     site_id: i64,
@@ -1178,7 +1180,7 @@ async fn render_list_revisions_invocation(
         .page_for_prefix(arguments.url_attr_prefix.as_deref())
         .unwrap_or(1)
         .max(1);
-    let per_page = arguments.per_page.min(MAX_LISTPAGES_RENDER_LIMIT).max(1);
+    let per_page = arguments.per_page.clamp(1, MAX_LISTPAGES_RENDER_LIMIT);
     let page_index = u64::from(page.saturating_sub(1));
     let selection_limit = arguments
         .limit
@@ -1272,6 +1274,7 @@ async fn render_list_revisions_invocation(
     Ok(Some(output))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn expand_list_revisions_modules(
     ctx: &ServiceContext<'_>,
     wikitext: String,
