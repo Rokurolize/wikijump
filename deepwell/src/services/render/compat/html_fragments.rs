@@ -320,6 +320,9 @@ impl CompatHtmlFragments {
     }
 
     fn restore_preformatted_markers_as_text(&self, text: &str) -> String {
+        if self.fragments.is_empty() || !text.contains(&self.namespace) {
+            return text.to_owned();
+        }
         self.restore_markers_as_text_in_ranges(
             text,
             html_preformatted_content_ranges(text),
@@ -330,6 +333,9 @@ impl CompatHtmlFragments {
         &self,
         text: &str,
     ) -> String {
+        if self.fragments.is_empty() || !text.contains(&self.namespace) {
+            return text.to_owned();
+        }
         let mut ranges = html_data_segments(text)
             .into_iter()
             .map(|segment| segment.range)
@@ -386,6 +392,9 @@ impl CompatHtmlFragments {
         &self,
         text: &str,
     ) -> String {
+        if self.exact_fragments.is_empty() || !text.contains(COMPAT_HTML_MARKER_PREFIX) {
+            return text.to_owned();
+        }
         self.exact_fragments
             .iter()
             .fold(text.to_owned(), |text, (marker, html)| {
@@ -494,6 +503,9 @@ impl CompatHtmlFragments {
         &self,
         text: &str,
     ) -> String {
+        if self.fragments.is_empty() || !text.contains(&self.namespace) {
+            return text.to_owned();
+        }
         let literal_regions = LiteralRegionIndex::new_html_color_restoration(text);
         self.restore_with(text, Some(&literal_regions), None, true, |fragment| {
             match fragment {
