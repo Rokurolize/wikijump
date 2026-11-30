@@ -866,6 +866,7 @@ async fn newsite_bootstrap_binds_creator_admin_with_site_edit() {
         "admin",
         "moderator",
         "member",
+        "staff",
         "guest",
         "registered",
         "anonymous",
@@ -956,7 +957,7 @@ async fn newsite_bootstrap_roles_roll_back_with_creation() {
             .count(&transaction)
             .await
             .expect("transactional bootstrap role count should succeed"),
-        9,
+        10,
         "baseline role graph must exist inside the creation transaction",
     );
 
