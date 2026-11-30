@@ -109,8 +109,9 @@
 
   const currentLayoutLabel = untrack(() => {
     const layout = data.page?.layout
-    if (!layout)
-      {return data.internationalization?.["wiki-page-layout.default"] ?? "Default"}
+    if (!layout) {
+      return data.internationalization?.["wiki-page-layout.default"] ?? "Default"
+    }
     return data.internationalization?.[`wiki-page-layout.${layout}`] ?? String(layout)
   })
 

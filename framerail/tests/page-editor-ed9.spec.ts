@@ -255,8 +255,9 @@ test("right-to-left context mirrors the editor chrome and keeps typing intact", 
     ]
     const gutter = document.querySelector<HTMLElement>(".wikitext-editor .cm-gutters")
     const content = document.querySelector<HTMLElement>(".wikitext-editor .cm-content")
-    if (!gutter || !content || buttons.length < 2)
-      {throw new Error("Editor chrome unavailable")}
+    if (!gutter || !content || buttons.length < 2) {
+      throw new Error("Editor chrome unavailable")
+    }
     return {
       editor: direction(".wikitext-editor"),
       toolbar: direction(".wikitext-editor-toolbar"),

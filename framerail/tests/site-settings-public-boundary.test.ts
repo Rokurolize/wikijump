@@ -366,9 +366,9 @@ describe("Wikidot site settings public boundaries", () => {
       assert.equal(link.getAttribute("aria-expanded"), "true")
       behavior.destroy()
     } finally {
-      if (previousElement === undefined)
-        {delete (globalThis as unknown as { Element?: typeof FakeElement }).Element}
-      else globalThis.Element = previousElement
+      if (previousElement === undefined) {
+        delete (globalThis as unknown as { Element?: typeof FakeElement }).Element
+      } else globalThis.Element = previousElement
       if (previousHTMLElement === undefined) {
         delete (globalThis as unknown as { HTMLElement?: typeof FakeElement }).HTMLElement
       } else globalThis.HTMLElement = previousHTMLElement

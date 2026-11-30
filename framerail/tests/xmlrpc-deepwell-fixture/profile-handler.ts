@@ -82,8 +82,9 @@ export const handleProfileRpc = ({
       "website",
       "user_page"
     ] as const) {
-      if (Object.hasOwn(params, key))
-        {(fixtureState.authenticatedUser as Record<string, any>)[key] = params[key]}
+      if (Object.hasOwn(params, key)) {
+        ;(fixtureState.authenticatedUser as Record<string, any>)[key] = params[key]
+      }
     }
     return { result: fixtureState.authenticatedUser }
   }
