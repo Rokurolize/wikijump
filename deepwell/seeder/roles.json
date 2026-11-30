@@ -31,6 +31,7 @@
             "page:create",
             "page:delete",
             "page:rename",
+            "page:bypass-lock",
             "role:view",
             "role:edit",
             "role:assign",

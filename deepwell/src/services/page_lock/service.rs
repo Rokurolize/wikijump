@@ -42,10 +42,52 @@ use sea_orm::{
 };
 use std::collections::BTreeSet;
 
+const SEEDED_SYSTEM_PAGE_SLUGS: &[&str] = &[
+    "nav:side",
+    "nav:top",
+    "search:site",
+    "admin:manage",
+    "_admin",
+    "system:join",
+    "system:members",
+    "system:recent-changes",
+    "system:page-tags",
+    "system:list-all-pages",
+    "forum:start",
+];
+
 #[derive(Debug, Clone)]
 pub struct PageLockService;
 
 impl PageLockService {
+    pub fn is_seeded_system_page_slug(slug: &str) -> bool {
+        SEEDED_SYSTEM_PAGE_SLUGS.contains(&slug)
+    }
+
+    pub async fn create_seeded_lock(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<PageLockModel> {
+        Self::create(
+            ctx,
+            site_id,
+            SYSTEM_USER_ID,
+            Reference::Id(page_id),
+            CreatePageLockInput {
+                page: Reference::Id(page_id),
+                expires_at: None,
+                from_wikidot: false,
+                lock_type: PageLockType::PermissionOnly,
+                reason: Some(String::from("System-generated page lock")),
+                override_existing: false,
+                ip_address,
+            },
+        )
+        .await
+    }
+
     pub async fn create(
         ctx: &ServiceContext<'_>,
         site_id: i64,

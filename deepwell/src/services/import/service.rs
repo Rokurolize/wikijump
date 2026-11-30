@@ -1112,6 +1112,10 @@ impl ImportService {
             )
             .await
             .or_raise(make_error)?;
+        } else if PageLockService::is_seeded_system_page_slug(&slug) {
+            PageLockService::create_seeded_lock(ctx, site_id, page_id, ip_address)
+                .await
+                .or_raise(make_error)?;
         }
 
         Self::record_meta_tags(ctx, site_id, page_id, false, &meta_tags, &make_error)
