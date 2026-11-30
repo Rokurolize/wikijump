@@ -1,41 +1,20 @@
 <script lang="ts">
-  import { deserialize } from "$app/forms"
-  import { errorPopupState } from "$lib/layout/stores.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { Layout } from "$lib/types"
   import { resolve } from "$app/paths"
-  let children = $state<Record<string, any>[]>([])
+
+  import { fetchChildren } from "./children-data"
+  import type { ChildPage } from "./children-data"
+
+  let children = $state<ChildPage[]>([])
   let { data } = $props()
   const pageLayoutContext = getPageLayoutContext()
   let wikidot = $derived(pageLayoutContext.current === Layout.WIKIDOT)
 
-  async function fetchChildren() {
-    const res = await fetch(`?/childrenGet`, {
-      method: "POST",
-      body: JSON.stringify({
-        pageId: data.page?.page_id,
-        slug: data.page?.slug
-      })
-    }).then((res) => res.text())
-
-    const result = deserialize<
-      { res: Record<string, any>[] },
-      { message: string; code: string; data: Record<string, unknown> }
-    >(res)
-
-    if (result.type === "failure" && result.data?.message) {
-      errorPopupState.current = {
-        state: true,
-        message: result.data.message,
-        data: result.data.data
-      }
-    } else if (result.type === "success" && result.data?.res) {
-      children = result.data?.res
-    }
-  }
-
   $effect(() => {
-    fetchChildren()
+    void fetchChildren(fetch, data.page?.page_id, data.page?.slug).then((result) => {
+      if (result !== null) children = result
+    })
   })
 </script>
 

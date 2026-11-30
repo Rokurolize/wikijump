@@ -89,6 +89,7 @@ export const fixtureState = {
     pageSelect: [],
     parentDirectMetadata: [],
     parentRelationshipsGet: [],
+    childGetAll: [],
     siteGet: [],
     voteList: [],
     pageGetScore: []

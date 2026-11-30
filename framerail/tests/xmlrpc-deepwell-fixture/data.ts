@@ -243,6 +243,38 @@ export const pages: Record<string, FixturePage> = {
     wikitext: "Ambiguous parent child body marker.",
     compiled_body_html: "<p>Ambiguous parent child body marker.</p>"
   },
+  "page-tree-public-child": {
+    page_id: 3000700,
+    revision_id: 9000700,
+    page_created_at: "2026-11-01T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-11-01T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Public Tree Child",
+    slug: "page-tree-public-child",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: "Public tree child body marker.",
+    compiled_body_html: "<p>Public tree child body marker.</p>"
+  },
+  "page-tree-private-child": {
+    page_id: 3000701,
+    revision_id: 9000701,
+    page_created_at: "2026-11-02T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-11-02T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Private Tree Child",
+    slug: "page-tree-private-child",
+    tags: ["private"],
+    rating: 0,
+    wikitext: "Private tree child body marker.",
+    compiled_body_html: "<p>Private tree child body marker.</p>"
+  },
   "xmlrpc-post-page": {
     page_id: 3000300,
     revision_id: 9000300,
@@ -1282,8 +1314,12 @@ export const forumPostsByPage: Record<string, FixtureForumPost[]> = {
 export const parentBySlug: Record<string, string | string[]> = {
   "scp-173": "scp-173-parent",
   "public-child-private-parent": "private-page",
-  "ambiguous-parent-child": ["main", "scp-173-parent"]
+  "ambiguous-parent-child": ["main", "scp-173-parent"],
+  "page-tree-public-child": "scp-173-parent",
+  "page-tree-private-child": "scp-173-parent"
 }
+
+export const privateChildSlugs = new Set(["page-tree-private-child"])
 
 export const backlinksByPage: Record<string, { slug: string; title: string }[]> = {
   "scp-173": [{ slug: "scp-173-parent", title: "SCP Foundation" }]

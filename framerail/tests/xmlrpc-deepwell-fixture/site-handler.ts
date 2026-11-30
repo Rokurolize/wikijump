@@ -1019,13 +1019,17 @@ export const handleSiteRpc = ({
           "wiki-page-layout": "ページレイアウト",
           "wiki-page-source": "ページソース",
           "wiki-page-meta-tag-name": "メタタグ名",
-          "wiki-page-meta-tag-content": "メタタグの内容"
+          "wiki-page-meta-tag-content": "メタタグの内容",
+          "wiki-page-children": "子ページ",
+          "wiki-page-children.no-children": "このページに子ページはありません。"
         }
       : {
           "wiki-page-layout": "Page layout",
           "wiki-page-source": "Page source",
           "wiki-page-meta-tag-name": "Meta tag name",
-          "wiki-page-meta-tag-content": "Meta tag content"
+          "wiki-page-meta-tag-content": "Meta tag content",
+          "wiki-page-children": "Page children",
+          "wiki-page-children.no-children": "No children for this page."
         }
     const voteLabels: Record<string, string> = isJapanese
       ? {

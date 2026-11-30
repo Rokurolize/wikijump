@@ -4,6 +4,7 @@ import {
   forumPostsByPage,
   pages,
   parentBySlug,
+  privateChildSlugs,
   watchersByPageId
 } from "./data.ts"
 
@@ -60,6 +61,51 @@ export const handlePageRelationshipRpc = ({
             : []
         })
       : []
+  } else if (
+    rpcRequest.method === "child_get_all" &&
+    hasExactKeys(rpcRequest.params, ["page", "site_id"]) &&
+    rpcRequest.params.site_id === 6000005 &&
+    (typeof rpcRequest.params.page === "string" ||
+      Number.isSafeInteger(rpcRequest.params.page))
+  ) {
+    const parentPage =
+      typeof rpcRequest.params.page === "number"
+        ? Object.values(pages).find((page) => page.page_id === rpcRequest.params.page)
+        : pages[rpcRequest.params.page]
+    const authenticated =
+      request.headers["x-deepwell-session-token"] === "fixture-session-token"
+    pageReadRequests.childGetAll.push({
+      params: rpcRequest.params,
+      authenticated
+    })
+    result =
+      parentPage && (authenticated || parentPage.slug !== "private-page")
+        ? Object.entries(parentBySlug)
+            .filter(([, parent]) =>
+              Array.isArray(parent)
+                ? parent.includes(parentPage.slug)
+                : parent === parentPage.slug
+            )
+            .filter(([slug]) => authenticated || !privateChildSlugs.has(slug))
+            .map(([slug]) => pages[slug])
+            .filter((page) => page !== undefined)
+            .map((page) => ({
+              slug: page.slug,
+              title: page.title,
+              page_id: page.page_id
+            }))
+        : []
+  } else if (
+    rpcRequest.method === "parent_trace" &&
+    hasExactKeys(rpcRequest.params, ["page", "site_id"]) &&
+    rpcRequest.params.site_id === 6000005
+  ) {
+    result = {
+      children_map: [],
+      details: [],
+      parent_map: [],
+      root_parents: []
+    }
   } else if (
     rpcRequest.method === "page_backlinks_view" &&
     hasExactKeys(rpcRequest.params, ["page", "site_id"]) &&
