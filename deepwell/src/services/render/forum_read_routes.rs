@@ -22,7 +22,8 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::text;
 use crate::services::forum::GetForumStructure;
 use crate::services::{
-    ForumService, ServiceContext, SettingsService, SiteService, TextService,
+    ForumAccessService, ForumService, ServiceContext, SettingsService, SiteService,
+    TextService,
 };
 use crate::types::Reference;
 use crate::utils::{normalize_page_slug, normalize_slug_without_category_separator};
@@ -768,6 +769,13 @@ pub(super) fn render_forum_thread_post(
     )
 }
 
+pub(super) const FORUM_DISABLED_HTML: &str =
+    r#"<div class="error-block">Forums are disabled on this site.</div>"#;
+
+fn forum_disabled_response() -> WikidotForumModuleResponse {
+    response("forum_disabled", String::from(FORUM_DISABLED_HTML))
+}
+
 fn response(status: &str, body: String) -> WikidotForumModuleResponse {
     WikidotForumModuleResponse {
         status: status.to_owned(),
@@ -1006,6 +1014,11 @@ impl RenderService {
         scope: WikidotForumFeedScope,
     ) -> Result<Option<WikidotForumFeedOutput>> {
         let viewer_user_id = ctx.request().user_id().ok();
+        if !ForumAccessService::site_allows_forum_for(ctx, site_id, viewer_user_id)
+            .await?
+        {
+            return Ok(None);
+        }
         let mut visibility = ForumPageVisibility::new(ctx, viewer_user_id);
         if !visibility.site_is_viewable(site_id).await? {
             return Ok(None);
@@ -1134,6 +1147,11 @@ impl RenderService {
     ) -> Result<WikidotForumModuleResponse> {
         let viewer_user_id = ctx.request().user_id().ok();
         let mut visibility = ForumPageVisibility::new(ctx, viewer_user_id);
+        if !ForumAccessService::site_allows_forum_for(ctx, site_id, viewer_user_id)
+            .await?
+        {
+            return Ok(forum_disabled_response());
+        }
         if !visibility.site_is_viewable(site_id).await? {
             return Ok(response("not_ok", String::new()));
         }

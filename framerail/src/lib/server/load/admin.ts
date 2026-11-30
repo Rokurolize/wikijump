@@ -47,6 +47,7 @@ import {
   categoryThemeUpdate,
   siteAnalyticsUpdate,
   siteBanSearchUpdate,
+  siteForumEnabledUpdate,
   siteForumNestingUpdate,
   siteIconsUpdate,
   siteMembershipUpdate,
@@ -219,6 +220,11 @@ export async function loadAdminPage(
       "admin-blocks.outcome-not-found": {},
       "admin-blocks.outcome-not-permitted": {},
       "admin-blocks.outcome-invalid": {},
+      "admin-forum.enabled-heading": {},
+      "admin-forum.enabled-description": {},
+      "admin-forum.enabled-toggle": {},
+      "admin-forum.enabled-submit": {},
+      "admin-forum.disabled-notice": {},
       "admin-filters.heading": {},
       "admin-filters.description": {},
       "admin-filters.scope": {},
@@ -1036,6 +1042,45 @@ export async function blockRemoveAction({
         removedBy: session.user_id,
         ipAddress: getClientAddress()
       },
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function forumEnabledAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    expectedSettingsRevision: submittedInteger(data, "expectedSettingsRevision"),
+    forumEnabled: data.get("forumEnabled") === "on"
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to edit this site's forum settings"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const session = requireActionSession(await authGetSession(sessionToken))
+    if (form.expectedSettingsRevision < 0) {
+      return fail(400, { ...form, message: "Invalid forum availability settings." })
+    }
+    const res = await siteForumEnabledUpdate(
+      siteId,
+      form.expectedSettingsRevision,
+      session.user_id,
+      getClientAddress(),
+      form.forumEnabled,
       { sessionToken, siteId }
     )
     return { ...form, res }

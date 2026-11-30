@@ -66,7 +66,8 @@ use crate::services::render::{
 };
 use crate::services::settings::PageRatingVisibility;
 use crate::services::{
-    MutationAuthorization, PageLockService, SettingsService, SiteService, TextService,
+    ForumAccessService, MutationAuthorization, PageLockService, SettingsService,
+    SiteService, TextService,
 };
 use crate::types::{
     Action, Bytes, FileOrder, PageDetails, PageId, Permission, Reference, RerenderDepth,
@@ -245,6 +246,7 @@ pub async fn wikidot_page_discussion_create(
     params: Params<'static>,
 ) -> Result<Option<WikidotPageDiscussionOutput>> {
     let input: WikidotPageDiscussionInput = parse!(params, Page);
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
     let Some(observed_page) = PageService::get_direct_optional(ctx, input.page_id, false)
         .await
         .or_raise(|| Error::new("failed to load discussion page", ErrorType::Page))?
@@ -620,6 +622,7 @@ pub async fn wikidot_forum_feed(
         )
         .into());
     }
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
     let kind = match input.kind.as_str() {
         "threads" => WikidotForumFeedKind::Threads,
         "posts" => WikidotForumFeedKind::Posts,

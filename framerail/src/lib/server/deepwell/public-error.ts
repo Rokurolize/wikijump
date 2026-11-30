@@ -17,6 +17,13 @@ export const DEEPWELL_MESSAGE_NOT_FOUND = 2014
 export const DEEPWELL_MESSAGE_DRAFT_NOT_FOUND = 2015
 export const DEEPWELL_SITE_NOT_FOUND = 2004
 export const DEEPWELL_SITE_BLOCK_MEMBER = 6102
+export const DEEPWELL_FORUM_DISABLED = 1328
+
+export const isForumDisabledError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  error.code === DEEPWELL_FORUM_DISABLED
 
 export const isUserExistsError = (error: unknown): boolean =>
   error !== null &&

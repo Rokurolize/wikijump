@@ -124,6 +124,39 @@ test("ForumStart suffixes select hidden mode from the first segment only", async
   )
 })
 
+test("forum routes show the disabled state from the module response", async () => {
+  const calls: ForumCall[] = []
+  const disabled = {
+    status: "forum_disabled",
+    body: "",
+    js_include: []
+  }
+  const expected = {
+    body: '<div class="error-block">Forums are disabled on this site.</div>'
+  }
+  assert.deepEqual(
+    await loadForumStartRoute(
+      routeEvent({ extra: undefined }),
+      dependencies(calls, disabled)
+    ),
+    expected
+  )
+  assert.deepEqual(
+    await loadForumCategoryRoute(
+      routeEvent({ category: "8503559", name: "open-topic" }),
+      dependencies(calls, disabled)
+    ),
+    expected
+  )
+  assert.deepEqual(
+    await loadForumThreadRoute(
+      routeEvent({ thread: "18029831", name: "codex-smoke-thread" }),
+      dependencies(calls, disabled)
+    ),
+    { ...expected, forumThreadId: null }
+  )
+})
+
 test("forum thread route refuses a mismatched legacy thread-id script", async () => {
   const calls: ForumCall[] = []
   await assert.rejects(

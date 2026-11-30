@@ -1327,6 +1327,7 @@ mod tests {
             educational_purpose: None,
             membership_by_application: by_application,
             ban_search_enabled: true,
+            forum_enabled: true,
             membership_by_password: by_password,
             membership_password_hash: None,
             promote_on_other_sites: false,

@@ -22,6 +22,7 @@ use super::prelude::*;
 use crate::models::forum_category::Model as ForumCategoryModel;
 use crate::models::forum_group::Model as ForumGroupModel;
 use crate::models::forum_thread::Model as ForumThreadModel;
+use crate::services::ForumAccessService;
 use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum::{CreateForumCategory, CreateForumGroup, ForumService};
 use crate::services::forum_thread::{CreateForumThread, ForumThreadService};
@@ -154,6 +155,7 @@ pub async fn forum_group_create(
 ) -> Result<ForumGroupModel> {
     let input: ForumGroupCreateInput = parse!(params, ForumGroup);
     require_matching_site(ctx, input.site_id)?;
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
     let user_id = require_authenticated_user(ctx)?;
     require_forum_category_create_permission(ctx, user_id, input.site_id, None).await?;
 
@@ -178,6 +180,7 @@ pub async fn forum_category_create(
 ) -> Result<ForumCategoryModel> {
     let input: ForumCategoryCreateInput = parse!(params, ForumCategory);
     require_matching_site(ctx, input.site_id)?;
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
     let user_id = require_authenticated_user(ctx)?;
     require_forum_category_create_permission(ctx, user_id, input.site_id, None).await?;
 
@@ -212,6 +215,7 @@ pub async fn forum_thread_create(
 ) -> Result<ForumThreadCreateOutput> {
     let input: ForumThreadCreateInput = parse!(params, ForumThread);
     require_matching_site(ctx, input.site_id)?;
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
     let user_id = require_authenticated_user(ctx)?;
     require_forum_category_create_permission(
         ctx,

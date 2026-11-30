@@ -27,7 +27,7 @@ use crate::models::{
 };
 use crate::services::ServiceContext;
 use crate::services::permission::PermissionService;
-use crate::services::{PageService, TextService, UserService};
+use crate::services::{ForumAccessService, PageService, TextService, UserService};
 use crate::types::Reference;
 use sea_orm::prelude::TimeDateTimeWithTimeZone;
 use sea_orm::{
@@ -98,6 +98,7 @@ pub async fn forum_post_select(
         created_by,
     }: ForumPostSelectInput,
 ) -> Result<Vec<i64>> {
+    ForumAccessService::require_enabled(ctx, site_id).await?;
     let thread = if let Some(page) = page.as_deref() {
         let Some((page, thread)) = find_page_thread(ctx, site_id, page).await? else {
             return Ok(Vec::new());
@@ -165,6 +166,7 @@ pub async fn forum_post_get(
     ctx: &ServiceContext<'_>,
     ForumPostGetInput { site_id, posts }: ForumPostGetInput,
 ) -> Result<Vec<WikidotForumPost>> {
+    ForumAccessService::require_enabled(ctx, site_id).await?;
     if posts.len() > 10 {
         return Err(Error::new(
             "forum_post_get posts is limited to 10 entries",
@@ -209,6 +211,7 @@ pub async fn forum_post_page_summary(
     ctx: &ServiceContext<'_>,
     ForumPostPageSummaryInput { site_id, page }: ForumPostPageSummaryInput,
 ) -> Result<ForumPostPageSummary> {
+    ForumAccessService::require_enabled(ctx, site_id).await?;
     let Some((page_model, thread)) = find_page_thread(ctx, site_id, &page).await? else {
         return Ok(empty_page_summary());
     };

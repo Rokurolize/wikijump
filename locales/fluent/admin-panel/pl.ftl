@@ -62,6 +62,13 @@ admin-blocks =
   .outcome-not-permitted = Brak zezwolenia
   .outcome-invalid = Nieprawidłowy identyfikator użytkownika
 
+admin-forum =
+  .enabled-heading = Dostępność forum
+  .enabled-description = Wyłączenie forum ukrywa jego treść przed członkami, zachowując wszystkie wątki i posty. Administratorzy witryny nadal mają dostęp.
+  .enabled-toggle = Włącz forum w tej witrynie
+  .enabled-submit = Zapisz dostępność forum
+  .disabled-notice = Forum w tej witrynie jest wyłączone.
+
 admin-filters =
     .heading = Filtry treści
     .description = Zarządzaj regułami filtrów treści dla tej witryny. Reguły platformy są widoczne tylko dla personelu platformy.

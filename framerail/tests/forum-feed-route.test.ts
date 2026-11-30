@@ -107,6 +107,25 @@ test("forum posts feed serves RSS with the forum-posts channel", async () => {
   assert.match(body, /<guid>http:\/\/[^<]+\/forum\/t-42#post-91<\/guid>/u)
 })
 
+test("forum feed reports a typed 403 when the site forums are disabled", async () => {
+  client.request = async () => {
+    throw Object.assign(new Error("This site's forums are disabled"), { code: 1328 })
+  }
+  try {
+    const response = await fetch(`${baseUrl}/feed/forum/posts.xml`, {
+      headers: siteHeaders
+    })
+    assert.equal(response.status, 403)
+    assert.equal(await response.text(), "Forums are disabled on this site.")
+  } finally {
+    client.request = async (method: any, params: any) => {
+      feedCalls.push([params.kind, params.category_id, params.thread_id])
+      if (feedOutput === null) return null
+      return structuredClone({ ...feedOutput, ...requestedScopeOutput })
+    }
+  }
+})
+
 test("forum feed returns 404 when Deepwell yields no feed output", async () => {
   feedOutput = null
 

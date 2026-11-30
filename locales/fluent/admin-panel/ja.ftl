@@ -62,6 +62,13 @@ admin-blocks =
   .outcome-not-permitted = 許可されていません
   .outcome-invalid = 無効なユーザーID
 
+admin-forum =
+  .enabled-heading = フォーラムの利用可否
+  .enabled-description = フォーラムを無効にすると、すべてのスレッドと投稿を保持したまま、メンバーにはフォーラムの内容を表示しません。サイト管理者は引き続きアクセスできます。
+  .enabled-toggle = このサイトのフォーラムを有効にする
+  .enabled-submit = フォーラムの利用可否を保存
+  .disabled-notice = このサイトではフォーラムが無効です。
+
 admin-filters =
     .heading = コンテンツフィルタ
     .description = このサイトのコンテンツフィルタルールを管理します。プラットフォーム全体のルールはプラットフォームスタッフにだけ表示されます。
