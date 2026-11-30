@@ -8863,7 +8863,7 @@ async fn listrevisions_selection_filters_variables_and_combinations() {
     }
     assert!(selected.contains("Tcreate"), "{selected}");
     assert!(selected.contains("R3:Tregular:FT:Cyes"), "{selected}");
-    assert!(selected.contains("U Administrator"), "{selected}");
+    assert!(selected.contains("UAdministrator"), "{selected}");
     assert!(selected.contains(TARGET_SLUG), "{selected}");
     assert!(selected.contains("X%%total%%"), "{selected}");
 
@@ -9420,7 +9420,7 @@ async fn listrevisions_malformed_nested_literal_and_syntax_preview_do_not_execut
     let html =
         listrevisions_saved_view(&mut runner, site_id, HOLDER_SLUG, "", None).await;
     assert!(
-        html.contains("[[module ListRevisions unsupported=\"yes\"]]"),
+        html.contains("[[module ListRevisions unsupported=&quot;yes&quot;]]"),
         "{html}"
     );
     assert!(
