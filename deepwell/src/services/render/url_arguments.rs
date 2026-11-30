@@ -74,6 +74,8 @@ static MEMBERSHIP_EMAIL_INVITATION_MODULE_REGEX: LazyLock<Regex> = LazyLock::new
 });
 static PREVIOUS_PAGES_MODULE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)\[\[\s*module\s+previouspages\b").unwrap());
+static LIST_REVISIONS_MODULE_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?is)\[\[\s*module\s+listrevisions\b").unwrap());
 static MEMBERSHIP_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\[\[\s*module\s+(?:join|membershipapply)\b").unwrap()
 });
@@ -218,6 +220,7 @@ pub fn wikitext_reads_url_arguments(wikitext: &str) -> bool {
         || LIST_PAGES_URL_SELECTOR_REGEX.is_match(wikitext)
         || NEXT_PREVIOUS_PAGE_MODULE_OPEN_REGEX.is_match(wikitext)
         || LIST_PAGES_MODULE_REGEX.is_match(wikitext)
+        || LIST_REVISIONS_MODULE_REGEX.is_match(wikitext)
         || SEARCH_ALL_MODULE_REGEX.is_match(wikitext)
         || SEARCH_SITE_MODULE_REGEX.is_match(wikitext)
         || FORUM_RECENT_POSTS_MODULE_REGEX.is_match(wikitext)
@@ -230,6 +233,7 @@ pub fn wikitext_has_visibility_sensitive_module(wikitext: &str) -> bool {
         || WANTED_PAGES_MODULE_REGEX.is_match(wikitext)
         || BROKEN_REDIRECTS_MODULE_REGEX.is_match(wikitext)
         || PREVIOUS_PAGES_MODULE_REGEX.is_match(wikitext)
+        || LIST_REVISIONS_MODULE_REGEX.is_match(wikitext)
         || PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || LEGACY_PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || ACTOR_SENSITIVE_SITE_CHANGES_MODULE_REGEX.is_match(wikitext)
@@ -265,6 +269,7 @@ pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
         || PAGE_CALENDAR_MODULE_REGEX.is_match(wikitext)
         || LIST_USERS_MODULE_REGEX.is_match(wikitext)
         || LIST_DRAFTS_MODULE_REGEX.is_match(wikitext)
+        || LIST_REVISIONS_MODULE_REGEX.is_match(wikitext)
         || ACTOR_SENSITIVE_CATEGORIES_MODULE_REGEX.is_match(wikitext)
         || ACTOR_SENSITIVE_SITE_CHANGES_MODULE_REGEX.is_match(wikitext)
         || wikitext_may_have_logged_out_module(wikitext)

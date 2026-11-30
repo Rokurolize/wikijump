@@ -1175,6 +1175,18 @@
       ]
     },
     {
+      "argumentSource": "native",
+      "arguments": [],
+      "body": "raw",
+      "deprecated": false,
+      "description": "Stores a revision-owned plaintext description metadata override without rendering page content.",
+      "htmlAttributes": false,
+      "key": "Description",
+      "names": [
+        "Description"
+      ]
+    },
+    {
       "argumentSource": "conf",
       "arguments": [
         {
@@ -1209,6 +1221,109 @@
       "argumentSource": "native",
       "arguments": [
         {
+          "description": "yes selects only each page's latest revision; defaults to no.",
+          "name": "current",
+          "type": "boolean"
+        },
+        {
+          "description": "Revision type filter: create, regular, rollback, undo, delete, undelete, or move.",
+          "name": "type",
+          "type": "string"
+        },
+        {
+          "description": "Stored change filter: wikitext, title, alt_title, slug, tags, or parent.",
+          "name": "change",
+          "type": "string"
+        },
+        {
+          "description": "Revision actor name or slug; a dot selects the current viewer.",
+          "name": "user",
+          "type": "string"
+        },
+        {
+          "description": "Revision creation date selector using the ListPages date grammar.",
+          "name": "date",
+          "type": "string"
+        },
+        {
+          "description": "Exact revision snapshot full slug; a dot selects the rendering page.",
+          "name": "page",
+          "type": "string"
+        },
+        {
+          "description": "Exact revision snapshot full slug or a trailing-* prefix pattern.",
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "description": "Revision-slug category list, with - exclusions, * for all, and dot for the current category.",
+          "name": "category",
+          "type": "string"
+        },
+        {
+          "description": "ListPages tag grammar over revision-owned tags.",
+          "name": "tags",
+          "type": "string"
+        },
+        {
+          "description": "yes reverses the default newest-first ordering.",
+          "name": "reverse",
+          "type": "boolean"
+        },
+        {
+          "description": "Rows per page, default 20, maximum 250.",
+          "name": "perPage",
+          "type": "number"
+        },
+        {
+          "description": "Maximum total selected rows.",
+          "name": "limit",
+          "type": "number"
+        },
+        {
+          "description": "Rows to skip before pagination.",
+          "name": "offset",
+          "type": "number"
+        },
+        {
+          "description": "Prefix for independent path-pagination arguments.",
+          "name": "urlAttrPrefix",
+          "type": "string"
+        },
+        {
+          "description": "Whether each row is wrapped in its own item container; defaults to yes.",
+          "name": "separate",
+          "type": "boolean"
+        },
+        {
+          "description": "Whether the listing is wrapped in list-pages-box; defaults to yes.",
+          "name": "wrapper",
+          "type": "boolean"
+        },
+        {
+          "description": "Line inserted before the rows.",
+          "name": "prependLine",
+          "type": "string"
+        },
+        {
+          "description": "Line inserted after the rows.",
+          "name": "appendLine",
+          "type": "string"
+        }
+      ],
+      "body": "optional",
+      "deprecated": false,
+      "description": "Lists visible stored page revisions using bounded revision, page, user, date, category, and tag selectors.",
+      "htmlAttributes": false,
+      "key": "ListRevisions",
+      "names": [
+        "ListRevisions"
+      ]
+    },
+    {
+      "argumentSource": "native",
+      "arguments": [
+        {
           "description": "Plaintext presentation title used by listing displays.",
           "name": "title",
           "type": "string"
@@ -1226,18 +1341,6 @@
       "key": "Overrides",
       "names": [
         "Overrides"
-      ]
-    },
-    {
-      "argumentSource": "native",
-      "arguments": [],
-      "body": "raw",
-      "deprecated": false,
-      "description": "Stores a revision-owned plaintext description metadata override without rendering page content.",
-      "htmlAttributes": false,
-      "key": "Description",
-      "names": [
-        "Description"
       ]
     },
     {

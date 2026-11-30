@@ -83,6 +83,7 @@ const MODULE_QUERY_NAMES: &[&str] = &[
     "wantedpages",
     "brokenredirects",
     "previouspages",
+    "listrevisions",
     "listdrafts",
 ];
 const MODULE_VIEWER_NAMES: &[&str] = &[
@@ -99,6 +100,7 @@ const MODULE_VIEWER_NAMES: &[&str] = &[
     "wantedpages",
     "brokenredirects",
     "previouspages",
+    "listrevisions",
     "listdrafts",
     "managesite",
     "petitionadmin",
@@ -466,6 +468,7 @@ mod tests {
             "[[module WantedPages]]",
             "[[module BrokenRedirects]]",
             "[[module PreviousPages]]",
+            "[[module ListRevisions]]",
         ] {
             let classes = classify_render_dependencies(source);
 

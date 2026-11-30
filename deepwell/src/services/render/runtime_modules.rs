@@ -42,6 +42,7 @@ use super::diagnostics::{
 use super::file_modules::{ExpandFileModulesArgs, expand_file_modules};
 use super::forum_modules::ExpandForumModulesArgs;
 use super::list_pages::{CountPagesExpansionOptions, ListPagesRuntimeDisplay};
+use super::list_revisions::expand_list_revisions_modules;
 use super::literal_regions::LiteralRegionIndex;
 use super::mail_form_module::expand_mail_form_modules;
 use super::module_arguments::{
@@ -378,7 +379,7 @@ static ADSENSEUNIT_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RUNTIME_MODULE_RESIDUAL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?is)\[\[module[ \t]+(?P<name>Redirect|NewPage|PagesByTag|BrokenRedirects|PreviousPages|LoginStatus|NaviBar|FooterBar|PageOptionsBottom|AdModuleAboveContent|AdModuleBelowContent|AdModuleAboveSidebar|AdModuleBelowSidebar|AdModuleBelowFooter)\b(?P<head>(?:[^\]"'\r\n]+|"[^"]*"|'[^']*')*)\]\]"#,
+        r#"(?is)\[\[module[ \t]+(?P<name>Redirect|NewPage|PagesByTag|BrokenRedirects|PreviousPages|ListRevisions|LoginStatus|NaviBar|FooterBar|PageOptionsBottom|AdModuleAboveContent|AdModuleBelowContent|AdModuleAboveSidebar|AdModuleBelowSidebar|AdModuleBelowFooter)\b(?P<head>(?:[^\]"'\r\n]+|"[^"]*"|'[^']*')*)\]\]"#,
     )
     .expect("runtime module residual expression is valid")
 });
@@ -720,6 +721,7 @@ fn is_literal_runtime_module_residual(name: &str) -> bool {
         "PagesByTag",
         "BrokenRedirects",
         "PreviousPages",
+        "ListRevisions",
     ]
     .iter()
     .any(|candidate| name.eq_ignore_ascii_case(candidate))
@@ -1435,6 +1437,20 @@ impl RenderService {
             },
             module_query_cache,
             compat_html,
+        )
+        .await
+        .or_raise(make_error)?;
+        wikitext = expand_list_revisions_modules(
+            ctx,
+            wikitext,
+            settings,
+            options.current_site_id,
+            options.viewer_user_id,
+            options.view_independent_compiled,
+            page_info,
+            options.url,
+            compat_html,
+            compat_text,
         )
         .await
         .or_raise(make_error)?;
