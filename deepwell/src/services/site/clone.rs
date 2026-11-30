@@ -740,7 +740,9 @@ impl SiteCloneService {
         for rel in relations {
             if matches!(
                 rel.relation_type,
-                RelationType::SiteUser | RelationType::SiteMember
+                RelationType::SiteUser
+                    | RelationType::SiteMember
+                    | RelationType::SiteBlock
             ) || rel.from_id == source_site_user_id
                 && rel.from_type == RelationObjectType::User
             {

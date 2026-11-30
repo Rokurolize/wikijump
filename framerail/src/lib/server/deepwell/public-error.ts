@@ -15,6 +15,8 @@ export const DEEPWELL_FILTER_VIOLATION = 5100
 export const DEEPWELL_LOCALE_MESSAGE_MISSING = 5002
 export const DEEPWELL_MESSAGE_NOT_FOUND = 2014
 export const DEEPWELL_MESSAGE_DRAFT_NOT_FOUND = 2015
+export const DEEPWELL_SITE_NOT_FOUND = 2004
+export const DEEPWELL_SITE_BLOCK_MEMBER = 6102
 
 export const isUserExistsError = (error: unknown): boolean =>
   error !== null &&

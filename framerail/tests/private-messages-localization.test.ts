@@ -70,3 +70,52 @@ test("private message copy is present exactly once in every base locale", () => 
     }
   }
 })
+
+const expectedSiteBlockAttributes = [
+  "heading",
+  "description",
+  "site-label",
+  "site-help",
+  "block",
+  "unblock",
+  "empty",
+  "blocked",
+  "unblocked",
+  "error",
+  "error-site",
+  "error-member"
+]
+
+function siteBlockAttributes(locale: string) {
+  const lines = readFileSync(path.join(localeDirectory, `${locale}.ftl`), "utf8").split(
+    "\n"
+  )
+  const attributes: string[] = []
+  let inBlock = false
+
+  for (const line of lines) {
+    if (line.startsWith("site-blocks =")) {
+      inBlock = true
+      continue
+    }
+    if (!inBlock) continue
+    if (/^[^\s#]/.test(line)) break
+
+    const attribute = /^\s+\.([A-Za-z0-9-]+)\s*=/.exec(line)
+    if (attribute) attributes.push(attribute[1])
+  }
+
+  return attributes
+}
+
+test("site block copy is present exactly once in every base locale", () => {
+  for (const locale of locales) {
+    const attributes = siteBlockAttributes(locale)
+    assert.deepEqual(
+      [...attributes].sort(),
+      [...expectedSiteBlockAttributes].sort(),
+      locale
+    )
+    assert.equal(new Set(attributes).size, attributes.length, locale)
+  }
+})

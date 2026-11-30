@@ -1,10 +1,11 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
   import MessageList from "./MessageList.svelte"
+  import SiteBlocks from "./SiteBlocks.svelte"
 
   import type { PageProps } from "./$types"
 
-  let { data }: PageProps = $props()
+  let { data, form }: PageProps = $props()
 </script>
 
 <div id="page-content">
@@ -24,4 +25,5 @@
     emptyLabel={data.internationalization?.["private-messages.inbox-empty"] ?? ""}
     {data}
   />
+  <SiteBlocks blocks={data.siteBlocks.blocks} {data} {form} />
 </div>

@@ -94,6 +94,7 @@ test("private message inbox requires authentication and loads only through the s
         limit: 100
       }
     }
+    if (method === "site_block_list") return { blocks: [] }
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
   const data = await inboxRoute.load({ parent: async () => parentData, locals })

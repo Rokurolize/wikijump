@@ -153,19 +153,27 @@ pub async fn membership_email_invitation_create(
         .unwrap_or_default();
     let origin = DomainService::preferred_https_origin(ctx.config(), &site);
     let url = format!("{origin}/{}/hash/{hash}", input.page_slug);
-    EmailService::send_invitation_email(
+    if !RelationService::site_communication_blocked_for_email(
         ctx,
-        InvitationEmail {
-            recipient_email: &input.email,
-            recipient_name: &input.recipient_name,
-            sender_name: &sender_name,
-            site_name: &site.name,
-            message: &input.message,
-            url: &url,
-        },
-        std::slice::from_ref(&site.locale),
+        input.site_id,
+        input.email.trim(),
     )
-    .await;
+    .await?
+    {
+        EmailService::send_invitation_email(
+            ctx,
+            InvitationEmail {
+                recipient_email: &input.email,
+                recipient_name: &input.recipient_name,
+                sender_name: &sender_name,
+                site_name: &site.name,
+                message: &input.message,
+                url: &url,
+            },
+            std::slice::from_ref(&site.locale),
+        )
+        .await;
+    }
 
     Ok(MembershipEmailInvitationCreation {
         invitation_id,
