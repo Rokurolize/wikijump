@@ -60,7 +60,6 @@ pub struct Model {
     pub mailto_enabled: bool,
     pub forum_signatures_enabled: bool,
     pub block_cross_site_includes: bool,
-f503579281 (feat: block cross-site includes per source site (issue #2952))
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,

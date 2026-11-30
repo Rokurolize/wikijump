@@ -51,7 +51,6 @@ import {
   siteMailtoEnabledUpdate,
   siteForumSignaturesEnabledUpdate,
   siteBlockCrossSiteIncludesUpdate,
-f503579281 (feat: block cross-site includes per source site (issue #2952))
   siteForumNestingUpdate,
   siteIconsUpdate,
   siteMembershipUpdate,
@@ -242,7 +241,6 @@ export async function loadAdminPage(
       "admin-access-policy.cross-site-includes-description": {},
       "admin-access-policy.cross-site-includes-label": {},
       "admin-access-policy.cross-site-includes-save": {},
-f503579281 (feat: block cross-site includes per source site (issue #2952))
       "admin-filters.heading": {},
       "admin-filters.description": {},
       "admin-filters.scope": {},

@@ -4178,7 +4178,6 @@ fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteModel {
         mailto_enabled: true,
         forum_signatures_enabled: true,
         block_cross_site_includes: false,
-f503579281 (feat: block cross-site includes per source site (issue #2952))
         membership_by_password: false,
         membership_password_hash: None,
         master_admin_user_id: None,

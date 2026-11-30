@@ -68,7 +68,6 @@ impl SettingsService {
             mailto_enabled: site.mailto_enabled,
             forum_signatures_enabled: site.forum_signatures_enabled,
             block_cross_site_includes: site.block_cross_site_includes,
-f503579281 (feat: block cross-site includes per source site (issue #2952))
         }
     }
 

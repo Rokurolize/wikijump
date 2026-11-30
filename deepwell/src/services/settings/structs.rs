@@ -110,7 +110,6 @@ pub struct SiteSettings {
     pub mailto_enabled: bool,
     pub forum_signatures_enabled: bool,
     pub block_cross_site_includes: bool,
-f503579281 (feat: block cross-site includes per source site (issue #2952))
 }
 
 impl Default for SiteSettings {
@@ -127,7 +126,6 @@ impl Default for SiteSettings {
             mailto_enabled: true,
             forum_signatures_enabled: true,
             block_cross_site_includes: false,
-f503579281 (feat: block cross-site includes per source site (issue #2952))
         }
     }
 }
@@ -420,7 +418,6 @@ mod tests {
                 mailto_enabled: true,
                 forum_signatures_enabled: true,
                 block_cross_site_includes: false,
-f503579281 (feat: block cross-site includes per source site (issue #2952))
             }
         );
     }

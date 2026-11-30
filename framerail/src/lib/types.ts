@@ -89,7 +89,6 @@ export interface SiteSettings {
   mailto_enabled: boolean
   forum_signatures_enabled: boolean
   block_cross_site_includes: boolean
-f503579281 (feat: block cross-site includes per source site (issue #2952))
 }
 
 export type ThemeSetting =

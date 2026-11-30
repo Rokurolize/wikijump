@@ -241,6 +241,5 @@ pub struct UpdateSiteBody {
     pub mailto_enabled: Maybe<bool>,
     pub forum_signatures_enabled: Maybe<bool>,
     pub block_cross_site_includes: Maybe<bool>,
-f503579281 (feat: block cross-site includes per source site (issue #2952))
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }
