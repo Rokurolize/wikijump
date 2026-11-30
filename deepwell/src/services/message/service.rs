@@ -324,7 +324,9 @@ impl MessageService {
         } = Self::render(ctx, wikitext, &locale, config.message_layout)
             .await
             .or_raise(make_error)?;
-        TextService::flush_deferred(ctx).await.or_raise(make_error)?;
+        TextService::flush_deferred(ctx)
+            .await
+            .or_raise(make_error)?;
 
         Ok(message_draft::ActiveModel {
             updated_at: Set(if is_update { Some(now()) } else { None }),

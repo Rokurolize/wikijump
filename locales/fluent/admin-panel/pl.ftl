@@ -41,6 +41,23 @@ admin-members =
   .search-clear = Wyczyść
   .empty-search = Żaden członek nie pasuje do tego wyszukiwania.
 
+admin-blocks =
+  .batch-heading = Blokady zbiorcze
+  .batch-description = Zablokuj wielu użytkowników tej witryny w jednej operacji. Wynik dla każdego użytkownika zostanie pokazany poniżej.
+  .user-ids = Identyfikatory użytkowników
+  .user-ids-help = Wpisz maksymalnie 100 unikalnych identyfikatorów użytkowników, po jednym w wierszu albo oddzielonych spacjami lub przecinkami.
+  .reason = Powód
+  .expires = Wygasa (opcjonalnie)
+  .submit = Zablokuj użytkowników
+  .results-heading = Wyniki zbiorcze
+  .user = Użytkownik
+  .outcome = Wynik
+  .outcome-banned = Zablokowany
+  .outcome-already-banned = Już zablokowany
+  .outcome-not-found = Nie znaleziono użytkownika
+  .outcome-not-permitted = Brak zezwolenia
+  .outcome-invalid = Nieprawidłowy identyfikator użytkownika
+
 admin-filters =
     .heading = Filtry treści
     .description = Zarządzaj regułami filtrów treści dla tej witryny. Reguły platformy są widoczne tylko dla personelu platformy.

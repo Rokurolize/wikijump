@@ -37,7 +37,11 @@ pub use self::page_attribution::{
 };
 pub use self::page_star::{CreatePageStar, GetPageStar, RemovePageStar};
 pub use self::page_watch::{CreatePageWatch, GetPageWatch, RemovePageWatch};
-pub use self::site_ban::{CreateSiteBan, GetSiteBan, RemoveSiteBan, SiteBanData};
+pub use self::site_ban::{
+    CreateSiteBan, CreateSiteBanBatch, GetSiteBan, RemoveSiteBan,
+    SITE_BAN_BATCH_MAX_TARGETS, SiteBanBatchOutcome, SiteBanBatchResult,
+    SiteBanBatchTargetResult, SiteBanData,
+};
 pub use self::site_block::{SiteBlockListView, SiteBlockView};
 pub use self::site_member::{
     CreateSiteMember, GetSiteMember, RemoveSiteMember, SiteMemberAccepted, SiteMemberData,

@@ -22,8 +22,12 @@ use super::prelude::*;
 use crate::constants::ADMIN_USER_ID;
 use crate::models::relation::Model as RelationModel;
 use crate::services::MutationAuthorization;
+use crate::services::action_throttle::{ActionThrottleService, SITE_BAN_BATCH_THROTTLE};
 use crate::services::permission::PermissionService;
-use crate::services::relation::{CreateSiteBan, GetSiteBan, RemoveSiteBan, SiteBanData};
+use crate::services::relation::{
+    CreateSiteBan, CreateSiteBanBatch, GetSiteBan, RemoveSiteBan, SiteBanBatchResult,
+    SiteBanData,
+};
 use crate::services::user::User;
 use crate::types::{Action, Permission, Reference, Resource};
 use std::net::IpAddr;
@@ -89,6 +93,13 @@ struct CreateSiteBanInput {
     user_id: i64,
     metadata: SiteBanData,
     created_by: i64,
+    ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct CreateSiteBanBatchInput {
+    #[serde(flatten)]
+    input: CreateSiteBanBatch,
     ip_address: IpAddr,
 }
 
@@ -194,6 +205,44 @@ pub async fn site_ban_set(
             ErrorType::SiteBanRelation,
         )
     })
+}
+
+pub async fn site_ban_set_batch(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SiteBanBatchResult> {
+    let CreateSiteBanBatchInput { input, ip_address } = parse!(params, SiteBanRelation);
+    RelationService::validate_site_ban_batch_user_ids(&input.user_ids)?;
+    authorize_site_ban_mutation(ctx, input.site_id, input.created_by, "create site bans")
+        .await?;
+
+    if !ActionThrottleService::consume(
+        ctx,
+        SITE_BAN_BATCH_THROTTLE,
+        input.site_id,
+        input.created_by,
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check site-ban batch rate limit",
+            ErrorType::SiteBanRelation,
+        )
+    })? {
+        return Err(
+            Error::new("too many site-ban batches", ErrorType::RateLimited).into(),
+        );
+    }
+
+    let site_id = input.site_id;
+    RelationService::create_site_ban_batch(ctx, input, ip_address)
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!("failed to create batch bans for site ID {}", site_id),
+                ErrorType::SiteBanRelation,
+            )
+        })
 }
 
 pub async fn site_ban_remove(

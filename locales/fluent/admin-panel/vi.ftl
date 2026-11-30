@@ -41,6 +41,23 @@ admin-members =
   .search-clear = Xóa
   .empty-search = Không có thành viên nào khớp với tìm kiếm này.
 
+admin-blocks =
+  .batch-heading = Cấm hàng loạt
+  .batch-description = Cấm nhiều người dùng khỏi trang web này trong một thao tác. Kết quả cho từng người dùng được hiển thị bên dưới.
+  .user-ids = ID người dùng
+  .user-ids-help = Nhập tối đa 100 ID người dùng không trùng nhau, mỗi dòng một ID hoặc phân tách bằng dấu cách hay dấu phẩy.
+  .reason = Lý do
+  .expires = Hết hạn vào (tùy chọn)
+  .submit = Cấm người dùng
+  .results-heading = Kết quả hàng loạt
+  .user = Người dùng
+  .outcome = Kết quả
+  .outcome-banned = Đã cấm
+  .outcome-already-banned = Đã bị cấm từ trước
+  .outcome-not-found = Không tìm thấy người dùng
+  .outcome-not-permitted = Không được phép
+  .outcome-invalid = ID người dùng không hợp lệ
+
 admin-filters =
     .heading = Bộ lọc nội dung
     .description = Quản lý các quy tắc lọc nội dung cho trang này. Quy tắc toàn nền tảng chỉ hiển thị với nhân viên nền tảng.

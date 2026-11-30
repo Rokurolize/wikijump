@@ -41,6 +41,23 @@ admin-members =
   .search-clear = クリア
   .empty-search = この検索に一致するメンバーはいません。
 
+admin-blocks =
+  .batch-heading = 一括ブロック
+  .batch-description = 複数のユーザーを1回の操作でこのサイトからブロックします。ユーザーごとの結果は下に表示されます。
+  .user-ids = ユーザーID
+  .user-ids-help = 一意のユーザーIDを100件まで、1行に1件または空白・カンマ区切りで入力してください。
+  .reason = 理由
+  .expires = 有効期限（任意）
+  .submit = ユーザーをブロック
+  .results-heading = 一括処理結果
+  .user = ユーザー
+  .outcome = 結果
+  .outcome-banned = ブロック済み
+  .outcome-already-banned = 既にブロック済み
+  .outcome-not-found = ユーザーが見つかりません
+  .outcome-not-permitted = 許可されていません
+  .outcome-invalid = 無効なユーザーID
+
 admin-filters =
     .heading = コンテンツフィルタ
     .description = このサイトのコンテンツフィルタルールを管理します。プラットフォーム全体のルールはプラットフォームスタッフにだけ表示されます。

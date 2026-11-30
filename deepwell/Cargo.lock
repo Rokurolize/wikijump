@@ -1118,6 +1118,7 @@ dependencies = [
 name = "deepwell"
 version = "2026.10.27"
 dependencies = [
+ "aho-corasick",
  "argon2",
  "arraystring",
  "arrayvec",

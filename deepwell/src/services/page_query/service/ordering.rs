@@ -129,13 +129,43 @@ fn add_comment_count_join(query: &mut Select<Page>) {
 fn effective_score_ordering_sql() -> String {
     "(CASE \
         WHEN COALESCE(score_category.rating_type, score_default_category.rating_type, 'plus_minus') = 'stars' \
-        THEN COALESCE(AVG(score_vote.value) FILTER (WHERE score_vote.rating_system = 'stars'), 0)::real \
-        ELSE (COALESCE(score_snapshot.imported_rating, 0) + COALESCE(SUM(score_vote.value) FILTER (WHERE score_vote.rating_system = 'points' AND (score_snapshot.imported_rating IS NULL OR score_vote.from_wikidot = FALSE)), 0))::real \
+        THEN COALESCE(score_vote_totals.stars_average, 0)::real \
+        ELSE (COALESCE(score_snapshot.imported_rating, 0) + COALESCE(CASE \
+            WHEN score_snapshot.imported_rating IS NULL \
+            THEN score_vote_totals.points_sum_unconditional \
+            ELSE score_vote_totals.native_points_sum \
+        END, 0))::real \
      END)"
         .to_owned()
 }
 
 fn add_score_join(query: &mut Select<Page>, site_id: i64) {
+    let vote_totals = Query::select()
+        .column((Alias::new("vote_page"), Alias::new("page_id")))
+        .expr_as(
+            Expr::cust(
+                "AVG(vote_page.value) FILTER (WHERE vote_page.rating_system = 'stars')",
+            ),
+            Alias::new("stars_average"),
+        )
+        .expr_as(
+            Expr::cust(
+                "SUM(vote_page.value) FILTER (WHERE vote_page.rating_system = 'points')",
+            ),
+            Alias::new("points_sum_unconditional"),
+        )
+        .expr_as(
+            Expr::cust(
+                "SUM(vote_page.value) FILTER (WHERE vote_page.rating_system = 'points' AND vote_page.from_wikidot = FALSE)",
+            ),
+            Alias::new("native_points_sum"),
+        )
+        .from(Alias::new("page_vote").into_table_ref().alias("vote_page"))
+        .and_where(Expr::col((Alias::new("vote_page"), Alias::new("deleted_at"))).is_null())
+        .and_where(Expr::col((Alias::new("vote_page"), Alias::new("disabled_at"))).is_null())
+        .add_group_by([Expr::col((Alias::new("vote_page"), Alias::new("page_id")))])
+        .to_owned();
+
     let scored = Query::select()
         .column((Alias::new("scored_page"), Alias::new("page_id")))
         .expr_as(
@@ -182,23 +212,13 @@ fn add_score_join(query: &mut Select<Page>, site_id: i64) {
                 Expr::col((Alias::new("scored_page"), Alias::new("page_id"))),
             ),
         )
-        .join(
+        .join_subquery(
             JoinType::LeftJoin,
-            Alias::new("page_vote").into_table_ref().alias("score_vote"),
-            Condition::all()
-                .add(
-                    Expr::col((Alias::new("score_vote"), Alias::new("page_id"))).eq(
-                        Expr::col((Alias::new("scored_page"), Alias::new("page_id"))),
-                    ),
-                )
-                .add(
-                    Expr::col((Alias::new("score_vote"), Alias::new("deleted_at")))
-                        .is_null(),
-                )
-                .add(
-                    Expr::col((Alias::new("score_vote"), Alias::new("disabled_at")))
-                        .is_null(),
-                ),
+            vote_totals,
+            Alias::new("score_vote_totals"),
+            Expr::col((Alias::new("score_vote_totals"), Alias::new("page_id"))).eq(
+                Expr::col((Alias::new("scored_page"), Alias::new("page_id"))),
+            ),
         )
         .and_where(
             Expr::col((Alias::new("scored_page"), Alias::new("site_id"))).eq(site_id),
@@ -206,22 +226,6 @@ fn add_score_join(query: &mut Select<Page>, site_id: i64) {
         .and_where(
             Expr::col((Alias::new("scored_page"), Alias::new("deleted_at"))).is_null(),
         )
-        .add_group_by([Expr::col((
-            Alias::new("scored_page"),
-            Alias::new("page_id"),
-        ))])
-        .add_group_by([Expr::col((
-            Alias::new("score_snapshot"),
-            Alias::new("imported_rating"),
-        ))])
-        .add_group_by([Expr::col((
-            Alias::new("score_category"),
-            Alias::new("rating_type"),
-        ))])
-        .add_group_by([Expr::col((
-            Alias::new("score_default_category"),
-            Alias::new("rating_type"),
-        ))])
         .to_owned();
 
     QueryTrait::query(query).join_subquery(

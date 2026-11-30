@@ -143,13 +143,27 @@ pub(super) async fn page_parent_condition(
     Ok(Some(PageParentFilter::Condition(condition)))
 }
 
+fn postgres_bind_placeholders_after(start: usize, count: usize) -> String {
+    (start..start + count)
+        .map(|index| format!("${index}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn first_revision_author_page_ids_sql(placeholders: &str, site_id: i64) -> String {
     format!(
-        "SELECT first_author.page_id FROM (\
-             SELECT DISTINCT ON (pr.page_id) pr.page_id, pr.user_id \
-             FROM page_revision pr WHERE pr.site_id = {site_id} \
-             ORDER BY pr.page_id, pr.revision_number ASC, pr.revision_id ASC\
-         ) first_author WHERE first_author.user_id IN ({placeholders})"
+        "SELECT first_author.page_id FROM page_revision first_author \
+         WHERE first_author.site_id = {site_id} \
+         AND first_author.revision_number = 0 \
+         AND first_author.user_id IN ({placeholders})"
+    )
+}
+
+fn snapshot_author_page_ids_sql(placeholders: &str) -> String {
+    let normalized_name_sql = wikidot_author_name_sql("snapshot.created_by_name");
+    format!(
+        "SELECT snapshot.page_id FROM wikidot_page_snapshot snapshot \
+         WHERE {normalized_name_sql} IN ({placeholders})"
     )
 }
 
@@ -176,42 +190,41 @@ pub(super) fn author_condition(
                 .map(|name| normalize_wikidot_author_name(name))
                 .filter(|name| !name.is_empty())
                 .collect::<Vec<_>>();
-            let mut author_condition = Condition::any();
-            let mut has_author_condition = false;
+            let mut author_page_id_queries = Vec::new();
+            let mut values = Vec::new();
 
             if !user_ids.is_empty() {
                 let placeholders = postgres_bind_placeholders(user_ids.len());
-                author_condition = author_condition.add(Expr::cust_with_values(
-                    format!(
-                        "page.page_id IN ({})",
-                        first_revision_author_page_ids_sql(
-                            &placeholders,
-                            queried_site_id
-                        )
-                    ),
-                    user_ids.iter().copied(),
+                author_page_id_queries.push(first_revision_author_page_ids_sql(
+                    &placeholders,
+                    queried_site_id,
                 ));
-                has_author_condition = true;
+                values.extend(user_ids.iter().copied().map(sea_query::Value::from));
             }
 
             if !normalized_snapshot_names.is_empty() {
-                let placeholders =
-                    postgres_bind_placeholders(normalized_snapshot_names.len());
-                let normalized_name_sql =
-                    wikidot_author_name_sql("snapshot.created_by_name");
-                author_condition = author_condition.add(Expr::cust_with_values(
-                    format!(
-                        "EXISTS (SELECT 1 FROM wikidot_page_snapshot snapshot WHERE snapshot.page_id = page.page_id AND {normalized_name_sql} IN ({placeholders}))"
-                    ),
-                    normalized_snapshot_names,
-                ));
-                has_author_condition = true;
+                let placeholders = postgres_bind_placeholders_after(
+                    user_ids.len() + 1,
+                    normalized_snapshot_names.len(),
+                );
+                author_page_id_queries.push(snapshot_author_page_ids_sql(&placeholders));
+                values.extend(
+                    normalized_snapshot_names
+                        .into_iter()
+                        .map(sea_query::Value::from),
+                );
             }
 
-            if has_author_condition {
-                condition = condition.add(author_condition);
-            } else {
+            if author_page_id_queries.is_empty() {
                 condition = condition.add(SimpleExpr::Custom("FALSE".into()));
+            } else {
+                condition = condition.add(Expr::cust_with_values(
+                    format!(
+                        "page.page_id IN ({})",
+                        author_page_id_queries.join(" UNION ALL ")
+                    ),
+                    values,
+                ));
             }
         }
         AuthorSelector::NotAny {

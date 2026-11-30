@@ -588,6 +588,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
 
     // Site bans
     register!("site_ban_set", site_ban_set);
+    register!("site_ban_set_batch", site_ban_set_batch);
     register!("site_ban_get", site_ban_get);
     register!("site_ban_remove", site_ban_remove);
 

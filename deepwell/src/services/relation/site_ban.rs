@@ -29,7 +29,8 @@ use crate::models::user_role::{self, Entity as UserRole};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::role::{RevokeUserRoleInput, RoleService};
-use crate::types::RelationType;
+use crate::services::user::{User as AccountUser, UserService};
+use crate::types::{Reference, RelationType};
 use crate::utils::now;
 use deepwell_relation_impl_derive::impl_relation;
 use sea_orm::sea_query::{Expr, Func};
@@ -39,10 +40,45 @@ use std::collections::HashSet;
 use std::net::IpAddr;
 use time::Date;
 
+pub const SITE_BAN_BATCH_MAX_TARGETS: usize = 100;
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct SiteBanData {
     pub banned_until: Option<Date>,
     pub reason: String,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct CreateSiteBanBatch {
+    pub site_id: i64,
+    pub user_ids: Vec<i64>,
+    pub metadata: SiteBanData,
+    pub created_by: i64,
+}
+
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SiteBanBatchOutcome {
+    Banned,
+    AlreadyBanned,
+    NotFound,
+    /// Reserved for target-specific authorization failures. Single-ban
+    /// authorization is site-wide and target-independent, so the current batch
+    /// implementation never emits this outcome.
+    NotPermitted,
+    Invalid,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteBanBatchTargetResult {
+    pub user_id: i64,
+    pub outcome: SiteBanBatchOutcome,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteBanBatchResult {
+    pub site_id: i64,
+    pub results: Vec<SiteBanBatchTargetResult>,
 }
 
 impl_relation! {
@@ -55,6 +91,128 @@ impl_relation! {
 }
 
 impl RelationService {
+    pub fn validate_site_ban_batch_user_ids(user_ids: &[i64]) -> Result<()> {
+        if user_ids.is_empty() {
+            return Err(Error::new(
+                "site ban batch must contain at least one user ID",
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        if user_ids.len() > SITE_BAN_BATCH_MAX_TARGETS {
+            return Err(Error::new(
+                format!(
+                    "site ban batch cannot contain more than {} user IDs",
+                    SITE_BAN_BATCH_MAX_TARGETS,
+                ),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+
+        let mut unique_user_ids = HashSet::with_capacity(user_ids.len());
+        for user_id in user_ids {
+            if !unique_user_ids.insert(*user_id) {
+                return Err(Error::new(
+                    format!("site ban batch contains duplicate user ID {user_id}"),
+                    ErrorType::BadRequest,
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn create_site_ban_batch(
+        ctx: &ServiceContext<'_>,
+        CreateSiteBanBatch {
+            site_id,
+            user_ids,
+            metadata,
+            created_by,
+        }: CreateSiteBanBatch,
+        ip_address: IpAddr,
+    ) -> Result<SiteBanBatchResult> {
+        Self::validate_site_ban_batch_user_ids(&user_ids)?;
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to create batch bans from site ID {} as created by ID {}",
+                    site_id, created_by,
+                ),
+                ErrorType::SiteBanRelation,
+            )
+        };
+        let today = now().date();
+        let mut results = Vec::with_capacity(user_ids.len());
+
+        for user_id in user_ids {
+            if user_id == 0 {
+                results.push(SiteBanBatchTargetResult {
+                    user_id,
+                    outcome: SiteBanBatchOutcome::Invalid,
+                });
+                continue;
+            }
+
+            let target = UserService::get_optional(ctx, Reference::Id(user_id))
+                .await
+                .or_raise(make_error)?;
+            let target_is_active = match target {
+                Some(AccountUser::Wikijump(user)) => user.deleted_at.is_none(),
+                Some(AccountUser::Wikidot(user)) => !user.is_deleted,
+                None => false,
+            };
+            if !target_is_active {
+                results.push(SiteBanBatchTargetResult {
+                    user_id,
+                    outcome: SiteBanBatchOutcome::NotFound,
+                });
+                continue;
+            }
+
+            let existing_ban =
+                Self::get_optional_site_ban(ctx, GetSiteBan { site_id, user_id })
+                    .await
+                    .or_raise(make_error)?;
+            if let Some(existing_ban) = existing_ban {
+                let existing_metadata: SiteBanData =
+                    serde_json::from_value(existing_ban.metadata).or_raise(make_error)?;
+                let currently_banned = match existing_metadata.banned_until {
+                    Some(banned_until) => banned_until >= today,
+                    None => true,
+                };
+                if currently_banned {
+                    results.push(SiteBanBatchTargetResult {
+                        user_id,
+                        outcome: SiteBanBatchOutcome::AlreadyBanned,
+                    });
+                    continue;
+                }
+            }
+
+            Self::create_site_ban(
+                ctx,
+                CreateSiteBan {
+                    site_id,
+                    user_id,
+                    metadata: metadata.clone(),
+                    created_by,
+                },
+                ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+            results.push(SiteBanBatchTargetResult {
+                user_id,
+                outcome: SiteBanBatchOutcome::Banned,
+            });
+        }
+
+        Ok(SiteBanBatchResult { site_id, results })
+    }
+
     pub async fn active_site_ban_exists(
         ctx: &ServiceContext<'_>,
         body: GetSiteBan,
