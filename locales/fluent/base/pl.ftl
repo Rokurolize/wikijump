@@ -411,6 +411,3 @@ user-content-warning-settings = Ostrzeżenia o treści
   .add = Zapisz tag
   .remove = Usuń
   .empty = Nie zapisano tagów ostrzeżeń o treści.
-
-wiki-page-content-warning = Ostrzeżenie o treści: ta strona ma tag { $tags }.
-wiki-page-content-warning-dismiss = Zamknij ostrzeżenie o treści

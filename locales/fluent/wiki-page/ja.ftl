@@ -242,3 +242,6 @@ wiki-page-private = + プライベートコンテンツ
 wiki-page-banned = + アクセスが禁止されています
 
     このサイトから禁止されており、サイト設定では禁止されたユーザーのページ閲覧は許可されていません。
+
+wiki-page-content-warning = コンテンツ警告: このページにはタグ { $tags } が付いています。
+wiki-page-content-warning-dismiss = コンテンツ警告を閉じる

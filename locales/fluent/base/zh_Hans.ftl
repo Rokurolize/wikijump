@@ -410,6 +410,3 @@ user-content-warning-settings = 内容警告
   .add = 保存标签
   .remove = 移除
   .empty = 尚未保存内容警告标签。
-
-wiki-page-content-warning = 内容警告：此页面带有标签 { $tags }。
-wiki-page-content-warning-dismiss = 关闭内容警告

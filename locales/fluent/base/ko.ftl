@@ -411,6 +411,3 @@ user-content-warning-settings = 콘텐츠 경고
   .add = 태그 저장
   .remove = 제거
   .empty = 저장된 콘텐츠 경고 태그가 없습니다.
-
-wiki-page-content-warning = 콘텐츠 경고: 이 페이지에는 태그 { $tags }가 있습니다.
-wiki-page-content-warning-dismiss = 콘텐츠 경고 닫기

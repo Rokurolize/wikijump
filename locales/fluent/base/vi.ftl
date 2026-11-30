@@ -411,6 +411,3 @@ user-content-warning-settings = Cảnh báo nội dung
   .add = Lưu thẻ
   .remove = Gỡ
   .empty = Chưa có thẻ cảnh báo nội dung nào được lưu.
-
-wiki-page-content-warning = Cảnh báo nội dung: trang này có thẻ { $tags }.
-wiki-page-content-warning-dismiss = Đóng cảnh báo nội dung

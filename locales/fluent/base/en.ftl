@@ -411,6 +411,3 @@ user-content-warning-settings = Content warnings
   .add = Save tag
   .remove = Remove
   .empty = No content-warning tags are saved.
-
-wiki-page-content-warning = Content warning: this page is tagged { $tags }.
-wiki-page-content-warning-dismiss = Dismiss content warning

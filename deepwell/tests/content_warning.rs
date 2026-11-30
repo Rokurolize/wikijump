@@ -24,16 +24,16 @@ mod common;
 use self::common::TestRunner;
 use deepwell::constants::SYSTEM_USER_ID;
 use deepwell::error::prelude::*;
-use deepwell::license::License;
 use deepwell::services::RequestContext;
 use deepwell::services::page::{CreatePage, PageService};
 use deepwell::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
-use deepwell::services::site::{CreateSite, SiteService};
+use deepwell::services::site::SiteService;
 use deepwell::services::user::{CreateUser, UserService};
 use deepwell::services::view::GetPageViewOutput;
-use deepwell::types::{PageId, Reference, UserType};
+use deepwell::types::{Reference, UserType};
 use ftml::layout::Layout;
 use serde_json::json;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use str_macro::str;
@@ -65,29 +65,6 @@ async fn create_user(runner: &TestRunner, n: u64, label: &str) -> (String, i64) 
     .await
     .expect("content-warning test user should be created");
     (name, user.user_id)
-}
-
-async fn create_site(runner: &TestRunner, n: u64) -> (i64, String) {
-    let slug = format!("content-warning-{n}");
-    let site = SiteService::create(
-        runner.context(),
-        CreateSite {
-            slug: slug.clone(),
-            name: format!("Content warning {n}"),
-            tagline: String::new(),
-            description: String::new(),
-            default_page: None,
-            layout: Some(Layout::Wikidot),
-            license: License::CcBySa40,
-            locale: String::from("en"),
-            ip_address: common::IP_ADDRESS,
-            access_policy: Default::default(),
-        },
-        None,
-    )
-    .await
-    .expect("content-warning test site should be created");
-    (site.site_id, slug)
 }
 
 async fn create_page(
@@ -205,7 +182,11 @@ async fn content_warning_preferences_are_private_normalized_and_bounded() {
 async fn content_warning_hide_filters_listings_and_warn_annotates_article_view() {
     let mut runner = TestRunner::setup().await;
     let n = next_n();
-    let (site_id, site_slug) = create_site(&runner, n).await;
+    let site_id =
+        SiteService::get(runner.context(), Reference::Slug(Cow::Borrowed("test")))
+            .await
+            .expect("seeded test site should exist")
+            .site_id;
     let hidden_slug = format!("hidden-{n}");
     let visible_slug = format!("visible-{n}");
     let hidden_page_id = create_page(&runner, site_id, &hidden_slug, vec!["Gore"]).await;

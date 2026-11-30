@@ -411,6 +411,3 @@ user-content-warning-settings = コンテンツ警告
   .add = タグを保存
   .remove = 削除
   .empty = 保存済みのコンテンツ警告タグはありません。
-
-wiki-page-content-warning = コンテンツ警告: このページにはタグ { $tags } が付いています。
-wiki-page-content-warning-dismiss = コンテンツ警告を閉じる
