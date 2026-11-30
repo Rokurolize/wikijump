@@ -26,6 +26,7 @@
       onResult: async ({ result }) => {
         if (result.type === "success") {
           await fetchLockHistory()
+          await fetchWhitelist()
         } else if (result.type === "failure" && result.data) {
           errorPopupState.current = {
             state: true,
@@ -44,6 +45,78 @@
   $form.overrideExisting = false
 
   let lockHistory = $state<PageLockModel[]>([])
+  let whitelist = $state<number[]>([])
+  let whitelistUserId = $state("")
+  let whitelistMessage = $state("")
+
+  function whitelistFailure(result: {
+    data?: { message?: string; data?: Record<string, unknown> }
+  }) {
+    if (result.data?.message) {
+      errorPopupState.current = {
+        state: true,
+        message: result.data.message,
+        data: result.data.data
+      }
+    }
+  }
+
+  async function fetchWhitelist() {
+    const res = await fetch("?/lockWhitelistGet", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { res: number[] },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure") {
+      whitelistFailure(result)
+    } else if (result.type === "success" && result.data?.res) {
+      whitelist = result.data.res
+    }
+  }
+
+  async function saveWhitelist(userIds: number[]) {
+    const res = await fetch("?/lockWhitelistSet", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id,
+        userIds
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { res: number[] },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure") {
+      whitelistFailure(result)
+    } else if (result.type === "success" && result.data?.res) {
+      whitelist = result.data.res
+      whitelistUserId = ""
+      whitelistMessage =
+        data.internationalization?.["wiki-page-lock.whitelist-toast"] ?? ""
+      await fetchLockHistory()
+    }
+  }
+
+  function addWhitelistUser() {
+    const userId = Number.parseInt(whitelistUserId, 10)
+    if (!Number.isFinite(userId) || whitelist.includes(userId)) return
+    void saveWhitelist([...whitelist, userId])
+  }
+
+  function removeWhitelistUser(userId: number) {
+    void saveWhitelist(whitelist.filter((id) => id !== userId))
+  }
 
   async function removeLock() {
     const res = await fetch("?/lockRemove", {
@@ -67,6 +140,7 @@
       }
     } else {
       await fetchLockHistory()
+      await fetchWhitelist()
     }
   }
 
@@ -120,6 +194,7 @@
 
   $effect(() => {
     fetchLockHistory()
+    fetchWhitelist()
   })
 </script>
 
@@ -207,6 +282,58 @@
     </div>
   {/if}
 </form>
+
+<section class="lock-whitelist" data-page-lock-whitelist>
+  <h3 class="page-lock-whitelist-header">
+    {data.internationalization?.["wiki-page-lock.whitelist"]}
+  </h3>
+
+  {#if whitelist.length === 0}
+    <p class="page-lock-whitelist-none">
+      {data.internationalization?.["wiki-page-lock.whitelist-none"]}
+    </p>
+  {:else}
+    <ul class="page-lock-whitelist-list">
+      {#each whitelist as userId (userId)}
+        <li class="page-lock-whitelist-entry" data-whitelist-user={userId}>
+          <span>{userId}</span>
+          <button
+            class="btn-remove-lock-text clickable"
+            data-whitelist-remove
+            onclick={() => removeWhitelistUser(userId)}
+            type="button"
+          >
+            {data.internationalization?.["wiki-page-lock.remove"]}
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  <div class="page-lock-whitelist-add">
+    <label for="lock-whitelist-user-id">
+      {data.internationalization?.["wiki-page-lock.whitelist-user"]}
+    </label>
+    <input
+      id="lock-whitelist-user-id"
+      data-whitelist-user-input
+      type="number"
+      bind:value={whitelistUserId}
+    />
+    <button
+      class="btn btn-primary clickable"
+      data-whitelist-add
+      onclick={addWhitelistUser}
+      type="button"
+    >
+      {data.internationalization?.["wiki-page-lock.whitelist-add"]}
+    </button>
+  </div>
+
+  {#if whitelistMessage}
+    <p class="page-lock-whitelist-toast" data-whitelist-toast>{whitelistMessage}</p>
+  {/if}
+</section>
 
 <h3 class="page-lock-history-header">
   {data.internationalization?.["wiki-page-lock.history"]}
@@ -363,5 +490,46 @@
       color: var(--wj-background);
       background-color: var(--danger, #c0392b);
     }
+  }
+
+  .lock-whitelist {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+    padding: 0 0 1.5em;
+  }
+
+  .page-lock-whitelist-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25em;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .page-lock-whitelist-entry {
+    display: flex;
+    gap: 0.75em;
+    align-items: center;
+  }
+
+  .page-lock-whitelist-add {
+    display: flex;
+    gap: 0.5em;
+    align-items: center;
+  }
+
+  .page-lock-whitelist-add input {
+    width: 8em;
+    padding: 0.25em 0.5em;
+    color: var(--wj-text);
+    background-color: var(--wj-background);
+    border: 1px solid var(--wj-border);
+    border-radius: 0.25em;
+  }
+
+  .page-lock-whitelist-toast {
+    color: var(--wj-text-muted, inherit);
   }
 </style>

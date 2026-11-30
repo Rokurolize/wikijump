@@ -238,6 +238,11 @@ wiki-page-lock = Zablokuj stronę
   .toast = Strona została zablokowana.
   .toast-remove = Blokada strony została usunięta.
   .toast-override = Blokada strony została zastąpiona.
+  .whitelist = Dozwoleni edytorzy (biała lista)
+  .whitelist-add = Dodaj użytkownika
+  .whitelist-user = ID użytkownika
+  .whitelist-none = Żaden użytkownik nie jest dozwolony dla tej blokady.
+  .whitelist-toast = Biała lista blokady została zaktualizowana.
 
 ### Wiki page parents
 

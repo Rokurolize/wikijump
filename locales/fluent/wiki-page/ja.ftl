@@ -230,6 +230,11 @@ wiki-page-lock = ページロック
   .toast = ページをロックしました。
   .toast-remove = ページのロックを解除しました。
   .toast-override = ページのロックを上書きしました。
+  .whitelist = 編集許可ユーザー（ホワイトリスト）
+  .whitelist-add = ユーザーを追加
+  .whitelist-user = ユーザーID
+  .whitelist-none = このロックで許可されているユーザーはいません。
+  .whitelist-toast = ロックのホワイトリストを更新しました。
 
 ### Blueprint page fallback strings
 

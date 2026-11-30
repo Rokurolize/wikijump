@@ -238,6 +238,11 @@ wiki-page-lock = Khóa trang
   .toast = Đã khóa trang.
   .toast-remove = Đã gỡ khóa trang.
   .toast-override = Đã ghi đè khóa hiện có của trang.
+  .whitelist = Người được phép chỉnh sửa (danh sách cho phép)
+  .whitelist-add = Thêm người dùng
+  .whitelist-user = ID người dùng
+  .whitelist-none = Không có người dùng nào được phép với khóa này.
+  .whitelist-toast = Đã cập nhật danh sách cho phép của khóa.
 
 ### Wiki page parents
 

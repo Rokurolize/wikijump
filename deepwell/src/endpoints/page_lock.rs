@@ -21,7 +21,8 @@
 use super::prelude::*;
 use crate::models::page_lock::Model as PageLockModel;
 use crate::services::page_lock::{
-    CreatePageLockInput, GetPageLockHistoryInput, RemovePageLockInput,
+    CreatePageLockInput, GetPageLockHistoryInput, GetPageLockWhitelistInput,
+    RemovePageLockInput, SetPageLockWhitelistInput,
 };
 use crate::services::permission::PermissionService;
 use crate::services::{MutationAuthorization, PageLockService};
@@ -185,4 +186,62 @@ pub async fn page_lock_get_history(
     PageLockService::get_locks_for_page(ctx, site_id, Reference::Id(page_id))
         .await
         .or_raise(|| Error::new("failed to fetch page lock history", ErrorType::PageLock))
+}
+
+pub async fn page_lock_whitelist_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<i64>> {
+    let input: GetPageLockWhitelistInput = parse!(params, PageLock);
+
+    let request = ctx.request();
+    let site_id = request
+        .site_id()
+        .or_raise(|| Error::new("no site ID found", ErrorType::PageLock))?;
+    let page_ref = input.page.clone();
+    let page_id = resolve_page_id(ctx, site_id, page_ref.borrow()).await?;
+    require_page_lock_permission(
+        ctx,
+        site_id,
+        Reference::Id(page_id),
+        "view a page lock whitelist",
+    )
+    .await?;
+
+    PageLockService::get_whitelist(ctx, site_id, Reference::Id(page_id))
+        .await
+        .or_raise(|| Error::new("failed to fetch page lock whitelist", ErrorType::PageLock))
+}
+
+pub async fn page_lock_whitelist_set(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<i64>> {
+    let input: SetPageLockWhitelistInput = parse!(params, PageLock);
+
+    let request = ctx.request();
+    let site_id = request
+        .site_id()
+        .or_raise(|| Error::new("no site ID found", ErrorType::PageLock))?;
+    let user_id = MutationAuthorization::require_authenticated(ctx, "edit a page lock whitelist")?;
+    let page_ref = input.page.clone();
+    let page_id = resolve_page_id(ctx, site_id, page_ref.borrow()).await?;
+    require_page_lock_permission(
+        ctx,
+        site_id,
+        Reference::Id(page_id),
+        "edit a page lock whitelist",
+    )
+    .await?;
+
+    PageLockService::set_whitelist(
+        ctx,
+        site_id,
+        user_id,
+        Reference::Id(page_id),
+        input.user_ids,
+        input.ip_address,
+    )
+    .await
+    .or_raise(|| Error::new("failed to set page lock whitelist", ErrorType::PageLock))
 }

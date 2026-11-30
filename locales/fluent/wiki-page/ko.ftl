@@ -238,6 +238,11 @@ wiki-page-lock = 페이지 잠금
   .toast = 페이지를 잠갔습니다.
   .toast-remove = 페이지 잠금을 해제했습니다.
   .toast-override = 기존 페이지 잠금을 덮어썼습니다.
+  .whitelist = 편집 허용 사용자(화이트리스트)
+  .whitelist-add = 사용자 추가
+  .whitelist-user = 사용자 ID
+  .whitelist-none = 이 잠금에 허용된 사용자가 없습니다.
+  .whitelist-toast = 잠금 화이트리스트가 업데이트되었습니다.
 
 ### Wiki page parents
 

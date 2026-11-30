@@ -1,7 +1,9 @@
 import {
   pageLockCreate,
   pageLockHistory,
-  pageLockRemove
+  pageLockRemove,
+  pageLockWhitelistGet,
+  pageLockWhitelistSet
 } from "$lib/server/deepwell/page"
 import {
   failForActionError,
@@ -12,7 +14,7 @@ import { resolvePageActionRequestContext } from "$lib/server/load/page/page-acti
 import { PageLockType } from "$lib/types"
 import { fail, superValidate } from "sveltekit-superforms"
 import { valibot } from "sveltekit-superforms/adapters"
-import { boolean, object, optional, string, enum as vEnum } from "valibot"
+import { array, boolean, number, object, optional, string, enum as vEnum } from "valibot"
 
 import type { RequestEvent } from "@sveltejs/kit"
 
@@ -82,3 +84,45 @@ export async function pageLockHistoryAction(event: RequestEvent) {
 }
 
 const pageIdActionSchema = object(pageActionBaseSchema)
+
+export async function pageLockWhitelistGetAction(event: RequestEvent) {
+  const { request } = event
+  try {
+    const { siteId, pageId } = await readActionJson(request, pageIdActionSchema)
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId
+    })
+    const res = await pageLockWhitelistGet(pageId, context.requestContext)
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+export async function pageLockWhitelistSetAction(event: RequestEvent) {
+  const { request, getClientAddress } = event
+  try {
+    const { siteId, pageId, userIds } = await readActionJson(
+      request,
+      pageLockWhitelistSetSchema
+    )
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "required"
+    })
+    const res = await pageLockWhitelistSet(
+      pageId,
+      userIds,
+      getClientAddress(),
+      context.requestContext
+    )
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+const pageLockWhitelistSetSchema = object({
+  ...pageActionBaseSchema,
+  userIds: array(number())
+})

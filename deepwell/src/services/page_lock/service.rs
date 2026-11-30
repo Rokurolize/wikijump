@@ -23,8 +23,10 @@ use std::net::IpAddr;
 use super::structs::{CheckLockBypassOutput, CreatePageLockInput, PageLockStatus};
 use crate::constants::SYSTEM_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::models::known_user;
 use crate::models::page::Model as PageModel;
 use crate::models::page_lock::{self, Entity as PageLock, Model as PageLockModel};
+use crate::models::page_lock_whitelist::{self, Entity as PageLockWhitelist};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::permission::{
@@ -38,6 +40,7 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
     EntityTrait, QueryFilter, QueryOrder, Set, Statement, Value,
 };
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
 pub struct PageLockService;
@@ -95,6 +98,10 @@ impl PageLockService {
                 .update(txn)
                 .await
                 .or_raise(make_error)?;
+
+                Self::delete_whitelist_for_lock(txn, old_lock.page_lock_id)
+                    .await
+                    .or_raise(make_error)?;
 
                 AuditService::log(
                     ctx,
@@ -185,6 +192,10 @@ impl PageLockService {
         .await
         .or_raise(make_error)?;
 
+        Self::delete_whitelist_for_lock(txn, page_lock.page_lock_id)
+            .await
+            .or_raise(make_error)?;
+
         AuditService::log(
             ctx,
             ip_address,
@@ -200,6 +211,162 @@ impl PageLockService {
         .or_raise(make_error)?;
 
         Ok(Some(removed_lock))
+    }
+
+    async fn delete_whitelist_for_lock<C>(txn: &C, lock_id: i64) -> Result<()>
+    where
+        C: ConnectionTrait,
+    {
+        PageLockWhitelist::delete_many()
+            .filter(page_lock_whitelist::Column::PageLockId.eq(lock_id))
+            .exec(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to retire whitelist for page lock ID {lock_id}"),
+                    ErrorType::PageLock,
+                )
+            })?;
+        Ok(())
+    }
+
+    async fn whitelist_for_lock<C>(txn: &C, lock_id: i64) -> Result<BTreeSet<i64>>
+    where
+        C: ConnectionTrait,
+    {
+        let rows = PageLockWhitelist::find()
+            .filter(page_lock_whitelist::Column::PageLockId.eq(lock_id))
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to load whitelist for page lock ID {lock_id}"),
+                    ErrorType::PageLock,
+                )
+            })?;
+        Ok(rows.into_iter().map(|row| row.user_id).collect())
+    }
+
+    pub async fn get_whitelist(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_ref: Reference<'_>,
+    ) -> Result<Vec<i64>> {
+        let txn = ctx.transaction();
+        let make_error = || {
+            Error::new(
+                format!("failed to get whitelist for page {page_ref:?}"),
+                ErrorType::PageLock,
+            )
+        };
+        let page_id = PageService::get(ctx, site_id, page_ref.borrow())
+            .await
+            .or_raise(make_error)?
+            .page_id;
+        let Some(lock) = Self::get_active_lock_for_page(ctx, page_id).await.or_raise(make_error)? else {
+            return Ok(Vec::new());
+        };
+        Ok(Self::whitelist_for_lock(txn, lock.page_lock_id)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
+    pub async fn set_whitelist(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+        page_ref: Reference<'_>,
+        user_ids: Vec<i64>,
+        ip_address: IpAddr,
+    ) -> Result<Vec<i64>> {
+        let txn = ctx.transaction();
+        let make_error = || {
+            Error::new(
+                format!("failed to set whitelist for page {page_ref:?}"),
+                ErrorType::PageLock,
+            )
+        };
+        let page = PageService::get(ctx, site_id, page_ref.borrow())
+            .await
+            .or_raise(make_error)?;
+        let page_id = page.page_id;
+
+        txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtextextended('wikijump-page-lock:' || $1::TEXT, 0))",
+            [Value::from(page_id)],
+        ))
+        .await
+        .or_raise(make_error)?;
+
+        let lock = Self::get_active_lock_for_page(ctx, page_id)
+            .await
+            .or_raise(make_error)?
+            .ok_or_else(|| {
+                Error::new(
+                    format!("no active lock exists for page ID {page_id}"),
+                    ErrorType::PageLock,
+                )
+            })?;
+
+        let requested: BTreeSet<i64> = user_ids.into_iter().collect();
+        for candidate in &requested {
+            let exists = known_user::Entity::find_by_id(*candidate)
+                .one(txn)
+                .await
+                .or_raise(make_error)?
+                .is_some();
+            if !exists {
+                return Err(Error::new(
+                    format!("user ID {candidate} does not exist"),
+                    ErrorType::UserNotFound,
+                )
+                .into());
+            }
+        }
+
+        let existing = Self::whitelist_for_lock(txn, lock.page_lock_id).await?;
+        let added: Vec<i64> = requested.difference(&existing).copied().collect();
+        let removed: Vec<i64> = existing.difference(&requested).copied().collect();
+
+        if !removed.is_empty() {
+            PageLockWhitelist::delete_many()
+                .filter(page_lock_whitelist::Column::PageLockId.eq(lock.page_lock_id))
+                .filter(page_lock_whitelist::Column::UserId.is_in(removed.iter().copied()))
+                .exec(txn)
+                .await
+                .or_raise(make_error)?;
+        }
+
+        for new_user_id in &added {
+            page_lock_whitelist::ActiveModel {
+                page_lock_id: Set(lock.page_lock_id),
+                user_id: Set(*new_user_id),
+                created_at: Set(now()),
+                ..Default::default()
+            }
+            .insert(txn)
+            .await
+            .or_raise(make_error)?;
+        }
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PageLockWhitelistUpdate {
+                user_id,
+                site_id,
+                page_id,
+                page_lock_id: lock.page_lock_id,
+                added,
+                removed,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(requested.into_iter().collect())
     }
 
     pub async fn get_locks_for_page(
@@ -359,6 +526,14 @@ impl PageLockService {
             )
             .await
             .or_raise(make_error)?;
+
+        let whitelisted = Self::whitelist_for_lock(ctx.transaction(), lock.page_lock_id)
+            .await
+            .or_raise(make_error)?
+            .contains(&user_id);
+        if whitelisted {
+            return Ok(true);
+        }
 
         match lock.lock_type {
             PageLockType::PermissionOnly | PageLockType::Wikidot => {
