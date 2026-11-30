@@ -3,7 +3,8 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page::{self, Entity as Page};
 use crate::services::score::ScoreValue;
 use sea_orm::{
-    ColumnTrait, DatabaseTransaction, EntityTrait, ExprTrait, QueryFilter, QuerySelect,
+    ConnectionTrait, DatabaseTransaction, FromQueryResult, QueryFilter, QuerySelect,
+    Statement,
 };
 use sea_query::{Expr, SimpleExpr, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,6 +75,11 @@ impl ScoreFilterMembership {
 
 pub(super) const MAX_CACHED_SCORE_FILTER_PAGE_IDS: usize = 50_000;
 pub(super) const MAX_TOTAL_CACHED_SCORE_FILTER_PAGE_IDS: usize = 100_000;
+
+#[derive(Debug, FromQueryResult)]
+struct ScoreMembershipPageIdRow {
+    page_id: i64,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct PageQueryScoreFilterCache {
@@ -299,6 +305,65 @@ pub(super) fn score_selector_value(selector: &ScoreSelector) -> Value {
     }
 }
 
+fn site_wide_score_filter_sql(
+    selectors: &[ScoreSelector],
+    site_id: i64,
+) -> (String, Vec<Value>) {
+    let conditions = selectors
+        .iter()
+        .enumerate()
+        .map(|(index, selector)| {
+            score_comparison_sql(
+                "filtered_score.effective_score",
+                &format!("${}", index + 2),
+                selector.comparison,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let values = std::iter::once(Value::BigInt(Some(site_id)))
+        .chain(selectors.iter().map(score_selector_value))
+        .collect::<Vec<_>>();
+    let sql = format!(
+        "SELECT filtered_score.page_id \
+        FROM (\
+            SELECT scored_page.page_id, \
+                CASE \
+                    WHEN COALESCE(score_category.rating_type, score_default_category.rating_type, 'plus_minus') = 'stars' \
+                    THEN COALESCE(score_vote_totals.stars_average, 0) \
+                    ELSE COALESCE(score_snapshot.imported_rating, 0) + COALESCE(CASE \
+                        WHEN score_snapshot.imported_rating IS NULL \
+                        THEN score_vote_totals.points_sum_unconditional \
+                        ELSE score_vote_totals.native_points_sum \
+                    END, 0) \
+                END AS effective_score \
+            FROM page scored_page \
+            JOIN page_category score_category \
+                ON score_category.category_id = scored_page.page_category_id \
+            LEFT JOIN page_category score_default_category \
+                ON score_default_category.site_id = scored_page.site_id \
+                AND score_default_category.slug = '_default' \
+            LEFT JOIN wikidot_page_snapshot score_snapshot \
+                ON score_snapshot.page_id = scored_page.page_id \
+            LEFT JOIN (\
+                SELECT vote_page.page_id, \
+                    AVG(vote_page.value) FILTER (WHERE vote_page.rating_system = 'stars') AS stars_average, \
+                    SUM(vote_page.value) FILTER (WHERE vote_page.rating_system = 'points') AS points_sum_unconditional, \
+                    SUM(vote_page.value) FILTER (WHERE vote_page.rating_system = 'points' AND vote_page.from_wikidot = FALSE) AS native_points_sum \
+                FROM page_vote vote_page \
+                WHERE vote_page.deleted_at IS NULL \
+                    AND vote_page.disabled_at IS NULL \
+                GROUP BY vote_page.page_id\
+            ) score_vote_totals \
+                ON score_vote_totals.page_id = scored_page.page_id \
+            WHERE scored_page.site_id = $1 \
+                AND scored_page.deleted_at IS NULL \
+        ) filtered_score \
+        WHERE {conditions}"
+    );
+    (sql, values)
+}
+
 pub(super) fn score_selectors_condition(
     selectors: &[ScoreSelector],
     plan: ScoreFilterPlan,
@@ -306,53 +371,8 @@ pub(super) fn score_selectors_condition(
     debug_assert!(!selectors.is_empty());
     match plan {
         ScoreFilterPlan::SiteWide { site_id } => {
-            let conditions = selectors
-                .iter()
-                .enumerate()
-                .map(|(index, selector)| {
-                    score_comparison_sql(
-                        "filtered_score.effective_score",
-                        &format!("${}", index + 2),
-                        selector.comparison,
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(" AND ");
-            let values = std::iter::once(Value::BigInt(Some(site_id)))
-                .chain(selectors.iter().map(score_selector_value))
-                .collect::<Vec<_>>();
-            Expr::cust_with_values(
-                format!(
-                    "page.page_id IN (\
-                        SELECT filtered_score.page_id \
-                        FROM (\
-                            SELECT scored_page.page_id, \
-                                CASE \
-                                    WHEN COALESCE(score_category.rating_type, score_default_category.rating_type, 'plus_minus') = 'stars' \
-                                    THEN COALESCE(AVG(score_vote.value) FILTER (WHERE score_vote.rating_system = 'stars'), 0) \
-                                    ELSE COALESCE(score_snapshot.imported_rating, 0) + COALESCE(SUM(score_vote.value) FILTER (WHERE score_vote.rating_system = 'points' AND (score_snapshot.imported_rating IS NULL OR score_vote.from_wikidot = FALSE)), 0) \
-                                END AS effective_score \
-                            FROM page scored_page \
-                            JOIN page_category score_category \
-                                ON score_category.category_id = scored_page.page_category_id \
-                            LEFT JOIN page_category score_default_category \
-                                ON score_default_category.site_id = scored_page.site_id \
-                                AND score_default_category.slug = '_default' \
-                            LEFT JOIN wikidot_page_snapshot score_snapshot \
-                                ON score_snapshot.page_id = scored_page.page_id \
-                            LEFT JOIN page_vote score_vote \
-                                ON score_vote.page_id = scored_page.page_id \
-                                AND score_vote.deleted_at IS NULL \
-                                AND score_vote.disabled_at IS NULL \
-                            WHERE scored_page.site_id = $1 \
-                                AND scored_page.deleted_at IS NULL \
-                            GROUP BY scored_page.page_id, score_snapshot.imported_rating, score_category.rating_type, score_default_category.rating_type\
-                        ) filtered_score \
-                        WHERE {conditions}\
-                    )"
-                ),
-                values,
-            )
+            let (filtered_sql, values) = site_wide_score_filter_sql(selectors, site_id);
+            Expr::cust_with_values(format!("page.page_id IN ({filtered_sql})"), values)
         }
         ScoreFilterPlan::CandidateCorrelated => {
             let conditions = selectors
@@ -455,20 +475,20 @@ async fn score_membership_page_ids(
     site_id: i64,
     excluded: bool,
 ) -> Result<Option<Vec<i64>>> {
-    let score_condition =
-        score_selectors_condition(selectors, ScoreFilterPlan::SiteWide { site_id });
-    let page_ids = Page::find()
-        .select_only()
-        .column(page::Column::PageId)
-        .filter(page::Column::SiteId.eq(site_id))
-        .filter(page::Column::DeletedAt.is_null())
-        .filter(if excluded {
-            score_condition.not()
-        } else {
-            score_condition
-        })
-        .limit((MAX_CACHED_SCORE_FILTER_PAGE_IDS + 1) as u64)
-        .into_tuple::<i64>()
+    let (filtered_sql, values) = site_wide_score_filter_sql(selectors, site_id);
+    let limit = MAX_CACHED_SCORE_FILTER_PAGE_IDS + 1;
+    let sql = if excluded {
+        format!(
+            "SELECT page.page_id FROM page \
+            WHERE page.site_id = $1 AND page.deleted_at IS NULL \
+            EXCEPT {filtered_sql} LIMIT {limit}"
+        )
+    } else {
+        format!("{filtered_sql} LIMIT {limit}")
+    };
+    let statement =
+        Statement::from_sql_and_values(txn.get_database_backend(), sql, values);
+    let page_ids = ScoreMembershipPageIdRow::find_by_statement(statement)
         .all(txn)
         .await
         .or_raise(|| {
@@ -476,7 +496,10 @@ async fn score_membership_page_ids(
                 "failed to materialize ListPages score filter",
                 ErrorType::PageQuery,
             )
-        })?;
+        })?
+        .into_iter()
+        .map(|row| row.page_id)
+        .collect::<Vec<_>>();
     Ok(bounded_score_page_ids(page_ids))
 }
 

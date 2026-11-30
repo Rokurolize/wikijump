@@ -81,6 +81,7 @@ arrayvec = "0.7.6"
 
 # Local crates
 deepwell-relation-impl-derive = { path = "relation-impl-derive" }
+aho-corasick = "1.1.4"
 
 [dev-dependencies]
 ftml = { git = "https://github.com/Rokurolize/ftml", rev = "1e1918a95", features = ["test-support"] }

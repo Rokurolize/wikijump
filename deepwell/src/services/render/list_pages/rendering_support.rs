@@ -1364,6 +1364,7 @@ pub(in crate::services::render) struct CachedListPagesRows {
     pub(in crate::services::render) pages: FoundPages,
     pub(in crate::services::render) metadata: PageQueryResultMetadata,
     pub(in crate::services::render) view_permission_filtering_applied: bool,
+    pub(in crate::services::render) scan_exhausted: bool,
 }
 
 #[derive(Debug, Default)]
@@ -2339,6 +2340,7 @@ mod tests {
                     pages: FoundPages { pages: Vec::new() },
                     metadata: Default::default(),
                     view_permission_filtering_applied: false,
+                    scan_exhausted: true,
                 },
             );
             for order in [

@@ -198,6 +198,24 @@ impl PageQueryService {
         .await
     }
 
+    pub(crate) async fn find_with_metadata_cached_for_render(
+        ctx: &ServiceContext<'_>,
+        query: PageQuery<'_>,
+        score_filter_cache: Option<&mut PageQueryScoreFilterCache>,
+        score_filter_session: Option<&mut PageQueryScoreFilterSession>,
+    ) -> Result<PageQueryResultEnvelope> {
+        let built = Self::build_page_query(
+            ctx,
+            query,
+            score_filter_cache,
+            score_filter_session,
+            None,
+            PageQueryBuildMode::Find,
+        )
+        .await?;
+        Self::fetch_built_page_query(ctx, built, true, false).await
+    }
+
     async fn find_with_metadata_cached_and_hard_candidate_limit(
         ctx: &ServiceContext<'_>,
         query: PageQuery<'_>,
@@ -214,10 +232,10 @@ impl PageQueryService {
             PageQueryBuildMode::Find,
         )
         .await?;
-        Self::fetch_built_page_query(ctx, built, true).await
+        Self::fetch_built_page_query(ctx, built, true, true).await
     }
 
-    pub(crate) async fn find_with_metadata_unordered_cached(
+    pub(crate) async fn find_with_metadata_unordered_cached_for_render(
         ctx: &ServiceContext<'_>,
         query: PageQuery<'_>,
         score_filter_cache: Option<&mut PageQueryScoreFilterCache>,
@@ -232,7 +250,7 @@ impl PageQueryService {
             PageQueryBuildMode::FindUnordered,
         )
         .await?;
-        Self::fetch_built_page_query(ctx, built, false).await
+        Self::fetch_built_page_query(ctx, built, false, false).await
     }
 
     pub async fn count_with_metadata(
@@ -646,21 +664,7 @@ impl PageQueryService {
         if !use_combined_predicates
             && let Some(author_condition) = author_condition(author, queried_site_id)
         {
-            let has_candidates = !query
-                .clone()
-                .select_only()
-                .column(page::Column::PageId)
-                .limit(1)
-                .into_tuple::<i64>()
-                .all(txn)
-                .await
-                .or_raise(make_error)?
-                .is_empty();
-            if has_candidates {
-                query = query.filter(author_condition);
-            } else {
-                query = query.filter(SimpleExpr::Custom("FALSE".into()));
-            }
+            query = query.filter(author_condition);
         }
 
         query = if use_combined_predicates {
@@ -708,6 +712,7 @@ impl PageQueryService {
         ctx: &ServiceContext<'_>,
         built: BuiltPageQuery<'_>,
         apply_order: bool,
+        include_filtered_candidate_count: bool,
     ) -> Result<PageQueryResultEnvelope> {
         let make_error =
             || Error::new("failed to create ListPages query", ErrorType::PageQuery);
@@ -734,8 +739,9 @@ impl PageQueryService {
             || hard_candidate_limit.is_some();
         let sql_limit_offset_applied =
             !defer_offset_limit && (offset > 0 || pagination.limit.is_some());
-        let filtered_candidate_count_query =
-            sql_limit_offset_applied.then(|| query.clone());
+        let filtered_candidate_count_query = (sql_limit_offset_applied
+            && include_filtered_candidate_count)
+            .then(|| query.clone());
 
         if projects_effective_revision_count {
             query = query.column_as(
