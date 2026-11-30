@@ -1179,11 +1179,15 @@ async fn render_list_revisions_invocation(
         .limit
         .unwrap_or(LIST_REVISIONS_MAX_RAW_SCAN as u64)
         .min(LIST_REVISIONS_MAX_RAW_SCAN as u64);
-    let window_end = arguments
+    let window_end = page_index.saturating_mul(per_page).saturating_add(per_page);
+    let scan_rows_after_offset = if window_end < selection_limit {
+        selection_limit.min(window_end.saturating_add(1))
+    } else {
+        selection_limit.min(window_end)
+    };
+    let target = arguments
         .offset
-        .saturating_add(page_index.saturating_mul(per_page).saturating_add(per_page));
-    let target = selection_limit
-        .min(window_end.saturating_add(1))
+        .saturating_add(scan_rows_after_offset)
         .min(LIST_REVISIONS_MAX_RAW_SCAN as u64) as usize;
     let (rows, saturated) =
         scan_list_revisions(ctx, site_id, viewer_user_id, &arguments, target).await?;
@@ -1194,12 +1198,14 @@ async fn render_list_revisions_invocation(
         )));
     }
 
-    let total_selected = rows.len().min(selection_limit as usize);
+    let offset = arguments.offset.min(usize::MAX as u64) as usize;
+    let selection_limit_usize = selection_limit.min(usize::MAX as u64) as usize;
+    let total_selected = rows.len().saturating_sub(offset).min(selection_limit_usize);
     let has_next = total_selected as u64 > window_end && selection_limit > window_end;
     let rows = rows
         .into_iter()
-        .take(total_selected)
-        .skip(arguments.offset.min(usize::MAX as u64) as usize)
+        .skip(offset)
+        .take(selection_limit_usize)
         .skip((page_index as usize).saturating_mul(per_page as usize))
         .take(per_page as usize)
         .collect::<Vec<_>>();
