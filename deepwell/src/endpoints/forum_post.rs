@@ -21,6 +21,7 @@
 use super::prelude::*;
 use crate::constants::ANONYMOUS_USER_ID;
 use crate::models::page::{self, Entity as Page};
+use crate::services::ForumAccessService;
 use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post::{
     CreateForumPost, CreateForumPostOutput, ForumPostPageSummary, ForumPostService,
@@ -62,6 +63,7 @@ pub async fn forum_post_create(
             ErrorType::BadRequest,
         ));
     }
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
 
     let thread = ForumThreadService::get(
         ctx,

@@ -2148,6 +2148,49 @@ test("page discussion creation uses Wikidot no_page and stable failure boundarie
   }
 })
 
+test("forum writes report the typed disabled outcome from Deepwell", async () => {
+  const disabled = Object.assign(new Error("This site's forums are disabled"), {
+    code: 1328
+  })
+  const savePost = await handleAjaxModuleConnectorRequest(
+    request({
+      action: "ForumAction",
+      event: "savePost",
+      moduleName: "Empty",
+      threadId: "18029831",
+      parentId: "",
+      source: "blocked body",
+      wikidot_token7: "client-token"
+    }),
+    {
+      siteId: 6000006,
+      createForumPost: async () => {
+        throw disabled
+      }
+    } as unknown as AjaxModuleConnectorOptions
+  )
+  assert.deepEqual(await savePost.json(), { status: "forum_disabled" })
+
+  const discussion = await handleAjaxModuleConnectorRequest(
+    request({
+      action: "ForumAction",
+      event: "createPageDiscussionThread",
+      moduleName: "Empty",
+      page_id: "1469071756",
+      callbackIndex: "forum-disabled-callback"
+    }),
+    {
+      siteId: 6000006,
+      createPageDiscussion: async () => {
+        throw disabled
+      }
+    } as unknown as AjaxModuleConnectorOptions
+  )
+  const body = await discussion.json()
+  assert.equal(body.status, "forum_disabled")
+  assert.equal(body.callbackIndex, "forum-disabled-callback")
+})
+
 test("anonymous ForumAction savePost hashes the private guest email before Deepwell", async () => {
   const calls: CreateForumPostInput[] = []
   const response = await handleAjaxModuleConnectorRequest(

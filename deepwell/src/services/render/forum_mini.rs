@@ -26,8 +26,8 @@ use super::service::{
 use super::wikidot_user_resources::WIKIDOT_USER_INFO_URL;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::forum_category;
-use crate::services::ServiceContext;
 use crate::services::text::TextService;
+use crate::services::{ForumAccessService, ServiceContext};
 use crate::utils::normalize_slug_without_category_separator;
 use ftml::settings::WikitextSettings;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -681,6 +681,12 @@ impl RenderService {
         let Some(site_id) = current_site_id else {
             return Ok(wikitext);
         };
+        let forum_disabled = !ForumAccessService::site_allows_forum_for(
+            ctx,
+            site_id,
+            ctx.request().user_id,
+        )
+        .await?;
         let literal_regions =
             LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
         let mut output = String::with_capacity(wikitext.len());
@@ -693,6 +699,15 @@ impl RenderService {
             if literal_regions.contains(matched.start())
                 || expanded_count == MAX_FORUM_MINI_MODULES_PER_RENDER
             {
+                continue;
+            }
+            if forum_disabled {
+                output.push_str(&wikitext[cursor..matched.start()]);
+                output.push_str(&compat_html.push_block_html(
+                    super::forum_read_routes::FORUM_DISABLED_HTML.to_owned(),
+                ));
+                cursor = matched.end();
+                expanded_count += 1;
                 continue;
             }
             let name = captures

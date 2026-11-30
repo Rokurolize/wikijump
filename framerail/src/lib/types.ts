@@ -85,6 +85,7 @@ export interface SiteSettings {
     password_configured: boolean
   }
   ban_search_enabled: boolean
+  forum_enabled: boolean
 }
 
 export type ThemeSetting =

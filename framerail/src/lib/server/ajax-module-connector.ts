@@ -23,6 +23,7 @@ import {
 } from "./ajax-module-connector-edit-lease.ts"
 import { handleMailFormAction } from "./ajax-module-connector/mail-form.ts"
 import { jsonResponse } from "./ajax-module-connector/response.ts"
+import { isForumDisabledError } from "./deepwell/public-error.ts"
 
 import { classifyWikidotSiteChangesRequest } from "./wikidot-site-changes.ts"
 
@@ -934,6 +935,9 @@ export const handleAjaxModuleConnectorRequest = async (
       })
       return jsonResponse({ status: "ok", postId: created.forum_post_id })
     } catch (error) {
+      if (isForumDisabledError(error)) {
+        return jsonResponse({ status: "forum_disabled" })
+      }
       console.error("AJAX forum savePost action failed", error)
       return jsonResponse({ status: "not_ok" })
     }
@@ -983,6 +987,9 @@ export const handleAjaxModuleConnectorRequest = async (
         ...responseMetadata()
       })
     } catch (error) {
+      if (isForumDisabledError(error)) {
+        return jsonResponse({ status: "forum_disabled", ...responseMetadata() })
+      }
       console.error("AJAX page discussion action failed", error)
       return jsonResponse({
         status: "not_ok",

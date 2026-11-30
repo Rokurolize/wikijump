@@ -4174,6 +4174,7 @@ fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteModel {
         promote_on_other_sites: true,
         membership_by_application: false,
         ban_search_enabled: true,
+        forum_enabled: true,
         membership_by_password: false,
         membership_password_hash: None,
         master_admin_user_id: None,

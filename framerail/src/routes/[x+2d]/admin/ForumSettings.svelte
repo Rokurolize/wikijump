@@ -8,6 +8,17 @@
 
   let { data }: { data: PageProps["data"] } = $props()
 
+  type ForumLabelKey =
+    | "admin-forum.enabled-heading"
+    | "admin-forum.enabled-description"
+    | "admin-forum.enabled-toggle"
+    | "admin-forum.enabled-submit"
+    | "admin-forum.disabled-notice"
+
+  function label(key: ForumLabelKey): string {
+    return data.internationalization[key] ?? key
+  }
+
   const { form: forumNestingFormData, enhance: enhanceForumNesting } = superForm(
     untrack(() => data.forumNestingForm),
     {
@@ -101,6 +112,35 @@
     }
   })
 </script>
+
+<section id="forum-availability-settings" class="admin-section">
+  <div class="page-header"><h2>{label("admin-forum.enabled-heading")}</h2></div>
+  <p>{label("admin-forum.enabled-description")}</p>
+  {#if !data.site_settings.forum_enabled}
+    <p class="forum-disabled-notice">{label("admin-forum.disabled-notice")}</p>
+  {/if}
+  <form class="editor" action="?/forumEnabled" method="POST">
+    <input name="siteId" type="hidden" value={data.site.site_id} />
+    <input
+      name="expectedSettingsRevision"
+      type="hidden"
+      value={data.site.settings_revision}
+    />
+    <label class="control-label" for="forum-enabled">
+      {label("admin-forum.enabled-toggle")}
+    </label>
+    <input
+      id="forum-enabled"
+      name="forumEnabled"
+      type="checkbox"
+      value="on"
+      checked={data.site_settings.forum_enabled}
+    />
+    <div class="action-row">
+      <button type="submit">{label("admin-forum.enabled-submit")}</button>
+    </div>
+  </form>
+</section>
 
 <section id="forum-settings" class="admin-section">
   <h2>Forum settings</h2>

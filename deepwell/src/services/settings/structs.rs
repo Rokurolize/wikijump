@@ -106,6 +106,7 @@ pub struct SiteSettings {
     pub toolbars: ToolbarSettings,
     pub membership: MembershipSettings,
     pub ban_search_enabled: bool,
+    pub forum_enabled: bool,
 }
 
 impl Default for SiteSettings {
@@ -118,6 +119,7 @@ impl Default for SiteSettings {
             toolbars: ToolbarSettings::default(),
             membership: MembershipSettings::default(),
             ban_search_enabled: true,
+            forum_enabled: true,
         }
     }
 }
@@ -406,6 +408,7 @@ mod tests {
                 toolbars: ToolbarSettings::default(),
                 membership: MembershipSettings::default(),
                 ban_search_enabled: true,
+                forum_enabled: true,
             }
         );
     }

@@ -62,6 +62,13 @@ admin-blocks =
   .outcome-not-permitted = 不允许
   .outcome-invalid = 无效用户 ID
 
+admin-forum =
+  .enabled-heading = 论坛可用性
+  .enabled-description = 关闭论坛会向成员隐藏所有论坛内容，但保留全部主题和帖子。网站管理员仍可访问。
+  .enabled-toggle = 在本网站启用论坛
+  .enabled-submit = 保存论坛可用性
+  .disabled-notice = 本网站已禁用论坛。
+
 admin-filters =
     .heading = 内容过滤器
     .description = 管理此站点的内容过滤规则。全平台规则仅对平台工作人员显示。

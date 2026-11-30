@@ -32,6 +32,7 @@ use super::service::{
 use super::url_arguments::UrlArguments;
 use super::wikidot_user_resources::{WIKIDOT_AVATAR_BASE, WIKIDOT_USER_INFO_URL};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::services::ForumAccessService;
 use crate::services::ForumService;
 use crate::services::ServiceContext;
 use crate::services::forum::{ForumGroupStructure, GetForumStructure};
@@ -996,6 +997,13 @@ impl RenderService {
         if !settings.enable_page_syntax || !FORUM_MODULE_REGEX.is_match(&wikitext) {
             return Ok(wikitext);
         }
+        let forum_disabled = match current_site_id {
+            Some(site_id) => {
+                !ForumAccessService::site_allows_forum_for(ctx, site_id, viewer_user_id)
+                    .await?
+            }
+            None => false,
+        };
         let literal_regions =
             LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
         let mut output = String::with_capacity(wikitext.len());
@@ -1048,6 +1056,15 @@ impl RenderService {
             }
             let mut replacement_end =
                 front_forum_body.map_or(matched.end(), |body| body.replacement_end);
+            if forum_disabled {
+                output.push_str(&wikitext[cursor..matched.start()]);
+                output.push_str(&compat_html.push_block_html(
+                    super::forum_read_routes::FORUM_DISABLED_HTML.to_owned(),
+                ));
+                cursor = replacement_end;
+                expanded_count += 1;
+                continue;
+            }
             let mut rendered_is_wikitext = false;
             let rendered = if let Some(arguments) = comments {
                 let body = if arguments.query_safe && !arguments.hide {

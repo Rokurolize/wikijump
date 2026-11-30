@@ -9,6 +9,7 @@ const MISSING_CATEGORY =
   '<div class="error-block">Requested forum category does not exist.</div>'
 const MISSING_THREAD =
   '<div class="error-block">The thread you\'re trying to show seems to have been deleted</div>'
+const FORUM_DISABLED = '<div class="error-block">Forums are disabled on this site.</div>'
 const FORUM_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
 const CATEGORY_PAGE = /^p\/([1-9]\d*)$/u
 const MAX_CATEGORY_PAGE = 50
@@ -52,10 +53,18 @@ const requestContext = (
 }
 
 const bodyOr = (result: ForumOutput, fallback: string) => ({
-  body: result.status === "ok" ? result.body : fallback
+  body:
+    result.status === "forum_disabled"
+      ? FORUM_DISABLED
+      : result.status === "ok"
+        ? result.body
+        : fallback
 })
 
 const threadBody = (result: ForumOutput, fallback: string, thread: string) => {
+  if (result.status === "forum_disabled") {
+    return { body: FORUM_DISABLED, forumThreadId: null }
+  }
   if (result.status !== "ok") return { body: fallback, forumThreadId: null }
   const threadId = Number(thread)
   if (!Number.isSafeInteger(threadId) || threadId <= 0) {

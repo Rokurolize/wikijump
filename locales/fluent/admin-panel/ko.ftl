@@ -62,6 +62,13 @@ admin-blocks =
   .outcome-not-permitted = 허용되지 않음
   .outcome-invalid = 잘못된 사용자 ID
 
+admin-forum =
+  .enabled-heading = 포럼 사용 여부
+  .enabled-description = 포럼을 끄면 모든 스레드와 게시물을 그대로 유지하면서 회원에게 포럼 내용을 숨깁니다. 사이트 관리자는 계속 액세스할 수 있습니다.
+  .enabled-toggle = 이 사이트에서 포럼 사용
+  .enabled-submit = 포럼 사용 여부 저장
+  .disabled-notice = 이 사이트에서는 포럼이 비활성화되어 있습니다.
+
 admin-filters =
     .heading = 콘텐츠 필터
     .description = 이 사이트의 콘텐츠 필터 규칙을 관리합니다. 플랫폼 전체 규칙은 플랫폼 직원에게만 표시됩니다.

@@ -56,6 +56,7 @@ pub struct Model {
     pub membership_by_application: bool,
     pub membership_by_password: bool,
     pub ban_search_enabled: bool,
+    pub forum_enabled: bool,
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,

@@ -62,6 +62,13 @@ admin-blocks =
   .outcome-not-permitted = Không được phép
   .outcome-invalid = ID người dùng không hợp lệ
 
+admin-forum =
+  .enabled-heading = Tính khả dụng của diễn đàn
+  .enabled-description = Tắt diễn đàn sẽ ẩn toàn bộ nội dung diễn đàn khỏi thành viên nhưng vẫn giữ nguyên mọi chủ đề và bài viết. Quản trị viên trang web vẫn có thể truy cập.
+  .enabled-toggle = Bật diễn đàn trên trang web này
+  .enabled-submit = Lưu tính khả dụng của diễn đàn
+  .disabled-notice = Diễn đàn bị tắt trên trang web này.
+
 admin-filters =
     .heading = Bộ lọc nội dung
     .description = Quản lý các quy tắc lọc nội dung cho trang này. Quy tắc toàn nền tảng chỉ hiển thị với nhân viên nền tảng.

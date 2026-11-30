@@ -91,6 +91,7 @@ pub enum ErrorType {
     Alias,
     AuthorizationToken,
     Forum,
+    ForumDisabled,
     ForumGroup,
     ForumCategory,
     ForumThread,
@@ -382,6 +383,7 @@ impl ErrorType {
             ErrorType::Alias => 1320,
             ErrorType::AuthorizationToken => 1321,
             ErrorType::Forum => 1322,
+            ErrorType::ForumDisabled => 1328,
             ErrorType::ForumGroup => 1323,
             ErrorType::ForumCategory => 1324,
             ErrorType::ForumThread => 1325,
@@ -600,6 +602,7 @@ impl ErrorType {
                 "Failed to create or verify an authorization token"
             }
             ErrorType::Forum => "Failed to act on a forum object",
+            ErrorType::ForumDisabled => "This site's forums are disabled",
             ErrorType::ForumGroup => "Failed to act on a forum group",
             ErrorType::ForumCategory => "Failed to act on a forum category",
             ErrorType::ForumThread => "Failed to act on a forum thread",
@@ -996,6 +999,7 @@ mod tests {
             (ErrorType::Alias, 1320),
             (ErrorType::AuthorizationToken, 1321),
             (ErrorType::Forum, 1322),
+            (ErrorType::ForumDisabled, 1328),
             (ErrorType::ForumGroup, 1323),
             (ErrorType::ForumCategory, 1324),
             (ErrorType::ForumThread, 1325),

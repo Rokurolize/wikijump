@@ -1,0 +1,2 @@
+ALTER TABLE site
+    ADD COLUMN forum_enabled BOOLEAN NOT NULL DEFAULT true;

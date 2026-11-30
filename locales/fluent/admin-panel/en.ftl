@@ -62,6 +62,13 @@ admin-blocks =
   .outcome-not-permitted = Not permitted
   .outcome-invalid = Invalid user ID
 
+admin-forum =
+  .enabled-heading = Forum availability
+  .enabled-description = Turn off forums to hide all forum content from members while keeping every thread and post intact. Site administrators keep access.
+  .enabled-toggle = Enable forums on this site
+  .enabled-submit = Save forum availability
+  .disabled-notice = Forums are disabled on this site.
+
 admin-filters =
     .heading = Content filters
     .description = Manage content-filter rules for this site. Platform-wide rules are shown only to platform staff.

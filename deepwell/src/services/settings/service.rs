@@ -64,6 +64,7 @@ impl SettingsService {
                 password_configured: site.membership_password_hash.is_some(),
             },
             ban_search_enabled: site.ban_search_enabled,
+            forum_enabled: site.forum_enabled,
         }
     }
 

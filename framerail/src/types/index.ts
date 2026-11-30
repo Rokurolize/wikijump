@@ -56,6 +56,11 @@ export interface Locales {
   "admin-blocks.outcome-not-found": string
   "admin-blocks.outcome-not-permitted": string
   "admin-blocks.outcome-invalid": string
+  "admin-forum.enabled-heading": string
+  "admin-forum.enabled-description": string
+  "admin-forum.enabled-toggle": string
+  "admin-forum.enabled-submit": string
+  "admin-forum.disabled-notice": string
   "admin-filters.heading": string
   "admin-filters.description": string
   "admin-filters.scope": string
