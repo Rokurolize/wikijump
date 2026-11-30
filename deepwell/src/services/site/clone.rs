@@ -260,6 +260,7 @@ impl SiteCloneService {
         site.promote_on_other_sites = Set(source.promote_on_other_sites);
         site.membership_by_application = Set(source.membership_by_application);
         site.membership_by_password = Set(source.membership_by_password);
+        site.ban_search_enabled = Set(source.ban_search_enabled);
         site.membership_password_hash = Set(source.membership_password_hash);
         site.master_admin_user_id = Set(Some(actor_user_id));
         site.educational = Set(source.educational);

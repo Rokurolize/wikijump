@@ -30,6 +30,7 @@
     wikidotLegacyActions
   } from "$lib/wikidot/wikidot-legacy-actions"
   import { wikidotSiteChanges } from "$lib/wikidot/wikidot-site-changes"
+  import { listenForBanSearch } from "$lib/wikidot/wikidot-ban-search"
   import {
     requestLegacyRate,
     requestLegacyRateCancel,
@@ -563,6 +564,8 @@
     runtime: membershipActionRuntime
   })
   let siteChangesActionParameters = $derived({ pageId: data.page.page_id })
+
+  onMount(() => listenForBanSearch(document.body, data.internationalization ?? {}))
 
   onMount(() => {
     if (pageLayoutContext.current !== Layout.WIKIDOT || data.options?.edit) {

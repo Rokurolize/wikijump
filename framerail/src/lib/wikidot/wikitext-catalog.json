@@ -1133,6 +1133,24 @@
     },
     {
       "argumentSource": "native",
+      "arguments": [
+        {
+          "description": "User slug used to prefill the lookup form.",
+          "name": "user",
+          "type": "string"
+        }
+      ],
+      "body": "none",
+      "deprecated": false,
+      "description": "Checks whether one named user is a site member, guest, or banned.",
+      "htmlAttributes": false,
+      "key": "BanSearch",
+      "names": [
+        "BanSearch"
+      ]
+    },
+    {
+      "argumentSource": "native",
       "arguments": [],
       "body": "none",
       "deprecated": false,

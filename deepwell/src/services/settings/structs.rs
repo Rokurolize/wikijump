@@ -105,6 +105,7 @@ pub struct SiteSettings {
     pub google_analytics: GoogleAnalyticsSettings,
     pub toolbars: ToolbarSettings,
     pub membership: MembershipSettings,
+    pub ban_search_enabled: bool,
 }
 
 impl Default for SiteSettings {
@@ -116,6 +117,7 @@ impl Default for SiteSettings {
             google_analytics: GoogleAnalyticsSettings::default(),
             toolbars: ToolbarSettings::default(),
             membership: MembershipSettings::default(),
+            ban_search_enabled: true,
         }
     }
 }
@@ -403,6 +405,7 @@ mod tests {
                 google_analytics: GoogleAnalyticsSettings::default(),
                 toolbars: ToolbarSettings::default(),
                 membership: MembershipSettings::default(),
+                ban_search_enabled: true,
             }
         );
     }

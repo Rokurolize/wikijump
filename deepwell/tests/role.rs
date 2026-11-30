@@ -134,7 +134,8 @@ async fn ordinary_user_joins_an_open_local_site_then_creates_a_page() {
         SYSTEM_USER_ID,
         &SiteBanData {
             banned_until: None,
-            reason: "membership actor matrix".to_owned(),
+            public_reason: "membership actor matrix".to_owned(),
+            private_reason: String::new(),
         },
     )
     .await

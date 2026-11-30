@@ -42,6 +42,12 @@ pub const LEGACY_SET_TAGS_THROTTLE: ActionThrottlePolicy = ActionThrottlePolicy 
     window_seconds: 60,
 };
 
+pub const BAN_SEARCH_LOOKUP_THROTTLE: ActionThrottlePolicy = ActionThrottlePolicy {
+    action_key: "ban-search-lookup",
+    max_attempts: 10,
+    window_seconds: 60,
+};
+
 pub const SITE_BAN_BATCH_THROTTLE: ActionThrottlePolicy = ActionThrottlePolicy {
     action_key: "site-ban-batch",
     max_attempts: 10,

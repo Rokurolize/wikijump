@@ -86,6 +86,13 @@ const foundPageTranslateKeys = (
       tags: (response.data.content_warning_matches?.warned_tags ?? []).join(", ")
     },
     "wiki-page-content-warning-dismiss": {},
+    "wiki-page-module-ban-search-member": {},
+    "wiki-page-module-ban-search-guest": {},
+    "wiki-page-module-ban-search-banned": {},
+    "wiki-page-module-ban-search-unavailable": {},
+    "wiki-page-module-ban-search-rate-limited": {},
+    "wiki-page-module-ban-search-sign-in": {},
+    "wiki-page-module-ban-search-invalid": {},
     "wiki-page-attributions": {},
     "wiki-page-attribution-kind.author": {},
     "wiki-page-attribution-kind.rewrite": {},

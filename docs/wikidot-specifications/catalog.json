@@ -1436,6 +1436,26 @@
       ]
     },
     {
+      "id": "module-bansearch",
+      "title": "BanSearch Module",
+      "category": "module",
+      "documentation_status": "native-no-live-contract",
+      "specification": "specifications/module/module-bansearch.md",
+      "summary": "Implement the Wikijump-native `BanSearch` single-user transparency module, public/private ban reasons, authenticated lookup continuation, anti-enumeration throttle, disable switch, and typed redacted audit behavior.",
+      "source_count": 0,
+      "sources": [],
+      "suggested_tdd_seams": [
+        "Reason-split creation, staff visibility, module output, cache, and audit projection tests",
+        "Single-user member, guest, banned, disabled, malformed-input, and rate-limit tests",
+        "Saved-page or preview rendering through Deepwell's public page-view interface",
+        "Framerail connector verification for one member, one guest, and one banned user"
+      ],
+      "related_features": [
+        "site-membership"
+      ],
+      "live_observation_ids": []
+    },
+    {
       "id": "module-brokenredirects",
       "title": "BrokenRedirects Module",
       "category": "module",

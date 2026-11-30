@@ -46,6 +46,7 @@ import {
   categoryTemplateUpdate,
   categoryThemeUpdate,
   siteAnalyticsUpdate,
+  siteBanSearchUpdate,
   siteForumNestingUpdate,
   siteIconsUpdate,
   siteMembershipUpdate,
@@ -204,6 +205,10 @@ export async function loadAdminPage(
       "admin-blocks.user-ids": {},
       "admin-blocks.user-ids-help": {},
       "admin-blocks.reason": {},
+      "admin-blocks.private-reason": {},
+      "admin-blocks.ban-search-heading": {},
+      "admin-blocks.ban-search-description": {},
+      "admin-blocks.ban-search-enabled": {},
       "admin-blocks.expires": {},
       "admin-blocks.submit": {},
       "admin-blocks.results-heading": {},
@@ -816,6 +821,45 @@ export async function blockLookupAction({ request, cookies }: RequestEvent) {
   }
 }
 
+export async function banSearchSettingsAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    expectedSettingsRevision: submittedInteger(data, "expectedSettingsRevision"),
+    banSearchEnabled: data.get("banSearchEnabled") === "on"
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to manage blocks"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const session = requireActionSession(await authGetSession(sessionToken))
+    if (form.expectedSettingsRevision < 0) {
+      return fail(400, { ...form, message: "Invalid ban search settings." })
+    }
+    const res = await siteBanSearchUpdate(
+      siteId,
+      form.expectedSettingsRevision,
+      session.user_id,
+      getClientAddress(),
+      form.banSearchEnabled,
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
 export async function blockSetAction({
   request,
   getClientAddress,
@@ -826,6 +870,7 @@ export async function blockSetAction({
     siteId: submittedInteger(data, "siteId"),
     userId: submittedInteger(data, "userId"),
     reason: submittedText(data, "reason"),
+    privateReason: submittedText(data, "privateReason"),
     bannedUntil: submittedText(data, "bannedUntil")
   }
   const sessionToken = cookies.get("wikijump_token")
@@ -839,7 +884,12 @@ export async function blockSetAction({
   try {
     const siteId = loadTrustedAdminSiteId(request, form.siteId)
     const session = requireActionSession(await authGetSession(sessionToken))
-    if (form.userId <= 0 || form.reason.length === 0 || form.reason.length > 200) {
+    if (
+      form.userId <= 0 ||
+      form.reason.length === 0 ||
+      form.reason.length > 200 ||
+      form.privateReason.length > 200
+    ) {
       return fail(400, { ...form, message: "Invalid block details." })
     }
     if (form.bannedUntil !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(form.bannedUntil)) {
@@ -849,7 +899,8 @@ export async function blockSetAction({
       {
         siteId,
         userId: form.userId,
-        reason: form.reason,
+        publicReason: form.reason,
+        privateReason: form.privateReason,
         bannedUntil: form.bannedUntil === "" ? null : form.bannedUntil,
         createdBy: session.user_id,
         ipAddress: getClientAddress()
@@ -889,6 +940,7 @@ export async function blockBatchAction({
     siteId: submittedInteger(data, "siteId"),
     userIdsText: submittedText(data, "userIdsText"),
     reason: submittedText(data, "reason"),
+    privateReason: submittedText(data, "privateReason"),
     bannedUntil: submittedText(data, "bannedUntil")
   }
   const batchForm = () => ({
@@ -906,7 +958,12 @@ export async function blockBatchAction({
     const siteId = loadTrustedAdminSiteId(request, form.siteId)
     const session = requireActionSession(await authGetSession(sessionToken))
     const userIds = parseBatchUserIds(form.userIdsText)
-    if (userIds === null || form.reason.length === 0 || form.reason.length > 200) {
+    if (
+      userIds === null ||
+      form.reason.length === 0 ||
+      form.reason.length > 200 ||
+      form.privateReason.length > 200
+    ) {
       return fail(400, {
         ...batchForm(),
         message: "Enter 1 to 100 unique numeric user IDs and a block reason."
@@ -919,7 +976,8 @@ export async function blockBatchAction({
       {
         siteId,
         userIds,
-        reason: form.reason,
+        publicReason: form.reason,
+        privateReason: form.privateReason,
         bannedUntil: form.bannedUntil === "" ? null : form.bannedUntil,
         createdBy: session.user_id,
         ipAddress: getClientAddress()

@@ -620,6 +620,94 @@ test("dispatches only the observed MembersListModule read shape", async () => {
   assert.deepEqual(failedBody.jsInclude, [])
 })
 
+test("dispatches BanSearch forms and returns the lookup envelope", async () => {
+  let received
+  const response = await handleAjaxModuleConnectorRequest(
+    request({
+      moduleName: "moderation/BanSearchModule",
+      user: "alice-example"
+    }),
+    {
+      siteId: 6000006,
+      renderListPages: async () => assert.fail("must not render ListPages"),
+      lookupBanSearch: async (input) => {
+        received = input
+        return { status: "ok", outcome: "guest", public_reason: null }
+      }
+    }
+  )
+
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), {
+    status: "ok",
+    outcome: "guest",
+    public_reason: null
+  })
+  assert.deepEqual(received, { siteId: 6000006, user: "alice-example" })
+})
+
+test("fails closed before Deepwell for malformed BanSearch shapes", async () => {
+  let calls = 0
+  const invalidForms = [
+    {},
+    { user: "Alice", extra: "1" },
+    { user: "Alice", module_body: "" },
+    { user: "Alice", eventSource: "ban-search" }
+  ]
+
+  for (const parameters of invalidForms) {
+    const response = await handleAjaxModuleConnectorRequest(
+      request({ moduleName: "moderation/BanSearchModule", ...parameters }),
+      {
+        siteId: 6000006,
+        renderListPages: async () => assert.fail("must not render ListPages"),
+        lookupBanSearch: async () => {
+          calls += 1
+          assert.fail("malformed BanSearch shapes must fail before Deepwell")
+        }
+      }
+    )
+    assert.equal((await response.json()).status, "not_ok")
+  }
+  assert.equal(calls, 0)
+
+  for (const user of ["", "two words", "one,two", "wild*", "wild?", "x".repeat(129)]) {
+    let invalidCalls = 0
+    const invalid = await handleAjaxModuleConnectorRequest(
+      request({ moduleName: "moderation/BanSearchModule", user }),
+      {
+        siteId: 6000006,
+        renderListPages: async () => assert.fail("must not render ListPages"),
+        lookupBanSearch: async () => {
+          invalidCalls += 1
+          assert.fail("invalid BanSearch targets must fail before Deepwell")
+        }
+      }
+    )
+    assert.deepEqual(await invalid.json(), { status: "ok", outcome: "invalid" })
+    assert.equal(invalidCalls, 0)
+  }
+
+  const duplicate = await handleAjaxModuleConnectorRequest(
+    new Request("http://scp-wiki.local/ajax-module-connector.php", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "moduleName=moderation%2FBanSearchModule&user=Alice&user=Bob"
+    }),
+    {
+      siteId: 6000006,
+      renderListPages: async () => assert.fail("must not render ListPages"),
+      lookupBanSearch: async () =>
+        assert.fail("the duplicate target must fail before Deepwell")
+    }
+  )
+  assert.equal(duplicate.status, 400)
+  assert.deepEqual(await duplicate.json(), {
+    status: "not_ok",
+    message: "AJAX Module Connector field is duplicated: user"
+  })
+})
+
 test("returns the frozen UserInfo no-target error for the observed empty identity shape", async () => {
   const response = await handleAjaxModuleConnectorRequest(
     request({

@@ -396,6 +396,27 @@ export async function siteMembershipUpdate(
   )
 }
 
+export async function siteBanSearchUpdate(
+  siteId: number,
+  expectedSettingsRevision: number,
+  userId: number,
+  userIpAddr: string,
+  enabled: boolean,
+  requestContext: SiteUpdateRequestContext
+): Promise<SiteModel> {
+  return client.request(
+    "site_update",
+    {
+      site: siteId,
+      expected_settings_revision: expectedSettingsRevision,
+      user_id: userId,
+      ban_search_enabled: enabled,
+      ip_address: userIpAddr
+    },
+    requestContext
+  )
+}
+
 export async function categoryThemeUpdate(
   siteId: number,
   categoryId: number,

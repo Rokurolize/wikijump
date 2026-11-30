@@ -42,6 +42,10 @@ export interface Locales {
   "admin-blocks.user-ids": string
   "admin-blocks.user-ids-help": string
   "admin-blocks.reason": string
+  "admin-blocks.private-reason": string
+  "admin-blocks.ban-search-heading": string
+  "admin-blocks.ban-search-description": string
+  "admin-blocks.ban-search-enabled": string
   "admin-blocks.expires": string
   "admin-blocks.submit": string
   "admin-blocks.results-heading": string
@@ -213,6 +217,16 @@ export interface Locales {
   "user-content-warning-settings.empty": string
   "wiki-page-content-warning": string
   "wiki-page-content-warning-dismiss": string
+  "wiki-page-module-ban-search-user-label": string
+  "wiki-page-module-ban-search-submit": string
+  "wiki-page-module-ban-search-description": string
+  "wiki-page-module-ban-search-member": string
+  "wiki-page-module-ban-search-guest": string
+  "wiki-page-module-ban-search-banned": string
+  "wiki-page-module-ban-search-unavailable": string
+  "wiki-page-module-ban-search-rate-limited": string
+  "wiki-page-module-ban-search-sign-in": string
+  "wiki-page-module-ban-search-invalid": string
   "user-display-preferences.font-open-dyslexic-note": string
   "chrome-locale-switcher.label": string
   "chrome-locale-switcher.switch": string

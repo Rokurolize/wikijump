@@ -431,7 +431,8 @@ async fn audit_actor_filter_uses_the_event_actor_location() {
             site_id: fixture.site_a,
             user_id: fixture.ordinary_user,
             banning_user_id: fixture.admin_a,
-            reason: "actor filter probe",
+            public_reason: "actor filter probe",
+            private_reason_present: false,
             banned_until: None,
         },
     )
@@ -584,5 +585,49 @@ async fn audit_monitors_are_scoped_saved_queries_with_soft_delete() {
             "query": {"scope": "platform", "event_type_prefix": "user."},
             "ip_address": common::IP_ADDRESS,
         }),
+    );
+}
+
+#[tokio::test]
+async fn ban_search_lookup_audit_projection_is_typed_and_reason_free() {
+    let (mut runner, fixture) = setup_fixture().await;
+    AuditService::log(
+        runner.context(),
+        common::IP_ADDRESS,
+        AuditEvent::BanSearchLookup {
+            site_id: fixture.site_a,
+            actor_user_id: fixture.admin_a,
+            subject_user_id: Some(fixture.ordinary_user),
+            outcome: "banned",
+        },
+    )
+    .await
+    .expect("ban-search audit fixture should be written");
+
+    runner.set_request_context(request_context(fixture.admin_a));
+    let output = run_endpoint!(
+        runner,
+        audit_log_list,
+        json!({
+            "query": {
+                "scope": "site",
+                "site_id": fixture.site_a,
+                "event_type": "ban_search.lookup",
+                "limit": 10,
+            },
+        }),
+    );
+    let event = output
+        .events
+        .iter()
+        .find(|event| event.event_type == "ban_search.lookup")
+        .expect("ban-search audit event should be projected");
+    assert_eq!(event.actor_user_id, Some(fixture.admin_a));
+    assert_eq!(event.subject_user_id, Some(fixture.ordinary_user));
+    assert_eq!(event.metadata["outcome"], json!("banned"));
+    assert!(
+        !serde_json::to_string(&event)
+            .unwrap()
+            .contains("private_reason")
     );
 }

@@ -449,7 +449,7 @@ async fn lifecycle_membership_blocking_and_audit() {
     assert_eq!(ban.from_id, user_id);
     assert_eq!(ban.dest_id, site_id);
     assert_eq!(ban.metadata["banned_until"], json!(null));
-    assert_eq!(ban.metadata["reason"], json!(REASON));
+    assert_eq!(ban.metadata["private_reason"], json!(REASON));
 
     let membership = run_endpoint!(
         runner,
@@ -547,7 +547,17 @@ async fn lifecycle_membership_blocking_and_audit() {
     assert_eq!(create_event.user_id, Some(user_id));
     assert_eq!(create_event.site_id, Some(site_id));
     assert_eq!(create_event.extra_id_1, Some(ADMIN_USER_ID));
-    assert_eq!(create_event.extra_string_1.as_deref(), Some(REASON));
+    let create_metadata: serde_json::Value =
+        serde_json::from_str(create_event.extra_string_1.as_deref().unwrap())
+            .expect("site-ban create audit metadata should be JSON");
+    assert_eq!(create_metadata["public_reason"], json!(""));
+    assert!(
+        !create_event
+            .extra_string_1
+            .as_deref()
+            .unwrap()
+            .contains(REASON)
+    );
     assert_eq!(create_event.extra_string_2, None);
 
     let remove_audit_count =
@@ -1175,7 +1185,7 @@ async fn site_ban_carries_over_when_banned_user_reregisters_with_same_email() {
         }),
     )
     .expect("site ban should carry over to the re-registered account");
-    assert_eq!(ban.metadata["reason"], "carry-over fixture ban");
+    assert_eq!(ban.metadata["private_reason"], "carry-over fixture ban");
 
     let error = RelationService::check_site_ban(
         runner.context(),
@@ -1390,15 +1400,15 @@ async fn batch_mixed_outcomes_idempotency_enforcement_and_audit() {
     )
     .expect("already-banned target should retain the original ban");
     assert_eq!(
-        first_ban.metadata["reason"],
+        first_ban.metadata["private_reason"],
         "batch site-ban integration test"
     );
     assert_eq!(
-        second_ban.metadata["reason"],
+        second_ban.metadata["private_reason"],
         "batch site-ban integration test"
     );
     assert_eq!(
-        already_ban.metadata["reason"],
+        already_ban.metadata["private_reason"],
         "pre-existing batch test ban"
     );
     assert!(
@@ -1439,9 +1449,16 @@ async fn batch_mixed_outcomes_idempotency_enforcement_and_audit() {
     let first_audit =
         latest_audit_event(&runner, "site_ban.create", site_id, first_user_id).await;
     assert_eq!(first_audit.extra_id_1, Some(ADMIN_USER_ID));
-    assert_eq!(
-        first_audit.extra_string_1.as_deref(),
-        Some("batch site-ban integration test"),
+    let first_metadata: serde_json::Value =
+        serde_json::from_str(first_audit.extra_string_1.as_deref().unwrap())
+            .expect("batch create audit metadata should be JSON");
+    assert_eq!(first_metadata["public_reason"], json!(""));
+    assert!(
+        !first_audit
+            .extra_string_1
+            .as_deref()
+            .unwrap()
+            .contains("batch site-ban integration test")
     );
 
     let enforcement_error = RelationService::check_site_ban(

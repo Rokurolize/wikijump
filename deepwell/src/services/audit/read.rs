@@ -77,6 +77,7 @@ const ACTOR_USER_ID_EVENTS: &[&str] = &[
     "filter.flag",
     "moderation_review.resolve",
     "report.create",
+    "ban_search.lookup",
 ];
 
 const ACTOR_EXTRA_ID1_EVENTS: &[&str] = &[
@@ -356,6 +357,7 @@ fn audit_principals(model: &audit_log::Model) -> (Option<i64>, Option<i64>) {
         "user.delete" => (user_id, extra_id_1),
         "site_ban.create" | "site_ban.remove" => (extra_id_1, user_id),
         "site_member.join" | "site_member.remove" => (extra_id_1, user_id),
+        "ban_search.lookup" => (user_id, extra_id_1),
         "user_role.grant" | "user_role.revoke" => (user_id, extra_id_1),
         "import.user" | "filter.violation" => (None, user_id),
         _ => (user_id, None),
@@ -395,10 +397,41 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
             )
         }
         "user.update_mfa" => json_object([("operation", json!(model.extra_string_1))]),
-        "site_ban.create" => json_object([
-            ("reason", json!(model.extra_string_1)),
-            ("banned_until", json!(model.extra_string_2)),
-        ]),
+        "ban_search.lookup" => json_object([("outcome", json!(model.extra_string_1))]),
+        "site_ban.create" => {
+            let stored = parse_metadata_json(model.extra_string_1.as_deref());
+            redacted_fields.push("private-reason");
+            if stored.is_object() {
+                json_object([
+                    (
+                        "public_reason",
+                        stored
+                            .get("public_reason")
+                            .cloned()
+                            .unwrap_or(JsonValue::Null),
+                    ),
+                    (
+                        "private_reason_present",
+                        stored
+                            .get("private_reason_present")
+                            .cloned()
+                            .unwrap_or(JsonValue::Null),
+                    ),
+                    ("private_reason_redacted", json!(true)),
+                    ("banned_until", json!(model.extra_string_2)),
+                ])
+            } else {
+                json_object([
+                    ("public_reason", JsonValue::Null),
+                    (
+                        "private_reason_present",
+                        json!(model.extra_string_1.is_some()),
+                    ),
+                    ("private_reason_redacted", json!(true)),
+                    ("banned_until", json!(model.extra_string_2)),
+                ])
+            }
+        }
         "site_ban.remove" | "site_member.remove" => {
             json_object([("reason", json!(model.extra_string_1))])
         }

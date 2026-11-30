@@ -1168,7 +1168,8 @@ async fn membership_email_invitation_matches_hash_one_use_and_cancel_contract() 
             created_by: ADMIN_USER_ID,
             metadata: SiteBanData {
                 banned_until: None,
-                reason: "A1033 invitation ban fixture".to_owned(),
+                public_reason: "A1033 invitation ban fixture".to_owned(),
+                private_reason: String::new(),
             },
         },
         common::IP_ADDRESS,

@@ -159,7 +159,14 @@ pub enum AuditEvent<'a> {
         user_id: i64,
         banning_user_id: i64,
         banned_until: Option<Date>,
-        reason: &'a str,
+        public_reason: &'a str,
+        private_reason_present: bool,
+    },
+    BanSearchLookup {
+        site_id: i64,
+        actor_user_id: i64,
+        subject_user_id: Option<i64>,
+        outcome: &'a str,
     },
     SiteBanRemove {
         relation_id: i64,
@@ -636,17 +643,42 @@ impl<'a> AuditEvent<'a> {
                 user_id,
                 banning_user_id,
                 banned_until,
-                reason,
+                public_reason,
+                private_reason_present,
+            } => {
+                let metadata = serde_json::to_string(&serde_json::json!({
+                    "public_reason": public_reason,
+                    "private_reason_present": private_reason_present,
+                }))
+                .or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "site_ban.create",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id: Some(site_id),
+                    page_id: None,
+                    extra_id_1: Some(banning_user_id),
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(metadata)),
+                    extra_string_2: banned_until.map(|date| Cow::Owned(date.to_string())),
+                    extra_number: None,
+                }
+            }
+            AuditEvent::BanSearchLookup {
+                site_id,
+                actor_user_id,
+                subject_user_id,
+                outcome,
             } => RawAuditEvent {
-                event_type: "site_ban.create",
+                event_type: "ban_search.lookup",
                 ip_address,
-                user_id: Some(user_id),
+                user_id: Some(actor_user_id),
                 site_id: Some(site_id),
                 page_id: None,
-                extra_id_1: Some(banning_user_id),
+                extra_id_1: subject_user_id,
                 extra_id_2: None,
-                extra_string_1: Some(Cow::Borrowed(reason)),
-                extra_string_2: banned_until.map(|date| Cow::Owned(date.to_string())),
+                extra_string_1: Some(Cow::Borrowed(outcome)),
+                extra_string_2: None,
                 extra_number: None,
             },
             AuditEvent::SiteBanRemove {
@@ -1751,6 +1783,8 @@ pub struct SiteFields<'a> {
     pub membership_by_password: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub membership_password_configured: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub ban_search_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub educational: Maybe<bool>,
 }

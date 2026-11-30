@@ -90,3 +90,22 @@ export async function moderationReviewResolve(
     requestContext
   )
 }
+
+export interface BanSearchLookupOutput {
+  status: string
+  outcome: string
+  public_reason: string | null
+}
+
+export async function banSearchLookup(
+  siteId: number,
+  user: string,
+  ipAddress: string,
+  requestContext: RequestContext = {}
+): Promise<BanSearchLookupOutput> {
+  return client.request(
+    "wikidot_ban_search_module",
+    { site_id: siteId, user, ip_address: ipAddress },
+    requestContext
+  )
+}

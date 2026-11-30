@@ -368,6 +368,7 @@ impl SiteService {
             locale: Set(locale.clone()),
             access_policy: Set(access_policy),
             membership_by_application: Set(access_policy != AccessPolicy::Open),
+            ban_search_enabled: Set(true),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -778,6 +779,11 @@ impl SiteService {
                 );
             }
 
+            if let Maybe::Set(value) = input.ban_search_enabled {
+                previous_fields.ban_search_enabled = Maybe::Set(site.ban_search_enabled);
+                changed_fields.ban_search_enabled = Maybe::Set(value);
+            }
+
             if let Maybe::Set(value) = input.forum_max_nest_level {
                 previous_fields.forum_max_nest_level =
                     Maybe::Set(site.forum_max_nest_level);
@@ -951,6 +957,10 @@ impl SiteService {
 
         if let Maybe::Set(license) = input.license {
             model.license = Set(license);
+        }
+
+        if let Maybe::Set(ban_search_enabled) = input.ban_search_enabled {
+            model.ban_search_enabled = Set(ban_search_enabled);
         }
 
         if let Maybe::Set(forum_max_nest_level) = input.forum_max_nest_level {

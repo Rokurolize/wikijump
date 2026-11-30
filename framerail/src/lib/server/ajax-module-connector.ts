@@ -36,6 +36,7 @@ const FORUM_READ_MODULE_PARAMETERS = new Map([
 ])
 const SITE_CHANGES_MODULE = "changes/SiteChangesListModule"
 const MEMBERS_LIST_MODULE = "membership/MembersListModule"
+const BAN_SEARCH_MODULE = "moderation/BanSearchModule"
 const CATEGORIES_PAGE_LIST_MODULE = "list/WikiCategoriesPageListModule"
 const USERINFO_MODULE = "profile/UserInfoModule"
 const USERINFO_NO_USER_BODY = '<div class="error-block">No user specified.</div>'
@@ -237,6 +238,10 @@ export interface AjaxModuleConnectorOptions {
   renderMembersList?: (
     input: MembersListRenderInput
   ) => Promise<{ status: string; body: string }>
+  lookupBanSearch?: (input: {
+    siteId: number
+    user: string
+  }) => Promise<{ status: string; outcome: string; public_reason: string | null }>
   renderCategoriesPageList?: (input: {
     siteId: number
     categoryId: number
@@ -414,6 +419,7 @@ export const handleAjaxModuleConnectorRequest = async (
     renderForumModule,
     renderSiteChangesModule,
     renderMembersList,
+    lookupBanSearch,
     renderCategoriesPageList,
     renderManageSiteGeneralModule,
     renderManageSiteEducationalModule,
@@ -1034,6 +1040,30 @@ export const handleAjaxModuleConnectorRequest = async (
         body: "",
         ...responseMetadata()
       })
+    }
+  }
+
+  if (moduleName === BAN_SEARCH_MODULE) {
+    if (fields.size !== 2 || !lookupBanSearch) {
+      return jsonResponse({
+        status: "not_ok",
+        message: `Unsupported AJAX module shape: ${moduleName}`
+      })
+    }
+    const user = fields.get("user")?.trim() ?? ""
+    if (!user || [...user].length > 128 || /[\s,*?]/u.test(user)) {
+      return jsonResponse({ status: "ok", outcome: "invalid" })
+    }
+    try {
+      const output = await lookupBanSearch({ siteId, user })
+      return jsonResponse({
+        status: output.status,
+        outcome: output.outcome,
+        public_reason: output.public_reason
+      })
+    } catch (error) {
+      console.error("AJAX BanSearch lookup failed", error)
+      return jsonResponse({ status: "not_ok", outcome: "invalid" })
     }
   }
 

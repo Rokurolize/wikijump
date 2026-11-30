@@ -93,6 +93,7 @@ Features by category:
 | `module-adsenseunit` | AdSenseUnit Module | `documented` | [specification](specifications/module/module-adsenseunit.md) |
 | `module-anonymousnotificationsunsubscribe` | Anonymous Notifications Unsubscribe Module | `invocation-only` | [specification](specifications/module/module-anonymousnotificationsunsubscribe.md) |
 | `module-backlinks` | Backlinks Module | `documented` | [specification](specifications/module/module-backlinks.md) |
+| `module-bansearch` | BanSearch Module | `native-no-live-contract` | [specification](specifications/module/module-bansearch.md) |
 | `module-brokenredirects` | BrokenRedirects Module | `native-no-live-contract` | [specification](specifications/module/module-brokenredirects.md) |
 | `module-categories` | Categories Module | `documented` | [specification](specifications/module/module-categories.md) |
 | `module-childpages` | ChildPages Module | `documented` | [specification](specifications/module/module-childpages.md) |

@@ -236,5 +236,6 @@ pub struct UpdateSiteBody {
     pub google_analytics: Maybe<UpdateGoogleAnalyticsSettings>,
     pub toolbars: Maybe<ToolbarSettings>,
     pub membership: Maybe<UpdateMembershipSettings>,
+    pub ban_search_enabled: Maybe<bool>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

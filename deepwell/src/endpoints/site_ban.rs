@@ -22,14 +22,19 @@ use super::prelude::*;
 use crate::constants::ADMIN_USER_ID;
 use crate::models::relation::Model as RelationModel;
 use crate::services::MutationAuthorization;
-use crate::services::action_throttle::{ActionThrottleService, SITE_BAN_BATCH_THROTTLE};
+use crate::services::action_throttle::{
+    ActionThrottleService, BAN_SEARCH_LOOKUP_THROTTLE, SITE_BAN_BATCH_THROTTLE,
+};
+use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::permission::PermissionService;
 use crate::services::relation::{
-    CreateSiteBan, CreateSiteBanBatch, GetSiteBan, RemoveSiteBan, SiteBanBatchResult,
-    SiteBanData,
+    CreateSiteBan, CreateSiteBanBatch, GetSiteBan, GetSiteMember, RemoveSiteBan,
+    SiteBanBatchResult, SiteBanData,
 };
 use crate::services::user::User;
 use crate::types::{Action, Permission, Reference, Resource};
+use crate::utils::now;
+use std::borrow::Cow;
 use std::net::IpAddr;
 
 async fn authorize_site_ban_mutation(
@@ -112,23 +117,6 @@ struct RemoveSiteBanInput {
     ip_address: IpAddr,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum SiteBanViewAccess {
-    Allowed,
-    NeedsSiteAdminCheck(i64),
-    Denied,
-}
-
-fn site_ban_view_access(actor: Option<i64>, subject_user_id: i64) -> SiteBanViewAccess {
-    match actor {
-        Some(actor) if actor == subject_user_id || actor == ADMIN_USER_ID => {
-            SiteBanViewAccess::Allowed
-        }
-        Some(actor) => SiteBanViewAccess::NeedsSiteAdminCheck(actor),
-        None => SiteBanViewAccess::Denied,
-    }
-}
-
 pub async fn site_ban_get(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
@@ -136,23 +124,23 @@ pub async fn site_ban_get(
     let input: GetSiteBan = parse!(params, SiteBanRelation);
     let user_id = input.user_id;
     let site_id = input.site_id;
+    let actor = ctx.request().user_id.ok_or_else(|| {
+        Error::new(
+            "user does not have permission to view site ban data",
+            ErrorType::PermissionDenied,
+        )
+    })?;
+    let staff = actor == ADMIN_USER_ID
+        || PermissionService::check_user_can_access_admin(ctx, Some(actor), site_id)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to check permission to view site ban data",
+                    ErrorType::SiteBanRelation,
+                )
+            })?;
 
-    let privileged = match site_ban_view_access(ctx.request().user_id, user_id) {
-        SiteBanViewAccess::Allowed => true,
-        SiteBanViewAccess::Denied => false,
-        SiteBanViewAccess::NeedsSiteAdminCheck(actor) => {
-            PermissionService::check_user_can_access_admin(ctx, Some(actor), site_id)
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        "failed to check permission to view site ban data",
-                        ErrorType::SiteBanRelation,
-                    )
-                })?
-        }
-    };
-
-    if !privileged {
+    if !staff && actor != user_id {
         return Err(Error::new(
             "user does not have permission to view site ban data",
             ErrorType::PermissionDenied,
@@ -160,7 +148,7 @@ pub async fn site_ban_get(
         .into());
     }
 
-    RelationService::get_optional_site_ban(ctx, input)
+    let mut relation = RelationService::get_optional_site_ban(ctx, input)
         .await
         .or_raise(|| {
             Error::new(
@@ -170,7 +158,191 @@ pub async fn site_ban_get(
                 ),
                 ErrorType::SiteBanRelation,
             )
-        })
+        })?;
+    if !staff && let Some(model) = relation.as_mut() {
+        let make_error = || {
+            Error::new(
+                "failed to redact site ban data for non-staff subject access",
+                ErrorType::SiteBanRelation,
+            )
+        };
+        let mut metadata: SiteBanData =
+            serde_json::from_value(model.metadata.clone()).or_raise(make_error)?;
+        metadata.private_reason.clear();
+        model.metadata = serde_json::to_value(metadata).or_raise(make_error)?;
+    }
+    Ok(relation)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WikidotBanSearchModuleInput {
+    site_id: i64,
+    user: String,
+    ip_address: IpAddr,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "snake_case")]
+pub struct WikidotBanSearchModuleOutput {
+    pub status: String,
+    pub outcome: String,
+    pub public_reason: Option<String>,
+}
+
+pub async fn wikidot_ban_search_module(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<WikidotBanSearchModuleOutput> {
+    let input: WikidotBanSearchModuleInput = parse!(params, SiteBanRelation);
+    let make_error = || {
+        Error::new(
+            "failed to perform ban-search lookup",
+            ErrorType::SiteBanRelation,
+        )
+    };
+    let actor_user_id = ctx.request().user_id.ok_or_else(|| {
+        Error::new(
+            "ban search requires authentication",
+            ErrorType::NotAuthenticated,
+        )
+    })?;
+    let query = input.user.trim();
+    if query.is_empty()
+        || query.chars().count() > 128
+        || query
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, ',' | '*' | '?'))
+    {
+        bail!(Error::new(
+            "ban search requires exactly one nonempty user name of at most 128 characters",
+            ErrorType::BadRequest,
+        ));
+    }
+
+    let allowed = ActionThrottleService::consume(
+        ctx,
+        BAN_SEARCH_LOOKUP_THROTTLE,
+        input.site_id,
+        actor_user_id,
+    )
+    .await
+    .or_raise(make_error)?;
+    if !allowed {
+        AuditService::log(
+            ctx,
+            input.ip_address,
+            AuditEvent::BanSearchLookup {
+                site_id: input.site_id,
+                actor_user_id,
+                subject_user_id: None,
+                outcome: "rate_limited",
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+        return Ok(WikidotBanSearchModuleOutput {
+            status: str!("ok"),
+            outcome: str!("rate_limited"),
+            public_reason: None,
+        });
+    }
+
+    let site = SiteService::get(ctx, Reference::Id(input.site_id))
+        .await
+        .or_raise(make_error)?;
+    if !site.ban_search_enabled {
+        AuditService::log(
+            ctx,
+            input.ip_address,
+            AuditEvent::BanSearchLookup {
+                site_id: input.site_id,
+                actor_user_id,
+                subject_user_id: None,
+                outcome: "unavailable",
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+        return Ok(WikidotBanSearchModuleOutput {
+            status: str!("ok"),
+            outcome: str!("unavailable"),
+            public_reason: None,
+        });
+    }
+
+    let target = UserService::get_optional(ctx, Reference::Slug(Cow::Borrowed(query)))
+        .await
+        .or_raise(make_error)?;
+    let active_target = target.and_then(|user| {
+        let active = match &user {
+            User::Wikijump(model) => model.deleted_at.is_none(),
+            User::Wikidot(model) => !model.is_deleted,
+        };
+        active.then_some(user)
+    });
+    let subject_user_id = active_target.as_ref().map(|user| user.user_id());
+    let mut outcome = "guest";
+    let mut public_reason = None;
+
+    if let Some(user_id) = subject_user_id {
+        if let Some(ban) = RelationService::get_optional_site_ban(
+            ctx,
+            GetSiteBan {
+                site_id: input.site_id,
+                user_id,
+            },
+        )
+        .await
+        .or_raise(make_error)?
+        {
+            let metadata: SiteBanData =
+                serde_json::from_value(ban.metadata).or_raise(make_error)?;
+            let active = metadata
+                .banned_until
+                .is_none_or(|banned_until| banned_until >= now().date());
+            if active {
+                outcome = "banned";
+                if !metadata.public_reason.is_empty() {
+                    public_reason = Some(metadata.public_reason);
+                }
+            }
+        }
+
+        if outcome != "banned"
+            && RelationService::get_optional_site_member(
+                ctx,
+                GetSiteMember {
+                    site_id: input.site_id,
+                    user_id,
+                },
+            )
+            .await
+            .or_raise(make_error)?
+            .is_some()
+        {
+            outcome = "member";
+        }
+    }
+
+    AuditService::log(
+        ctx,
+        input.ip_address,
+        AuditEvent::BanSearchLookup {
+            site_id: input.site_id,
+            actor_user_id,
+            subject_user_id,
+            outcome,
+        },
+    )
+    .await
+    .or_raise(make_error)?;
+
+    Ok(WikidotBanSearchModuleOutput {
+        status: str!("ok"),
+        outcome: str!(outcome),
+        public_reason,
+    })
 }
 
 pub async fn site_ban_set(
@@ -279,35 +451,4 @@ pub async fn site_ban_remove(
             ErrorType::SiteBanRelation,
         )
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{SiteBanViewAccess, site_ban_view_access};
-    use crate::constants::ADMIN_USER_ID;
-
-    #[test]
-    fn site_ban_view_access_allows_subject_and_platform_admin() {
-        assert_eq!(
-            site_ban_view_access(Some(42), 42),
-            SiteBanViewAccess::Allowed
-        );
-        assert_eq!(
-            site_ban_view_access(Some(ADMIN_USER_ID), 42),
-            SiteBanViewAccess::Allowed,
-        );
-    }
-
-    #[test]
-    fn site_ban_view_access_requires_site_admin_check_for_other_users() {
-        assert_eq!(
-            site_ban_view_access(Some(7), 42),
-            SiteBanViewAccess::NeedsSiteAdminCheck(7),
-        );
-    }
-
-    #[test]
-    fn site_ban_view_access_denies_anonymous() {
-        assert_eq!(site_ban_view_access(None, 42), SiteBanViewAccess::Denied);
-    }
 }

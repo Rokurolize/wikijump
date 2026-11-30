@@ -1,3 +1,4 @@
+mod ban_search;
 mod logged_out;
 mod membership;
 mod page_calendar;
@@ -1328,6 +1329,13 @@ impl RenderService {
         let compat_html = &mut *expansion_state.compat_html;
         let make_error =
             || Error::new("failed to perform render operation", ErrorType::Render);
+        wikitext = ban_search::expand_ban_search_modules(
+            ctx,
+            wikitext,
+            settings,
+            page_info.language.as_ref(),
+            compat_html,
+        );
         wikitext = Self::expand_www_currency_convert_system_module(
             wikitext, page_info, settings,
         );

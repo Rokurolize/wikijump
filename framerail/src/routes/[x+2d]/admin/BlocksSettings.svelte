@@ -14,7 +14,11 @@
 
   type LookupUser = { user_id: number; name: string }
   type SiteBan = {
-    metadata: { banned_until: string | null; reason: string }
+    metadata: {
+      banned_until: string | null
+      public_reason: string
+      private_reason: string
+    }
     created_at: string
   }
   type BatchActionData = {
@@ -27,6 +31,10 @@
     | "admin-blocks.user-ids"
     | "admin-blocks.user-ids-help"
     | "admin-blocks.reason"
+    | "admin-blocks.private-reason"
+    | "admin-blocks.ban-search-heading"
+    | "admin-blocks.ban-search-description"
+    | "admin-blocks.ban-search-enabled"
     | "admin-blocks.expires"
     | "admin-blocks.submit"
     | "admin-blocks.results-heading"
@@ -115,6 +123,34 @@
 
 <section id="wikidot-blocks-settings" class="admin-section">
   <div class="page-header"><h2>Blocks</h2></div>
+  <div class="ban-search-settings">
+    <h3>{label("admin-blocks.ban-search-heading")}</h3>
+    <p>{label("admin-blocks.ban-search-description")}</p>
+    <form class="editor" action="?/banSearchSettings" method="POST">
+      <input name="siteId" type="hidden" value={data.site.site_id} />
+      <input
+        name="expectedSettingsRevision"
+        type="hidden"
+        value={data.site.settings_revision}
+      />
+      <label class="control-label" for="ban-search-enabled">
+        {label("admin-blocks.ban-search-enabled")}
+      </label>
+      <input
+        id="ban-search-enabled"
+        name="banSearchEnabled"
+        type="checkbox"
+        value="on"
+        checked={data.site_settings.ban_search_enabled}
+      />
+      <div class="action-row">
+        <button class="btn btn-primary" type="submit">
+          {label("admin-blocks.submit")}
+        </button>
+      </div>
+    </form>
+  </div>
+
   <form class="editor" action="?/blockLookup" method="POST" use:enhance>
     <label class="control-label" for="block-user-id">User ID</label>
     <input
@@ -135,7 +171,9 @@
       <h3>{lookupUser.name} ({lookupUser.user_id})</h3>
       {#if lookupBan}
         <p>
-          Blocked since {lookupBan.created_at}. Reason: {lookupBan.metadata.reason}
+          Blocked since {lookupBan.created_at}. {label("admin-blocks.reason")}: {lookupBan
+            .metadata.public_reason}
+          {label("admin-blocks.private-reason")}: {lookupBan.metadata.private_reason}
           {#if lookupBan.metadata.banned_until}
             Expires: {lookupBan.metadata.banned_until}
           {/if}
@@ -161,7 +199,9 @@
         <form class="editor" action="?/blockSet" method="POST">
           <input name="siteId" type="hidden" value={data.site.site_id} />
           <input name="userId" type="hidden" value={lookupUser.user_id} />
-          <label class="control-label" for="block-reason">Reason</label>
+          <label class="control-label" for="block-reason"
+            >{label("admin-blocks.reason")}</label
+          >
           <input
             id="block-reason"
             class="text"
@@ -169,6 +209,16 @@
             type="text"
             maxlength="200"
             required
+          />
+          <label class="control-label" for="block-private-reason"
+            >{label("admin-blocks.private-reason")}</label
+          >
+          <input
+            id="block-private-reason"
+            class="text"
+            name="privateReason"
+            type="text"
+            maxlength="200"
           />
           <label class="control-label" for="block-until">Expires on (optional)</label>
           <input id="block-until" class="text" name="bannedUntil" type="date" />
@@ -202,6 +252,16 @@
         type="text"
         maxlength="200"
         required
+      />
+      <label class="control-label" for="batch-block-private-reason"
+        >{label("admin-blocks.private-reason")}</label
+      >
+      <input
+        id="batch-block-private-reason"
+        class="text"
+        name="privateReason"
+        type="text"
+        maxlength="200"
       />
       <label class="control-label" for="batch-block-until">
         {label("admin-blocks.expires")}
@@ -243,7 +303,8 @@
 
 <style>
   .lookup-result,
-  .batch-blocks {
+  .batch-blocks,
+  .ban-search-settings {
     margin-top: 1.5rem;
   }
 
