@@ -2678,6 +2678,57 @@ async fn site_update_preferred_domain_stores_the_canonical_spelling() {
     assert_eq!(site.preferred_domain, None);
 }
 
+#[tokio::test]
+async fn remove_all_custom_domains_rereads_cleared_preferred_domain() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let site_id = create_site(&runner, n).await;
+    let ctx = runner.context();
+    let domain = format!("f11-remove-all-{n}.example.com");
+
+    DomainService::create_custom(
+        ctx,
+        CreateCustomDomain {
+            domain: domain.clone(),
+            site_id,
+            www_redirect: false,
+        },
+    )
+    .await
+    .expect("failed to create custom domain");
+
+    SiteService::update(
+        ctx,
+        Reference::Id(site_id),
+        UpdateSiteBody {
+            preferred_domain: Maybe::Set(Some(domain.clone())),
+            ..Default::default()
+        },
+        None,
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("failed to set preferred domain");
+
+    let site = SiteService::get(ctx, Reference::Id(site_id))
+        .await
+        .expect("failed to warm the site read");
+    assert_eq!(site.preferred_domain.as_deref(), Some(domain.as_str()));
+
+    assert_eq!(
+        DomainService::remove_all_custom(ctx, site_id)
+            .await
+            .expect("failed to remove all custom domains"),
+        1,
+    );
+
+    let site = SiteService::get(ctx, Reference::Id(site_id))
+        .await
+        .expect("failed to reload site");
+    assert_eq!(site.preferred_domain, None);
+}
+
 async fn create_site_as(
     runner: &TestRunner,
     slug: String,
