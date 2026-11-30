@@ -24,6 +24,9 @@ mod common;
 #[path = "page/page_modules.rs"]
 mod page_modules;
 
+#[path = "page/metadata_overrides.rs"]
+mod metadata_overrides;
+
 #[path = "page/preview_module.rs"]
 mod preview_module;
 

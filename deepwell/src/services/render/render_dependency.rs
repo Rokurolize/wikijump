@@ -265,7 +265,7 @@ fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClass
             continue;
         }
 
-        if name == "preview" {
+        if matches!(name.as_str(), "preview" | "overrides" | "description") {
             continue;
         }
         if name == "css" {
@@ -361,16 +361,35 @@ mod tests {
     }
 
     #[test]
-    fn render_dependency_preview_is_revision_local() {
-        let classes = classify_render_dependencies(
+    fn render_dependency_preview_and_overrides_are_revision_local() {
+        for source in [
             "[[module Preview]]\nStored **plaintext** metadata.\n[[/module]]",
-        );
+            "[[module Overrides title=\"Display title\" description=\"Description\"]]",
+            "[[module Description]]\nPlaintext description.\n[[/module]]",
+        ] {
+            let classes = classify_render_dependencies(source);
 
-        assert!(classes.contains(RenderDependencyClass::RevisionLocal));
-        assert!(!classes.contains(RenderDependencyClass::QueryDependent));
-        assert!(!classes.contains(RenderDependencyClass::ViewerDependent));
-        assert!(!classes.contains(RenderDependencyClass::RequestDependent));
-        assert!(!classes.contains(RenderDependencyClass::UnsupportedUnverified));
+            assert!(
+                classes.contains(RenderDependencyClass::RevisionLocal),
+                "{source}"
+            );
+            assert!(
+                !classes.contains(RenderDependencyClass::QueryDependent),
+                "{source}"
+            );
+            assert!(
+                !classes.contains(RenderDependencyClass::ViewerDependent),
+                "{source}"
+            );
+            assert!(
+                !classes.contains(RenderDependencyClass::RequestDependent),
+                "{source}"
+            );
+            assert!(
+                !classes.contains(RenderDependencyClass::UnsupportedUnverified),
+                "{source}",
+            );
+        }
     }
 
     #[test]

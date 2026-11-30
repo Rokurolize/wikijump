@@ -1175,6 +1175,18 @@
       ]
     },
     {
+      "argumentSource": "native",
+      "arguments": [],
+      "body": "raw",
+      "deprecated": false,
+      "description": "Stores a revision-owned plaintext description metadata override without rendering page content.",
+      "htmlAttributes": false,
+      "key": "Description",
+      "names": [
+        "Description"
+      ]
+    },
+    {
       "argumentSource": "conf",
       "arguments": [
         {
@@ -1306,6 +1318,29 @@
       "key": "ListRevisions",
       "names": [
         "ListRevisions"
+      ]
+    },
+    {
+      "argumentSource": "native",
+      "arguments": [
+        {
+          "description": "Plaintext presentation title used by listing displays.",
+          "name": "title",
+          "type": "string"
+        },
+        {
+          "description": "Plaintext description metadata used by listings and HTML head metadata.",
+          "name": "description",
+          "type": "string"
+        }
+      ],
+      "body": "none",
+      "deprecated": false,
+      "description": "Stores revision-owned title and description presentation metadata overrides without rendering page content.",
+      "htmlAttributes": false,
+      "key": "Overrides",
+      "names": [
+        "Overrides"
       ]
     },
     {

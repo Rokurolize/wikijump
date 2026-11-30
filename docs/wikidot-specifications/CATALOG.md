@@ -136,6 +136,7 @@ Features by category:
 | `module-newsite` | New Site Module | `invocation-only` | [specification](specifications/module/module-newsite.md) |
 | `module-nextpreviouspage` | NextPreviousPage Module | `documented` | [specification](specifications/module/module-nextpreviouspage.md) |
 | `module-orphanedpages` | OrphanedPages Module | `documented` | [specification](specifications/module/module-orphanedpages.md) |
+| `module-overrides` | Overrides Module | `native-no-live-contract` | [specification](specifications/module/module-overrides.md) |
 | `module-pagecalendar` | PageCalendar Module | `documented` | [specification](specifications/module/module-pagecalendar.md) |
 | `module-pageoptionsbottom` | Page Options Bottom Module | `invocation-only` | [specification](specifications/module/module-pageoptionsbottom.md) |
 | `module-pages` | Pages Module | `documented` | [specification](specifications/module/module-pages.md) |

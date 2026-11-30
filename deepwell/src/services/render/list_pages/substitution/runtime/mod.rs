@@ -131,14 +131,21 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
     let link = format!("http://{}.wikidot.com/{full_slug}", context.site);
     let snapshot = context.snapshot_displays.get(&page.page_id);
     let runtime = context.runtime_displays.get(&page.page_id);
-    let title = match snapshot.and_then(|snapshot| snapshot.title_shown.as_deref()) {
-        Some("") => wikidot_empty_imported_title_label(full_slug),
-        Some(title) => title.to_owned(),
-        None => page.title.as_deref().unwrap_or(slug).to_owned(),
+    let title_is_override = page.override_title.is_some();
+    let title = page.override_title.clone().unwrap_or_else(|| {
+        match snapshot.and_then(|snapshot| snapshot.title_shown.as_deref()) {
+            Some("") => wikidot_empty_imported_title_label(full_slug),
+            Some(title) => title.to_owned(),
+            None => page.title.as_deref().unwrap_or(slug).to_owned(),
+        }
+    });
+    let title = if title_is_override {
+        title
+    } else {
+        sanitize_list_pages_title(&title)
     };
-    let title = sanitize_list_pages_title(&title);
     let mut title_plain = title.clone();
-    if !runtime_title_is_delayed {
+    if !runtime_title_is_delayed && !title_is_override {
         ftml::preproc::typography::substitute_wikidot(&mut title_plain);
     }
     let title_linked = render_list_pages_linked_title(full_slug, &title, compat_text);
@@ -422,6 +429,9 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                     marker
                 }
                 "title_linked" | "linked_title" => title_linked.clone(),
+                "title" if title_is_override => {
+                    compat_text.push_escaped_html_text(&title_plain)
+                }
                 "title" => render_list_pages_substituted_title(
                     &title_plain,
                     inside_html_escape,
@@ -810,7 +820,12 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                             .unwrap_or_default()
                     }
                 }
-                "summary" | "description" | "short" => summary.to_owned(),
+                "summary" | "short" => summary.to_owned(),
+                "description" => page
+                    .override_description
+                    .as_deref()
+                    .map(|description| compat_text.push_escaped_html_text(description))
+                    .unwrap_or_else(|| summary.to_owned()),
                 "first_paragraph" => first_paragraph.clone(),
                 "preview" => {
                     let preview_text = context.page_stored_preview.map(str::to_owned).or_else(|| {

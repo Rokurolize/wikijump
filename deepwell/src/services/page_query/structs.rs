@@ -356,6 +356,10 @@ pub struct FoundPageRow {
     pub tags: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    #[serde(skip)]
+    pub override_title: Option<String>,
+    #[serde(skip)]
+    pub override_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(with = "time::serde::rfc3339::option")]
     pub created_at: Option<TimeDateTimeWithTimeZone>,

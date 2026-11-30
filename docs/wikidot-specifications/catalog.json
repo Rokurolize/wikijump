@@ -2597,6 +2597,26 @@
       ]
     },
     {
+      "id": "module-overrides",
+      "title": "Overrides Module",
+      "category": "module",
+      "documentation_status": "native-no-live-contract",
+      "specification": "specifications/module/module-overrides.md",
+      "summary": "Implement Wikijump-native revision-owned title and description presentation metadata overrides consumed by ListPages and HTML description metadata.",
+      "source_count": 0,
+      "sources": [],
+      "suggested_tdd_seams": [
+        "Revision extraction, malformed-input, removal, and rollback tests through public page mutation interfaces",
+        "ListPages override substitution and canonical-field fallback tests",
+        "Article-view HTML description metadata and browser hidden-output evidence"
+      ],
+      "related_features": [
+        "module-preview",
+        "module-listpages"
+      ],
+      "live_observation_ids": []
+    },
+    {
       "id": "module-pagecalendar",
       "title": "PageCalendar Module",
       "category": "module",
