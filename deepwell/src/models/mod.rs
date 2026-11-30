@@ -51,6 +51,7 @@ pub mod site_icon;
 pub mod text;
 pub mod text_block;
 pub mod user;
+pub mod user_content_warning_tag;
 pub mod user_role;
 pub mod wikidot_claim_token;
 pub mod wikidot_user;

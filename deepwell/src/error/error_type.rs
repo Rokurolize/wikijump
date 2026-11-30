@@ -277,12 +277,14 @@ pub enum ErrorType {
     SiteBanRelation,
     SiteMemberRelation,
     SiteUserRelation,
+    SiteBlockRelation,
     PageAttributionRelation,
     PageStarRelation,
     PageWatchRelation,
 
     UserBlockedUser,
     SiteBannedUser,
+    SiteBlockMember,
 }
 
 impl ErrorType {
@@ -518,6 +520,7 @@ impl ErrorType {
             ErrorType::SiteBanRelation => 6020,
             ErrorType::SiteMemberRelation => 6021,
             ErrorType::SiteUserRelation => 6022,
+            ErrorType::SiteBlockRelation => 6023,
 
             ErrorType::PageAttributionRelation => 6030,
             ErrorType::PageStarRelation => 6031,
@@ -525,6 +528,7 @@ impl ErrorType {
 
             ErrorType::UserBlockedUser => 6100,
             ErrorType::SiteBannedUser => 6101,
+            ErrorType::SiteBlockMember => 6102,
         }
     }
 
@@ -805,6 +809,7 @@ impl ErrorType {
             ErrorType::SiteBanRelation => "Failed to act on a site ban",
             ErrorType::SiteMemberRelation => "Failed to act on a site membership",
             ErrorType::SiteUserRelation => "Failed to act on a site user",
+            ErrorType::SiteBlockRelation => "Failed to act on a site block",
 
             ErrorType::PageAttributionRelation => {
                 "Failed to act on a page attribution entry"
@@ -817,6 +822,9 @@ impl ErrorType {
             }
             ErrorType::SiteBannedUser => {
                 "Cannot perform this action because you are banned by the site"
+            }
+            ErrorType::SiteBlockMember => {
+                "Cannot block a site while you are a member of it"
             }
         }
     }
@@ -1203,11 +1211,13 @@ mod tests {
             (ErrorType::SiteBanRelation, 6020),
             (ErrorType::SiteMemberRelation, 6021),
             (ErrorType::SiteUserRelation, 6022),
+            (ErrorType::SiteBlockRelation, 6023),
             (ErrorType::PageAttributionRelation, 6030),
             (ErrorType::PageStarRelation, 6031),
             (ErrorType::PageWatchRelation, 6032),
             (ErrorType::UserBlockedUser, 6100),
             (ErrorType::SiteBannedUser, 6101),
+            (ErrorType::SiteBlockMember, 6102),
         ]
     }
 

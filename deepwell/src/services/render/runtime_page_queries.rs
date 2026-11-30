@@ -27,7 +27,9 @@ use crate::services::page_query::{
 };
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::relation::RelationService;
-use crate::services::{PageQueryService, ServiceContext};
+use crate::services::{
+    ContentWarningPreferenceService, PageQueryService, ServiceContext,
+};
 use crate::types::{Action, Permission, Reference, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -544,6 +546,21 @@ pub async fn view_decisions_for_scanned_pages(
 
         for ((index, _), can_view) in entries.into_iter().zip(decisions) {
             viewable[index] = can_view;
+        }
+    }
+
+    if viewer_user_id.is_some() {
+        let hidden_page_ids = ContentWarningPreferenceService::hidden_page_ids(
+            ctx,
+            viewer_user_id,
+            &page_ids,
+        )
+        .await
+        .or_raise(make_error)?;
+        for (index, page) in pages.iter().enumerate() {
+            if hidden_page_ids.contains(&page.page_id) {
+                viewable[index] = false;
+            }
         }
     }
 

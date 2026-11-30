@@ -140,6 +140,7 @@ impl RelationType {
 
         match self {
             RelationType::SiteUser => t!(Site, User),
+            RelationType::SiteBlock => t!(Site, User),
             RelationType::SiteBan => t!(Site, User),
             RelationType::SiteApplication => t!(Site, User),
             RelationType::SiteMember => t!(Site, User),

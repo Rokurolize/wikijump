@@ -592,6 +592,11 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("site_ban_get", site_ban_get);
     register!("site_ban_remove", site_ban_remove);
 
+    // Site messaging blocks
+    register!("site_block_create", site_block_create);
+    register!("site_block_remove", site_block_remove);
+    register!("site_block_list", site_block_list);
+
     // Site custom domain
     register!("custom_domain_create", site_custom_domain_create);
     register!("custom_domain_remove", site_custom_domain_remove);
@@ -816,6 +821,15 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("user_edit", user_edit);
     register!("user_password_change", user_password_change);
     register!("user_delete", user_delete);
+    register!(
+        "user_content_warning_tags_get",
+        user_content_warning_tags_get
+    );
+    register!("user_content_warning_tag_set", user_content_warning_tag_set);
+    register!(
+        "user_content_warning_tag_delete",
+        user_content_warning_tag_delete
+    );
     register!("user_add_name_change", user_add_name_change);
 
     // Contacts

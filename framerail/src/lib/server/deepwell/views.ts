@@ -44,6 +44,11 @@ export interface WikidotPageSnapshotView {
   comments: Nullable<number>
 }
 
+export interface ContentWarningPageMatches {
+  warned_tags: string[]
+  hidden_tags: string[]
+}
+
 export interface WikidotPageBreadcrumbView {
   slug: string
   title: string
@@ -159,6 +164,7 @@ interface PageViewFound {
     legacy_actions: LegacyBrowserAction[]
     rate_actions: Nullable<RateBrowserActionRegistry>
     membership_actions: MembershipBrowserAction[]
+    content_warning_matches?: ContentWarningPageMatches
     page_lock_status?: PageLockStatus | null
     theme_previewer_no_ui?: boolean
     theme_previewer_blank?: boolean

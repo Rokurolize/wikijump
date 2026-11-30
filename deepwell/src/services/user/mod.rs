@@ -24,6 +24,7 @@ mod structs;
 mod wikidot_claim;
 
 pub use self::service::UserService;
+pub(crate) use self::service::nfkc_email_eq;
 pub use self::structs::{
     ActivateUserFromWikidot, CreateUser, CreateUserOutput, DeleteUser, GetUser,
     GetUserOutput, PasswordChangeOutcome, UpdateUser, UpdateUserBody, User, UserOutput,

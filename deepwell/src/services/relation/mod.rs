@@ -22,6 +22,7 @@ mod page_attribution;
 mod page_star;
 mod page_watch;
 mod site_ban;
+mod site_block;
 mod site_member;
 mod site_user;
 mod structs;
@@ -41,6 +42,7 @@ pub use self::site_ban::{
     SITE_BAN_BATCH_MAX_TARGETS, SiteBanBatchOutcome, SiteBanBatchResult,
     SiteBanBatchTargetResult, SiteBanData,
 };
+pub use self::site_block::{SiteBlockListView, SiteBlockView};
 pub use self::site_member::{
     CreateSiteMember, GetSiteMember, RemoveSiteMember, SiteMemberAccepted, SiteMemberData,
 };

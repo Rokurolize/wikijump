@@ -10,14 +10,25 @@ import {
   messageInboxList,
   messageSentList
 } from "$lib/server/deepwell/message"
+import {
+  siteBlockCreate,
+  siteBlockKeys,
+  siteBlockList,
+  siteBlockRemove
+} from "$lib/server/deepwell/site-block"
 import { userGet } from "$lib/server/deepwell/user"
 import {
   failForActionError,
   failForMissingSession,
+  normalizeActionError,
   requireActionSession
 } from "$lib/server/load/action-error"
 import { getRequestContext } from "$lib/server/request-context"
-import { isMessageNotFoundError } from "$lib/server/deepwell/public-error"
+import {
+  DEEPWELL_SITE_BLOCK_MEMBER,
+  DEEPWELL_SITE_NOT_FOUND,
+  isMessageNotFoundError
+} from "$lib/server/deepwell/public-error"
 import { translate } from "$lib/server/deepwell/translate"
 import { fail, redirect } from "@sveltejs/kit"
 
@@ -57,7 +68,8 @@ export const privateMessageKeys = {
   "private-messages.error-recipient-imported": {},
   "private-messages.error-subject": {},
   "private-messages.error-body": {},
-  "private-messages.error-send": {}
+  "private-messages.error-send": {},
+  ...siteBlockKeys()
 }
 
 type MessageParent = PreloadDataAsync
@@ -88,12 +100,15 @@ export async function loadMessageList(
       : folder === "sent"
         ? await messageSentList(base.context)
         : await messageDraftList(base.context)
+  const siteBlocks =
+    folder === "inbox" ? await siteBlockList(base.context) : { blocks: [] }
 
   return {
     ...base.parentData,
     internationalization: base.internationalization,
     folder,
-    list
+    list,
+    siteBlocks
   }
 }
 
@@ -338,4 +353,45 @@ export async function messageDeleteDraftAction({
     return failForActionError(error)
   }
   redirect(303, "/-/messages/drafts")
+}
+
+export async function siteBlockCreateAction({ request, locals }: RequestEvent) {
+  const formData = await request.formData()
+  const site = formData.get("site")?.toString().trim() ?? ""
+  if (!site) {
+    return fail(400, { siteBlockErrorKey: "site-blocks.error-site", siteBlockSite: site })
+  }
+
+  try {
+    await siteBlockCreate(site, getRequestContext(locals))
+    return { siteBlockSuccessKey: "site-blocks.blocked" }
+  } catch (error) {
+    const details = normalizeActionError(error)
+    const errorKey =
+      details.code === DEEPWELL_SITE_BLOCK_MEMBER
+        ? "site-blocks.error-member"
+        : details.code === DEEPWELL_SITE_NOT_FOUND
+          ? "site-blocks.error-site"
+          : "site-blocks.error"
+    return failForActionError(
+      error,
+      { siteBlockErrorKey: errorKey, siteBlockSite: site },
+      400
+    )
+  }
+}
+
+export async function siteBlockRemoveAction({ request, locals }: RequestEvent) {
+  const formData = await request.formData()
+  const relationId = Number(formData.get("relation_id"))
+  if (!Number.isInteger(relationId) || relationId <= 0) {
+    return fail(400, { siteBlockErrorKey: "site-blocks.error" })
+  }
+
+  try {
+    await siteBlockRemove(relationId, getRequestContext(locals))
+    return { siteBlockSuccessKey: "site-blocks.unblocked" }
+  } catch (error) {
+    return failForActionError(error, { siteBlockErrorKey: "site-blocks.error" }, 400)
+  }
 }

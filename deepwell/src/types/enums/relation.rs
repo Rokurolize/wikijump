@@ -42,6 +42,7 @@ use strum_macros::{Display, EnumIter, EnumString};
 pub enum RelationType {
     #[strum(to_string = "user", serialize = "site-user")]
     SiteUser,
+    SiteBlock,
     #[strum(to_string = "ban", serialize = "site-ban")]
     SiteBan,
     #[strum(to_string = "application", serialize = "site-application")]
@@ -74,6 +75,7 @@ impl RelationType {
     pub fn database_values(self) -> &'static [&'static str] {
         match self {
             RelationType::SiteUser => &["user", "site-user"],
+            RelationType::SiteBlock => &["site-block"],
             RelationType::SiteBan => &["ban", "site-ban"],
             RelationType::SiteApplication => &["application", "site-application"],
             RelationType::SiteMember => &["member", "site-member"],
@@ -121,9 +123,10 @@ mod tests {
     use sea_orm::{Value, sea_query::ValueType};
     use std::str::FromStr;
 
-    fn relation_cases() -> [(RelationType, &'static str, &'static str); 12] {
+    fn relation_cases() -> [(RelationType, &'static str, &'static str); 13] {
         [
             (RelationType::SiteUser, "user", "site-user"),
+            (RelationType::SiteBlock, "site-block", "site-block"),
             (RelationType::SiteBan, "ban", "site-ban"),
             (
                 RelationType::SiteApplication,
@@ -154,6 +157,7 @@ mod tests {
     fn relation_type_display_keeps_legacy_database_values() {
         let cases = [
             (RelationType::SiteUser, "user"),
+            (RelationType::SiteBlock, "site-block"),
             (RelationType::SiteBan, "ban"),
             (RelationType::SiteApplication, "application"),
             (RelationType::SiteMember, "member"),

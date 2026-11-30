@@ -262,3 +262,6 @@ wiki-page-banned = + 차단되었습니다
     현재 이 사이트에서 차단되어 있으며, 사이트 설정은 차단된 사용자의 페이지 열람을 허용하지 않습니다.
 
 wiki-page-no-render = 콘텐츠가 표시되지 않습니다.
+
+wiki-page-content-warning = 콘텐츠 경고: 이 페이지에는 태그 { $tags }가 있습니다.
+wiki-page-content-warning-dismiss = 콘텐츠 경고 닫기

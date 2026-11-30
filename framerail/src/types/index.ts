@@ -202,6 +202,17 @@ export interface Locales {
   "user-display-preferences.font": string
   "user-display-preferences.font-default": string
   "user-display-preferences.font-open-dyslexic": string
+  "user-content-warning-settings": string
+  "user-content-warning-settings.note": string
+  "user-content-warning-settings.tag": string
+  "user-content-warning-settings.mode": string
+  "user-content-warning-settings.warn": string
+  "user-content-warning-settings.hide": string
+  "user-content-warning-settings.add": string
+  "user-content-warning-settings.remove": string
+  "user-content-warning-settings.empty": string
+  "wiki-page-content-warning": string
+  "wiki-page-content-warning-dismiss": string
   "user-display-preferences.font-open-dyslexic-note": string
   "chrome-locale-switcher.label": string
   "chrome-locale-switcher.switch": string
@@ -254,6 +265,18 @@ export interface Locales {
   "private-messages.error-subject": string
   "private-messages.error-body": string
   "private-messages.error-send": string
+  "site-blocks.heading": string
+  "site-blocks.description": string
+  "site-blocks.site-label": string
+  "site-blocks.site-help": string
+  "site-blocks.block": string
+  "site-blocks.unblock": string
+  "site-blocks.empty": string
+  "site-blocks.blocked": string
+  "site-blocks.unblocked": string
+  "site-blocks.error": string
+  "site-blocks.error-site": string
+  "site-blocks.error-member": string
   sidebar: string
   tags: string
   terminology: string

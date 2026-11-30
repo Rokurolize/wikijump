@@ -85,6 +85,7 @@
   let wikidotBacklinksReady = $state(false)
   let wikidotWatchersReady = $state(false)
   let auxPaneRequestId = $state(0)
+  let contentWarningDismissed = $state(false)
 
   function onAuxPaneReadStateChange(
     pane: "backlinks" | "watchers",
@@ -633,6 +634,18 @@
     </div>
   {/if}
 
+  {#if !showRevision && !contentWarningDismissed && data.content_warning_matches?.warned_tags?.length}
+    <div class="content-warning-notice" role="note">
+      <p>{data.internationalization?.["wiki-page-content-warning"]}</p>
+      <button
+        type="button"
+        class="content-warning-dismiss"
+        aria-label={data.internationalization?.["wiki-page-content-warning-dismiss"]}
+        onclick={() => (contentWarningDismissed = true)}>×</button
+      >
+    </div>
+  {/if}
+
   {#if data.options?.debug}
     <div id="page-content" class:hidden={dataFormEditing} use:wikidotTabviews>
       <textarea class="debug">{JSON.stringify(page, null, 2)}</textarea>
@@ -1062,6 +1075,18 @@
 
   <hr />
 
+  {#if !showRevision && !contentWarningDismissed && data.content_warning_matches?.warned_tags?.length}
+    <div class="content-warning-notice" role="note">
+      <p>{data.internationalization?.["wiki-page-content-warning"]}</p>
+      <button
+        type="button"
+        class="content-warning-dismiss"
+        aria-label={data.internationalization?.["wiki-page-content-warning-dismiss"]}
+        onclick={() => (contentWarningDismissed = true)}>×</button
+      >
+    </div>
+  {/if}
+
   <div class="page-content">
     {#if data.options?.debug}
       <textarea class="debug">{JSON.stringify(page, null, 2)}</textarea>
@@ -1109,4 +1134,24 @@
 
 <style global lang="scss">
   @use "./page";
+
+  .content-warning-notice {
+    align-items: center;
+    background: #fff7d6;
+    border: 1px solid #b89b38;
+    border-radius: 0.25rem;
+    display: flex;
+    gap: 1rem;
+    margin: 0.75rem 0;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .content-warning-notice p {
+    flex: 1;
+    margin: 0;
+  }
+
+  .content-warning-dismiss {
+    flex: none;
+  }
 </style>
