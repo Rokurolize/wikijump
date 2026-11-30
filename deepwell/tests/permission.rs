@@ -526,7 +526,8 @@ async fn ban_site_user_until(
             user_id,
             metadata: SiteBanData {
                 banned_until,
-                reason: str!("test ban"),
+                public_reason: str!("test ban"),
+                private_reason: String::new(),
             },
             created_by: SYSTEM_USER_ID,
         },

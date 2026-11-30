@@ -90,6 +90,22 @@ NATIVE_MODULES = (
         "argumentSource": "native",
     },
     {
+        "key": "BanSearch",
+        "names": ["BanSearch"],
+        "body": "none",
+        "htmlAttributes": False,
+        "deprecated": False,
+        "description": "Checks whether one named user is a site member, guest, or banned.",
+        "arguments": [
+            {
+                "name": "user",
+                "type": "string",
+                "description": "User slug used to prefill the lookup form.",
+            }
+        ],
+        "argumentSource": "native",
+    },
+    {
         "key": "PreviousPages",
         "names": ["PreviousPages"],
         "body": "none",

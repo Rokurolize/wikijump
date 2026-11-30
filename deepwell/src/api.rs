@@ -590,6 +590,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("site_ban_set", site_ban_set);
     register!("site_ban_set_batch", site_ban_set_batch);
     register!("site_ban_get", site_ban_get);
+    register!("wikidot_ban_search_module", wikidot_ban_search_module);
     register!("site_ban_remove", site_ban_remove);
 
     // Site messaging blocks

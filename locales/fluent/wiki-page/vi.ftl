@@ -265,3 +265,14 @@ wiki-page-no-render = Không hiển thị nội dung.
 
 wiki-page-content-warning = Cảnh báo nội dung: trang này có thẻ { $tags }.
 wiki-page-content-warning-dismiss = Đóng cảnh báo nội dung
+
+wiki-page-module-ban-search-user-label = Người dùng
+wiki-page-module-ban-search-submit = Kiểm tra người dùng
+wiki-page-module-ban-search-description = Kiểm tra một người dùng là thành viên, khách hay đang bị cấm trên trang này.
+wiki-page-module-ban-search-member = Người dùng này là thành viên của trang.
+wiki-page-module-ban-search-guest = Người dùng này không phải là thành viên của trang.
+wiki-page-module-ban-search-banned = Người dùng này đang bị cấm trên trang.
+wiki-page-module-ban-search-unavailable = Tra cứu lệnh cấm không khả dụng trên trang này.
+wiki-page-module-ban-search-rate-limited = Có quá nhiều lượt tra cứu. Hãy thử lại sau ít phút.
+wiki-page-module-ban-search-sign-in = Đăng nhập để dùng tra cứu lệnh cấm.
+wiki-page-module-ban-search-invalid = Nhập đúng một tên người dùng.

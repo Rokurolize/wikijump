@@ -245,3 +245,14 @@ wiki-page-banned = + アクセスが禁止されています
 
 wiki-page-content-warning = コンテンツ警告: このページにはタグ { $tags } が付いています。
 wiki-page-content-warning-dismiss = コンテンツ警告を閉じる
+
+wiki-page-module-ban-search-user-label = ユーザー
+wiki-page-module-ban-search-submit = ユーザーを確認
+wiki-page-module-ban-search-description = ユーザー1人がサイトのメンバー、ゲスト、または禁止中かを確認します。
+wiki-page-module-ban-search-member = このユーザーはサイトのメンバーです。
+wiki-page-module-ban-search-guest = このユーザーはサイトのメンバーではありません。
+wiki-page-module-ban-search-banned = このユーザーはサイトで禁止されています。
+wiki-page-module-ban-search-unavailable = このサイトでは禁止検索を利用できません。
+wiki-page-module-ban-search-rate-limited = 検索回数が多すぎます。しばらくしてから再試行してください。
+wiki-page-module-ban-search-sign-in = 禁止検索を利用するにはログインしてください。
+wiki-page-module-ban-search-invalid = ユーザー名を1件だけ入力してください。

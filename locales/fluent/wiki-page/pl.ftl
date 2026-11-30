@@ -265,3 +265,14 @@ wiki-page-no-render = Treść nie została wyświetlona.
 
 wiki-page-content-warning = Ostrzeżenie o treści: ta strona ma tag { $tags }.
 wiki-page-content-warning-dismiss = Zamknij ostrzeżenie o treści
+
+wiki-page-module-ban-search-user-label = Użytkownik
+wiki-page-module-ban-search-submit = Sprawdź użytkownika
+wiki-page-module-ban-search-description = Sprawdź, czy jeden użytkownik jest członkiem witryny, gościem albo jest zbanowany.
+wiki-page-module-ban-search-member = Ten użytkownik jest członkiem witryny.
+wiki-page-module-ban-search-guest = Ten użytkownik nie jest członkiem witryny.
+wiki-page-module-ban-search-banned = Ten użytkownik jest zbanowany w tej witrynie.
+wiki-page-module-ban-search-unavailable = Wyszukiwanie banów jest niedostępne w tej witrynie.
+wiki-page-module-ban-search-rate-limited = Zbyt wiele wyszukań. Spróbuj ponownie za chwilę.
+wiki-page-module-ban-search-sign-in = Zaloguj się, aby użyć wyszukiwania banów.
+wiki-page-module-ban-search-invalid = Wpisz dokładnie jedną nazwę użytkownika.

@@ -544,6 +544,14 @@ async fn clone_copies_content_history_files_and_remaps_internal_references() {
 async fn clone_policy_private_destination_and_cloner_master_admin() {
     let mut runner = TestRunner::setup().await;
     let (source_site_id, source_slug) = make_source_site(&mut runner, "policy").await;
+    site::ActiveModel {
+        site_id: Set(source_site_id),
+        ban_search_enabled: Set(false),
+        ..Default::default()
+    }
+    .update(runner.context().transaction())
+    .await
+    .expect("source ban-search setting fixture should update");
     let cloner = create_regular_user(&runner, "cloner").await;
     let other_admin = create_regular_user(&runner, "other-admin").await;
     grant_source_admin(&runner, source_site_id, cloner).await;
@@ -568,6 +576,7 @@ async fn clone_policy_private_destination_and_cloner_master_admin() {
         .expect("clone site should load")
         .expect("clone site should exist");
     assert_eq!(clone_site.access_policy, AccessPolicy::Private);
+    assert!(!clone_site.ban_search_enabled);
     assert_eq!(clone_site.master_admin_user_id, Some(cloner));
 
     let clone_admin_role = RoleTable::find()

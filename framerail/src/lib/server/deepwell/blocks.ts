@@ -4,7 +4,8 @@ import type { RequestContext } from "$lib/server/request-context"
 
 export interface SiteBanData {
   banned_until: string | null
-  reason: string
+  public_reason: string
+  private_reason: string
 }
 
 export interface SiteBanRelation {
@@ -60,7 +61,8 @@ export async function siteBanSet(
   input: {
     siteId: number
     userId: number
-    reason: string
+    publicReason: string
+    privateReason: string
     bannedUntil: string | null
     createdBy: number
     ipAddress: string
@@ -72,7 +74,11 @@ export async function siteBanSet(
     {
       site_id: input.siteId,
       user_id: input.userId,
-      metadata: { banned_until: input.bannedUntil, reason: input.reason },
+      metadata: {
+        banned_until: input.bannedUntil,
+        public_reason: input.publicReason,
+        private_reason: input.privateReason
+      },
       created_by: input.createdBy,
       ip_address: input.ipAddress
     },
@@ -84,7 +90,8 @@ export async function siteBanSetBatch(
   input: {
     siteId: number
     userIds: number[]
-    reason: string
+    publicReason: string
+    privateReason: string
     bannedUntil: string | null
     createdBy: number
     ipAddress: string
@@ -96,7 +103,11 @@ export async function siteBanSetBatch(
     {
       site_id: input.siteId,
       user_ids: input.userIds,
-      metadata: { banned_until: input.bannedUntil, reason: input.reason },
+      metadata: {
+        banned_until: input.bannedUntil,
+        public_reason: input.publicReason,
+        private_reason: input.privateReason
+      },
       created_by: input.createdBy,
       ip_address: input.ipAddress
     },

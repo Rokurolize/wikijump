@@ -664,7 +664,11 @@ test("block actions use the site ban endpoints with matching actor and IP", asyn
       params: {
         site_id: siteId,
         user_id: 42,
-        metadata: { banned_until: "2026-12-31", reason: "Spamming" },
+        metadata: {
+          banned_until: "2026-12-31",
+          public_reason: "Spamming",
+          private_reason: ""
+        },
         created_by: 41,
         ip_address: ipAddress
       },
@@ -694,7 +698,11 @@ test("block actions use the site ban endpoints with matching actor and IP", asyn
       params: {
         site_id: siteId,
         user_ids: [42, 43, 999],
-        metadata: { banned_until: null, reason: "Raid cleanup" },
+        metadata: {
+          banned_until: null,
+          public_reason: "Raid cleanup",
+          private_reason: ""
+        },
         created_by: 41,
         ip_address: ipAddress
       },

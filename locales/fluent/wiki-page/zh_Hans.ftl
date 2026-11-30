@@ -262,3 +262,14 @@ wiki-page-no-render = 内容停止显示。
 
 wiki-page-content-warning = 内容警告：此页面带有标签 { $tags }。
 wiki-page-content-warning-dismiss = 关闭内容警告
+
+wiki-page-module-ban-search-user-label = 用户
+wiki-page-module-ban-search-submit = 检查用户
+wiki-page-module-ban-search-description = 检查一名用户在本站是成员、访客还是已被封禁。
+wiki-page-module-ban-search-member = 此用户是本站成员。
+wiki-page-module-ban-search-guest = 此用户不是本站成员。
+wiki-page-module-ban-search-banned = 此用户已被本站封禁。
+wiki-page-module-ban-search-unavailable = 本站不可用封禁查询。
+wiki-page-module-ban-search-rate-limited = 查询次数过多。请稍后再试。
+wiki-page-module-ban-search-sign-in = 登录后才能使用封禁查询。
+wiki-page-module-ban-search-invalid = 请只输入一个用户名。

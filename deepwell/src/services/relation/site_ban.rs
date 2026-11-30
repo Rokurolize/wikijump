@@ -35,17 +35,40 @@ use crate::utils::now;
 use deepwell_relation_impl_derive::impl_relation;
 use sea_orm::sea_query::{Expr, Func};
 use sea_orm::{ColumnTrait, Condition, EntityTrait, ExprTrait, QueryFilter};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::net::IpAddr;
 use time::Date;
 
 pub const SITE_BAN_BATCH_MAX_TARGETS: usize = 100;
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct SiteBanData {
     pub banned_until: Option<Date>,
-    pub reason: String,
+    pub public_reason: String,
+    pub private_reason: String,
+}
+
+impl<'de> Deserialize<'de> for SiteBanData {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct SiteBanDataFields {
+            banned_until: Option<Date>,
+            public_reason: Option<String>,
+            private_reason: Option<String>,
+            reason: Option<String>,
+        }
+
+        let fields = SiteBanDataFields::deserialize(deserializer)?;
+        Ok(SiteBanData {
+            banned_until: fields.banned_until,
+            public_reason: fields.public_reason.unwrap_or_default(),
+            private_reason: fields.private_reason.or(fields.reason).unwrap_or_default(),
+        })
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -279,7 +302,7 @@ impl RelationService {
                         removed_by: created_by,
                     },
                     ip_address,
-                    &metadata.reason,
+                    &metadata.public_reason,
                 )
                 .await
                 .or_raise(make_error)?;
@@ -332,7 +355,8 @@ impl RelationService {
                 user_id,
                 banning_user_id: created_by,
                 banned_until: metadata.banned_until,
-                reason: &metadata.reason,
+                public_reason: &metadata.public_reason,
+                private_reason_present: !metadata.private_reason.is_empty(),
             },
         )
         .await

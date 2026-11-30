@@ -265,3 +265,14 @@ wiki-page-no-render = Content not shown.
 
 wiki-page-content-warning = Content warning: this page is tagged { $tags }.
 wiki-page-content-warning-dismiss = Dismiss content warning
+
+wiki-page-module-ban-search-user-label = User
+wiki-page-module-ban-search-submit = Check user
+wiki-page-module-ban-search-description = Check whether one user is a member, guest, or banned on this site.
+wiki-page-module-ban-search-member = This user is a member of the site.
+wiki-page-module-ban-search-guest = This user is not a member of the site.
+wiki-page-module-ban-search-banned = This user is banned from the site.
+wiki-page-module-ban-search-unavailable = Ban search is not available on this site.
+wiki-page-module-ban-search-rate-limited = Too many lookups. Try again shortly.
+wiki-page-module-ban-search-sign-in = Sign in to use ban search.
+wiki-page-module-ban-search-invalid = Enter exactly one user name.

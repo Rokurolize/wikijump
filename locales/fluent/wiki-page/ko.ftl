@@ -265,3 +265,14 @@ wiki-page-no-render = 콘텐츠가 표시되지 않습니다.
 
 wiki-page-content-warning = 콘텐츠 경고: 이 페이지에는 태그 { $tags }가 있습니다.
 wiki-page-content-warning-dismiss = 콘텐츠 경고 닫기
+
+wiki-page-module-ban-search-user-label = 사용자
+wiki-page-module-ban-search-submit = 사용자 확인
+wiki-page-module-ban-search-description = 한 사용자가 이 사이트의 구성원, 게스트 또는 차단 대상인지 확인합니다.
+wiki-page-module-ban-search-member = 이 사용자는 사이트 구성원입니다.
+wiki-page-module-ban-search-guest = 이 사용자는 사이트 구성원이 아닙니다.
+wiki-page-module-ban-search-banned = 이 사용자는 사이트에서 차단되었습니다.
+wiki-page-module-ban-search-unavailable = 이 사이트에서는 차단 검색을 사용할 수 없습니다.
+wiki-page-module-ban-search-rate-limited = 조회가 너무 많습니다. 잠시 후 다시 시도하세요.
+wiki-page-module-ban-search-sign-in = 차단 검색을 사용하려면 로그인하세요.
+wiki-page-module-ban-search-invalid = 사용자 이름을 정확히 하나 입력하세요.

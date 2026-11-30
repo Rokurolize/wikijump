@@ -27,10 +27,14 @@ import {
 } from "$lib/server/deepwell/page-edit-lock"
 import type { PageEditLockMode } from "$lib/server/deepwell/page-edit-lock"
 import {
+  isInvalidAuthenticationError,
+  isInvalidSessionTokenError,
+  isNotAuthenticatedError,
   isNotLatestRevisionIdError,
   isPageEditLockConflictError
 } from "$lib/server/deepwell/public-error"
 import { wikidotMembersListModule } from "$lib/server/deepwell/membership"
+import { banSearchLookup } from "$lib/server/deepwell/moderation"
 import { adminView, preloadView } from "$lib/server/deepwell/views"
 import { pageFileList } from "$lib/server/deepwell/page-file"
 import {
@@ -671,6 +675,32 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
         { pageId, page, perpage, categoryId, options },
         requestContext
       ),
+    lookupBanSearch: ({
+      siteId: requestSiteId,
+      user
+    }: {
+      siteId: number
+      user: string
+    }) => {
+      if (!sessionToken) {
+        return Promise.resolve({ status: "ok", outcome: "sign_in", public_reason: null })
+      }
+      return banSearchLookup(
+        requestSiteId,
+        user,
+        getClientAddress(),
+        requestContext
+      ).catch((error) => {
+        if (
+          isNotAuthenticatedError(error) ||
+          isInvalidSessionTokenError(error) ||
+          isInvalidAuthenticationError(error)
+        ) {
+          return { status: "ok", outcome: "sign_in", public_reason: null }
+        }
+        throw error
+      })
+    },
     renderMembersList: ({
       siteId,
       parameters
