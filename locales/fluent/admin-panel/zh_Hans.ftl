@@ -41,6 +41,23 @@ admin-members =
   .search-clear = 清除
   .empty-search = 没有符合此搜索的成员。
 
+admin-blocks =
+  .batch-heading = 批量封禁
+  .batch-description = 在一次操作中封禁本网站的多个用户。每个用户的结果显示在下方。
+  .user-ids = 用户 ID
+  .user-ids-help = 输入最多 100 个不重复的用户 ID，每行一个，或用空格或逗号分隔。
+  .reason = 原因
+  .expires = 到期日期（可选）
+  .submit = 封禁用户
+  .results-heading = 批量结果
+  .user = 用户
+  .outcome = 结果
+  .outcome-banned = 已封禁
+  .outcome-already-banned = 已被封禁
+  .outcome-not-found = 未找到用户
+  .outcome-not-permitted = 不允许
+  .outcome-invalid = 无效用户 ID
+
 admin-filters =
     .heading = 内容过滤器
     .description = 管理此站点的内容过滤规则。全平台规则仅对平台工作人员显示。

@@ -262,6 +262,27 @@ export const fixtureState = {
       }
     ] as any[]
   },
+  siteBans: {
+    nextRelationId: 9601,
+    requests: [] as RecordedRpcRequest[],
+    rows: [
+      {
+        relation_id: 9600,
+        relation_type: "site-ban",
+        dest_type: "site",
+        dest_id: 6000005,
+        from_type: "user",
+        from_id: 6000102,
+        metadata: { banned_until: null, reason: "Fixture pre-existing batch ban" },
+        created_by: 123,
+        created_at: "2026-01-03T00:00:00Z",
+        overwritten_by: null,
+        overwritten_at: null,
+        deleted_by: null,
+        deleted_at: null
+      }
+    ] as Record<string, any>[]
+  },
   memberManagement: {
     roles: [
       {

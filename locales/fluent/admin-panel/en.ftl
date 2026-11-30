@@ -41,6 +41,23 @@ admin-members =
   .search-clear = Clear
   .empty-search = No members match this search.
 
+admin-blocks =
+  .batch-heading = Batch blocks
+  .batch-description = Block multiple users from this site in one operation. The result for each user is shown below.
+  .user-ids = User IDs
+  .user-ids-help = Enter up to 100 unique user IDs, one per line or separated by spaces or commas.
+  .reason = Reason
+  .expires = Expires on (optional)
+  .submit = Block users
+  .results-heading = Batch results
+  .user = User
+  .outcome = Outcome
+  .outcome-banned = Blocked
+  .outcome-already-banned = Already blocked
+  .outcome-not-found = User not found
+  .outcome-not-permitted = Not permitted
+  .outcome-invalid = Invalid user ID
+
 admin-filters =
     .heading = Content filters
     .description = Manage content-filter rules for this site. Platform-wide rules are shown only to platform staff.
