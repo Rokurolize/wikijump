@@ -141,6 +141,7 @@ impl DomainService {
             .or_raise(make_error)?;
 
         if rows_affected == 1 {
+            ctx.invalidate_site_read_cache(site_id);
             Self::invalidate_site_domain_cache(ctx, site_id)
                 .await
                 .or_raise(make_error)?;
@@ -174,6 +175,7 @@ impl DomainService {
             .or_raise(make_error)?;
 
         if rows_affected > 0 {
+            ctx.invalidate_site_read_cache(site_id);
             Self::invalidate_site_domain_cache(ctx, site_id)
                 .await
                 .or_raise(make_error)?;
