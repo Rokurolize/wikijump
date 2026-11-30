@@ -245,6 +245,7 @@ export function sanitizeUserData(
       "locales",
       "color_scheme",
       "font_preference",
+      "no_redirect",
       "forum_signature",
       "real_name",
       "gender",

@@ -411,6 +411,8 @@ user-display-preferences =
   .font-default = 기본
   .font-open-dyslexic = OpenDyslexic
   .font-open-dyslexic-note = 이 설치에는 OpenDyslexic이 포함되어 있지 않습니다. 기기에 설치되어 있으면 해당 글꼴을 사용하고, 없으면 넓은 시스템 산세리프 대체 글꼴을 적용합니다.
+  .no-redirect = 리디렉션 따르지 않기
+  .no-redirect-note = Redirect 모듈이 있는 페이지에서 리디렉션을 따르지 않고 해당 페이지에 머뭅니다. 모든 보기에서 /noredirect/true 를 사용한 것과 같습니다. 페이지에서 /noredirect 옵션을 명시하면 그 보기에는 해당 옵션이 우선합니다.
 
 chrome-locale-switcher =
   .label = 표시 언어

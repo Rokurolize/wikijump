@@ -73,6 +73,7 @@ export const handleProfileRpc = ({
       "locales",
       "color_scheme",
       "font_preference",
+      "no_redirect",
       "real_name",
       "gender",
       "birthday",
@@ -85,6 +86,10 @@ export const handleProfileRpc = ({
         (fixtureState.authenticatedUser as Record<string, any>)[key] = params[key]
     }
     return { result: fixtureState.authenticatedUser }
+  }
+
+  if (rpcRequest.method === "user_content_warning_tags_get") {
+    return { result: [] }
   }
 
   if (rpcRequest.method === "user_password_change") {

@@ -234,6 +234,8 @@ export interface Locales {
   "wiki-page-module-ban-search-sign-in": string
   "wiki-page-module-ban-search-invalid": string
   "user-display-preferences.font-open-dyslexic-note": string
+  "user-display-preferences.no-redirect": string
+  "user-display-preferences.no-redirect-note": string
   "chrome-locale-switcher.label": string
   "chrome-locale-switcher.switch": string
   "account-settings.heading": string

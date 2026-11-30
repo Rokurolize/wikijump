@@ -7,6 +7,8 @@ export const displayPreferenceLabelKeys = {
   fontDefault: "user-display-preferences.font-default",
   fontOpenDyslexic: "user-display-preferences.font-open-dyslexic",
   fontOpenDyslexicNote: "user-display-preferences.font-open-dyslexic-note",
+  noRedirect: "user-display-preferences.no-redirect",
+  noRedirectNote: "user-display-preferences.no-redirect-note",
   localeLabel: "chrome-locale-switcher.label",
   localeSwitch: "chrome-locale-switcher.switch"
 } as const
@@ -25,6 +27,9 @@ export const displayPreferenceEnglishLabels: DisplayPreferenceLabels = {
   fontOpenDyslexic: "OpenDyslexic",
   fontOpenDyslexicNote:
     "OpenDyslexic is not bundled in this installation. If it is installed on your device it is used; otherwise a wide system sans-serif fallback is applied.",
+  noRedirect: "Do not follow redirects",
+  noRedirectNote:
+    "Stay on pages containing a Redirect module instead of following them, as if /noredirect/true were used on every view. An explicit /noredirect option on a page still wins for that view.",
   localeLabel: "Display language",
   localeSwitch: "Switch language"
 }

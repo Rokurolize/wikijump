@@ -23,7 +23,7 @@ use super::module_arguments::PageModuleArguments;
 use super::module_render::{
     RenderBodyForModuleArgumentsInput, render_body_for_module_arguments,
 };
-use super::options::PageOptions;
+use super::options::{PageOptions, has_noredirect_argument};
 use super::random_helper::{find_random_helper_selector, resolve_random_helper_redirect};
 use super::redirect::{
     wikidot_redirect_location, wikidot_redirect_module_active,
@@ -781,7 +781,12 @@ impl ViewService {
         } else {
             Self::should_redirect_page(page_full_slug)
         };
-        let options = PageOptions::parse(page_extra);
+        let mut options = PageOptions::parse(page_extra);
+        if !has_noredirect_argument(page_extra) {
+            options.no_redirect = user_session
+                .as_ref()
+                .is_some_and(|session| session.user.no_redirect);
+        }
         let module_arguments = PageModuleArguments::parse(page_extra);
 
         let (category_slug, page_only_slug) = split_category(page_lookup_slug);

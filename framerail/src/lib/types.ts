@@ -131,6 +131,7 @@ export interface UserModel {
   locales: string[]
   color_scheme: "system" | "light" | "dark"
   font_preference: "default" | "open-dyslexic"
+  no_redirect?: boolean
   avatar_s3_hash: Nullable<number[]>
   forum_signature: Nullable<string>
   real_name: Nullable<string>

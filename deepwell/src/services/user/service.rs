@@ -722,6 +722,7 @@ impl UserService {
                 locales: Maybe::Unset,
                 color_scheme: Maybe::Unset,
                 font_preference: Maybe::Unset,
+                no_redirect: Maybe::Unset,
 
                 avatar_uploaded_blob_id: Maybe::Unset,
                 forum_signature: Maybe::Unset,
@@ -1033,6 +1034,10 @@ impl UserService {
                     Maybe::Set(user.font_preference.as_str());
                 changed_fields.font_preference = Maybe::Set(value.as_str());
             }
+            if let Maybe::Set(value) = &input.no_redirect {
+                previous_fields.no_redirect = Maybe::Set(user.no_redirect);
+                changed_fields.no_redirect = Maybe::Set(*value);
+            }
             add_changed_field!(ref real_name);
             add_changed_field!(ref gender);
             add_changed_field!(move birthday);
@@ -1244,6 +1249,10 @@ impl UserService {
 
         if let Maybe::Set(font_preference) = input.font_preference {
             model.font_preference = Set(font_preference);
+        }
+
+        if let Maybe::Set(no_redirect) = input.no_redirect {
+            model.no_redirect = Set(no_redirect);
         }
 
         if let Maybe::Set(real_name) = input.real_name {

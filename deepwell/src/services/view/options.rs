@@ -170,6 +170,11 @@ impl PageOptions {
     }
 }
 
+pub(super) fn has_noredirect_argument(extra: &str) -> bool {
+    let arguments = PageArguments::parse(extra, PAGE_ARGUMENTS_SCHEMA).0;
+    arguments.contains_key(&UniCase::unicode("noredirect"))
+}
+
 fn to_bool(value: ArgumentValue) -> bool {
     debug!("Converting argument value to plain boolean: {value:?}");
 
@@ -212,5 +217,15 @@ mod tests {
         let options = PageOptions::parse("/offset/not-an-integer");
 
         assert_eq!(options.offset, None);
+    }
+
+    #[test]
+    fn noredirect_argument_detection_distinguishes_explicit_from_absent() {
+        assert!(!has_noredirect_argument(""));
+        assert!(!has_noredirect_argument("/norender/false"));
+        assert!(has_noredirect_argument("/noredirect"));
+        assert!(has_noredirect_argument("/noredirect/true"));
+        assert!(has_noredirect_argument("/noredirect/false"));
+        assert!(has_noredirect_argument("/norender/false/noredirect/false"));
     }
 }

@@ -411,6 +411,8 @@ user-display-preferences =
   .font-default = Mặc định
   .font-open-dyslexic = OpenDyslexic
   .font-open-dyslexic-note = Bản cài đặt này không kèm OpenDyslexic. Nếu phông chữ này đã được cài trên thiết bị của bạn thì nó sẽ được dùng; nếu không, một phông sans-serif hệ thống rộng sẽ được áp dụng.
+  .no-redirect = Không theo liên kết chuyển hướng
+  .no-redirect-note = Ở lại trên các trang chứa mô-đun Redirect thay vì đi theo liên kết chuyển hướng, giống như dùng /noredirect/true cho mỗi lần xem. Tùy chọn /noredirect được chỉ định rõ trên một trang vẫn được ưu tiên cho lần xem đó.
 
 chrome-locale-switcher =
   .label = Ngôn ngữ hiển thị

@@ -145,6 +145,7 @@ test("user settings bind persistence to the server session actor", async () => {
         locales: ["ja-JP", "en-US"],
         color_scheme: "system",
         font_preference: "default",
+        no_redirect: false,
         expected_user_revision: 3
       },
       context: {

@@ -411,6 +411,8 @@ user-display-preferences =
   .font-default = Domyślna
   .font-open-dyslexic = OpenDyslexic
   .font-open-dyslexic-note = Ta instalacja nie zawiera czcionki OpenDyslexic. Jeżeli jest zainstalowana na urządzeniu, zostanie użyta; w przeciwnym razie zastosowana zostanie szeroka systemowa czcionka bezszeryfowa.
+  .no-redirect = Nie podążaj za przekierowaniami
+  .no-redirect-note = Pozostań na stronach zawierających moduł Redirect zamiast podążać za przekierowaniem, tak jakby /noredirect/true było używane przy każdym wyświetleniu. Jawnie określona opcja /noredirect na stronie nadal ma pierwszeństwo w tym wyświetleniu.
 
 chrome-locale-switcher =
   .label = Język interfejsu
