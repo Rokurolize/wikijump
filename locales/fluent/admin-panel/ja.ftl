@@ -17,6 +17,7 @@ admin-members =
   .user = ユーザー
   .joined = 参加日
   .join-state = 参加状態
+  .staff-designation = 指定のみ（権限なし）
   .roles = 役割
   .actions = 操作
   .join-state-created-site = サイト作成者

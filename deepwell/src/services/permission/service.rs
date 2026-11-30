@@ -33,6 +33,7 @@ use crate::services::permission::{
 use crate::services::relation::{GetSiteBan, GetSiteMember, RelationService};
 use crate::services::role::{
     GetRolePermissionsInput, GetUserRolesInput, RoleService, UpdateRolePermissionsInput,
+    normalize_role_name_for_reservation,
 };
 use crate::services::site::SiteService;
 use crate::types::{AccessPolicy, Action, Permission, Reference, Resource};
@@ -249,6 +250,18 @@ impl PermissionService {
             .or_raise(make_error)?
             .into_iter()
             .collect();
+
+        if normalize_role_name_for_reservation(&role.name) == "staff"
+            && !resolved_permissions.is_empty()
+        {
+            bail!(Error::new(
+                format!(
+                    "staff marker role ID {} cannot carry permissions",
+                    role.role_id,
+                ),
+                ErrorType::BadRequest,
+            ));
+        }
 
         if let Some(parent_id) = role.parent_role_id {
             let parent_perms = Self::permissions_as_set(ctx, parent_id)

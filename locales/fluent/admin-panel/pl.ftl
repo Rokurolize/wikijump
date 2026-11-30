@@ -17,6 +17,7 @@ admin-members =
   .user = Użytkownik
   .joined = Data dołączenia
   .join-state = Stan członkostwa
+  .staff-designation = oznaczenie bez uprawnień
   .roles = Role
   .actions = Działania
   .join-state-created-site = Utworzył witrynę

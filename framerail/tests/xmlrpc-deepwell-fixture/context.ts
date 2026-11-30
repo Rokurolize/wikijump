@@ -289,6 +289,19 @@ export const fixtureState = {
         created_at: "2026-01-01T00:00:00Z",
         updated_at: null,
         deleted_at: null
+      },
+      {
+        role_id: 703,
+        site_id: 6000005,
+        name: "staff",
+        description: "Staff designation marker without inherent permissions",
+        from_wikidot: false,
+        is_virtual: false,
+        parent_role_id: 702,
+        revision: 1,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: null,
+        deleted_at: null
       }
     ],
     members: [
