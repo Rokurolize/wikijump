@@ -14,6 +14,7 @@ import {
   siteBanGet,
   siteBanRemove,
   siteBanSet,
+  siteBanSetBatch,
   userDisplayName
 } from "$lib/server/deepwell/blocks"
 import {
@@ -198,6 +199,21 @@ export async function loadAdminPage(
       "admin-members.search-submit": {},
       "admin-members.search-clear": {},
       "admin-members.empty-search": {},
+      "admin-blocks.batch-heading": {},
+      "admin-blocks.batch-description": {},
+      "admin-blocks.user-ids": {},
+      "admin-blocks.user-ids-help": {},
+      "admin-blocks.reason": {},
+      "admin-blocks.expires": {},
+      "admin-blocks.submit": {},
+      "admin-blocks.results-heading": {},
+      "admin-blocks.user": {},
+      "admin-blocks.outcome": {},
+      "admin-blocks.outcome-banned": {},
+      "admin-blocks.outcome-already-banned": {},
+      "admin-blocks.outcome-not-found": {},
+      "admin-blocks.outcome-not-permitted": {},
+      "admin-blocks.outcome-invalid": {},
       "admin-filters.heading": {},
       "admin-filters.description": {},
       "admin-filters.scope": {},
@@ -843,6 +859,83 @@ export async function blockSetAction({
     return { ...form, res: true }
   } catch (error) {
     return failForActionError(error, form)
+  }
+}
+
+const SITE_BAN_BATCH_MAX_TARGETS = 100
+
+function parseBatchUserIds(value: string): number[] | null {
+  const tokens = value.split(/[\s,]+/u).filter((token) => token.length > 0)
+  if (tokens.length === 0 || tokens.length > SITE_BAN_BATCH_MAX_TARGETS) return null
+  const userIds: number[] = []
+  const seen = new Set<number>()
+  for (const token of tokens) {
+    if (!/^-?\d+$/u.test(token)) return null
+    const userId = Number(token)
+    if (!Number.isSafeInteger(userId) || seen.has(userId)) return null
+    seen.add(userId)
+    userIds.push(userId)
+  }
+  return userIds
+}
+
+export async function blockBatchAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    userIdsText: submittedText(data, "userIdsText"),
+    reason: submittedText(data, "reason"),
+    bannedUntil: submittedText(data, "bannedUntil")
+  }
+  const batchForm = () => ({
+    blockBatch: { ...form, results: null }
+  })
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...batchForm(),
+      message: "user does not have permission to manage blocks"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const session = requireActionSession(await authGetSession(sessionToken))
+    const userIds = parseBatchUserIds(form.userIdsText)
+    if (userIds === null || form.reason.length === 0 || form.reason.length > 200) {
+      return fail(400, {
+        ...batchForm(),
+        message: "Enter 1 to 100 unique numeric user IDs and a block reason."
+      })
+    }
+    if (form.bannedUntil !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(form.bannedUntil)) {
+      return fail(400, { ...batchForm(), message: "Invalid expiration date." })
+    }
+    const res = await siteBanSetBatch(
+      {
+        siteId,
+        userIds,
+        reason: form.reason,
+        bannedUntil: form.bannedUntil === "" ? null : form.bannedUntil,
+        createdBy: session.user_id,
+        ipAddress: getClientAddress()
+      },
+      { sessionToken, siteId }
+    )
+    return {
+      blockBatch: {
+        ...form,
+        siteId,
+        results: res.results
+      },
+      res: true
+    }
+  } catch (error) {
+    return failForActionError(error, batchForm())
   }
 }
 

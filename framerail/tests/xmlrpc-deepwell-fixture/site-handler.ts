@@ -566,6 +566,87 @@ export const handleSiteRpc = ({
     })
     result = monitor
   } else if (
+    rpcRequest.method === "site_ban_get" &&
+    hasExactKeys(rpcRequest.params, ["site_id", "user_id"]) &&
+    rpcRequest.params.site_id === 6000005
+  ) {
+    result =
+      fixtureState.siteBans.rows.find(
+        (ban) => ban.from_id === rpcRequest.params.user_id && ban.deleted_at === null
+      ) ?? null
+  } else if (
+    rpcRequest.method === "site_ban_set" &&
+    rpcRequest.params?.site_id === 6000005
+  ) {
+    fixtureState.siteBans.requests.push({ headers: {}, params: rpcRequest.params })
+    const userId = rpcRequest.params.user_id
+    const existing = fixtureState.siteBans.rows.find(
+      (ban) => ban.from_id === userId && ban.deleted_at === null
+    )
+    if (existing) {
+      existing.overwritten_at = "2026-01-04T00:00:00Z"
+    }
+    fixtureState.siteBans.rows.push({
+      relation_id: fixtureState.siteBans.nextRelationId++,
+      relation_type: "site-ban",
+      dest_type: "site",
+      dest_id: 6000005,
+      from_type: "user",
+      from_id: userId,
+      metadata: rpcRequest.params.metadata,
+      created_by: rpcRequest.params.created_by,
+      created_at: "2026-01-04T00:00:00Z",
+      overwritten_by: null,
+      overwritten_at: null,
+      deleted_by: null,
+      deleted_at: null
+    })
+    result = null
+  } else if (
+    rpcRequest.method === "site_ban_set_batch" &&
+    rpcRequest.params?.site_id === 6000005 &&
+    Array.isArray(rpcRequest.params.user_ids)
+  ) {
+    fixtureState.siteBans.requests.push({ headers: {}, params: rpcRequest.params })
+    const fixtureUserIds = new Set([123, 6000008, 6000009, 6000010, 6000101, 6000102])
+    const results = rpcRequest.params.user_ids.map((userId: number) => {
+      if (userId === 0) return { user_id: userId, outcome: "invalid" }
+      if (!fixtureUserIds.has(userId)) return { user_id: userId, outcome: "not_found" }
+      const existing = fixtureState.siteBans.rows.find(
+        (ban) => ban.from_id === userId && ban.deleted_at === null
+      )
+      if (existing) return { user_id: userId, outcome: "already_banned" }
+      fixtureState.siteBans.rows.push({
+        relation_id: fixtureState.siteBans.nextRelationId++,
+        relation_type: "site-ban",
+        dest_type: "site",
+        dest_id: 6000005,
+        from_type: "user",
+        from_id: userId,
+        metadata: rpcRequest.params.metadata,
+        created_by: rpcRequest.params.created_by,
+        created_at: "2026-01-04T00:00:00Z",
+        overwritten_by: null,
+        overwritten_at: null,
+        deleted_by: null,
+        deleted_at: null
+      })
+      return { user_id: userId, outcome: "banned" }
+    })
+    result = { site_id: 6000005, results }
+  } else if (
+    rpcRequest.method === "site_ban_remove" &&
+    rpcRequest.params?.site_id === 6000005
+  ) {
+    fixtureState.siteBans.requests.push({ headers: {}, params: rpcRequest.params })
+    const ban = fixtureState.siteBans.rows.find(
+      (entry) => entry.from_id === rpcRequest.params.user_id && entry.deleted_at === null
+    )
+    if (!ban) return undefined
+    ban.deleted_by = rpcRequest.params.removed_by
+    ban.deleted_at = "2026-01-04T00:01:00Z"
+    result = ban
+  } else if (
     rpcRequest.method === "member_list" &&
     hasExactKeys(rpcRequest.params, [
       "site_id",
@@ -1028,6 +1109,23 @@ export const handleSiteRpc = ({
       "admin-members.search-submit": "Search",
       "admin-members.search-clear": "Clear",
       "admin-members.empty-search": "No members match this search.",
+      "admin-blocks.batch-heading": "Batch blocks",
+      "admin-blocks.batch-description":
+        "Block multiple users from this site in one operation. The result for each user is shown below.",
+      "admin-blocks.user-ids": "User IDs",
+      "admin-blocks.user-ids-help":
+        "Enter up to 100 unique user IDs, one per line or separated by spaces or commas.",
+      "admin-blocks.reason": "Reason",
+      "admin-blocks.expires": "Expires on (optional)",
+      "admin-blocks.submit": "Block users",
+      "admin-blocks.results-heading": "Batch results",
+      "admin-blocks.user": "User",
+      "admin-blocks.outcome": "Outcome",
+      "admin-blocks.outcome-banned": "Blocked",
+      "admin-blocks.outcome-already-banned": "Already blocked",
+      "admin-blocks.outcome-not-found": "User not found",
+      "admin-blocks.outcome-not-permitted": "Not permitted",
+      "admin-blocks.outcome-invalid": "Invalid user ID",
       "admin-filters.heading": "Content filters",
       "admin-filters.description": "Manage content-filter rules for this site.",
       "admin-filters.scope-site": "Site rules",

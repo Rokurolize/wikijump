@@ -22,6 +22,9 @@
 mod common;
 
 use self::common::TestRunner;
+use cuid2::cuid;
+use deepwell::api::{build_server_at, build_server_state_without_workers};
+use deepwell::config::{Config, Secrets};
 use deepwell::constants::{
     ADMIN_USER_ID, SAMPLE_USER_ID, SYSTEM_USER_ID, UNKNOWN_USER_ID,
 };
@@ -29,17 +32,39 @@ use deepwell::error::prelude::*;
 use deepwell::models::audit_log::{self, Entity as AuditLog};
 use deepwell::models::relation::{self, Entity as Relation};
 use deepwell::services::permission::PermissionService;
-use deepwell::services::relation::GetSiteBan;
+use deepwell::services::relation::{GetSiteBan, SiteBanBatchOutcome};
 use deepwell::services::role::{
     GrantUserRoleInput, InternalCreateRoleInput, RoleService, UpdateRolePermissionsInput,
 };
-use deepwell::services::{RelationService, RequestContext, UserService};
-use deepwell::types::{Action, Permission, Reference, RelationType, Resource};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use deepwell::services::session::{CreateSession, SessionService};
+use deepwell::services::user::CreateUser;
+use deepwell::services::{
+    RelationService, RequestContext, ServiceContext, SiteService, UserService,
+};
+use deepwell::types::{Action, Permission, Reference, RelationType, Resource, UserType};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
+};
 use serde_json::json;
 use std::borrow::Cow;
+use std::env;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 const SITE_SLUG: &str = "test";
+
+async fn site_ban_test_runner() -> TestRunner {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(request_actor(Some(ADMIN_USER_ID)));
+    run_endpoint!(
+        runner,
+        platform_setting_update,
+        json!({
+            "registration_challenge_required": false,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    runner
+}
 
 async fn test_site_id(runner: &TestRunner) -> i64 {
     run_endpoint!(runner, site_get, json!({ "site": SITE_SLUG }))
@@ -202,7 +227,7 @@ async fn assert_site_ban_remove_denied(
 
 #[tokio::test]
 async fn lifecycle_membership_blocking_and_audit() {
-    let mut runner = TestRunner::setup().await;
+    let mut runner = site_ban_test_runner().await;
     runner.set_request_context(RequestContext {
         user_id: Some(ADMIN_USER_ID),
         ..Default::default()
@@ -591,7 +616,7 @@ async fn lifecycle_membership_blocking_and_audit() {
 
 #[tokio::test]
 async fn authorized_manager_can_remove_ban_after_target_is_tombstoned() {
-    let mut runner = TestRunner::setup().await;
+    let mut runner = site_ban_test_runner().await;
     runner.set_request_context(request_actor(Some(ADMIN_USER_ID)));
     let site_id = test_site_id(&runner).await;
 
@@ -831,7 +856,7 @@ async fn authorized_manager_can_remove_ban_after_target_is_tombstoned() {
 
 #[tokio::test]
 async fn expiration_cleanup_preserves_future_and_permanent_bans() {
-    let mut runner = TestRunner::setup().await;
+    let mut runner = site_ban_test_runner().await;
     runner.set_request_context(RequestContext {
         user_id: Some(ADMIN_USER_ID),
         ..Default::default()
@@ -979,7 +1004,7 @@ async fn expiration_cleanup_preserves_future_and_permanent_bans() {
 
 #[tokio::test]
 async fn expiration_cleanup_does_not_remove_a_replacement_ban() {
-    let mut runner = TestRunner::setup().await;
+    let mut runner = site_ban_test_runner().await;
     runner.set_request_context(RequestContext {
         user_id: Some(ADMIN_USER_ID),
         ..Default::default()
@@ -1082,7 +1107,7 @@ async fn expiration_cleanup_does_not_remove_a_replacement_ban() {
 
 #[tokio::test]
 async fn site_ban_carries_over_when_banned_user_reregisters_with_same_email() {
-    let mut runner = TestRunner::setup().await;
+    let mut runner = site_ban_test_runner().await;
     runner.set_request_context(request_actor(Some(ADMIN_USER_ID)));
     let site_id = test_site_id(&runner).await;
 
@@ -1192,7 +1217,7 @@ async fn site_ban_carries_over_when_banned_user_reregisters_with_same_email() {
 
 #[tokio::test]
 async fn expired_site_ban_does_not_carry_over_to_reregistration() {
-    let mut runner = TestRunner::setup().await;
+    let mut runner = site_ban_test_runner().await;
     runner.set_request_context(request_actor(Some(ADMIN_USER_ID)));
     let site_id = test_site_id(&runner).await;
 
@@ -1260,4 +1285,522 @@ async fn expired_site_ban_does_not_carry_over_to_reregistration() {
     )
     .await
     .expect("expired ban should not carry over to the re-registered account");
+}
+
+async fn create_batch_target(runner: &TestRunner, label: &str) -> i64 {
+    run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": format!("Batch Ban Target {label}"),
+            "email": format!("batch-ban-target-{label}@example.invalid"),
+            "locales": ["en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    )
+    .user_id
+}
+
+fn batch_params(site_id: i64, user_ids: Vec<i64>) -> serde_json::Value {
+    json!({
+        "site_id": site_id,
+        "user_ids": user_ids,
+        "metadata": {
+            "banned_until": null,
+            "reason": "batch site-ban integration test",
+        },
+        "created_by": ADMIN_USER_ID,
+        "ip_address": common::IP_ADDRESS,
+    })
+}
+
+#[tokio::test]
+async fn batch_mixed_outcomes_idempotency_enforcement_and_audit() {
+    let mut runner = site_ban_test_runner().await;
+    runner.set_request_context(request_actor(Some(ADMIN_USER_ID)));
+    let site_id = test_site_id(&runner).await;
+
+    let first_user_id = create_batch_target(&runner, "mixed-a").await;
+    let second_user_id = create_batch_target(&runner, "mixed-b").await;
+    let already_user_id = create_batch_target(&runner, "mixed-already").await;
+    let missing_user_id = 999_999_991;
+
+    run_endpoint!(
+        runner,
+        site_ban_set,
+        json!({
+            "site_id": site_id,
+            "user_id": already_user_id,
+            "metadata": {
+                "banned_until": null,
+                "reason": "pre-existing batch test ban",
+            },
+            "created_by": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let user_ids = vec![
+        first_user_id,
+        already_user_id,
+        missing_user_id,
+        0,
+        second_user_id,
+    ];
+    let result = run_endpoint!(
+        runner,
+        site_ban_set_batch,
+        batch_params(site_id, user_ids.clone()),
+    );
+    assert_eq!(result.site_id, site_id);
+    let outcomes: Vec<(i64, SiteBanBatchOutcome)> = result
+        .results
+        .iter()
+        .map(|result| (result.user_id, result.outcome))
+        .collect();
+    assert_eq!(
+        outcomes,
+        vec![
+            (first_user_id, SiteBanBatchOutcome::Banned),
+            (already_user_id, SiteBanBatchOutcome::AlreadyBanned),
+            (missing_user_id, SiteBanBatchOutcome::NotFound),
+            (0, SiteBanBatchOutcome::Invalid),
+            (second_user_id, SiteBanBatchOutcome::Banned),
+        ],
+    );
+
+    let first_ban = run_endpoint!(
+        runner,
+        site_ban_get,
+        json!({ "site_id": site_id, "user_id": first_user_id }),
+    )
+    .expect("first batch target should be banned");
+    let second_ban = run_endpoint!(
+        runner,
+        site_ban_get,
+        json!({ "site_id": site_id, "user_id": second_user_id }),
+    )
+    .expect("second batch target should be banned");
+    let already_ban = run_endpoint!(
+        runner,
+        site_ban_get,
+        json!({ "site_id": site_id, "user_id": already_user_id }),
+    )
+    .expect("already-banned target should retain the original ban");
+    assert_eq!(
+        first_ban.metadata["reason"],
+        "batch site-ban integration test"
+    );
+    assert_eq!(
+        second_ban.metadata["reason"],
+        "batch site-ban integration test"
+    );
+    assert_eq!(
+        already_ban.metadata["reason"],
+        "pre-existing batch test ban"
+    );
+    assert!(
+        run_endpoint!(
+            runner,
+            site_ban_get,
+            json!({ "site_id": site_id, "user_id": missing_user_id }),
+        )
+        .is_none(),
+        "missing target should not have a ban",
+    );
+    assert!(
+        run_endpoint!(
+            runner,
+            site_ban_get,
+            json!({ "site_id": site_id, "user_id": 0 }),
+        )
+        .is_none(),
+        "invalid target should not have a ban",
+    );
+
+    assert_eq!(
+        audit_event_count(&runner, "site_ban.create", site_id, first_user_id).await,
+        1,
+    );
+    assert_eq!(
+        audit_event_count(&runner, "site_ban.create", site_id, second_user_id).await,
+        1,
+    );
+    assert_eq!(
+        audit_event_count(&runner, "site_ban.create", site_id, already_user_id).await,
+        1,
+    );
+    assert_eq!(
+        audit_event_count(&runner, "site_ban.create", site_id, missing_user_id).await,
+        0,
+    );
+    let first_audit =
+        latest_audit_event(&runner, "site_ban.create", site_id, first_user_id).await;
+    assert_eq!(first_audit.extra_id_1, Some(ADMIN_USER_ID));
+    assert_eq!(
+        first_audit.extra_string_1.as_deref(),
+        Some("batch site-ban integration test"),
+    );
+
+    let enforcement_error = RelationService::check_site_ban(
+        runner.context(),
+        GetSiteBan {
+            site_id,
+            user_id: first_user_id,
+        },
+        "apply",
+    )
+    .await
+    .expect_err("batch-banned user should be denied through check_site_ban");
+    assert_contains_error!(enforcement_error, ErrorType::SiteBannedUser);
+
+    let first_relation_id = first_ban.relation_id;
+    let second_relation_id = second_ban.relation_id;
+    let already_relation_id = already_ban.relation_id;
+    let rerun =
+        run_endpoint!(runner, site_ban_set_batch, batch_params(site_id, user_ids),);
+    let rerun_outcomes: Vec<(i64, SiteBanBatchOutcome)> = rerun
+        .results
+        .iter()
+        .map(|result| (result.user_id, result.outcome))
+        .collect();
+    assert_eq!(
+        rerun_outcomes,
+        vec![
+            (first_user_id, SiteBanBatchOutcome::AlreadyBanned),
+            (already_user_id, SiteBanBatchOutcome::AlreadyBanned),
+            (missing_user_id, SiteBanBatchOutcome::NotFound),
+            (0, SiteBanBatchOutcome::Invalid),
+            (second_user_id, SiteBanBatchOutcome::AlreadyBanned),
+        ],
+    );
+    assert_eq!(
+        run_endpoint!(
+            runner,
+            site_ban_get,
+            json!({ "site_id": site_id, "user_id": first_user_id }),
+        )
+        .expect("first ban should remain after rerun")
+        .relation_id,
+        first_relation_id,
+    );
+    assert_eq!(
+        run_endpoint!(
+            runner,
+            site_ban_get,
+            json!({ "site_id": site_id, "user_id": second_user_id }),
+        )
+        .expect("second ban should remain after rerun")
+        .relation_id,
+        second_relation_id,
+    );
+    assert_eq!(
+        run_endpoint!(
+            runner,
+            site_ban_get,
+            json!({ "site_id": site_id, "user_id": already_user_id }),
+        )
+        .expect("pre-existing ban should remain after rerun")
+        .relation_id,
+        already_relation_id,
+    );
+    assert_eq!(
+        audit_event_count(&runner, "site_ban.create", site_id, first_user_id).await,
+        1,
+    );
+    assert_eq!(
+        audit_event_count(&runner, "site_ban.create", site_id, second_user_id).await,
+        1,
+    );
+    assert_eq!(
+        audit_event_count(&runner, "site_ban.create", site_id, already_user_id).await,
+        1,
+    );
+}
+
+#[tokio::test]
+async fn batch_input_shape_validation_is_atomic() {
+    let mut runner = site_ban_test_runner().await;
+    runner.set_request_context(request_actor(Some(ADMIN_USER_ID)));
+    let site_id = test_site_id(&runner).await;
+    let target_user_id = create_batch_target(&runner, "shape").await;
+
+    for user_ids in [
+        vec![],
+        vec![target_user_id, target_user_id],
+        (1_i64..=101).collect(),
+    ] {
+        let error = run_endpoint_err!(
+            runner,
+            site_ban_set_batch,
+            batch_params(site_id, user_ids),
+        );
+        assert_contains_error!(error, ErrorType::BadRequest);
+    }
+
+    assert!(
+        run_endpoint!(
+            runner,
+            site_ban_get,
+            json!({ "site_id": site_id, "user_id": target_user_id }),
+        )
+        .is_none(),
+        "input-shape validation should happen before any ban write",
+    );
+    assert_eq!(
+        audit_event_count(&runner, "site_ban.create", site_id, target_user_id).await,
+        0,
+    );
+}
+
+#[tokio::test]
+async fn batch_unauthorized_actor_denies_entire_operation() {
+    let mut runner = site_ban_test_runner().await;
+    runner.set_request_context(request_actor(Some(ADMIN_USER_ID)));
+    let site_id = test_site_id(&runner).await;
+    let target_user_id = create_batch_target(&runner, "unauthorized").await;
+
+    runner.set_request_context(request_actor(Some(UNKNOWN_USER_ID)));
+    let error = run_endpoint_err!(
+        runner,
+        site_ban_set_batch,
+        json!({
+            "site_id": site_id,
+            "user_ids": [target_user_id],
+            "metadata": {
+                "banned_until": null,
+                "reason": "unauthorized batch probe",
+            },
+            "created_by": UNKNOWN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+
+    runner.set_request_context(request_actor(Some(ADMIN_USER_ID)));
+    assert!(
+        run_endpoint!(
+            runner,
+            site_ban_get,
+            json!({ "site_id": site_id, "user_id": target_user_id }),
+        )
+        .is_none(),
+        "unauthorized batch should not write a ban",
+    );
+    assert_eq!(
+        audit_event_count(&runner, "site_ban.create", site_id, target_user_id).await,
+        0,
+    );
+}
+
+#[tokio::test]
+async fn batch_rate_limit_counts_operations_not_targets() {
+    let mut runner = site_ban_test_runner().await;
+    runner.set_request_context(request_actor(Some(ADMIN_USER_ID)));
+    let site_id = test_site_id(&runner).await;
+    let missing_user_ids = vec![999_999_920, 999_999_921, 999_999_922, 999_999_923];
+
+    for _ in 0..10 {
+        let result = run_endpoint!(
+            runner,
+            site_ban_set_batch,
+            batch_params(site_id, missing_user_ids.clone()),
+        );
+        assert!(
+            result
+                .results
+                .iter()
+                .all(|result| result.outcome == SiteBanBatchOutcome::NotFound),
+        );
+    }
+
+    let error = run_endpoint_err!(
+        runner,
+        site_ban_set_batch,
+        batch_params(site_id, missing_user_ids),
+    );
+    assert_contains_error!(error, ErrorType::RateLimited);
+}
+
+async fn create_committed_batch_user(
+    ctx: &deepwell::services::ServiceContext<'_>,
+    nonce: &str,
+    label: &str,
+) -> i64 {
+    UserService::create(
+        ctx,
+        CreateUser {
+            user_type: UserType::Regular,
+            name: format!("Batch Rollback {nonce} {label}"),
+            email: format!("batch-rollback-{nonce}-{label}@example.invalid"),
+            locales: vec![String::from("en")],
+            password: String::from("password-fixture"),
+            bypass_filter: true,
+            bypass_email_verification: true,
+            override_user_id: None,
+            passcode: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("committed batch rollback fixture user should be created")
+    .user_id
+}
+
+#[tokio::test]
+async fn batch_error_rolls_back_all_rpc_writes() {
+    let state = build_server_state_without_workers(
+        Config::integration_testing(),
+        Secrets::load_for_test(),
+    )
+    .await
+    .expect("batch rollback test server state should build");
+    let (address, handle) = build_server_at(
+        state.clone(),
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+    )
+    .await
+    .expect("batch rollback test RPC server should start");
+
+    let nonce = cuid();
+    let (session_token, site_id, first_user_id, corrupt_user_id) = {
+        let transaction = state
+            .database
+            .begin()
+            .await
+            .expect("batch rollback fixture transaction should begin");
+        let ctx = ServiceContext::new(&state, &transaction);
+        let site = SiteService::get(&ctx, Reference::from(SITE_SLUG))
+            .await
+            .expect("seeded test site should exist");
+        let session_token = SessionService::create(
+            &ctx,
+            CreateSession {
+                user_id: ADMIN_USER_ID,
+                ip_address: common::IP_ADDRESS,
+                user_agent: "batch rollback test".to_owned(),
+                restricted: false,
+            },
+        )
+        .await
+        .expect("batch rollback admin session should be created");
+        let first_user_id = create_committed_batch_user(&ctx, &nonce, "first").await;
+        let corrupt_user_id = create_committed_batch_user(&ctx, &nonce, "corrupt").await;
+
+        let function_name = format!("batch_ban_rollback_{nonce}");
+        let trigger_name = format!("{function_name}_trigger");
+        transaction
+            .execute_unprepared(&format!(
+                "CREATE OR REPLACE FUNCTION {function_name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.relation_type = 'ban' AND NEW.from_id = {corrupt_user_id} THEN RAISE EXCEPTION 'batch ban rollback induced failure'; END IF; RETURN NEW; END $$"
+            ))
+            .await
+            .expect("batch rollback failure function should be created");
+        transaction
+            .execute_unprepared(&format!(
+                "CREATE TRIGGER {trigger_name} BEFORE INSERT ON relation FOR EACH ROW EXECUTE FUNCTION {function_name}()"
+            ))
+            .await
+            .expect("batch rollback failure trigger should be created");
+        transaction
+            .commit()
+            .await
+            .expect("batch rollback fixture transaction should commit");
+        (session_token, site.site_id, first_user_id, corrupt_user_id)
+    };
+
+    let response = reqwest::Client::new()
+        .post(format!("http://{address}"))
+        .bearer_auth(
+            env::var("DEEPWELL_RPC_TOKEN").expect("test RPC token must be configured"),
+        )
+        .header("X-Deepwell-Site-Id", site_id)
+        .header("X-Deepwell-Page", "batch:rollback")
+        .header("X-Deepwell-Session-Token", session_token)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "site_ban_set_batch",
+            "params": {
+                "site_id": site_id,
+                "user_ids": [first_user_id, corrupt_user_id],
+                "metadata": {
+                    "banned_until": null,
+                    "reason": "batch rollback probe",
+                },
+                "created_by": ADMIN_USER_ID,
+                "ip_address": common::IP_ADDRESS,
+            },
+        }))
+        .send()
+        .await
+        .expect("batch rollback RPC request should complete")
+        .json::<serde_json::Value>()
+        .await
+        .expect("batch rollback RPC response should be JSON");
+    handle
+        .stop()
+        .expect("batch rollback RPC server should stop");
+    handle.stopped().await;
+
+    state
+        .database
+        .execute_unprepared(&format!(
+            "DROP TRIGGER IF EXISTS batch_ban_rollback_{nonce}_trigger ON relation"
+        ))
+        .await
+        .expect("batch rollback failure trigger should be dropped");
+    state
+        .database
+        .execute_unprepared(&format!(
+            "DROP FUNCTION IF EXISTS batch_ban_rollback_{nonce}()"
+        ))
+        .await
+        .expect("batch rollback failure function should be dropped");
+
+    assert!(
+        response.get("result").is_none(),
+        "corrupted metadata should fail the batch: {response}",
+    );
+    assert_eq!(
+        response["error"]["code"],
+        ErrorType::SiteBanRelation.code(),
+        "the corrupted metadata failure should be wrapped as a site-ban error: {response}",
+    );
+
+    let transaction = state
+        .database
+        .begin()
+        .await
+        .expect("batch rollback verification transaction should begin");
+    let ctx = ServiceContext::new(&state, &transaction);
+    assert!(
+        RelationService::get_optional_site_ban(
+            &ctx,
+            GetSiteBan {
+                site_id,
+                user_id: first_user_id,
+            },
+        )
+        .await
+        .expect("first batch target verification query should succeed")
+        .is_none(),
+        "a later batch failure must roll back the first target's ban",
+    );
+    assert!(
+        AuditLog::find()
+            .filter(audit_log::Column::EventType.eq("site_ban.create"))
+            .filter(audit_log::Column::SiteId.eq(site_id))
+            .filter(audit_log::Column::UserId.eq(first_user_id))
+            .all(&transaction)
+            .await
+            .expect("first batch target audit verification query should succeed")
+            .is_empty(),
+        "a later batch failure must roll back the first target's audit event",
+    );
+    transaction
+        .rollback()
+        .await
+        .expect("batch rollback verification transaction should roll back");
 }

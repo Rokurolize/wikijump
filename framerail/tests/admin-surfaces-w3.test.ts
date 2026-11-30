@@ -164,6 +164,15 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     if (method === "role_update_info") return role
     if (method === "role_update_permissions") return undefined
     if (method === "site_ban_set") return undefined
+    if (method === "site_ban_set_batch") {
+      return {
+        site_id: params.site_id,
+        results: params.user_ids.map((userId: number, index: number) => ({
+          user_id: userId,
+          outcome: index === 0 ? "banned" : index === 1 ? "already_banned" : "not_found"
+        }))
+      }
+    }
     if (method === "user_role_grant") {
       memberRoster.members[0].roles.push({
         role_id: params.role_id,
@@ -353,6 +362,29 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
   }).body
   assert.match(blocksBody, /Block user|Check user/u)
   assert.match(blocksBody, /\?\/blockLookup/u)
+  assert.match(blocksBody, /\?\/blockBatch/u)
+  assert.match(blocksBody, /name="userIdsText"/u)
+
+  const batchResultsBody = render(blocksComponent, {
+    props: {
+      data,
+      actionData: {
+        blockBatch: {
+          userIdsText: "42\n43\n999",
+          results: [
+            { user_id: 42, outcome: "banned" },
+            { user_id: 43, outcome: "already_banned" },
+            { user_id: 999, outcome: "not_found" }
+          ]
+        }
+      }
+    },
+    context: requestContext(data)
+  }).body
+  assert.match(batchResultsBody, /data-batch-user-id="42"/u)
+  assert.match(batchResultsBody, /data-batch-outcome="banned"/u)
+  assert.match(batchResultsBody, /data-batch-outcome="already_banned"/u)
+  assert.match(batchResultsBody, /data-batch-outcome="not_found"/u)
 
   const memberBody = render(memberComponent, {
     props: { data },
@@ -641,6 +673,51 @@ test("block actions use the site ban endpoints with matching actor and IP", asyn
   ])
 
   calls.length = 0
+  const batch = await actions.blockBatchAction(
+    actionEvent("blockBatch", {
+      siteId,
+      userIdsText: "42, 43\n999",
+      reason: "Raid cleanup",
+      bannedUntil: ""
+    })
+  )
+  assert.equal(batch.res, true)
+  assert.deepEqual(batch.blockBatch.results, [
+    { user_id: 42, outcome: "banned" },
+    { user_id: 43, outcome: "already_banned" },
+    { user_id: 999, outcome: "not_found" }
+  ])
+  assert.deepEqual(calls, [
+    { method: "session_get", params: [sessionToken], context: undefined },
+    {
+      method: "site_ban_set_batch",
+      params: {
+        site_id: siteId,
+        user_ids: [42, 43, 999],
+        metadata: { banned_until: null, reason: "Raid cleanup" },
+        created_by: 41,
+        ip_address: ipAddress
+      },
+      context: { sessionToken, siteId }
+    }
+  ])
+
+  calls.length = 0
+  const invalidBatch = await actions.blockBatchAction(
+    actionEvent("blockBatch", {
+      siteId,
+      userIdsText: "42 42",
+      reason: "Raid cleanup",
+      bannedUntil: ""
+    })
+  )
+  assert.equal(invalidBatch.status, 400)
+  assert.equal(
+    calls.some((call) => call.method === "site_ban_set_batch"),
+    false
+  )
+
+  calls.length = 0
   const removed = await actions.blockRemoveAction(
     actionEvent("blockRemove", { siteId, userId: 42, reason: "Appealed" })
   )
@@ -840,6 +917,7 @@ test("the admin route exposes every new action", () => {
   assert.equal(typeof serverModule.actions.rolePermissions, "function")
   assert.equal(typeof serverModule.actions.blockLookup, "function")
   assert.equal(typeof serverModule.actions.blockSet, "function")
+  assert.equal(typeof serverModule.actions.blockBatch, "function")
   assert.equal(typeof serverModule.actions.blockRemove, "function")
   assert.equal(typeof serverModule.actions.memberRoles, "function")
   assert.equal(typeof serverModule.actions.memberRemove, "function")

@@ -41,6 +41,23 @@ admin-members =
   .search-clear = 지우기
   .empty-search = 이 검색과 일치하는 구성원이 없습니다.
 
+admin-blocks =
+  .batch-heading = 일괄 차단
+  .batch-description = 여러 사용자를 한 번의 작업으로 이 사이트에서 차단합니다. 사용자별 결과는 아래에 표시됩니다.
+  .user-ids = 사용자 ID
+  .user-ids-help = 고유한 사용자 ID를 최대 100개까지, 한 줄에 하나씩 또는 공백이나 쉼표로 구분해 입력하세요.
+  .reason = 사유
+  .expires = 만료일(선택 사항)
+  .submit = 사용자 차단
+  .results-heading = 일괄 처리 결과
+  .user = 사용자
+  .outcome = 결과
+  .outcome-banned = 차단됨
+  .outcome-already-banned = 이미 차단됨
+  .outcome-not-found = 사용자를 찾을 수 없음
+  .outcome-not-permitted = 허용되지 않음
+  .outcome-invalid = 잘못된 사용자 ID
+
 admin-filters =
     .heading = 콘텐츠 필터
     .description = 이 사이트의 콘텐츠 필터 규칙을 관리합니다. 플랫폼 전체 규칙은 플랫폼 직원에게만 표시됩니다.

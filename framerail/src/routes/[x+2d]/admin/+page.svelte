@@ -52,7 +52,7 @@
 <LicenseSettings {data} />
 <CustomDomainSettings {data} />
 <PermissionsSettings {data} actionData={form} />
-<BlocksSettings {data} />
+<BlocksSettings {data} actionData={form} />
 <AuditLogSettings {data} />
 <PlatformSettings {data} actionData={form} />
 

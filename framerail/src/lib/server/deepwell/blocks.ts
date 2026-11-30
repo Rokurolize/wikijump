@@ -23,6 +23,19 @@ export interface SiteBanRelation {
   deleted_at: string | null
 }
 
+export type SiteBanBatchOutcome =
+  "banned" | "already_banned" | "not_found" | "not_permitted" | "invalid"
+
+export interface SiteBanBatchTargetResult {
+  user_id: number
+  outcome: SiteBanBatchOutcome
+}
+
+export interface SiteBanBatchResult {
+  site_id: number
+  results: SiteBanBatchTargetResult[]
+}
+
 export interface BlockLookupUser {
   user_id: number
   name: string
@@ -59,6 +72,30 @@ export async function siteBanSet(
     {
       site_id: input.siteId,
       user_id: input.userId,
+      metadata: { banned_until: input.bannedUntil, reason: input.reason },
+      created_by: input.createdBy,
+      ip_address: input.ipAddress
+    },
+    context
+  )
+}
+
+export async function siteBanSetBatch(
+  input: {
+    siteId: number
+    userIds: number[]
+    reason: string
+    bannedUntil: string | null
+    createdBy: number
+    ipAddress: string
+  },
+  context: RequestContext = {}
+): Promise<SiteBanBatchResult> {
+  return client.request(
+    "site_ban_set_batch",
+    {
+      site_id: input.siteId,
+      user_ids: input.userIds,
       metadata: { banned_until: input.bannedUntil, reason: input.reason },
       created_by: input.createdBy,
       ip_address: input.ipAddress

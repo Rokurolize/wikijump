@@ -37,6 +37,21 @@ export interface Locales {
   "admin-members.search-submit": string
   "admin-members.search-clear": string
   "admin-members.empty-search": string
+  "admin-blocks.batch-heading": string
+  "admin-blocks.batch-description": string
+  "admin-blocks.user-ids": string
+  "admin-blocks.user-ids-help": string
+  "admin-blocks.reason": string
+  "admin-blocks.expires": string
+  "admin-blocks.submit": string
+  "admin-blocks.results-heading": string
+  "admin-blocks.user": string
+  "admin-blocks.outcome": string
+  "admin-blocks.outcome-banned": string
+  "admin-blocks.outcome-already-banned": string
+  "admin-blocks.outcome-not-found": string
+  "admin-blocks.outcome-not-permitted": string
+  "admin-blocks.outcome-invalid": string
   "admin-filters.heading": string
   "admin-filters.description": string
   "admin-filters.scope": string
