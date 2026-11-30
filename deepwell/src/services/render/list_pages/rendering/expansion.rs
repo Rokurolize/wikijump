@@ -1174,9 +1174,7 @@ impl RenderService {
                 .as_ref()
                 .map(|p| vec![Reference::Slug(Cow::Borrowed(p.as_ref()))]);
             let page_parent = match static_parent_refs {
-                Some(refs) => {
-                    PageParentSelector::HasParents(Box::leak(refs.into_boxed_slice()))
-                }
+                Some(refs) => PageParentSelector::HasParents(refs),
                 None => args.page_parent.clone(),
             };
 

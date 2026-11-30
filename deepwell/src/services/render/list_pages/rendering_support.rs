@@ -888,7 +888,7 @@ pub(in crate::services::render) fn list_pages_canonical_query_debug(
     };
     let excluded_categories = sorted_key_str_list(query.categories.excluded_categories);
     let links = sorted_key_debug_list(query.contains_outgoing_links);
-    let parents = match query.page_parent {
+    let parents = match &query.page_parent {
         PageParentSelector::HasParents(references) => sorted_key_debug_list(references),
         _ => Vec::new(),
     };
@@ -918,7 +918,7 @@ pub(in crate::services::render) fn list_pages_canonical_query_debug(
     };
     canonical.contains_outgoing_links = &links;
     if let PageParentSelector::HasParents(_) = query.page_parent {
-        canonical.page_parent = PageParentSelector::HasParents(&parents);
+        canonical.page_parent = PageParentSelector::HasParents(parents);
     }
     canonical.score = &score;
     canonical.votes = &votes;

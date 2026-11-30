@@ -2626,7 +2626,7 @@ async fn page_query_parent_negative_antijoin_matches_exact_set() {
         "parent=\"-\" must match exactly the pages with no live parent",
     );
     assert_eq!(
-        matched_slugs!(PageParentSelector::HasParents(&parents)),
+        matched_slugs!(PageParentSelector::HasParents(parents.to_vec())),
         [CHILD.to_owned(), SECOND_CHILD.to_owned()],
         "positive parent selector must match exactly the parented pages",
     );

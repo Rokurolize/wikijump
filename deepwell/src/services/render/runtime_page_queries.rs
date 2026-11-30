@@ -768,7 +768,7 @@ mod tests {
         for page_parent in [
             PageParentSelector::All,
             PageParentSelector::NoParent,
-            PageParentSelector::HasParents(&parents),
+            PageParentSelector::HasParents(parents.to_vec()),
         ] {
             assert_eq!(
                 cascade_key(111, page_parent.clone()),

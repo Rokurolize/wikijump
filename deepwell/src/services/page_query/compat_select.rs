@@ -249,7 +249,7 @@ impl PageQueryService {
             Some(parent) => {
                 parent_reference = Reference::Slug(Cow::Borrowed(parent));
                 parent_references = [parent_reference];
-                PageParentSelector::HasParents(&parent_references)
+                PageParentSelector::HasParents(parent_references.to_vec())
             }
         };
 

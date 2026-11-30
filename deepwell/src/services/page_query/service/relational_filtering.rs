@@ -124,7 +124,7 @@ pub(super) async fn page_parent_condition(
         }
         PageParentSelector::HasParents(parents) => {
             // Wikidot's parent selector is any-of rather than all-of.
-            let parent_ids = PageService::get_pages(ctx, queried_site_id, parents)
+            let parent_ids = PageService::get_pages(ctx, queried_site_id, &parents)
                 .await?
                 .into_iter()
                 .map(|page| page.page_id);

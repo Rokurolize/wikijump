@@ -332,7 +332,7 @@ impl RenderService {
                     page_parent
                 }
             },
-            |parents| PageParentSelector::HasParents(parents),
+            |parents| PageParentSelector::HasParents(parents.to_vec()),
         );
         let (category_all, include_current_category) = if category_selector_present {
             (category_all, include_current_category)
