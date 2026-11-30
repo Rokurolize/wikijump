@@ -85,7 +85,7 @@ export const createFramerailServerRuntime = ({
 export const resolveFramerailListenHost = (host: string | undefined) => host ?? "::"
 
 export const startFramerailServer = async () => {
-  const handlerSpecifier: string = "./build/handler.js"
+  const handlerSpecifier = "./build/handler.js"
   const { handler } = (await import(handlerSpecifier)) as {
     handler: FastPathFallbackHandler
   }

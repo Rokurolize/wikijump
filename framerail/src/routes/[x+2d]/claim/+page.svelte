@@ -243,8 +243,8 @@
   }
 
   .buttons {
-    grid-column: 2;
     display: flex;
+    grid-column: 2;
     gap: 0.75rem;
   }
 

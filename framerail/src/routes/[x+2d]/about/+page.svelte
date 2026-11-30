@@ -171,8 +171,8 @@
     table-layout: fixed;
 
     .info-attribute-name {
-      text-align: left;
       width: 40%;
+      text-align: left;
       overflow-wrap: anywhere;
     }
 

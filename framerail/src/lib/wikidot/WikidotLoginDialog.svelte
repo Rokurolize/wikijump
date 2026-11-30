@@ -141,10 +141,10 @@
   .wikidot-login-dialog {
     max-width: min(24em, calc(100vw - 2em));
     padding: 1.25em;
+    color: #222;
+    background: #fff;
     border: 1px solid #999;
     border-radius: 0.5em;
-    background: #fff;
-    color: #222;
   }
 
   .wikidot-login-dialog::backdrop {
@@ -169,8 +169,8 @@
 
   .action-row {
     display: flex;
-    justify-content: flex-end;
     gap: 0.5em;
+    justify-content: flex-end;
     margin-top: 0.5em;
   }
 

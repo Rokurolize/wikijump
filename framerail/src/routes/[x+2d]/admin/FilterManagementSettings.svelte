@@ -45,7 +45,7 @@
     return data.internationalization[key] ?? key
   }
 
-  const filterTypes: Array<{ value: FilterType; key: FilterLabelKey }> = [
+  const filterTypes: { value: FilterType; key: FilterLabelKey }[] = [
     { value: "User", key: "admin-filters.user" },
     { value: "Email", key: "admin-filters.email" },
     { value: "Page", key: "admin-filters.page" },
@@ -352,9 +352,9 @@
     th,
     td {
       padding: 0.4rem;
-      border-bottom: 1px solid #ddd;
-      text-align: left;
       vertical-align: top;
+      text-align: left;
+      border-bottom: 1px solid #ddd;
     }
   }
 </style>

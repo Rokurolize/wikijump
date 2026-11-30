@@ -110,7 +110,7 @@
   const currentLayoutLabel = untrack(() => {
     const layout = data.page?.layout
     if (!layout)
-      return data.internationalization?.["wiki-page-layout.default"] ?? "Default"
+      {return data.internationalization?.["wiki-page-layout.default"] ?? "Default"}
     return data.internationalization?.[`wiki-page-layout.${layout}`] ?? String(layout)
   })
 
@@ -808,7 +808,7 @@
     margin: -1px;
     overflow: hidden;
     white-space: nowrap;
-    clip-path: inset(50%);
     border: 0;
+    clip-path: inset(50%);
   }
 </style>

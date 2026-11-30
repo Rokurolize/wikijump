@@ -166,7 +166,7 @@ export async function messageDraftSend(
   context: RequestContext
 ): Promise<
   MessageRecordModel & {
-    content_flags?: Array<{ public_reason: string | null }>
+    content_flags?: { public_reason: string | null }[]
   }
 > {
   return client.request(

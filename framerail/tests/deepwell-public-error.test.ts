@@ -87,7 +87,7 @@ test("batch sanitization handles every structured data shape without mutating in
 
   assert.deepEqual(responses, before)
   for (const index of [0, 1, 2, 3])
-    assert.equal("data" in sanitized[index]!.error!, false)
+    {assert.equal("data" in sanitized[index]!.error!, false)}
   assert.equal(sanitized[4], responses[4])
   assert.equal(sanitized[5], responses[5])
   assert.equal(sanitized[4]!.error!.data, "public detail")

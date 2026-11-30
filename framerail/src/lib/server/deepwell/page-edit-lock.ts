@@ -128,7 +128,7 @@ export interface LeaseSaveInput {
 
 export interface LeaseSaveOutput {
   revision_id: number
-  content_flags?: Array<{ public_reason: string | null }>
+  content_flags?: { public_reason: string | null }[]
   revision_number: number
   lock_recreated: boolean
 }

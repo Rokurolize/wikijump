@@ -84,8 +84,8 @@
 
 <style>
   .domain-list {
-    list-style: none;
     padding: 0;
+    list-style: none;
   }
 
   .domain-list li {

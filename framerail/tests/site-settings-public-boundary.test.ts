@@ -367,7 +367,7 @@ describe("Wikidot site settings public boundaries", () => {
       behavior.destroy()
     } finally {
       if (previousElement === undefined)
-        delete (globalThis as unknown as { Element?: typeof FakeElement }).Element
+        {delete (globalThis as unknown as { Element?: typeof FakeElement }).Element}
       else globalThis.Element = previousElement
       if (previousHTMLElement === undefined) {
         delete (globalThis as unknown as { HTMLElement?: typeof FakeElement }).HTMLElement

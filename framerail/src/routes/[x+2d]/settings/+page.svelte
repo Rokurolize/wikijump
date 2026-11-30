@@ -423,16 +423,16 @@
   #user-display-locales {
     display: grid;
     gap: 0.5rem;
-    list-style: decimal;
-    margin: 0;
     padding-inline-start: 1.75rem;
+    margin: 0;
+    list-style: decimal;
   }
 
   .locale-preference,
   .locale-add-row {
-    align-items: center;
     display: flex;
     gap: 0.5rem;
+    align-items: center;
   }
 
   .locale-preference span {
@@ -441,18 +441,18 @@
 
   .content-warning-add-form,
   .content-warning-preference-list li {
-    align-items: center;
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
+    align-items: center;
   }
 
   .content-warning-preference-list {
     display: grid;
     gap: 0.5rem;
-    list-style: none;
-    margin: 0;
     padding: 0;
+    margin: 0;
+    list-style: none;
   }
 
   .content-warning-tag {
@@ -460,14 +460,14 @@
   }
 
   .visually-hidden {
-    border: 0;
-    clip: rect(0, 0, 0, 0);
+    position: absolute;
+    width: 1px;
     height: 1px;
+    padding: 0;
     margin: -1px;
     overflow: hidden;
-    padding: 0;
-    position: absolute;
     white-space: nowrap;
-    width: 1px;
+    border: 0;
+    clip: rect(0, 0, 0, 0);
   }
 </style>
