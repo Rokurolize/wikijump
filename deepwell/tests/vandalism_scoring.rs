@@ -57,7 +57,7 @@ async fn create_user(runner: &TestRunner, label: &str) -> i64 {
             name: format!("Vandalism {label} {unique}"),
             email: format!("vandalism-{unique}@example.invalid"),
             locales: vec!["en".into()],
-            password: "vandalism-test-password".into(),
+            password: format!("vandalism-test-password-{unique}"),
             bypass_filter: true,
             bypass_email_verification: true,
             override_user_id: None,
