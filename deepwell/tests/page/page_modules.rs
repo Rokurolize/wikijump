@@ -9182,12 +9182,12 @@ async fn listrevisions_visibility_hidden_deleted_and_lifecycle_rows() {
     .await
     .expect("ListRevisions lifecycle fixture should restore");
 
-    let wikitext = format!(concat!(
+    let wikitext = concat!(
         "VIS_START\n\n",
         "[[module ListRevisions name=\"fixture-listrev-vis*\" perPage=\"50\"]]",
         "%%fullname%%#R%%revision_number%%#T%%revision_type%%;[[/module]]\n\n",
         "VIS_END"
-    ),);
+    );
     create_listrevisions_test_page(
         &mut runner,
         site_id,
