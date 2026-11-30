@@ -168,19 +168,13 @@ pub async fn bot_user_create(
 
     RelationService::normalize_user_bot_metadata(&mut metadata);
 
-    debug!(
-        "Adding human owners for bot user '{}' ({})",
-        bot_user.name, bot_user_id,
-    );
+    debug!("Adding human owners for bot user");
     for owner_user_id in owners {
         let owner_user = UserService::get_real(ctx, Reference::Id(owner_user_id))
             .await
             .or_raise(make_error)?;
 
-        debug!(
-            "Adding human user '{}' (ID {}) as bot owner",
-            owner_user.name, owner_user_id,
-        );
+        debug!("Adding human user as bot owner");
         RelationService::create_user_bot_owner(
             ctx,
             CreateSingleUserBotOwner {
