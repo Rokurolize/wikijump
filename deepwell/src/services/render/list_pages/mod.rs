@@ -109,7 +109,7 @@ pub(super) use self::pagination::ListPagesPagerArgs;
 pub(super) use self::pagination::{
     ListPagesPagerRoute, list_pages_ajax_box_opening, list_pages_ajax_identity,
     list_pages_feed_info_html, list_pages_fragment_supports_ajax_pagination,
-    list_pages_pager_window, push_list_pages_pager,
+    list_pages_pager_window, push_list_pages_pager, push_list_pages_pager_target,
 };
 #[cfg(test)]
 pub(super) use self::parents::ListPagesParentDisplay;

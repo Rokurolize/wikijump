@@ -34,12 +34,12 @@
     "observation_count": 97,
     "source_file": "live-observations.json"
   },
-  "feature_count": 214,
+  "feature_count": 215,
   "categories": {
     "api": 15,
     "data-forms": 27,
     "layout": 3,
-    "module": 75,
+    "module": 79,
     "platform": 42,
     "site-structure": 13,
     "wiki-syntax": 36
@@ -2140,6 +2140,28 @@
         "listpages-body-html-block-literal-variables-20261024",
         "pagerate-who-rated-roster-complete-20261024"
       ]
+    },
+    {
+      "id": "module-listrevisions",
+      "title": "ListRevisions Module",
+      "category": "module",
+      "documentation_status": "native-no-live-contract",
+      "specification": "specifications/module/module-listrevisions.md",
+      "summary": "Implement the Wikijump-native `ListRevisions` module as a bounded, permission-filtered query over stored page-revision rows with revision selectors, template variables, and saved-page pagination.",
+      "source_count": 0,
+      "sources": [],
+      "suggested_tdd_seams": [
+        "Selection tests for current-only, type/change, user, date, page/category/tag, combinations, reverse order, limit, and offset",
+        "Visibility tests for denied categories, hidden revisions, deleted pages, and lifecycle revisions on live pages",
+        "Pagination tests for stable complete windows without duplicates or gaps",
+        "Cost tests crossing the batch boundary and reaching the enforced scan cap",
+        "Browser evidence for a saved page rendering visible revision rows as the querying viewer"
+      ],
+      "related_features": [
+        "module-listpages",
+        "page-revision"
+      ],
+      "live_observation_ids": []
     },
     {
       "id": "module-listusers",

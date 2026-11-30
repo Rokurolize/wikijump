@@ -100,7 +100,7 @@ pub(in crate::services::render) struct ListPagesSubstitutionArgs<'a, 'ctx> {
     pub(in crate::services::render) raw_content_bytes: Option<&'a mut usize>,
 }
 
-pub(in crate::services::render::list_pages) fn substitute_list_pages_variables_inner(
+pub(in crate::services::render) fn substitute_list_pages_variables_inner(
     args: ListPagesSubstitutionArgs<'_, '_>,
 ) -> String {
     let ListPagesSubstitutionArgs {

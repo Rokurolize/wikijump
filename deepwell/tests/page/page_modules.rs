@@ -8612,3 +8612,848 @@ async fn pages_module_bounded_limit_keeps_unfiltered_rows_and_order() {
         );
     }
 }
+
+async fn create_listrevisions_test_page(
+    runner: &mut TestRunner,
+    site_id: i64,
+    slug: &str,
+    title: &str,
+    wikitext: &str,
+    tags: Vec<String>,
+) -> (i64, i64) {
+    set_mutation_request_context(
+        runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Slug(Cow::Owned(slug.to_owned())),
+    );
+    let output = run_endpoint!(
+        runner,
+        page_create,
+        json!({
+            "site_id": site_id,
+            "wikitext": wikitext,
+            "title": title,
+            "alt_title": null,
+            "slug": slug,
+            "tags": tags,
+            "layout": "wikidot",
+            "revision_comments": "create ListRevisions test page",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    (output.page_id, output.revision_id)
+}
+
+async fn edit_listrevisions_test_page(
+    runner: &TestRunner,
+    site_id: i64,
+    page_id: i64,
+    last_revision_id: i64,
+    user_id: i64,
+    body: deepwell::services::page::EditPageBody,
+) -> i64 {
+    PageService::edit(
+        runner.context(),
+        deepwell::services::page::EditPage {
+            site_id,
+            page: Reference::Id(page_id),
+            last_revision_id,
+            revision_comments: str!("ListRevisions test edit"),
+            user_id,
+            body,
+            ip_address: common::IP_ADDRESS,
+            bypass_filter: false,
+            lease: None,
+            system_writer: true,
+        },
+    )
+    .await
+    .expect("ListRevisions test edit should succeed")
+    .expect("ListRevisions test edit should create a revision")
+    .revision_id
+}
+
+async fn listrevisions_saved_view(
+    runner: &mut TestRunner,
+    site_id: i64,
+    slug: &str,
+    extra: &str,
+    session_token: Option<&str>,
+) -> String {
+    let output = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": session_token,
+            "route": {"slug": slug, "extra": extra},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    match output {
+        GetPageViewOutput::Found {
+            compiled_body_html, ..
+        } => compiled_body_html,
+        other => panic!("expected a found ListRevisions view, got {other:?}"),
+    }
+}
+
+async fn clone_listrevisions_regular_revision(
+    runner: &TestRunner,
+    page_id: i64,
+    source_revision_id: i64,
+    count: i64,
+) {
+    let transaction = runner.context().transaction();
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            transaction.get_database_backend(),
+            concat!(
+                "INSERT INTO page_revision (revision_type, created_at, updated_at, ",
+                "revision_number, page_id, site_id, user_id, from_wikidot, changes, ",
+                "wikitext_hash, compiled_body_html_hash, compiled_body_styles_hash, ",
+                "compiled_top_bar_html_hash, compiled_side_bar_html_hash, compiled_at, ",
+                "compiled_generator, comments, hidden, title, alt_title, slug, tags) ",
+                "SELECT source.revision_type, source.created_at + series * INTERVAL '1 second', ",
+                "source.updated_at, (source.revision_number + series)::INT, source.page_id, ",
+                "source.site_id, source.user_id, source.from_wikidot, source.changes, ",
+                "source.wikitext_hash, source.compiled_body_html_hash, ",
+                "source.compiled_body_styles_hash, source.compiled_top_bar_html_hash, ",
+                "source.compiled_side_bar_html_hash, source.compiled_at, ",
+                "source.compiled_generator, source.comments, source.hidden, source.title, ",
+                "source.alt_title, source.slug, source.tags ",
+                "FROM page_revision source CROSS JOIN generate_series(1, $2) AS series ",
+                "WHERE source.revision_id = $1",
+            ),
+            [Value::from(source_revision_id), Value::from(count)],
+        ))
+        .await
+        .expect("ListRevisions cloned revisions should insert");
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            transaction.get_database_backend(),
+            concat!(
+                "UPDATE page SET latest_revision_id = latest.revision_id ",
+                "FROM (SELECT page_id, MAX(revision_id) AS revision_id ",
+                "FROM page_revision WHERE page_id = $1 GROUP BY page_id) latest ",
+                "WHERE page.page_id = latest.page_id",
+            ),
+            [Value::from(page_id)],
+        ))
+        .await
+        .expect("ListRevisions cloned latest revision should be selected");
+}
+
+#[tokio::test]
+async fn listrevisions_selection_filters_variables_and_combinations() {
+    const TARGET_SLUG: &str = "fixture-listrev-select";
+    const HOLDER_SLUG: &str = "fixture-listrev-select-holder";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+    let (page_id, mut revision_id) = create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        TARGET_SLUG,
+        "ListRevisions Selection Zero",
+        "selection revision zero",
+        vec![str!("lrselbase")],
+    )
+    .await;
+    revision_id = edit_listrevisions_test_page(
+        &runner,
+        site_id,
+        page_id,
+        revision_id,
+        ADMIN_USER_ID,
+        deepwell::services::page::EditPageBody {
+            wikitext: Maybe::Set(str!("selection revision one")),
+            ..Default::default()
+        },
+    )
+    .await;
+    revision_id = edit_listrevisions_test_page(
+        &runner,
+        site_id,
+        page_id,
+        revision_id,
+        SAMPLE_USER_ID,
+        deepwell::services::page::EditPageBody {
+            tags: Maybe::Set(vec![str!("lrseltag"), str!("lrselother")]),
+            ..Default::default()
+        },
+    )
+    .await;
+    edit_listrevisions_test_page(
+        &runner,
+        site_id,
+        page_id,
+        revision_id,
+        ADMIN_USER_ID,
+        deepwell::services::page::EditPageBody {
+            title: Maybe::Set(str!("ListRevisions Selection Final")),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    let template = "R%%revision_number%%:T%%revision_type%%:F%%change_flags%%:C%%current%%:U%%created_by%%:N%%fullname%%:X%%total%%;";
+    let module = |name: &str, arguments: &str| {
+        format!(
+            "{name}_START\n\n[[module ListRevisions name=\"{TARGET_SLUG}\" perPage=\"20\" {arguments}]]{template}[[/module]]\n\n{name}_END"
+        )
+    };
+    let wikitext = [
+        module("ALL", ""),
+        module("CURRENT", "current=\"yes\""),
+        module("TYPE_CREATE", "type=\"create\""),
+        module("CHANGE_TAGS", "change=\"tags\""),
+        module("USER_SAMPLE", "user=\"user\""),
+        module("DATE_ALL", "date=\">=2020\""),
+        module("DATE_NONE", "date=\"<2020\""),
+        module(
+            "COMBINATION",
+            "user=\"user\" change=\"tags\" tags=\"+lrseltag\" category=\".\"",
+        ),
+        module("LIMIT", "limit=\"2\""),
+        module("OFFSET", "offset=\"1\" limit=\"2\""),
+        module("REVERSE", "reverse=\"yes\" limit=\"2\""),
+        module("DOT_USER", "user=\".\""),
+    ]
+    .join("\n\n");
+    create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "ListRevisions Selection Holder",
+        &wikitext,
+        Vec::new(),
+    )
+    .await;
+    let admin_session = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "ListRevisions selection test".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("ListRevisions admin session should be created");
+    let html = listrevisions_saved_view(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "",
+        Some(&admin_session),
+    )
+    .await;
+
+    let selected = section(&html, "ALL_START", "ALL_END");
+    for revision in 0..=3 {
+        assert!(
+            selected.contains(&format!("R{revision}:")),
+            "all revisions should include R{revision}:\n{selected}",
+        );
+    }
+    assert!(selected.contains("Tcreate"), "{selected}");
+    assert!(selected.contains("R3:Tregular:FT:Cyes"), "{selected}");
+    assert!(selected.contains("U Administrator"), "{selected}");
+    assert!(selected.contains(TARGET_SLUG), "{selected}");
+    assert!(selected.contains("X%%total%%"), "{selected}");
+
+    let current = section(&html, "CURRENT_START", "CURRENT_END");
+    assert!(current.contains("R3:"), "{current}");
+    assert!(
+        !current.contains("R2:") && !current.contains("R0:"),
+        "{current}"
+    );
+
+    let created = section(&html, "TYPE_CREATE_START", "TYPE_CREATE_END");
+    assert!(created.contains("R0:"), "{created}");
+    assert!(!created.contains("R1:"), "{created}");
+
+    let changed_tags = section(&html, "CHANGE_TAGS_START", "CHANGE_TAGS_END");
+    assert!(changed_tags.contains("R2:"), "{changed_tags}");
+    assert!(
+        !changed_tags.contains("R1:") && !changed_tags.contains("R3:"),
+        "{changed_tags}"
+    );
+
+    let user = section(&html, "USER_SAMPLE_START", "USER_SAMPLE_END");
+    assert!(user.contains("R2:"), "{user}");
+    assert!(!user.contains("R1:"), "{user}");
+
+    let date_all = section(&html, "DATE_ALL_START", "DATE_ALL_END");
+    assert!(
+        date_all.contains("R0:") && date_all.contains("R3:"),
+        "{date_all}"
+    );
+    let date_none = section(&html, "DATE_NONE_START", "DATE_NONE_END");
+    assert!(
+        !date_none.contains("R0:") && !date_none.contains("R3:"),
+        "{date_none}"
+    );
+
+    let combination = section(&html, "COMBINATION_START", "COMBINATION_END");
+    assert!(combination.contains("R2:"), "{combination}");
+    assert!(
+        !combination.contains("R1:") && !combination.contains("R3:"),
+        "{combination}"
+    );
+
+    let limited = section(&html, "LIMIT_START", "LIMIT_END");
+    assert!(
+        limited.contains("R3:") && limited.contains("R2:"),
+        "{limited}"
+    );
+    assert!(!limited.contains("R1:"), "{limited}");
+
+    let offset = section(&html, "OFFSET_START", "OFFSET_END");
+    assert!(offset.contains("R2:") && offset.contains("R1:"), "{offset}");
+    assert!(
+        !offset.contains("R3:") && !offset.contains("R0:"),
+        "{offset}"
+    );
+
+    let reverse = section(&html, "REVERSE_START", "REVERSE_END");
+    assert!(
+        reverse.contains("R0:") && reverse.contains("R1:"),
+        "{reverse}"
+    );
+    assert!(!reverse.contains("R2:"), "{reverse}");
+
+    let dot_user = section(&html, "DOT_USER_START", "DOT_USER_END");
+    assert!(
+        dot_user.contains("R0:") && dot_user.contains("R3:"),
+        "{dot_user}"
+    );
+    assert!(!dot_user.contains("R2:"), "{dot_user}");
+}
+
+#[tokio::test]
+async fn listrevisions_saved_pagination_is_stable_and_path_scoped() {
+    const TARGET_SLUG: &str = "fixture-listrev-page-target";
+    const HOLDER_SLUG: &str = "fixture-listrev-page-holder";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+    let (page_id, mut revision_id) = create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        TARGET_SLUG,
+        "ListRevisions Paging Target",
+        "paging revision zero",
+        Vec::new(),
+    )
+    .await;
+    for index in 1..=6 {
+        revision_id = edit_listrevisions_test_page(
+            &runner,
+            site_id,
+            page_id,
+            revision_id,
+            ADMIN_USER_ID,
+            deepwell::services::page::EditPageBody {
+                wikitext: Maybe::Set(format!("paging revision {index}")),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "ListRevisions Paging Holder",
+        &format!(
+            "PAGE_START\n\n[[module ListRevisions name=\"{TARGET_SLUG}\" perPage=\"3\"]]R%%revision_number%%;[[/module]]\n\nPAGE_END"
+        ),
+        Vec::new(),
+    )
+    .await;
+
+    let first =
+        listrevisions_saved_view(&mut runner, site_id, HOLDER_SLUG, "", None).await;
+    let first_rows = section(&first, "PAGE_START", "PAGE_END");
+    for revision in [6, 5, 4] {
+        assert!(
+            first_rows.contains(&format!("R{revision};")),
+            "first page missing R{revision}:\n{first_rows}"
+        );
+    }
+    assert!(!first_rows.contains("R3;"), "{first_rows}");
+    assert!(first_rows.contains("next »"), "{first_rows}");
+    assert!(!first_rows.contains("« previous"), "{first_rows}");
+    assert!(
+        first_rows.contains(&format!("href=\"/{HOLDER_SLUG}/p/2\"")),
+        "{first_rows}"
+    );
+
+    let second =
+        listrevisions_saved_view(&mut runner, site_id, HOLDER_SLUG, "/p/2", None).await;
+    let second_rows = section(&second, "PAGE_START", "PAGE_END");
+    for revision in [3, 2, 1] {
+        assert!(
+            second_rows.contains(&format!("R{revision};")),
+            "second page missing R{revision}:\n{second_rows}"
+        );
+    }
+    assert!(
+        !second_rows.contains("R6;") && !second_rows.contains("R0;"),
+        "{second_rows}"
+    );
+    assert!(
+        second_rows.contains("« previous") && second_rows.contains("next »"),
+        "{second_rows}"
+    );
+
+    let third =
+        listrevisions_saved_view(&mut runner, site_id, HOLDER_SLUG, "/p/3", None).await;
+    let third_rows = section(&third, "PAGE_START", "PAGE_END");
+    assert!(third_rows.contains("R0;"), "{third_rows}");
+    assert!(!third_rows.contains("R1;"), "{third_rows}");
+    assert!(third_rows.contains("« previous"), "{third_rows}");
+    assert!(!third_rows.contains("next »"), "{third_rows}");
+
+    for malformed in ["/p/0", "/p/nope", "/p/2.5"] {
+        let html =
+            listrevisions_saved_view(&mut runner, site_id, HOLDER_SLUG, malformed, None)
+                .await;
+        let rows = section(&html, "PAGE_START", "PAGE_END");
+        assert!(
+            rows.contains("R6;"),
+            "{malformed} should select the first window:\n{rows}"
+        );
+        assert!(
+            !rows.contains("R3;"),
+            "{malformed} should not select a later window:\n{rows}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn listrevisions_visibility_hidden_deleted_and_lifecycle_rows() {
+    const HOLDER_SLUG: &str = "fixture-listrev-vis-holder";
+    const PUBLIC_SLUG: &str = "fixture-listrev-vis-public";
+    const PRIVATE_CATEGORY: &str = "fixture-listrev-vis-private";
+    const PRIVATE_SLUG: &str = "fixture-listrev-vis-private:hidden";
+    const HIDDEN_SLUG: &str = "fixture-listrev-vis-hidden";
+    const DELETED_SLUG: &str = "fixture-listrev-vis-deleted";
+    const LIFECYCLE_SLUG: &str = "fixture-listrev-vis-lifecycle";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+    make_listpages_test_category_admin_only(&runner, site_id, PRIVATE_CATEGORY).await;
+    PermissionCache::invalidate_site(runner.context(), site_id)
+        .await
+        .expect("ListRevisions visibility permissions should invalidate");
+
+    create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        PUBLIC_SLUG,
+        "ListRevisions Visible Public",
+        "visible public",
+        Vec::new(),
+    )
+    .await;
+    create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        PRIVATE_SLUG,
+        "ListRevisions Visible Private",
+        "visible private",
+        Vec::new(),
+    )
+    .await;
+
+    let (hidden_page, hidden_create_revision) = create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        HIDDEN_SLUG,
+        "ListRevisions Hidden Revision",
+        "hidden create",
+        Vec::new(),
+    )
+    .await;
+    edit_listrevisions_test_page(
+        &runner,
+        site_id,
+        hidden_page,
+        hidden_create_revision,
+        ADMIN_USER_ID,
+        deepwell::services::page::EditPageBody {
+            wikitext: Maybe::Set(str!("hidden visible edit")),
+            ..Default::default()
+        },
+    )
+    .await;
+    PageRevisionService::update(
+        runner.context(),
+        deepwell::services::page_revision::UpdatePageRevision {
+            site_id,
+            page_id: hidden_page,
+            revision_id: hidden_create_revision,
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            hidden: vec![str!("title")],
+        },
+    )
+    .await
+    .expect("ListRevisions hidden revision should update");
+
+    let (deleted_page, mut deleted_revision) = create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        DELETED_SLUG,
+        "ListRevisions Deleted Page",
+        "deleted create",
+        Vec::new(),
+    )
+    .await;
+    deleted_revision = edit_listrevisions_test_page(
+        &runner,
+        site_id,
+        deleted_page,
+        deleted_revision,
+        ADMIN_USER_ID,
+        deepwell::services::page::EditPageBody {
+            wikitext: Maybe::Set(str!("deleted edit")),
+            ..Default::default()
+        },
+    )
+    .await;
+    PageService::delete(
+        runner.context(),
+        deepwell::services::page::DeletePage {
+            site_id,
+            page: Reference::Id(deleted_page),
+            last_revision_id: deleted_revision,
+            revision_comments: str!("ListRevisions delete test"),
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("ListRevisions deletion fixture should delete");
+
+    let (lifecycle_page, lifecycle_revision) = create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        LIFECYCLE_SLUG,
+        "ListRevisions Lifecycle Page",
+        "lifecycle create",
+        Vec::new(),
+    )
+    .await;
+    PageService::delete(
+        runner.context(),
+        deepwell::services::page::DeletePage {
+            site_id,
+            page: Reference::Id(lifecycle_page),
+            last_revision_id: lifecycle_revision,
+            revision_comments: str!("ListRevisions lifecycle delete"),
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("ListRevisions lifecycle fixture should delete");
+    PageService::restore(
+        runner.context(),
+        deepwell::services::page::RestorePage {
+            site_id,
+            page_id: lifecycle_page,
+            revision_comments: str!("ListRevisions lifecycle restore"),
+            user_id: ADMIN_USER_ID,
+            slug: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("ListRevisions lifecycle fixture should restore");
+
+    let wikitext = format!(concat!(
+        "VIS_START\n\n",
+        "[[module ListRevisions name=\"fixture-listrev-vis*\" perPage=\"50\"]]",
+        "%%fullname%%#R%%revision_number%%#T%%revision_type%%;[[/module]]\n\n",
+        "VIS_END"
+    ),);
+    create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "ListRevisions Visibility Holder",
+        &wikitext,
+        Vec::new(),
+    )
+    .await;
+
+    let anonymous =
+        listrevisions_saved_view(&mut runner, site_id, HOLDER_SLUG, "", None).await;
+    let anonymous_rows = section(&anonymous, "VIS_START", "VIS_END");
+    assert!(anonymous_rows.contains(PUBLIC_SLUG), "{anonymous_rows}");
+    assert!(!anonymous_rows.contains(PRIVATE_SLUG), "{anonymous_rows}");
+    assert!(
+        anonymous_rows.contains(&format!("{HIDDEN_SLUG}#R1#")),
+        "{anonymous_rows}"
+    );
+    assert!(
+        !anonymous_rows.contains(&format!("{HIDDEN_SLUG}#R0#")),
+        "{anonymous_rows}"
+    );
+    assert!(!anonymous_rows.contains(DELETED_SLUG), "{anonymous_rows}");
+    assert!(
+        anonymous_rows.contains(&format!("{LIFECYCLE_SLUG}#R1#Tdelete")),
+        "{anonymous_rows}"
+    );
+    assert!(
+        anonymous_rows.contains(&format!("{LIFECYCLE_SLUG}#R2#Tundelete")),
+        "{anonymous_rows}"
+    );
+
+    let admin_session = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "ListRevisions visibility test".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("ListRevisions visibility admin session should be created");
+    let admin = listrevisions_saved_view(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "",
+        Some(&admin_session),
+    )
+    .await;
+    let admin_rows = section(&admin, "VIS_START", "VIS_END");
+    assert!(admin_rows.contains(PRIVATE_SLUG), "{admin_rows}");
+    assert!(
+        !admin_rows.contains(&format!("{HIDDEN_SLUG}#R0#")),
+        "{admin_rows}"
+    );
+    assert!(!admin_rows.contains(DELETED_SLUG), "{admin_rows}");
+}
+
+#[tokio::test]
+async fn listrevisions_scan_bound_crosses_batches_and_enforces_the_cap() {
+    const TARGET_SLUG: &str = "fixture-listrev-cost-target";
+    const PRIVATE_CATEGORY: &str = "fixture-listrev-cost-private";
+    const PRIVATE_SLUG: &str = "fixture-listrev-cost-private:target";
+    const HOLDER_SLUG: &str = "fixture-listrev-cost-holder";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+
+    let (page_id, create_revision) = create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        TARGET_SLUG,
+        "ListRevisions Cost Target",
+        "cost create",
+        Vec::new(),
+    )
+    .await;
+    let regular_revision = edit_listrevisions_test_page(
+        &runner,
+        site_id,
+        page_id,
+        create_revision,
+        ADMIN_USER_ID,
+        deepwell::services::page::EditPageBody {
+            wikitext: Maybe::Set(str!("cost edit")),
+            ..Default::default()
+        },
+    )
+    .await;
+    clone_listrevisions_regular_revision(&runner, page_id, regular_revision, 300).await;
+
+    make_listpages_test_category_admin_only(&runner, site_id, PRIVATE_CATEGORY).await;
+    PermissionCache::invalidate_site(runner.context(), site_id)
+        .await
+        .expect("ListRevisions cost permissions should invalidate");
+    let (private_page, private_create_revision) = create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        PRIVATE_SLUG,
+        "ListRevisions Cost Private",
+        "private cost create",
+        Vec::new(),
+    )
+    .await;
+    let private_regular_revision = edit_listrevisions_test_page(
+        &runner,
+        site_id,
+        private_page,
+        private_create_revision,
+        ADMIN_USER_ID,
+        deepwell::services::page::EditPageBody {
+            wikitext: Maybe::Set(str!("private cost edit")),
+            ..Default::default()
+        },
+    )
+    .await;
+    clone_listrevisions_regular_revision(
+        &runner,
+        private_page,
+        private_regular_revision,
+        5_000,
+    )
+    .await;
+
+    create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "ListRevisions Cost Holder",
+        &format!(
+            concat!(
+                "COST_START\n\n",
+                "[[module ListRevisions name=\"{TARGET_SLUG}\" perPage=\"250\"]]Z%%revision_number%%;[[/module]]\n\n",
+                "COST_END\n\n",
+                "CAP_START\n\n",
+                "[[module ListRevisions name=\"{PRIVATE_SLUG}\" perPage=\"20\"]]Z%%revision_number%%;[[/module]]\n\n",
+                "CAP_END"
+            ),
+        ),
+        Vec::new(),
+    )
+    .await;
+
+    let first =
+        listrevisions_saved_view(&mut runner, site_id, HOLDER_SLUG, "", None).await;
+    let cost = section(&first, "COST_START", "COST_END");
+    assert_eq!(cost.matches('Z').count(), 250, "{cost}");
+    assert!(cost.contains("next »"), "{cost}");
+    let second =
+        listrevisions_saved_view(&mut runner, site_id, HOLDER_SLUG, "/p/2", None).await;
+    let second_cost = section(&second, "COST_START", "COST_END");
+    assert_eq!(second_cost.matches('Z').count(), 52, "{second_cost}");
+    assert!(!second_cost.contains("next »"), "{second_cost}");
+    let cap = section(&first, "CAP_START", "CAP_END");
+    assert!(
+        cap.contains("ListRevisions query exceeded its bounded scan."),
+        "{cap}",
+    );
+}
+
+#[tokio::test]
+async fn listrevisions_malformed_nested_literal_and_syntax_preview_do_not_execute() {
+    const TARGET_SLUG: &str = "fixture-listrev-literal-target";
+    const HOLDER_SLUG: &str = "fixture-listrev-literal-holder";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+    create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        TARGET_SLUG,
+        "ListRevisions Literal Target",
+        "literal target",
+        Vec::new(),
+    )
+    .await;
+    create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "ListRevisions Literal Holder",
+        concat!(
+            "UNKNOWN_START\n\n",
+            "[[module ListRevisions unsupported=\"yes\"]]\n\n",
+            "UNKNOWN_END\n\n",
+            "NESTED_START\n\n",
+            "[[module ListRevisions]][[module ListRevisions]][[/module]][[/module]]\n\n",
+            "NESTED_END\n\n",
+            "CODE_START\n\n",
+            "[[code]]\n[[module ListRevisions]]\n[[/code]]\n\n",
+            "CODE_END"
+        ),
+        Vec::new(),
+    )
+    .await;
+    let cap_holder_slug = "fixture-listrev-cap-holder";
+    let module_row = format!(
+        "[[module ListRevisions name=\"{TARGET_SLUG}\" perPage=\"1\"]]R[[/module]]"
+    );
+    create_listrevisions_test_page(
+        &mut runner,
+        site_id,
+        cap_holder_slug,
+        "ListRevisions Invocation Cap Holder",
+        &vec![module_row; 33].join("\n\n"),
+        Vec::new(),
+    )
+    .await;
+    let invocation_cap =
+        listrevisions_saved_view(&mut runner, site_id, cap_holder_slug, "", None).await;
+    assert_eq!(
+        invocation_cap.matches("list-pages-box").count(),
+        32,
+        "{invocation_cap}"
+    );
+    assert!(
+        invocation_cap.contains("[[module ListRevisions"),
+        "{invocation_cap}"
+    );
+
+    let html =
+        listrevisions_saved_view(&mut runner, site_id, HOLDER_SLUG, "", None).await;
+    assert!(
+        html.contains("[[module ListRevisions unsupported=\"yes\"]]"),
+        "{html}"
+    );
+    assert!(
+        html.contains("[[module ListRevisions]][[module ListRevisions]]"),
+        "{html}"
+    );
+    let code = section(&html, "CODE_START", "CODE_END");
+    assert!(code.contains("[[module ListRevisions]]"), "{code}");
+    assert!(!html.contains(TARGET_SLUG), "{html}");
+
+    runner.set_request_context(RequestContext {
+        session: None,
+        user_id: Some(SAMPLE_USER_ID),
+        site_id: Some(site_id),
+        page_reference: None,
+    });
+    let syntax_only = run_endpoint!(
+        runner,
+        wikidot_page_preview,
+        json!({
+            "site_id": site_id,
+            "title": "ListRevisions syntax-only preview",
+            "wikitext": "[[module ListRevisions]]",
+            "syntax_only": true,
+        }),
+    );
+    assert!(
+        syntax_only.body.contains("[[module ListRevisions]]"),
+        "{}",
+        syntax_only.body,
+    );
+    assert!(
+        !syntax_only.body.contains("list-pages-box"),
+        "{}",
+        syntax_only.body,
+    );
+}

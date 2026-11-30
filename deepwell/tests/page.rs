@@ -153,6 +153,7 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::time::Duration as StdDuration;
+use str_macro::str;
 use time::{Duration, OffsetDateTime};
 
 use ftml::data::{KarmaLevel, PageInfo, ScoreValue};
