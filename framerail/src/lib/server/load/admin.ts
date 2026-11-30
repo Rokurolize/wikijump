@@ -48,6 +48,7 @@ import {
   siteAnalyticsUpdate,
   siteBanSearchUpdate,
   siteForumEnabledUpdate,
+  siteMailtoEnabledUpdate,
   siteForumNestingUpdate,
   siteIconsUpdate,
   siteMembershipUpdate,
@@ -225,6 +226,10 @@ export async function loadAdminPage(
       "admin-forum.enabled-toggle": {},
       "admin-forum.enabled-submit": {},
       "admin-forum.disabled-notice": {},
+      "admin-mailto.enabled-heading": {},
+      "admin-mailto.enabled-description": {},
+      "admin-mailto.enabled-toggle": {},
+      "admin-mailto.enabled-submit": {},
       "admin-filters.heading": {},
       "admin-filters.description": {},
       "admin-filters.scope": {},
@@ -1081,6 +1086,45 @@ export async function forumEnabledAction({
       session.user_id,
       getClientAddress(),
       form.forumEnabled,
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function mailtoEnabledAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    expectedSettingsRevision: submittedInteger(data, "expectedSettingsRevision"),
+    mailtoEnabled: data.get("mailtoEnabled") === "on"
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to edit this site's settings"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const session = requireActionSession(await authGetSession(sessionToken))
+    if (form.expectedSettingsRevision < 0) {
+      return fail(400, { ...form, message: "Invalid email link settings." })
+    }
+    const res = await siteMailtoEnabledUpdate(
+      siteId,
+      form.expectedSettingsRevision,
+      session.user_id,
+      getClientAddress(),
+      form.mailtoEnabled,
       { sessionToken, siteId }
     )
     return { ...form, res }

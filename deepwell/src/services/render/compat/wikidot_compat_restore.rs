@@ -94,8 +94,12 @@ impl RenderService {
             );
         }
         if html.contains("wiki-email") {
-            html = Self::restore_wikidot_email_obfuscation(&html);
-            html = Self::remove_spurious_wikidot_email_classes(&html);
+            if current_site.is_none_or(|site| site.mailto_enabled) {
+                html = Self::restore_wikidot_email_obfuscation(&html);
+                html = Self::remove_spurious_wikidot_email_classes(&html);
+            } else {
+                html = Self::replace_wikidot_email_spans_with_plain_text(&html);
+            }
         }
         if html.contains("wj-collapsible") {
             html = Self::restore_wikidot_collapsible_compatibility(&html);

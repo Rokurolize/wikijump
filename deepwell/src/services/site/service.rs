@@ -370,6 +370,7 @@ impl SiteService {
             membership_by_application: Set(access_policy != AccessPolicy::Open),
             ban_search_enabled: Set(true),
             forum_enabled: Set(true),
+            mailto_enabled: Set(true),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -790,6 +791,11 @@ impl SiteService {
                 changed_fields.forum_enabled = Maybe::Set(value);
             }
 
+            if let Maybe::Set(value) = input.mailto_enabled {
+                previous_fields.mailto_enabled = Maybe::Set(site.mailto_enabled);
+                changed_fields.mailto_enabled = Maybe::Set(value);
+            }
+
             if let Maybe::Set(value) = input.forum_max_nest_level {
                 previous_fields.forum_max_nest_level =
                     Maybe::Set(site.forum_max_nest_level);
@@ -971,6 +977,10 @@ impl SiteService {
 
         if let Maybe::Set(forum_enabled) = input.forum_enabled {
             model.forum_enabled = Set(forum_enabled);
+        }
+
+        if let Maybe::Set(mailto_enabled) = input.mailto_enabled {
+            model.mailto_enabled = Set(mailto_enabled);
         }
 
         if let Maybe::Set(forum_max_nest_level) = input.forum_max_nest_level {

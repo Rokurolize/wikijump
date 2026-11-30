@@ -69,6 +69,12 @@ admin-forum =
   .enabled-submit = Zapisz dostępność forum
   .disabled-notice = Forum w tej witrynie jest wyłączone.
 
+admin-mailto =
+  .enabled-heading = Linki e-mail
+  .enabled-description = Określa, czy wykryte adresy e-mail w tej witrynie mają być zamieniane na klikalne linki mailto. Jawnie zapisane przez autorów linki mailto nie są zmieniane.
+  .enabled-toggle = Zamieniaj wykryte adresy e-mail na linki mailto
+  .enabled-submit = Zapisz ustawienia linków e-mail
+
 admin-filters =
     .heading = Filtry treści
     .description = Zarządzaj regułami filtrów treści dla tej witryny. Reguły platformy są widoczne tylko dla personelu platformy.

@@ -69,6 +69,12 @@ admin-forum =
   .enabled-submit = 포럼 사용 여부 저장
   .disabled-notice = 이 사이트에서는 포럼이 비활성화되어 있습니다.
 
+admin-mailto =
+  .enabled-heading = 이메일 링크
+  .enabled-description = 이 사이트에서 감지된 이메일 주소를 클릭 가능한 mailto 링크로 변환할지 여부를 제어합니다. 작성자가 명시적으로 작성한 mailto 링크는 영향을 받지 않습니다.
+  .enabled-toggle = 감지된 이메일 주소를 mailto 링크로 변환
+  .enabled-submit = 이메일 링크 설정 저장
+
 admin-filters =
     .heading = 콘텐츠 필터
     .description = 이 사이트의 콘텐츠 필터 규칙을 관리합니다. 플랫폼 전체 규칙은 플랫폼 직원에게만 표시됩니다.

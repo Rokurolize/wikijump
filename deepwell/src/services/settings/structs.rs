@@ -107,6 +107,7 @@ pub struct SiteSettings {
     pub membership: MembershipSettings,
     pub ban_search_enabled: bool,
     pub forum_enabled: bool,
+    pub mailto_enabled: bool,
 }
 
 impl Default for SiteSettings {
@@ -120,6 +121,7 @@ impl Default for SiteSettings {
             membership: MembershipSettings::default(),
             ban_search_enabled: true,
             forum_enabled: true,
+            mailto_enabled: true,
         }
     }
 }
@@ -409,6 +411,7 @@ mod tests {
                 membership: MembershipSettings::default(),
                 ban_search_enabled: true,
                 forum_enabled: true,
+                mailto_enabled: true,
             }
         );
     }

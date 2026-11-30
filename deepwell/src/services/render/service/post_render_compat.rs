@@ -1,6 +1,7 @@
 use super::{
     RenderProtectionBundle, RenderService, WIKIDOT_EMAIL_CLASS_SPAN_REGEX,
-    WIKIDOT_OBFUSCATED_EMAIL_BODY_REGEX, WIKIDOT_RECOVERABLE_REVERSED_EMAIL_BODY_REGEX,
+    WIKIDOT_EMAIL_SPAN_REGEX, WIKIDOT_OBFUSCATED_EMAIL_BODY_REGEX,
+    WIKIDOT_RECOVERABLE_REVERSED_EMAIL_BODY_REGEX, decode_wikidot_email_html_entities,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,6 +58,80 @@ impl RenderService {
         } else {
             None
         }
+    }
+
+    fn decode_wikidot_email_obfuscated_body(body: &str) -> Option<String> {
+        let body = decode_wikidot_email_html_entities(body);
+        let separator = body.find('#')?;
+        if separator == 0 || separator + 1 >= body.len() {
+            return None;
+        }
+
+        let encoded_address = &body[..separator];
+        let mut parts = encoded_address.split('|');
+        let reversed_domain = parts.next()?;
+        let reversed_local = parts.next()?;
+        if parts.next().is_some()
+            || reversed_domain.is_empty()
+            || reversed_local.is_empty()
+        {
+            return None;
+        }
+
+        let local: String = reversed_local.chars().rev().collect();
+        let domain: String = reversed_domain.chars().rev().collect();
+        let address = format!("{local}@{domain}");
+        if !address.contains('@') {
+            return None;
+        }
+
+        let encoded_label = &body[separator + 1..];
+        let label = if encoded_label == encoded_address {
+            address
+        } else {
+            encoded_label.chars().rev().collect()
+        };
+
+        Some(label)
+    }
+
+    pub(in crate::services::render) fn replace_wikidot_email_spans_with_plain_text(
+        html: &str,
+    ) -> String {
+        let html = WIKIDOT_EMAIL_SPAN_REGEX
+            .replace_all(html, |captures: &regex::Captures<'_>| {
+                let visible_email = captures.get(2).map_or("", |m| m.as_str());
+                let visible_email = decode_wikidot_email_html_entities(visible_email);
+                let (email, trailing) =
+                    Self::split_trailing_email_punctuation(&visible_email);
+                format!(
+                    "{}{}",
+                    super::escape_list_pages_html_text(email),
+                    super::escape_list_pages_html_text(trailing),
+                )
+            })
+            .into_owned();
+
+        WIKIDOT_EMAIL_CLASS_SPAN_REGEX
+            .replace_all(&html, |captures: &regex::Captures<'_>| {
+                let body = captures.name("body").map_or("", |mtch| mtch.as_str());
+                if let Some(label) = Self::decode_wikidot_email_obfuscated_body(body) {
+                    super::escape_list_pages_html_text(&label)
+                } else if let Some(recovered) =
+                    Self::recover_reversed_wikidot_email_body(body)
+                {
+                    if let Some(label) =
+                        Self::decode_wikidot_email_obfuscated_body(&recovered)
+                    {
+                        super::escape_list_pages_html_text(&label)
+                    } else {
+                        format!("<span>{body}</span>")
+                    }
+                } else {
+                    format!("<span>{body}</span>")
+                }
+            })
+            .into_owned()
     }
 
     pub(in crate::services::render) fn wikijump_tab_panel_is_hidden(
