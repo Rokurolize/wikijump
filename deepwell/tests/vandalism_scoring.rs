@@ -152,8 +152,10 @@ async fn create_unscored_page(
     user_id: i64,
     wikitext: &str,
 ) -> (i64, i64) {
-    let mut config = VandalismConfig::default();
-    config.enabled = false;
+    let config = VandalismConfig {
+        enabled: false,
+        ..VandalismConfig::default()
+    };
     VandalismConfigService::set(runner.context(), ADMIN_USER_ID, &config, IP_ADDRESS)
         .await
         .unwrap();
@@ -185,8 +187,7 @@ async fn create_unscored_page(
 async fn score(
     runner: &TestRunner,
     site_id: i64,
-    page_id: i64,
-    revision_id: i64,
+    (page_id, revision_id): (i64, i64),
     actor_user_id: i64,
     previous_wikitext: Option<&str>,
     wikitext: &str,
@@ -227,8 +228,7 @@ async fn new_account_near_total_replacement_scores_high() {
     let result = score(
         &runner,
         site_id,
-        page_id,
-        revision_id,
+        (page_id, revision_id),
         actor,
         Some("original line one\noriginal line two"),
         "completely different body\nwith unrelated sentences",
@@ -268,8 +268,7 @@ async fn longstanding_member_edits_score_low_and_staff_scores_lower() {
     let member_score = score(
         &runner,
         site_id,
-        member_page,
-        member_revision,
+        (member_page, member_revision),
         member,
         Some("old text"),
         "old text with one added sentence",
@@ -279,8 +278,7 @@ async fn longstanding_member_edits_score_low_and_staff_scores_lower() {
     let staff_score = score(
         &runner,
         site_id,
-        staff_page,
-        staff_revision,
+        (staff_page, staff_revision),
         staff,
         Some("old text"),
         "old text with one added sentence",
@@ -322,8 +320,7 @@ async fn page_owner_scores_lower_than_stranger() {
     let owner_score = score(
         &runner,
         site_id,
-        owner_page,
-        owner_revision,
+        (owner_page, owner_revision),
         owner,
         Some("shared baseline"),
         replacement,
@@ -333,8 +330,7 @@ async fn page_owner_scores_lower_than_stranger() {
     let stranger_score = score(
         &runner,
         site_id,
-        stranger_page,
-        stranger_revision,
+        (stranger_page, stranger_revision),
         stranger,
         Some("shared baseline"),
         replacement,
@@ -365,8 +361,7 @@ async fn single_tiered_flag_is_below_threshold_but_combination_can_cross() {
     let flag_alone = score(
         &runner,
         site_id,
-        member_page,
-        member_revision,
+        (member_page, member_revision),
         member,
         Some("baseline"),
         "baseline\nwith one added sentence",
@@ -381,8 +376,7 @@ async fn single_tiered_flag_is_below_threshold_but_combination_can_cross() {
     let combined = score(
         &runner,
         site_id,
-        newcomer_page,
-        newcomer_revision,
+        (newcomer_page, newcomer_revision),
         newcomer,
         Some("baseline"),
         "entirely different content",
@@ -551,8 +545,10 @@ async fn disabled_globally_or_per_site_records_no_scores_or_flags() {
     let site_id = site_id(&runner).await;
     let actor = create_user(&runner, "disabled").await;
 
-    let mut config = VandalismConfig::default();
-    config.enabled = false;
+    let config = VandalismConfig {
+        enabled: false,
+        ..VandalismConfig::default()
+    };
     VandalismConfigService::set(runner.context(), ADMIN_USER_ID, &config, IP_ADDRESS)
         .await
         .unwrap();
