@@ -1,0 +1,461 @@
+/*
+ * tests/site_settings_transfer.rs
+ *
+ * DEEPWELL - Wikijump API provider and database manager
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#[macro_use]
+mod common;
+
+use self::common::TestRunner;
+use deepwell::constants::SYSTEM_USER_ID;
+use deepwell::error::prelude::*;
+use deepwell::services::RequestContext;
+use deepwell::services::permission::PermissionService;
+use deepwell::services::role::{
+    GrantUserRoleInput, InternalCreateRoleInput, RoleService, UpdateRolePermissionsInput,
+};
+use deepwell::services::user::{CreateUser, UserService};
+use deepwell::types::{Action, Permission, Reference, Resource, UserType};
+use serde_json::json;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static FIXTURE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn next_n() -> u64 {
+    FIXTURE_COUNTER.fetch_add(1, Ordering::Relaxed)
+}
+
+async fn create_actor(runner: &TestRunner, n: u64, label: &str) -> i64 {
+    UserService::create(
+        runner.context(),
+        CreateUser {
+            user_type: UserType::Regular,
+            name: format!("Settings Transfer {n} {label}"),
+            email: format!("settings-transfer-{n}-{label}@email.com"),
+            locales: vec![String::from("en")],
+            password: String::from("password-fixture"),
+            bypass_filter: true,
+            bypass_email_verification: true,
+            override_user_id: None,
+            passcode: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("failed to create actor")
+    .user_id
+}
+
+async fn grant_site_edit(runner: &TestRunner, site_id: i64, user_id: i64, n: u64) {
+    let role = RoleService::create(
+        runner.context(),
+        InternalCreateRoleInput {
+            site_id,
+            name: format!("Settings Transfer Role {n}"),
+            description: None,
+            is_virtual: false,
+            parent_role_id: None,
+            creating_user_id: SYSTEM_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("failed to create role");
+
+    PermissionService::update_permissions_for_role(
+        runner.context(),
+        UpdateRolePermissionsInput {
+            site_id,
+            role_reference: Reference::Id(role.role_id),
+            expected_role_revision: role.revision,
+            new_permissions: vec![Permission {
+                resource_type: Resource::Site,
+                resource_category: None,
+                action: Action::Edit,
+            }],
+            cascade_removals: false,
+            updating_user_id: SYSTEM_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("failed to set role permissions");
+
+    RoleService::grant_role_to_user(
+        runner.context(),
+        GrantUserRoleInput {
+            site_id,
+            user_id,
+            role_id: role.role_id,
+            assigning_user_id: SYSTEM_USER_ID,
+            expires_at: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("failed to grant role");
+}
+
+fn set_actor(runner: &mut TestRunner, user_id: i64) {
+    runner.set_request_context(RequestContext {
+        user_id: Some(user_id),
+        ..Default::default()
+    });
+}
+
+fn encode_hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[tokio::test]
+async fn settings_transfer_round_trip_and_cross_site_import() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    set_actor(&mut runner, actor);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("settings-xfer-{n}"),
+            "name": format!("Settings Transfer {n}"),
+            "tagline": "before",
+            "description": "desc before",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_id = site.site_id;
+    grant_site_edit(&runner, site_id, actor, n).await;
+
+    let site_info =
+        run_endpoint!(runner, site_get, json!({"site": site_id})).expect("site exists");
+    let initial_revision = site_info.settings.revision;
+
+    run_endpoint!(
+        runner,
+        site_update,
+        json!({
+            "site": site_id,
+            "expected_settings_revision": initial_revision,
+            "user_id": actor,
+            "name": format!("Settings Transfer {n} updated"),
+            "tagline": "after-tagline",
+            "description": "after-description",
+            "google_analytics": {"enabled": false, "profile": ""},
+            "toolbars": {"top": false, "bottom": false, "promote": false},
+            "ban_search_enabled": false,
+            "forum_enabled": true,
+            "mailto_enabled": true,
+            "forum_signatures_enabled": false,
+            "block_cross_site_includes": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let categories = run_endpoint!(runner, category_get_all, json!({"site": site_id}));
+    let default_cat = categories
+        .iter()
+        .find(|c| c.slug == "_default")
+        .expect("default category");
+    let default_cat_id = default_cat.category_id;
+    let default_cat_rev = default_cat.settings_revision;
+
+    run_endpoint!(
+        runner,
+        category_update,
+        json!({
+            "site": site_id,
+            "category": default_cat_id,
+            "expected_settings_revision": default_cat_rev,
+            "user_id": actor,
+            "top_bar_page": "nav:top",
+            "side_bar_page": "nav:side",
+            "rating_enabled": true,
+            "rating_permission": "members",
+            "rating_visibility": "anonymous",
+            "rating_type": "plus",
+            "per_page_discussion": true,
+            "autonumber_enabled": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let export = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_id,
+            "categories": ["general", "page_categories"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let export_bytes: Vec<u8> = export.document.clone().into();
+    let export_text = String::from_utf8(export_bytes.clone()).expect("utf8 toml");
+    assert!(export_text.contains("format = \"wikijump-site-settings\""));
+    assert!(export_text.contains("[general]"));
+    assert!(export_text.contains("[[page_categories]]"));
+
+    let site_info_after =
+        run_endpoint!(runner, site_get, json!({"site": site_id})).expect("site");
+    let revision_after_export = site_info_after.settings.revision;
+
+    run_endpoint!(
+        runner,
+        site_update,
+        json!({
+            "site": site_id,
+            "expected_settings_revision": revision_after_export,
+            "user_id": actor,
+            "name": format!("Settings Transfer {n} changed"),
+            "tagline": "changed-tagline",
+            "ban_search_enabled": true,
+            "forum_signatures_enabled": true,
+            "block_cross_site_includes": false,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let cats_after = run_endpoint!(runner, category_get_all, json!({"site": site_id}));
+    let default_after = cats_after
+        .iter()
+        .find(|c| c.slug == "_default")
+        .expect("default");
+    run_endpoint!(
+        runner,
+        category_update,
+        json!({
+            "site": site_id,
+            "category": default_cat_id,
+            "expected_settings_revision": default_after.settings_revision,
+            "user_id": actor,
+            "top_bar_page": null,
+            "rating_enabled": false,
+            "autonumber_enabled": false,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(&export_bytes),
+            "categories": ["general", "page_categories"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import.error.is_none(),
+        "import should succeed: {:?}",
+        import.error
+    );
+    assert_eq!(import.applied_categories.len(), 2);
+    let snapshot: Vec<u8> = import.snapshot.clone().into();
+    assert!(!snapshot.is_empty());
+
+    let restored =
+        run_endpoint!(runner, site_get, json!({"site": site_id})).expect("site");
+    assert_eq!(restored.site.name, format!("Settings Transfer {n} updated"));
+    assert_eq!(restored.site.tagline, "after-tagline");
+    assert_eq!(restored.site.description, "after-description");
+    assert!(!restored.settings.ban_search_enabled);
+    assert!(!restored.settings.forum_signatures_enabled);
+    assert!(restored.settings.block_cross_site_includes);
+
+    let restored_cats = run_endpoint!(runner, category_get_all, json!({"site": site_id}));
+    let restored_default = restored_cats
+        .iter()
+        .find(|c| c.slug == "_default")
+        .expect("default");
+    assert_eq!(restored_default.top_bar_page.as_deref(), Some("nav:top"));
+    assert_eq!(restored_default.side_bar_page.as_deref(), Some("nav:side"));
+    assert_eq!(restored_default.rating_enabled, Some(true));
+    assert_eq!(
+        restored_default.rating_permission.as_deref(),
+        Some("members")
+    );
+    assert_eq!(
+        restored_default.rating_visibility.as_deref(),
+        Some("anonymous")
+    );
+    assert_eq!(restored_default.rating_type.as_deref(), Some("plus"));
+    assert_eq!(restored_default.per_page_discussion, Some(true));
+    assert!(restored_default.autonumber_enabled);
+
+    let site2 = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("settings-xfer2-{n}"),
+            "name": format!("Settings Transfer 2 {n}"),
+            "tagline": "other",
+            "description": "other",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    grant_site_edit(&runner, site2.site_id, actor, n + 1000).await;
+    let import2 = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site2.site_id,
+            "document": encode_hex_bytes(&export_bytes),
+            "categories": ["general", "page_categories"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import2.error.is_none(),
+        "cross-site import should succeed: {:?}",
+        import2.error
+    );
+    let restored2 =
+        run_endpoint!(runner, site_get, json!({"site": site2.site_id})).expect("site2");
+    assert_eq!(restored2.site.tagline, "after-tagline");
+    assert!(!restored2.settings.ban_search_enabled);
+}
+
+#[tokio::test]
+async fn settings_transfer_requires_site_edit_permission() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let owner = create_actor(&runner, n, "owner").await;
+    let other = create_actor(&runner, n, "other").await;
+    set_actor(&mut runner, owner);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("settings-xfer-auth-{n}"),
+            "name": format!("Settings Transfer Auth {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    set_actor(&mut runner, other);
+    let export_err = run_endpoint_err!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site.site_id,
+            "categories": ["general"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(export_err, ErrorType::PermissionDenied);
+
+    let import_err = run_endpoint_err!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site.site_id,
+            "document": encode_hex_bytes(b"format = \"wikijump-site-settings\"\nversion = 1\n"),
+            "categories": ["general"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(import_err, ErrorType::PermissionDenied);
+}
+
+#[tokio::test]
+async fn settings_transfer_import_is_all_or_nothing() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    set_actor(&mut runner, actor);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("settings-xfer-atomic-{n}"),
+            "name": format!("Settings Transfer Atomic {n}"),
+            "tagline": "original-tagline",
+            "description": "original-description",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_id = site.site_id;
+    grant_site_edit(&runner, site_id, actor, n).await;
+
+    let export = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_id,
+            "categories": ["general", "page_categories"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let export_bytes: Vec<u8> = export.document.clone().into();
+    let mut bad_doc = String::from_utf8(export_bytes).expect("utf8");
+    let needle = "slug = \"_default\"";
+    let pos = bad_doc.find(needle).expect("_default category in export");
+    let insert_at = bad_doc[pos..]
+        .find("\nautonumber_enabled")
+        .map(|i| pos + i)
+        .expect("autonumber_enabled");
+    bad_doc.insert_str(
+        insert_at,
+        &format!("\ntemplate_page = \"template:does-not-exist-{n}\""),
+    );
+
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(bad_doc.as_bytes()),
+            "categories": ["general", "page_categories"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    assert!(import.error.is_some(), "import should fail");
+    assert_eq!(import.applied_categories.len(), 0);
+    assert_eq!(import.failed_category.as_deref(), Some("page_categories"));
+    assert!(import.failed_field.is_some());
+    let snapshot: Vec<u8> = import.snapshot.clone().into();
+    let snapshot_text = String::from_utf8(snapshot).expect("snapshot utf8");
+    assert!(snapshot_text.contains("original-tagline"));
+
+    let after = run_endpoint!(runner, site_get, json!({"site": site_id})).expect("site");
+    assert_eq!(after.site.tagline, "original-tagline");
+    assert_eq!(after.site.name, format!("Settings Transfer Atomic {n}"));
+}

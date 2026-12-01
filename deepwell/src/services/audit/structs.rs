@@ -154,6 +154,16 @@ pub enum AuditEvent<'a> {
         previous_fields: PageCategoryFields<'a>,
         changed_fields: PageCategoryFields<'a>,
     },
+    SiteSettingsExport {
+        site_id: i64,
+        user_id: i64,
+        categories: Vec<String>,
+    },
+    SiteSettingsImport {
+        site_id: i64,
+        user_id: i64,
+        categories: Vec<String>,
+    },
     SiteBanCreate {
         site_id: i64,
         user_id: i64,
@@ -688,6 +698,46 @@ impl<'a> AuditEvent<'a> {
                     extra_id_2: None,
                     extra_string_1: Some(Cow::Owned(previous_fields_json)),
                     extra_string_2: Some(Cow::Owned(changed_fields_json)),
+                    extra_number: None,
+                }
+            }
+            AuditEvent::SiteSettingsExport {
+                site_id,
+                user_id,
+                ref categories,
+            } => {
+                let categories_json =
+                    serde_json::to_string(categories).or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "site_settings.export",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id: Some(site_id),
+                    page_id: None,
+                    extra_id_1: None,
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(categories_json)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
+            AuditEvent::SiteSettingsImport {
+                site_id,
+                user_id,
+                ref categories,
+            } => {
+                let categories_json =
+                    serde_json::to_string(categories).or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "site_settings.import",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id: Some(site_id),
+                    page_id: None,
+                    extra_id_1: None,
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(categories_json)),
+                    extra_string_2: None,
                     extra_number: None,
                 }
             }
@@ -2224,6 +2274,36 @@ mod tests {
         assert!(changed["side_bar_page"].is_null());
         assert_eq!(changed["template_page_id"], 24);
         assert_eq!(changed["license"], "cc-by-3.0");
+    }
+
+    #[test]
+    fn extracts_site_settings_transfer_events() {
+        let raw = extract(AuditEvent::SiteSettingsExport {
+            site_id: 21,
+            user_id: 22,
+            categories: vec![String::from("general"), String::from("page_categories")],
+        });
+        assert_event_type(&raw, "site_settings.export");
+        assert_eq!(raw.site_id, Some(21));
+        assert_eq!(raw.user_id, Some(22));
+        let categories: serde_json::Value =
+            serde_json::from_str(raw.extra_string_1.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            categories,
+            serde_json::json!(["general", "page_categories"])
+        );
+
+        let raw = extract(AuditEvent::SiteSettingsImport {
+            site_id: 21,
+            user_id: 22,
+            categories: vec![String::from("general")],
+        });
+        assert_event_type(&raw, "site_settings.import");
+        assert_eq!(raw.site_id, Some(21));
+        assert_eq!(raw.user_id, Some(22));
+        let categories: serde_json::Value =
+            serde_json::from_str(raw.extra_string_1.as_deref().unwrap()).unwrap();
+        assert_eq!(categories, serde_json::json!(["general"]));
     }
 
     #[test]

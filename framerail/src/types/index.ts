@@ -113,6 +113,28 @@ export interface Locales {
   "admin-filters.severity-block": string
   "admin-filters.severity-flag": string
   "admin-filters.public-reason": string
+  "admin-settings-transfer": string
+  "admin-settings-transfer.heading": string
+  "admin-settings-transfer.description": string
+  "admin-settings-transfer.export-heading": string
+  "admin-settings-transfer.export-description": string
+  "admin-settings-transfer.export-download": string
+  "admin-settings-transfer.import-heading": string
+  "admin-settings-transfer.import-description": string
+  "admin-settings-transfer.import-file": string
+  "admin-settings-transfer.import-categories": string
+  "admin-settings-transfer.import-confirm": string
+  "admin-settings-transfer.import-confirm-detail": string
+  "admin-settings-transfer.import-submit": string
+  "admin-settings-transfer.importing": string
+  "admin-settings-transfer.import-success": string
+  "admin-settings-transfer.import-failed": string
+  "admin-settings-transfer.download-snapshot": string
+  "admin-settings-transfer.category-general": string
+  "admin-settings-transfer.category-page-categories": string
+  "admin-settings-transfer.category-not-in-file": string
+  "admin-settings-transfer.error-no-categories": string
+  "admin-settings-transfer.error-import-failed": string
   "admin-audit": string
   "admin-review.heading": string
   "admin-review.description": string

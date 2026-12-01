@@ -4,6 +4,7 @@
   import AuditLogSettings from "./AuditLogSettings.svelte"
   import AutonumberSettings from "./AutonumberSettings.svelte"
   import BackupSettings from "./BackupSettings.svelte"
+  import SiteSettingsTransfer from "./SiteSettingsTransfer.svelte"
   import BlocksSettings from "./BlocksSettings.svelte"
   import CloneSettings from "./CloneSettings.svelte"
   import CustomDomainSettings from "./CustomDomainSettings.svelte"
@@ -32,6 +33,7 @@
 
 <SiteSettings {data} />
 <BackupSettings />
+<SiteSettingsTransfer {data} />
 <CloneSettings />
 <AccessPolicySettings {data} />
 <LayoutSettings {data} />
