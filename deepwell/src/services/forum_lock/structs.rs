@@ -19,6 +19,8 @@
  */
 
 use crate::types::PageLockType;
+use serde::Deserialize;
+use std::net::IpAddr;
 use time::OffsetDateTime;
 
 #[derive(Debug, Clone)]
@@ -50,4 +52,42 @@ pub struct CreateForumGroupLockInput {
     pub expires_at: Option<OffsetDateTime>,
     pub from_wikidot: bool,
     pub lock_type: PageLockType,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct LockForumCategoryRpcInput {
+    pub forum_category_id: i64,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub from_wikidot: bool,
+    pub lock_type: PageLockType,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct UnlockForumCategoryRpcInput {
+    pub forum_category_id: i64,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct LockForumGroupRpcInput {
+    pub forum_group_id: i64,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub from_wikidot: bool,
+    pub lock_type: PageLockType,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct UnlockForumGroupRpcInput {
+    pub forum_group_id: i64,
+    pub ip_address: IpAddr,
 }
