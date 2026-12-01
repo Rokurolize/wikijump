@@ -27,6 +27,9 @@ mod page_modules;
 #[path = "page/metadata_overrides.rs"]
 mod metadata_overrides;
 
+#[path = "page/header_overrides.rs"]
+mod header_overrides;
+
 #[path = "page/preview_module.rs"]
 mod preview_module;
 

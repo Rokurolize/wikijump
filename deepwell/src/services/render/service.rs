@@ -1379,6 +1379,8 @@ impl RenderService {
             preview: None,
             override_title: None,
             override_description: None,
+            override_header_main: None,
+            override_header_sub: None,
         })
     }
 

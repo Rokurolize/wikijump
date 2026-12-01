@@ -50,6 +50,10 @@ pub struct Model {
     pub override_title: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub override_description: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub override_header_main: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub override_header_sub: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

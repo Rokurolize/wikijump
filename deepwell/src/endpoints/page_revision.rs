@@ -314,6 +314,8 @@ async fn filter_and_populate_revision(
         preview: _,
         override_title: _,
         override_description: _,
+        override_header_main: _,
+        override_header_sub: _,
     } = model;
 
     let author = match (author, anonymous_author_ip) {

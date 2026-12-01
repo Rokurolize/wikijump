@@ -6,7 +6,11 @@ export type WikidotChromeViewData = {
     from_wikidot?: boolean | null
   } | null
   page?: { from_wikidot?: boolean | null } | null
-  page_revision?: { from_wikidot?: boolean | null } | null
+  page_revision?: {
+    from_wikidot?: boolean | null
+    override_header_main?: string | null
+    override_header_sub?: string | null
+  } | null
   wikidot_snapshot?: { source_site?: string | null } | null
   user_session?: {
     user?: { name?: string | null; slug?: string | null } | null
@@ -30,6 +34,9 @@ export const shouldUseSandboxWikidotChrome = (
 export const resolveWikidotSiteTitle = (
   data: WikidotChromeViewData | null | undefined
 ): string | null | undefined => {
+  const override = data?.page_revision?.override_header_main
+  if (override !== null && override !== undefined) return override
+
   if (shouldUseSandboxWikidotChrome(data)) return "Sandbox For Codex"
 
   return data?.site?.name
@@ -38,6 +45,9 @@ export const resolveWikidotSiteTitle = (
 export const resolveWikidotSiteTagline = (
   data: WikidotChromeViewData | null | undefined
 ): string | null | undefined => {
+  const override = data?.page_revision?.override_header_sub
+  if (override !== null && override !== undefined) return override
+
   if (shouldUseSandboxWikidotChrome(data)) return null
 
   return data?.site?.tagline
