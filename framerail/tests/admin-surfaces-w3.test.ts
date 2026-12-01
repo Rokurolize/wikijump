@@ -305,6 +305,7 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
       "member_list",
       "audit_log_list",
       "audit_monitor_list",
+      "forum_structure_get",
       "get_decorated_role_permissions",
       "filter_list",
       "moderation_review_list"
