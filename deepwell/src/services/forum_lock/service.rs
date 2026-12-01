@@ -31,9 +31,9 @@ use crate::models::forum_group::Entity as ForumGroup;
 use crate::models::forum_group_lock::{
     self, Entity as ForumGroupLock, Model as ForumGroupLockModel,
 };
-use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::PermissionService;
 use crate::services::ServiceContext;
+use crate::services::audit::{AuditEvent, AuditService};
 use crate::utils::now;
 use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
 use std::net::IpAddr;
@@ -62,7 +62,7 @@ impl ForumLockService {
             })
     }
 
-    async fn active_category_lock(
+    pub async fn active_category_lock(
         ctx: &ServiceContext<'_>,
         forum_category_id: i64,
     ) -> Result<Option<ForumCategoryLockModel>> {
@@ -95,7 +95,7 @@ impl ForumLockService {
         Ok(lock)
     }
 
-    async fn active_group_lock(
+    pub async fn active_group_lock(
         ctx: &ServiceContext<'_>,
         forum_group_id: i64,
     ) -> Result<Option<ForumGroupLockModel>> {
@@ -206,19 +206,32 @@ impl ForumLockService {
         if !Self::can_bypass_forum_lock(ctx, site_id, user_id).await? {
             bail!(Error::new("permission denied", ErrorType::PermissionDenied));
         }
-        // Remove existing active lock if any
         if let Some(existing) = Self::active_category_lock(ctx, forum_category_id).await?
         {
-            let mut am: forum_category_lock::ActiveModel = existing.into();
+            let mut am: forum_category_lock::ActiveModel = existing.clone().into();
             am.deleted_at = Set(Some(now()));
             am.updated_at = Set(Some(now()));
             am.update(txn).await.or_raise(make_error)?;
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::ForumCategoryLockRemove {
+                    user_id,
+                    site_id,
+                    forum_category_id,
+                    forum_category_lock_id: existing.forum_category_lock_id,
+                    lock_type: existing.lock_type,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
         }
+        let lock_type = input.lock_type.to_string();
         let model = forum_category_lock::ActiveModel {
             forum_category_id: Set(forum_category_id),
             user_id: Set(user_id),
             reason: Set(input.reason),
-            lock_type: Set(input.lock_type.to_string()),
+            lock_type: Set(lock_type.clone()),
             expires_at: Set(input.expires_at),
             from_wikidot: Set(input.from_wikidot),
             allow_new_posts: Set(false),
@@ -228,6 +241,19 @@ impl ForumLockService {
             ..Default::default()
         };
         let lock = model.insert(txn).await.or_raise(make_error)?;
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::ForumCategoryLockCreate {
+                user_id,
+                site_id,
+                forum_category_id,
+                forum_category_lock_id: lock.forum_category_lock_id,
+                lock_type,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
         Ok(lock)
     }
 
@@ -236,6 +262,7 @@ impl ForumLockService {
         site_id: i64,
         user_id: i64,
         forum_category_id: i64,
+        ip_address: IpAddr,
     ) -> Result<Option<ForumCategoryLockModel>> {
         let txn = ctx.transaction();
         let make_error = || {
@@ -266,6 +293,19 @@ impl ForumLockService {
             am.deleted_at = Set(Some(now()));
             am.updated_at = Set(Some(now()));
             let updated = am.update(txn).await.or_raise(make_error)?;
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::ForumCategoryLockRemove {
+                    user_id,
+                    site_id,
+                    forum_category_id,
+                    forum_category_lock_id: existing.forum_category_lock_id,
+                    lock_type: existing.lock_type,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
             Ok(Some(updated))
         } else {
             Ok(None)
@@ -278,6 +318,7 @@ impl ForumLockService {
         user_id: i64,
         forum_group_id: i64,
         input: CreateForumGroupLockInput,
+        ip_address: IpAddr,
     ) -> Result<ForumGroupLockModel> {
         let txn = ctx.transaction();
         let make_error = || {
@@ -301,16 +342,30 @@ impl ForumLockService {
             bail!(Error::new("permission denied", ErrorType::PermissionDenied));
         }
         if let Some(existing) = Self::active_group_lock(ctx, forum_group_id).await? {
-            let mut am: forum_group_lock::ActiveModel = existing.into();
+            let mut am: forum_group_lock::ActiveModel = existing.clone().into();
             am.deleted_at = Set(Some(now()));
             am.updated_at = Set(Some(now()));
             am.update(txn).await.or_raise(make_error)?;
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::ForumGroupLockRemove {
+                    user_id,
+                    site_id,
+                    forum_group_id,
+                    forum_group_lock_id: existing.forum_group_lock_id,
+                    lock_type: existing.lock_type,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
         }
+        let lock_type = input.lock_type.to_string();
         let model = forum_group_lock::ActiveModel {
             forum_group_id: Set(forum_group_id),
             user_id: Set(user_id),
             reason: Set(input.reason),
-            lock_type: Set(input.lock_type.to_string()),
+            lock_type: Set(lock_type.clone()),
             expires_at: Set(input.expires_at),
             from_wikidot: Set(input.from_wikidot),
             allow_new_posts: Set(false),
@@ -320,6 +375,19 @@ impl ForumLockService {
             ..Default::default()
         };
         let lock = model.insert(txn).await.or_raise(make_error)?;
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::ForumGroupLockCreate {
+                user_id,
+                site_id,
+                forum_group_id,
+                forum_group_lock_id: lock.forum_group_lock_id,
+                lock_type,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
         Ok(lock)
     }
 
@@ -328,6 +396,7 @@ impl ForumLockService {
         site_id: i64,
         user_id: i64,
         forum_group_id: i64,
+        ip_address: IpAddr,
     ) -> Result<Option<ForumGroupLockModel>> {
         let txn = ctx.transaction();
         let make_error = || {
@@ -355,6 +424,19 @@ impl ForumLockService {
             am.deleted_at = Set(Some(now()));
             am.updated_at = Set(Some(now()));
             let updated = am.update(txn).await.or_raise(make_error)?;
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::ForumGroupLockRemove {
+                    user_id,
+                    site_id,
+                    forum_group_id,
+                    forum_group_lock_id: existing.forum_group_lock_id,
+                    lock_type: existing.lock_type,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
             Ok(Some(updated))
         } else {
             Ok(None)

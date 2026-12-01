@@ -59,7 +59,7 @@ pub struct LockForumCategoryRpcInput {
     pub forum_category_id: i64,
     #[serde(default)]
     pub reason: Option<String>,
-    #[serde(with = "time::serde::rfc3339::option")]
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub expires_at: Option<OffsetDateTime>,
     #[serde(default)]
     pub from_wikidot: bool,
@@ -78,7 +78,7 @@ pub struct LockForumGroupRpcInput {
     pub forum_group_id: i64,
     #[serde(default)]
     pub reason: Option<String>,
-    #[serde(with = "time::serde::rfc3339::option")]
+    #[serde(default, with = "time::serde::rfc3339::option")]
     pub expires_at: Option<OffsetDateTime>,
     #[serde(default)]
     pub from_wikidot: bool,

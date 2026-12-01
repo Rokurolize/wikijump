@@ -2705,4 +2705,75 @@ mod tests {
         assert_eq!(raw.extra_string_1.as_deref(), Some("site"));
         assert_eq!(raw.extra_string_2, None);
     }
+
+    #[test]
+    fn extracts_forum_tier_lock_events() {
+        let raw = extract(AuditEvent::ForumCategoryLockCreate {
+            user_id: 80,
+            site_id: 81,
+            forum_category_id: 82,
+            forum_category_lock_id: 83,
+            lock_type: "permission-only".to_owned(),
+        });
+        assert_event_type(&raw, "forum_category_lock.create");
+        assert_eq!(raw.user_id, Some(80));
+        assert_eq!(raw.site_id, Some(81));
+        assert_eq!(raw.page_id, None);
+        assert_eq!(raw.extra_id_1, Some(82));
+        assert_eq!(raw.extra_id_2, Some(83));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("permission-only"));
+        assert_eq!(raw.extra_string_2, None);
+        assert_eq!(raw.extra_number, None);
+
+        let raw = extract(AuditEvent::ForumCategoryLockRemove {
+            user_id: 84,
+            site_id: 81,
+            forum_category_id: 82,
+            forum_category_lock_id: 83,
+            lock_type: "permission-only".to_owned(),
+        });
+        assert_event_type(&raw, "forum_category_lock.remove");
+        assert_eq!(raw.user_id, Some(84));
+        assert_eq!(raw.site_id, Some(81));
+        assert_eq!(raw.page_id, None);
+        assert_eq!(raw.extra_id_1, Some(82));
+        assert_eq!(raw.extra_id_2, Some(83));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("permission-only"));
+        assert_eq!(raw.extra_string_2, None);
+        assert_eq!(raw.extra_number, None);
+
+        let raw = extract(AuditEvent::ForumGroupLockCreate {
+            user_id: 85,
+            site_id: 81,
+            forum_group_id: 86,
+            forum_group_lock_id: 87,
+            lock_type: "wikidot".to_owned(),
+        });
+        assert_event_type(&raw, "forum_group_lock.create");
+        assert_eq!(raw.user_id, Some(85));
+        assert_eq!(raw.site_id, Some(81));
+        assert_eq!(raw.page_id, None);
+        assert_eq!(raw.extra_id_1, Some(86));
+        assert_eq!(raw.extra_id_2, Some(87));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("wikidot"));
+        assert_eq!(raw.extra_string_2, None);
+        assert_eq!(raw.extra_number, None);
+
+        let raw = extract(AuditEvent::ForumGroupLockRemove {
+            user_id: 88,
+            site_id: 81,
+            forum_group_id: 86,
+            forum_group_lock_id: 87,
+            lock_type: "wikidot".to_owned(),
+        });
+        assert_event_type(&raw, "forum_group_lock.remove");
+        assert_eq!(raw.user_id, Some(88));
+        assert_eq!(raw.site_id, Some(81));
+        assert_eq!(raw.page_id, None);
+        assert_eq!(raw.extra_id_1, Some(86));
+        assert_eq!(raw.extra_id_2, Some(87));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("wikidot"));
+        assert_eq!(raw.extra_string_2, None);
+        assert_eq!(raw.extra_number, None);
+    }
 }

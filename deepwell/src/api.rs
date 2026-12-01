@@ -801,6 +801,13 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("forum_category_create", forum_category_create);
     register!("forum_thread_create", forum_thread_create);
 
+    // Forum tier locks
+    register!("forum_category_lock_create", forum_category_lock_create);
+    register!("forum_category_lock_remove", forum_category_lock_remove);
+    register!("forum_group_lock_create", forum_group_lock_create);
+    register!("forum_group_lock_remove", forum_group_lock_remove);
+    register!("forum_structure_get", forum_structure_get);
+
     // Forum posts
     register!("forum_post_create", forum_post_create);
     register!("forum_post_select", forum_post_select);
