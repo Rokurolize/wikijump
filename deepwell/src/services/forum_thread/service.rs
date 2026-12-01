@@ -31,7 +31,8 @@ use crate::models::forum_thread::{
 use crate::models::page::Model as PageModel;
 use crate::services::forum::{CreateForumCategory, CreateForumGroup};
 use crate::services::{
-    ForumService, MutationAuthorization, PermissionService, ServiceContext,
+    ForumLockService, ForumService, MutationAuthorization, PermissionService,
+    ServiceContext,
 };
 use crate::utils::now;
 use pastey::paste;
@@ -193,6 +194,22 @@ impl ForumThreadService {
         }
 
         let category = Self::ensure_page_discussion_category(ctx, page.site_id).await?;
+
+        let lock_status = ForumLockService::check_category_posting_allowed(
+            ctx,
+            category.site_id,
+            category.forum_category_id,
+            category.forum_group_id,
+            user_id,
+        )
+        .await
+        .or_raise(make_error)?;
+        if !lock_status.can_post {
+            bail!(Error::new(
+                "forum category or group is locked",
+                ErrorType::PermissionDenied,
+            ));
+        }
 
         ForumThread::insert(forum_thread::ActiveModel {
             forum_category_id: Set(category.forum_category_id),
@@ -497,6 +514,30 @@ impl ForumThreadService {
                     ErrorType::ForumThread,
                 )
             })?;
+
+        let status = ForumLockService::check_category_posting_allowed(
+            ctx,
+            category.site_id,
+            category.forum_category_id,
+            category.forum_group_id,
+            user_id,
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!(
+                    "failed to check forum tier locks for category ID {}",
+                    forum_category_id,
+                ),
+                ErrorType::ForumCategory,
+            )
+        })?;
+        if !status.can_post {
+            bail!(Error::new(
+                "forum category or group is locked",
+                ErrorType::PermissionDenied,
+            ));
+        }
 
         let txn = ctx.transaction();
         let model = forum_thread::ActiveModel {
