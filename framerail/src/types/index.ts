@@ -74,6 +74,14 @@ export interface Locales {
   "admin-access-policy.cross-site-includes-description": string
   "admin-access-policy.cross-site-includes-label": string
   "admin-access-policy.cross-site-includes-save": string
+  "admin-forum.tier-locks-heading": string
+  "admin-forum.tier-locks-description": string
+  "admin-forum.tier-lock": string
+  "admin-forum.tier-unlock": string
+  "admin-forum.tier-locked": string
+  "admin-forum.tier-reason": string
+  "admin-forum.tier-reason-placeholder": string
+  "admin-forum.tier-no-forums": string
   "admin-filters.heading": string
   "admin-filters.description": string
   "admin-filters.scope": string
