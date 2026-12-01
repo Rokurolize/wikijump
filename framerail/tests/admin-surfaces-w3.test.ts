@@ -191,6 +191,7 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     }
     if (method === "member_remove") return siteBan
     if (method === "site_ban_remove") return siteBan
+    if (method === "forum_structure_get") return []
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
 }
