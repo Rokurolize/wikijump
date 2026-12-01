@@ -246,6 +246,7 @@ export function sanitizeUserData(
       "color_scheme",
       "font_preference",
       "no_redirect",
+      "desktop_notifications_enabled",
       "forum_signature",
       "real_name",
       "gender",

@@ -388,6 +388,7 @@ private-messages =
     .error-subject = 제목을 입력하세요.
     .error-body = 메시지 본문을 입력하세요.
     .error-send = 메시지를 보낼 수 없습니다.
+    .desktop-notification-title = 새 개인 메시지
 site-blocks =
     .heading = 사이트 메시지 차단
     .description = 공식 메시지와 초대를 받고 싶지 않은 사이트를 차단합니다. 사이트의 공개 콘텐츠와 필수 계정·보안 이메일에는 영향을 주지 않습니다.
@@ -413,6 +414,9 @@ user-display-preferences =
   .font-open-dyslexic-note = 이 설치에는 OpenDyslexic이 포함되어 있지 않습니다. 기기에 설치되어 있으면 해당 글꼴을 사용하고, 없으면 넓은 시스템 산세리프 대체 글꼴을 적용합니다.
   .no-redirect = 리디렉션 따르지 않기
   .no-redirect-note = Redirect 모듈이 있는 페이지에서 리디렉션을 따르지 않고 해당 페이지에 머뭅니다. 모든 보기에서 /noredirect/true 를 사용한 것과 같습니다. 페이지에서 /noredirect 옵션을 명시하면 그 보기에는 해당 옵션이 우선합니다.
+  .desktop-notifications = 데스크톱 알림
+  .desktop-notifications-note = 사이트를 이용하는 동안 새 개인 메시지가 도착하면 브라우저 데스크톱 알림을 표시합니다. 페이지 내 토스트와는 별개입니다. 이 설정을 켜면 브라우저가 알림 권한을 요청합니다.
+  .desktop-notifications-denied = 브라우저에서 데스크톱 알림이 차단되어 있습니다. 사용하려면 브라우저 설정에서 이 사이트의 알림을 허용한 뒤 다시 켜세요.
 
 chrome-locale-switcher =
   .label = 표시 언어

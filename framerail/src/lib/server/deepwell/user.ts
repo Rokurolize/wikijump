@@ -38,6 +38,7 @@ export interface UserGetOutput {
   color_scheme?: UserModel["color_scheme"]
   font_preference?: UserModel["font_preference"]
   no_redirect?: UserModel["no_redirect"]
+  desktop_notifications_enabled?: UserModel["desktop_notifications_enabled"]
 }
 
 export async function userGet(
@@ -74,6 +75,7 @@ interface UserEditParams {
   colorScheme?: Optional<UserModel["color_scheme"]>
   fontPreference?: Optional<UserModel["font_preference"]>
   noRedirect?: Optional<boolean>
+  desktopNotificationsEnabled?: Optional<boolean>
   avatar?: Optional<File>
   removeAvatar?: boolean
   forumSignature?: Optional<Nullable<string>>
@@ -94,7 +96,8 @@ const directUserEditFields = [
   ["password", "password"],
   ["colorScheme", "color_scheme"],
   ["fontPreference", "font_preference"],
-  ["noRedirect", "no_redirect"]
+  ["noRedirect", "no_redirect"],
+  ["desktopNotificationsEnabled", "desktop_notifications_enabled"]
 ] as const
 
 const nullableUserEditFields = [

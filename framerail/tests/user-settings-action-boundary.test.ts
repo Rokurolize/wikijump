@@ -23,6 +23,10 @@ const requestEvent = ({
   }
   data.set("expectedUserRevision", "3")
   data.set("signature", "")
+  data.set("colorScheme", "system")
+  data.set("fontPreference", "default")
+  data.set("noRedirect", "false")
+  data.set("desktopNotificationsEnabled", "false")
   if (submittedUser !== undefined) data.set("user", String(submittedUser))
 
   return {
@@ -146,6 +150,7 @@ test("user settings bind persistence to the server session actor", async () => {
         color_scheme: "system",
         font_preference: "default",
         no_redirect: false,
+        desktop_notifications_enabled: false,
         expected_user_revision: 3
       },
       context: {

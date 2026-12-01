@@ -712,6 +712,7 @@ impl UserService {
                 color_scheme: Maybe::Unset,
                 font_preference: Maybe::Unset,
                 no_redirect: Maybe::Unset,
+                desktop_notifications_enabled: Maybe::Unset,
 
                 avatar_uploaded_blob_id: Maybe::Unset,
                 forum_signature: Maybe::Unset,
@@ -1027,6 +1028,11 @@ impl UserService {
                 previous_fields.no_redirect = Maybe::Set(user.no_redirect);
                 changed_fields.no_redirect = Maybe::Set(*value);
             }
+            if let Maybe::Set(value) = &input.desktop_notifications_enabled {
+                previous_fields.desktop_notifications_enabled =
+                    Maybe::Set(user.desktop_notifications_enabled);
+                changed_fields.desktop_notifications_enabled = Maybe::Set(*value);
+            }
             add_changed_field!(ref real_name);
             add_changed_field!(ref gender);
             add_changed_field!(move birthday);
@@ -1242,6 +1248,12 @@ impl UserService {
 
         if let Maybe::Set(no_redirect) = input.no_redirect {
             model.no_redirect = Set(no_redirect);
+        }
+
+        if let Maybe::Set(desktop_notifications_enabled) =
+            input.desktop_notifications_enabled
+        {
+            model.desktop_notifications_enabled = Set(desktop_notifications_enabled);
         }
 
         if let Maybe::Set(real_name) = input.real_name {

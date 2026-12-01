@@ -1208,6 +1208,7 @@ export const toArticleViewResult = (page: FixturePage, siteId = 6000005) => ({
         parent: null,
         tags: null,
         no_redirect: false,
+        desktop_notifications_enabled: false,
         no_render: false,
         debug: false,
         rerender: false,

@@ -389,6 +389,7 @@ mod user_session_tests {
             color_scheme: crate::types::UserColorScheme::System,
             font_preference: crate::types::UserFontPreference::Default,
             no_redirect: false,
+            desktop_notifications_enabled: false,
             avatar_s3_hash: None,
             forum_signature: None,
             real_name: None,

@@ -138,7 +138,9 @@ export const handleSiteRpc = ({
                     locales: [...fixtureState.authenticatedUser.locales],
                     color_scheme: fixtureState.authenticatedUser.color_scheme,
                     font_preference: fixtureState.authenticatedUser.font_preference,
-                    no_redirect: fixtureState.authenticatedUser.no_redirect
+                    no_redirect: fixtureState.authenticatedUser.no_redirect,
+                    desktop_notifications_enabled:
+                      fixtureState.authenticatedUser.desktop_notifications_enabled
                   }
                 }
               : contactSession

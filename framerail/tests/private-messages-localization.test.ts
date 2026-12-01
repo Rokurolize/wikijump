@@ -33,7 +33,8 @@ const expectedAttributes = [
   "error-recipient-imported",
   "error-subject",
   "error-body",
-  "error-send"
+  "error-send",
+  "desktop-notification-title"
 ]
 
 function privateMessageAttributes(locale: string) {

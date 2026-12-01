@@ -388,6 +388,7 @@ private-messages =
     .error-subject = Wpisz temat.
     .error-body = Wpisz treść wiadomości.
     .error-send = Nie można wysłać wiadomości.
+    .desktop-notification-title = Nowa prywatna wiadomość
 site-blocks =
     .heading = Blokady wiadomości witryn
     .description = Zablokuj witryny, których oficjalnych wiadomości i zaproszeń nie chcesz otrzymywać. Nie wpływa to na publiczne treści witryny ani na niezbędne wiadomości e-mail dotyczące konta lub bezpieczeństwa.
@@ -413,6 +414,9 @@ user-display-preferences =
   .font-open-dyslexic-note = Ta instalacja nie zawiera czcionki OpenDyslexic. Jeżeli jest zainstalowana na urządzeniu, zostanie użyta; w przeciwnym razie zastosowana zostanie szeroka systemowa czcionka bezszeryfowa.
   .no-redirect = Nie podążaj za przekierowaniami
   .no-redirect-note = Pozostań na stronach zawierających moduł Redirect zamiast podążać za przekierowaniem, tak jakby /noredirect/true było używane przy każdym wyświetleniu. Jawnie określona opcja /noredirect na stronie nadal ma pierwszeństwo w tym wyświetleniu.
+  .desktop-notifications = Powiadomienia na pulpicie
+  .desktop-notifications-note = Pokazuj powiadomienie pulpitu przeglądarki, gdy podczas korzystania z witryny nadejdzie nowa prywatna wiadomość. To ustawienie jest niezależne od powiadomień w obrębie strony. Po włączeniu przeglądarka poprosi o uprawnienie.
+  .desktop-notifications-denied = Powiadomienia na pulpicie są zablokowane w przeglądarce. Aby z nich korzystać, zezwól na powiadomienia dla tej witryny w ustawieniach przeglądarki, a następnie włącz tę opcję ponownie.
 
 chrome-locale-switcher =
   .label = Język interfejsu
