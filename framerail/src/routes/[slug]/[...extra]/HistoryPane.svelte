@@ -914,12 +914,12 @@
   }
 
   #revision-list {
+    box-sizing: border-box;
     width: 100%;
-    max-width: 100%;
     min-width: 0;
+    max-width: 100%;
     overflow-x: auto;
     overscroll-behavior-x: contain;
-    box-sizing: border-box;
   }
 
   .revision-diff-panel {
@@ -938,16 +938,16 @@
   }
 
   .revision-diff {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
     padding: 0.75rem;
     margin-top: 0.75rem;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
     overflow: auto;
-    box-sizing: border-box;
-    white-space: pre-wrap !important;
-    overflow-wrap: anywhere !important;
     word-break: normal;
+    overflow-wrap: anywhere !important;
+    white-space: pre-wrap !important;
 
     .revision-diff-line {
       display: block;
@@ -963,10 +963,10 @@
   }
 
   :global(#action-area pre.revision-diff > .revision-diff-line) {
-    white-space: pre-wrap !important;
-    overflow-wrap: anywhere !important;
-    max-width: 100%;
     box-sizing: border-box;
+    max-width: 100%;
+    overflow-wrap: anywhere !important;
+    white-space: pre-wrap !important;
   }
 
   :global(#action-area .revision-diff .revision-diff-line.added) {

@@ -503,8 +503,8 @@
     display: flex;
     flex-direction: column;
     gap: 0.25em;
-    margin: 0;
     padding: 0;
+    margin: 0;
     list-style: none;
   }
 

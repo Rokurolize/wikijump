@@ -79,6 +79,11 @@ admin-mailto =
   .enabled-description = Określa, czy wykryte adresy e-mail w tej witrynie mają być zamieniane na klikalne linki mailto. Jawnie zapisane przez autorów linki mailto nie są zmieniane.
   .enabled-toggle = Zamieniaj wykryte adresy e-mail na linki mailto
   .enabled-submit = Zapisz ustawienia linków e-mail
+admin-access-policy =
+  .cross-site-includes-heading = Dołączanie między witrynami
+  .cross-site-includes-description = Kontroluj, czy inne witryny mogą osadzać strony z tej witryny za pomocą dołączania między witrynami.
+  .cross-site-includes-label = Blokuj dołączanie stron tej witryny przez inne witryny
+  .cross-site-includes-save = Zapisz
 
 admin-filters =
     .heading = Filtry treści

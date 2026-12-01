@@ -383,10 +383,10 @@
   }
 
   .member-role-designation-label {
-    margin-left: 0.25rem;
     padding: 0 0.25rem;
-    color: #294f83;
+    margin-left: 0.25rem;
     font-size: 0.85em;
+    color: #294f83;
     border: 1px solid currentcolor;
     border-radius: 0.25rem;
   }

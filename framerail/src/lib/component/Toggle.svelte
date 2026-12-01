@@ -129,8 +129,8 @@
   }
 
   .toggleinput-handle {
-    fill: #fff;
     cx: 32px;
+    fill: #fff;
 
     @include tolerates-motion {
       transition:

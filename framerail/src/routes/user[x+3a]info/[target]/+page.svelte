@@ -93,7 +93,7 @@
 
         {#if data.contactControl.state !== "self"}
           {#if data.contactControl.state === "none"}
-            <form method="POST" action="?/contact" style="display: inline">
+            <form method="POST" action="?/contact" style:display="inline">
               <input type="hidden" name="targetUserId" value={data.user.userId} />
               <button
                 class="btn btn-default btn-xs"
@@ -195,7 +195,7 @@
       </p>
       <form method="POST" action="?/report">
         <input type="hidden" name="targetUserId" value={reportTarget.userId} />
-        <p id="flag-user-options-flag" style="text-align: center">
+        <p id="flag-user-options-flag" style:text-align="center">
           <span class="flag-user-ok btn btn-success">This user is OK</span>
           <button class="flag-user-abusive btn btn-default" type="submit"
             >This user is abusive</button

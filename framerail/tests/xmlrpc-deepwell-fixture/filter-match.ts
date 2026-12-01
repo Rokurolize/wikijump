@@ -9,7 +9,7 @@ const regexFromFilter = (source: string): RegExp => {
   return new RegExp(source, "u")
 }
 
-export const pageFilterMatches = (texts: Array<string | null | undefined>) =>
+export const pageFilterMatches = (texts: (string | null | undefined)[]) =>
   fixtureState.filters.filter((filter) => {
     if (filter.deleted_at) return false
     if (!filter.affects_page) return false
@@ -40,7 +40,7 @@ export const canBypassFilters = (token: string | string[] | undefined) =>
 export const recordFilterAudit = (
   eventType: "filter.violation" | "filter.override" | "filter.flag",
   token: string | string[] | undefined,
-  matches: Array<Record<string, any>>,
+  matches: Record<string, any>[],
   field: string
 ) => {
   fixtureState.filterAuditEvents.push({
@@ -54,7 +54,7 @@ export const recordFilterAudit = (
 }
 
 export const recordContentFlagReview = (
-  matches: Array<Record<string, any>>,
+  matches: Record<string, any>[],
   objectType: string,
   objectId: string,
   submittedValue: string

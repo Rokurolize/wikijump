@@ -1330,6 +1330,7 @@ mod tests {
             forum_enabled: true,
             mailto_enabled: true,
             forum_signatures_enabled: true,
+            block_cross_site_includes: false,
             membership_by_password: by_password,
             membership_password_hash: None,
             promote_on_other_sites: false,

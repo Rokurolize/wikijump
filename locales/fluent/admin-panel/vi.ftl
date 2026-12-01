@@ -79,6 +79,11 @@ admin-mailto =
   .enabled-description = Kiểm soát việc các địa chỉ email được phát hiện trên trang web này có được chuyển thành liên kết mailto có thể nhấp hay không. Các liên kết mailto do tác giả viết rõ ràng không bị ảnh hưởng.
   .enabled-toggle = Chuyển các địa chỉ email được phát hiện thành liên kết mailto
   .enabled-submit = Lưu cài đặt liên kết email
+admin-access-policy =
+  .cross-site-includes-heading = Nhúng liên trang
+  .cross-site-includes-description = Kiểm soát việc các trang khác có thể nhúng trang từ trang này bằng nhúng liên trang hay không.
+  .cross-site-includes-label = Chặn nhúng liên trang các trang của trang này
+  .cross-site-includes-save = Lưu
 
 admin-filters =
     .heading = Bộ lọc nội dung

@@ -79,6 +79,11 @@ admin-mailto =
   .enabled-description = このサイトで検出されたメールアドレスをクリック可能な mailto リンクに変換するかどうかを制御します。著者が明示的に記述した mailto リンクには影響しません。
   .enabled-toggle = 検出されたメールアドレスを mailto リンクに変換する
   .enabled-submit = メールリンク設定を保存
+admin-access-policy =
+  .cross-site-includes-heading = クロスサイトインクルード
+  .cross-site-includes-description = 他のサイトがクロスサイトインクルードでこのサイトのページを埋め込めるかどうかを制御します。
+  .cross-site-includes-label = このサイトのページのクロスサイトインクルードをブロックする
+  .cross-site-includes-save = 保存
 
 admin-filters =
     .heading = コンテンツフィルタ

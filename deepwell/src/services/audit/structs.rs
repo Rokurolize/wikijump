@@ -1869,6 +1869,8 @@ pub struct SiteFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub ban_search_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub block_cross_site_includes: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub mailto_enabled: Maybe<bool>,

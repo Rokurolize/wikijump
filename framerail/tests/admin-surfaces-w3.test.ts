@@ -150,8 +150,9 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     if (method === "moderation_review_list") return { items: [], next_cursor: null }
     if (method === "filter_create") return filterRule
     if (method === "filter_update") return filterRule
-    if (method === "filter_delete")
+    if (method === "filter_delete") {
       return { ...filterRule, deleted_at: "2026-02-04T04:05:06Z" }
+    }
     if (method === "filter_restore") return filterRule
     if (method === "get_decorated_role_permissions") return data.role_permissions
     if (method === "session_get") return { user_id: 41 }

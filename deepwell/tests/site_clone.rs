@@ -547,11 +547,12 @@ async fn clone_policy_private_destination_and_cloner_master_admin() {
     site::ActiveModel {
         site_id: Set(source_site_id),
         ban_search_enabled: Set(false),
+        block_cross_site_includes: Set(true),
         ..Default::default()
     }
     .update(runner.context().transaction())
     .await
-    .expect("source ban-search setting fixture should update");
+    .expect("source setting fixture should update");
     let cloner = create_regular_user(&runner, "cloner").await;
     let other_admin = create_regular_user(&runner, "other-admin").await;
     grant_source_admin(&runner, source_site_id, cloner).await;
@@ -577,6 +578,7 @@ async fn clone_policy_private_destination_and_cloner_master_admin() {
         .expect("clone site should exist");
     assert_eq!(clone_site.access_policy, AccessPolicy::Private);
     assert!(!clone_site.ban_search_enabled);
+    assert!(clone_site.block_cross_site_includes);
     assert_eq!(clone_site.master_admin_user_id, Some(cloner));
 
     let clone_admin_role = RoleTable::find()

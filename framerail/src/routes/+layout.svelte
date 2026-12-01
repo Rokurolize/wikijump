@@ -633,9 +633,9 @@
 
   #toasts {
     position: fixed;
-    z-index: 10000;
     right: 1rem;
     bottom: 1rem;
+    z-index: 10000;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
@@ -649,11 +649,11 @@
     align-items: flex-start;
     padding: 0.75rem 1rem;
     color: #111;
+    pointer-events: auto;
     background: #fff7d6;
     border: 1px solid #b79b32;
     border-radius: 4px;
     box-shadow: 0 2px 10px #0004;
-    pointer-events: auto;
   }
 
   .toast-message {
@@ -662,11 +662,11 @@
 
   .toast-close {
     padding: 0;
-    color: inherit;
     font: inherit;
+    color: inherit;
+    cursor: pointer;
     background: transparent;
     border: 0;
-    cursor: pointer;
   }
 
   .odate[class*="time_"]:not(:empty) {
@@ -676,36 +676,36 @@
   $tablet-max-width: 767px;
 
   .user-color-scheme-light {
+    color: var(--wj-text);
     color-scheme: light;
+    background-color: var(--wj-background);
     --wj-text: #111;
     --wj-background: #fff;
     --wj-border: #0006;
     --wj-mild-text: #f0f0f0;
     --wj-accent: #0066cc;
-    color: var(--wj-text);
-    background-color: var(--wj-background);
   }
 
   .user-color-scheme-dark {
+    color: var(--wj-text);
     color-scheme: dark;
+    background-color: var(--wj-background);
     --wj-text: #b6c2cf;
     --wj-background: #222;
     --wj-border: #b6c2cf;
     --wj-mild-text: #bbb;
     --wj-accent: #44aaff;
-    color: var(--wj-text);
-    background-color: var(--wj-background);
   }
 
   body:has(.user-color-scheme-light) {
-    color-scheme: light;
     color: #111 !important;
+    color-scheme: light;
     background-color: #fff !important;
   }
 
   body:has(.user-color-scheme-dark) {
-    color-scheme: dark;
     color: #b6c2cf !important;
+    color-scheme: dark;
     background-color: #222 !important;
   }
 

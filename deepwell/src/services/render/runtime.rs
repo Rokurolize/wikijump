@@ -289,6 +289,10 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                         .await;
                 };
 
+                if site.block_cross_site_includes {
+                    return Ok(None);
+                }
+
                 self.fetch_include_source_from_site(
                     site.site_id,
                     &site.slug,

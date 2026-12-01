@@ -88,6 +88,7 @@ export interface SiteSettings {
   forum_enabled: boolean
   mailto_enabled: boolean
   forum_signatures_enabled: boolean
+  block_cross_site_includes: boolean
 }
 
 export type ThemeSetting =

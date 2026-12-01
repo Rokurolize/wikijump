@@ -161,16 +161,16 @@
   @media (max-width: 600px) {
     #odialog-container.odialog-container .owindow.error {
       box-sizing: border-box;
-      max-width: calc(100vw - 1rem) !important;
       min-width: 0 !important;
+      max-width: calc(100vw - 1rem) !important;
     }
 
     #odialog-container.odialog-container .owindow.error .content,
     #odialog-container.odialog-container .owindow.error .content > *,
     #odialog-container.odialog-container .owindow.error .button-bar {
       box-sizing: border-box;
-      max-width: 100% !important;
       min-width: 0 !important;
+      max-width: 100% !important;
       overflow-wrap: anywhere;
       white-space: normal;
     }

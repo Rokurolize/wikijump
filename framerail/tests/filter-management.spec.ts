@@ -133,7 +133,7 @@ test("an authorized override saves the page and produces audit evidence", async 
 
   await page.waitForURL((url) => url.pathname === `/${slug}`, { timeout: 15000 })
 
-  const auditEvents: Array<Record<string, any>> = await request
+  const auditEvents: Record<string, any>[] = await request
     .get(`${fixtureUrl}/filter-audit-events`)
     .then((response) => response.json())
   expect(

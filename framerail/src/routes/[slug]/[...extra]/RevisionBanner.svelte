@@ -69,14 +69,14 @@
 
 <style lang="scss">
   #page-version-info {
-    margin: 1em 0;
     padding: 0.75em 1em;
+    margin: 1em 0;
     border: 1px solid var(--wikijump-border-color, #ddd);
   }
 
   .revision-banner-heading {
-    font-weight: bold;
     margin-bottom: 0.25em;
+    font-weight: bold;
   }
 
   .revision-banner-attributes {

@@ -159,12 +159,12 @@
 
 <style lang="scss">
   .review-item {
-    border-top: 1px solid #ddd;
     padding: 1rem 0;
+    border-top: 1px solid #ddd;
 
     pre {
-      white-space: pre-wrap;
       overflow-wrap: anywhere;
+      white-space: pre-wrap;
     }
   }
 </style>

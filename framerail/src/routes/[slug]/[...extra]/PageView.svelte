@@ -702,7 +702,7 @@
         {#if data.wikidot_page_info_date}
           {data.wikidot_page_info_date.prefix}<span
             class={data.wikidot_page_info_date.className}
-            style="display: inline;">{data.wikidot_page_info_date.text}</span
+            style:display="inline">{data.wikidot_page_info_date.text}</span
           >
         {:else if data.wikidot_page_info}
           {data.wikidot_page_info}
@@ -725,7 +725,7 @@
         {#if data.wikidot_page_info_date}
           {data.wikidot_page_info_date.prefix}<span
             class={data.wikidot_page_info_date.className}
-            style="display: inline;">{data.wikidot_page_info_date.text}</span
+            style:display="inline">{data.wikidot_page_info_date.text}</span
           >
         {:else if data.wikidot_page_info}
           {data.wikidot_page_info}
@@ -1148,14 +1148,14 @@
   @use "./page";
 
   .content-warning-notice {
+    display: flex;
+    gap: 1rem;
     align-items: center;
+    padding: 0.5rem 0.75rem;
+    margin: 0.75rem 0;
     background: #fff7d6;
     border: 1px solid #b89b38;
     border-radius: 0.25rem;
-    display: flex;
-    gap: 1rem;
-    margin: 0.75rem 0;
-    padding: 0.5rem 0.75rem;
   }
 
   .content-warning-notice p {

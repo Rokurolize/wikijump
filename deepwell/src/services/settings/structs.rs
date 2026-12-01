@@ -109,6 +109,7 @@ pub struct SiteSettings {
     pub forum_enabled: bool,
     pub mailto_enabled: bool,
     pub forum_signatures_enabled: bool,
+    pub block_cross_site_includes: bool,
 }
 
 impl Default for SiteSettings {
@@ -124,6 +125,7 @@ impl Default for SiteSettings {
             forum_enabled: true,
             mailto_enabled: true,
             forum_signatures_enabled: true,
+            block_cross_site_includes: false,
         }
     }
 }
@@ -415,6 +417,7 @@ mod tests {
                 forum_enabled: true,
                 mailto_enabled: true,
                 forum_signatures_enabled: true,
+                block_cross_site_includes: false,
             }
         );
     }
