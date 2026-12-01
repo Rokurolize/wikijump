@@ -76,6 +76,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
 import time
 
 
@@ -716,6 +717,101 @@ CATCH_UP_ROUNDS = 3
 PAUSE_QUIESCENCE_SAMPLE_SECONDS = 3
 CATCH_UP_PAUSE_TIMEOUT_SECONDS = 600
 
+# A writer backend frozen mid-transaction by the pause: it opened its
+# transaction before the pause and its state has not changed since, so it
+# cannot finish until the pause lifts, and it keeps its row locks the
+# whole time. Backends of processes that are not paused (the front end,
+# imports) keep changing state and are not matched.
+FROZEN_WRITER_QUERY = """
+select pid, xact_start from pg_stat_activity
+where datname = current_database()
+  and pid <> pg_backend_pid()
+  and state <> 'idle'
+  and xact_start is not null
+  and state_change <= %s
+"""
+
+
+def _parse_backend_pairs(rows: str) -> list[tuple[int, str]]:
+    pairs = []
+    for line in rows.splitlines():
+        if line.strip():
+            pid, _, xact_start = line.partition("|")
+            pairs.append((int(pid), xact_start))
+    return pairs
+
+
+def frozen_writer_backends(database_container: str, paused_at: str) -> list[tuple[int, str]]:
+    """Writer backends the pause caught mid-transaction (see above)."""
+    return _parse_backend_pairs(
+        psql(database_container, FROZEN_WRITER_QUERY % f"'{paused_at}'::timestamptz")
+    )
+
+
+def open_writer_backends(
+    database_container: str, pairs: list[tuple[int, str]]
+) -> list[tuple[int, str]]:
+    """The subset of `pairs` whose transaction is still open."""
+    if not pairs:
+        return []
+    values = ", ".join(f"({pid}, '{xact_start}'::timestamptz)" for pid, xact_start in pairs)
+    rows = psql(
+        database_container,
+        "select pid, xact_start from pg_stat_activity "
+        f"where (pid, xact_start) in (values {values}) and xact_start is not null",
+    )
+    return _parse_backend_pairs(rows)
+
+
+def pause_writer_cleanly(container: str, database_container: str, deadline: float) -> datetime:
+    """Pause the writer only once no frozen transaction is trapped inside.
+
+    Pausing freezes the writer's processes wherever they stand. A writer
+    caught mid-transaction keeps its row locks for the whole pause, and a
+    catch-up render of a page it was writing then blocks on those locks
+    until the pause ends: run 20261201e deadlocked exactly this way and
+    held the site paused for about 15 minutes. (The writer cannot be
+    drained before pausing instead: on a serving site some backend is
+    always mid-query, so a zero-busy sample never comes. What must be
+    proven is not that the writer is idle, but that no transaction is
+    trapped by the freeze.) So: pause, prove from the database that no
+    backend was caught mid-transaction, and if one was, lift the pause,
+    wait for that transaction to finish, and pause again. The kept pause
+    is one the database proved clean. Failing to reach a clean pause
+    within the bound fails the run with the site unpaused.
+    """
+    started = datetime.now(UTC)
+    while True:
+        run("docker", "pause", container)
+        try:
+            time.sleep(PAUSE_QUIESCENCE_SAMPLE_SECONDS)
+            lines = container_log_lines(container, started)
+            time.sleep(PAUSE_QUIESCENCE_SAMPLE_SECONDS)
+            if container_log_lines(container, started) != lines:
+                raise RuntimeError(
+                    f"{container} kept logging while paused for render-ahead catch-up"
+                )
+            paused_at = psql(database_container, "select now()")
+            frozen = frozen_writer_backends(database_container, paused_at)
+        except BaseException:
+            try:
+                resume_and_verify(container)
+            except Exception:
+                pass
+            raise
+        if not frozen:
+            return started
+        run("docker", "unpause", container)
+        while open_writer_backends(database_container, frozen):
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"{container} writer did not drain before the render-ahead "
+                    f"catch-up pause: a transaction trapped by the pause was "
+                    f"still open after {CATCH_UP_PAUSE_TIMEOUT_SECONDS} seconds; "
+                    f"the site is not paused"
+                )
+            time.sleep(PAUSE_QUIESCENCE_SAMPLE_SECONDS)
+
 
 def container_log_lines(container: str, since: datetime) -> int:
     result = subprocess.run(
@@ -727,26 +823,50 @@ def container_log_lines(container: str, since: datetime) -> int:
     return len(result.stdout.splitlines()) + len(result.stderr.splitlines())
 
 
+def resume_and_verify(container: str) -> None:
+    """Lift a catch-up pause and prove the writer is running again."""
+    try:
+        run("docker", "unpause", container)
+    except subprocess.CalledProcessError:
+        pass  # the pause watchdog may have lifted the pause first
+    state = run(
+        "docker", "inspect", "--format",
+        "{{.State.Paused}} {{.State.Running}}", container,
+    )
+    if state.strip() != "false true":
+        raise RuntimeError(
+            f"{container} did not resume after the render-ahead catch-up pause: {state}"
+        )
+
+
 @contextlib.contextmanager
-def deepwell_paused_for_catch_up(container: str):
+def deepwell_paused_for_catch_up(container: str, database_container: str):
     """Freeze the serving writer for one catch-up segment, then prove resume.
 
     The render containers join this container's network namespace, which
-    persists across the pause; only the writer's processes stop. The finally
-    path resumes on every exit, including a quiescence or deadline failure,
-    and verifies the container is running and not paused before returning.
+    persists across the pause; only the writer's processes stop. The pause
+    is proven clean at the database before the segment starts (see
+    pause_writer_cleanly), and a watchdog thread lifts the pause at the
+    deadline even if a render pass inside the segment hangs and never
+    consults the cooperative deadline check: the freeze must never outlive
+    its bound. The finally path resumes on every exit and verifies the
+    container is running and not paused before returning.
     """
-    started = datetime.now(UTC)
     deadline = time.monotonic() + CATCH_UP_PAUSE_TIMEOUT_SECONDS
-    run("docker", "pause", container)
+    started = pause_writer_cleanly(container, database_container, deadline)
+    expired = threading.Event()
+    cancel = threading.Event()
+
+    def watchdog() -> None:
+        if not cancel.wait(max(0.0, deadline - time.monotonic())):
+            try:
+                run("docker", "unpause", container)
+            except Exception:
+                pass
+            expired.set()
+
     try:
-        time.sleep(PAUSE_QUIESCENCE_SAMPLE_SECONDS)
-        lines = container_log_lines(container, started)
-        time.sleep(PAUSE_QUIESCENCE_SAMPLE_SECONDS)
-        if container_log_lines(container, started) != lines:
-            raise RuntimeError(
-                f"{container} kept logging while paused for render-ahead catch-up"
-            )
+        threading.Thread(target=watchdog, daemon=True).start()
 
         def check_deadline():
             if time.monotonic() >= deadline:
@@ -757,19 +877,17 @@ def deepwell_paused_for_catch_up(container: str):
 
         yield check_deadline
     finally:
-        run("docker", "unpause", container)
-        state = run(
-            "docker", "inspect", "--format",
-            "{{.State.Paused}} {{.State.Running}}", container,
-        )
+        cancel.set()
+        resume_and_verify(container)
         print(
             f"{container} paused for render-ahead catch-up: "
             f"{started.isoformat()} .. {datetime.now(UTC).isoformat()}",
             flush=True,
         )
-        if state.strip() != "false true":
+        if expired.is_set():
             raise RuntimeError(
-                f"{container} did not resume after the render-ahead catch-up pause: {state}"
+                f"{container} catch-up pause exceeded "
+                f"{CATCH_UP_PAUSE_TIMEOUT_SECONDS} seconds"
             )
 
 
@@ -818,6 +936,7 @@ def verify_with_catch_up(
     *,
     freeze_writer: bool = False,
     deepwell_container: str | None = None,
+    database_container: str | None = None,
 ) -> dict[str, object]:
     """Verify the whole site, rendering pages written during the run first.
 
@@ -840,8 +959,10 @@ def verify_with_catch_up(
         if freeze_writer and final["stale_without_valid_ahead"] > 0:
             if not deepwell_container:
                 raise ValueError("freezing the writer needs a Deepwell container")
+            if not database_container:
+                raise ValueError("freezing the writer needs a database container")
             check = stack.enter_context(
-                deepwell_paused_for_catch_up(deepwell_container)
+                deepwell_paused_for_catch_up(deepwell_container, database_container)
             )
 
             original_render = render
@@ -945,6 +1066,7 @@ def main() -> int:
             readers=readers,
             freeze_writer=args.freeze_writer_during_catch_up,
             deepwell_container=args.deepwell_container,
+            database_container=args.database_container,
         )
     finally:
         os.unlink(extended_config)

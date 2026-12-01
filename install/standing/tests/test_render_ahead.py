@@ -906,25 +906,33 @@ class VerifyWithCatchUpTest(unittest.TestCase):
 
 
 CONTAINER = "standing-deepwell"
+DB_CONTAINER = "standing-database"
 
 
 class FreezeDocker:
-    def __init__(self, trace, site=None, *, log_lines=(0, 0), resume_state="false true"):
+    def __init__(self, trace, site=None, *, log_lines=(0, 0), resume_state=None):
         self.trace = trace
         self.site = site
         self.calls = []
         self.log_lines = iter(log_lines)
         self.resume_state = resume_state
+        self.paused = False
 
     def run(self, *args):
         self.calls.append(args)
         self.trace.append(args)
-        if args[:2] == ("docker", "pause") and self.site is not None:
-            self.site.frozen = True
-        elif args[:2] == ("docker", "unpause") and self.site is not None:
-            self.site.frozen = False
+        if args[:2] == ("docker", "pause"):
+            self.paused = True
+            if self.site is not None:
+                self.site.frozen = True
+        elif args[:2] == ("docker", "unpause"):
+            self.paused = False
+            if self.site is not None:
+                self.site.frozen = False
         elif args[:2] == ("docker", "inspect"):
-            return self.resume_state
+            if self.resume_state is not None:
+                return self.resume_state
+            return "true true" if self.paused else "false true"
         return ""
 
     def logs(self, container, since):
@@ -972,10 +980,22 @@ class RacingWriterSite:
 
 
 class CatchUpFreezeTest(unittest.TestCase):
-    def call(self, action, docker, *, timeout=None):
+    def call(self, action, docker, *, timeout=None, frozen=(), open=()):
+        frozen_rounds = iter(frozen)
+        open_rounds = iter(open)
+
+        def frozen_backends(_container, _paused_at):
+            return next(frozen_rounds, [])
+
+        def open_backends(_container, _pairs):
+            return next(open_rounds, [])
+
         patches = [
             mock.patch.object(RENDER_AHEAD, "run", side_effect=docker.run),
             mock.patch.object(RENDER_AHEAD, "container_log_lines", side_effect=docker.logs),
+            mock.patch.object(RENDER_AHEAD, "psql", side_effect=lambda _c, _sql: "2026-01-01 00:00:00+00"),
+            mock.patch.object(RENDER_AHEAD, "frozen_writer_backends", side_effect=frozen_backends),
+            mock.patch.object(RENDER_AHEAD, "open_writer_backends", side_effect=open_backends),
             mock.patch.object(RENDER_AHEAD, "PAUSE_QUIESCENCE_SAMPLE_SECONDS", 0),
         ]
         if timeout is not None:
@@ -1011,7 +1031,7 @@ class CatchUpFreezeTest(unittest.TestCase):
         render = fake_verifies([0], trace)
         final = self.call(
             lambda: RENDER_AHEAD.verify_with_catch_up(
-                render, "cutoff", freeze_writer=True, deepwell_container=CONTAINER
+                render, "cutoff", freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER
             ),
             docker,
         )
@@ -1024,7 +1044,7 @@ class CatchUpFreezeTest(unittest.TestCase):
         render = fake_verifies([2, 0], trace)
         final = self.call(
             lambda: RENDER_AHEAD.verify_with_catch_up(
-                render, "cutoff", freeze_writer=True, deepwell_container=CONTAINER
+                render, "cutoff", freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER
             ),
             docker,
         )
@@ -1047,7 +1067,7 @@ class CatchUpFreezeTest(unittest.TestCase):
         final = self.call(
             lambda: RENDER_AHEAD.verify_with_catch_up(
                 render, "cutoff", rounds=3,
-                freeze_writer=True, deepwell_container=CONTAINER,
+                freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
             ),
             docker,
         )
@@ -1070,7 +1090,7 @@ class CatchUpFreezeTest(unittest.TestCase):
             self.call(
                 lambda: RENDER_AHEAD.verify_with_catch_up(
                     failing, "cutoff",
-                    freeze_writer=True, deepwell_container=CONTAINER,
+                    freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
                 ),
                 docker,
             )
@@ -1084,7 +1104,7 @@ class CatchUpFreezeTest(unittest.TestCase):
             self.call(
                 lambda: RENDER_AHEAD.verify_with_catch_up(
                     render, "cutoff",
-                    freeze_writer=True, deepwell_container=CONTAINER,
+                    freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
                 ),
                 docker,
             )
@@ -1099,7 +1119,7 @@ class CatchUpFreezeTest(unittest.TestCase):
             self.call(
                 lambda: RENDER_AHEAD.verify_with_catch_up(
                     render, "cutoff",
-                    freeze_writer=True, deepwell_container=CONTAINER,
+                    freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
                 ),
                 docker,
             )
@@ -1115,12 +1135,81 @@ class CatchUpFreezeTest(unittest.TestCase):
         final = self.call(
             lambda: RENDER_AHEAD.verify_with_catch_up(
                 render, "cutoff",
-                freeze_writer=True, deepwell_container=CONTAINER,
+                freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
             ),
             docker,
         )
         self.assertEqual(final["stale_without_valid_ahead"], 0)
         self.assert_resume_checked(docker)
+
+    def test_a_trapped_transaction_unpauses_waits_and_repauses(self) -> None:
+        # The first pause catches a writer transaction mid-flight (run
+        # 20261201e's deadlock). The pause must lift, wait for that
+        # transaction to finish, and pause again; only the proven-clean
+        # second pause may hold the segment.
+        trace = []
+        docker = FreezeDocker(trace)
+        render = fake_verifies([2, 0], trace)
+        final = self.call(
+            lambda: RENDER_AHEAD.verify_with_catch_up(
+                render, "cutoff",
+                freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
+            ),
+            docker,
+            frozen=[[(7, "t0")], []],
+            open=[[]],
+        )
+        self.assertEqual(final["stale_without_valid_ahead"], 0)
+        pauses = [call for call in docker.calls if call[:2] == ("docker", "pause")]
+        self.assertEqual(len(pauses), 2)
+        self.assert_resume_checked(docker)
+
+    def test_a_trapped_transaction_that_never_finishes_fails_unpaused(self) -> None:
+        trace = []
+        docker = FreezeDocker(trace)
+        render = fake_verifies([2, 0], trace)
+        with self.assertRaisesRegex(RuntimeError, "did not drain"):
+            self.call(
+                lambda: RENDER_AHEAD.verify_with_catch_up(
+                    render, "cutoff",
+                    freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
+                ),
+                docker,
+                timeout=0,
+                frozen=[[(7, "t0")]],
+                open=[[(7, "t0")]] * 10,
+            )
+        self.assertFalse(docker.paused)
+
+    def test_the_watchdog_lifts_a_wedged_pause(self) -> None:
+        # The render pass hangs past the pause bound without ever
+        # consulting the cooperative deadline check (run 20261201e). The
+        # watchdog must lift the pause at the bound anyway; the segment
+        # then fails on its next deadline check, with the writer resumed.
+        import time as time_module
+
+        trace = []
+        docker = FreezeDocker(trace)
+        base_render = fake_verifies([2, 0], trace)
+
+        def render(name, cutoff, *args, **kwargs):
+            if name == "catch-up-1":
+                time_module.sleep(2.5)
+                trace.append(("render-awake-paused", docker.paused))
+            return base_render(name, cutoff, *args, **kwargs)
+
+        with self.assertRaisesRegex(RuntimeError, "exceeded 1 seconds"):
+            self.call(
+                lambda: RENDER_AHEAD.verify_with_catch_up(
+                    render, "cutoff",
+                    freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
+                ),
+                docker,
+                timeout=1,
+            )
+        self.assertIn(("render-awake-paused", False), trace)
+        self.assertIn(("docker", "unpause", CONTAINER), docker.calls)
+        self.assertFalse(docker.paused)
 
     def test_the_pause_bound_resumes_and_fails(self) -> None:
         trace = []
@@ -1130,7 +1219,7 @@ class CatchUpFreezeTest(unittest.TestCase):
             self.call(
                 lambda: RENDER_AHEAD.verify_with_catch_up(
                     render, "cutoff",
-                    freeze_writer=True, deepwell_container=CONTAINER,
+                    freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
                 ),
                 docker,
                 timeout=0,
@@ -1169,7 +1258,7 @@ class CatchUpFreezeTest(unittest.TestCase):
         final = self.call(
             lambda: RENDER_AHEAD.verify_with_catch_up(
                 render, "cutoff", digests=lambda: dict(site.links), readers=[2],
-                freeze_writer=True, deepwell_container=CONTAINER,
+                freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
             ),
             docker,
         )
@@ -1195,7 +1284,7 @@ class CatchUpFreezeTest(unittest.TestCase):
         new = self.call(
             lambda: RENDER_AHEAD.verify_with_catch_up(
                 new_site.render, "cutoff",
-                freeze_writer=True, deepwell_container=CONTAINER,
+                freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
             ),
             docker,
         )
