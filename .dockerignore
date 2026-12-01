@@ -25,6 +25,12 @@ framerail/build
 .vscode
 .*.sw?
 
+docs
+scripts
+install/local/formal
+install/local/theme-lab
+install/local/wikidot-verification
+
 # Miscellaneous
 *.bak
 *~

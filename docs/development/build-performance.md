@@ -114,12 +114,13 @@ difference.
 
 The promotion builder starts the Deepwell and WWS image builds side by side. Each production Dockerfile accepts `CARGO_BUILD_JOBS`, defaulting to the container-visible core count when unset, and the promotion builder passes half the host width to each Rust build. That keeps the two concurrent Cargo builds at host width in aggregate instead of multiplying it while preserving independent image builds.
 
-### The sqlx-cli build is cached in the production image
+### The sqlx-cli build is cached in the image builds
 
-`cargo install` compiles into a temporary directory unless a target directory
-is named, so the `sqlx-cli` build in `install/prod/deepwell/Dockerfile` was
-repeated from scratch whenever that layer was rebuilt. The layer now mounts a
-cache for the target directory, the same way the Deepwell build itself does.
+`cargo install` compiles into a temporary directory unless a target directory is named, so the `sqlx-cli` build was repeated from scratch whenever that layer was rebuilt. The Deepwell image builders now mount a cache for the target directory, the same way the Deepwell build itself does.
+
+### Deepwell image builds prebuild dependencies from manifests
+
+The dev and prod Deepwell image builders copy `Cargo.toml`, `Cargo.lock`, and the path dependency's manifest before any source, build the dependency graph once with empty local crate stubs, and only then copy the real source. A source-only change therefore reuses dependency compilation instead of repeating it. The dependency prebuild then runs `cargo clean` for only the two local packages in the mounted target cache: the stubs otherwise leave fingerprints for the local crate, build script, and procedural macro that Cargo cannot always distinguish from the real sources, while the third-party dependency artifacts must remain reusable. Removing the stubs before the first real compile lets later source-only builds reuse the real packages' incremental artifacts. This is cache maintenance inside the build, not a change to the runtime image.
 
 ### Procedural macros are not optimized for the test run
 

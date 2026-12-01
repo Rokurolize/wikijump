@@ -176,13 +176,15 @@ test("promotion source identity ignores unrelated operator overlays but rejects 
 test("promotion Dockerfiles defer commit-specific layers until after dependency and static copies", async () => {
   const framerailDockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/framerail/Dockerfile"), "utf8");
   const pnpmInstallIndex = framerailDockerfile.search(/^\s+pnpm install --frozen-lockfile/mu);
-  const copyFramerailIndex = framerailDockerfile.search(/^COPY framerail\/ \.\//mu);
+  const copySourceIndex = framerailDockerfile.search(/^COPY framerail\/src \.\/src$/mu);
   const gitCommitArgIndex = framerailDockerfile.search(/^ARG WIKIJUMP_GIT_COMMIT=/mu);
   const pnpmBuildIndex = framerailDockerfile.search(/^\s+pnpm build\b/mu);
-  assert.ok(pnpmInstallIndex !== -1 && copyFramerailIndex !== -1 && gitCommitArgIndex !== -1 && pnpmBuildIndex !== -1);
-  assert.ok(pnpmInstallIndex < copyFramerailIndex);
-  assert.ok(copyFramerailIndex < gitCommitArgIndex);
+  const overlayIndex = framerailDockerfile.search(/^COPY --exclude=src --exclude=static --exclude=tests framerail\/ \.\/$/mu);
+  assert.ok(pnpmInstallIndex !== -1 && copySourceIndex !== -1 && gitCommitArgIndex !== -1 && pnpmBuildIndex !== -1 && overlayIndex !== -1);
+  assert.ok(pnpmInstallIndex < copySourceIndex);
+  assert.ok(copySourceIndex < gitCommitArgIndex);
   assert.ok(gitCommitArgIndex < pnpmBuildIndex);
+  assert.ok(pnpmBuildIndex < overlayIndex);
 
   const deepwellDockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
   const copySqlxIndex = deepwellDockerfile.indexOf("COPY --from=rust /tmp/sqlx-root/bin/sqlx /usr/local/bin/sqlx");
