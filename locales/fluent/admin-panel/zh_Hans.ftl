@@ -68,6 +68,11 @@ admin-forum =
   .enabled-toggle = 在本网站启用论坛
   .enabled-submit = 保存论坛可用性
   .disabled-notice = 本网站已禁用论坛。
+  .signatures-enabled-heading = 论坛签名
+  .signatures-enabled-description = 关闭论坛签名会隐藏论坛帖子中的用户签名。保存在用户个人资料中的签名文本会保留，并在重新启用后再次显示。
+  .signatures-enabled-toggle = 在本网站启用论坛签名
+  .signatures-enabled-submit = 保存论坛签名设置
+  .signatures-disabled-notice = 本网站已隐藏论坛签名。
 
 admin-mailto =
   .enabled-heading = 邮件链接

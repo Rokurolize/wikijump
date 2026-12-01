@@ -65,6 +65,11 @@ export interface Locales {
   "admin-mailto.enabled-description": string
   "admin-mailto.enabled-toggle": string
   "admin-mailto.enabled-submit": string
+  "admin-forum.signatures-enabled-heading": string
+  "admin-forum.signatures-enabled-description": string
+  "admin-forum.signatures-enabled-toggle": string
+  "admin-forum.signatures-enabled-submit": string
+  "admin-forum.signatures-disabled-notice": string
   "admin-filters.heading": string
   "admin-filters.description": string
   "admin-filters.scope": string

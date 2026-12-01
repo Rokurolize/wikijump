@@ -1329,6 +1329,7 @@ mod tests {
             ban_search_enabled: true,
             forum_enabled: true,
             mailto_enabled: true,
+            forum_signatures_enabled: true,
             membership_by_password: by_password,
             membership_password_hash: None,
             promote_on_other_sites: false,

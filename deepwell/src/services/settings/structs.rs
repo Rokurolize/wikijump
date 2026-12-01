@@ -108,6 +108,7 @@ pub struct SiteSettings {
     pub ban_search_enabled: bool,
     pub forum_enabled: bool,
     pub mailto_enabled: bool,
+    pub forum_signatures_enabled: bool,
 }
 
 impl Default for SiteSettings {
@@ -122,6 +123,7 @@ impl Default for SiteSettings {
             ban_search_enabled: true,
             forum_enabled: true,
             mailto_enabled: true,
+            forum_signatures_enabled: true,
         }
     }
 }
@@ -412,6 +414,7 @@ mod tests {
                 ban_search_enabled: true,
                 forum_enabled: true,
                 mailto_enabled: true,
+                forum_signatures_enabled: true,
             }
         );
     }

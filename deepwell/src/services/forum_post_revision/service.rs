@@ -95,6 +95,9 @@ impl ForumPostRevisionService {
         } = Self::render(ctx, post.site_id, &title, wikitext)
             .await
             .or_raise(make_error)?;
+        TextService::flush_deferred(ctx)
+            .await
+            .or_raise(make_error)?;
 
         let model = forum_post_revision::ActiveModel {
             forum_post_id: Set(post.forum_post_id),
@@ -203,6 +206,9 @@ impl ForumPostRevisionService {
                 compiled_at: new_compiled_at,
                 compiled_generator: new_compiled_generator,
             } = Self::render(ctx, post.site_id, &revision_title, wikitext)
+                .await
+                .or_raise(make_error)?;
+            TextService::flush_deferred(ctx)
                 .await
                 .or_raise(make_error)?;
 

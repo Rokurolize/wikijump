@@ -68,6 +68,11 @@ admin-forum =
   .enabled-toggle = このサイトのフォーラムを有効にする
   .enabled-submit = フォーラムの利用可否を保存
   .disabled-notice = このサイトではフォーラムが無効です。
+  .signatures-enabled-heading = フォーラム署名
+  .signatures-enabled-description = フォーラム署名を無効にすると、フォーラム投稿にユーザーの署名を表示しません。プロフィールに保存された署名の内容は保持され、再度有効にすると表示されます。
+  .signatures-enabled-toggle = このサイトのフォーラム署名を有効にする
+  .signatures-enabled-submit = フォーラム署名の設定を保存
+  .signatures-disabled-notice = このサイトではフォーラム署名が非表示です。
 
 admin-mailto =
   .enabled-heading = メールリンク

@@ -68,6 +68,11 @@ admin-forum =
   .enabled-toggle = 이 사이트에서 포럼 사용
   .enabled-submit = 포럼 사용 여부 저장
   .disabled-notice = 이 사이트에서는 포럼이 비활성화되어 있습니다.
+  .signatures-enabled-heading = 포럼 서명
+  .signatures-enabled-description = 포럼 서명을 끄면 포럼 게시물에서 사용자 서명을 숨깁니다. 사용자 프로필에 저장된 서명 텍스트는 유지되며 다시 켜면 표시됩니다.
+  .signatures-enabled-toggle = 이 사이트에서 포럼 서명 사용
+  .signatures-enabled-submit = 포럼 서명 설정 저장
+  .signatures-disabled-notice = 이 사이트에서는 포럼 서명이 숨겨져 있습니다.
 
 admin-mailto =
   .enabled-heading = 이메일 링크

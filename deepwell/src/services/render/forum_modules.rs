@@ -35,8 +35,10 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::ForumAccessService;
 use crate::services::ForumService;
 use crate::services::ServiceContext;
+use crate::services::SiteService;
 use crate::services::forum::{ForumGroupStructure, GetForumStructure};
 use crate::services::text::TextService;
+use crate::types::Reference;
 use crate::utils::{normalize_page_slug, normalize_slug_without_category_separator};
 use ftml::settings::WikitextSettings;
 use ftml::tree::{Element, Module, SyntaxTree};
@@ -741,6 +743,9 @@ pub(super) async fn load_recent_posts_page(
         .len()
         .div_ceil(RECENT_POSTS_PER_PAGE)
         .max(page as usize) as u32;
+    let signatures_enabled = SiteService::get(ctx, Reference::Id(site_id))
+        .await?
+        .forum_signatures_enabled;
     let mut posts = Vec::with_capacity(end.saturating_sub(start));
     let mut signature_cache = BTreeMap::<String, String>::new();
     let drain_start = start.min(visible.len());
@@ -770,20 +775,26 @@ pub(super) async fn load_recent_posts_page(
             created_at: candidate.created_at,
             title: candidate.title,
             compiled_html,
-            signature_html: match candidate.forum_signature.as_deref() {
-                Some(source) if !source.is_empty() => {
-                    if let Some(rendered) = signature_cache.get(source) {
-                        Some(rendered.clone())
-                    } else {
-                        let rendered =
-                            render_forum_signature_html(ctx, site_id, Some(source))
-                                .await?
-                                .expect("non-empty signature source renders a signature");
-                        signature_cache.insert(source.to_owned(), rendered.clone());
-                        Some(rendered)
+            signature_html: if signatures_enabled {
+                match candidate.forum_signature.as_deref() {
+                    Some(source) if !source.is_empty() => {
+                        if let Some(rendered) = signature_cache.get(source) {
+                            Some(rendered.clone())
+                        } else {
+                            let rendered =
+                                render_forum_signature_html(ctx, site_id, Some(source))
+                                    .await?
+                                    .expect(
+                                        "non-empty signature source renders a signature",
+                                    );
+                            signature_cache.insert(source.to_owned(), rendered.clone());
+                            Some(rendered)
+                        }
                     }
+                    _ => None,
                 }
-                _ => None,
+            } else {
+                None
             },
         });
     }

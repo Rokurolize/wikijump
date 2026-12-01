@@ -68,6 +68,11 @@ admin-forum =
   .enabled-toggle = Bật diễn đàn trên trang web này
   .enabled-submit = Lưu tính khả dụng của diễn đàn
   .disabled-notice = Diễn đàn bị tắt trên trang web này.
+  .signatures-enabled-heading = Chữ ký diễn đàn
+  .signatures-enabled-description = Tắt chữ ký diễn đàn sẽ ẩn chữ ký người dùng trên các bài viết diễn đàn. Nội dung chữ ký đã lưu trên hồ sơ người dùng vẫn được giữ và sẽ hiển thị lại khi bật lại.
+  .signatures-enabled-toggle = Bật chữ ký diễn đàn trên trang web này
+  .signatures-enabled-submit = Lưu cài đặt chữ ký diễn đàn
+  .signatures-disabled-notice = Chữ ký diễn đàn đang bị ẩn trên trang web này.
 
 admin-mailto =
   .enabled-heading = Liên kết email
