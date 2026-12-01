@@ -717,14 +717,21 @@ CATCH_UP_ROUNDS = 3
 PAUSE_QUIESCENCE_SAMPLE_SECONDS = 3
 CATCH_UP_PAUSE_TIMEOUT_SECONDS = 600
 
-# A writer backend frozen mid-transaction by the pause: it opened its
+# A writer backend the pause catches mid-transaction: it opened its
 # transaction before the pause and its state has not changed since, so it
 # cannot finish until the pause lifts, and it holds a granted write lock
-# a catch-up render could block on. A read-only transaction (a leaked
-# snapshot) holds no such lock, can never deadlock a render, and is not
-# matched. Backends of processes that are not paused (the front end,
-# imports) keep changing state and are not matched either.
-FROZEN_WRITER_QUERY = """
+# a catch-up render could block on. This query feeds a diagnostic only.
+# A controlled rehearsal on 2026-12-01 proved the serving writer always
+# has one to three such transactions in flight (ordinary request
+# transactions sitting idle in transaction for seconds while their
+# handler works), so a pause with none caught does not exist on a live
+# service: the clean-pause cycling built on this query in PRs #4223 and
+# #4226 could never converge and failed runs 20261201f and 20261201g
+# safely but inevitably. The freeze therefore no longer gates on this
+# set; the watchdog bound is what keeps a deadlock from holding the
+# pause (see deepwell_paused_for_catch_up), and this set is logged so a
+# segment failure can be attributed afterwards.
+INFLIGHT_WRITER_QUERY = """
 select pid, xact_start from pg_stat_activity activity
 where activity.datname = current_database()
   and activity.pid <> pg_backend_pid()
@@ -744,90 +751,41 @@ where activity.datname = current_database()
 """
 
 
-def _parse_backend_pairs(rows: str) -> list[tuple[int, str]]:
-    pairs = []
-    for line in rows.splitlines():
-        if line.strip():
-            pid, _, xact_start = line.partition("|")
-            pairs.append((int(pid), xact_start))
-    return pairs
+def log_inflight_writer_backends(database_container: str, paused_at: str) -> None:
+    """Log the writer transactions the pause caught, for attribution.
 
-
-def frozen_writer_backends(database_container: str, paused_at: str) -> list[tuple[int, str]]:
-    """Writer backends the pause caught mid-transaction (see above)."""
-    return _parse_backend_pairs(
-        psql(database_container, FROZEN_WRITER_QUERY % f"'{paused_at}'::timestamptz")
-    )
-
-
-def open_writer_backends(
-    database_container: str, pairs: list[tuple[int, str]]
-) -> list[tuple[int, str]]:
-    """The subset of `pairs` whose transaction is still open."""
-    if not pairs:
-        return []
-    values = ", ".join(f"({pid}, '{xact_start}'::timestamptz)" for pid, xact_start in pairs)
-    rows = psql(
-        database_container,
-        "select pid, xact_start from pg_stat_activity "
-        f"where (pid, xact_start) in (values {values}) and xact_start is not null",
-    )
-    return _parse_backend_pairs(rows)
-
-
-def pause_writer_cleanly(container: str, database_container: str, deadline: float) -> datetime:
-    """Pause the writer only once no frozen transaction is trapped inside.
-
-    Pausing freezes the writer's processes wherever they stand. A writer
-    caught mid-transaction keeps its row locks for the whole pause, and a
-    catch-up render of a page it was writing then blocks on those locks
-    until the pause ends: run 20261201e deadlocked exactly this way and
-    held the site paused for about 15 minutes. (The writer cannot be
-    drained before pausing instead: on a serving site some backend is
-    always mid-query, so a zero-busy sample never comes. What must be
-    proven is not that the writer is idle, but that no transaction is
-    trapped by the freeze.) So: pause, prove from the database that no
-    backend was caught mid-transaction, and if one was, lift the pause,
-    wait for that transaction to finish, and pause again. The kept pause
-    is one the database proved clean. Failing to reach a clean pause
-    within the bound fails the run with the site unpaused. The cycling
-    gets the full bound of its own, separate from the segment's deadline:
-    the site is only paused for the seconds each cycle's check takes, and
-    a single background render of a heavy page can occupy a writer
-    backend for minutes, so successive trapped renders must not eat the
-    segment's budget (run 20261201f failed exactly that way).
+    Diagnostic only: it never gates the segment, and any failure to run
+    it is swallowed so the freeze proceeds exactly as it would without
+    the log line.
     """
-    started = datetime.now(UTC)
-    while True:
-        run("docker", "pause", container)
-        try:
-            time.sleep(PAUSE_QUIESCENCE_SAMPLE_SECONDS)
-            lines = container_log_lines(container, started)
-            time.sleep(PAUSE_QUIESCENCE_SAMPLE_SECONDS)
-            if container_log_lines(container, started) != lines:
-                raise RuntimeError(
-                    f"{container} kept logging while paused for render-ahead catch-up"
-                )
-            paused_at = psql(database_container, "select now()")
-            frozen = frozen_writer_backends(database_container, paused_at)
-        except BaseException:
-            try:
-                resume_and_verify(container)
-            except Exception:
-                pass
-            raise
-        if not frozen:
-            return started
-        run("docker", "unpause", container)
-        while open_writer_backends(database_container, frozen):
-            if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    f"{container} writer did not drain before the render-ahead "
-                    f"catch-up pause: a transaction trapped by the pause was "
-                    f"still open after {CATCH_UP_PAUSE_TIMEOUT_SECONDS} seconds; "
-                    f"the site is not paused"
-                )
-            time.sleep(PAUSE_QUIESCENCE_SAMPLE_SECONDS)
+    try:
+        rows = psql(
+            database_container, INFLIGHT_WRITER_QUERY % f"'{paused_at}'::timestamptz"
+        )
+        pairs = []
+        for line in rows.splitlines():
+            if line.strip():
+                pid, _, xact_start = line.partition("|")
+                pairs.append((int(pid), xact_start))
+        if not pairs:
+            print("catch-up pause caught no writer transaction in flight", flush=True)
+            return
+        print(
+            f"catch-up pause caught writer transactions in flight: {pairs}",
+            flush=True,
+        )
+        print(
+            psql(
+                database_container,
+                "select pid, state, now() - xact_start, left(query, 120) "
+                "from pg_stat_activity where pid in ("
+                + ", ".join(str(pid) for pid, _ in pairs)
+                + ")",
+            ),
+            flush=True,
+        )
+    except Exception:
+        pass
 
 
 def container_log_lines(container: str, since: datetime) -> int:
@@ -861,16 +819,20 @@ def deepwell_paused_for_catch_up(container: str, database_container: str):
     """Freeze the serving writer for one catch-up segment, then prove resume.
 
     The render containers join this container's network namespace, which
-    persists across the pause; only the writer's processes stop. The pause
-    is proven clean at the database before the segment starts (see
-    pause_writer_cleanly), and a watchdog thread lifts the pause at the
-    deadline even if a render pass inside the segment hangs and never
-    consults the cooperative deadline check: the freeze must never outlive
-    its bound. The finally path resumes on every exit and verifies the
+    persists across the pause; only the writer's processes stop. The
+    pause is proven real by the writer's log going quiet, and the writer
+    transactions it catches are logged for attribution (see
+    INFLIGHT_WRITER_QUERY: a pause with none caught does not exist on a
+    live service, so the segment does not wait for one). A watchdog
+    thread lifts the pause at the deadline even if a render pass inside
+    the segment hangs on a caught transaction's locks and never consults
+    the cooperative deadline check: the freeze must never outlive its
+    bound, which is what held the site for about 15 minutes in run
+    20261201e. The finally path resumes on every exit and verifies the
     container is running and not paused before returning.
     """
-    clean_deadline = time.monotonic() + CATCH_UP_PAUSE_TIMEOUT_SECONDS
-    started = pause_writer_cleanly(container, database_container, clean_deadline)
+    started = datetime.now(UTC)
+    run("docker", "pause", container)
     deadline = time.monotonic() + CATCH_UP_PAUSE_TIMEOUT_SECONDS
     expired = threading.Event()
     cancel = threading.Event()
@@ -885,6 +847,15 @@ def deepwell_paused_for_catch_up(container: str, database_container: str):
 
     try:
         threading.Thread(target=watchdog, daemon=True).start()
+        time.sleep(PAUSE_QUIESCENCE_SAMPLE_SECONDS)
+        lines = container_log_lines(container, started)
+        time.sleep(PAUSE_QUIESCENCE_SAMPLE_SECONDS)
+        if container_log_lines(container, started) != lines:
+            raise RuntimeError(
+                f"{container} kept logging while paused for render-ahead catch-up"
+            )
+        paused_at = psql(database_container, "select now()")
+        log_inflight_writer_backends(database_container, paused_at)
 
         def check_deadline():
             if time.monotonic() >= deadline:

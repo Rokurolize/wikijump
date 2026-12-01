@@ -980,24 +980,19 @@ class RacingWriterSite:
 
 
 class CatchUpFreezeTest(unittest.TestCase):
-    def call(self, action, docker, *, timeout=None, frozen=(), open=()):
-        frozen_rounds = iter(frozen)
-        open_rounds = iter(open)
-
-        def frozen_backends(_container, _paused_at):
-            return next(frozen_rounds, [])
-
-        def open_backends(_container, _pairs):
-            return next(open_rounds, [])
-
+    def call(self, action, docker, *, timeout=None, inflight=None):
         patches = [
             mock.patch.object(RENDER_AHEAD, "run", side_effect=docker.run),
             mock.patch.object(RENDER_AHEAD, "container_log_lines", side_effect=docker.logs),
             mock.patch.object(RENDER_AHEAD, "psql", side_effect=lambda _c, _sql: "2026-01-01 00:00:00+00"),
-            mock.patch.object(RENDER_AHEAD, "frozen_writer_backends", side_effect=frozen_backends),
-            mock.patch.object(RENDER_AHEAD, "open_writer_backends", side_effect=open_backends),
             mock.patch.object(RENDER_AHEAD, "PAUSE_QUIESCENCE_SAMPLE_SECONDS", 0),
         ]
+        if inflight is not None:
+            patches.append(
+                mock.patch.object(
+                    RENDER_AHEAD, "log_inflight_writer_backends", side_effect=inflight
+                )
+            )
         if timeout is not None:
             patches.append(
                 mock.patch.object(RENDER_AHEAD, "CATCH_UP_PAUSE_TIMEOUT_SECONDS", timeout)
@@ -1142,44 +1137,28 @@ class CatchUpFreezeTest(unittest.TestCase):
         self.assertEqual(final["stale_without_valid_ahead"], 0)
         self.assert_resume_checked(docker)
 
-    def test_a_trapped_transaction_unpauses_waits_and_repauses(self) -> None:
-        # The first pause catches a writer transaction mid-flight (run
-        # 20261201e's deadlock). The pause must lift, wait for that
-        # transaction to finish, and pause again; only the proven-clean
-        # second pause may hold the segment.
+    def test_a_writer_transaction_in_flight_is_logged_not_gated(self) -> None:
+        # The pause always catches ordinary request transactions in
+        # flight on a live service (the 2026-12-01 rehearsal). They are
+        # logged for attribution and the segment proceeds under the
+        # watchdog bound; there is no clean-pause cycling to wait on.
         trace = []
         docker = FreezeDocker(trace)
         render = fake_verifies([2, 0], trace)
+        logged = []
         final = self.call(
             lambda: RENDER_AHEAD.verify_with_catch_up(
                 render, "cutoff",
                 freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
             ),
             docker,
-            frozen=[[(7, "t0")], []],
-            open=[[]],
+            inflight=lambda _c, _at: logged.append(True),
         )
         self.assertEqual(final["stale_without_valid_ahead"], 0)
+        self.assertEqual(logged, [True])
         pauses = [call for call in docker.calls if call[:2] == ("docker", "pause")]
-        self.assertEqual(len(pauses), 2)
+        self.assertEqual(len(pauses), 1)
         self.assert_resume_checked(docker)
-
-    def test_a_trapped_transaction_that_never_finishes_fails_unpaused(self) -> None:
-        trace = []
-        docker = FreezeDocker(trace)
-        render = fake_verifies([2, 0], trace)
-        with self.assertRaisesRegex(RuntimeError, "did not drain"):
-            self.call(
-                lambda: RENDER_AHEAD.verify_with_catch_up(
-                    render, "cutoff",
-                    freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
-                ),
-                docker,
-                timeout=0,
-                frozen=[[(7, "t0")]],
-                open=[[(7, "t0")]] * 10,
-            )
-        self.assertFalse(docker.paused)
 
     def test_the_watchdog_lifts_a_wedged_pause(self) -> None:
         # The render pass hangs past the pause bound without ever
