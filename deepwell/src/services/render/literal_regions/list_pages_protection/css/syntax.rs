@@ -144,7 +144,6 @@ fn skip_physical_line_endings(bytes: &[u8], cursor: &mut usize) {
 
 pub(super) fn pinned_module_close_end(bytes: &[u8], start: usize) -> Option<usize> {
     let mut cursor = start + 3;
-    skip_horizontal_whitespace(bytes, &mut cursor);
     let (name, name_end) = wikidot_trimmed_name(bytes, cursor);
     let name = name?;
     if !name.eq_ignore_ascii_case(b"module") {

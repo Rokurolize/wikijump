@@ -360,19 +360,8 @@ fn pinned_css_heads_with_quoted_brackets_and_spacing_own_runtime_modules() {
 
 #[test]
 fn pinned_css_closer_variants_own_runtime_modules() {
-    {
-        let closer = "[[/ module]]";
-        let source = format!(
-            "[[module CSS]]\n\
-             [[module ListPages name=\"hidden-list\"]]X\n\
-             [[module CountPages category=\"hidden-count\"]]\n\
-             {closer}\n\
-             [[module ListPages name=\"live\"]]C",
-        );
-        assert_runtime_modules_are_owned_until_live(&source);
-    }
-
     for closer in [
+        "[[/ module]]",
         "[[/module ]]",
         "[[/module654]]",
         "[[/[[module]]",
@@ -533,7 +522,7 @@ fn pinned_css_closer_line_break_matrix_matches_block_name_consumption() {
 fn same_start_regex_and_pinned_ranges_are_unioned_in_both_directions() {
     let regex_extends_farther = concat!(
         "[[module CSS]]\n",
-        "[[/ module]]\n",
+        "[!-- [[/module]] --]\n",
         "[[module ListPages name=\"owned\"]]X[[/module]]\n",
         "[[module ListPages name=\"live\"]]Y[[/module]]",
     );
@@ -543,7 +532,7 @@ fn same_start_regex_and_pinned_ranges_are_unioned_in_both_directions() {
         "[[module CSS]]\n",
         "[[/module]]]\n",
         "[[module ListPages name=\"owned\"]]X\n",
-        "[[/ module]]\n",
+        "[[/module]]\n",
         "[[module ListPages name=\"live\"]]Y[[/module]]",
     );
     assert_css_range_owns_named_module_only(pinned_extends_farther, "owned", "live");
@@ -556,7 +545,7 @@ fn cross_path_overlaps_are_unioned_without_skipping_inner_openers() {
         "[[ module CSS]]\n",
         "[[/module]]]\n",
         "[[module ListPages name=\"owned\"]]X\n",
-        "[[/ module]]\n",
+        "[[/module]]\n",
         "[[module ListPages name=\"live\"]]Y[[/module]]",
     );
     assert_css_range_owns_named_module_only(
@@ -568,7 +557,7 @@ fn cross_path_overlaps_are_unioned_without_skipping_inner_openers() {
     let regex_inner_extends_farther = concat!(
         "[[ module CSS]]\n",
         "[[module CſS]]\n",
-        "[[/ module]]\n",
+        "[!-- [[/module]] --]\n",
         "[[module ListPages name=\"owned\"]]X\n",
         "[[/module]]\n",
         "[[module ListPages name=\"live\"]]Y[[/module]]",
@@ -601,8 +590,8 @@ fn malformed_quoted_css_head_resurrects_inner_css_in_actual_ranges() {
 fn dense_divergent_same_start_ranges_use_independent_forward_passes() {
     const PAIRS: usize = 2_048;
     let pair = concat!(
-        "[[module CSS]][[/ module]]x[[/module]]",
-        "[[module CSS]][[/module]]]x[[/ module]]",
+        "[[module CSS]][!-- [[/module]] --]x[[/module]]",
+        "[[module CSS]][[/module]]]x[[/module]]",
     );
     let source = pair.repeat(PAIRS);
     let ranges = collect_downstream_css_module_ranges(&source);
