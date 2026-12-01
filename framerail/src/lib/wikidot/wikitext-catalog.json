@@ -1533,7 +1533,7 @@
       "src/parsing/rule/impls/comment.rs"
     ],
     "repository": "https://github.com/Rokurolize/ftml",
-    "revision": "1e1918a954b56a6e2b9c495dce998cc43d4f8e8b"
+    "revision": "62d91abc91567a5e5087fdff0fad3cab26165011"
   },
   "syntax": [
     {
