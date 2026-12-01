@@ -265,7 +265,10 @@ fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClass
             continue;
         }
 
-        if matches!(name.as_str(), "preview" | "overrides" | "description") {
+        if matches!(
+            name.as_str(),
+            "preview" | "overrides" | "description" | "header"
+        ) {
             continue;
         }
         if name == "css" {
@@ -366,6 +369,7 @@ mod tests {
             "[[module Preview]]\nStored **plaintext** metadata.\n[[/module]]",
             "[[module Overrides title=\"Display title\" description=\"Description\"]]",
             "[[module Description]]\nPlaintext description.\n[[/module]]",
+            "[[module Header main=\"SCP Foundation\" sub=\"Secure, Contain, Protect\"]]",
         ] {
             let classes = classify_render_dependencies(source);
 

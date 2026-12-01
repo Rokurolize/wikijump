@@ -206,6 +206,10 @@ export interface PageRevisionModel {
   alt_title: Nullable<string>
   slug: string
   tags: string[]
+  override_title?: Nullable<string>
+  override_description?: Nullable<string>
+  override_header_main?: Nullable<string>
+  override_header_sub?: Nullable<string>
 }
 
 export interface FileRevisionModel {

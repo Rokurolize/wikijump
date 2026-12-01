@@ -49,6 +49,8 @@ pub struct RenderPageOutput {
     pub preview: Option<String>,
     pub override_title: Option<String>,
     pub override_description: Option<String>,
+    pub override_header_main: Option<String>,
+    pub override_header_sub: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]

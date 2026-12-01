@@ -24,18 +24,23 @@ pub(crate) struct MetadataOverridesExtraction {
     pub(crate) wikitext: String,
     pub(crate) override_title: Option<String>,
     pub(crate) override_description: Option<String>,
+    pub(crate) override_header_main: Option<String>,
+    pub(crate) override_header_sub: Option<String>,
 }
 
 pub(crate) fn extract_metadata_override_modules(
     wikitext: &str,
 ) -> MetadataOverridesExtraction {
     let literals = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
-    let modules = scan_source_modules(wikitext, &literals, &["Overrides", "Description"]);
+    let modules =
+        scan_source_modules(wikitext, &literals, &["Overrides", "Description", "Header"]);
     if modules.is_empty() {
         return MetadataOverridesExtraction {
             wikitext: wikitext.to_owned(),
             override_title: None,
             override_description: None,
+            override_header_main: None,
+            override_header_sub: None,
         };
     }
 
@@ -43,41 +48,62 @@ pub(crate) fn extract_metadata_override_modules(
     let mut cursor = 0usize;
     let mut override_title = None;
     let mut override_description = None;
+    let mut override_header_main = None;
+    let mut override_header_sub = None;
     let mut title_claimed = false;
     let mut description_claimed = false;
+    let mut header_main_claimed = false;
+    let mut header_sub_claimed = false;
     for module in modules {
-        let (module_title, module_description, remove_end) =
-            if module.name.eq_ignore_ascii_case("overrides") {
-                if module.body.is_some() || module.blank_body_close_end.is_some() {
+        let (
+            module_title,
+            module_description,
+            module_header_main,
+            module_header_sub,
+            remove_end,
+        ) = if module.name.eq_ignore_ascii_case("overrides") {
+            if module.body.is_some() || module.blank_body_close_end.is_some() {
+                continue;
+            }
+            let Some((title, description)) = parse_overrides_arguments(module.head)
+            else {
+                continue;
+            };
+            (title, description, None, None, module.end)
+        } else if module.name.eq_ignore_ascii_case("header") {
+            if module.body.is_some() || module.blank_body_close_end.is_some() {
+                continue;
+            }
+            let Some((main, sub)) = parse_header_arguments(module.head) else {
+                continue;
+            };
+            (None, None, main, sub, module.end)
+        } else {
+            if !module.head.trim().is_empty() {
+                continue;
+            }
+            if let Some(body) = module.body {
+                if metadata_body_has_forbidden_construct(body) {
                     continue;
                 }
-                let Some((title, description)) = parse_overrides_arguments(module.head)
-                else {
+                let description = render_metadata_body_plain_text(body)
+                    .and_then(|description| normalize_override_value(&description));
+                let Some(description) = description else {
                     continue;
                 };
-                (title, description, module.end)
+                (None, Some(description), None, None, module.end)
+            } else if let Some(close_end) = module.blank_body_close_end {
+                (None, Some(String::new()), None, None, close_end)
             } else {
-                if !module.head.trim().is_empty() {
-                    continue;
-                }
-                if let Some(body) = module.body {
-                    if metadata_body_has_forbidden_construct(body) {
-                        continue;
-                    }
-                    let description = render_metadata_body_plain_text(body)
-                        .and_then(|description| normalize_override_value(&description));
-                    let Some(description) = description else {
-                        continue;
-                    };
-                    (None, Some(description), module.end)
-                } else if let Some(close_end) = module.blank_body_close_end {
-                    (None, Some(String::new()), close_end)
-                } else {
-                    continue;
-                }
-            };
+                continue;
+            }
+        };
 
-        if module_title.is_none() && module_description.is_none() {
+        if module_title.is_none()
+            && module_description.is_none()
+            && module_header_main.is_none()
+            && module_header_sub.is_none()
+        {
             continue;
         }
         output.push_str(&wikitext[cursor..module.start]);
@@ -90,12 +116,22 @@ pub(crate) fn extract_metadata_override_modules(
             description_claimed = true;
             override_description = Some(description);
         }
+        if !header_main_claimed && let Some(main) = module_header_main {
+            header_main_claimed = true;
+            override_header_main = Some(main);
+        }
+        if !header_sub_claimed && let Some(sub) = module_header_sub {
+            header_sub_claimed = true;
+            override_header_sub = Some(sub);
+        }
     }
     if cursor == 0 {
         return MetadataOverridesExtraction {
             wikitext: wikitext.to_owned(),
             override_title: None,
             override_description: None,
+            override_header_main: None,
+            override_header_sub: None,
         };
     }
     output.push_str(&wikitext[cursor..]);
@@ -104,6 +140,8 @@ pub(crate) fn extract_metadata_override_modules(
         wikitext: output,
         override_title,
         override_description,
+        override_header_main,
+        override_header_sub,
     }
 }
 
@@ -139,6 +177,40 @@ fn parse_overrides_arguments(head: &str) -> Option<(Option<String>, Option<Strin
         return None;
     }
     Some((title, description))
+}
+
+fn parse_header_arguments(head: &str) -> Option<(Option<String>, Option<String>)> {
+    let arguments = wikidot_module_arguments(head)?;
+    if arguments.is_empty() {
+        return None;
+    }
+    let mut main = None;
+    let mut sub = None;
+    for argument in arguments {
+        if argument.op != "="
+            || matches!(argument.value_kind, WikidotModuleArgumentValueKind::Bare)
+        {
+            return None;
+        }
+        let value = normalize_override_value(argument.value)?;
+        if argument.key.eq_ignore_ascii_case("main") {
+            if main.is_some() || value.is_empty() {
+                return None;
+            }
+            main = Some(value);
+        } else if argument.key.eq_ignore_ascii_case("sub") {
+            if sub.is_some() {
+                return None;
+            }
+            sub = Some(value);
+        } else {
+            return None;
+        }
+    }
+    if main.is_none() && sub.is_none() {
+        return None;
+    }
+    Some((main, sub))
 }
 
 fn normalize_override_value(value: &str) -> Option<String> {
@@ -263,11 +335,75 @@ mod tests {
             "[[module Description]]\n[[include component:x]]\n[[/module]]",
             "[[code]]\n[[module Overrides title=\"Literal\"]]\n[[/code]]",
             "x [[module Overrides title=\"Inline\"]]",
+            "[[module Header]]",
+            "[[module Header main=bare]]",
+            "[[module Header main!=\"No\"]]",
+            "[[module Header unknown=\"value\"]]",
+            "[[module Header main=\"One\" main=\"Two\"]]",
+            "[[module Header main=\"One\"]]\nbody\n[[/module]]",
+            "[[code]]\n[[module Header main=\"Literal\"]]\n[[/code]]",
+            "x [[module Header main=\"Inline\"]]",
         ] {
             let extraction = extract_metadata_override_modules(source);
             assert_eq!(extraction.wikitext, source, "{source}");
             assert_eq!(extraction.override_title, None, "{source}");
             assert_eq!(extraction.override_description, None, "{source}");
+            assert_eq!(extraction.override_header_main, None, "{source}");
+            assert_eq!(extraction.override_header_sub, None, "{source}");
         }
+    }
+
+    #[test]
+    fn header_module_extracts_and_is_hidden() {
+        let extraction = extract_metadata_override_modules(
+            "before\n[[module Header main=\"SCP Foundation\" sub=\"Secure, Contain, Protect\"]]\nafter",
+        );
+        assert_eq!(extraction.wikitext, "before\n\nafter");
+        assert_eq!(
+            extraction.override_header_main.as_deref(),
+            Some("SCP Foundation"),
+        );
+        assert_eq!(
+            extraction.override_header_sub.as_deref(),
+            Some("Secure, Contain, Protect"),
+        );
+        assert_eq!(extraction.override_title, None);
+        assert_eq!(extraction.override_description, None);
+    }
+
+    #[test]
+    fn header_module_attributes_are_independent_and_case_insensitive() {
+        let extraction =
+            extract_metadata_override_modules("[[module hEaDeR MAIN='Main Only']]");
+        assert_eq!(extraction.wikitext, "");
+        assert_eq!(
+            extraction.override_header_main.as_deref(),
+            Some("Main Only")
+        );
+        assert_eq!(extraction.override_header_sub, None);
+
+        let extraction =
+            extract_metadata_override_modules("[[module Header sub=\"Sub Only\"]]");
+        assert_eq!(extraction.wikitext, "");
+        assert_eq!(extraction.override_header_main, None);
+        assert_eq!(extraction.override_header_sub.as_deref(), Some("Sub Only"));
+    }
+
+    #[test]
+    fn header_module_first_valid_wins_and_empty_main_invalid() {
+        let extraction = extract_metadata_override_modules(
+            "[[module Header main=\"First\" sub=\"First sub\"]]\n[[module Header main=\"Second\" sub=\"Second sub\"]]",
+        );
+        assert_eq!(extraction.wikitext, "\n");
+        assert_eq!(extraction.override_header_main.as_deref(), Some("First"));
+        assert_eq!(extraction.override_header_sub.as_deref(), Some("First sub"));
+
+        let extraction = extract_metadata_override_modules("[[module Header main=\"\"]]");
+        assert_eq!(extraction.wikitext, "[[module Header main=\"\"]]");
+        assert_eq!(extraction.override_header_main, None);
+
+        let extraction = extract_metadata_override_modules("[[module Header sub=\"\"]]");
+        assert_eq!(extraction.wikitext, "");
+        assert_eq!(extraction.override_header_sub.as_deref(), Some(""));
     }
 }

@@ -202,6 +202,8 @@ struct PageRevisionDraft {
     preview: Option<String>,
     override_title: Option<String>,
     override_description: Option<String>,
+    override_header_main: Option<String>,
+    override_header_sub: Option<String>,
     hidden: Vec<String>,
     title: String,
     alt_title: Option<String>,
@@ -236,6 +238,8 @@ impl PageRevisionDraft {
             preview,
             override_title,
             override_description,
+            override_header_main,
+            override_header_sub,
             hidden,
             mut title,
             mut alt_title,
@@ -301,6 +305,8 @@ impl PageRevisionDraft {
             preview,
             override_title,
             override_description,
+            override_header_main,
+            override_header_sub,
             hidden,
             title,
             alt_title,
@@ -359,6 +365,8 @@ impl PageRevisionDraft {
         self.preview = output.preview;
         self.override_title = output.override_title;
         self.override_description = output.override_description;
+        self.override_header_main = output.override_header_main;
+        self.override_header_sub = output.override_header_sub;
         Ok(())
     }
 
@@ -391,6 +399,8 @@ impl PageRevisionDraft {
             preview: Set(self.preview),
             override_title: Set(self.override_title),
             override_description: Set(self.override_description),
+            override_header_main: Set(self.override_header_main),
+            override_header_sub: Set(self.override_header_sub),
             comments: Set(comments),
             hidden: Set(self.hidden),
             title: Set(self.title),
@@ -738,6 +748,8 @@ impl PageRevisionService {
             preview,
             override_title,
             override_description,
+            override_header_main,
+            override_header_sub,
         } = Self::render_and_update_links(
             ctx,
             id,
@@ -767,6 +779,8 @@ impl PageRevisionService {
             preview: Set(preview),
             override_title: Set(override_title),
             override_description: Set(override_description),
+            override_header_main: Set(override_header_main),
+            override_header_sub: Set(override_header_sub),
             comments: Set(comments),
             hidden: Set(vec![]),
             title: Set(title),
@@ -861,6 +875,8 @@ impl PageRevisionService {
             preview,
             override_title,
             override_description,
+            override_header_main,
+            override_header_sub,
             title,
             alt_title,
             slug,
@@ -902,6 +918,8 @@ impl PageRevisionService {
             preview: Set(preview),
             override_title: Set(override_title),
             override_description: Set(override_description),
+            override_header_main: Set(override_header_main),
+            override_header_sub: Set(override_header_sub),
             comments: Set(comments),
             hidden: Set(vec![]),
             title: Set(title),
@@ -1029,6 +1047,8 @@ impl PageRevisionService {
             preview,
             override_title,
             override_description,
+            override_header_main,
+            override_header_sub,
         } = Self::render_and_update_links(
             ctx,
             PageId {
@@ -1081,6 +1101,8 @@ impl PageRevisionService {
             preview: Set(preview),
             override_title: Set(override_title),
             override_description: Set(override_description),
+            override_header_main: Set(override_header_main),
+            override_header_sub: Set(override_header_sub),
             comments: Set(comments),
             hidden: Set(hidden),
             title: Set(title),
@@ -1239,6 +1261,8 @@ impl PageRevisionService {
         output.preview = preview_extraction.preview;
         output.override_title = overrides_extraction.override_title;
         output.override_description = overrides_extraction.override_description;
+        output.override_header_main = overrides_extraction.override_header_main;
+        output.override_header_sub = overrides_extraction.override_header_sub;
 
         output
             .html_output
@@ -1495,6 +1519,8 @@ impl PageRevisionService {
             preview,
             override_title,
             override_description,
+            override_header_main,
+            override_header_sub,
         } = Self::render_revision(ctx, id, &revision, allow_corpus_dense_includes, trace)
             .await
             .or_raise(make_error)?
@@ -1536,6 +1562,8 @@ impl PageRevisionService {
                     preview: Set(preview),
                     override_title: Set(override_title),
                     override_description: Set(override_description),
+                    override_header_main: Set(override_header_main),
+                    override_header_sub: Set(override_header_sub),
                     ..Default::default()
                 }
             }
@@ -1552,6 +1580,8 @@ impl PageRevisionService {
                 preview: Set(preview),
                 override_title: Set(override_title),
                 override_description: Set(override_description),
+                override_header_main: Set(override_header_main),
+                override_header_sub: Set(override_header_sub),
                 ..Default::default()
             },
         };
