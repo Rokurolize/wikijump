@@ -719,16 +719,28 @@ CATCH_UP_PAUSE_TIMEOUT_SECONDS = 600
 
 # A writer backend frozen mid-transaction by the pause: it opened its
 # transaction before the pause and its state has not changed since, so it
-# cannot finish until the pause lifts, and it keeps its row locks the
-# whole time. Backends of processes that are not paused (the front end,
-# imports) keep changing state and are not matched.
+# cannot finish until the pause lifts, and it holds a granted write lock
+# a catch-up render could block on. A read-only transaction (a leaked
+# snapshot) holds no such lock, can never deadlock a render, and is not
+# matched. Backends of processes that are not paused (the front end,
+# imports) keep changing state and are not matched either.
 FROZEN_WRITER_QUERY = """
-select pid, xact_start from pg_stat_activity
-where datname = current_database()
-  and pid <> pg_backend_pid()
-  and state <> 'idle'
-  and xact_start is not null
-  and state_change <= %s
+select pid, xact_start from pg_stat_activity activity
+where activity.datname = current_database()
+  and activity.pid <> pg_backend_pid()
+  and activity.state <> 'idle'
+  and activity.xact_start is not null
+  and activity.state_change <= %s
+  and exists (
+      select 1 from pg_locks locks
+      where locks.pid = activity.pid
+        and locks.granted
+        and (locks.locktype = 'tuple'
+             or locks.mode in (
+                 'RowExclusiveLock', 'RowShareLock',
+                 'ShareUpdateExclusiveLock', 'ShareLock',
+                 'ShareRowExclusiveLock', 'ExclusiveLock',
+                 'AccessExclusiveLock')))
 """
 
 
@@ -778,7 +790,12 @@ def pause_writer_cleanly(container: str, database_container: str, deadline: floa
     backend was caught mid-transaction, and if one was, lift the pause,
     wait for that transaction to finish, and pause again. The kept pause
     is one the database proved clean. Failing to reach a clean pause
-    within the bound fails the run with the site unpaused.
+    within the bound fails the run with the site unpaused. The cycling
+    gets the full bound of its own, separate from the segment's deadline:
+    the site is only paused for the seconds each cycle's check takes, and
+    a single background render of a heavy page can occupy a writer
+    backend for minutes, so successive trapped renders must not eat the
+    segment's budget (run 20261201f failed exactly that way).
     """
     started = datetime.now(UTC)
     while True:
@@ -852,8 +869,9 @@ def deepwell_paused_for_catch_up(container: str, database_container: str):
     its bound. The finally path resumes on every exit and verifies the
     container is running and not paused before returning.
     """
+    clean_deadline = time.monotonic() + CATCH_UP_PAUSE_TIMEOUT_SECONDS
+    started = pause_writer_cleanly(container, database_container, clean_deadline)
     deadline = time.monotonic() + CATCH_UP_PAUSE_TIMEOUT_SECONDS
-    started = pause_writer_cleanly(container, database_container, deadline)
     expired = threading.Event()
     cancel = threading.Event()
 
