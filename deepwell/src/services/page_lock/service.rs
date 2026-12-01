@@ -26,6 +26,9 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::known_user;
 use crate::models::page::Model as PageModel;
 use crate::models::page_lock::{self, Entity as PageLock, Model as PageLockModel};
+use crate::models::page_lock_release::{
+    self, Entity as PageLockRelease, Model as PageLockReleaseModel,
+};
 use crate::models::page_lock_whitelist::{self, Entity as PageLockWhitelist};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
@@ -144,6 +147,9 @@ impl PageLockService {
                 Self::delete_whitelist_for_lock(txn, old_lock.page_lock_id)
                     .await
                     .or_raise(make_error)?;
+                Self::delete_releases_for_lock(txn, old_lock.page_lock_id)
+                    .await
+                    .or_raise(make_error)?;
 
                 AuditService::log(
                     ctx,
@@ -237,6 +243,9 @@ impl PageLockService {
         Self::delete_whitelist_for_lock(txn, page_lock.page_lock_id)
             .await
             .or_raise(make_error)?;
+        Self::delete_releases_for_lock(txn, page_lock.page_lock_id)
+            .await
+            .or_raise(make_error)?;
 
         AuditService::log(
             ctx,
@@ -266,6 +275,23 @@ impl PageLockService {
             .or_raise(|| {
                 Error::new(
                     format!("failed to retire whitelist for page lock ID {lock_id}"),
+                    ErrorType::PageLock,
+                )
+            })?;
+        Ok(())
+    }
+
+    async fn delete_releases_for_lock<C>(txn: &C, lock_id: i64) -> Result<()>
+    where
+        C: ConnectionTrait,
+    {
+        PageLockRelease::delete_many()
+            .filter(page_lock_release::Column::PageLockId.eq(lock_id))
+            .exec(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to retire releases for page lock ID {lock_id}"),
                     ErrorType::PageLock,
                 )
             })?;
@@ -416,6 +442,363 @@ impl PageLockService {
         Ok(requested.into_iter().collect())
     }
 
+    async fn active_release_for_user<C>(
+        txn: &C,
+        lock_id: i64,
+        user_id: i64,
+    ) -> Result<Option<PageLockReleaseModel>>
+    where
+        C: ConnectionTrait,
+    {
+        PageLockRelease::find()
+            .filter(
+                Condition::all()
+                    .add(page_lock_release::Column::PageLockId.eq(lock_id))
+                    .add(page_lock_release::Column::UserId.eq(user_id))
+                    .add(page_lock_release::Column::RevokedAt.is_null())
+                    .add(page_lock_release::Column::ConsumedAt.is_null())
+                    .add(page_lock_release::Column::ExpiresAt.gt(now())),
+            )
+            .one(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "failed to load active release for page lock ID {lock_id} and user ID {user_id}"
+                    ),
+                    ErrorType::PageLock,
+                )
+            })
+    }
+
+    pub async fn get_releases(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_ref: Reference<'_>,
+    ) -> Result<Vec<PageLockReleaseModel>> {
+        let txn = ctx.transaction();
+        let make_error = || {
+            Error::new(
+                format!("failed to get releases for page {page_ref:?}"),
+                ErrorType::PageLock,
+            )
+        };
+        let page_id = PageService::get(ctx, site_id, page_ref.borrow())
+            .await
+            .or_raise(make_error)?
+            .page_id;
+        let Some(lock) = Self::get_active_lock_for_page(ctx, page_id)
+            .await
+            .or_raise(make_error)?
+        else {
+            return Ok(Vec::new());
+        };
+        PageLockRelease::find()
+            .filter(page_lock_release::Column::PageLockId.eq(lock.page_lock_id))
+            .order_by_desc(page_lock_release::Column::CreatedAt)
+            .all(txn)
+            .await
+            .or_raise(make_error)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn grant_release(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        actor_user_id: i64,
+        page_ref: Reference<'_>,
+        target_user_id: i64,
+        expires_at: time::OffsetDateTime,
+        reason: Option<String>,
+        ip_address: IpAddr,
+    ) -> Result<PageLockReleaseModel> {
+        let txn = ctx.transaction();
+        let make_error = || {
+            Error::new(
+                format!("failed to grant release for page {page_ref:?}"),
+                ErrorType::PageLock,
+            )
+        };
+        let page_id = PageService::get(ctx, site_id, page_ref.borrow())
+            .await
+            .or_raise(make_error)?
+            .page_id;
+
+        txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtextextended('wikijump-page-lock:' || $1::TEXT, 0))",
+            [Value::from(page_id)],
+        ))
+        .await
+        .or_raise(make_error)?;
+
+        let lock = Self::get_active_lock_for_page(ctx, page_id)
+            .await
+            .or_raise(make_error)?
+            .ok_or_else(|| {
+                Error::new(
+                    format!("no active lock exists for page ID {page_id}"),
+                    ErrorType::PageLock,
+                )
+            })?;
+
+        if expires_at <= now() {
+            return Err(Error::new(
+                "release expiry must be in the future",
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+
+        let target_exists = known_user::Entity::find_by_id(target_user_id)
+            .one(txn)
+            .await
+            .or_raise(make_error)?
+            .is_some();
+        if !target_exists {
+            return Err(Error::new(
+                format!("user ID {target_user_id} does not exist"),
+                ErrorType::UserNotFound,
+            )
+            .into());
+        }
+
+        let existing_active: Vec<PageLockReleaseModel> = PageLockRelease::find()
+            .filter(
+                Condition::all()
+                    .add(page_lock_release::Column::PageLockId.eq(lock.page_lock_id))
+                    .add(page_lock_release::Column::UserId.eq(target_user_id))
+                    .add(page_lock_release::Column::RevokedAt.is_null())
+                    .add(page_lock_release::Column::ConsumedAt.is_null()),
+            )
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+
+        for existing in existing_active {
+            let expired = existing.expires_at <= now();
+            page_lock_release::ActiveModel {
+                page_lock_release_id: Set(existing.page_lock_release_id),
+                revoked_at: Set(Some(now())),
+                revoked_by: Set(Some(actor_user_id)),
+                ..Default::default()
+            }
+            .update(txn)
+            .await
+            .or_raise(make_error)?;
+
+            let event = if expired {
+                AuditEvent::PageLockReleaseExpire {
+                    user_id: actor_user_id,
+                    site_id,
+                    page_id,
+                    page_lock_id: lock.page_lock_id,
+                    page_lock_release_id: existing.page_lock_release_id,
+                    target_user_id,
+                }
+            } else {
+                AuditEvent::PageLockReleaseRevoke {
+                    user_id: actor_user_id,
+                    site_id,
+                    page_id,
+                    page_lock_id: lock.page_lock_id,
+                    page_lock_release_id: existing.page_lock_release_id,
+                    target_user_id,
+                }
+            };
+            AuditService::log(ctx, ip_address, event)
+                .await
+                .or_raise(make_error)?;
+        }
+
+        let release = page_lock_release::ActiveModel {
+            page_lock_id: Set(lock.page_lock_id),
+            user_id: Set(target_user_id),
+            created_by: Set(actor_user_id),
+            created_at: Set(now()),
+            expires_at: Set(expires_at),
+            revoked_at: Set(None),
+            revoked_by: Set(None),
+            consumed_at: Set(None),
+            consumed_by_revision_id: Set(None),
+            reason: Set(reason.unwrap_or_default()),
+            ..Default::default()
+        }
+        .insert(txn)
+        .await
+        .or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PageLockReleaseGrant {
+                user_id: actor_user_id,
+                site_id,
+                page_id,
+                page_lock_id: lock.page_lock_id,
+                page_lock_release_id: release.page_lock_release_id,
+                target_user_id,
+                expires_at,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(release)
+    }
+
+    pub async fn revoke_release(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        actor_user_id: i64,
+        page_ref: Reference<'_>,
+        release_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<PageLockReleaseModel> {
+        let txn = ctx.transaction();
+        let make_error = || {
+            Error::new(
+                format!("failed to revoke release for page {page_ref:?}"),
+                ErrorType::PageLock,
+            )
+        };
+        let page_id = PageService::get(ctx, site_id, page_ref.borrow())
+            .await
+            .or_raise(make_error)?
+            .page_id;
+
+        txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtextextended('wikijump-page-lock:' || $1::TEXT, 0))",
+            [Value::from(page_id)],
+        ))
+        .await
+        .or_raise(make_error)?;
+
+        let lock = Self::get_active_lock_for_page(ctx, page_id)
+            .await
+            .or_raise(make_error)?
+            .ok_or_else(|| {
+                Error::new(
+                    format!("no active lock exists for page ID {page_id}"),
+                    ErrorType::PageLock,
+                )
+            })?;
+
+        let release = PageLockRelease::find_by_id(release_id)
+            .one(txn)
+            .await
+            .or_raise(make_error)?
+            .ok_or_else(|| {
+                Error::new(
+                    format!("page lock release ID {release_id} not found"),
+                    ErrorType::BadRequest,
+                )
+            })?;
+
+        if release.page_lock_id != lock.page_lock_id {
+            return Err(Error::new(
+                format!(
+                    "page lock release ID {release_id} does not belong to active lock"
+                ),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        if release.revoked_at.is_some() || release.consumed_at.is_some() {
+            return Err(Error::new(
+                format!("page lock release ID {release_id} is not active"),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+
+        let revoked = page_lock_release::ActiveModel {
+            page_lock_release_id: Set(release.page_lock_release_id),
+            revoked_at: Set(Some(now())),
+            revoked_by: Set(Some(actor_user_id)),
+            ..Default::default()
+        }
+        .update(txn)
+        .await
+        .or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PageLockReleaseRevoke {
+                user_id: actor_user_id,
+                site_id,
+                page_id,
+                page_lock_id: lock.page_lock_id,
+                page_lock_release_id: release.page_lock_release_id,
+                target_user_id: release.user_id,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(revoked)
+    }
+
+    pub async fn consume_release_for_edit(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+        user_id: i64,
+        revision_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<()> {
+        let txn = ctx.transaction();
+        let make_error = || {
+            Error::new(
+                format!("failed to consume release for page ID {page_id}"),
+                ErrorType::PageLock,
+            )
+        };
+
+        let Some(lock) = Self::get_active_lock_for_page(ctx, page_id)
+            .await
+            .or_raise(make_error)?
+        else {
+            return Ok(());
+        };
+
+        let Some(release) =
+            Self::active_release_for_user(txn, lock.page_lock_id, user_id)
+                .await
+                .or_raise(make_error)?
+        else {
+            return Ok(());
+        };
+
+        page_lock_release::ActiveModel {
+            page_lock_release_id: Set(release.page_lock_release_id),
+            consumed_at: Set(Some(now())),
+            consumed_by_revision_id: Set(Some(revision_id)),
+            ..Default::default()
+        }
+        .update(txn)
+        .await
+        .or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PageLockReleaseConsume {
+                user_id,
+                site_id,
+                page_id,
+                page_lock_id: lock.page_lock_id,
+                page_lock_release_id: release.page_lock_release_id,
+                revision_id,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(())
+    }
     pub async fn get_locks_for_page(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -579,6 +962,15 @@ impl PageLockService {
             .or_raise(make_error)?
             .contains(&user_id);
         if whitelisted {
+            return Ok(true);
+        }
+
+        let released =
+            Self::active_release_for_user(ctx.transaction(), lock.page_lock_id, user_id)
+                .await
+                .or_raise(make_error)?
+                .is_some();
+        if released {
             return Ok(true);
         }
 

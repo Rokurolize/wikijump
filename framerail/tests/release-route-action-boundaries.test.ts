@@ -83,6 +83,9 @@ test("previously unattributed public route actions stay wired to their owning ha
     "layout",
     "lockCreate",
     "lockHistory",
+    "lockReleaseGet",
+    "lockReleaseGrant",
+    "lockReleaseRevoke",
     "lockRemove",
     "lockWhitelistGet",
     "lockWhitelistSet"

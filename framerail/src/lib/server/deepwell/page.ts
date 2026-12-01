@@ -1154,6 +1154,20 @@ export interface PageLockModel {
   user_id: number
   reason: string
 }
+
+export interface PageLockReleaseModel {
+  page_lock_release_id: number
+  page_lock_id: number
+  user_id: number
+  created_by: number
+  created_at: string
+  expires_at: string
+  revoked_at: Nullable<string>
+  revoked_by: Nullable<number>
+  consumed_at: Nullable<string>
+  consumed_by_revision_id: Nullable<number>
+  reason: string
+}
 export async function pageLockHistory(
   pageId: number,
   reqContext: RequestContext
@@ -1218,6 +1232,51 @@ export async function pageLockCreate(
       expires_at: expiresAt ?? null,
       from_wikidot: false,
       override_existing: overrideExisting ?? false,
+      ip_address: userIpAddr
+    },
+    reqContext
+  )
+}
+
+export async function pageLockReleaseGet(
+  pageId: number,
+  reqContext: RequestContext
+): Promise<PageLockReleaseModel[]> {
+  return client.request("page_lock_release_get", { page: pageId }, reqContext)
+}
+
+export async function pageLockReleaseGrant(
+  pageId: number,
+  userId: number,
+  expiresAt: string,
+  reason: string,
+  userIpAddr: string,
+  reqContext: RequestContext
+): Promise<PageLockReleaseModel> {
+  return client.request(
+    "page_lock_release_grant",
+    {
+      page: pageId,
+      user_id: userId,
+      expires_at: expiresAt,
+      reason,
+      ip_address: userIpAddr
+    },
+    reqContext
+  )
+}
+
+export async function pageLockReleaseRevoke(
+  pageId: number,
+  releaseId: number,
+  userIpAddr: string,
+  reqContext: RequestContext
+): Promise<PageLockReleaseModel> {
+  return client.request(
+    "page_lock_release_revoke",
+    {
+      page: pageId,
+      release_id: releaseId,
       ip_address: userIpAddr
     },
     reqContext

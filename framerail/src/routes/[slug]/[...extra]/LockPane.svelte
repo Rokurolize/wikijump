@@ -5,7 +5,7 @@
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
 
-  import type { PageLockModel } from "$lib/server/deepwell/page"
+  import type { PageLockModel, PageLockReleaseModel } from "$lib/server/deepwell/page"
   import type { PageProps } from "./$types"
 
   let { pagePaneState = $bindable(), data }: PageProps & { pagePaneState: PagePane } =
@@ -27,6 +27,7 @@
         if (result.type === "success") {
           await fetchLockHistory()
           await fetchWhitelist()
+          await fetchReleases()
         } else if (result.type === "failure" && result.data) {
           errorPopupState.current = {
             state: true,
@@ -48,6 +49,11 @@
   let whitelist = $state<number[]>([])
   let whitelistUserId = $state("")
   let whitelistMessage = $state("")
+  let releases = $state<PageLockReleaseModel[]>([])
+  let releaseUserId = $state("")
+  let releaseExpiresAt = $state("")
+  let releaseReason = $state("")
+  let releaseMessage = $state("")
   let ratingDisabled = $state(untrack(() => data.page?.rating_disabled ?? false))
 
   async function setRatingDisabled(disabled: boolean) {
@@ -169,6 +175,7 @@
     } else {
       await fetchLockHistory()
       await fetchWhitelist()
+      await fetchReleases()
     }
   }
 
@@ -195,6 +202,93 @@
     return "wiki-page-lock.history-active"
   }
 
+  async function fetchReleases() {
+    const res = await fetch("?/lockReleaseGet", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { res: PageLockReleaseModel[] },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure") {
+      whitelistFailure(result)
+    } else if (result.type === "success" && result.data?.res) {
+      releases = result.data.res
+    }
+  }
+
+  async function grantRelease() {
+    const userId = Number.parseInt(releaseUserId, 10)
+    if (!Number.isFinite(userId) || !releaseExpiresAt) return
+    const res = await fetch("?/lockReleaseGrant", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id,
+        userId,
+        expiresAt: new Date(releaseExpiresAt).toISOString(),
+        reason: releaseReason
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { res: PageLockReleaseModel },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure") {
+      whitelistFailure(result)
+    } else if (result.type === "success") {
+      releaseUserId = ""
+      releaseExpiresAt = ""
+      releaseReason = ""
+      releaseMessage =
+        data.internationalization?.["wiki-page-lock.release-toast-grant"] ?? ""
+      await fetchReleases()
+      await fetchLockHistory()
+    }
+  }
+
+  async function revokeRelease(releaseId: number) {
+    const res = await fetch("?/lockReleaseRevoke", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id,
+        releaseId
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { res: PageLockReleaseModel },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure") {
+      whitelistFailure(result)
+    } else if (result.type === "success") {
+      releaseMessage =
+        data.internationalization?.["wiki-page-lock.release-toast-revoke"] ?? ""
+      await fetchReleases()
+      await fetchLockHistory()
+    }
+  }
+
+  function getReleaseStatus(
+    release: PageLockReleaseModel
+  ): keyof typeof data.internationalization {
+    if (release.revoked_at) return "wiki-page-lock.release-status-revoked"
+    if (release.consumed_at) return "wiki-page-lock.release-status-consumed"
+    if (new Date(release.expires_at) <= new Date())
+      return "wiki-page-lock.release-status-expired"
+    return "wiki-page-lock.release-status-active"
+  }
   async function fetchLockHistory() {
     const res = await fetch("?/lockHistory", {
       method: "POST",
@@ -223,6 +317,7 @@
   $effect(() => {
     fetchLockHistory()
     fetchWhitelist()
+    fetchReleases()
   })
 </script>
 
@@ -360,6 +455,106 @@
 
   {#if whitelistMessage}
     <p class="page-lock-whitelist-toast" data-whitelist-toast>{whitelistMessage}</p>
+  {/if}
+</section>
+
+<section class="lock-release" data-page-lock-release>
+  <h3 class="page-lock-release-header">
+    {data.internationalization?.["wiki-page-lock.release"]}
+  </h3>
+
+  {#if releases.length === 0}
+    <p class="page-lock-release-none">
+      {data.internationalization?.["wiki-page-lock.release-none"]}
+    </p>
+  {:else}
+    <div class="lock-history-list lock-release-list">
+      <div class="lock-history-row lock-history-header-row">
+        <div class="lock-history-attr">
+          {data.internationalization?.["wiki-page-lock.release-history-user"]}
+        </div>
+        <div class="lock-history-attr">
+          {data.internationalization?.["wiki-page-lock.release-history-by"]}
+        </div>
+        <div class="lock-history-attr">
+          {data.internationalization?.["wiki-page-lock.release-history-expires"]}
+        </div>
+        <div class="lock-history-attr">
+          {data.internationalization?.["wiki-page-lock.release-history-status"]}
+        </div>
+        <div class="lock-history-attr">
+          {data.internationalization?.["wiki-page-lock.release-history-reason"]}
+        </div>
+        <div class="lock-history-attr"></div>
+      </div>
+      {#each releases as release (release.page_lock_release_id)}
+        <div class="lock-history-row" data-release-id={release.page_lock_release_id}>
+          <div class="lock-history-attr">{release.user_id}</div>
+          <div class="lock-history-attr">{release.created_by}</div>
+          <div class="lock-history-attr">
+            {new Date(release.expires_at).toLocaleString()}
+          </div>
+          <div class="lock-history-attr">
+            {data.internationalization?.[getReleaseStatus(release)]}
+          </div>
+          <div class="lock-history-attr">{release.reason || "—"}</div>
+          <div class="lock-history-attr">
+            {#if getReleaseStatus(release) === "wiki-page-lock.release-status-active"}
+              <button
+                class="btn-remove-lock-text clickable"
+                data-release-revoke
+                onclick={() => revokeRelease(release.page_lock_release_id)}
+                type="button"
+              >
+                {data.internationalization?.["wiki-page-lock.release-revoke"]}
+              </button>
+            {/if}
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  <div class="page-lock-release-grant">
+    <label for="lock-release-user-id">
+      {data.internationalization?.["wiki-page-lock.release-user"]}
+    </label>
+    <input
+      id="lock-release-user-id"
+      data-release-user-input
+      type="number"
+      bind:value={releaseUserId}
+    />
+    <label for="lock-release-expires-at">
+      {data.internationalization?.["wiki-page-lock.release-expires-at"]}
+    </label>
+    <input
+      id="lock-release-expires-at"
+      data-release-expires-input
+      type="datetime-local"
+      bind:value={releaseExpiresAt}
+    />
+    <label for="lock-release-reason">
+      {data.internationalization?.["wiki-page-lock.release-reason"]}
+    </label>
+    <input
+      id="lock-release-reason"
+      data-release-reason-input
+      type="text"
+      bind:value={releaseReason}
+    />
+    <button
+      class="btn btn-primary clickable"
+      data-release-grant
+      onclick={grantRelease}
+      type="button"
+    >
+      {data.internationalization?.["wiki-page-lock.release-grant"]}
+    </button>
+  </div>
+
+  {#if releaseMessage}
+    <p class="page-lock-release-toast" data-release-toast>{releaseMessage}</p>
   {/if}
 </section>
 
@@ -558,7 +753,8 @@
     }
   }
 
-  .lock-whitelist {
+  .lock-whitelist,
+  .lock-release {
     display: flex;
     flex-direction: column;
     gap: 0.5em;
@@ -580,14 +776,16 @@
     align-items: center;
   }
 
-  .page-lock-whitelist-add {
+  .page-lock-whitelist-add,
+  .page-lock-release-grant {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5em;
     align-items: center;
   }
 
-  .page-lock-whitelist-add input {
-    width: 8em;
+  .page-lock-whitelist-add input,
+  .page-lock-release-grant input {
     padding: 0.25em 0.5em;
     color: var(--wj-text);
     background-color: var(--wj-background);
@@ -595,7 +793,12 @@
     border-radius: 0.25em;
   }
 
-  .page-lock-whitelist-toast {
+  .page-lock-whitelist-add input {
+    width: 8em;
+  }
+
+  .page-lock-whitelist-toast,
+  .page-lock-release-toast {
     color: var(--wj-text-muted, inherit);
   }
 </style>

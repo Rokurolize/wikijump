@@ -671,6 +671,14 @@ WHERE page.site_id = $1
         .await
         .or_raise(make_error)?;
 
+        if let Some(rev_id) = revision_id {
+            PageLockService::consume_release_for_edit(
+                ctx, site_id, page_id, user_id, rev_id, ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
+
         Ok(revision_output)
     }
 
@@ -980,6 +988,14 @@ WHERE page.site_id = $1
         )
         .await
         .or_raise(make_error)?;
+
+        if let Some(rev_id) = revision_id {
+            PageLockService::consume_release_for_edit(
+                ctx, site_id, page_id, user_id, rev_id, ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
 
         Ok(revision_output)
     }

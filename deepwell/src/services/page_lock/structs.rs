@@ -60,6 +60,28 @@ pub struct SetPageLockWhitelistInput {
     pub ip_address: IpAddr,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetPageLockReleasesInput {
+    pub page: Reference<'static>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct GrantPageLockReleaseInput {
+    pub page: Reference<'static>,
+    pub user_id: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+    pub reason: Option<String>,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct RevokePageLockReleaseInput {
+    pub page: Reference<'static>,
+    pub release_id: i64,
+    pub ip_address: IpAddr,
+}
+
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct CheckLockBypassOutput {
     pub lock_present: bool,

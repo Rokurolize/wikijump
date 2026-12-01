@@ -41,6 +41,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Page,
+    #[sea_orm(has_many = "super::page_lock_release::Entity")]
+    PageLockRelease,
     #[sea_orm(has_many = "super::page_lock_whitelist::Entity")]
     PageLockWhitelist,
 }
@@ -54,6 +56,12 @@ impl Related<super::known_user::Entity> for Entity {
 impl Related<super::page::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Page.def()
+    }
+}
+
+impl Related<super::page_lock_release::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::PageLockRelease.def()
     }
 }
 

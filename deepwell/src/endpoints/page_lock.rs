@@ -20,9 +20,11 @@
 
 use super::prelude::*;
 use crate::models::page_lock::Model as PageLockModel;
+use crate::models::page_lock_release::Model as PageLockReleaseModel;
 use crate::services::page_lock::{
-    CreatePageLockInput, GetPageLockHistoryInput, GetPageLockWhitelistInput,
-    RemovePageLockInput, SetPageLockWhitelistInput,
+    CreatePageLockInput, GetPageLockHistoryInput, GetPageLockReleasesInput,
+    GetPageLockWhitelistInput, GrantPageLockReleaseInput, RemovePageLockInput,
+    RevokePageLockReleaseInput, SetPageLockWhitelistInput,
 };
 use crate::services::permission::PermissionService;
 use crate::services::{MutationAuthorization, PageLockService};
@@ -247,4 +249,98 @@ pub async fn page_lock_whitelist_set(
     )
     .await
     .or_raise(|| Error::new("failed to set page lock whitelist", ErrorType::PageLock))
+}
+
+pub async fn page_lock_release_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<PageLockReleaseModel>> {
+    let input: GetPageLockReleasesInput = parse!(params, PageLock);
+    let request = ctx.request();
+    let site_id = request
+        .site_id()
+        .or_raise(|| Error::new("no site ID found", ErrorType::PageLock))?;
+    let page_ref = input.page.clone();
+    let page_id = resolve_page_id(ctx, site_id, page_ref.borrow()).await?;
+    require_page_lock_permission(
+        ctx,
+        site_id,
+        Reference::Id(page_id),
+        "view page lock releases",
+    )
+    .await?;
+
+    PageLockService::get_releases(ctx, site_id, Reference::Id(page_id))
+        .await
+        .or_raise(|| {
+            Error::new("failed to fetch page lock releases", ErrorType::PageLock)
+        })
+}
+
+pub async fn page_lock_release_grant(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageLockReleaseModel> {
+    let input: GrantPageLockReleaseInput = parse!(params, PageLock);
+    let request = ctx.request();
+    let site_id = request
+        .site_id()
+        .or_raise(|| Error::new("no site ID found", ErrorType::PageLock))?;
+    let actor_user_id =
+        MutationAuthorization::require_authenticated(ctx, "grant a page lock release")?;
+    let page_ref = input.page.clone();
+    let page_id = resolve_page_id(ctx, site_id, page_ref.borrow()).await?;
+    require_page_lock_permission(
+        ctx,
+        site_id,
+        Reference::Id(page_id),
+        "grant a page lock release",
+    )
+    .await?;
+
+    PageLockService::grant_release(
+        ctx,
+        site_id,
+        actor_user_id,
+        Reference::Id(page_id),
+        input.user_id,
+        input.expires_at,
+        input.reason,
+        input.ip_address,
+    )
+    .await
+    .or_raise(|| Error::new("failed to grant page lock release", ErrorType::PageLock))
+}
+
+pub async fn page_lock_release_revoke(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageLockReleaseModel> {
+    let input: RevokePageLockReleaseInput = parse!(params, PageLock);
+    let request = ctx.request();
+    let site_id = request
+        .site_id()
+        .or_raise(|| Error::new("no site ID found", ErrorType::PageLock))?;
+    let actor_user_id =
+        MutationAuthorization::require_authenticated(ctx, "revoke a page lock release")?;
+    let page_ref = input.page.clone();
+    let page_id = resolve_page_id(ctx, site_id, page_ref.borrow()).await?;
+    require_page_lock_permission(
+        ctx,
+        site_id,
+        Reference::Id(page_id),
+        "revoke a page lock release",
+    )
+    .await?;
+
+    PageLockService::revoke_release(
+        ctx,
+        site_id,
+        actor_user_id,
+        Reference::Id(page_id),
+        input.release_id,
+        input.ip_address,
+    )
+    .await
+    .or_raise(|| Error::new("failed to revoke page lock release", ErrorType::PageLock))
 }
