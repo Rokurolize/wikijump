@@ -44,7 +44,7 @@ tower = "0.5"
 log = "0.4"
 missive = { version = "0.7", features = ["local", "mailjet"] }
 notify = { version = "9", optional = true }
-pastey = "0.1.1"
+pastey = "0.2.3"
 rand = "0.10"
 quick-xml = "0.42"
 redis = { version = "1", features = ["aio", "connection-manager", "tokio-comp", "tokio-rustls-comp"] }
