@@ -73,6 +73,14 @@ admin-forum =
   .signatures-enabled-toggle = Bật chữ ký diễn đàn trên trang web này
   .signatures-enabled-submit = Lưu cài đặt chữ ký diễn đàn
   .signatures-disabled-notice = Chữ ký diễn đàn đang bị ẩn trên trang web này.
+  .tier-locks-heading = Khóa tầng diễn đàn
+  .tier-locks-description = Khóa một nhóm hoặc danh mục diễn đàn để ngăn tạo chủ đề mới và trả lời. Việc đọc vẫn được giữ nguyên.
+  .tier-lock = Khóa
+  .tier-unlock = Mở khóa
+  .tier-locked = Đã khóa
+  .tier-reason = Lý do
+  .tier-reason-placeholder = Lý do tùy chọn
+  .tier-no-forums = Không có nhóm hoặc danh mục diễn đàn nào.
 
 admin-mailto =
   .enabled-heading = Liên kết email

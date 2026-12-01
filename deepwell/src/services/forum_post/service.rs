@@ -24,6 +24,7 @@ use super::structs::{
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::forum_post::{self, Entity as ForumPost, Model as ForumPostModel};
+use crate::services::ForumLockService;
 use crate::services::ServiceContext;
 use crate::services::SettingsService;
 use crate::services::audit::ObjectScope;
@@ -123,6 +124,30 @@ impl ForumPostService {
         )
         .await
         .or_raise(make_error)?;
+
+        let lock_status = ForumLockService::check_thread_posting_allowed(
+            ctx,
+            thread.site_id,
+            thread.forum_category_id,
+            thread.forum_group_id,
+            user_id,
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!(
+                    "failed to check forum tier locks for thread ID {}",
+                    forum_thread_id
+                ),
+                ErrorType::ForumThread,
+            )
+        })?;
+        if !lock_status.can_post {
+            bail!(Error::new(
+                "forum category or group is locked",
+                ErrorType::PermissionDenied,
+            ));
+        }
 
         if let Some(original_parent_post_id) = parent_post_id {
             let parent_post = Self::get(

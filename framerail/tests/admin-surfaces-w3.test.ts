@@ -191,6 +191,7 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     }
     if (method === "member_remove") return siteBan
     if (method === "site_ban_remove") return siteBan
+    if (method === "forum_structure_get") return []
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
 }
@@ -304,6 +305,7 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
       "member_list",
       "audit_log_list",
       "audit_monitor_list",
+      "forum_structure_get",
       "get_decorated_role_permissions",
       "filter_list",
       "moderation_review_list"

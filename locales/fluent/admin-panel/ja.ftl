@@ -73,6 +73,14 @@ admin-forum =
   .signatures-enabled-toggle = このサイトのフォーラム署名を有効にする
   .signatures-enabled-submit = フォーラム署名の設定を保存
   .signatures-disabled-notice = このサイトではフォーラム署名が非表示です。
+  .tier-locks-heading = フォーラム階層のロック
+  .tier-locks-description = フォーラムグループまたはカテゴリをロックすると、新しいスレッドの作成と返信を禁止します。閲覧は引き続き可能です。
+  .tier-lock = ロック
+  .tier-unlock = ロック解除
+  .tier-locked = ロック中
+  .tier-reason = 理由
+  .tier-reason-placeholder = 理由（任意）
+  .tier-no-forums = フォーラムのグループまたはカテゴリはありません。
 
 admin-mailto =
   .enabled-heading = メールリンク

@@ -20,11 +20,16 @@
 
 use super::prelude::*;
 use crate::models::forum_category::Model as ForumCategoryModel;
+use crate::models::forum_category_lock::Model as ForumCategoryLockModel;
 use crate::models::forum_group::Model as ForumGroupModel;
+use crate::models::forum_group_lock::Model as ForumGroupLockModel;
 use crate::models::forum_thread::Model as ForumThreadModel;
 use crate::services::ForumAccessService;
 use crate::services::filter::{FilterClass, FilterService, FilterType};
-use crate::services::forum::{CreateForumCategory, CreateForumGroup, ForumService};
+use crate::services::forum::{
+    CreateForumCategory, CreateForumGroup, ForumService, GetForumStructure,
+};
+use crate::services::forum_lock::ForumLockService;
 use crate::services::forum_thread::{CreateForumThread, ForumThreadService};
 use crate::services::moderation_review::{ContentFlagWarning, ModerationReviewService};
 use crate::services::permission::{CheckPermissionContext, PermissionService};
@@ -290,4 +295,75 @@ pub async fn forum_thread_create(
         thread,
         content_flags,
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForumStructureInput {
+    site_id: i64,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct ForumCategoryWithLock {
+    #[serde(flatten)]
+    pub category: ForumCategoryModel,
+    pub active_lock: Option<ForumCategoryLockModel>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct ForumGroupWithLocks {
+    #[serde(flatten)]
+    pub group: ForumGroupModel,
+    pub active_lock: Option<ForumGroupLockModel>,
+    pub categories: Vec<ForumCategoryWithLock>,
+}
+
+pub async fn forum_structure_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<ForumGroupWithLocks>> {
+    let input: ForumStructureInput = parse!(params, Forum);
+    require_matching_site(ctx, input.site_id)?;
+    let user_id = require_authenticated_user(ctx)?;
+    if !PermissionService::check_user_can_access_admin(ctx, Some(user_id), input.site_id)
+        .await?
+    {
+        bail!(Error::new(
+            "user does not have permission to view forum structure",
+            ErrorType::PermissionDenied,
+        ));
+    }
+
+    let structure = ForumService::get_structure(
+        ctx,
+        GetForumStructure {
+            site_id: input.site_id,
+            include_deleted: false,
+            visible_groups_only: false,
+        },
+    )
+    .await?;
+
+    let mut output = Vec::with_capacity(structure.len());
+    for item in structure {
+        let group_lock =
+            ForumLockService::active_group_lock(ctx, item.group.forum_group_id).await?;
+        let mut categories = Vec::with_capacity(item.categories.len());
+        for category in item.categories {
+            let category_lock =
+                ForumLockService::active_category_lock(ctx, category.forum_category_id)
+                    .await?;
+            categories.push(ForumCategoryWithLock {
+                category,
+                active_lock: category_lock,
+            });
+        }
+        output.push(ForumGroupWithLocks {
+            group: item.group,
+            active_lock: group_lock,
+            categories,
+        });
+    }
+
+    Ok(output)
 }

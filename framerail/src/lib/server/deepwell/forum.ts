@@ -82,3 +82,111 @@ export async function wikidotForumFeed(
     requestContext
   )
 }
+
+export interface ForumTierLockModel {
+  forum_category_lock_id?: number
+  forum_group_lock_id?: number
+  reason: string
+  lock_type: string
+  expires_at?: string | null
+}
+
+export interface ForumCategoryWithLock {
+  forum_category_id: number
+  forum_group_id: number
+  name: string
+  description: string
+  sort_index: number
+  active_lock: ForumTierLockModel | null
+}
+
+export interface ForumGroupWithLocks {
+  forum_group_id: number
+  name: string
+  description: string
+  sort_index: number
+  visible: boolean
+  active_lock: ForumTierLockModel | null
+  categories: ForumCategoryWithLock[]
+}
+
+export async function forumStructureGet(
+  siteId: number,
+  requestContext: RequestContext = {}
+): Promise<ForumGroupWithLocks[]> {
+  return client.request("forum_structure_get", { site_id: siteId }, requestContext)
+}
+
+export async function forumCategoryLockCreate(
+  input: {
+    siteId: number
+    forumCategoryId: number
+    reason: string
+    lockType: string
+    ipAddress: string
+  },
+  requestContext: RequestContext = {}
+): Promise<ForumTierLockModel> {
+  return client.request(
+    "forum_category_lock_create",
+    {
+      forum_category_id: input.forumCategoryId,
+      reason: input.reason,
+      lock_type: input.lockType,
+      from_wikidot: false,
+      ip_address: input.ipAddress
+    },
+    requestContext
+  )
+}
+
+export async function forumCategoryLockRemove(
+  input: { siteId: number; forumCategoryId: number; ipAddress: string },
+  requestContext: RequestContext = {}
+): Promise<ForumTierLockModel | null> {
+  return client.request(
+    "forum_category_lock_remove",
+    {
+      forum_category_id: input.forumCategoryId,
+      ip_address: input.ipAddress
+    },
+    requestContext
+  )
+}
+
+export async function forumGroupLockCreate(
+  input: {
+    siteId: number
+    forumGroupId: number
+    reason: string
+    lockType: string
+    ipAddress: string
+  },
+  requestContext: RequestContext = {}
+): Promise<ForumTierLockModel> {
+  return client.request(
+    "forum_group_lock_create",
+    {
+      forum_group_id: input.forumGroupId,
+      reason: input.reason,
+      lock_type: input.lockType,
+      from_wikidot: false,
+      ip_address: input.ipAddress
+    },
+    requestContext
+  )
+}
+
+export async function forumGroupLockRemove(
+  input: { siteId: number; forumGroupId: number; ipAddress: string },
+  requestContext: RequestContext = {}
+): Promise<ForumTierLockModel | null> {
+  return client.request(
+    "forum_group_lock_remove",
+    {
+      forum_group_id: input.forumGroupId,
+      ip_address: input.ipAddress
+    },
+    requestContext
+  )
+}

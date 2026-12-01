@@ -73,6 +73,14 @@ admin-forum =
   .signatures-enabled-toggle = Enable forum signatures on this site
   .signatures-enabled-submit = Save forum signature settings
   .signatures-disabled-notice = Forum signatures are hidden on this site.
+  .tier-locks-heading = Forum tier locks
+  .tier-locks-description = Lock a forum group or category to prevent new threads and replies. Reading remains available.
+  .tier-lock = Lock
+  .tier-unlock = Unlock
+  .tier-locked = Locked
+  .tier-reason = Reason
+  .tier-reason-placeholder = Optional reason
+  .tier-no-forums = No forum groups or categories are available.
 
 admin-mailto =
   .enabled-heading = Email links

@@ -73,6 +73,14 @@ admin-forum =
   .signatures-enabled-toggle = 이 사이트에서 포럼 서명 사용
   .signatures-enabled-submit = 포럼 서명 설정 저장
   .signatures-disabled-notice = 이 사이트에서는 포럼 서명이 숨겨져 있습니다.
+  .tier-locks-heading = 포럼 계층 잠금
+  .tier-locks-description = 포럼 그룹 또는 카테고리를 잠그면 새 스레드와 답글을 작성할 수 없습니다. 읽기는 계속 가능합니다.
+  .tier-lock = 잠금
+  .tier-unlock = 잠금 해제
+  .tier-locked = 잠김
+  .tier-reason = 이유
+  .tier-reason-placeholder = 선택적 이유
+  .tier-no-forums = 사용할 수 있는 포럼 그룹이나 카테고리가 없습니다.
 
 admin-mailto =
   .enabled-heading = 이메일 링크

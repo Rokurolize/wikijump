@@ -124,6 +124,7 @@ before(async () => {
     if (method === "moderation_review_list") return { items: [], next_cursor: null }
     if (method === "audit_log_list") return { events: [], next_cursor: null }
     if (method === "audit_monitor_list") return []
+    if (method === "forum_structure_get") return []
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
   try {
