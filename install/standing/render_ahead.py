@@ -767,7 +767,7 @@ def deepwell_paused_for_catch_up(container: str):
             f"{started.isoformat()} .. {datetime.now(UTC).isoformat()}",
             flush=True,
         )
-        if state != "false true":
+        if state.strip() != "false true":
             raise RuntimeError(
                 f"{container} did not resume after the render-ahead catch-up pause: {state}"
             )

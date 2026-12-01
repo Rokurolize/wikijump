@@ -1106,6 +1106,22 @@ class CatchUpFreezeTest(unittest.TestCase):
         self.assertEqual(trace[-1], ("docker", "inspect", "--format",
                                      "{{.State.Paused}} {{.State.Running}}", CONTAINER))
 
+    def test_a_resume_state_with_a_trailing_newline_proves_the_resume(self) -> None:
+        # Real docker inspect output ends with a newline; the fake's
+        # default resume state does not, which let this slip through.
+        trace = []
+        docker = FreezeDocker(trace, resume_state="false true\n")
+        render = fake_verifies([2, 0], trace)
+        final = self.call(
+            lambda: RENDER_AHEAD.verify_with_catch_up(
+                render, "cutoff",
+                freeze_writer=True, deepwell_container=CONTAINER,
+            ),
+            docker,
+        )
+        self.assertEqual(final["stale_without_valid_ahead"], 0)
+        self.assert_resume_checked(docker)
+
     def test_the_pause_bound_resumes_and_fails(self) -> None:
         trace = []
         docker = FreezeDocker(trace)
