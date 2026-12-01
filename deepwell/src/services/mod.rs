@@ -83,6 +83,7 @@ pub mod score;
 pub mod search;
 pub mod session;
 pub mod settings;
+pub mod settings_transfer;
 pub mod site;
 pub mod text;
 pub mod text_block;
@@ -153,6 +154,7 @@ pub use self::role::RoleService;
 pub use self::score::ScoreService;
 pub use self::session::SessionService;
 pub use self::settings::{SettingsService, ThemeSetting};
+pub use self::settings_transfer::SettingsTransferService;
 pub use self::site::{
     CloneSite, CloneSiteOutput, SiteBackupService, SiteCloneService, SiteService,
 };

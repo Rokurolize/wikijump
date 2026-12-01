@@ -1,0 +1,150 @@
+/*
+ * services/settings_transfer/structs.rs
+ *
+ * DEEPWELL - Wikijump API provider and database manager
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+use crate::license::License;
+use crate::services::settings::{
+    GoogleAnalyticsSettings, PageRatingPermission, PageRatingType, PageRatingVisibility,
+    ThemeSetting, ToolbarSettings,
+};
+use crate::types::{AccessPolicy, Bytes, Reference};
+use ftml::layout::Layout;
+use std::net::IpAddr;
+
+pub const SITE_SETTINGS_TRANSFER_FORMAT: &str = "wikijump-site-settings";
+pub const SITE_SETTINGS_TRANSFER_VERSION: u32 = 1;
+pub const CATEGORY_GENERAL: &str = "general";
+pub const CATEGORY_PAGE_CATEGORIES: &str = "page_categories";
+
+pub const SUPPORTED_CATEGORIES: &[&str] = &[CATEGORY_GENERAL, CATEGORY_PAGE_CATEGORIES];
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SiteSettingsExportInput<'a> {
+    pub site: Reference<'a>,
+    #[serde(default)]
+    pub categories: Option<Vec<String>>,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct SiteSettingsExportOutput {
+    pub document: Bytes<'static>,
+    pub categories: Vec<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SiteSettingsImportInput<'a> {
+    pub site: Reference<'a>,
+    pub document: Bytes<'static>,
+    #[serde(default)]
+    pub categories: Option<Vec<String>>,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct SiteSettingsImportOutput {
+    pub snapshot: Bytes<'static>,
+    pub applied_categories: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_field: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SiteSettingsDocument {
+    pub format: String,
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exported_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub general: Option<GeneralSettingsDocument>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_categories: Option<Vec<PageCategorySettingsDocument>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GeneralSettingsDocument {
+    pub name: String,
+    pub tagline: String,
+    pub description: String,
+    pub default_page: String,
+    pub welcome_page: String,
+    pub locale: String,
+    pub access_policy: AccessPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
+    pub license: License,
+    pub top_bar_page: String,
+    pub side_bar_page: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_domain: Option<String>,
+    pub forum_max_nest_level: i16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favicon_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ios_icon_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_tile_source: Option<String>,
+    pub google_analytics: GoogleAnalyticsSettings,
+    pub toolbars: ToolbarSettings,
+    pub membership: MembershipSettingsDocument,
+    pub ban_search_enabled: bool,
+    pub forum_enabled: bool,
+    pub mailto_enabled: bool,
+    pub forum_signatures_enabled: bool,
+    pub block_cross_site_includes: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MembershipSettingsDocument {
+    pub application_enabled: bool,
+    pub password_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PageCategorySettingsDocument {
+    pub slug: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_bar_page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_bar_page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license_other: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_permission: Option<PageRatingPermission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_visibility: Option<PageRatingVisibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_type: Option<PageRatingType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_page_discussion: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeSetting>,
+    #[serde(default)]
+    pub autonumber_enabled: bool,
+}
