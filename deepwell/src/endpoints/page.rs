@@ -47,7 +47,7 @@ use crate::services::page::{
     GetPageReferenceDetails, GetPageScoreOutput, GetPageSlug, MovePage, MovePageOutput,
     PageCreatePermissionOutput, PageDeletePermissionOutput, PageEditPermissionOutput,
     PageLifecycleIdentity, PageMovePermissionOutput, RestorePage, RestorePageOutput,
-    RollbackPage, SetPageLayout, SetPageTheme,
+    RollbackPage, SetPageLayout, SetPageRatingDisabled, SetPageTheme,
 };
 use crate::services::page_draft::{
     PageDraftContent, PageDraftIdentity, PageDraftService, SavePageDraft,
@@ -1822,6 +1822,46 @@ pub async fn page_set_layout(
     PageService::set_layout(ctx, input)
         .await
         .or_raise(|| Error::new("failed to set layout for page", ErrorType::Page))
+}
+
+pub async fn page_set_rating_disabled(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let input: SetPageRatingDisabled = parse!(params, Page);
+
+    info!(
+        "Setting rating disabled for page ID {} in site ID {} to {} (set by user ID {})",
+        input.page_id, input.site_id, input.rating_disabled, input.user_id,
+    );
+
+    let actor_user_id = require_authenticated_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new("failed to authenticate page rating actor", ErrorType::Page)
+        })?;
+    crate::services::MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::BypassLock,
+        },
+        "set page rating disabled",
+    )
+    .await
+    .or_raise(|| Error::new("failed to check page rating permission", ErrorType::Page))?;
+
+    PageService::set_rating_disabled(
+        ctx,
+        SetPageRatingDisabled {
+            user_id: actor_user_id,
+            ..input
+        },
+    )
+    .await
+    .or_raise(|| Error::new("failed to set page rating disabled", ErrorType::Page))
 }
 
 pub async fn page_set_theme(

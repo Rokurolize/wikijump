@@ -243,6 +243,13 @@ wiki-page-lock = 페이지 잠금
   .whitelist-user = 사용자 ID
   .whitelist-none = 이 잠금에 허용된 사용자가 없습니다.
   .whitelist-toast = 잠금 화이트리스트가 업데이트되었습니다.
+  .rating = 평가
+  .rating-status-enabled = 이 페이지의 평가가 활성화되어 있습니다.
+  .rating-status-disabled = 이 페이지의 평가가 비활성화되어 있습니다.
+  .rating-disable = 평가 비활성화
+  .rating-enable = 평가 활성화
+  .rating-toast-disabled = 페이지 평가를 비활성화했습니다.
+  .rating-toast-enabled = 페이지 평가를 활성화했습니다.
 
 ### Wiki page parents
 

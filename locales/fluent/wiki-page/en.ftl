@@ -243,6 +243,13 @@ wiki-page-lock = Lock Page
   .whitelist-user = User ID
   .whitelist-none = No users are whitelisted for this lock.
   .whitelist-toast = Lock whitelist updated.
+  .rating = Rating
+  .rating-status-enabled = Rating is enabled for this page.
+  .rating-status-disabled = Rating is disabled for this page.
+  .rating-disable = Disable rating
+  .rating-enable = Enable rating
+  .rating-toast-disabled = Page rating disabled.
+  .rating-toast-enabled = Page rating enabled.
 
 ### Wiki page parents
 

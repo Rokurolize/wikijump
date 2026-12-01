@@ -130,7 +130,7 @@ async fn rate_browser_actions_for_page(
     page_rating: PageRatingSettings,
     viewer_user_id: Option<i64>,
 ) -> Result<Option<crate::services::render::RateBrowserActionRegistry>> {
-    if !page_rating.enabled {
+    if !page_rating.enabled || page.rating_disabled {
         return Ok(None);
     }
     let registry = RenderService::rate_action_registry_from_wikidot_source(
@@ -1612,7 +1612,8 @@ impl ViewService {
                 )
                 .await
                 .or_raise(make_error)?;
-                let compiled_body_html = if page_rating.enabled {
+                let rating_enabled = page_rating.enabled && !page.rating_disabled;
+                let compiled_body_html = if rating_enabled {
                     compiled_body_html
                 } else {
                     let message = localized_runtime_module_label(

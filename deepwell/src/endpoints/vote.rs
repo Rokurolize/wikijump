@@ -125,6 +125,13 @@ async fn ensure_actor_can_rate(
         )
         .into());
     }
+    if page.rating_disabled {
+        return Err(Error::new(
+            "page rating is disabled for this page",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
     if PageLockService::active_lock_exists(ctx, page.page_id).await? {
         return Err(Error::new(
             "page rating is unavailable while the page is locked",

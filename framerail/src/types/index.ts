@@ -806,6 +806,13 @@ export interface Locales {
   "wiki-page-lock.whitelist-user": string
   "wiki-page-lock.whitelist-none": string
   "wiki-page-lock.whitelist-toast": string
+  "wiki-page-lock.rating": string
+  "wiki-page-lock.rating-status-enabled": string
+  "wiki-page-lock.rating-status-disabled": string
+  "wiki-page-lock.rating-disable": string
+  "wiki-page-lock.rating-enable": string
+  "wiki-page-lock.rating-toast-disabled": string
+  "wiki-page-lock.rating-toast-enabled": string
   "wiki-page-parent": string
   "wiki-page-parent.toast": string
   "wiki-page-children": string

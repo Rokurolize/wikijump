@@ -237,6 +237,12 @@ pub enum AuditEvent<'a> {
         page_id: i64,
         layout: Option<Layout>,
     },
+    PageRatingUpdate {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        disabled: bool,
+    },
     PageThemeUpdate {
         user_id: i64,
         site_id: i64,
@@ -880,6 +886,23 @@ impl<'a> AuditEvent<'a> {
                 extra_id_1: None,
                 extra_id_2: None,
                 extra_string_1: layout.map(|l| cow!(l.value())),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::PageRatingUpdate {
+                user_id,
+                site_id,
+                page_id,
+                disabled,
+            } => RawAuditEvent {
+                event_type: "page_rating.update",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: None,
+                extra_id_2: None,
+                extra_string_1: Some(cow!(if disabled { "disabled" } else { "enabled" })),
                 extra_string_2: None,
                 extra_number: None,
             },
@@ -2262,6 +2285,24 @@ mod tests {
         });
         assert_event_type(&raw, "page_layout.update");
         assert_eq!(raw.extra_string_1.as_deref(), Some("wikidot"));
+
+        let raw = extract(AuditEvent::PageRatingUpdate {
+            user_id: 27,
+            site_id: 28,
+            page_id: 29,
+            disabled: true,
+        });
+        assert_event_type(&raw, "page_rating.update");
+        assert_eq!(raw.extra_string_1.as_deref(), Some("disabled"));
+
+        let raw = extract(AuditEvent::PageRatingUpdate {
+            user_id: 27,
+            site_id: 28,
+            page_id: 29,
+            disabled: false,
+        });
+        assert_event_type(&raw, "page_rating.update");
+        assert_eq!(raw.extra_string_1.as_deref(), Some("enabled"));
     }
 
     #[test]

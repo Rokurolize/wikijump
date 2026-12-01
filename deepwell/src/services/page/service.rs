@@ -21,7 +21,8 @@
 use super::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
     EditPageLease, EditPageOutput, MovePage, MovePageOutput, PageLifecycleIdentity,
-    RestorePage, RestorePageOutput, RollbackPage, SetPageLayout, SetPageTheme,
+    RestorePage, RestorePageOutput, RollbackPage, SetPageLayout, SetPageRatingDisabled,
+    SetPageTheme,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, Result, ResultExt};
 use crate::models::page::{self, Entity as Page, Model as PageModel};
@@ -2100,6 +2101,63 @@ WHERE page.site_id = $1
                 site_id,
                 page_id,
                 layout,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(())
+    }
+
+    pub async fn set_rating_disabled(
+        ctx: &ServiceContext<'_>,
+        SetPageRatingDisabled {
+            site_id,
+            page_id,
+            rating_disabled,
+            user_id,
+            ip_address,
+        }: SetPageRatingDisabled,
+    ) -> Result<()> {
+        debug!(
+            "Setting page rating disabled for site ID {site_id} page ID {page_id} to {rating_disabled}"
+        );
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to set rating disabled for page ID {} in site ID {}, performed by user ID {}",
+                    page_id, site_id, user_id,
+                ),
+                ErrorType::Page,
+            )
+        };
+
+        let page = Self::get(ctx, site_id, Reference::Id(page_id))
+            .await
+            .or_raise(make_error)?;
+        PageLockService::require_write_allowed_for_page(ctx, &page, user_id).await?;
+
+        ctx.defer_public_content_cache_invalidate_site(site_id)
+            .or_raise(make_error)?;
+
+        let txn = ctx.transaction();
+        let model = page::ActiveModel {
+            page_id: Set(page_id),
+            rating_disabled: Set(rating_disabled),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        };
+        model.update(txn).await.or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PageRatingUpdate {
+                user_id,
+                site_id,
+                page_id,
+                disabled: rating_disabled,
             },
         )
         .await

@@ -3,7 +3,8 @@ import {
   pageLockHistory,
   pageLockRemove,
   pageLockWhitelistGet,
-  pageLockWhitelistSet
+  pageLockWhitelistSet,
+  pageSetRatingDisabled
 } from "$lib/server/deepwell/page"
 import {
   failForActionError,
@@ -125,4 +126,34 @@ export async function pageLockWhitelistSetAction(event: RequestEvent) {
 const pageLockWhitelistSetSchema = object({
   ...pageActionBaseSchema,
   userIds: array(number())
+})
+
+export async function pageRatingDisabledSetAction(event: RequestEvent) {
+  const { request, getClientAddress } = event
+  try {
+    const { siteId, pageId, ratingDisabled } = await readActionJson(
+      request,
+      pageRatingDisabledSetSchema
+    )
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "required"
+    })
+    await pageSetRatingDisabled(
+      siteId,
+      pageId,
+      context.sessionUserId,
+      ratingDisabled,
+      getClientAddress(),
+      context.requestContext
+    )
+    return { ratingDisabled }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+const pageRatingDisabledSetSchema = object({
+  ...pageActionBaseSchema,
+  ratingDisabled: boolean()
 })

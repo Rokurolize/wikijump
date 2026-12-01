@@ -62,6 +62,7 @@ fn converts_page_model_to_page_id() {
         theme_builtin_id: None,
         theme_external_url: None,
         theme_custom_css: None,
+        rating_disabled: false,
     };
 
     let page_id = PageId::from_page_model(&model);

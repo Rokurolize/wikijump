@@ -30,5 +30,5 @@ pub use self::structs::{
     GetPageSlug, MovePage, MovePageOutput, PageCreatePermissionOutput,
     PageDeletePermissionOutput, PageEditPermissionOutput, PageLifecycleIdentity,
     PageMovePermissionOutput, RestorePage, RestorePageOutput, RollbackPage,
-    SetPageLayout, SetPageTheme,
+    SetPageLayout, SetPageRatingDisabled, SetPageTheme,
 };

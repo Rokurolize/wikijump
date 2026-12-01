@@ -243,6 +243,13 @@ wiki-page-lock = Khóa trang
   .whitelist-user = ID người dùng
   .whitelist-none = Không có người dùng nào được phép với khóa này.
   .whitelist-toast = Đã cập nhật danh sách cho phép của khóa.
+  .rating = Đánh giá
+  .rating-status-enabled = Đánh giá đang được bật cho trang này.
+  .rating-status-disabled = Đánh giá đang bị tắt cho trang này.
+  .rating-disable = Tắt đánh giá
+  .rating-enable = Bật đánh giá
+  .rating-toast-disabled = Đã tắt đánh giá trang.
+  .rating-toast-enabled = Đã bật đánh giá trang.
 
 ### Wiki page parents
 

@@ -690,6 +690,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_rerender", page_rerender);
     register!("page_restore", page_restore);
     register!("page_set_layout", page_set_layout);
+    register!("page_set_rating_disabled", page_set_rating_disabled);
     register!("page_set_theme", page_set_theme);
 
     // Page edit lock
@@ -1065,7 +1066,12 @@ mod tests {
         ] {
             assert!(is_local_page_mutation_method(method), "{method}");
         }
-        for method in ["page_set_layout", "page_revision_create", "parent_set"] {
+        for method in [
+            "page_set_layout",
+            "page_set_rating_disabled",
+            "page_revision_create",
+            "parent_set",
+        ] {
             assert!(!is_local_page_mutation_method(method), "{method}");
         }
     }
@@ -1117,6 +1123,13 @@ mod tests {
             (LOCAL_AUTHORING_DOMAIN, None, Some(42), true, "page_create"),
             (LOCAL_AUTHORING_DOMAIN, None, None, false, "page_create"),
             (LOCAL_AUTHORING_DOMAIN, None, None, true, "page_set_layout"),
+            (
+                LOCAL_AUTHORING_DOMAIN,
+                None,
+                None,
+                true,
+                "page_set_rating_disabled",
+            ),
         ] {
             assert!(
                 !may_bind_local_authoring_actor(domain, session, user, marker, method),

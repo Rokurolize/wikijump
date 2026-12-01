@@ -182,6 +182,7 @@ export interface PageModel {
   theme_builtin_id: Nullable<number>
   theme_external_url: Nullable<string>
   theme_custom_css: Nullable<string>
+  rating_disabled: boolean
 }
 
 export interface PageRevisionModel {

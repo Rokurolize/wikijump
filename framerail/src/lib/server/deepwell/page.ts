@@ -1224,6 +1224,27 @@ export async function pageLockCreate(
   )
 }
 
+export async function pageSetRatingDisabled(
+  siteId: number,
+  pageId: number,
+  userId: number,
+  ratingDisabled: boolean,
+  userIpAddr: string,
+  reqContext: RequestContext
+): Promise<void> {
+  return client.request(
+    "page_set_rating_disabled",
+    {
+      site_id: siteId,
+      page_id: pageId,
+      user_id: userId,
+      rating_disabled: ratingDisabled,
+      ip_address: userIpAddr
+    },
+    reqContext
+  )
+}
+
 export interface PageScore {
   page_id: number
   score: number
