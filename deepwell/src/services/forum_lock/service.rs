@@ -31,10 +31,12 @@ use crate::models::forum_group::Entity as ForumGroup;
 use crate::models::forum_group_lock::{
     self, Entity as ForumGroupLock, Model as ForumGroupLockModel,
 };
+use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::PermissionService;
 use crate::services::ServiceContext;
 use crate::utils::now;
 use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
+use std::net::IpAddr;
 
 #[derive(Debug, Clone)]
 pub struct ForumLockService;
@@ -179,6 +181,7 @@ impl ForumLockService {
         user_id: i64,
         forum_category_id: i64,
         input: CreateForumCategoryLockInput,
+        ip_address: IpAddr,
     ) -> Result<ForumCategoryLockModel> {
         let txn = ctx.transaction();
         let make_error = || {
