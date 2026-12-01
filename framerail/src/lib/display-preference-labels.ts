@@ -9,6 +9,9 @@ export const displayPreferenceLabelKeys = {
   fontOpenDyslexicNote: "user-display-preferences.font-open-dyslexic-note",
   noRedirect: "user-display-preferences.no-redirect",
   noRedirectNote: "user-display-preferences.no-redirect-note",
+  desktopNotifications: "user-display-preferences.desktop-notifications",
+  desktopNotificationsNote: "user-display-preferences.desktop-notifications-note",
+  desktopNotificationsDenied: "user-display-preferences.desktop-notifications-denied",
   localeLabel: "chrome-locale-switcher.label",
   localeSwitch: "chrome-locale-switcher.switch"
 } as const
@@ -30,6 +33,11 @@ export const displayPreferenceEnglishLabels: DisplayPreferenceLabels = {
   noRedirect: "Do not follow redirects",
   noRedirectNote:
     "Stay on pages containing a Redirect module instead of following them, as if /noredirect/true were used on every view. An explicit /noredirect option on a page still wins for that view.",
+  desktopNotifications: "Desktop notifications",
+  desktopNotificationsNote:
+    "Show a browser desktop notification when a new private message arrives while you are on the site. This is separate from in-page toasts. Your browser will ask for permission when you turn this on.",
+  desktopNotificationsDenied:
+    "Desktop notifications are blocked in your browser. To use them, allow notifications for this site in your browser settings, then turn this on again.",
   localeLabel: "Display language",
   localeSwitch: "Switch language"
 }

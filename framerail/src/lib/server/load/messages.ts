@@ -69,6 +69,7 @@ export const privateMessageKeys = {
   "private-messages.error-subject": {},
   "private-messages.error-body": {},
   "private-messages.error-send": {},
+  "private-messages.desktop-notification-title": {},
   ...siteBlockKeys()
 }
 

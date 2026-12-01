@@ -279,6 +279,10 @@ test("display settings persist the forum signature through the existing account 
   formData.set("locales", "en-US en")
   formData.set("signature", "**Forum signature**\nSecond line")
   formData.set("expectedUserRevision", "7")
+  formData.set("colorScheme", "system")
+  formData.set("fontPreference", "default")
+  formData.set("noRedirect", "false")
+  formData.set("desktopNotificationsEnabled", "false")
   const result = await routes.settings.actions.display({
     request: new Request("https://wikijump.test/-/settings?/display", {
       method: "POST",
@@ -310,6 +314,7 @@ test("display settings persist the forum signature through the existing account 
         color_scheme: "system",
         font_preference: "default",
         no_redirect: false,
+        desktop_notifications_enabled: false,
         expected_user_revision: 7
       },
       context: { siteId: 17, page: "-/settings", sessionToken: "account-session" }

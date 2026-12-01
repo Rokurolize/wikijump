@@ -388,6 +388,7 @@ private-messages =
     .error-subject = Nhập chủ đề.
     .error-body = Nhập nội dung tin nhắn.
     .error-send = Không thể gửi tin nhắn.
+    .desktop-notification-title = Tin nhắn riêng mới
 site-blocks =
     .heading = Chặn tin nhắn trang
     .description = Chặn các trang mà bạn không muốn nhận tin nhắn chính thức và lời mời. Nội dung công khai của trang và email tài khoản hoặc bảo mật thiết yếu không bị ảnh hưởng.
@@ -413,6 +414,9 @@ user-display-preferences =
   .font-open-dyslexic-note = Bản cài đặt này không kèm OpenDyslexic. Nếu phông chữ này đã được cài trên thiết bị của bạn thì nó sẽ được dùng; nếu không, một phông sans-serif hệ thống rộng sẽ được áp dụng.
   .no-redirect = Không theo liên kết chuyển hướng
   .no-redirect-note = Ở lại trên các trang chứa mô-đun Redirect thay vì đi theo liên kết chuyển hướng, giống như dùng /noredirect/true cho mỗi lần xem. Tùy chọn /noredirect được chỉ định rõ trên một trang vẫn được ưu tiên cho lần xem đó.
+  .desktop-notifications = Thông báo trên màn hình
+  .desktop-notifications-note = Hiển thị thông báo trên màn hình của trình duyệt khi có tin nhắn riêng mới đến trong lúc bạn đang ở trên trang. Tính năng này tách biệt với thông báo nổi trong trang. Khi bật, trình duyệt sẽ hỏi xin quyền.
+  .desktop-notifications-denied = Thông báo trên màn hình đang bị chặn trong trình duyệt của bạn. Để sử dụng, hãy cho phép thông báo cho trang này trong cài đặt trình duyệt, rồi bật lại tùy chọn này.
 
 chrome-locale-switcher =
   .label = Ngôn ngữ hiển thị

@@ -28,6 +28,12 @@
   let savedNoRedirect = $state(
     untrack(() => data.displaySettingsForm.data.noRedirect ?? false)
   )
+  let savedDesktopNotificationsEnabled = $state(
+    untrack(() => data.displaySettingsForm.data.desktopNotificationsEnabled ?? false)
+  )
+  let desktopNotificationPermission = $state<NotificationPermission | "unsupported">(
+    "default"
+  )
   let localeToAdd = $state("")
   let localeOrderAnnouncement = $state("")
   let availableLocales = $derived(
@@ -75,6 +81,44 @@
     }
   )
 
+  const refreshDesktopNotificationPermission = () => {
+    if (typeof Notification === "undefined") {
+      desktopNotificationPermission = "unsupported"
+      return
+    }
+    desktopNotificationPermission = Notification.permission
+  }
+
+  $effect(() => {
+    refreshDesktopNotificationPermission()
+  })
+
+  const handleDesktopNotificationsChange = async (event: Event) => {
+    const input = event.currentTarget as HTMLInputElement
+    if (!input.checked) {
+      $form.desktopNotificationsEnabled = false
+      return
+    }
+    if (typeof Notification === "undefined") {
+      desktopNotificationPermission = "unsupported"
+      $form.desktopNotificationsEnabled = false
+      return
+    }
+    if (Notification.permission === "granted") {
+      desktopNotificationPermission = "granted"
+      $form.desktopNotificationsEnabled = true
+      return
+    }
+    if (Notification.permission === "denied") {
+      desktopNotificationPermission = "denied"
+      $form.desktopNotificationsEnabled = true
+      return
+    }
+    const permission = await Notification.requestPermission()
+    desktopNotificationPermission = permission
+    $form.desktopNotificationsEnabled = true
+  }
+
   const { form, enhance } = superForm(
     untrack(() => data.displaySettingsForm),
     {
@@ -85,6 +129,7 @@
           savedColorScheme = $form.colorScheme
           savedFontPreference = $form.fontPreference
           savedNoRedirect = $form.noRedirect
+          savedDesktopNotificationsEnabled = $form.desktopNotificationsEnabled
           await invalidateAll()
         } else if (result.type === "failure" && result.data) {
           errorPopupState.current = {
@@ -201,6 +246,25 @@
   <p id="user-no-redirect-note" class="settings-note">
     {data.displayPreferenceLabels.noRedirectNote}
   </p>
+  <label for="user-desktop-notifications">
+    {data.displayPreferenceLabels.desktopNotifications}
+  </label>
+  <input
+    id="user-desktop-notifications"
+    name="desktopNotificationsEnabled"
+    type="checkbox"
+    aria-describedby="user-desktop-notifications-note"
+    bind:checked={$form.desktopNotificationsEnabled}
+    onchange={handleDesktopNotificationsChange}
+  />
+  <p id="user-desktop-notifications-note" class="settings-note">
+    {data.displayPreferenceLabels.desktopNotificationsNote}
+  </p>
+  {#if desktopNotificationPermission === "denied"}
+    <p class="settings-note" role="status">
+      {data.displayPreferenceLabels.desktopNotificationsDenied}
+    </p>
+  {/if}
   <label for="forum-signature-source"> Forum signature </label>
   <textarea
     id="forum-signature-source"
@@ -221,6 +285,7 @@
         $form.colorScheme = savedColorScheme
         $form.fontPreference = savedFontPreference
         $form.noRedirect = savedNoRedirect
+        $form.desktopNotificationsEnabled = savedDesktopNotificationsEnabled
       }}
       type="button"
     >

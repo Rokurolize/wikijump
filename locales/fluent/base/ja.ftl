@@ -388,6 +388,7 @@ private-messages =
     .error-subject = 件名を入力してください。
     .error-body = 本文を入力してください。
     .error-send = メッセージを送信できませんでした。
+    .desktop-notification-title = 新しいプライベートメッセージ
 site-blocks =
     .heading = サイトメッセージのブロック
     .description = 公式メッセージや招待を受け取りたくないサイトをブロックします。サイトの公開コンテンツや、必須のアカウント・セキュリティメールには影響しません。
@@ -413,6 +414,9 @@ user-display-preferences =
   .font-open-dyslexic-note = このインストールには OpenDyslexic は同梱されていません。デバイスにインストールされている場合はそれを使用し、ない場合は幅の広いシステムのサンセリフ代替フォントを適用します。
   .no-redirect = リダイレクトを追跡しない
   .no-redirect-note = Redirect モジュールを含むページでリダイレクトせずにそのページに留まります。すべての表示で /noredirect/true を指定した場合と同じ動作です。ページで明示的に /noredirect を指定した場合は、その表示ではそちらが優先されます。
+  .desktop-notifications = デスクトップ通知
+  .desktop-notifications-note = サイトを閲覧中に新しいプライベートメッセージが届いたときに、ブラウザのデスクトップ通知を表示します。ページ内のトーストとは別の機能です。有効にすると、ブラウザが通知の許可を求めます。
+  .desktop-notifications-denied = ブラウザでデスクトップ通知がブロックされています。使用するには、ブラウザの設定でこのサイトの通知を許可してから、もう一度オンにしてください。
 
 chrome-locale-switcher =
   .label = 表示言語

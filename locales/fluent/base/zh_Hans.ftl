@@ -387,6 +387,7 @@ private-messages =
     .error-subject = 请输入主题。
     .error-body = 请输入消息正文。
     .error-send = 无法发送消息。
+    .desktop-notification-title = 新私信
 site-blocks =
     .heading = 站点消息屏蔽
     .description = 屏蔽您不想接收其官方消息和邀请的站点。站点的公开内容以及必要的账户或安全电子邮件不受影响。
@@ -412,6 +413,9 @@ user-display-preferences =
   .font-open-dyslexic-note = 此安装未捆绑 OpenDyslexic。如果设备上已安装该字体，则会使用它；否则应用宽体系统无衬线回退字体。
   .no-redirect = 不跟随重定向
   .no-redirect-note = 停留在包含 Redirect 模块的页面而不跟随重定向，等同于每次浏览都使用 /noredirect/true。若页面上显式指定了 /noredirect 选项，则该次浏览以该选项为准。
+  .desktop-notifications = 桌面通知
+  .desktop-notifications-note = 当您在本站点上时，如果收到新的私信，则显示浏览器桌面通知。这与页面内的提示消息是分开的。开启时，浏览器会请求通知权限。
+  .desktop-notifications-denied = 浏览器已阻止桌面通知。要使用此功能，请在浏览器设置中允许此站点的通知，然后重新开启此选项。
 
 chrome-locale-switcher =
   .label = 显示语言

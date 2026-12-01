@@ -262,6 +262,9 @@ export interface Locales {
   "user-display-preferences.font-open-dyslexic-note": string
   "user-display-preferences.no-redirect": string
   "user-display-preferences.no-redirect-note": string
+  "user-display-preferences.desktop-notifications": string
+  "user-display-preferences.desktop-notifications-note": string
+  "user-display-preferences.desktop-notifications-denied": string
   "chrome-locale-switcher.label": string
   "chrome-locale-switcher.switch": string
   "account-settings.heading": string
@@ -313,6 +316,7 @@ export interface Locales {
   "private-messages.error-subject": string
   "private-messages.error-body": string
   "private-messages.error-send": string
+  "private-messages.desktop-notification-title": string
   "site-blocks.heading": string
   "site-blocks.description": string
   "site-blocks.site-label": string

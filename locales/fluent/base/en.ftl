@@ -388,6 +388,7 @@ private-messages =
     .error-subject = Enter a subject.
     .error-body = Enter a message body.
     .error-send = The message could not be sent.
+    .desktop-notification-title = New private message
 site-blocks =
     .heading = Site message blocks
     .description = Block sites whose official messages and invitations you do not want to receive. Public site content and essential account or security email are not affected.
@@ -413,6 +414,9 @@ user-display-preferences =
   .font-open-dyslexic-note = OpenDyslexic is not bundled in this installation. If it is installed on your device it is used; otherwise a wide system sans-serif fallback is applied.
   .no-redirect = Do not follow redirects
   .no-redirect-note = Stay on pages containing a Redirect module instead of following them, as if /noredirect/true were used on every view. An explicit /noredirect option on a page still wins for that view.
+  .desktop-notifications = Desktop notifications
+  .desktop-notifications-note = Show a browser desktop notification when a new private message arrives while you are on the site. This is separate from in-page toasts. Your browser will ask for permission when you turn this on.
+  .desktop-notifications-denied = Desktop notifications are blocked in your browser. To use them, allow notifications for this site in your browser settings, then turn this on again.
 
 chrome-locale-switcher =
   .label = Display language

@@ -74,6 +74,7 @@ export const handleProfileRpc = ({
       "color_scheme",
       "font_preference",
       "no_redirect",
+      "desktop_notifications_enabled",
       "real_name",
       "gender",
       "birthday",
