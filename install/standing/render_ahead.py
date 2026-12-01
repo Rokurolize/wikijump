@@ -26,7 +26,12 @@ Pages that miss the serving render deadline under concurrent load are retried
 alone and then once with a longer one-shot deadline
 (docs/agents/compatibility/execution.md). A text-block store request that
 crosses the bucket's per-request timeout under the same load is retried the
-same way: alone, the write pressure that starved it is gone. Any other
+same way: alone, the write pressure that starved it is gone. Two failure
+classes are reported but do not stop the run: a render discarded because a
+newer revision superseded it mid-render (the newer revision renders on
+demand, like any page edited after a promotion), and a page that still
+misses the deadline after the extended-deadline retry (a property of that
+page's parse cost, tracked separately from the promotion). Any other
 failure stops the run. A final dry run checks the whole site.
 
 Each run renders every stale page itself: rows left by an earlier run are not
@@ -128,6 +133,12 @@ DEADLINE_MARKERS = ("deadline has elapsed", "due to timeout")
 # concurrent write pressure is gone, so it belongs to the tail-retry class.
 STORAGE_TIMEOUT_MARKERS = ("operation timed out",)
 TAIL_RETRY_MARKERS = DEADLINE_MARKERS + STORAGE_TIMEOUT_MARKERS
+# A render that a newer revision superseded mid-render is discarded by
+# deepwell (page_revision/service.rs). The discard is the correct outcome,
+# not a failure of the page: the newer revision is the one that must
+# render, and it does so on demand. These failures are reported but never
+# retried and never stop the run.
+SUPERSEDED_MARKERS = ("was superseded by revision", "discarding the stale render")
 # A link reader's own links can be read by another reader, so each level of
 # that chain needs one more round of reader renders.
 MAX_READER_ROUNDS = 4
@@ -227,6 +238,46 @@ def tail_retryable_only(summary: dict[str, object]) -> bool:
     """Whether every failure of a pass is the renderer deadline or a
     transient storage timeout: the two classes the tail retries exist for."""
     return failures_only(summary, TAIL_RETRY_MARKERS)
+
+
+def is_superseded(failure: dict[str, object]) -> bool:
+    """Whether a failure is a render discarded because a newer revision
+    superseded it mid-render."""
+    return any(marker in failure["error"] for marker in SUPERSEDED_MARKERS)
+
+
+def split_superseded(summary: dict[str, object]):
+    """Split a pass summary into (the summary without its superseded
+    failures, the superseded page IDs). When the failure details are
+    truncated the summary is returned unchanged: an unreported failure
+    cannot be classified, so nothing is set aside."""
+    page_ids = summary["failed_page_ids"]
+    if not page_ids:
+        return summary, []
+    failures = summary.get("failures")
+    if (
+        failures is None
+        or len(failures) != summary["failed"]
+        or len(page_ids) != len(failures)
+    ):
+        return summary, []
+    kept = [
+        (page_id, failure)
+        for page_id, failure in zip(page_ids, failures)
+        if not is_superseded(failure)
+    ]
+    dropped = [
+        page_id
+        for page_id, failure in zip(page_ids, failures)
+        if is_superseded(failure)
+    ]
+    if not dropped:
+        return summary, []
+    filtered = dict(summary)
+    filtered["failed"] = len(kept)
+    filtered["failed_page_ids"] = [page_id for page_id, _ in kept]
+    filtered["failures"] = [failure for _, failure in kept]
+    return filtered, dropped
 
 
 def config_with_render_timeout(config: str, timeout_ms: int) -> str:
@@ -450,14 +501,30 @@ def link_readers(summary: dict[str, object]) -> set[int]:
     return set(readers)
 
 
+def absorb_superseded(summary: dict[str, object], name: str) -> dict[str, object]:
+    """Set a pass's superseded renders aside, reporting their page IDs.
+    Returns the summary without them."""
+    summary, superseded = split_superseded(summary)
+    if superseded:
+        print(
+            f"render-ahead {name}: {len(superseded)} render(s) discarded "
+            "because a newer revision superseded them (non-fatal): "
+            f"{superseded[:20]}"
+        )
+    return summary
+
+
 def render_with_deadline_tail(render, name, cutoff, pages=None):
     """Render, then retry pages that only missed the serving deadline or hit
     a transient storage timeout: alone, then once with the extended deadline.
     Returns how many pages the first pass selected and every pass's link
-    readers."""
+    readers. Superseded renders, and pages that still miss the deadline
+    after the extended-deadline retry, are reported and set aside rather
+    than stopping the run; any other failure stops it."""
     summary = render(name, cutoff, pages)
     selected = summary["candidates"]
     readers = link_readers(summary)
+    summary = absorb_superseded(summary, name)
     for tail, extended in (("tail-serial", False), ("tail-extended-deadline", True)):
         failed = summary["failed_page_ids"]
         if not failed:
@@ -471,11 +538,19 @@ def render_with_deadline_tail(render, name, cutoff, pages=None):
         # deadline nothing is racing it, so those renders run side by side.
         summary = render(f"{name}-{tail}", cutoff, failed, serial=not extended, extended=extended)
         readers |= link_readers(summary)
+        summary = absorb_superseded(summary, f"{name}-{tail}")
     if summary["failed_page_ids"]:
-        raise RuntimeError(
-            f"{name} could not render pages even with the extended deadline: "
-            f"{summary['failed_page_ids'][:20]}"
-        )
+        if deadline_only(summary):
+            print(
+                f"render-ahead {name}: {len(summary['failed_page_ids'])} page(s) "
+                "still miss the deadline after the extended-deadline retry "
+                f"(non-fatal): {summary['failed_page_ids'][:20]}"
+            )
+        else:
+            raise RuntimeError(
+                f"{name} could not render pages even with the extended deadline: "
+                f"{summary['failed_page_ids'][:20]}"
+            )
     return selected, readers
 
 

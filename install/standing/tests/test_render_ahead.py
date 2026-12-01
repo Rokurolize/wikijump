@@ -144,6 +144,26 @@ class RenderAheadRuntimeTest(unittest.TestCase):
             "truncated failure details cannot prove every failure is retryable",
         )
 
+    def test_superseded_classification(self) -> None:
+        superseded = {
+            "page_id": 7,
+            "error": "revision 10 of page ID 7 was superseded by revision 11 "
+            "during render; discarding the stale render",
+        }
+        deadline = {"page_id": 8, "error": "failed to parse due to timeout"}
+        self.assertTrue(RENDER_AHEAD.is_superseded(superseded))
+        self.assertFalse(RENDER_AHEAD.is_superseded(deadline))
+        filtered, dropped = RENDER_AHEAD.split_superseded(
+            {"failed": 2, "failed_page_ids": [7, 8], "failures": [superseded, deadline]}
+        )
+        self.assertEqual(dropped, [7])
+        self.assertEqual(filtered["failed"], 1)
+        self.assertEqual(filtered["failed_page_ids"], [8])
+        truncated = {"failed": 51, "failed_page_ids": [7], "failures": [superseded]}
+        unchanged, dropped = RENDER_AHEAD.split_superseded(truncated)
+        self.assertEqual(dropped, [])
+        self.assertIs(unchanged, truncated, "truncated details set nothing aside")
+
     def test_extended_deadline_replaces_exactly_one_setting(self) -> None:
         config = "[main]\nrender-timeout-ms = 2000\nother = 1\n"
         self.assertEqual(
@@ -405,9 +425,92 @@ class RenderUntilLinksSettleTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "other than the render deadline"):
             site.settle()
 
-    def test_pages_that_never_render_stop_the_run(self) -> None:
+    def test_pages_that_never_render_are_reported_not_fatal(self) -> None:
         site = FakeSite({1: lambda links, n: "new"}, deadline={1: 3})
-        with self.assertRaisesRegex(RuntimeError, "even with the extended deadline"):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            readers, _ = site.settle()
+        self.assertEqual(readers, [])
+        self.assertEqual(
+            site.names(), ["full", "full-tail-serial", "full-tail-extended-deadline"]
+        )
+        self.assertIn("non-fatal", output.getvalue())
+        self.assertIn("[1]", output.getvalue())
+
+    def test_superseded_renders_are_reported_not_retried(self) -> None:
+        site = FakeSite(
+            {1: lambda links, n: "new", 2: lambda links, n: "new"}, readers=[]
+        )
+        original = site.render
+        def render(name, cutoff, pages=None, **flags):
+            summary = original(name, cutoff, pages, **flags)
+            if name == "full":
+                summary["failed_page_ids"] = [2]
+                summary["failed"] = 1
+                summary["failures"] = [
+                    {
+                        "page_id": 2,
+                        "error": "revision 10 of page ID 2 was superseded by "
+                        "revision 11 during render; discarding the stale render",
+                    }
+                ]
+            return summary
+        site.render = render
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            site.settle()
+        self.assertEqual(site.names(), ["full"], "a superseded render is never retried")
+        self.assertIn("non-fatal", output.getvalue())
+        self.assertIn("[2]", output.getvalue())
+
+    def test_superseded_beside_a_deadline_failure_retries_only_the_deadline_page(self) -> None:
+        site = FakeSite(
+            {1: lambda links, n: "new", 2: lambda links, n: "new"},
+            readers=[],
+            deadline={1: 1},
+        )
+        original = site.render
+        def render(name, cutoff, pages=None, **flags):
+            summary = original(name, cutoff, pages, **flags)
+            if name == "full":
+                summary["failed_page_ids"] = [1, 2]
+                summary["failed"] = 2
+                summary["failures"] = [
+                    {"page_id": 1, "error": "deadline has elapsed"},
+                    {
+                        "page_id": 2,
+                        "error": "revision 10 of page ID 2 was superseded by "
+                        "revision 11 during render; discarding the stale render",
+                    },
+                ]
+            return summary
+        site.render = render
+        with contextlib.redirect_stdout(io.StringIO()):
+            site.settle()
+        self.assertEqual(site.names(), ["full", "full-tail-serial"])
+        self.assertEqual(site.calls[1][2], [1], "only the deadline page is retried")
+
+    def test_a_superseded_render_beside_a_real_failure_stops_the_run(self) -> None:
+        site = FakeSite(
+            {1: lambda links, n: "new", 2: lambda links, n: "new"}, readers=[]
+        )
+        original = site.render
+        def render(name, cutoff, pages=None, **flags):
+            summary = original(name, cutoff, pages, **flags)
+            if name == "full":
+                summary["failed_page_ids"] = [1, 2]
+                summary["failed"] = 2
+                summary["failures"] = [
+                    {
+                        "page_id": 1,
+                        "error": "revision 10 of page ID 1 was superseded by "
+                        "revision 11 during render; discarding the stale render",
+                    },
+                    {"page_id": 2, "error": "include limit"},
+                ]
+            return summary
+        site.render = render
+        with self.assertRaisesRegex(RuntimeError, "other than the render deadline"):
             site.settle()
 
     def test_reader_round_must_select_every_reader(self) -> None:
