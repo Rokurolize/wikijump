@@ -73,6 +73,14 @@ admin-forum =
   .signatures-enabled-toggle = 在本网站启用论坛签名
   .signatures-enabled-submit = 保存论坛签名设置
   .signatures-disabled-notice = 本网站已隐藏论坛签名。
+  .tier-locks-heading = 论坛层级锁定
+  .tier-locks-description = 锁定论坛分组或分类可阻止创建新主题和回复。阅读仍然可用。
+  .tier-lock = 锁定
+  .tier-unlock = 解锁
+  .tier-locked = 已锁定
+  .tier-reason = 原因
+  .tier-reason-placeholder = 可选原因
+  .tier-no-forums = 没有可用的论坛分组或分类。
 
 admin-mailto =
   .enabled-heading = 邮件链接

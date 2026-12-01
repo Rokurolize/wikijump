@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { enhance } from "$app/forms"
   import { discussionFormValues } from "$lib/admin-forum.js"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
@@ -19,6 +20,14 @@
     | "admin-forum.signatures-enabled-toggle"
     | "admin-forum.signatures-enabled-submit"
     | "admin-forum.signatures-disabled-notice"
+    | "admin-forum.tier-locks-heading"
+    | "admin-forum.tier-locks-description"
+    | "admin-forum.tier-lock"
+    | "admin-forum.tier-unlock"
+    | "admin-forum.tier-locked"
+    | "admin-forum.tier-reason"
+    | "admin-forum.tier-reason-placeholder"
+    | "admin-forum.tier-no-forums"
 
   function label(key: ForumLabelKey): string {
     return data.internationalization[key] ?? key
@@ -286,3 +295,137 @@
     <p>No page categories are available.</p>
   {/if}
 </section>
+
+<section id="forum-tier-lock-settings" class="admin-section">
+  <div class="page-header">
+    <h2>{label("admin-forum.tier-locks-heading")}</h2>
+  </div>
+  <p>{label("admin-forum.tier-locks-description")}</p>
+
+  {#if data.forumStructure?.length}
+    {#each data.forumStructure as group (group.forum_group_id)}
+      <div class="forum-tier-lock-group">
+        <div class="forum-tier-lock-row">
+          <strong>{group.name}</strong>
+          {#if group.active_lock}
+            <span class="forum-tier-lock-status">{label("admin-forum.tier-locked")}</span>
+            {#if group.active_lock.reason}
+              <span class="forum-tier-lock-reason">({group.active_lock.reason})</span>
+            {/if}
+            <form
+              method="POST"
+              action="?/forumGroupUnlock"
+              use:enhance
+              class="forum-tier-lock-form"
+            >
+              <input type="hidden" name="siteId" value={data.site.site_id} />
+              <input type="hidden" name="forumGroupId" value={group.forum_group_id} />
+              <button type="submit">{label("admin-forum.tier-unlock")}</button>
+            </form>
+          {:else}
+            <form
+              method="POST"
+              action="?/forumGroupLock"
+              use:enhance
+              class="forum-tier-lock-form"
+            >
+              <input type="hidden" name="siteId" value={data.site.site_id} />
+              <input type="hidden" name="forumGroupId" value={group.forum_group_id} />
+              <input type="hidden" name="lockType" value="permission-only" />
+              <input
+                type="text"
+                name="reason"
+                placeholder={label("admin-forum.tier-reason-placeholder")}
+                aria-label={label("admin-forum.tier-reason")}
+              />
+              <button type="submit">{label("admin-forum.tier-lock")}</button>
+            </form>
+          {/if}
+        </div>
+
+        {#each group.categories as category (category.forum_category_id)}
+          <div class="forum-tier-lock-row forum-tier-lock-category">
+            <span>{category.name}</span>
+            {#if category.active_lock}
+              <span class="forum-tier-lock-status"
+                >{label("admin-forum.tier-locked")}</span
+              >
+              {#if category.active_lock.reason}
+                <span class="forum-tier-lock-reason">({category.active_lock.reason})</span
+                >
+              {/if}
+              <form
+                method="POST"
+                action="?/forumCategoryUnlock"
+                use:enhance
+                class="forum-tier-lock-form"
+              >
+                <input type="hidden" name="siteId" value={data.site.site_id} />
+                <input
+                  type="hidden"
+                  name="forumCategoryId"
+                  value={category.forum_category_id}
+                />
+                <button type="submit">{label("admin-forum.tier-unlock")}</button>
+              </form>
+            {:else}
+              <form
+                method="POST"
+                action="?/forumCategoryLock"
+                use:enhance
+                class="forum-tier-lock-form"
+              >
+                <input type="hidden" name="siteId" value={data.site.site_id} />
+                <input
+                  type="hidden"
+                  name="forumCategoryId"
+                  value={category.forum_category_id}
+                />
+                <input type="hidden" name="lockType" value="permission-only" />
+                <input
+                  type="text"
+                  name="reason"
+                  placeholder={label("admin-forum.tier-reason-placeholder")}
+                  aria-label={label("admin-forum.tier-reason")}
+                />
+                <button type="submit">{label("admin-forum.tier-lock")}</button>
+              </form>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/each}
+  {:else}
+    <p>{label("admin-forum.tier-no-forums")}</p>
+  {/if}
+</section>
+
+<style>
+  .forum-tier-lock-group {
+    border: 1px solid var(--admin-border, #ccc);
+    padding: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .forum-tier-lock-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin-bottom: 0.5rem;
+  }
+
+  .forum-tier-lock-category {
+    margin-left: 1.5rem;
+  }
+
+  .forum-tier-lock-form {
+    display: inline-flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .forum-tier-lock-status {
+    font-weight: 600;
+  }
+</style>

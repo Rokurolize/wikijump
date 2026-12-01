@@ -80,6 +80,13 @@ import {
   type FilterType
 } from "$lib/server/deepwell/filter"
 import {
+  forumStructureGet,
+  forumCategoryLockCreate,
+  forumCategoryLockRemove,
+  forumGroupLockCreate,
+  forumGroupLockRemove
+} from "$lib/server/deepwell/forum"
+import {
   moderationReviewGet,
   moderationReviewList,
   moderationReviewResolve
@@ -228,6 +235,14 @@ export async function loadAdminPage(
       "admin-forum.enabled-toggle": {},
       "admin-forum.enabled-submit": {},
       "admin-forum.disabled-notice": {},
+      "admin-forum.tier-locks-heading": {},
+      "admin-forum.tier-locks-description": {},
+      "admin-forum.tier-lock": {},
+      "admin-forum.tier-unlock": {},
+      "admin-forum.tier-locked": {},
+      "admin-forum.tier-reason": {},
+      "admin-forum.tier-reason-placeholder": {},
+      "admin-forum.tier-no-forums": {},
       "admin-mailto.enabled-heading": {},
       "admin-mailto.enabled-description": {},
       "admin-mailto.enabled-toggle": {},
@@ -413,17 +428,25 @@ export async function loadAdminPage(
         membersSearch || null
       )
     )
-  const [siteAuthority, customDomains, roles, siteMembers, auditEvents, auditMonitors] =
-    adminContext
-      ? await Promise.all([
-          siteDomain(siteId, adminContext),
-          customDomainList(siteId, adminContext),
-          listSiteRoles(siteId, adminContext),
-          loadSiteMembers(),
-          loadAuthorizedAdminData(() => auditLogList(auditQuery, adminContext)),
-          loadAuthorizedAdminData(() => auditMonitorList(siteId, adminContext))
-        ])
-      : ["", [], [], null, null, null]
+  const [
+    siteAuthority,
+    customDomains,
+    roles,
+    siteMembers,
+    auditEvents,
+    auditMonitors,
+    forumStructure
+  ] = adminContext
+    ? await Promise.all([
+        siteDomain(siteId, adminContext),
+        customDomainList(siteId, adminContext),
+        listSiteRoles(siteId, adminContext),
+        loadSiteMembers(),
+        loadAuthorizedAdminData(() => auditLogList(auditQuery, adminContext)),
+        loadAuthorizedAdminData(() => auditMonitorList(siteId, adminContext)),
+        loadAuthorizedAdminData(() => forumStructureGet(siteId, adminContext))
+      ])
+    : ["", [], [], null, null, null, null]
   const rolePermissions: DecoratedRolePermission[][] = adminContext
     ? await Promise.all(
         roles.map((role) =>
@@ -527,6 +550,7 @@ export async function loadAdminPage(
     auditQuery,
     categories: response.type === "site_found" ? response.data.categories : [],
     pageTemplates: response.type === "site_found" ? response.data.page_templates : [],
+    forumStructure: forumStructure ?? [],
     isPlatformStaff,
     platformSettings,
     siteFilters,
@@ -1214,6 +1238,166 @@ export async function forumSignaturesEnabledAction({
       session.user_id,
       getClientAddress(),
       form.forumSignaturesEnabled,
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function forumCategoryLockAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    forumCategoryId: submittedInteger(data, "forumCategoryId"),
+    reason: submittedText(data, "reason"),
+    lockType: submittedText(data, "lockType") || "permission-only"
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to manage forum locks"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    requireActionSession(await authGetSession(sessionToken))
+    if (form.forumCategoryId <= 0) {
+      return fail(400, { ...form, message: "Invalid forum category." })
+    }
+    const res = await forumCategoryLockCreate(
+      {
+        siteId,
+        forumCategoryId: form.forumCategoryId,
+        reason: form.reason,
+        lockType: form.lockType,
+        ipAddress: getClientAddress()
+      },
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function forumCategoryUnlockAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    forumCategoryId: submittedInteger(data, "forumCategoryId")
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to manage forum locks"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    requireActionSession(await authGetSession(sessionToken))
+    if (form.forumCategoryId <= 0) {
+      return fail(400, { ...form, message: "Invalid forum category." })
+    }
+    const res = await forumCategoryLockRemove(
+      {
+        siteId,
+        forumCategoryId: form.forumCategoryId,
+        ipAddress: getClientAddress()
+      },
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function forumGroupLockAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    forumGroupId: submittedInteger(data, "forumGroupId"),
+    reason: submittedText(data, "reason"),
+    lockType: submittedText(data, "lockType") || "permission-only"
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to manage forum locks"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    requireActionSession(await authGetSession(sessionToken))
+    if (form.forumGroupId <= 0) {
+      return fail(400, { ...form, message: "Invalid forum group." })
+    }
+    const res = await forumGroupLockCreate(
+      {
+        siteId,
+        forumGroupId: form.forumGroupId,
+        reason: form.reason,
+        lockType: form.lockType,
+        ipAddress: getClientAddress()
+      },
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function forumGroupUnlockAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    forumGroupId: submittedInteger(data, "forumGroupId")
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to manage forum locks"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    requireActionSession(await authGetSession(sessionToken))
+    if (form.forumGroupId <= 0) {
+      return fail(400, { ...form, message: "Invalid forum group." })
+    }
+    const res = await forumGroupLockRemove(
+      {
+        siteId,
+        forumGroupId: form.forumGroupId,
+        ipAddress: getClientAddress()
+      },
       { sessionToken, siteId }
     )
     return { ...form, res }

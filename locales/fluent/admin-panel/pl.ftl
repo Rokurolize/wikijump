@@ -73,6 +73,14 @@ admin-forum =
   .signatures-enabled-toggle = Włącz sygnatury na forum w tej witrynie
   .signatures-enabled-submit = Zapisz ustawienia sygnatur na forum
   .signatures-disabled-notice = Sygnatury na forum są ukryte w tej witrynie.
+  .tier-locks-heading = Blokady poziomów forum
+  .tier-locks-description = Zablokuj grupę lub kategorię forum, aby uniemożliwić tworzenie nowych wątków i odpowiedzi. Czytanie pozostaje dostępne.
+  .tier-lock = Zablokuj
+  .tier-unlock = Odblokuj
+  .tier-locked = Zablokowane
+  .tier-reason = Powód
+  .tier-reason-placeholder = Opcjonalny powód
+  .tier-no-forums = Brak dostępnych grup lub kategorii forum.
 
 admin-mailto =
   .enabled-heading = Linki e-mail
