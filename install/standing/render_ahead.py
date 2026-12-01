@@ -140,8 +140,12 @@ TAIL_RETRY_MARKERS = DEADLINE_MARKERS + STORAGE_TIMEOUT_MARKERS
 # retried and never stop the run.
 SUPERSEDED_MARKERS = ("was superseded by revision", "discarding the stale render")
 # A link reader's own links can be read by another reader, so each level of
-# that chain needs one more round of reader renders.
-MAX_READER_ROUNDS = 4
+# that chain needs one more round of reader renders. The bound was 4 until
+# promotion run 20261201c: the grown import corpus left two deterministic
+# pages still settling after 4 rounds (their link rows move only because
+# the graph around them is still settling), so the bound is 8. A chain
+# deeper than the bound still fails closed.
+MAX_READER_ROUNDS = 8
 
 
 def run(*args: str, input_text: str | None = None) -> str:
