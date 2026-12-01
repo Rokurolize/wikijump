@@ -240,6 +240,13 @@ wiki-page-lock = 锁定页面
   .whitelist-user = 用户 ID
   .whitelist-none = 此锁定没有白名单用户。
   .whitelist-toast = 锁定白名单已更新。
+  .rating = 评分
+  .rating-status-enabled = 此页面的评分当前已启用。
+  .rating-status-disabled = 此页面的评分当前已禁用。
+  .rating-disable = 禁用评分
+  .rating-enable = 启用评分
+  .rating-toast-disabled = 已禁用页面评分。
+  .rating-toast-enabled = 已启用页面评分。
 
 ### 维基页面父页面
 

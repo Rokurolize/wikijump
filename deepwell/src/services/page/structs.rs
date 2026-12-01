@@ -288,6 +288,15 @@ pub struct SetPageLayout {
     pub ip_address: IpAddr,
 }
 
+#[derive(Deserialize, Debug, Copy, Clone)]
+pub struct SetPageRatingDisabled {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub rating_disabled: bool,
+    pub user_id: i64,
+    pub ip_address: IpAddr,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct SetPageTheme {
     pub site_id: i64,

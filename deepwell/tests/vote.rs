@@ -1274,3 +1274,100 @@ async fn disabled_vote_cannot_be_recast_or_removed_until_enabled() {
     );
     assert_eq!(removed.value, 1);
 }
+
+#[tokio::test]
+async fn page_rating_disabled_blocks_votes_and_hides_score() {
+    const CATEGORY: &str = "fixture-page-rating-disabled";
+
+    let mut runner = TestRunner::setup().await;
+    let (site_id, slug, category_id, page_id) = create_registered_rate_page(
+        &mut runner,
+        CATEGORY,
+        "plus_minus",
+        "[[module Rate]]",
+    )
+    .await;
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        site_id: Some(site_id),
+        page_reference: Some(Reference::Id(page_id)),
+        ..Default::default()
+    });
+
+    let set = run_endpoint!(runner, vote_set, json!({"page_id": page_id, "value": 1}),)
+        .expect("initial point vote should be stored");
+    assert_eq!(set.value, 1);
+    runner
+        .context()
+        .run_post_commit_actions()
+        .await
+        .expect("vote post-commit work should succeed");
+    consume_rate_rerender(&runner, site_id, category_id, page_id).await;
+
+    let html = saved_rate_html(&runner, site_id, &slug).await;
+    assert!(html.contains(r#"<span class="number prw54353">+1</span>"#));
+
+    deepwell::services::page::PageService::set_rating_disabled(
+        runner.context(),
+        deepwell::services::page::SetPageRatingDisabled {
+            site_id,
+            page_id,
+            rating_disabled: true,
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("page rating should be disabled");
+    runner
+        .context()
+        .run_post_commit_actions()
+        .await
+        .expect("rating disable post-commit work should succeed");
+
+    let disabled_html = saved_rate_html(&runner, site_id, &slug).await;
+    assert!(disabled_html.contains("page-rate-widget-disabled"));
+    assert!(!disabled_html.contains(r#"<span class="number prw54353">+1</span>"#));
+
+    let error =
+        run_endpoint_err!(runner, vote_set, json!({"page_id": page_id, "value": -1}),);
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+
+    let votes = deepwell::services::vote::VoteService::get_current_page_votes(
+        runner.context(),
+        page_id,
+        "points",
+    )
+    .await
+    .expect("stored votes should still be readable");
+    assert_eq!(votes.len(), 1);
+    assert_eq!(votes[0].value, 1);
+
+    deepwell::services::page::PageService::set_rating_disabled(
+        runner.context(),
+        deepwell::services::page::SetPageRatingDisabled {
+            site_id,
+            page_id,
+            rating_disabled: false,
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("page rating should be re-enabled");
+    runner
+        .context()
+        .run_post_commit_actions()
+        .await
+        .expect("rating re-enable post-commit work should succeed");
+
+    let reenabled_html = saved_rate_html(&runner, site_id, &slug).await;
+    assert!(reenabled_html.contains(r#"<span class="number prw54353">+1</span>"#));
+    assert!(!reenabled_html.contains("page-rate-widget-disabled"));
+
+    let set_again =
+        run_endpoint!(runner, vote_set, json!({"page_id": page_id, "value": -1}),)
+            .expect("vote should be accepted after re-enabling rating");
+    assert_eq!(set_again.value, -1);
+}

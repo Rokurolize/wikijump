@@ -235,6 +235,13 @@ wiki-page-lock = ページロック
   .whitelist-user = ユーザーID
   .whitelist-none = このロックで許可されているユーザーはいません。
   .whitelist-toast = ロックのホワイトリストを更新しました。
+  .rating = 評価
+  .rating-status-enabled = このページの評価は有効です。
+  .rating-status-disabled = このページの評価は無効です。
+  .rating-disable = 評価を無効にする
+  .rating-enable = 評価を有効にする
+  .rating-toast-disabled = ページの評価を無効にしました。
+  .rating-toast-enabled = ページの評価を有効にしました。
 
 ### Blueprint page fallback strings
 

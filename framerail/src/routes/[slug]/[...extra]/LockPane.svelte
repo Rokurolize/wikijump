@@ -48,6 +48,34 @@
   let whitelist = $state<number[]>([])
   let whitelistUserId = $state("")
   let whitelistMessage = $state("")
+  let ratingDisabled = $state(untrack(() => data.page?.rating_disabled ?? false))
+
+  async function setRatingDisabled(disabled: boolean) {
+    const res = await fetch("?/ratingDisabledSet", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id,
+        ratingDisabled: disabled
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { ratingDisabled: boolean },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure" && result.data?.message) {
+      errorPopupState.current = {
+        state: true,
+        message: result.data.message,
+        data: result.data
+      }
+    } else if (result.type === "success") {
+      ratingDisabled = disabled
+      if (data.page) data.page.rating_disabled = disabled
+    }
+  }
 
   function whitelistFailure(result: {
     data?: { message?: string; data?: Record<string, unknown> }
@@ -332,6 +360,44 @@
 
   {#if whitelistMessage}
     <p class="page-lock-whitelist-toast" data-whitelist-toast>{whitelistMessage}</p>
+  {/if}
+</section>
+
+<section class="page-rating-disable" data-page-rating-disable>
+  <h3 class="page-lock-rating-header">
+    {data.internationalization?.["wiki-page-lock.rating"]}
+  </h3>
+  <p class="page-lock-rating-status" data-page-rating-disabled-status>
+    {ratingDisabled
+      ? data.internationalization?.["wiki-page-lock.rating-status-disabled"]
+      : data.internationalization?.["wiki-page-lock.rating-status-enabled"]}
+  </p>
+  {#if pageLayoutState.current === Layout.WIKIDOT}
+    <div class="buttons">
+      <button
+        class="btn btn-primary clickable"
+        data-page-rating-disable-toggle
+        onclick={() => setRatingDisabled(!ratingDisabled)}
+        type="button"
+      >
+        {ratingDisabled
+          ? data.internationalization?.["wiki-page-lock.rating-enable"]
+          : data.internationalization?.["wiki-page-lock.rating-disable"]}
+      </button>
+    </div>
+  {:else}
+    <div class="action-row page-lock-actions">
+      <button
+        class="action-button page-lock-button clickable"
+        data-page-rating-disable-toggle
+        onclick={() => setRatingDisabled(!ratingDisabled)}
+        type="button"
+      >
+        {ratingDisabled
+          ? data.internationalization?.["wiki-page-lock.rating-enable"]
+          : data.internationalization?.["wiki-page-lock.rating-disable"]}
+      </button>
+    </div>
   {/if}
 </section>
 

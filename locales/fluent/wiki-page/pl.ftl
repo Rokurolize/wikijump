@@ -243,6 +243,13 @@ wiki-page-lock = Zablokuj stronę
   .whitelist-user = ID użytkownika
   .whitelist-none = Żaden użytkownik nie jest dozwolony dla tej blokady.
   .whitelist-toast = Biała lista blokady została zaktualizowana.
+  .rating = Ocena
+  .rating-status-enabled = Ocenianie tej strony jest włączone.
+  .rating-status-disabled = Ocenianie tej strony jest wyłączone.
+  .rating-disable = Wyłącz ocenianie
+  .rating-enable = Włącz ocenianie
+  .rating-toast-disabled = Wyłączono ocenianie strony.
+  .rating-toast-enabled = Włączono ocenianie strony.
 
 ### Wiki page parents
 
