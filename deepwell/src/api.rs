@@ -705,6 +705,9 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_lock_get_history", page_lock_get_history);
     register!("page_lock_whitelist_get", page_lock_whitelist_get);
     register!("page_lock_whitelist_set", page_lock_whitelist_set);
+    register!("page_lock_release_get", page_lock_release_get);
+    register!("page_lock_release_grant", page_lock_release_grant);
+    register!("page_lock_release_revoke", page_lock_release_revoke);
 
     // Page attributions
     register!("page_attribution_get_page", page_attribution_get_page);

@@ -1,6 +1,9 @@
 import {
   pageLockCreate,
   pageLockHistory,
+  pageLockReleaseGet,
+  pageLockReleaseGrant,
+  pageLockReleaseRevoke,
   pageLockRemove,
   pageLockWhitelistGet,
   pageLockWhitelistSet,
@@ -156,4 +159,78 @@ export async function pageRatingDisabledSetAction(event: RequestEvent) {
 const pageRatingDisabledSetSchema = object({
   ...pageActionBaseSchema,
   ratingDisabled: boolean()
+})
+
+export async function pageLockReleaseGetAction(event: RequestEvent) {
+  const { request } = event
+  try {
+    const { siteId, pageId } = await readActionJson(request, pageIdActionSchema)
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId
+    })
+    const res = await pageLockReleaseGet(pageId, context.requestContext)
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+export async function pageLockReleaseGrantAction(event: RequestEvent) {
+  const { request, getClientAddress } = event
+  try {
+    const { siteId, pageId, userId, expiresAt, reason } = await readActionJson(
+      request,
+      pageLockReleaseGrantSchema
+    )
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "required"
+    })
+    const res = await pageLockReleaseGrant(
+      pageId,
+      userId,
+      expiresAt,
+      reason,
+      getClientAddress(),
+      context.requestContext
+    )
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+const pageLockReleaseGrantSchema = object({
+  ...pageActionBaseSchema,
+  userId: number(),
+  expiresAt: string(),
+  reason: optional(string(), "")
+})
+
+export async function pageLockReleaseRevokeAction(event: RequestEvent) {
+  const { request, getClientAddress } = event
+  try {
+    const { siteId, pageId, releaseId } = await readActionJson(
+      request,
+      pageLockReleaseRevokeSchema
+    )
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "required"
+    })
+    const res = await pageLockReleaseRevoke(
+      pageId,
+      releaseId,
+      getClientAddress(),
+      context.requestContext
+    )
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+const pageLockReleaseRevokeSchema = object({
+  ...pageActionBaseSchema,
+  releaseId: number()
 })

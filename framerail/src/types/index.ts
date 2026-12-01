@@ -814,6 +814,24 @@ export interface Locales {
   "wiki-page-lock.whitelist-user": string
   "wiki-page-lock.whitelist-none": string
   "wiki-page-lock.whitelist-toast": string
+  "wiki-page-lock.release": string
+  "wiki-page-lock.release-user": string
+  "wiki-page-lock.release-expires-at": string
+  "wiki-page-lock.release-reason": string
+  "wiki-page-lock.release-grant": string
+  "wiki-page-lock.release-revoke": string
+  "wiki-page-lock.release-none": string
+  "wiki-page-lock.release-toast-grant": string
+  "wiki-page-lock.release-toast-revoke": string
+  "wiki-page-lock.release-status-active": string
+  "wiki-page-lock.release-status-expired": string
+  "wiki-page-lock.release-status-consumed": string
+  "wiki-page-lock.release-status-revoked": string
+  "wiki-page-lock.release-history-user": string
+  "wiki-page-lock.release-history-by": string
+  "wiki-page-lock.release-history-expires": string
+  "wiki-page-lock.release-history-status": string
+  "wiki-page-lock.release-history-reason": string
   "wiki-page-lock.rating": string
   "wiki-page-lock.rating-status-enabled": string
   "wiki-page-lock.rating-status-disabled": string

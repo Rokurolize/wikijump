@@ -78,6 +78,15 @@ test.describe("LockPane whitelist editing", () => {
       }
     )
     await page.route(
+      (url) => url.search === "?/lockReleaseGet",
+      async (route) =>
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: successBody({ res: [] })
+        })
+    )
+    await page.route(
       (url) => url.search === "?/lockWhitelistSet",
       async (route) => {
         setRequests.push(route)

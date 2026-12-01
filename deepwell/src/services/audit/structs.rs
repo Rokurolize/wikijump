@@ -426,6 +426,39 @@ pub enum AuditEvent<'a> {
         added: Vec<i64>,
         removed: Vec<i64>,
     },
+    PageLockReleaseGrant {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        page_lock_id: i64,
+        page_lock_release_id: i64,
+        target_user_id: i64,
+        expires_at: TimeDateTimeWithTimeZone,
+    },
+    PageLockReleaseRevoke {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        page_lock_id: i64,
+        page_lock_release_id: i64,
+        target_user_id: i64,
+    },
+    PageLockReleaseExpire {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        page_lock_id: i64,
+        page_lock_release_id: i64,
+        target_user_id: i64,
+    },
+    PageLockReleaseConsume {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        page_lock_id: i64,
+        page_lock_release_id: i64,
+        revision_id: i64,
+    },
     ForumCategoryLockCreate {
         user_id: i64,
         site_id: i64,
@@ -1568,6 +1601,83 @@ impl<'a> AuditEvent<'a> {
                 )),
                 extra_number: None,
             },
+            AuditEvent::PageLockReleaseGrant {
+                user_id,
+                site_id,
+                page_id,
+                page_lock_id,
+                page_lock_release_id,
+                target_user_id,
+                expires_at,
+            } => RawAuditEvent {
+                event_type: "page_lock.release_grant",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: Some(page_lock_id),
+                extra_id_2: Some(page_lock_release_id),
+                extra_string_1: Some(Cow::Owned(expires_at.to_string())),
+                extra_string_2: Some(Cow::Owned(target_user_id.to_string())),
+                extra_number: None,
+            },
+            AuditEvent::PageLockReleaseRevoke {
+                user_id,
+                site_id,
+                page_id,
+                page_lock_id,
+                page_lock_release_id,
+                target_user_id,
+            } => RawAuditEvent {
+                event_type: "page_lock.release_revoke",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: Some(page_lock_id),
+                extra_id_2: Some(page_lock_release_id),
+                extra_string_1: Some(Cow::Owned(target_user_id.to_string())),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::PageLockReleaseExpire {
+                user_id,
+                site_id,
+                page_id,
+                page_lock_id,
+                page_lock_release_id,
+                target_user_id,
+            } => RawAuditEvent {
+                event_type: "page_lock.release_expire",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: Some(page_lock_id),
+                extra_id_2: Some(page_lock_release_id),
+                extra_string_1: Some(Cow::Owned(target_user_id.to_string())),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::PageLockReleaseConsume {
+                user_id,
+                site_id,
+                page_id,
+                page_lock_id,
+                page_lock_release_id,
+                revision_id,
+            } => RawAuditEvent {
+                event_type: "page_lock.release_consume",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: Some(page_lock_id),
+                extra_id_2: Some(page_lock_release_id),
+                extra_string_1: Some(Cow::Owned(revision_id.to_string())),
+                extra_string_2: None,
+                extra_number: None,
+            },
             AuditEvent::ForumCategoryLockCreate {
                 user_id,
                 site_id,
@@ -2680,6 +2790,69 @@ mod tests {
         assert_eq!(raw.extra_id_1, Some(67));
         assert_eq!(raw.extra_string_1.as_deref(), Some("[68]"));
         assert_eq!(raw.extra_string_2.as_deref(), Some("[69]"));
+    }
+
+    #[test]
+    fn extracts_page_lock_release_events() {
+        let expires_at = OffsetDateTime::UNIX_EPOCH + time::Duration::hours(1);
+        let raw = extract(AuditEvent::PageLockReleaseGrant {
+            user_id: 70,
+            site_id: 59,
+            page_id: 66,
+            page_lock_id: 67,
+            page_lock_release_id: 68,
+            target_user_id: 71,
+            expires_at,
+        });
+        assert_event_type(&raw, "page_lock.release_grant");
+        assert_eq!(raw.user_id, Some(70));
+        assert_eq!(raw.site_id, Some(59));
+        assert_eq!(raw.page_id, Some(66));
+        assert_eq!(raw.extra_id_1, Some(67));
+        assert_eq!(raw.extra_id_2, Some(68));
+        assert_eq!(raw.extra_string_2.as_deref(), Some("71"));
+        assert!(raw.extra_string_1.is_some());
+        assert_eq!(raw.extra_number, None);
+
+        let raw = extract(AuditEvent::PageLockReleaseRevoke {
+            user_id: 70,
+            site_id: 59,
+            page_id: 66,
+            page_lock_id: 67,
+            page_lock_release_id: 68,
+            target_user_id: 71,
+        });
+        assert_event_type(&raw, "page_lock.release_revoke");
+        assert_eq!(raw.extra_id_2, Some(68));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("71"));
+        assert_eq!(raw.extra_number, None);
+
+        let raw = extract(AuditEvent::PageLockReleaseExpire {
+            user_id: 70,
+            site_id: 59,
+            page_id: 66,
+            page_lock_id: 67,
+            page_lock_release_id: 68,
+            target_user_id: 71,
+        });
+        assert_event_type(&raw, "page_lock.release_expire");
+        assert_eq!(raw.extra_id_2, Some(68));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("71"));
+        assert_eq!(raw.extra_number, None);
+
+        let raw = extract(AuditEvent::PageLockReleaseConsume {
+            user_id: 71,
+            site_id: 59,
+            page_id: 66,
+            page_lock_id: 67,
+            page_lock_release_id: 68,
+            revision_id: 99,
+        });
+        assert_event_type(&raw, "page_lock.release_consume");
+        assert_eq!(raw.user_id, Some(71));
+        assert_eq!(raw.extra_id_2, Some(68));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("99"));
+        assert_eq!(raw.extra_number, None);
     }
 
     #[test]
