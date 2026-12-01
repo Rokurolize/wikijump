@@ -4,9 +4,9 @@
 # DEEPWELL build
 #
 
-# Docker Hub has no dated nightly tag; this digest is the nightly-2026-11-26 image
+# Docker Hub has no dated nightly tag; this digest is the nightly-2026-11-30 image
 # and ships rustup 1.29.3.
-FROM rustlang/rust:nightly@sha256:b3d2bf816722790f1d34c5e6e06f42520ea745b5aaae6e170787579cc979427e AS rust
+FROM rustlang/rust:nightly@sha256:15b90685d4a55da035d8177aea091b6c85cbb1a7a1a7d08f922e88aca40854c0 AS rust
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
