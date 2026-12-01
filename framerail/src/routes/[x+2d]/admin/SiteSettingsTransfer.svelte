@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
+  import { SvelteURLSearchParams } from "svelte/reactivity"
 
   import type { PageProps } from "./$types"
 
@@ -54,7 +55,7 @@
 
   function exportHref(): string {
     const base = resolve("-/admin/site-settings-export")
-    const params = new URLSearchParams()
+    const params = new SvelteURLSearchParams()
     for (const category of exportCategories) params.append("category", category)
     const query = params.toString()
     return query ? `${base}?${query}` : base
