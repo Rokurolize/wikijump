@@ -186,10 +186,6 @@ async function tagLocalImage(imageId, tag) {
   await execFile(DOCKER, ["image", "tag", imageId, tag], {maxBuffer: 16 * 1024 * 1024});
 }
 
-async function removeLocalImageTag(tag) {
-  await execFile(DOCKER, ["image", "rm", tag], {maxBuffer: 16 * 1024 * 1024});
-}
-
 async function buildImageFromStandardInput(args, dockerfile) {
   await new Promise((resolve, reject) => {
     const child = execFileCallback(DOCKER, args, {maxBuffer: 16 * 1024 * 1024}, (error) => {
@@ -204,7 +200,6 @@ export async function relabelReusedImage(role, baseImageId, sourceIdentity, {
   tag,
   inspectImage = inspectReusedImage,
   tagImage = tagLocalImage,
-  removeImageTag = removeLocalImageTag,
   buildFromStandardInput = buildImageFromStandardInput,
 } = {}) {
   await inspectImage(role, baseImageId);
@@ -221,7 +216,6 @@ export async function relabelReusedImage(role, baseImageId, sourceIdentity, {
       "--label", `com.rokurolize.wikijump.tree=${sourceIdentity.wikijump_tree}`,
       "--label", `com.rokurolize.wikijump.ftml_sha=${sourceIdentity.ftml_sha}`,
       "--label", "com.rokurolize.wikijump.profile=production-build",
-      "--tag", sourceTag,
       ...(tag ? ["--tag", tag] : []),
       "--iidfile", iidfile,
       temporary,
@@ -230,7 +224,6 @@ export async function relabelReusedImage(role, baseImageId, sourceIdentity, {
     const imageId = (await fs.readFile(iidfile, "utf8")).trim();
     if (!IMAGE_ID.test(imageId)) fail(`relabelled ${role} image did not produce an immutable image ID`);
     const image = await inspectImage(role, imageId);
-    if (tag) await removeImageTag(sourceTag);
     return image;
   } finally {
     await fs.rm(temporary, {recursive: true, force: true});
