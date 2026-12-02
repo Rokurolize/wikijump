@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -243,6 +244,131 @@ class FakeStanding:
 
 GENERATION_CHANGE = {"status": "pass", "expected_compiled_generator": "ftml v1; deepwell-render/v26", "stale_pages_before": 24573, "receipt": {"path": "/r"}}
 NO_RENDER = {"status": "not-needed", "expected_compiled_generator": "ftml v1; deepwell-render/v25", "stale_pages_before": 0}
+
+
+class FinishOverlapTest(unittest.TestCase):
+    """The rehearsal and render-ahead overlap decision in `promote.finish`."""
+
+    IMAGES = {"deepwell": "img-deepwell", "framerail": "img-framerail", "wws": "img-wws"}
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def finish(self, plan, rehearse_behavior=None, fail_render_ahead=False):
+        evidence = self.root / "evidence"
+        evidence.mkdir()
+        events = []
+        ra_started = threading.Event()
+        ra_finished = threading.Event()
+
+        def fake_run_logged(cmd, log, cwd, env=None, label=None):
+            if "render_ahead.py" in str(cmd[1]):
+                events.append("render-ahead-start")
+                ra_started.set()
+                if fail_render_ahead:
+                    raise RuntimeError("render_ahead.py failed; see render-ahead.log")
+                output = Path(cmd[cmd.index("--output-dir") + 1])
+                output.mkdir()
+                (output / "render-ahead-summary.json").write_text(
+                    json.dumps(
+                        {
+                            "status": "pass",
+                            "render_image_id": self.IMAGES["deepwell"],
+                            "compiled_generator": full_plan["expected_compiled_generator"],
+                            "stale_without_valid_ahead": 0,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                events.append("render-ahead-end")
+                ra_finished.set()
+            return ""
+
+        def fake_rehearse(*args):
+            events.append("rehearsal-start")
+            if rehearse_behavior is not None:
+                rehearse_behavior(ra_started)
+            events.append("rehearsal-end")
+            return {"status": "pass"}
+
+        args = type("Args", (), {"render_ahead_concurrency": 1, "health_timeout_seconds": 1})()
+        full_plan = {
+            "expected_compiled_generator": "ftml v1; deepwell-render/v26",
+            "stale_pages_before": 100,
+            "render_ahead": True,
+            "rehearse": True,
+            "migration_changes": [],
+            "pending_migrations": [],
+            **plan,
+        }
+        patches = [
+            mock.patch.object(promote, "run_logged", side_effect=fake_run_logged),
+            mock.patch.object(promote, "rehearse", side_effect=fake_rehearse),
+            mock.patch.object(
+                promote, "apply_live_migrations",
+                side_effect=lambda *a, **k: (events.append("live-migration"), {"status": "no-op"})[1],
+            ),
+            mock.patch.object(promote, "activate", return_value={"catch_up": {}}),
+        ]
+        result = None
+        for patch in patches:
+            patch.start()
+        try:
+            result = promote.finish(
+                args, Path(promote.__file__).parents[2], self.root / "home", Path("/override"),
+                {"wikijump_sha": "a" * 40}, evidence, promote.Stages(), full_plan, {},
+                {"images": dict(self.IMAGES)}, {"database": "v"}, {"preserve_resources": False},
+            )
+        except BaseException as error:
+            result = error
+        finally:
+            for patch in reversed(patches):
+                patch.stop()
+        return result, events, ra_finished
+
+    def test_render_ahead_overlaps_the_rehearsal_when_no_migration_is_pending(self) -> None:
+        def rehearsal_must_see_render_ahead_running(ra_started):
+            if not ra_started.wait(timeout=5):
+                raise RuntimeError("render-ahead did not start while the rehearsal was running")
+            time.sleep(0.02)
+
+        result, events, _ = self.finish({}, rehearse_behavior=rehearsal_must_see_render_ahead_running)
+        self.assertEqual(result, 0)
+        self.assertLess(
+            events.index("render-ahead-start"), events.index("rehearsal-end"),
+            "render-ahead is already running before the rehearsal completes",
+        )
+
+    def test_a_pending_migration_serializes_render_ahead_after_the_rehearsal(self) -> None:
+        result, events, _ = self.finish({"pending_migrations": ["20261202000000_x.sql"]})
+        self.assertEqual(result, 0)
+        self.assertLess(events.index("rehearsal-end"), events.index("render-ahead-start"))
+
+    def test_a_changed_migration_serializes_render_ahead_after_the_rehearsal(self) -> None:
+        result, events, _ = self.finish({"migration_changes": ["deepwell/migrations/20261202000000_x.sql"]})
+        self.assertEqual(result, 0)
+        self.assertLess(events.index("rehearsal-end"), events.index("render-ahead-start"))
+
+    def test_a_failed_rehearsal_still_waits_for_render_ahead_before_raising(self) -> None:
+        def fail_the_rehearsal(ra_started):
+            ra_started.wait(timeout=5)
+            time.sleep(0.02)
+            raise RuntimeError("rehearsal parity differs")
+
+        result, events, ra_finished = self.finish({}, rehearse_behavior=fail_the_rehearsal)
+        self.assertIsInstance(result, RuntimeError)
+        self.assertIn("rehearsal parity differs", str(result))
+        self.assertTrue(ra_finished.is_set(), "the render-ahead future is joined before the error propagates")
+
+    def test_an_overlapped_render_ahead_failure_fails_the_promotion(self) -> None:
+        result, events, _ = self.finish({}, fail_render_ahead=True)
+        self.assertIsInstance(result, RuntimeError)
+        self.assertIn("render_ahead.py failed", str(result))
+        self.assertIn("rehearsal-end", events, "the rehearsal still runs to completion alongside")
 
 
 class ActivationTest(unittest.TestCase):
@@ -776,14 +902,6 @@ class LiveMigrationTest(unittest.TestCase):
         self.assertEqual(result["status"], "pass")
         run_logged.assert_called_once()
 
-    def test_live_migration_runs_after_the_rehearsal_and_before_render_ahead(self) -> None:
-        source = inspect.getsource(promote.finish)
-        rehearsal = source.index("\n        rehearsal_stage()\n")
-        live = source.index('stages.run("live-migration", live_migration_stage)')
-        ahead = source.index('stages.run("render-ahead", render_stage)')
-        self.assertLess(rehearsal, live)
-        self.assertLess(live, ahead)
-        self.assertNotIn("ThreadPoolExecutor", source)
 
 
 

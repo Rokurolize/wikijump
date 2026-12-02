@@ -1276,12 +1276,16 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
             reason = rehearsal_reason(
                 args.rehearse, migrations, serving_images_change=serving_images_change
             )
+            pending = pending_migration_files(
+                candidate_migration_files(source_root), applied_migration_versions()
+            )
             return {
                 "changed_paths": len(changed),
                 "expected_compiled_generator": expected_generator,
                 "stale_pages_before": stale,
                 "render_ahead": stale > 0,
                 "migration_changes": migrations,
+                "pending_migrations": pending,
                 "reuse_wws": not wws_changed,
                 "serving_images": {service: image["id"] for service, image in serving.items()},
                 "rehearse": reason is not None,
@@ -1437,16 +1441,43 @@ def finish(
             plan["migration_changes"],
         )
 
-    # 5. rehearsal, then live-migration, then render-ahead. These no longer
-    # run alongside each other: render-ahead runs the new renderer against
-    # the live database, so that database must already carry the candidate's
-    # migrations, and applying them is only safe once the rehearsal has
-    # passed on a copy of standing's data.
-    if plan["rehearse"]:
-        rehearsal_stage()
-    stages.run("live-migration", live_migration_stage)
-    if plan["render_ahead"]:
-        render_ahead = stages.run("render-ahead", render_stage)
+    # 5. rehearsal, live-migration, render-ahead. Render-ahead needs the
+    # live schema complete, and migrations only touch the live database once
+    # the rehearsal has passed on a copy of standing's data, so a pending or
+    # changed migration serializes all three. Without one the live-migration
+    # stage is a no-op and render-ahead's write set (the live ahead table,
+    # its text rows and link writes) is disjoint from the rehearsal's copy,
+    # so the two run together.
+    overlap = (
+        plan["render_ahead"]
+        and plan["rehearse"]
+        and not plan["migration_changes"]
+        and not plan["pending_migrations"]
+    )
+    if overlap:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            ahead = pool.submit(stages.run, "render-ahead", render_stage)
+            rehearsal_error: BaseException | None = None
+            try:
+                rehearsal_stage()
+            except BaseException as error:
+                rehearsal_error = error
+            ahead_error: BaseException | None = None
+            try:
+                render_ahead = ahead.result()
+            except BaseException as error:
+                ahead_error = error
+        if rehearsal_error is not None:
+            raise rehearsal_error
+        if ahead_error is not None:
+            raise ahead_error
+        stages.run("live-migration", live_migration_stage)
+    else:
+        if plan["rehearse"]:
+            rehearsal_stage()
+        stages.run("live-migration", live_migration_stage)
+        if plan["render_ahead"]:
+            render_ahead = stages.run("render-ahead", render_stage)
 
     # 6. activation and standing proof
     activation = activate(
