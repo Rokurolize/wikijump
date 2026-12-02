@@ -1891,6 +1891,7 @@ fn render_embed_claims_after_preparation(
             wikitext: wikitext.to_owned(),
             included_pages: Vec::new(),
             expanded_include_count: 0,
+            nested_list_pages_suppressed: false,
             url_offset_list_pages_content_bytes: 0,
             runtime_css_insertions: Vec::new(),
         },

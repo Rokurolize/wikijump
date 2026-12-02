@@ -27,13 +27,13 @@ pub(in crate::services::render) fn replace_recursive_list_pages_with_error(
     source: &str,
     fragments: &mut CompatHtmlFragments,
     render_cost_budget: &SharedRenderCostBudget,
-) -> String {
+) -> (String, bool) {
     let modules = find_list_pages_module_matches_with_delayed_links_budgeted(
         source,
         render_cost_budget,
     );
     if modules.is_empty() || render_cost_budget.is_exhausted() {
-        return source.to_owned();
+        return (source.to_owned(), false);
     }
 
     let error = fragments.push_block_html_unwrapping_residual_div_prefix(
@@ -51,10 +51,10 @@ pub(in crate::services::render) fn replace_recursive_list_pages_with_error(
         cursor = module.end;
     }
     if cursor == 0 {
-        return source.to_owned();
+        return (source.to_owned(), false);
     }
     output.push_str(&source[cursor..]);
-    output
+    (output, true)
 }
 
 pub(in crate::services::render) fn seal_zero_row_list_pages_wrapper(

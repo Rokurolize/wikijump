@@ -2795,6 +2795,7 @@ fn render_list_pages_title_variables_through_outer_pipeline(
             wikitext: substituted,
             included_pages: Vec::new(),
             expanded_include_count: 0,
+            nested_list_pages_suppressed: false,
             wikidot_compat_html: compat_html,
             wikidot_compat_text: compat_text,
             url_offset_list_pages_content_bytes: 0,

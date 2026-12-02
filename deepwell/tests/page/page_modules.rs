@@ -9458,3 +9458,101 @@ async fn listrevisions_malformed_nested_literal_and_syntax_preview_do_not_execut
         syntax_only.body,
     );
 }
+
+#[tokio::test]
+async fn render_budget_include_inactive_iftags_bytes_do_not_consume_expanded_budget() {
+    const COMPONENT_SLUG: &str = "component:fixture-include-inactive-gate-budget";
+    const CONSUMER_SLUG: &str = "fixture-include-inactive-gate-budget-consumer";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+
+    let payload = "x".repeat(90_000);
+    let component_source =
+        format!("[[iftags +component]]\n{payload}\n[[/iftags]]\nINACTIVE_GATE_VISIBLE");
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        COMPONENT_SLUG,
+        "Include inactive gate budget component",
+        &component_source,
+    )
+    .await;
+
+    let mut consumer_source = String::new();
+    for index in 0..48 {
+        consumer_source
+            .push_str(&format!("[[include {COMPONENT_SLUG} |token={index}]]\n"));
+    }
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        CONSUMER_SLUG,
+        "Include inactive gate budget consumer",
+        &consumer_source,
+    )
+    .await;
+
+    let html = load_listpages_test_compiled_html(&runner, site_id, CONSUMER_SLUG).await;
+    assert_eq!(
+        html.matches("INACTIVE_GATE_VISIBLE").count(),
+        48,
+        "every unique include should expand after inactive gate removal:\n{html}"
+    );
+    assert!(
+        !html.contains(&payload),
+        "the inactive gate payload must not render:\n{html}"
+    );
+}
+
+#[tokio::test]
+async fn render_budget_include_malformed_trailing_text_recursion_stays_within_realigned_budget()
+ {
+    const COMPONENT_SLUG: &str = "component:fixture-malformed-include-recursion-badge";
+    const CONSUMER_SLUG: &str = "fixture-malformed-include-recursion-badge-consumer";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+
+    let css_payload = ".fixture-badge-padding{padding:0;}\n".repeat(72);
+    let component_source = format!(
+        "[[module CSS]]\n{css_payload}[[/module]]\n[[span class=\"tooltip\"]][[image https://example.invalid/{{$code}}.png width=\"64px\"style=\"background-color: var(--bgBadgeColor, #21252E); padding: .66rem .7rem .4rem .5rem; border-radius: .6rem 2.5rem .6rem .6rem; margin: .3rem; border: solid 4px var(--borderColor, #CEA0FF);\" link=\"https://example.invalid/badges\"]][[span class=\"tooltiptext\"]][[span class=\"{{$code}}\"]]\u{200a}[[/span]][[/span]][[/span]]\nBADGE_EXPANDED\n"
+    );
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        COMPONENT_SLUG,
+        "Malformed include recursion badge component",
+        &component_source,
+    )
+    .await;
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        CONSUMER_SLUG,
+        "Malformed include recursion badge consumer",
+        &format!(
+            "[[include {COMPONENT_SLUG} code=tsf]] Test 1\n[[include {COMPONENT_SLUG} code=mww]] Test 2\n[[include {COMPONENT_SLUG} code=sek]]\n"
+        ),
+    )
+    .await;
+
+    let html = load_listpages_test_compiled_html(&runner, site_id, CONSUMER_SLUG).await;
+    assert!(
+        html.contains("Test 1"),
+        "first trailing text missing:\n{html}"
+    );
+    assert!(
+        html.contains("Test 2"),
+        "nested trailing text missing:\n{html}"
+    );
+    assert!(
+        html.matches("BADGE_EXPANDED").count() >= 2,
+        "malformed include substitution should recursively expand the component:\n{html}"
+    );
+}

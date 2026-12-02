@@ -119,8 +119,7 @@ use super::include_variables::{
     apply_include_variables, apply_include_variables_before_resolving_iftags,
 };
 use super::include_variables::{
-    is_include_variable_name,
-    prepare_include_source_variables_and_comment_branches_with_budget,
+    is_include_variable_name, prepare_include_source_variables_and_comment_branches,
     protect_include_variables, unprotect_include_variables,
 };
 use super::legacy_actions::LegacyActionRegistry;
@@ -294,6 +293,7 @@ struct ExpandedRenderWikitext {
     theme_previewer_url: Option<String>,
     included_pages: Vec<PageRef>,
     expanded_include_count: usize,
+    nested_list_pages_suppressed: bool,
     url_offset_list_pages_content_bytes: usize,
     wikidot_compat_html: CompatHtmlFragments,
     wikidot_compat_text: CompatTextFragments,
@@ -1448,6 +1448,7 @@ impl RenderService {
             wikitext,
             included_pages,
             expanded_include_count: 0,
+            nested_list_pages_suppressed: false,
             url_offset_list_pages_content_bytes: 0,
             wikidot_compat_html,
             wikidot_compat_text,
@@ -1652,12 +1653,16 @@ impl RenderService {
             view_independent_compiled,
             &mut wikidot_compat_html,
         );
+        let mut nested_list_pages_suppressed = false;
         if suppress_nested_list_pages {
-            wikitext = replace_recursive_list_pages_with_error(
-                &wikitext,
-                &mut wikidot_compat_html,
-                &render_cost_budget,
-            );
+            let (replaced_wikitext, replaced_nested_list_pages) =
+                replace_recursive_list_pages_with_error(
+                    &wikitext,
+                    &mut wikidot_compat_html,
+                    &render_cost_budget,
+                );
+            wikitext = replaced_wikitext;
+            nested_list_pages_suppressed = replaced_nested_list_pages;
         }
         let ListPagesExpansion {
             wikitext: expanded_wikitext,
@@ -1915,6 +1920,7 @@ impl RenderService {
             included_pages,
             expanded_include_count: initial_include_expansions
                 .saturating_sub(include_budget.remaining),
+            nested_list_pages_suppressed,
             url_offset_list_pages_content_bytes: url_offset_content_bytes,
             wikidot_compat_html,
             wikidot_compat_text,
@@ -2246,6 +2252,7 @@ impl RenderService {
                 wikitext,
                 included_pages: Vec::new(),
                 expanded_include_count: 0,
+                nested_list_pages_suppressed: false,
                 url_offset_list_pages_content_bytes: 0,
                 runtime_css_insertions: Vec::new(),
             },
@@ -2305,6 +2312,7 @@ impl RenderService {
             expanded.theme_previewer_url.clone()
         };
         let expanded_include_count = expanded.expanded_include_count;
+        let nested_list_pages_suppressed = expanded.nested_list_pages_suppressed;
         let mut expanded = expanded;
         if !allow_wikidot_styleframe {
             Self::neutralize_untrusted_wikidot_styleframe_embeds(&mut expanded.wikitext);
@@ -2623,6 +2631,7 @@ impl RenderService {
                 errors: Vec::new(),
                 compiled_hash,
                 expanded_include_count,
+                nested_list_pages_suppressed,
             });
         }
         let render_page_info = Self::owned_page_info(page_info);
@@ -3079,6 +3088,7 @@ impl RenderService {
             errors,
             compiled_hash,
             expanded_include_count,
+            nested_list_pages_suppressed,
         })
     }
 
@@ -3344,6 +3354,16 @@ impl RenderService {
                     expansion_context.raw_zone,
                 );
             }
+            if depth > 0 {
+                let logical_len =
+                    compat_text.logical_len(&wikitext).unwrap_or(usize::MAX);
+                if let Err(error) = expansion_context
+                    .render_cost_budget
+                    .charge_expanded_bytes(logical_len, "include variable expansion")
+                {
+                    return Err(Error::new(error.to_string(), ErrorType::Render).into());
+                }
+            }
             Self::mask_wikidot_literal_include_markers(&mut wikitext);
             let image_block_included_pages = if expansion_context
                 .expand_wikidot_image_blocks
@@ -3546,12 +3566,11 @@ impl RenderService {
                     &attachment_variable_owners,
                     &mut include_source_cache.attachment_provenance,
                 );
-                prepare_include_source_variables_and_comment_branches_with_budget(
+                prepare_include_source_variables_and_comment_branches(
                     &mut source.wikitext,
                     &include,
                     expansion_context.page_info,
                     compat_text,
-                    Some(&expansion_context.render_cost_budget),
                 )?;
                 qualify_included_relative_image_attachments(
                     &mut source.wikitext,
@@ -4162,6 +4181,7 @@ pub(super) struct RenderInnerOutput {
     pub(super) errors: Vec<ParseError>,
     pub(super) compiled_hash: TextHash,
     pub(super) expanded_include_count: usize,
+    pub(super) nested_list_pages_suppressed: bool,
 }
 
 #[derive(Debug)]

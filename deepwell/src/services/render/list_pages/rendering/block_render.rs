@@ -1238,6 +1238,8 @@ impl RenderService {
                 rendered_page_summary,
                 rendered_page_first_paragraph,
                 mut rendered_page_styles,
+                summary_nested_list_pages_suppressed,
+                first_paragraph_nested_list_pages_suppressed,
             ) = if wants_first_paragraph {
                 match page_wikitext.as_deref() {
                     Some(wikitext) => {
@@ -1293,6 +1295,8 @@ impl RenderService {
                                 derivation.summary,
                                 derivation.first_paragraph,
                                 derivation.styles,
+                                false,
+                                false,
                             )
                         } else {
                             let mut rendered_page_styles = Vec::new();
@@ -1300,6 +1304,8 @@ impl RenderService {
                             let mut expanded_include_count = 0usize;
                             let mut expanded_byte_charge = 0usize;
                             let mut derivation_included_pages = Vec::new();
+                            let mut summary_nested_list_pages_suppressed = false;
+                            let mut first_paragraph_nested_list_pages_suppressed = false;
                             // No full-content render runs for %%content%%:
                             // live Wikidot substitutes the listed page's raw
                             // wikitext (LISTPAGES-DEEP D7, #3774), so a render
@@ -1410,6 +1416,8 @@ impl RenderService {
                                     )
                                     .await?
                                 };
+                                summary_nested_list_pages_suppressed =
+                                    rendered.nested_list_pages_suppressed;
                                 expanded_byte_charge += rendered
                                     .expanded_bytes_charged
                                     .max(rendered.body.len());
@@ -1442,6 +1450,8 @@ impl RenderService {
                                     .as_deref()
                                     .is_some_and(|summary| summary == first_paragraph)
                             {
+                                first_paragraph_nested_list_pages_suppressed =
+                                    summary_nested_list_pages_suppressed;
                                 rendered_summary.clone()
                             } else {
                                 let mut rendered =
@@ -1468,6 +1478,8 @@ impl RenderService {
                                         },
                                     )
                                     .await?;
+                                first_paragraph_nested_list_pages_suppressed =
+                                    rendered.nested_list_pages_suppressed;
                                 expanded_byte_charge += rendered
                                     .expanded_bytes_charged
                                     .max(rendered.body.len());
@@ -1496,15 +1508,18 @@ impl RenderService {
                                 rendered_summary,
                                 rendered_first_paragraph,
                                 rendered_page_styles,
+                                summary_nested_list_pages_suppressed,
+                                first_paragraph_nested_list_pages_suppressed,
                             )
                         }
                     }
-                    None => (None, None, Vec::new()),
+                    None => (None, None, Vec::new(), false, false),
                 }
             } else {
-                (None, None, Vec::new())
+                (None, None, Vec::new(), false, false)
             };
             let mut page_block_content = BTreeMap::new();
+            let mut block_content_nested_list_pages_suppressed = false;
             if !content_block_sections.is_empty()
                 && let (Some(wikitext), Some(selected_page_info)) =
                     (page_wikitext.as_deref(), selected_page_info.as_ref())
@@ -1578,6 +1593,8 @@ impl RenderService {
                             },
                         )
                         .await?;
+                        block_content_nested_list_pages_suppressed |=
+                            rendered.nested_list_pages_suppressed;
                         content_cache.content_sections.insert(
                             section_key,
                             ListPagesContentSectionEntry {
@@ -1604,6 +1621,9 @@ impl RenderService {
                     page_block_content.insert(*section, body);
                 }
             }
+            let stop_after_row = summary_nested_list_pages_suppressed
+                || first_paragraph_nested_list_pages_suppressed
+                || block_content_nested_list_pages_suppressed;
             let substitution_context = ListPagesSubstitutionContext {
                 authored_limit: limit,
                 page_preview,
@@ -1779,6 +1799,9 @@ impl RenderService {
                 output.push_str(&generated_row_close);
             } else {
                 output.push('\n');
+            }
+            if stop_after_row {
+                break;
             }
         }
         if lp_prof {
