@@ -3354,16 +3354,6 @@ impl RenderService {
                     expansion_context.raw_zone,
                 );
             }
-            if depth > 0 {
-                let logical_len =
-                    compat_text.logical_len(&wikitext).unwrap_or(usize::MAX);
-                if let Err(error) = expansion_context
-                    .render_cost_budget
-                    .charge_expanded_bytes(logical_len, "include variable expansion")
-                {
-                    return Err(Error::new(error.to_string(), ErrorType::Render).into());
-                }
-            }
             Self::mask_wikidot_literal_include_markers(&mut wikitext);
             let image_block_included_pages = if expansion_context
                 .expand_wikidot_image_blocks
@@ -3384,6 +3374,13 @@ impl RenderService {
 
             if !has_include_opening_candidate(&wikitext) {
                 Self::unmask_wikidot_literal_include_markers(&mut wikitext);
+                charge_include_expansion_residue(
+                    &expansion_context.render_cost_budget,
+                    compat_text,
+                    &wikitext,
+                    0,
+                    depth,
+                )?;
                 protect_include_variables(&mut wikitext);
                 return Ok(IncludeExpansion {
                     wikitext,
@@ -3407,6 +3404,13 @@ impl RenderService {
             if includes.is_empty() {
                 let mut wikitext = wikitext;
                 Self::unmask_wikidot_literal_include_markers(&mut wikitext);
+                charge_include_expansion_residue(
+                    &expansion_context.render_cost_budget,
+                    compat_text,
+                    &wikitext,
+                    0,
+                    depth,
+                )?;
                 protect_include_variables(&mut wikitext);
                 return Ok(IncludeExpansion {
                     wikitext,
@@ -3424,6 +3428,13 @@ impl RenderService {
 
             if depth >= MAX_INCLUDE_EXPANSION_DEPTH {
                 Self::unmask_wikidot_literal_include_markers(&mut wikitext);
+                charge_include_expansion_residue(
+                    &expansion_context.render_cost_budget,
+                    compat_text,
+                    &wikitext,
+                    0,
+                    depth,
+                )?;
                 protect_include_variables(&mut wikitext);
                 return Ok(IncludeExpansion {
                     wikitext,
@@ -3449,6 +3460,7 @@ impl RenderService {
             let mut fetched_pages = Vec::with_capacity(includes.len());
             let mut nested_included_pages = Vec::with_capacity(includes.len());
             let mut nested_include_counts = Vec::with_capacity(includes.len());
+            let mut accounted_child_bytes = 0usize;
 
             for (index, include) in includes.iter().enumerate() {
                 if let Err(error) = expansion_context
@@ -3535,9 +3547,12 @@ impl RenderService {
                     include_source_cache.expanded_include(&expansion_key)
                     && cached.expanded_include_count <= remaining_includes
                 {
+                    let cached_logical_len = compat_text
+                        .logical_len(&cached.wikitext)
+                        .unwrap_or(usize::MAX);
                     if let Err(error) =
                         expansion_context.render_cost_budget.charge_expanded_bytes(
-                            cached.wikitext.len(),
+                            cached_logical_len,
                             "cached include expansion",
                         )
                     {
@@ -3546,6 +3561,8 @@ impl RenderService {
                         );
                     }
                     remaining_includes -= cached.expanded_include_count;
+                    accounted_child_bytes =
+                        accounted_child_bytes.saturating_add(cached_logical_len);
                     fetched_pages.push(Some(cached.wikitext.clone()));
                     nested_included_pages.push(cached.included_pages.clone());
                     nested_include_counts.push(cached.expanded_include_count);
@@ -3644,6 +3661,11 @@ impl RenderService {
                         },
                     );
                 }
+                accounted_child_bytes = accounted_child_bytes.saturating_add(
+                    compat_text
+                        .logical_len(&nested_wikitext)
+                        .unwrap_or(usize::MAX),
+                );
                 fetched_pages.push(Some(nested_wikitext));
                 nested_included_pages.push(expansion.included_pages);
             }
@@ -3667,6 +3689,13 @@ impl RenderService {
             )?;
 
             Self::unmask_wikidot_literal_include_markers(&mut expanded);
+            charge_include_expansion_residue(
+                &expansion_context.render_cost_budget,
+                compat_text,
+                &expanded,
+                accounted_child_bytes,
+                depth,
+            )?;
             protect_include_variables(&mut expanded);
 
             let mut included_pages = image_block_included_pages;
@@ -4282,6 +4311,23 @@ impl<'a> IncludeExpansionContext<'a> {
             raw_zone: raw_zone || self.raw_zone,
         }
     }
+}
+
+fn charge_include_expansion_residue(
+    render_cost_budget: &super::render_budget::SharedRenderCostBudget,
+    compat_text: &CompatTextFragments,
+    wikitext: &str,
+    accounted_child_bytes: usize,
+    depth: usize,
+) -> Result<()> {
+    if depth == 0 {
+        return Ok(());
+    }
+    let logical_len = compat_text.logical_len(wikitext).unwrap_or(usize::MAX);
+    let residue = logical_len.saturating_sub(accounted_child_bytes);
+    render_cost_budget
+        .charge_expanded_bytes(residue, "include variable expansion")
+        .map_err(|error| Error::new(error.to_string(), ErrorType::Render).into())
 }
 
 impl RenderService {
