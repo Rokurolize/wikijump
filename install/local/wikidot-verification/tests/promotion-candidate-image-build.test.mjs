@@ -182,6 +182,16 @@ test("the framerail image build does not repeat dependency verification", async 
   assert.match(framerailDockerfile, /^\s+PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false pnpm build\b/mu);
 });
 
+test("the framerail runtime image assembles cacheable build artifacts without prune whiteouts", async () => {
+  const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/framerail/Dockerfile"), "utf8");
+  assert.match(dockerfile, /pnpm install --frozen-lockfile --prod/u);
+  assert.match(dockerfile, /^COPY --from=build \/out\/client-static \.\/build\/client$/mu);
+  assert.match(dockerfile, /^COPY --from=build \/out\/server \.\/build\/server$/mu);
+  assert.match(dockerfile, /^COPY framerail\/src\/lib \.\/src\/lib$/mu);
+  assert.ok(!dockerfile.includes("pnpm prune --prod"));
+  assert.ok(!dockerfile.includes("rm -rf tests/"));
+});
+
 test("promotion Dockerfiles defer commit-specific layers until after application builds", async () => {
   const framerailDockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/framerail/Dockerfile"), "utf8");
   const pnpmInstallIndex = framerailDockerfile.search(/^\s+pnpm install --frozen-lockfile/mu);
