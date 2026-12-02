@@ -922,3 +922,108 @@ class StagesSummaryTest(unittest.TestCase):
             self.assertEqual(written["error"], "plan failed")
             self.assertEqual(len(written["stages"]), 1)
             self.assertEqual(written["stages"][0]["status"], "fail")
+
+
+class CandidateImageTagCleanupTest(unittest.TestCase):
+    def test_untag_candidate_images_ignores_failures(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1, "", "No such image")
+
+        with mock.patch.object(promote.subprocess, "run", side_effect=fake_run):
+            promote.untag_candidate_images(
+                {
+                    "deepwell": "wikijump-promotion-candidate:deepwell-r1",
+                    "framerail": "wikijump-promotion-candidate:framerail-r1",
+                    "empty": "",
+                },
+                Path("/tmp"),
+            )
+
+        self.assertEqual(
+            calls,
+            [
+                ["docker", "rmi", "wikijump-promotion-candidate:deepwell-r1"],
+                ["docker", "rmi", "wikijump-promotion-candidate:framerail-r1"],
+            ],
+        )
+
+    def test_promote_untags_candidate_tags_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "src"
+            home = Path(directory) / "home"
+            evidence = Path(directory) / "ev"
+            ref_dir = Path(directory) / "ref"
+            for d in (root, home, evidence, ref_dir):
+                d.mkdir()
+            (ref_dir / "ledger.json").write_text("{}", encoding="utf-8")
+            (ref_dir / "reference.json").write_text(
+                json.dumps(
+                    {
+                        "schema": promote.BROWSER_REFERENCE_SCHEMA,
+                        "live_completion_policy": "p.json",
+                        "live_reference_ledger": "ledger.json",
+                        "source_response_cache_dir": "/c",
+                        "source_response_cache_identity": "c1",
+                        "browser_executable": "/usr/bin/chrome",
+                        "candidate_public_port": 18560,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (home / ".env").write_text("", encoding="utf-8")
+            args = type(
+                "Args",
+                (),
+                {
+                    "browser_reference": ref_dir,
+                    "rehearse": "never",
+                    "health_timeout_seconds": 60,
+                    "min_free_gib": 0.0,
+                },
+            )()
+            identity = {
+                "wikijump_sha": "a" * 40,
+                "standing_sha": "b" * 40,
+                "ftml_sha": "c" * 40,
+            }
+            stages = promote.Stages()
+            built_payload = json.dumps(
+                {
+                    "candidate_tags": {
+                        "deepwell": "wikijump-promotion-candidate:deepwell-r1",
+                        "framerail": "wikijump-promotion-candidate:framerail-r1",
+                    },
+                    "images": {
+                        "deepwell": "sha256:" + "1" * 64,
+                        "framerail": "sha256:" + "2" * 64,
+                        "wws": "sha256:" + "3" * 64,
+                    },
+                    "reused_application_roles": ["wws"],
+                }
+            )
+            with (
+                mock.patch.object(promote, "changed_paths", return_value=[]),
+                mock.patch.object(promote.refresh, "expected_compiled_generator", return_value="g1"),
+                mock.patch.object(promote, "saved_page_staleness", return_value=0),
+                mock.patch.object(promote, "standing_serving_images", return_value={}),
+                mock.patch.object(promote, "serving_images_will_change", return_value=False),
+                mock.patch.object(promote.preflight, "run_preflight", return_value={"status": "pass"}),
+                mock.patch.object(promote, "run_logged", return_value=built_payload),
+                mock.patch.object(promote, "check_framerail_image_loads"),
+                mock.patch.object(promote, "finish", side_effect=RuntimeError("boom")),
+                mock.patch.object(promote, "untag_candidate_images") as untag_mock,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "boom"):
+                    promote.promote(
+                        args, root, home, root / "override.yaml", identity, evidence, stages
+                    )
+            untag_mock.assert_called_once_with(
+                {
+                    "deepwell": "wikijump-promotion-candidate:deepwell-r1",
+                    "framerail": "wikijump-promotion-candidate:framerail-r1",
+                },
+                root,
+            )

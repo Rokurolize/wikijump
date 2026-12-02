@@ -18,6 +18,11 @@ export const APPLICATION_IMAGE_ROLES = Object.freeze(["deepwell", "framerail", "
 export const RELABEL_REUSABLE_APPLICATION_ROLES = Object.freeze(["wws"]);
 export const WWS_INPUT_PREFIXES = Object.freeze(["wws/", "install/prod/wws/", ".cargo/"]);
 export const WWS_INPUT_FILES = Object.freeze(["rust-toolchain.toml"]);
+export const CANDIDATE_IMAGE_REPOSITORY = "wikijump-promotion-candidate";
+
+export function candidateImageTag(role, runId) {
+  return `${CANDIDATE_IMAGE_REPOSITORY}:${role}-${runId}`;
+}
 
 export const PROMOTION_IMAGE_ROLES = Object.freeze([
   "cache",
@@ -123,7 +128,7 @@ export function promotionImageBuildPlan(sourceRoot, {parallelism, rustBuildCount
   });
 }
 
-async function dockerBuildImage({role, dockerfile, context, build_args: buildArgs}, sourceIdentity) {
+async function dockerBuildImage({role, dockerfile, context, build_args: buildArgs}, sourceIdentity, {tag} = {}) {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `wikijump-candidate-${role}-`));
   const iidfile = path.join(temporary, "iid");
   try {
@@ -139,6 +144,7 @@ async function dockerBuildImage({role, dockerfile, context, build_args: buildArg
       ...(role === "deepwell" || role === "framerail"
         ? ["--build-arg", `WIKIJUMP_GIT_COMMIT=${sourceIdentity.wikijump_commit}`]
         : []),
+      ...(tag ? ["--tag", tag] : []),
       "--iidfile", iidfile,
       context,
     ];
@@ -171,7 +177,7 @@ async function inspectReusedImage(role, imageId) {
   return {image_id: imageId, os: "linux", architecture: "amd64"};
 }
 
-async function relabelReusedImage(role, baseImageId, sourceIdentity) {
+async function relabelReusedImage(role, baseImageId, sourceIdentity, {tag} = {}) {
   await inspectReusedImage(role, baseImageId);
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `wikijump-candidate-relabel-${role}-`));
   const iidfile = path.join(temporary, "iid");
@@ -184,6 +190,7 @@ async function relabelReusedImage(role, baseImageId, sourceIdentity) {
       "--label", `com.rokurolize.wikijump.tree=${sourceIdentity.wikijump_tree}`,
       "--label", `com.rokurolize.wikijump.ftml_sha=${sourceIdentity.ftml_sha}`,
       "--label", "com.rokurolize.wikijump.profile=production-build",
+      ...(tag ? ["--tag", tag] : []),
       "--iidfile", iidfile,
       temporary,
     ];
@@ -196,7 +203,7 @@ async function relabelReusedImage(role, baseImageId, sourceIdentity) {
     });
     const imageId = (await fs.readFile(iidfile, "utf8")).trim();
     if (!IMAGE_ID.test(imageId)) fail(`relabelled ${role} image did not produce an immutable image ID`);
-    return {image_id: imageId, os: "linux", architecture: "amd64"};
+    return await inspectReusedImage(role, imageId);
   } finally {
     await fs.rm(temporary, {recursive: true, force: true});
   }
@@ -242,6 +249,7 @@ export async function buildPromotionCandidateImages({
   buildImage = dockerBuildImage,
   reuseImage = inspectReusedImage,
   relabelImage = relabelReusedImage,
+  verifyImage = buildImage === dockerBuildImage ? inspectReusedImage : null,
 }) {
   const root = path.resolve(outputDir);
   try {
@@ -267,14 +275,18 @@ export async function buildPromotionCandidateImages({
     }
     const rustBuildCount = relabelReuse.wws ? 1 : 2;
     const plan = promotionImageBuildPlan(sourceRoot, {rustBuildCount});
+    const candidateTags = {};
     const results = await Promise.all(plan.map(async (entry) => {
       const reused = reuse[entry.role];
       const relabeled = relabelReuse[entry.role];
-      const image = await (reused
-        ? reuseImage(entry.role, reused)
-        : relabeled
-          ? relabelImage(entry.role, relabeled, sourceIdentity)
-          : buildImage(entry, sourceIdentity));
+      if (reused) {
+        return {entry, image: await reuseImage(entry.role, reused)};
+      }
+      const tag = candidateImageTag(entry.role, runId);
+      candidateTags[entry.role] = tag;
+      const image = await (relabeled
+        ? relabelImage(entry.role, relabeled, sourceIdentity, {tag})
+        : buildImage(entry, sourceIdentity, {tag}));
       return {entry, image};
     }));
     const finalImages = [];
@@ -287,6 +299,9 @@ export async function buildPromotionCandidateImages({
     if (new Set(finalImages.map(({image_id: imageId}) => imageId)).size !== finalImages.length) {
       fail("promotion build reuses an image ID across runtime roles");
     }
+    if (verifyImage) {
+      await Promise.all(finalImages.map(({role, image_id: imageId}) => verifyImage(role, imageId)));
+    }
     const imageMap = Object.fromEntries(finalImages.map(({role, image_id: imageId}) => [role, {id: imageId}]));
     await writeJson(path.join(staging, "images", "final-images.json"), finalImages);
     await fs.rename(staging, root);
@@ -295,6 +310,7 @@ export async function buildPromotionCandidateImages({
       run_id: runId,
       source: sourceIdentity,
       reused_application_roles: Object.freeze(Object.keys(relabelReuse).sort()),
+      candidate_tags: Object.freeze(candidateTags),
       images: Object.freeze(Object.fromEntries(finalImages.map(({role, image_id: imageId}) => [role, imageId]))),
     });
   } catch (error) {

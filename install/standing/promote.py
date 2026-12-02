@@ -118,6 +118,20 @@ def check_framerail_image_loads(image: str, log: Path, cwd: Path) -> None:
         ) from None
 
 
+def untag_candidate_images(candidate_tags: dict[str, str], cwd: Path) -> None:
+    """Best-effort removal of temporary candidate tags after promotion cleanup."""
+    for tag in candidate_tags.values():
+        if not tag:
+            continue
+        subprocess.run(
+            ["docker", "rmi", tag],
+            cwd=cwd,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+
+
 class Stages:
     """Run named stages, report durations, and record structured timing entries."""
 
@@ -1197,6 +1211,8 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
     """Run promotion stages and always write structured summary.json to evidence."""
     target, standing_sha = identity["wikijump_sha"], identity["standing_sha"]
     outcome: dict[str, object] = {"status": "fail", "exit_code": 1, "error": None, "reused": []}
+    candidate_tags: dict[str, str] = {}
+    rehearsal_state: dict[str, object] = {"preserve_resources": False}
 
     @contextlib.contextmanager
     def _record_summary():
@@ -1206,6 +1222,8 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
             outcome["error"] = str(exc)
             raise
         finally:
+            if candidate_tags and not rehearsal_state["preserve_resources"]:
+                untag_candidate_images(candidate_tags, source_root)
             refresh.atomic_json(
                 evidence / "summary.json",
                 stages.summary(
@@ -1298,6 +1316,9 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
                 source_root,
             )
             built = last_json_line(stdout)
+            raw_tags = built.get("candidate_tags")
+            if isinstance(raw_tags, dict):
+                candidate_tags.update({str(k): str(v) for k, v in raw_tags.items() if v})
             check_framerail_image_loads(
                 built["images"]["framerail"],
                 evidence / "framerail-image-import.log",
@@ -1337,7 +1358,6 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
                     remove_volumes(*rehearsal_volumes.values())
                 raise
         outcome["reused"] = list(built.get("reused_application_roles") or [])
-        rehearsal_state: dict[str, object] = {"preserve_resources": False}
         try:
             rc = finish(
                 args, source_root, runtime_home, override_file, identity, evidence,
