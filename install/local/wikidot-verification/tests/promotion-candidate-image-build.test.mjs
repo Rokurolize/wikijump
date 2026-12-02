@@ -277,9 +277,6 @@ test("relabel builds through a local source tag instead of a bare image digest",
     tagImage: async (imageId, tag) => {
       operations.push(["tag", imageId, tag]);
     },
-    removeImageTag: async (tag) => {
-      operations.push(["untag", tag]);
-    },
     buildFromStandardInput: async (args, dockerfile) => {
       operations.push(["build", args, dockerfile]);
       await fs.writeFile(args[args.indexOf("--iidfile") + 1], `${outputImageId}\n`);
@@ -287,17 +284,16 @@ test("relabel builds through a local source tag instead of a bare image digest",
   });
 
   assert.equal(result.image_id, outputImageId);
-  assert.deepEqual(operations.map(([operation]) => operation), ["inspect", "tag", "build", "inspect", "untag"]);
+  assert.deepEqual(operations.map(([operation]) => operation), ["inspect", "tag", "build", "inspect"]);
   assert.deepEqual(operations[0], ["inspect", "wws", baseImageId]);
   assert.deepEqual(operations[1], ["tag", baseImageId, sourceTag]);
   assert.deepEqual(operations[3], ["inspect", "wws", outputImageId]);
-  assert.deepEqual(operations[4], ["untag", sourceTag]);
   const [, args, dockerfile] = operations[2];
   const outputTags = [];
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === "--tag") outputTags.push(args[index + 1]);
   }
-  assert.deepEqual(outputTags, [sourceTag, candidateTag]);
+  assert.deepEqual(outputTags, [candidateTag]);
   assert.equal(dockerfile, `FROM ${sourceTag}\n`);
   assert.ok(!dockerfile.includes(baseImageId));
 });
