@@ -481,6 +481,8 @@ pub(super) const MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS: u64 = 10;
 pub(super) const INCLUDE_VARIABLE_OPEN_SENTINEL: &str = "__WIKIJUMP_INCLUDE_VAR_OPEN__";
 pub(super) const INCLUDE_VARIABLE_CLOSE_SENTINEL: &str = "__WIKIJUMP_INCLUDE_VAR_CLOSE__";
 const WIKIDOT_LITERAL_INCLUDE_SENTINEL: &str = "__WIKIJUMP_LITERAL_INCLUDE__";
+const WIKIDOT_DEPTH_BOUND_INCLUDE_SENTINEL: &str =
+    "\u{1f}WIKIJUMP_DEPTH_BOUND_INCLUDE_9f4ac2d851f24f6d\u{1f}";
 pub(super) const WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX: &str = "WIKIJUMPWIKIDOTCOMPATHTML";
 pub(super) const WIKIDOT_COMPAT_LINK_SENTINEL_PREFIX: &str = "WIKIJUMPWIKIDOTCOMPATLINK";
 pub(super) const WIKIDOT_WIKIPEDIA_LINK_SENTINEL_PREFIX: &str =
@@ -1696,6 +1698,7 @@ impl RenderService {
             })
             .await
             .or_raise(make_error)?;
+            restore_depth_bound_include_openings(&mut expansion.wikitext);
             if let Some(protected_css) = protected_css {
                 expansion.wikitext = protected_css.restore(&expansion.wikitext);
             }
@@ -3428,6 +3431,7 @@ impl RenderService {
 
             if depth >= MAX_INCLUDE_EXPANSION_DEPTH {
                 Self::unmask_wikidot_literal_include_markers(&mut wikitext);
+                protect_depth_bound_include_openings(&mut wikitext);
                 charge_include_expansion_residue(
                     &expansion_context.render_cost_budget,
                     compat_text,
@@ -4310,6 +4314,31 @@ impl<'a> IncludeExpansionContext<'a> {
             render_cost_budget: self.render_cost_budget.clone(),
             raw_zone: raw_zone || self.raw_zone,
         }
+    }
+}
+
+fn protect_depth_bound_include_openings(wikitext: &mut String) {
+    if !has_include_opening_candidate(wikitext) {
+        return;
+    }
+    let source = wikitext.clone();
+    let insertions = WIKIDOT_INCLUDE_OPEN_REGEX
+        .captures_iter(&source)
+        .map(|captures| {
+            captures
+                .name("keyword")
+                .expect("include keyword capture exists")
+                .start()
+        })
+        .collect::<Vec<_>>();
+    for start in insertions.into_iter().rev() {
+        wikitext.insert_str(start, WIKIDOT_DEPTH_BOUND_INCLUDE_SENTINEL);
+    }
+}
+
+fn restore_depth_bound_include_openings(wikitext: &mut String) {
+    if wikitext.contains(WIKIDOT_DEPTH_BOUND_INCLUDE_SENTINEL) {
+        *wikitext = wikitext.replace(WIKIDOT_DEPTH_BOUND_INCLUDE_SENTINEL, "");
     }
 }
 
