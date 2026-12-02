@@ -54,7 +54,7 @@ ARG WIKIJUMP_GIT_COMMIT=
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/src/deepwell/target,id=deepwell-target,sharing=locked \
-    CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell \
+    RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell \
     && install -D "target/${CARGO_PROFILE}/deepwell" /out/deepwell
 
 #
