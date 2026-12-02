@@ -448,16 +448,55 @@ def clone_standing_database(volume: str, log: Path, cwd: Path, method: str) -> d
     return {"method": method}
 
 
-def overlay_standing_files(volume: str, upper_volume: str) -> None:
+def text_block_object_keys() -> list[str]:
+    payload = _psql_scalar(
+        STANDING_DATABASE,
+        "SELECT coalesce(json_agg(s3_filename ORDER BY s3_filename)::text, '[]') FROM text_block",
+    )
+    keys = json.loads(payload)
+    if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
+        raise RuntimeError("the text_block object-key query did not return a JSON string array")
+    return keys
+
+
+def copyable_text_block_key(key: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9_/-]+", key)) and not key.startswith("/") and not key.endswith("/") and "//" not in key
+
+
+TEXT_BLOCK_COPY_SCRIPT = r'''
+set -eu
+set -o pipefail
+mkdir -p /upper/data/deepwell-text-blocks
+present=/tmp/present-text-block-keys
+missing_list=/tmp/missing-text-block-keys
+: > "$present"; : > "$missing_list"
+copied=0; missing=0
+while IFS= read -r key; do
+  if [ -d "/lower/deepwell-text-blocks/$key" ]; then
+    printf '%s\n' "$key" >> "$present"; copied=$((copied+1))
+  else
+    printf '%s\n' "$key" >> "$missing_list"; missing=$((missing+1))
+  fi
+done < /keys
+if [ "$copied" -gt 0 ]; then
+  (cd /lower/deepwell-text-blocks && tar cf - -T "$present") | tar xf - -C /upper/data/deepwell-text-blocks
+fi
+printf 'copied=%s\nmissing=%s\n' "$copied" "$missing"
+'''
+
+
+def overlay_standing_files(volume: str, upper_volume: str) -> dict[str, object]:
     """A copy-on-write view of the standing object store.
 
     The rehearsal's writes land in `upper_volume`; standing's volume is only
     the read-only lower layer. Rendering a page replaces its hosted text
     blocks and deletes the old objects, so standing's render-ahead and
     ordinary edits would remove, from the shared lower layer, objects the
-    cloned database still names (#2650). The text-block bucket is small, so
-    it is copied up front and pinned to the moment of the clone; files stay
-    shared."""
+    cloned database still names (#2650). Only the objects named by
+    text_block rows are copied up front and pinned to the moment of the
+    clone; an unexpected key shape falls back to the whole bucket. Missing
+    objects are counted here but left for the rehearsal's consistency check;
+    files stay shared."""
     lower = run(
         "docker", "volume", "inspect", "--format", "{{.Mountpoint}}", STANDING_FILES_VOLUME
     )
@@ -468,12 +507,43 @@ def overlay_standing_files(volume: str, upper_volume: str) -> None:
         "docker", "run", "--rm", "--network", "none", "--entrypoint", "mkdir",
         "--volume", f"{upper_volume}:/upper", helper, "/upper/data", "/upper/work",
     )
-    run(
-        "docker", "run", "--rm", "--network", "none", "--entrypoint", "cp",
-        "--volume", f"{STANDING_FILES_VOLUME}:/lower:ro",
-        "--volume", f"{upper_volume}:/upper", helper,
-        "-a", f"/lower/{TEXT_BLOCKS_BUCKET}", "/upper/data/",
-    )
+    keys = text_block_object_keys()
+    invalid = [key for key in keys if not copyable_text_block_key(key)]
+    if invalid:
+        run(
+            "docker", "run", "--rm", "--network", "none", "--entrypoint", "cp",
+            "--volume", f"{STANDING_FILES_VOLUME}:/lower:ro",
+            "--volume", f"{upper_volume}:/upper", helper,
+            "-a", f"/lower/{TEXT_BLOCKS_BUCKET}", "/upper/data/",
+        )
+        copy_result: dict[str, object] = {
+            "copy_mode": "whole-bucket-fallback",
+            "key_count": len(keys),
+            "invalid_key_count": len(invalid),
+            "missing": None,
+        }
+    else:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as key_file:
+            os.chmod(key_file.name, 0o600)
+            key_file.write("".join(key + "\n" for key in keys))
+        try:
+            output = run(
+                "docker", "run", "--rm", "--network", "none", "--entrypoint", "sh",
+                "--volume", f"{STANDING_FILES_VOLUME}:/lower:ro",
+                "--volume", f"{upper_volume}:/upper",
+                "--volume", f"{key_file.name}:/keys:ro", helper,
+                "-c", TEXT_BLOCK_COPY_SCRIPT,
+            )
+        finally:
+            os.unlink(key_file.name)
+        counts = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+        copy_result = {
+            "copy_mode": "referenced",
+            "key_count": len(keys),
+            "invalid_key_count": 0,
+            "copied": int(counts["copied"]),
+            "missing": int(counts["missing"]),
+        }
     run(
         "docker", "volume", "create", "--driver", "local",
         "--label", "com.rokurolize.wikijump.owner=standing-rehearsal",
@@ -481,7 +551,7 @@ def overlay_standing_files(volume: str, upper_volume: str) -> None:
         "--opt", f"o=lowerdir={lower},upperdir={upper_root}/data,workdir={upper_root}/work",
         volume,
     )
-
+    return copy_result
 
 def deepwell_log_lines(since: datetime) -> int:
     """Lines standing's Deepwell has logged since a moment, both streams."""
@@ -1282,8 +1352,8 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
                 rehearsal_volumes["database"], evidence / "rehearsal-clone.log", source_root,
                 args.database_copy,
             )
-            overlay_standing_files(rehearsal_volumes["files"], rehearsal_volumes["files_upper"])
-        return {**rehearsal_volumes, "database_copy": database_copy}
+            object_copy = overlay_standing_files(rehearsal_volumes["files"], rehearsal_volumes["files_upper"])
+        return {**rehearsal_volumes, "database_copy": database_copy, "object_copy": object_copy}
 
     with _record_summary():
         reference = browser_reference(args.browser_reference)
