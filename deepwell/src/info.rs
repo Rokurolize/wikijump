@@ -44,7 +44,7 @@ pub static BUILT_TIME_UTC: LazyLock<OffsetDateTime> = LazyLock::new(|| {
 pub static VERSION_INFO: LazyLock<String> = LazyLock::new(|| {
     let mut version = format!("v{PKG_VERSION}");
 
-    if let Some(commit_hash) = *GIT_COMMIT_HASH_SHORT {
+    if let Some(commit_hash) = GIT_COMMIT_HASH_SHORT.as_deref() {
         str_write!(&mut version, " [{commit_hash}]");
     }
 
@@ -66,25 +66,41 @@ pub static VERSION: LazyLock<String> =
 pub static FULL_VERSION: LazyLock<String> =
     LazyLock::new(|| format!("{}\n\n{}", *VERSION, *COMPILE_INFO));
 
-/// The git commit this binary was built from. The promotion builder passes
-/// the source commit explicitly because Docker build contexts exclude the
-/// .git directory; build.rs reads it from the `git` executable otherwise
-/// (WJ-1279). The explicit value wins.
-pub static GIT_COMMIT: LazyLock<Option<&'static str>> = LazyLock::new(|| {
+fn deployment_git_commit_file(path: &std::path::Path) -> Option<String> {
+    let commit = std::fs::read_to_string(path).ok()?;
+    let commit = commit.trim();
+    if commit.is_empty() {
+        None
+    } else {
+        Some(commit.to_owned())
+    }
+}
+
+/// The git commit this deployment was built from. Production images carry it
+/// in `/etc/wikijump-git-commit` because Docker build contexts exclude the .git
+/// directory; build.rs reads it from the `git` executable otherwise (WJ-1279).
+pub static GIT_COMMIT: LazyLock<Option<String>> = LazyLock::new(|| {
+    if let Some(commit) =
+        deployment_git_commit_file(std::path::Path::new("/etc/wikijump-git-commit"))
+    {
+        return Some(commit);
+    }
+
     let commit = env!("DEEPWELL_GIT_COMMIT");
     if commit.is_empty() {
         None
     } else {
-        Some(commit)
+        Some(commit.to_owned())
     }
 });
 
 /// The FTML commit this binary pins, read from Cargo.lock by build.rs.
 pub const FTML_COMMIT: &str = env!("DEEPWELL_FTML_COMMIT");
 
-pub static GIT_COMMIT_HASH_SHORT: LazyLock<Option<&'static str>> = LazyLock::new(|| {
-    let short = env!("DEEPWELL_GIT_COMMIT_SHORT");
-    if short.is_empty() { None } else { Some(short) }
+pub static GIT_COMMIT_HASH_SHORT: LazyLock<Option<String>> = LazyLock::new(|| {
+    GIT_COMMIT
+        .as_deref()
+        .map(|commit| commit.chars().take(8).collect())
 });
 
 pub static HOSTNAME: LazyLock<String> = LazyLock::new(|| {
@@ -104,7 +120,20 @@ fn info() {
     assert!(VERSION.starts_with(PKG_NAME));
     assert!(VERSION.ends_with(&*VERSION_INFO));
 
-    if let Some(hash) = *GIT_COMMIT_HASH_SHORT {
+    if let Some(hash) = GIT_COMMIT_HASH_SHORT.as_deref() {
         assert_eq!(hash.len(), 8);
     }
+}
+
+#[test]
+fn deployment_commit_file() {
+    let path = std::env::temp_dir()
+        .join(format!("deepwell-deployment-commit-{}", std::process::id(),));
+    std::fs::write(&path, b"0123456789abcdef\n").expect("write commit fixture");
+    assert_eq!(
+        deployment_git_commit_file(&path),
+        Some("0123456789abcdef".to_owned()),
+    );
+    std::fs::remove_file(&path).expect("remove commit fixture");
+    assert_eq!(deployment_git_commit_file(&path), None);
 }

@@ -13,10 +13,6 @@ fn main() {
     // reads it from the `git` executable instead.
     let commit = git_commit();
     println!("cargo:rustc-env=DEEPWELL_GIT_COMMIT={commit}");
-    println!(
-        "cargo:rustc-env=DEEPWELL_GIT_COMMIT_SHORT={}",
-        short_hash(&commit),
-    );
     println!("cargo:rerun-if-env-changed=WIKIJUMP_GIT_COMMIT");
 
     // The pinned FTML commit, for the platform information page.
@@ -70,8 +66,4 @@ fn git_commit() -> String {
         }
         _ => String::new(),
     }
-}
-
-fn short_hash(commit: &str) -> String {
-    commit.chars().take(8).collect()
 }
