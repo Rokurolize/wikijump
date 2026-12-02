@@ -978,6 +978,7 @@ impl<'a> ModuleEventScanner<'a> {
         while cursor + 1 < bytes.len() {
             if list_pages_compatibility
                 && quote.is_some()
+                && cursor >= subname_end
                 && bytes.get(cursor..cursor + 2) == Some(&b"]]"[..])
                 && (list_pages_head_double_quotes_are_balanced(
                     &source[subname_end..cursor],
