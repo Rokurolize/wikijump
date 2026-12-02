@@ -42,7 +42,7 @@ find . \( -path './postmaster.pid' -o -path './postmaster.opts' -o -path './glob
     mode=$(stat -c %a "$src" 2>/dev/null) || exit 0
     owner=$(stat -c %u:%g "$src" 2>/dev/null) || exit 0
     if [ "$size" -gt 8388608 ]; then
-      if ! dd if="$src" of="$dst" bs=4M iflag=direct oflag=direct status=none; then
+      if ! dd if="$src" of="$dst" bs=4M oflag=direct status=none; then
         [ ! -e "$src" ] && exit 0
         exit 1
       fi
