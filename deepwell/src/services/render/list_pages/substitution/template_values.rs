@@ -282,6 +282,52 @@ pub(super) fn list_pages_variable_inside_quoted_attribute(
         && head.bytes().filter(|byte| *byte == b'"').count() % 2 == 1
 }
 
+pub(super) fn list_pages_variable_inside_delayed_image_attribute(
+    template: &str,
+    start: usize,
+) -> bool {
+    let Some(opening) = template[..start].rfind("[[") else {
+        return false;
+    };
+    let head = &template[opening + 2..start];
+    if head.contains("]]") || head.starts_with('/') {
+        return false;
+    }
+    let name = head
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(
+        name.as_str(),
+        "image" | "=image" | "<image" | ">image" | "f<image" | "f=image" | "f>image"
+    ) {
+        return false;
+    }
+    let Some(equals) = head.rfind('=') else {
+        return false;
+    };
+    if !head[equals + 1..]
+        .chars()
+        .all(|character| matches!(character, '"' | '\''))
+    {
+        return false;
+    }
+    let key_start = head[..equals]
+        .rfind(|character: char| {
+            !(character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+        })
+        .map_or(0, |position| position + 1);
+    if !matches!(&head[key_start..equals], "alt" | "link") {
+        return false;
+    }
+    start > 0
+        && template
+            .as_bytes()
+            .get(start - 1)
+            .is_some_and(|byte| matches!(byte, b'"' | b'\''))
+}
+
 /// Include parameters receive substituted content as argument text on live
 /// Wikidot, the same textual position the `%%content{n}%%` and `%%body%%`
 /// forms already occupy, rather than a rendered block in the row body.
@@ -428,6 +474,32 @@ mod tests {
             let start = template.find("%%title%%").expect("variable");
             assert!(
                 !list_pages_variable_inside_quoted_attribute(template, start),
+                "{template:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn delayed_image_attributes_are_distinguished_from_other_quoted_attributes() {
+        for template in [
+            "[[image example.jpg alt=\"%%tags_linked%%\"]]",
+            "[[image example.jpg link='%%tags_linked%%']]",
+        ] {
+            let start = template.find("%%tags_linked%%").expect("variable");
+            assert!(
+                list_pages_variable_inside_delayed_image_attribute(template, start),
+                "{template:?}",
+            );
+        }
+
+        for template in [
+            "[[div class=\"%%tags_linked%%\"]]",
+            "[[image example.jpg title=\"%%tags_linked%%\"]]",
+            "[[image example.jpg alt=\"prefix%%tags_linked%%\"]]",
+        ] {
+            let start = template.find("%%tags_linked%%").expect("variable");
+            assert!(
+                !list_pages_variable_inside_delayed_image_attribute(template, start),
                 "{template:?}",
             );
         }

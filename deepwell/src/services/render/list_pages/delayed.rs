@@ -609,6 +609,100 @@ mod tests {
     }
 
     #[test]
+    fn quoted_attribute_tag_links_seal_their_legacy_source_projection() {
+        let source = concat!(
+            "[[div class=\"%%tags_linked%%\" style=\"--_order: -%%index%%;\"]]\n",
+            "**%%linked_title%%**\n",
+            "[[/div]]",
+        );
+        let template =
+            ListPagesTemplatePlan::compile(source).expect("supported template");
+        let page = FoundPageRow {
+            preview: None,
+            override_title: None,
+            override_description: None,
+            page_id: 1,
+            site_id: 1,
+            title: Some("Generated".to_owned()),
+            alt_title: None,
+            slug: Some("generated".to_owned()),
+            page_category_id: None,
+            page_revision_id: None,
+            tags: Some(vec!["unfounded".to_owned()]),
+            created_at: None,
+            created_by: None,
+            updated_at: None,
+            updated_by: None,
+            score: None,
+            revision_count: None,
+        };
+        let user_displays = BTreeMap::new();
+        let snapshot_displays = BTreeMap::new();
+        let runtime_displays = BTreeMap::new();
+        let data_form_values = BTreeMap::new();
+        let context = empty_substitution_context(
+            &user_displays,
+            &snapshot_displays,
+            &runtime_displays,
+            &data_form_values,
+        );
+        let mut compat_text = CompatTextFragments::new(source);
+        let prepared = prepare_delayed_list_pages_row(PrepareDelayedListPagesRowParams {
+            template: &template,
+            body: template.body(),
+            page: &page,
+            index: 1,
+            total: 1,
+            context: &context,
+            outer_page_tags: &[],
+            compat_text: &mut compat_text,
+            uses_star_rating: false,
+            numbered_link_titles: None,
+            render_cost_budget: None,
+        });
+        let delayed_occurrences = prepared
+            .generated_slots
+            .into_iter()
+            .map(|slot| (slot.source_range, slot.value))
+            .collect();
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(
+            WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let mut compat_html = CompatHtmlFragments::new(source);
+        let sealed = seal_list_pages_delayed_output(
+            prepared.body,
+            delayed_occurrences,
+            prepared.runtime_text_ranges,
+            prepared.html_fragments.into_iter().collect(),
+            &page_info,
+            &settings,
+            &mut compat_html,
+        )
+        .expect("a generated tag value inside a quoted attribute must seal");
+        let sealed = compat_html.restore(&sealed);
+
+        assert!(
+            sealed.contains("class=\"[/system:page-tags/tag/unfounded unfounded]\""),
+            "the attribute must carry the legacy source projection: {sealed}",
+        );
+        assert!(
+            sealed.contains("<strong><a href=\"/generated\">Generated</a></strong>"),
+            "the body link must remain an active generated link: {sealed}",
+        );
+    }
+
+    #[test]
     fn delayed_rows_apply_wikidot_tight_quote_boundaries() {
         let source = "BEFORE\n> quoted\n>tight\nAFTER";
         let page_info = PageInfo {
