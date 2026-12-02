@@ -184,43 +184,27 @@ def check_config_and_env_portability(source_root: Path, runtime_home: Path) -> N
 
 def query_standing_db_preflight(database_container: str) -> tuple[int, set[int]]:
     """Read Standing database size in bytes and any failed _sqlx_migrations versions."""
-    size_out = subprocess.run(
-        [
-            "docker",
-            "exec",
-            database_container,
-            "psql",
-            "-U",
-            "postgres",
-            "-d",
-            "wikijump",
-            "-At",
-            "-c",
-            "SELECT pg_database_size(current_database());",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    db_size_bytes = int(size_out)
-    failed_out = subprocess.run(
-        [
-            "docker",
-            "exec",
-            database_container,
-            "psql",
-            "-U",
-            "postgres",
-            "-d",
-            "wikijump",
-            "-At",
-            "-c",
-            "SELECT version FROM _sqlx_migrations WHERE NOT success;",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    def query(sql: str) -> str:
+        return subprocess.run(
+            [
+                "docker",
+                "exec",
+                database_container,
+                "sh",
+                "-c",
+                'PGPASSWORD="$POSTGRES_PASSWORD" exec psql '
+                '"postgresql://$POSTGRES_USER@127.0.0.1/$POSTGRES_DB" '
+                '-At -v ON_ERROR_STOP=1 -c "$1"',
+                "sh",
+                sql,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    db_size_bytes = int(query("SELECT pg_database_size(current_database());").strip())
+    failed_out = query("SELECT version FROM _sqlx_migrations WHERE NOT success;")
     failed_versions = {int(line.strip()) for line in failed_out.splitlines() if line.strip()}
     return db_size_bytes, failed_versions
 

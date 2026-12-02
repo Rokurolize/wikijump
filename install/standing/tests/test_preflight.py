@@ -119,6 +119,40 @@ class PreflightChecksTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "STANDING_"):
                 preflight.check_config_and_env_portability(root, home)
 
+    def test_db_preflight_uses_container_credentials_and_tcp_url(self) -> None:
+        size = SimpleNamespace(stdout="12345\n")
+        failed = SimpleNamespace(stdout="20261201000001\n20261202000002\n")
+        with mock.patch.object(preflight.subprocess, "run", side_effect=[size, failed]) as run:
+            result = preflight.query_standing_db_preflight("database-container")
+
+        self.assertEqual(result, (12345, {20261201000001, 20261202000002}))
+        self.assertEqual(run.call_count, 2)
+        expected_shell = (
+            'PGPASSWORD="$POSTGRES_PASSWORD" exec psql '
+            '"postgresql://$POSTGRES_USER@127.0.0.1/$POSTGRES_DB" '
+            '-At -v ON_ERROR_STOP=1 -c "$1"'
+        )
+        queries = []
+        for call in run.call_args_list:
+            cmd = call.args[0]
+            self.assertEqual(
+                cmd[:6],
+                ["docker", "exec", "database-container", "sh", "-c", expected_shell],
+            )
+            self.assertEqual(cmd[6], "sh")
+            queries.append(cmd[7])
+            self.assertEqual(
+                call.kwargs,
+                {"check": True, "capture_output": True, "text": True},
+            )
+        self.assertEqual(
+            queries,
+            [
+                "SELECT pg_database_size(current_database());",
+                "SELECT version FROM _sqlx_migrations WHERE NOT success;",
+            ],
+        )
+
     def test_promote_runs_preflight_before_build_or_clone(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "src"
