@@ -222,6 +222,9 @@ async fn lease_rows(runner: &TestRunner, page_id: i64) -> Vec<PageEditLockModel>
         .all(runner.context().transaction())
         .await
         .expect("lease row query should run")
+        .into_iter()
+        .filter(|row| row.expires_at != time::OffsetDateTime::UNIX_EPOCH)
+        .collect()
 }
 
 async fn expire_leases(runner: &TestRunner, page_id: i64) {
@@ -378,8 +381,10 @@ async fn acquire_disjoint_sections_coexist() {
     assert_eq!(output.conflicts.len(), 3);
 }
 
+// EditLock.tla T4/T6/WX1 and D3 re-create: superseded credentials reject on
+// a live rival or a moved base, but re-create and commit on an unmoved base.
 #[tokio::test]
-async fn force_takeover_then_superseded_save_outcomes() {
+async fn force_takeover_superseded_credentials_follow_model() {
     let mut runner = TestRunner::setup().await;
     let (site_id, page_id, revision_id) =
         setup_page(&mut runner, "edit-lock-force", "v0").await;
@@ -412,6 +417,7 @@ async fn force_takeover_then_superseded_save_outcomes() {
         "force removed A's lease"
     );
 
+    // T4: superseded, rival live, base unmoved -> other_locks.
     let result = edit(
         &runner,
         site_id,
@@ -440,6 +446,7 @@ async fn force_takeover_then_superseded_save_outcomes() {
     assert!(!output.lock_recreated);
     let revisions_after_rival = revision_count(&runner, page_id).await;
 
+    // WX1/T6 shape: superseded/released, base moved -> page_changed.
     let result = edit(
         &runner,
         site_id,
@@ -451,10 +458,16 @@ async fn force_takeover_then_superseded_save_outcomes() {
     )
     .await;
     let error = result.expect_err("superseded save after the rival saved must fail");
-    assert_contains_error!(error, ErrorType::PageEditLockConflict);
+    assert_contains_error!(error, ErrorType::NotLatestRevisionId);
+    assert_eq!(
+        revision_count(&runner, page_id).await,
+        revisions_after_rival,
+    );
 
+    // D3/WX2 shape: superseded, unmoved presented base, no live rival ->
+    // re-create and commit.
     let current = latest_revision_id(&runner, site_id, page_id).await;
-    let result = edit(
+    let output = edit(
         &runner,
         site_id,
         page_id,
@@ -463,14 +476,14 @@ async fn force_takeover_then_superseded_save_outcomes() {
         text_body("a retries with the current base"),
         Some(lease_of(&a, PageEditLockMode::Page)),
     )
-    .await;
-    let error = result.expect_err("a revoked lease with the current base must fail");
-    assert_contains_error!(error, ErrorType::PageEditLockConflict);
+    .await
+    .expect("superseded lease with an unmoved presented base should re-create and save")
+    .expect("re-created save should create a revision");
+    assert!(output.lock_recreated);
     assert_eq!(
-        revision_count(&runner, page_id).await,
-        revisions_after_rival,
+        latest_wikitext(&runner, site_id, page_id).await,
+        "a retries with the current base",
     );
-    assert_eq!(latest_wikitext(&runner, site_id, page_id).await, "b wins",);
 }
 
 #[tokio::test]
@@ -877,8 +890,11 @@ async fn renew_recreates_expired_and_rejects_superseded() {
     );
 }
 
+// EditLock.tla WX1: released credentials with an old presented id reject as
+// page_changed. A released credential with an unmoved presented base re-creates
+// and commits (D3 re-create-on-unmoved rule).
 #[tokio::test]
-async fn save_releases_and_released_credentials_are_rejected() {
+async fn save_releases_and_released_credentials_follow_model() {
     let mut runner = TestRunner::setup().await;
     let (site_id, page_id, revision_id) =
         setup_page(&mut runner, "edit-lock-release", "v0").await;
@@ -915,6 +931,7 @@ async fn save_releases_and_released_credentials_are_rejected() {
 
     let revisions_after_release = revision_count(&runner, page_id).await;
 
+    // WX1: released, old presented id, base moved -> page_changed.
     let result = edit(
         &runner,
         site_id,
@@ -926,10 +943,15 @@ async fn save_releases_and_released_credentials_are_rejected() {
     )
     .await;
     let error = result.expect_err("old presented id after release must fail");
-    assert_contains_error!(error, ErrorType::PageEditLockConflict);
+    assert_contains_error!(error, ErrorType::NotLatestRevisionId);
+    assert_eq!(
+        revision_count(&runner, page_id).await,
+        revisions_after_release,
+    );
 
+    // D3: released, unmoved presented base -> re-create and commit.
     let current = latest_revision_id(&runner, site_id, page_id).await;
-    let result = edit(
+    let output = edit(
         &runner,
         site_id,
         page_id,
@@ -938,30 +960,22 @@ async fn save_releases_and_released_credentials_are_rejected() {
         text_body("a v2 fresh"),
         Some(lease_of(&a, PageEditLockMode::Page)),
     )
-    .await;
-    let error = result.expect_err("a released lease with the current base must fail");
-    assert_contains_error!(error, ErrorType::PageEditLockConflict);
-
-    let result = edit(
-        &runner,
-        site_id,
-        page_id,
-        USER_A,
-        latest_revision_id(&runner, site_id, page_id).await,
-        EditPageBody::default(),
-        Some(lease_of(&a, PageEditLockMode::Page)),
-    )
-    .await;
-    let error = result.expect_err("a no-change save with a released lease must fail");
-    assert_contains_error!(error, ErrorType::PageEditLockConflict);
+    .await
+    .expect("released lease with an unmoved presented base should re-create and save")
+    .expect("re-created save should create a revision");
+    assert!(
+        output.lock_recreated,
+        "released credentials re-create the lease",
+    );
     assert_eq!(
-        revision_count(&runner, page_id).await,
-        revisions_after_release,
+        latest_wikitext(&runner, site_id, page_id).await,
+        "a v2 fresh"
     );
 }
 
+// EditLock.tla WC1: meta writers (tags) do not move the source base.
 #[tokio::test]
-async fn meta_revisions_conflict_with_the_holders_save() {
+async fn meta_revisions_do_not_conflict_with_the_holders_save() {
     let mut runner = TestRunner::setup().await;
     let (site_id, page_id, revision_id) =
         setup_page(&mut runner, "edit-lock-meta", "v0").await;
@@ -996,7 +1010,7 @@ async fn meta_revisions_conflict_with_the_holders_save() {
     .expect("tag edit creates a revision");
     assert_ne!(tag_revision.revision_id, revision_id);
 
-    let stale = edit(
+    let output = edit(
         &runner,
         site_id,
         page_id,
@@ -1006,18 +1020,36 @@ async fn meta_revisions_conflict_with_the_holders_save() {
         Some(lease_of(&a, PageEditLockMode::Page)),
     )
     .await
-    .expect_err("holder save after a meta revision must conflict");
-    assert_contains_error!(stale, ErrorType::NotLatestRevisionId);
+    .expect("holder save after a meta revision should commit")
+    .expect("holder save should create a revision");
+    assert!(!output.lock_recreated);
 
     let latest = PageRevisionService::get_latest(runner.context(), site_id, page_id)
         .await
         .expect("latest revision should exist");
-    assert_eq!(latest.revision_id, tag_revision.revision_id);
-    assert!(latest.changes.contains(&"tags".to_owned()));
+    assert_eq!(latest.revision_id, output.revision_id);
+    assert_eq!(
+        latest_wikitext(&runner, site_id, page_id).await,
+        "a v1 after tags"
+    );
+
+    let page = run_endpoint!(
+        runner,
+        page_get,
+        json!({ "site_id": site_id, "page": page_id }),
+    )
+    .expect("page should still exist");
+    assert_eq!(
+        page.tags,
+        vec!["alpha".to_owned(), "beta".to_owned()],
+        "meta tag revision must remain visible after the holder save",
+    );
 }
 
+// EditLock.tla WG1: while the lease row exists, the presented revision id is
+// not consulted; the server-side acquisition base decides.
 #[tokio::test]
-async fn live_page_lease_rejects_stale_presented_base_and_preserves_tags() {
+async fn live_page_lease_ignores_stale_presented_base_and_preserves_tags() {
     let mut runner = TestRunner::setup().await;
     let (site_id, page_id, revision_a) = setup_page(
         &mut runner,
@@ -1057,31 +1089,30 @@ async fn live_page_lease_rejects_stale_presented_base_and_preserves_tags() {
     );
     assert_eq!(holder.base_revision_id, Some(tag_revision.revision_id));
 
-    let stale = edit(
+    let output = edit(
         &runner,
         site_id,
         page_id,
         USER_A,
         revision_a,
         EditPageBody {
-            wikitext: Maybe::Set("stale full-page save".to_owned()),
-            tags: Maybe::Set(Vec::new()),
+            wikitext: Maybe::Set("live lease save with stale presented base".to_owned()),
             ..Default::default()
         },
         Some(lease_of(&holder, PageEditLockMode::Page)),
     )
     .await
-    .expect_err("a live page lease must not accept a stale presented base");
-    assert_contains_error!(stale, ErrorType::NotLatestRevisionId);
+    .expect("a live page lease must ignore a stale presented base")
+    .expect("save should create a revision");
+    assert!(!output.lock_recreated);
 
     let latest = PageRevisionService::get_latest(runner.context(), site_id, page_id)
         .await
         .expect("latest revision should exist");
-    assert_eq!(latest.revision_id, tag_revision.revision_id);
-    assert!(latest.changes.contains(&"tags".to_owned()));
+    assert_eq!(latest.revision_id, output.revision_id);
     assert_eq!(
         latest_wikitext(&runner, site_id, page_id).await,
-        "source before tags"
+        "live lease save with stale presented base"
     );
 
     let page = run_endpoint!(
@@ -1091,7 +1122,7 @@ async fn live_page_lease_rejects_stale_presented_base_and_preserves_tags() {
     )
     .expect("page should still exist");
     assert_eq!(page.tags, tags);
-    assert_eq!(revision_count(&runner, page_id).await, 2);
+    assert_eq!(revision_count(&runner, page_id).await, 3);
 }
 
 #[tokio::test]
@@ -1309,6 +1340,8 @@ async fn section_saves_rebase_and_detect_section_moves() {
     .await
     .expect("force holder section save should commit");
 
+    // D3/WX1: force-killed credentials with a moved presented base reject as
+    // page_changed.
     let result = edit(
         &runner,
         site_id,
@@ -1320,7 +1353,7 @@ async fn section_saves_rebase_and_detect_section_moves() {
     )
     .await;
     let error = result.expect_err("a force-killed section lease must fail");
-    assert_contains_error!(error, ErrorType::PageEditLockConflict);
+    assert_contains_error!(error, ErrorType::NotLatestRevisionId);
 }
 
 #[tokio::test]
@@ -1513,8 +1546,10 @@ async fn bad_credentials_against_a_live_lease_are_other_locks() {
     assert_eq!(revision_count(&runner, page_id).await, revisions_before);
 }
 
+// EditLock.tla D3 / WX1-WX2: released credentials on an unmoved base re-create
+// and commit; fabricated and cross-page credentials still reject.
 #[tokio::test]
-async fn fabricated_released_and_cross_page_leases_are_rejected() {
+async fn fabricated_and_cross_page_leases_rejected_released_recreates_on_unmoved_base() {
     let mut runner = TestRunner::setup().await;
     let (site_id, page_id, revision_id) =
         setup_page(&mut runner, "edit-lock-unauthenticated", "v0").await;
@@ -1564,7 +1599,8 @@ async fn fabricated_released_and_cross_page_leases_are_rejected() {
     .await
     .expect("release should not error");
     assert!(removed);
-    let result = edit(
+
+    let output = edit(
         &runner,
         site_id,
         page_id,
@@ -1573,10 +1609,15 @@ async fn fabricated_released_and_cross_page_leases_are_rejected() {
         text_body("released lease"),
         Some(lease_of(&released, PageEditLockMode::Page)),
     )
-    .await;
-    let error = result.expect_err("a released lease with the current base must fail");
-    assert_contains_error!(error, ErrorType::PageEditLockConflict);
-    assert_eq!(revision_count(&runner, page_id).await, revisions_before);
+    .await
+    .expect("a released lease with an unmoved base should re-create and save")
+    .expect("released re-create should create a revision");
+    assert!(output.lock_recreated);
+    assert_eq!(
+        latest_wikitext(&runner, site_id, page_id).await,
+        "released lease",
+    );
+    let revisions_after_released = revision_count(&runner, page_id).await;
 
     let (_, other_page_id, _) =
         setup_page(&mut runner, "edit-lock-unauthenticated-other", "other v0").await;
@@ -1596,15 +1637,21 @@ async fn fabricated_released_and_cross_page_leases_are_rejected() {
         site_id,
         page_id,
         USER_A,
-        revision_id,
+        latest_revision_id(&runner, site_id, page_id).await,
         text_body("cross-page lease"),
         Some(lease_of(&cross_page, PageEditLockMode::Page)),
     )
     .await;
     let error = result.expect_err("a lease acquired on another page must fail here");
     assert_contains_error!(error, ErrorType::PageEditLockConflict);
-    assert_eq!(revision_count(&runner, page_id).await, revisions_before);
-    assert_eq!(latest_wikitext(&runner, site_id, page_id).await, "v0",);
+    assert_eq!(
+        revision_count(&runner, page_id).await,
+        revisions_after_released,
+    );
+    assert_eq!(
+        latest_wikitext(&runner, site_id, page_id).await,
+        "released lease",
+    );
 }
 
 #[tokio::test]
@@ -1995,7 +2042,9 @@ mod race {
                 .query_one_raw(Statement::from_string(
                     self.state.database.get_database_backend(),
                     format!(
-                        "SELECT COUNT(*) AS n FROM page_edit_lock WHERE page_id = {page_id}"
+                        "SELECT COUNT(*) AS n FROM page_edit_lock \
+                         WHERE page_id = {page_id} \
+                         AND expires_at <> '1970-01-01T00:00:00Z'::timestamptz"
                     ),
                 ))
                 .await
@@ -2023,9 +2072,11 @@ mod race {
             .filter(|outcome| outcome.result_revision_id().is_some())
             .copied()
             .collect();
-        let conflicts: Vec<&Outcome> = outcomes
+        // EditLock.tla T7: the winner releases the lease; the loser's frozen
+        // request then sees a moved base, so it gets page_changed (4303).
+        let moved: Vec<&Outcome> = outcomes
             .iter()
-            .filter(|outcome| outcome.error_code() == Some(4304))
+            .filter(|outcome| outcome.error_code() == Some(4303))
             .copied()
             .collect();
 
@@ -2037,9 +2088,9 @@ mod race {
             second.describe(),
         );
         assert_eq!(
-            conflicts.len(),
+            moved.len(),
             1,
-            "the other parallel save is a typed lock conflict: {} / {}",
+            "the other parallel save sees a moved base: {} / {}",
             first.describe(),
             second.describe(),
         );

@@ -292,6 +292,9 @@ async fn lease_rows(runner: &TestRunner, page_id: i64) -> Vec<PageEditLockModel>
         .all(runner.context().transaction())
         .await
         .expect("lease row query should run")
+        .into_iter()
+        .filter(|row| row.expires_at != time::OffsetDateTime::UNIX_EPOCH)
+        .collect()
 }
 
 async fn expire_leases(runner: &TestRunner, page_id: i64) {
@@ -491,8 +494,10 @@ async fn delete_bypasses_live_lease_and_removes_its_rows() {
     );
 }
 
+// EditLock.tla T8/WX1 and D3 re-create: killed credentials with a moved
+// presented base reject as page_changed; an unmoved presented base re-creates.
 #[tokio::test]
-async fn rollback_kills_live_lease_and_killed_credentials_are_rejected() {
+async fn rollback_kills_live_lease_and_killed_credentials_follow_model() {
     let mut runner = TestRunner::setup().await;
     let (site_id, page_id, revision_id) =
         setup_page(&mut runner, "lease-writers-rollback", "rollback v0").await;
@@ -551,6 +556,7 @@ async fn rollback_kills_live_lease_and_killed_credentials_are_rejected() {
 
     let revisions_after_rollback = revision_count(&runner, page_id).await;
 
+    // WX1/T8 shape: killed credential, moved presented base -> page_changed.
     let stale = edit(
         &runner,
         site_id,
@@ -562,8 +568,13 @@ async fn rollback_kills_live_lease_and_killed_credentials_are_rejected() {
     )
     .await
     .expect_err("a killed lease with a stale presented id must fail");
-    assert_contains_error!(stale, ErrorType::PageEditLockConflict);
+    assert_contains_error!(stale, ErrorType::NotLatestRevisionId);
+    assert_eq!(
+        revision_count(&runner, page_id).await,
+        revisions_after_rollback,
+    );
 
+    // D3: killed credential, unmoved presented base -> re-create and commit.
     let fresh = edit(
         &runner,
         site_id,
@@ -574,15 +585,12 @@ async fn rollback_kills_live_lease_and_killed_credentials_are_rejected() {
         Some(lease_of(&a, PageEditLockMode::Page)),
     )
     .await
-    .expect_err("a killed lease presenting the current latest must fail");
-    assert_contains_error!(fresh, ErrorType::PageEditLockConflict);
-    assert_eq!(
-        revision_count(&runner, page_id).await,
-        revisions_after_rollback,
-    );
+    .expect("a killed lease with an unmoved presented base should re-create and save")
+    .expect("re-created save should create a revision");
+    assert!(fresh.lock_recreated);
     assert_eq!(
         latest_wikitext(&runner, site_id, page_id).await,
-        "rollback v0",
+        "rollback v2",
     );
 }
 
@@ -622,8 +630,9 @@ async fn restore_kills_live_lease_rows_on_the_page() {
     assert!(page.deleted_at.is_none());
 }
 
+// EditLock.tla WC1: meta writers (tags) do not move the source base.
 #[tokio::test]
-async fn legacy_set_tags_during_lease_is_meta_only_and_leased_save_conflicts() {
+async fn legacy_set_tags_during_lease_is_meta_only_and_leased_save_commits() {
     const SLUG: &str = "lease-writers-set-tags";
     const SOURCE: &str = "[[button set-tags -* +favorite +_book text=\"Change tags\"]]";
 
@@ -720,7 +729,7 @@ async fn legacy_set_tags_during_lease_is_meta_only_and_leased_save_conflicts() {
     assert_eq!(revision_count(&runner, page_id).await, 3);
 
     set_request_context(&mut runner, USER_A, site_id, SLUG);
-    let stale = edit(
+    let output = edit(
         &runner,
         site_id,
         page_id,
@@ -730,27 +739,31 @@ async fn legacy_set_tags_during_lease_is_meta_only_and_leased_save_conflicts() {
         Some(lease_of(&holder, PageEditLockMode::Page)),
     )
     .await
-    .expect_err("a leased save after a metadata-only revision must conflict");
-    assert_contains_error!(stale, ErrorType::NotLatestRevisionId);
+    .expect("a leased save after a metadata-only revision should commit")
+    .expect("holder save should create a revision");
+    assert!(!output.lock_recreated);
 
-    assert_eq!(
-        latest_changes(&runner, site_id, page_id).await,
-        vec!["tags".to_owned()],
-        "the rejected save must leave the tags change intact",
-    );
     assert_eq!(
         latest_wikitext(&runner, site_id, page_id).await,
-        control_source
+        "after tags"
     );
-    assert_eq!(revision_count(&runner, page_id).await, 3);
+    assert_eq!(revision_count(&runner, page_id).await, 4);
 
-    let rows = lease_rows(&runner, page_id).await;
-    assert_eq!(rows.len(), 1, "the lease row must survive a rejected save");
-    assert_eq!(rows[0].lock_id, holder.lock_id);
+    let page = run_endpoint!(
+        runner,
+        page_get,
+        json!({ "site_id": site_id, "page": page_id }),
+    )
+    .expect("page should still exist");
+    assert!(
+        page.tags.iter().any(|tag| tag == "favorite"),
+        "the set-tags revision must remain visible after the holder save",
+    );
 }
 
+// EditLock.tla WC2: meta writers (parent) do not move the source base.
 #[tokio::test]
-async fn parent_set_during_lease_is_meta_only_and_leased_save_conflicts() {
+async fn parent_set_during_lease_is_meta_only_and_leased_save_commits() {
     let mut runner = TestRunner::setup().await;
     let (site_id, _parent_id, _parent_revision_id) =
         setup_page(&mut runner, "lease-writers-parent", "parent body").await;
@@ -794,7 +807,7 @@ async fn parent_set_during_lease_is_meta_only_and_leased_save_conflicts() {
     assert_eq!(rows.len(), 1, "the lease row must survive a parent write");
     assert_eq!(rows[0].lock_id, holder.lock_id);
 
-    let stale = edit(
+    let output = edit(
         &runner,
         site_id,
         child_id,
@@ -804,16 +817,31 @@ async fn parent_set_during_lease_is_meta_only_and_leased_save_conflicts() {
         Some(lease_of(&holder, PageEditLockMode::Page)),
     )
     .await
-    .expect_err("a leased save after a parent-only revision must conflict");
-    assert_contains_error!(stale, ErrorType::NotLatestRevisionId);
+    .expect("a leased save after a parent-only revision should commit")
+    .expect("holder save should create a revision");
+    assert!(!output.lock_recreated);
 
     assert_eq!(
-        latest_changes(&runner, site_id, child_id).await,
-        vec!["parent".to_owned()],
-        "the rejected save must leave the parent change intact",
+        latest_wikitext(&runner, site_id, child_id).await,
+        "child v1"
     );
 
-    let rows = lease_rows(&runner, child_id).await;
-    assert_eq!(rows.len(), 1, "the lease row must survive a rejected save");
-    assert_eq!(rows[0].lock_id, holder.lock_id);
+    let relationship = run_endpoint!(
+        runner,
+        parent_get,
+        json!({
+            "site_id": site_id,
+            "parent": "lease-writers-parent",
+            "child": "lease-writers-child",
+        }),
+    );
+    assert!(
+        relationship.is_some(),
+        "the parent relationship must remain after the holder save",
+    );
+
+    assert!(
+        lease_rows(&runner, child_id).await.is_empty(),
+        "a successful save releases the lease",
+    );
 }
