@@ -619,18 +619,43 @@ class SavedPageStalenessTest(unittest.TestCase):
 
 
 class RehearsalObjectStoreTest(unittest.TestCase):
-    def test_the_text_block_bucket_is_copied_into_the_upper_layer_read_only(self) -> None:
-        with mock.patch.object(promote, "run", return_value="/mnt/x") as run:
-            promote.overlay_standing_files("wjrehearsal-files", "wjrehearsal-files-upper")
-        calls = [call.args for call in run.call_args_list]
-        copy = next(args for args in calls if "cp" in args)
+    def run_overlay(self, keys, output="copied=2\nmissing=1"):
+        def responses(*args, **kwargs):
+            if "sh" in args and "-c" in args:
+                return output
+            return "/mnt/x"
+        with mock.patch.object(promote, "text_block_object_keys", return_value=keys), \
+                mock.patch.object(promote, "run", side_effect=responses) as run:
+            result = promote.overlay_standing_files("wjrehearsal-files", "wjrehearsal-files-upper")
+        return result, [call.args for call in run.call_args_list]
+
+    def test_only_referenced_text_block_objects_are_copied_from_the_read_only_lower_layer(self) -> None:
+        keys = ["text-blocks/1/html/61760789-582b-49bc-9220-60582007ece3", "3000021705_html_1"]
+        result, calls = self.run_overlay(keys)
+        copy = next(args for args in calls if "sh" in args and "-c" in args)
         self.assertIn("wikijump-standing-files-data:/lower:ro", copy)
         self.assertIn("wjrehearsal-files-upper:/upper", copy)
-        self.assertEqual(copy[-3:], ("-a", "/lower/deepwell-text-blocks", "/upper/data/"))
+        self.assertTrue(any(value.endswith(":/keys:ro") for value in copy))
+        self.assertIn(promote.TEXT_BLOCK_COPY_SCRIPT, copy)
+        self.assertEqual(result["copy_mode"], "referenced")
+        self.assertEqual(result["copied"], 2)
+        self.assertEqual(result["missing"], 1)
         for args in calls:
             for value in args:
-                if value.startswith("wikijump-standing-files-data:"):
+                if isinstance(value, str) and value.startswith("wikijump-standing-files-data:"):
                     self.assertTrue(value.endswith(":ro"), args)
+
+    def test_a_missing_referenced_object_is_recorded_and_left_to_the_rehearsal_consistency_check(self) -> None:
+        result, _ = self.run_overlay(["3000021705_html_1"], "copied=0\nmissing=1")
+        self.assertEqual(result["copied"], 0)
+        self.assertEqual(result["missing"], 1)
+
+    def test_an_unexpected_object_key_shape_falls_back_to_the_whole_bucket(self) -> None:
+        result, calls = self.run_overlay(["../outside"])
+        copy = next(args for args in calls if "cp" in args)
+        self.assertEqual(copy[-3:], ("-a", "/lower/deepwell-text-blocks", "/upper/data/"))
+        self.assertEqual(result["copy_mode"], "whole-bucket-fallback")
+        self.assertEqual(result["invalid_key_count"], 1)
 
     def missing(self, stored: list[str], named: str) -> list[str]:
         with tempfile.TemporaryDirectory() as root:
