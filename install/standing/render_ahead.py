@@ -78,6 +78,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 
 MIGRATION_PATH = "/opt/deepwell/migrations/20261014120000_page_revision_render_ahead.sql"
@@ -134,7 +135,8 @@ DEADLINE_MARKERS = ("deadline has elapsed", "due to timeout")
 # latency tail, not a property of the page: the same page renders once the
 # concurrent write pressure is gone, so it belongs to the tail-retry class.
 STORAGE_TIMEOUT_MARKERS = ("operation timed out",)
-TAIL_RETRY_MARKERS = DEADLINE_MARKERS + STORAGE_TIMEOUT_MARKERS
+POSTGRES_SHARED_MEMORY_MARKERS = ("could not resize shared memory segment",)
+TAIL_RETRY_MARKERS = DEADLINE_MARKERS + STORAGE_TIMEOUT_MARKERS + POSTGRES_SHARED_MEMORY_MARKERS
 # A render that a newer revision superseded mid-render is discarded by
 # deepwell (page_revision/service.rs). The discard is the correct outcome,
 # not a failure of the page: the newer revision is the one that must
@@ -203,6 +205,21 @@ def runtime_environment(inspected: dict[str, object]) -> dict[str, str]:
         if required not in environment:
             raise RuntimeError(f"Deepwell container environment lacks {required}")
     return environment
+
+
+def database_url_without_parallel_workers(database_url: str) -> str:
+    parts = urlsplit(database_url)
+    option = "options[max_parallel_workers_per_gather]"
+    settings = [
+        value
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key == option
+    ]
+    if settings and settings[-1] == "0":
+        return database_url
+    parameter = "options%5Bmax_parallel_workers_per_gather%5D=0"
+    query = f"{parts.query}&{parameter}" if parts.query else parameter
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
 
 
 def render_ahead_settings(
@@ -475,6 +492,10 @@ def render_pass(
     settings: dict[str, str],
     log_path: Path,
 ) -> dict[str, object]:
+    environment = {
+        **environment,
+        "DATABASE_URL": database_url_without_parallel_workers(environment["DATABASE_URL"]),
+    }
     with tempfile.NamedTemporaryFile(
         "w", encoding="utf-8", prefix="render-ahead-env.", delete=False
     ) as env_file:
