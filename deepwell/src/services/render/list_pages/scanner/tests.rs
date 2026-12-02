@@ -2726,3 +2726,17 @@ fn scanner_pairs_list_pages_bodies_with_line_oriented_module_tokens() {
     assert_eq!(modules[0].end, source.len(), "e21");
     assert_eq!(modules[0].body, "ITEM %%fullname%%\n", "e21");
 }
+
+#[test]
+fn scp9491_revision_five_include_rate_span_seam_does_not_invert_ranges() {
+    let source = concat!(
+        "Distressing material on the topics of medical practice, ",
+        "and references to events considered disturbing.\n",
+        "]\n",
+        "\n",
+        "[[module rate[[/span]]",
+    );
+    let modules = find_list_pages_module_matches(source);
+
+    assert!(modules.is_empty(), "{modules:#?}");
+}
