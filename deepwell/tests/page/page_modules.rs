@@ -1765,25 +1765,12 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
         }
     }
 
-    fn assert_only_alpha(html: &str, alpha_slug: &str, beta_slug: &str) {
-        let expected =
-            format!(r#"<a href="/{alpha_slug}">Alpha Current PagesByTag Match</a>"#,);
-        assert!(
-            html.contains(&expected),
-            "the current matching alpha row should be selected:\n{html}",
-        );
-        assert!(
-            !html.contains(beta_slug) && html.matches("pages-list-item").count() == 1,
-            "nonmatching pages must not change the selected row:\n{html}",
-        );
-    }
-
     fn assert_empty(html: &str, alpha_slug: &str, beta_slug: &str) {
         assert!(
             !html.contains(alpha_slug)
                 && !html.contains(beta_slug)
                 && !html.contains("pages-list-item"),
-            "the current selector should have no matching rows:\n{html}",
+            "the save-time PagesByTag output should have no rows:\n{html}",
         );
     }
 
@@ -1795,6 +1782,7 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
     let other_tag = "fixture-pbt-current-other-tag";
     let category = "fixture-pbt-current";
     let holder_slug = "fixture-pbt-current-holder";
+    let late_holder_slug = "fixture-pbt-current-late-holder";
     let alpha_slug = "fixture-pbt-current:alpha";
     let beta_slug = "fixture-pbt-current:beta";
 
@@ -1825,18 +1813,8 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
     .await;
     let initial = load_public_view(&runner, site_id, holder_slug).await;
     assert_empty(&initial, alpha_slug, beta_slug);
-    let stored_before_matching_page = run_endpoint!(
-        runner,
-        page_get,
-        json!({
-            "site_id": site_id,
-            "page": holder_slug,
-            "details": {"compiled": true},
-        }),
-    )
-    .expect("PagesByTag holder should have stored compiled details")
-    .compiled_body_html
-    .expect("PagesByTag holder should have stored compiled HTML");
+    let stored_before_matching_page =
+        load_listpages_test_stored_compiled_html(&runner, site_id, holder_slug).await;
     assert_empty(&stored_before_matching_page, alpha_slug, beta_slug);
 
     let alpha_revision = create_listpages_test_page(
@@ -1850,6 +1828,22 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
     let mut alpha_revision =
         set_listpages_test_tags(&mut runner, site_id, alpha_slug, alpha_revision, &[tag])
             .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        late_holder_slug,
+        "Fixture Current PagesByTag Late Holder",
+        &format!(r#"[[module PagesByTag tag="{tag}" category="{category}"]]"#),
+    )
+    .await;
+    let late_initial = load_public_view(&runner, site_id, late_holder_slug).await;
+    assert!(
+        late_initial.contains(&format!(
+            r#"<a href="/{alpha_slug}">Alpha Current PagesByTag Match</a>"#,
+        )),
+        "a holder saved after tagging should compile the matching row:\n{late_initial}",
+    );
+
     let alpha = run_endpoint!(
         runner,
         page_get,
@@ -1863,18 +1857,8 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
     )
     .expect("nonmatching PagesByTag page should exist");
 
-    let stored_after_matching_page = run_endpoint!(
-        runner,
-        page_get,
-        json!({
-            "site_id": site_id,
-            "page": holder_slug,
-            "details": {"compiled": true},
-        }),
-    )
-    .expect("PagesByTag holder should retain stored compiled details")
-    .compiled_body_html
-    .expect("PagesByTag holder should retain stored compiled HTML");
+    let stored_after_matching_page =
+        load_listpages_test_stored_compiled_html(&runner, site_id, holder_slug).await;
     assert_eq!(
         stored_after_matching_page, stored_before_matching_page,
         "matching page mutations must not rewrite the holder's save-time compilation",
@@ -1882,7 +1866,7 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
     assert_empty(&stored_after_matching_page, alpha_slug, beta_slug);
 
     let after_alpha = load_public_view(&runner, site_id, holder_slug).await;
-    assert_only_alpha(&after_alpha, alpha_slug, beta_slug);
+    assert_empty(&after_alpha, alpha_slug, beta_slug);
 
     beta_revision = set_listpages_test_tags(
         &mut runner,
@@ -1894,7 +1878,7 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
     .await;
     let after_nonmatching_tag_edit =
         load_public_view(&runner, site_id, holder_slug).await;
-    assert_only_alpha(&after_nonmatching_tag_edit, alpha_slug, beta_slug);
+    assert_empty(&after_nonmatching_tag_edit, alpha_slug, beta_slug);
 
     set_mutation_request_context(
         &mut runner,
@@ -1917,19 +1901,25 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
         }),
     );
     let after_nonmatching_move = load_public_view(&runner, site_id, holder_slug).await;
-    assert_only_alpha(&after_nonmatching_move, alpha_slug, moved_beta_slug);
+    assert_empty(&after_nonmatching_move, alpha_slug, moved_beta_slug);
 
     alpha_revision =
         set_listpages_test_tags(&mut runner, site_id, alpha_slug, alpha_revision, &[])
             .await;
     let after_tag_removal = load_public_view(&runner, site_id, holder_slug).await;
     assert_empty(&after_tag_removal, alpha_slug, moved_beta_slug);
+    let late_after_tag_removal =
+        load_public_view(&runner, site_id, late_holder_slug).await;
+    assert_eq!(
+        late_after_tag_removal, late_initial,
+        "tag removal must not rewrite the save-time rows in a previously compiled holder",
+    );
 
     alpha_revision =
         set_listpages_test_tags(&mut runner, site_id, alpha_slug, alpha_revision, &[tag])
             .await;
     let after_tag_restore = load_public_view(&runner, site_id, holder_slug).await;
-    assert_only_alpha(&after_tag_restore, alpha_slug, moved_beta_slug);
+    assert_empty(&after_tag_restore, alpha_slug, moved_beta_slug);
 
     set_mutation_request_context(
         &mut runner,
@@ -1976,7 +1966,7 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
     );
     alpha_revision = restored_alpha.revision_id;
     let after_category_restore = load_public_view(&runner, site_id, holder_slug).await;
-    assert_only_alpha(&after_category_restore, alpha_slug, moved_beta_slug);
+    assert_empty(&after_category_restore, alpha_slug, moved_beta_slug);
 
     set_mutation_request_context(
         &mut runner,
@@ -1998,6 +1988,11 @@ async fn pages_by_tag_saved_page_views_follow_current_tagged_page_state() {
     );
     let after_delete = load_public_view(&runner, site_id, holder_slug).await;
     assert_empty(&after_delete, alpha_slug, moved_beta_slug);
+    let late_after_delete = load_public_view(&runner, site_id, late_holder_slug).await;
+    assert_eq!(
+        late_after_delete, late_initial,
+        "deleting the tagged page must not rewrite a previously compiled holder",
+    );
 }
 
 /// A tag matching nothing still renders the heading and an empty list, while
@@ -6490,9 +6485,10 @@ async fn saved_newpage_views_resolve_templates_from_current_anonymous_state() {
     .await;
 
     let stored_holder =
-        load_listpages_test_compiled_html(&runner, site_id, HOLDER_SLUG).await;
+        load_listpages_test_stored_compiled_html(&runner, site_id, HOLDER_SLUG).await;
     let stored_composed =
-        load_listpages_test_compiled_html(&runner, site_id, COMPOSED_HOLDER_SLUG).await;
+        load_listpages_test_stored_compiled_html(&runner, site_id, COMPOSED_HOLDER_SLUG)
+            .await;
     for stored in [&stored_holder, &stored_composed] {
         assert!(stored.contains(TEMPLATE_OLD_TITLE), "{stored}");
         assert!(!stored.contains(TEMPLATE_NEW_TITLE), "{stored}");
@@ -6527,12 +6523,13 @@ async fn saved_newpage_views_resolve_templates_from_current_anonymous_state() {
         );
     }
     assert_eq!(
-        load_listpages_test_compiled_html(&runner, site_id, HOLDER_SLUG).await,
+        load_listpages_test_stored_compiled_html(&runner, site_id, HOLDER_SLUG).await,
         stored_holder,
         "a fresh NewPage GET must not rewrite the holder's stored compiled HTML",
     );
     assert_eq!(
-        load_listpages_test_compiled_html(&runner, site_id, COMPOSED_HOLDER_SLUG).await,
+        load_listpages_test_stored_compiled_html(&runner, site_id, COMPOSED_HOLDER_SLUG)
+            .await,
         stored_composed,
         "a category-template-hosted NewPage GET must not rewrite stored compiled HTML",
     );
@@ -6554,17 +6551,34 @@ async fn saved_newpage_views_resolve_templates_from_current_anonymous_state() {
     PermissionCache::invalidate_site(runner.context(), site_id)
         .await
         .expect("NewPage visibility cache should invalidate");
+    let private_template =
+        PageService::get(runner.context(), site_id, Reference::Id(template_id))
+            .await
+            .expect("private NewPage template should exist");
+    assert!(
+        !PermissionService::check_user_can_view_page(
+            runner.context(),
+            None,
+            &private_template,
+        )
+        .await
+        .expect("private NewPage template permission check should succeed"),
+        "direct anonymous access to the template must remain denied",
+    );
 
     let missing_error = format!(
         r#"<div class="error-block">Template "{TEMPLATE_SLUG}" can not be found.</div>"#,
     );
     for session in [None, Some(admin_session.as_str())] {
-        let hidden = load_view(&runner, site_id, HOLDER_SLUG, session).await;
+        let visible_private = load_view(&runner, site_id, HOLDER_SLUG, session).await;
         assert!(
-            hidden.contains(&missing_error),
-            "anonymous and authenticated views must both resolve NewPage templates with anonymous visibility:\n{hidden}",
+            visible_private.contains(TEMPLATE_NEW_TITLE),
+            "anonymous and authenticated NewPage views both expose the private template title:\n{visible_private}",
         );
-        assert!(!hidden.contains(TEMPLATE_NEW_TITLE), "{hidden}");
+        assert!(
+            !visible_private.contains(&missing_error),
+            "{visible_private}",
+        );
     }
 
     set_listpages_test_category_slug(&runner, site_id, TEMPLATE_SLUG, "template").await;
@@ -7064,6 +7078,28 @@ async fn page_tree_module_renders_current_page_hierarchy_with_live_depth_dom() {
     const RUNTIME_CHILD: &str = "fixture-pagetree-runtime-child";
     const PRIVATE_CATEGORY: &str = "fixture-pagetree-private";
 
+    async fn load_anonymous_view(
+        runner: &TestRunner,
+        site_id: i64,
+        slug: &str,
+    ) -> String {
+        match run_endpoint!(
+            runner,
+            page_view,
+            json!({
+                "site_id": site_id,
+                "session_token": null,
+                "route": {"slug": slug, "extra": ""},
+                "locales": ["en-US", "en"],
+            }),
+        ) {
+            GetPageViewOutput::Found {
+                compiled_body_html, ..
+            } => compiled_body_html,
+            other => panic!("expected a found PageTree page view, got {other:?}"),
+        }
+    }
+
     let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
         .expect("seeded SCP Wiki site should exist");
@@ -7095,6 +7131,26 @@ async fn page_tree_module_renders_current_page_hierarchy_with_live_depth_dom() {
     }
     set_listpages_test_category_slug(&runner, site_id, PRIVATE_CHILD, PRIVATE_CATEGORY)
         .await;
+    PermissionCache::invalidate_site(runner.context(), site_id)
+        .await
+        .expect("PageTree visibility cache should invalidate");
+    let private_child = PageService::get(
+        runner.context(),
+        site_id,
+        Reference::Slug(Cow::Borrowed(PRIVATE_CHILD)),
+    )
+    .await
+    .expect("private PageTree child should exist");
+    assert!(
+        !PermissionService::check_user_can_view_page(
+            runner.context(),
+            None,
+            &private_child,
+        )
+        .await
+        .expect("private PageTree child permission check should succeed"),
+        "direct anonymous access to the PageTree child must remain denied",
+    );
     for (child, parent) in [
         (ALPHA, ROOT),
         (BETA, ROOT),
@@ -7123,21 +7179,7 @@ async fn page_tree_module_renders_current_page_hierarchy_with_live_depth_dom() {
             "page_id": root.page_id,
         }),
     );
-    let root = run_endpoint!(
-        runner,
-        page_get,
-        json!({
-            "site_id": site_id,
-            "page": ROOT,
-            "details": {
-                "compiled": true
-            },
-        }),
-    )
-    .expect("rerendered PageTree root should exist");
-    let html = root
-        .compiled_body_html
-        .expect("compiled body should be included in page_get details");
+    let html = load_anonymous_view(&runner, site_id, ROOT).await;
     fn section<'a>(document: &'a str, start: &str, end: &str) -> &'a str {
         let start = document.find(start).expect("section start should render");
         let end = document[start..]
@@ -7157,8 +7199,8 @@ async fn page_tree_module_renders_current_page_hierarchy_with_live_depth_dom() {
     );
     assert!(default.contains(&format!(r#"<a href="/{BETA}">Beta Child</a>"#)));
     assert!(
-        !default.contains(PRIVATE_CHILD),
-        "PageTree must not reveal a private child to an anonymous render:\n{default}"
+        default.contains(PRIVATE_CHILD),
+        "live PageTree exposes the private child title even when direct access is denied:\n{default}"
     );
     assert!(!default.contains("PageTree Root"));
     assert!(!default.contains("Alpha Great Grandchild"));
@@ -7199,27 +7241,11 @@ async fn page_tree_module_renders_current_page_hierarchy_with_live_depth_dom() {
     )
     .await;
     set_listpages_test_parent(&mut runner, site_id, RUNTIME_CHILD, ROOT).await;
-    let runtime_view = run_endpoint!(
-        runner,
-        page_view,
-        json!({
-            "site_id": site_id,
-            "session_token": null,
-            "route": {"slug": ROOT, "extra": ""},
-            "locales": ["en-US", "en"],
-        }),
-    );
-    let runtime_html = match runtime_view {
-        GetPageViewOutput::Found {
-            compiled_body_html, ..
-        } => compiled_body_html,
-        other => panic!("expected a found PageTree page view, got {other:?}"),
-    };
+    let runtime_html = load_anonymous_view(&runner, site_id, ROOT).await;
     let runtime_default = section(&runtime_html, "PT_DEFAULT_START", "PT_DEFAULT_END");
     assert!(
-        runtime_default
-            .contains(&format!(r#"<a href="/{RUNTIME_CHILD}">Runtime Child</a>"#)),
-        "PageTree must query current parent state on the next page view:\n{runtime_html}",
+        !runtime_default.contains(RUNTIME_CHILD),
+        "live PageTree keeps its save-time hierarchy after a later parent mutation:\n{runtime_html}",
     );
 }
 
@@ -7229,9 +7255,9 @@ async fn page_tree_resource_bounds_fail_closed_without_partial_visible_rows() {
     const TEMPLATE: &str = "fixture-pagetree-bound-template";
     const NODE_PREFIX: &str = "fixture-pagetree-bound-node";
     const PRIVATE_CATEGORY: &str = "fixture-pagetree-bound-private";
-    const PRIVATE_NODE: &str = "fixture-pagetree-bound-node-225";
+    const PRIVATE_NODE: &str = "fixture-pagetree-bound-node-223";
     const LAST_UNDER_BOUND_NODE: &str = "fixture-pagetree-bound-node-224";
-    const FIRST_OVER_BOUND_NODE: &str = "fixture-pagetree-bound-node-226";
+    const FIRST_OVER_BOUND_NODE: &str = "fixture-pagetree-bound-node-225";
 
     let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
@@ -7278,7 +7304,7 @@ async fn page_tree_resource_bounds_fail_closed_without_partial_visible_rows() {
                     "INSERT INTO page (",
                     "site_id, latest_revision_id, page_category_id, slug, layout",
                     ") SELECT $1, $2, $3, $4 || '-' || lpad(sequence::TEXT, 3, '0'), 'wikidot' ",
-                    "FROM generate_series(1, 225) AS sequence",
+                    "FROM generate_series(1, 224) AS sequence",
                 ),
                 [
                     Value::from(site_id),
@@ -7300,9 +7326,7 @@ async fn page_tree_resource_bounds_fail_closed_without_partial_visible_rows() {
                 ],
             ))
             .await
-            .expect(
-                "PageTree private node fixture should be hidden from anonymous viewers",
-            );
+            .expect("PageTree private node category assignment should complete");
         transaction
             .execute_raw(Statement::from_sql_and_values(
                 transaction.get_database_backend(),
@@ -7336,6 +7360,21 @@ async fn page_tree_resource_bounds_fail_closed_without_partial_visible_rows() {
             .expect("PageTree root relation fixture should be inserted");
     }
 
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Id(root.page_id),
+    );
+    run_endpoint!(
+        runner,
+        page_rerender,
+        json!({
+            "site_id": site_id,
+            "category_id": root.page_category_id,
+            "page_id": root.page_id,
+        }),
+    );
     runner.set_request_context(RequestContext {
         site_id: Some(site_id),
         ..Default::default()
@@ -7362,9 +7401,8 @@ async fn page_tree_resource_bounds_fail_closed_without_partial_visible_rows() {
         .map(|(section, _)| section)
         .expect("bounded PageTree markers should render");
     assert!(
-        under_bound.contains(LAST_UNDER_BOUND_NODE)
-            && !under_bound.contains(PRIVATE_NODE),
-        "PageTree should apply anonymous visibility before its relation bound:\n{under_bound}",
+        under_bound.contains(LAST_UNDER_BOUND_NODE) && under_bound.contains(PRIVATE_NODE),
+        "live PageTree exposes private rows while remaining under its relation bound:\n{under_bound}",
     );
 
     {
@@ -7415,6 +7453,25 @@ async fn page_tree_resource_bounds_fail_closed_without_partial_visible_rows() {
             .expect("PageTree over-bound relation fixtures should be inserted");
     }
 
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Id(root.page_id),
+    );
+    run_endpoint!(
+        runner,
+        page_rerender,
+        json!({
+            "site_id": site_id,
+            "category_id": root.page_category_id,
+            "page_id": root.page_id,
+        }),
+    );
+    runner.set_request_context(RequestContext {
+        site_id: Some(site_id),
+        ..Default::default()
+    });
     let relation_saturated = run_endpoint!(
         runner,
         page_view,
@@ -7477,6 +7534,25 @@ async fn page_tree_resource_bounds_fail_closed_without_partial_visible_rows() {
             .expect("PageTree over-bound page candidates should be inserted");
     }
 
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Id(root.page_id),
+    );
+    run_endpoint!(
+        runner,
+        page_rerender,
+        json!({
+            "site_id": site_id,
+            "category_id": root.page_category_id,
+            "page_id": root.page_id,
+        }),
+    );
+    runner.set_request_context(RequestContext {
+        site_id: Some(site_id),
+        ..Default::default()
+    });
     let page_saturated = run_endpoint!(
         runner,
         page_view,

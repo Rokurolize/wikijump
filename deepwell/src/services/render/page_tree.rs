@@ -25,7 +25,6 @@ use std::sync::LazyLock;
 use regex::Regex;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
-use super::AuthorizedPageSelector;
 use super::literal_regions::LiteralRegionIndex;
 use super::module_arguments::{module_arguments_are_complete, wikidot_module_arguments};
 use super::service::{
@@ -280,7 +279,6 @@ impl RenderService {
             wikitext,
             settings,
             current_page,
-            viewer_user_id,
             page_preview,
             expansion_state,
         )
@@ -292,7 +290,6 @@ impl RenderService {
         wikitext: String,
         settings: &WikitextSettings,
         current_page: (Option<i64>, Option<i64>),
-        viewer_user_id: Option<i64>,
         page_preview: bool,
         expansion_state: &mut super::runtime_modules::RuntimeModuleExpansionState<'_>,
     ) -> Result<String> {
@@ -382,14 +379,7 @@ impl RenderService {
         let tree = if fast_empty {
             None
         } else {
-            match Self::load_page_tree(
-                ctx,
-                current_site_id,
-                viewer_user_id,
-                expansion_state.module_query_cache,
-            )
-            .await?
-            {
+            match Self::load_page_tree(ctx, current_site_id).await? {
                 PageTreeLoad::Complete(tree) => Some(tree),
                 PageTreeLoad::Saturated => return Ok(wikitext),
             }
@@ -421,8 +411,6 @@ impl RenderService {
     async fn load_page_tree(
         ctx: &ServiceContext<'_>,
         current_site_id: i64,
-        viewer_user_id: Option<i64>,
-        module_query_cache: &mut super::categories::ModuleQueryCache,
     ) -> Result<PageTreeLoad> {
         let make_error =
             || Error::new("failed to render PageTree module", ErrorType::Render);
@@ -437,13 +425,7 @@ impl RenderService {
         if pages.len() > MAX_PAGE_TREE_ROWS {
             return Ok(PageTreeLoad::Saturated);
         }
-        let mut authorized_selector = AuthorizedPageSelector::new(ctx, viewer_user_id);
-        let pages = authorized_selector
-            .filter_models_with_category_permissions(
-                pages,
-                module_query_cache.category_view_permissions(),
-            )
-            .await?;
+        // Live PageTree links to pages even when the viewer cannot open them.
         let revision_ids = pages
             .iter()
             .filter_map(|page| page.latest_revision_id)

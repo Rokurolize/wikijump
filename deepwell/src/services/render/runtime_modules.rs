@@ -691,13 +691,8 @@ async fn resolve_new_page_templates(
                 "Template \"{name}\" can not be found.",
             )));
         };
-        let can_view =
-            PermissionService::check_user_can_view_page(ctx, None, &page).await?;
-        if !can_view {
-            return Ok(NewPageTemplateRendering::Error(format!(
-                "Template \"{name}\" can not be found.",
-            )));
-        }
+        // Live NewPage lists template titles even when the viewer cannot open
+        // the template page itself.
         let revision =
             PageRevisionService::get_latest(ctx, site_id, page.page_id).await?;
         options.push(NewPageTemplateOption {

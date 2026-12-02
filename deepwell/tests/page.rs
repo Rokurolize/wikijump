@@ -27973,6 +27973,27 @@ async fn load_listpages_test_compiled_html(
     .expect("ListPages compiled HTML fixture should have compiled HTML")
 }
 
+async fn load_listpages_test_stored_compiled_html(
+    runner: &TestRunner,
+    site_id: i64,
+    slug: &str,
+) -> String {
+    let page = PageService::get(
+        runner.context(),
+        site_id,
+        Reference::Slug(Cow::Owned(slug.to_owned())),
+    )
+    .await
+    .expect("stored compiled HTML page fixture should exist");
+    let revision =
+        PageRevisionService::get_latest(runner.context(), site_id, page.page_id)
+            .await
+            .expect("stored compiled HTML revision fixture should exist");
+    TextService::get(runner.context(), &revision.compiled_body_html_hash)
+        .await
+        .expect("stored compiled HTML fixture should be readable")
+}
+
 async fn saved_article_view_body(
     runner: &TestRunner,
     site_id: i64,

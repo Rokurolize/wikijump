@@ -31,7 +31,6 @@ use super::list_pages::{
 use super::literal_regions::LiteralRegionIndex;
 use super::new_page_module::wikitext_has_runtime_dependent_new_page_module;
 use super::next_previous_page::NEXT_PREVIOUS_PAGE_MODULE_OPEN_REGEX;
-use super::page_tree::PAGE_TREE_MODULE_REGEX;
 use super::pages::PAGES_MODULE_REGEX;
 use super::pages_by_tag::{PAGES_BY_TAG_MODULE_REGEX, parse_pages_by_tag_arguments};
 use super::runtime_modules::{
@@ -255,7 +254,6 @@ pub fn wikitext_may_compose_visibility_sensitive_module(wikitext: &str) -> bool 
 
 pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
     wikitext_has_bare_pages_module(wikitext)
-        || wikitext_has_supported_pages_by_tag_module(wikitext)
         || wikitext_has_executable_list_pages_module(wikitext)
         || wikitext_has_executable_count_pages_module(wikitext)
         || wikitext_has_executable_tag_cloud_module(wikitext)
@@ -263,7 +261,6 @@ pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
         || wikitext_has_www_special_runtime_module(wikitext)
         || CHILD_PAGES_MODULE_REGEX.is_match(wikitext)
         || BACKLINKS_MODULE_REGEX.is_match(wikitext)
-        || PAGE_TREE_MODULE_REGEX.is_match(wikitext)
         || RATEDPAGES_MODULE_REGEX.is_match(wikitext)
         || NEXT_PREVIOUS_PAGE_MODULE_OPEN_REGEX.is_match(wikitext)
         || PAGE_CALENDAR_MODULE_REGEX.is_match(wikitext)
@@ -408,11 +405,11 @@ mod tests {
     }
 
     #[test]
-    fn a_pages_by_tag_module_always_requires_runtime_rendering() {
-        assert!(wikitext_requires_runtime_render(
+    fn a_pages_by_tag_module_uses_its_save_time_rows_without_url_arguments() {
+        assert!(!wikitext_requires_runtime_render(
             r#"[[module PagesByTag tag="alpha" category="news"]]"#,
         ));
-        assert!(wikitext_requires_runtime_render("[[module PagesByTag]]"));
+        assert!(!wikitext_requires_runtime_render("[[module PagesByTag]]"));
         assert!(!wikitext_requires_runtime_render(
             r#"[[module PagesByTag tag="alpha" limit="5"]]"#,
         ));
@@ -669,15 +666,13 @@ mod tests {
     }
 
     #[test]
-    fn read_only_page_query_modules_require_runtime_rendering_on_their_own_line() {
-        for source in [
-            "[[module Backlinks]]",
-            "[[module PageTree]]",
-            "[[module RatedPages]]",
-        ] {
+    fn read_only_page_query_modules_follow_their_evidenced_freshness_boundaries() {
+        for source in ["[[module Backlinks]]", "[[module RatedPages]]"] {
             assert!(wikitext_requires_runtime_render(source));
             assert!(!wikitext_reads_url_arguments(source));
         }
+        assert!(!wikitext_requires_runtime_render("[[module PageTree]]"));
+        assert!(!wikitext_reads_url_arguments("[[module PageTree]]"));
         for source in [
             "before [[module Backlinks]] after",
             "before [[module PageTree]] after",
