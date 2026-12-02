@@ -1286,3 +1286,6 @@ class RenderAheadConfigTest(unittest.TestCase):
         small = RENDER_AHEAD.config_for_render_ahead(base, timeout_ms=300000, render_concurrency=4)
         self.assertIn("render-timeout-ms = 300000", small)
         self.assertIn("render-concurrency = 4", small)
+
+        with self.assertRaisesRegex(ValueError, "render-concurrency"):
+            RENDER_AHEAD.config_for_render_ahead("[ftml]\nrender-timeout-ms = 2000\n", render_concurrency=8)
