@@ -8,8 +8,10 @@ import {fileURLToPath} from "node:url";
 
 import {
   APPLICATION_IMAGE_ROLES,
+  CANDIDATE_IMAGE_REPOSITORY,
   PROMOTION_IMAGE_ROLES,
   buildPromotionCandidateImages,
+  candidateImageTag,
   promotionCargoBuildJobs,
   promotionImageBuildPlan,
   promotionSourceIdentity,
@@ -250,4 +252,74 @@ test("relabelReuse reuses unchanged wws without rebuilding while rejecting deepw
     }),
     /only unchanged wws may be relabel-reused/u,
   );
+});
+
+test("candidate build tags built and relabeled images and verifies all final digests before returning", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "promotion-pin-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
+  const outputDir = path.join(root, "out");
+  const runId = "promotion-pin-1234";
+  assert.equal(candidateImageTag("framerail", runId), `${CANDIDATE_IMAGE_REPOSITORY}:framerail-${runId}`);
+
+  const reuse = {
+    cache: `sha256:${"1".repeat(64)}`,
+    caddy: `sha256:${"2".repeat(64)}`,
+    database: `sha256:${"3".repeat(64)}`,
+    files: `sha256:${"4".repeat(64)}`,
+  };
+  const standingWws = `sha256:${"5".repeat(64)}`;
+  const passedTags = {};
+  const verified = [];
+
+  const result = await buildPromotionCandidateImages({
+    sourceRoot: repositoryRoot,
+    outputDir,
+    runId,
+    sourceIdentity: {wikijump_commit: "a".repeat(40), wikijump_tree: "b".repeat(40), ftml_sha: "c".repeat(40)},
+    reuse,
+    relabelReuse: {wws: standingWws},
+    reuseImage: async (role, imageId) => ({image_id: imageId, os: "linux", architecture: "amd64"}),
+    relabelImage: async (role, _baseId, _id, {tag}) => {
+      passedTags[role] = tag;
+      return {image_id: `sha256:${"6".repeat(64)}`, os: "linux", architecture: "amd64"};
+    },
+    buildImage: async (entry, _id, {tag}) => {
+      passedTags[entry.role] = tag;
+      const char = entry.role === "deepwell" ? "7" : "8";
+      return {image_id: `sha256:${char.repeat(64)}`, os: "linux", architecture: "amd64"};
+    },
+    verifyImage: async (role, imageId) => {
+      verified.push([role, imageId]);
+    },
+  });
+
+  assert.deepEqual(passedTags, {
+    deepwell: candidateImageTag("deepwell", runId),
+    framerail: candidateImageTag("framerail", runId),
+    wws: candidateImageTag("wws", runId),
+  });
+  assert.deepEqual(result.candidate_tags, passedTags);
+  assert.equal(verified.length, PROMOTION_IMAGE_ROLES.length);
+
+  const missingDir = path.join(root, "out-missing");
+  await assert.rejects(
+    buildPromotionCandidateImages({
+      sourceRoot: repositoryRoot,
+      outputDir: missingDir,
+      runId: "promotion-pin-fail",
+      sourceIdentity: {wikijump_commit: "a".repeat(40), wikijump_tree: "b".repeat(40), ftml_sha: "c".repeat(40)},
+      reuse,
+      reuseImage: async (role, imageId) => ({image_id: imageId, os: "linux", architecture: "amd64"}),
+      buildImage: async (entry) => ({
+        image_id: `sha256:${({deepwell: "a", framerail: "b", wws: "c"}[entry.role]).repeat(64)}`,
+        os: "linux",
+        architecture: "amd64",
+      }),
+      verifyImage: async (role) => {
+        if (role === "framerail") throw new Error("No such image");
+      },
+    }),
+    /No such image/u,
+  );
+  await assert.rejects(fs.lstat(missingDir), {code: "ENOENT"});
 });
