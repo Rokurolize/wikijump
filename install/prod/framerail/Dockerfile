@@ -28,7 +28,8 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
 
 # Copy sources
 COPY assets ./src/assets
-COPY framerail/ ./
+COPY framerail/static ./static
+COPY --exclude=static framerail/ ./
 
 # Build app
 RUN \
