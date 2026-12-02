@@ -46,6 +46,21 @@ fn the_selected_outer_close_is_reachable() {
 }
 
 #[test]
+fn dynamic_nested_module_head_does_not_invert_the_scanner_range() {
+    let source = concat!(
+        "[[module CountPages tags=\"scp\" created_at=\"last 12 month\"]]\n",
+        "[[module [[iftags -%%count%%]]css[[/iftags]]]]\n",
+        "a { --_color: %%count%%}\n",
+        "[[/module[[iftags -%%count%%]][[/iftags]]]]\n",
+        "\n",
+        "[[/module]]",
+    );
+    let index = CountPagesCloseReachabilityIndex::new(source);
+    let mut cursor = index.monotone_cursor();
+    assert!(cursor.regex_capture_close_is_reachable(0..source.len()));
+}
+
+#[test]
 fn count_module_inside_a_literal_owner_is_not_reachable() {
     let source = "@@[[module CountPages]]body[[/module]]@@";
     let start = source.find("[[module").unwrap();

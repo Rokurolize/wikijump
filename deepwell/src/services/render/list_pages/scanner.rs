@@ -1029,29 +1029,32 @@ impl<'a> ModuleEventScanner<'a> {
                 let head_end =
                     source[..cursor].trim_end_matches(char::is_whitespace).len();
                 let whitespace = &source[head_end..cursor];
-                let validation_head =
-                    source[subname_end..head_end].trim_start_matches([' ', '\t']);
                 if list_pages_compatibility
                     && quote.is_none()
+                    && subname_end <= head_end
                     && bytes
                         .get(cursor..cursor + b"[[/module]]".len())
                         .is_some_and(|candidate| {
                             candidate.eq_ignore_ascii_case(b"[[/module]]")
                         })
                     && whitespace.contains(['\n', '\r'])
-                    && !wikidot_list_pages_arguments(validation_head).is_empty()
-                    && list_pages_runtime_head_can_execute(validation_head)
                 {
-                    finish_head_scan!(
-                        cursor,
-                        ModuleOpeningEnd::Complete {
-                            opening_end: head_end,
-                            body_start: cursor,
-                            subname_end,
-                            runtime_safe: false,
-                            default_template: false,
-                        }
-                    );
+                    let validation_head =
+                        source[subname_end..head_end].trim_start_matches([' ', '\t']);
+                    if !wikidot_list_pages_arguments(validation_head).is_empty()
+                        && list_pages_runtime_head_can_execute(validation_head)
+                    {
+                        finish_head_scan!(
+                            cursor,
+                            ModuleOpeningEnd::Complete {
+                                opening_end: head_end,
+                                body_start: cursor,
+                                subname_end,
+                                runtime_safe: false,
+                                default_template: false,
+                            }
+                        );
+                    }
                 }
                 let (block_start, run_end) = left_block_start_in_run(bytes, cursor);
                 let rollback_marker =
