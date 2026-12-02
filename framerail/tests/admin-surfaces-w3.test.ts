@@ -79,6 +79,16 @@ const filterRule = {
   updated_at: null,
   deleted_at: null
 }
+const slugRule = {
+  slug_rule_id: 51,
+  site_id: siteId,
+  kind: "blacklist",
+  pattern: "scp-[6-9][0-9]{3}",
+  note: "Reserve future SCP slots",
+  created_by: 41,
+  created_at: "2026-02-03T04:05:06Z",
+  deleted_at: null
+}
 
 let memberRoster = makeMemberRoster()
 
@@ -148,12 +158,16 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     if (method === "member_list") return memberRoster
     if (method === "filter_list") return { filters: [filterRule], next_cursor: null }
     if (method === "moderation_review_list") return { items: [], next_cursor: null }
+    if (method === "slug_rule_list") return { rules: [slugRule] }
     if (method === "filter_create") return filterRule
     if (method === "filter_update") return filterRule
     if (method === "filter_delete") {
       return { ...filterRule, deleted_at: "2026-02-04T04:05:06Z" }
     }
     if (method === "filter_restore") return filterRule
+    if (method === "slug_rule_create") return slugRule
+    if (method === "slug_rule_delete")
+      return { ...slugRule, deleted_at: "2026-02-04T04:05:06Z" }
     if (method === "get_decorated_role_permissions") return data.role_permissions
     if (method === "session_get") return { user_id: 41 }
     if (method === "user_get") return { user_id: 42, name: "Test User" }
@@ -308,7 +322,8 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
       "forum_structure_get",
       "get_decorated_role_permissions",
       "filter_list",
-      "moderation_review_list"
+      "moderation_review_list",
+      "slug_rule_list"
     ]
   )
   assert.deepEqual(calls.find((call) => call.method === "site_domain").params, [siteId])

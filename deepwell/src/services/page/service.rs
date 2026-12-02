@@ -48,7 +48,7 @@ use crate::services::vandalism::{ScorePageEdit, VandalismScoringService};
 use crate::services::{
     CategoryService, FilterService, PageEditLockService, PageHoldService,
     PageLockService, PageMoveHistoryService, PageRevisionService, ParentService,
-    TextBlockService, TextService,
+    SlugRuleService, TextBlockService, TextService,
 };
 use crate::types::Maybe;
 use crate::types::{
@@ -307,6 +307,10 @@ WHERE page.site_id = $1
                 .await
                 .or_raise(make_error)?;
         }
+
+        SlugRuleService::check_creation_allowed(ctx, site_id, &slug, user_id)
+            .await
+            .or_raise(make_error)?;
 
         let model = page::ActiveModel {
             site_id: Set(site_id),
@@ -1470,6 +1474,10 @@ WHERE page.site_id = $1
             .await
             .or_raise(make_error)?;
 
+        SlugRuleService::check_creation_allowed(ctx, site_id, &new_slug, user_id)
+            .await
+            .or_raise(make_error)?;
+
         let PageCategoryModel { category_id, .. } =
             CategoryService::get_or_create(ctx, site_id, get_category_name(&new_slug))
                 .await
@@ -1770,6 +1778,10 @@ WHERE page.site_id = $1
         .await?;
 
         Self::check_conflicts(ctx, site_id, &slug, "restore")
+            .await
+            .or_raise(make_error)?;
+
+        SlugRuleService::check_creation_allowed(ctx, site_id, &slug, user_id)
             .await
             .or_raise(make_error)?;
 

@@ -80,6 +80,12 @@ import {
   type FilterType
 } from "$lib/server/deepwell/filter"
 import {
+  slugRuleCreate,
+  slugRuleDelete,
+  slugRuleList,
+  type SlugRuleKind
+} from "$lib/server/deepwell/slug-rule"
+import {
   forumStructureGet,
   forumCategoryLockCreate,
   forumCategoryLockRemove,
@@ -287,6 +293,18 @@ export async function loadAdminPage(
       "admin-filters.severity-block": {},
       "admin-filters.severity-flag": {},
       "admin-filters.public-reason": {},
+      "admin-slug-rules.heading": {},
+      "admin-slug-rules.description": {},
+      "admin-slug-rules.pattern": {},
+      "admin-slug-rules.kind": {},
+      "admin-slug-rules.kind-blacklist": {},
+      "admin-slug-rules.kind-whitelist": {},
+      "admin-slug-rules.note": {},
+      "admin-slug-rules.create": {},
+      "admin-slug-rules.delete": {},
+      "admin-slug-rules.empty": {},
+      "admin-slug-rules.id": {},
+      "admin-slug-rules.actions": {},
       "admin-review.heading": {},
       "admin-review.description": {},
       "admin-review.empty": {},
@@ -532,10 +550,20 @@ export async function loadAdminPage(
       throw error
     }
   }
-  const [siteFilters, platformFilters, moderationReviews] = await Promise.all([
+  const loadSlugRules = async () => {
+    if (!adminContext) return null
+    try {
+      return await slugRuleList(siteId, adminContext)
+    } catch (error) {
+      if (isPermissionDeniedError(error) || isNotAuthenticatedError(error)) return null
+      throw error
+    }
+  }
+  const [siteFilters, platformFilters, moderationReviews, slugRules] = await Promise.all([
     loadFilters(),
     loadPlatformFilters(),
-    loadReviewItems()
+    loadReviewItems(),
+    loadSlugRules()
   ])
 
   const viewData = {
@@ -578,7 +606,8 @@ export async function loadAdminPage(
     platformSettings,
     siteFilters,
     platformFilters,
-    moderationReviews
+    moderationReviews,
+    slugRules
   }
 
   return { ...parentData, ...viewData }
@@ -2605,6 +2634,71 @@ export async function filterRestoreAction({
     return { filterManagement: true, filter }
   } catch (err) {
     return failForActionError(err, { filterManagement: true })
+  }
+}
+
+function slugRuleActionContext(request: Request, cookies: Cookies) {
+  const { siteId } = loadSiteInfo(request.headers)
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) return null
+  return { sessionToken, siteId }
+}
+
+export async function slugRuleCreateAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const context = slugRuleActionContext(request, cookies)
+  if (!context) return fail(401, { message: "slug rule management session required" })
+
+  const formData = await request.formData()
+  const pattern = String(formData.get("pattern") ?? "").trim()
+  const kindValue = String(formData.get("kind") ?? "blacklist")
+  const noteText = String(formData.get("note") ?? "").trim()
+  const note = noteText.length === 0 ? null : noteText
+  if (pattern.length === 0 || pattern.length > 4096) {
+    return fail(400, { message: "invalid slug rule pattern" })
+  }
+  if (kindValue !== "blacklist" && kindValue !== "whitelist") {
+    return fail(400, { message: "invalid slug rule kind" })
+  }
+  const kind = kindValue as SlugRuleKind
+
+  try {
+    const rule = await slugRuleCreate(
+      context.siteId,
+      kind,
+      pattern,
+      note,
+      getClientAddress(),
+      context
+    )
+    return { slugRuleManagement: true, rule }
+  } catch (err) {
+    return failForActionError(err, { slugRuleManagement: true })
+  }
+}
+
+export async function slugRuleDeleteAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const context = slugRuleActionContext(request, cookies)
+  if (!context) return fail(401, { message: "slug rule management session required" })
+
+  const formData = await request.formData()
+  const slugRuleId = Math.trunc(Number(formData.get("slugRuleId")))
+  if (!Number.isFinite(slugRuleId) || slugRuleId <= 0) {
+    return fail(400, { message: "invalid slugRuleId" })
+  }
+
+  try {
+    const rule = await slugRuleDelete(slugRuleId, getClientAddress(), context)
+    return { slugRuleManagement: true, rule }
+  } catch (err) {
+    return failForActionError(err, { slugRuleManagement: true })
   }
 }
 

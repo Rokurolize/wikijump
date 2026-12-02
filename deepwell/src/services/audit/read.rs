@@ -80,6 +80,8 @@ const ACTOR_USER_ID_EVENTS: &[&str] = &[
     "moderation_review.resolve",
     "vandalism.flag",
     "report.create",
+    "slug_rule.create",
+    "slug_rule.delete",
     "ban_search.lookup",
 ];
 

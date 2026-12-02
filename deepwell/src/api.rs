@@ -794,6 +794,11 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("filter_delete", filter_delete);
     register!("filter_restore", filter_restore);
 
+    // Slug rules
+    register!("slug_rule_list", slug_rule_list);
+    register!("slug_rule_create", slug_rule_create);
+    register!("slug_rule_delete", slug_rule_delete);
+
     // Moderation review
     register!("moderation_review_list", moderation_review_list);
     register!("moderation_review_get", moderation_review_get);

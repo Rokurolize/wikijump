@@ -30,5 +30,6 @@ pub use self::read::{
 pub use self::service::AuditService;
 pub use self::structs::{
     AuditEvent, FilterAuditRule, ObjectScope, PageCategoryFields, PageEditDenialCause,
-    PageEditDeniedMetadata, PageThemeFields, SiteFields, UpdateMfaOperation, UserFields,
+    PageEditDeniedMetadata, PageThemeFields, SiteFields, SlugRuleAuditRule,
+    UpdateMfaOperation, UserFields,
 };

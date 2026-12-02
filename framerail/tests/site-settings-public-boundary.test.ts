@@ -121,6 +121,7 @@ before(async () => {
     if (method === "member_list") return { members: [], total: 0, offset: 0, limit: 25 }
     if (method === "translate") return {}
     if (method === "filter_list") return { filters: [], next_cursor: null }
+    if (method === "slug_rule_list") return { rules: [] }
     if (method === "moderation_review_list") return { items: [], next_cursor: null }
     if (method === "audit_log_list") return { events: [], next_cursor: null }
     if (method === "audit_monitor_list") return []
@@ -623,6 +624,7 @@ describe("Wikidot site settings public boundaries", () => {
       }
       if (method === "translate") return {}
       if (method === "filter_list") return { filters: [], next_cursor: null }
+      if (method === "slug_rule_list") return { rules: [] }
       throw new Error(`Unexpected Deepwell method ${method}`)
     }
 
@@ -1021,6 +1023,7 @@ describe("Wikidot site settings public boundaries", () => {
       if (method === "session_get") return { user_id: 41 }
       if (method === "membership_application_review") return "accepted"
       if (method === "filter_list") return { filters: [], next_cursor: null }
+      if (method === "slug_rule_list") return { rules: [] }
       throw new Error(`Unexpected Deepwell method ${method}`)
     }
     try {
@@ -1059,6 +1062,7 @@ describe("Wikidot site settings public boundaries", () => {
       if (method === "session_get") return { user_id: 41 }
       if (method === "category_update") return { category_id: 23, template_page_id: 91 }
       if (method === "filter_list") return { filters: [], next_cursor: null }
+      if (method === "slug_rule_list") return { rules: [] }
       throw new Error(`Unexpected Deepwell method ${method}`)
     }
 
