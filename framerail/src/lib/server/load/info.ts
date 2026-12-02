@@ -4,6 +4,7 @@ import defaults from "$lib/defaults"
 import process from "process"
 
 import { info } from "$lib/server/deepwell"
+import { readDeploymentGitCommit } from "$lib/server/deployment-commit"
 import { translate } from "$lib/server/deepwell/translate"
 
 import type { PreloadDataAsync } from "$lib/server/deepwell/views"
@@ -61,7 +62,9 @@ export async function loadInfo(preloadData: PreloadDataAsync) {
       license: serverInfo.frontendLicense,
       node: process.versions.node,
       pnpm: serverInfo.pnpmVersion,
-      git_commit: serverInfo.frontendGitCommit
+      git_commit: await readDeploymentGitCommit({
+        fallback: serverInfo.frontendGitCommit
+      })
     },
     blog_url: "https://www.wikijump.org"
   }
