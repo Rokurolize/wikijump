@@ -1,6 +1,6 @@
 # Contributing
 
-This document assumes you have read [Development.md](development.md).
+This document assumes you have read [install/local/README.md](../install/local/README.md).
 
 This file covers two separate processes. Read only the one that applies to where your change is going.
 

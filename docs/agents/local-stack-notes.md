@@ -7,7 +7,7 @@ Short index of **local dev** behavior that is already documented elsewhere but o
 | Topic | Where it is documented |
 |-------|-------------------------|
 | `DEEPWELL_RPC_TOKEN` must be **64 lowercase hex** chars in `install/local/.env` (copy from `.env.example`); required for compose interpolation | `install/local/README.md` |
-| Primary command: `install/local/deploy.py` and compose project name **`wikijump`** | `docs/development.md` |
+| Primary command: `install/local/deploy.py` and compose project name **`wikijump`** | `install/local/README.md` |
 | Optional lower-memory Framerail: `FRAMERAIL_MODE=built` | `install/local/README.md` |
 
 **Easy mistake:** Leaving `DEEPWELL_RPC_TOKEN=` empty — compose fails during interpolation with errors naming `DEEPWELL_RPC_TOKEN`. Fix is in `install/local/README.md` (`openssl rand -hex 32`), not a new variable.
@@ -16,9 +16,9 @@ Short index of **local dev** behavior that is already documented elsewhere but o
 
 | Topic | Where it is documented |
 |-------|-------------------------|
-| Local wiki HTTPS on **127.0.0.1:18443**, hosts `*.wikijump.dev.localhost` / `*.wjfiles.dev.localhost`, vs standing on **443** | `docs/development.md` |
-| **Host-sensitive** URLs (different subdomain ⇒ different site) | `docs/development.md` ("Making Web Requests") |
-| Framerail HTML requests need **`Accept: text/html`** | `docs/development.md` ("Making Web Requests") |
+| Local wiki HTTPS on **127.0.0.1:18443**, hosts `*.wikijump.dev.localhost` / `*.wjfiles.dev.localhost`, vs standing on **443** | `install/local/README.md` |
+| **Host-sensitive** URLs (different subdomain ⇒ different site) | `install/local/README.md` |
+| Framerail HTML requests need **`Accept: text/html`** | `install/local/README.md` |
 | Trusting Caddy’s local CA (`-k` vs trust store) | `install/local/README.md` ("Local HTTPS certificates") |
 
 ## Deepwell readiness
@@ -45,6 +45,6 @@ Short index of **local dev** behavior that is already documented elsewhere but o
 
 | Topic | Where it is documented |
 |-------|-------------------------|
-| Which hosts exist locally (`scp-wiki`, `scp-jp`, `scpaiueouiuiuiui`, etc.) and editable vs mirror boundary | `docs/development.md` ("Corpus Sites and Domain Boundaries"), `docs/local-authoring-boundary.md` |
+| Which hosts exist locally (`scp-wiki`, `scp-jp`, `scpaiueouiuiuiui`, etc.) and editable vs mirror boundary | `docs/local-authoring-boundary.md` |
 
 **Easy mistake:** Assuming a specific **slug** on a mirror hostname is always present or renders; failures may be **data/import** state, not proof the stack is down. Treat as precondition on the dataset, not as generic stack health.

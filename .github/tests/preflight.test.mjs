@@ -50,7 +50,7 @@ emit_scope() {
     theme_lab) printf '%s\\0' install/local/theme-lab/src/example.mjs ;;
     deepwell_space) printf '%s\\0' 'deepwell/src/file with space.rs' ;;
     none) ;;
-    docs) printf '%s\\0' docs/development.md ;;
+    docs) printf '%s\\0' docs/contributing.md ;;
     verification) printf '%s\\0' install/local/wikidot-verification/src/example.mjs ;;
     *) echo "unexpected fake scope: $1" >&2; exit 4 ;;
   esac
