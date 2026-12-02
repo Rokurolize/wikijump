@@ -30,12 +30,16 @@ use crate::services::{PageLockService, PageService, ServiceContext};
 use crate::types::PageEditLockMode;
 use crate::utils::{assert_is_csprng, now};
 use rand::distr::{Alphanumeric, SampleString};
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set,
+    sea_query::Expr,
+};
 use time::{Duration, OffsetDateTime};
 
 pub const PAGE_EDIT_LOCK_DURATION: Duration = Duration::seconds(900);
 
 const LOCK_SECRET_LENGTH: usize = 32;
+const GONE_SENTINEL: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
 
 #[derive(Debug, Clone)]
 pub struct PageEditLockService;
@@ -100,7 +104,7 @@ impl PageEditLockService {
 
         if force {
             for row in &conflicting {
-                Self::delete_by_id(ctx, row.page_edit_lock_id)
+                Self::mark_gone_by_id(ctx, row.page_edit_lock_id)
                     .await
                     .or_raise(make_error)?;
             }
@@ -188,10 +192,11 @@ impl PageEditLockService {
         let now = now();
         let named = rows.iter().find(|row| row.lock_id == input.lock_id);
 
-        if let Some(row) = named
-            && row.lock_secret == input.lock_secret
-            && row.user_id == input.user_id
-        {
+        if let Some(row) = named {
+            if row.lock_secret != input.lock_secret || row.user_id != input.user_id {
+                bail!(make_conflict_error());
+            }
+
             if is_live(row, now) {
                 let updated = Self::extend_row(ctx, row).await.or_raise(make_error)?;
                 return Ok(RenewPageEditLockOutput {
@@ -203,35 +208,40 @@ impl PageEditLockService {
                 });
             }
 
-            let blocked = rows.iter().any(|other| {
-                other.page_edit_lock_id != row.page_edit_lock_id
-                    && is_live(other, now)
-                    && modes_conflict(
-                        input.mode,
-                        input.section_index,
-                        other.mode,
-                        other.section_index,
-                    )
-            });
-            if blocked {
+            if is_expired_present(row, now) {
+                let blocked = rows.iter().any(|other| {
+                    other.page_edit_lock_id != row.page_edit_lock_id
+                        && is_live(other, now)
+                        && modes_conflict(
+                            input.mode,
+                            input.section_index,
+                            other.mode,
+                            other.section_index,
+                        )
+                });
+                if blocked {
+                    bail!(make_conflict_error());
+                }
+
+                let updated = Self::extend_row(ctx, row).await.or_raise(make_error)?;
+                return Ok(RenewPageEditLockOutput {
+                    lock_id: updated.lock_id,
+                    lock_secret: updated.lock_secret,
+                    base_revision_id: updated.base_revision_id,
+                    lock_recreated: true,
+                    expires_at: updated.expires_at,
+                });
+            }
+        }
+
+        let Some(_named) = named else {
+            let global = Self::find_by_lock_id(ctx, input.lock_id).await?;
+            if global.is_some() {
                 bail!(make_conflict_error());
             }
 
-            let updated = Self::extend_row(ctx, row).await.or_raise(make_error)?;
-            return Ok(RenewPageEditLockOutput {
-                lock_id: updated.lock_id,
-                lock_secret: updated.lock_secret,
-                base_revision_id: updated.base_revision_id,
-                lock_recreated: true,
-                expires_at: updated.expires_at,
-            });
-        }
-
-        if let Some(row) = named
-            && is_live(row, now)
-        {
             bail!(make_conflict_error());
-        }
+        };
 
         let blocked = rows.iter().any(|other| {
             is_live(other, now)
@@ -286,7 +296,12 @@ impl PageEditLockService {
             .or_raise(make_error)?
             .page_id;
 
-        let result = PageEditLock::delete_many()
+        let result = PageEditLock::update_many()
+            .col_expr(
+                page_edit_lock::Column::ExpiresAt,
+                Expr::value(GONE_SENTINEL),
+            )
+            .col_expr(page_edit_lock::Column::UpdatedAt, Expr::value(Some(now())))
             .filter(page_edit_lock::Column::PageId.eq(page_id))
             .filter(page_edit_lock::Column::LockId.eq(input.lock_id))
             .filter(page_edit_lock::Column::LockSecret.eq(input.lock_secret.clone()))
@@ -318,17 +333,40 @@ impl PageEditLockService {
         Ok(rows)
     }
 
-    pub(crate) async fn delete_by_id(
+    pub(crate) async fn find_by_lock_id(
+        ctx: &ServiceContext<'_>,
+        lock_id: i64,
+    ) -> Result<Option<PageEditLockModel>> {
+        let txn = ctx.transaction();
+        PageEditLock::find()
+            .filter(page_edit_lock::Column::LockId.eq(lock_id))
+            .one(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to look up page edit lock ID {lock_id}"),
+                    ErrorType::Page,
+                )
+            })
+    }
+
+    pub(crate) async fn mark_gone_by_id(
         ctx: &ServiceContext<'_>,
         page_edit_lock_id: i64,
     ) -> Result<()> {
         let txn = ctx.transaction();
-        PageEditLock::delete_by_id(page_edit_lock_id)
+        PageEditLock::update_many()
+            .col_expr(
+                page_edit_lock::Column::ExpiresAt,
+                Expr::value(GONE_SENTINEL),
+            )
+            .col_expr(page_edit_lock::Column::UpdatedAt, Expr::value(Some(now())))
+            .filter(page_edit_lock::Column::PageEditLockId.eq(page_edit_lock_id))
             .exec(txn)
             .await
             .or_raise(|| {
                 Error::new(
-                    format!("failed to delete page edit lock ID {page_edit_lock_id}"),
+                    format!("failed to mark page edit lock ID {page_edit_lock_id} gone"),
                     ErrorType::Page,
                 )
             })?;
@@ -363,7 +401,7 @@ impl PageEditLockService {
         let rows = Self::conflicting_live_rows(ctx, page_id, mode, section_index).await?;
 
         for row in rows {
-            Self::delete_by_id(ctx, row.page_edit_lock_id).await?;
+            Self::mark_gone_by_id(ctx, row.page_edit_lock_id).await?;
         }
 
         Ok(())
@@ -495,6 +533,14 @@ fn new_lock_secret() -> String {
 
 pub(crate) fn is_live(row: &PageEditLockModel, now: OffsetDateTime) -> bool {
     row.expires_at > now
+}
+
+pub(crate) fn is_gone(row: &PageEditLockModel) -> bool {
+    row.expires_at == GONE_SENTINEL
+}
+
+pub(crate) fn is_expired_present(row: &PageEditLockModel, now: OffsetDateTime) -> bool {
+    !is_live(row, now) && !is_gone(row)
 }
 
 pub(crate) fn any_live_lock_from_other_user(

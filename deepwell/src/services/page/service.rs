@@ -915,7 +915,7 @@ WHERE page.site_id = $1
                 .or_raise(make_error)?;
 
         if let Some(row_id) = decision.release_row_id {
-            PageEditLockService::delete_by_id(ctx, row_id)
+            PageEditLockService::mark_gone_by_id(ctx, row_id)
                 .await
                 .or_raise(make_error)?;
         }
@@ -1043,19 +1043,6 @@ WHERE page.site_id = $1
                 ));
             }
 
-            if lease.mode == PageEditLockMode::Page
-                && presented_revision_id != last_revision.revision_id
-            {
-                bail!(Error::new(
-                    format!(
-                        "last revision verification failed, actual last revision ID {}, \
-                         but user passed in ID {}",
-                        last_revision.revision_id, presented_revision_id,
-                    ),
-                    ErrorType::NotLatestRevisionId,
-                ));
-            }
-
             let conflict = rows.iter().any(|other| {
                 other.page_edit_lock_id != row.page_edit_lock_id
                     && page_edit_lock::is_live(other, now)
@@ -1083,50 +1070,60 @@ WHERE page.site_id = $1
             });
         }
 
-        let Some(row) = named.filter(|row| {
-            row.lock_secret == lease.lock_secret
-                && row.user_id == user_id
-                && !page_edit_lock::is_live(row, now)
-        }) else {
+        let Some(row) = named else {
+            let global = PageEditLockService::find_by_lock_id(ctx, lease.lock_id).await?;
+            if global.is_some() {
+                bail!(Error::new(
+                    format!(
+                        "page edit lock {} does not belong to page ID {}",
+                        lease.lock_id, page_id,
+                    ),
+                    ErrorType::PageEditLockConflict,
+                ));
+            }
+
             bail!(Error::new(
                 format!(
-                    "page edit lock {} is not an expired lock held by user ID {} on page ID {}",
-                    lease.lock_id, user_id, page_id,
+                    "page edit lock {} is not a known lease for page ID {}",
+                    lease.lock_id, page_id,
                 ),
                 ErrorType::PageEditLockConflict,
             ));
         };
 
-        let moved =
-            Self::source_moved_after(ctx, page_id, Some(presented_revision_id)).await?;
-
-        if moved {
+        if row.lock_secret != lease.lock_secret || row.user_id != user_id {
             bail!(Error::new(
                 format!(
-                    "last revision verification failed, actual last revision ID {}, \
-                     but user passed in ID {}",
-                    last_revision.revision_id, presented_revision_id,
+                    "page edit lock {} is not a valid lock held by user ID {} on page ID {}",
+                    lease.lock_id, user_id, page_id,
                 ),
-                ErrorType::NotLatestRevisionId,
+                ErrorType::PageEditLockConflict,
             ));
         }
 
-        let lease_moved = Self::lease_base_moved(
+        let row_gone = page_edit_lock::is_gone(row);
+        let base_revision_id = if row_gone {
+            Some(presented_revision_id)
+        } else {
+            row.base_revision_id
+        };
+
+        let moved = Self::lease_base_moved(
             ctx,
             page_id,
-            row.base_revision_id,
+            base_revision_id,
             row.mode,
             row.section_index,
             last_revision,
         )
         .await?;
 
-        if lease_moved {
+        if moved {
             bail!(Error::new(
                 format!(
                     "last revision verification failed, the source changed after \
                      edit lock {} took its base at revision ID {:?}",
-                    lease.lock_id, row.base_revision_id,
+                    lease.lock_id, base_revision_id,
                 ),
                 ErrorType::NotLatestRevisionId,
             ));
@@ -1135,8 +1132,8 @@ WHERE page.site_id = $1
         let conflict = rows.iter().any(|other| {
             page_edit_lock::is_live(other, now)
                 && page_edit_lock::modes_conflict(
-                    lease.mode,
-                    lease.section_index,
+                    row.mode,
+                    row.section_index,
                     other.mode,
                     other.section_index,
                 )
@@ -1153,13 +1150,9 @@ WHERE page.site_id = $1
             ));
         }
 
-        let release_row_id = named
-            .filter(|row| !page_edit_lock::is_live(row, now))
-            .map(|row| row.page_edit_lock_id);
-
         Ok(LeaseSaveDecision {
             lock_recreated: true,
-            release_row_id,
+            release_row_id: Some(row.page_edit_lock_id),
         })
     }
 
@@ -1173,7 +1166,7 @@ WHERE page.site_id = $1
     ) -> Result<bool> {
         match mode {
             PageEditLockMode::Page => {
-                Self::revision_exists_after(ctx, page_id, base_revision_id).await
+                Self::source_moved_after(ctx, page_id, base_revision_id).await
             }
             PageEditLockMode::Append => Ok(false),
             PageEditLockMode::Section => {
@@ -1187,45 +1180,6 @@ WHERE page.site_id = $1
                 .await
             }
         }
-    }
-
-    async fn revision_exists_after(
-        ctx: &ServiceContext<'_>,
-        page_id: i64,
-        base_revision_id: Option<i64>,
-    ) -> Result<bool> {
-        let Some(base_revision_id) = base_revision_id else {
-            return Ok(false);
-        };
-
-        let txn = ctx.transaction();
-        let make_error = || {
-            Error::new(
-                format!("failed to check revisions after ID {base_revision_id}"),
-                ErrorType::PageRevision,
-            )
-        };
-
-        let base = PageRevisionService::get_direct_optional(ctx, base_revision_id)
-            .await
-            .or_raise(make_error)?;
-
-        let Some(base) = base else {
-            return Ok(true);
-        };
-
-        if base.page_id != page_id {
-            return Ok(true);
-        }
-
-        let newer = PageRevision::find()
-            .filter(page_revision::Column::PageId.eq(page_id))
-            .filter(page_revision::Column::RevisionNumber.gt(base.revision_number))
-            .one(txn)
-            .await
-            .or_raise(make_error)?;
-
-        Ok(newer.is_some())
     }
 
     async fn source_moved_after(
