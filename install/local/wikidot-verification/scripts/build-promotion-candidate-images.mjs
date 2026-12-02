@@ -141,6 +141,7 @@ async function dockerBuildImage({role, dockerfile, context, build_args: buildArg
       "--label", `com.rokurolize.wikijump.ftml_sha=${sourceIdentity.ftml_sha}`,
       "--label", "com.rokurolize.wikijump.profile=production-build",
       "--output", "type=image,compression=uncompressed",
+      "--provenance=false",
       ...buildArgs.flatMap((value) => ["--build-arg", value]),
       ...(role === "deepwell" || role === "framerail"
         ? ["--build-arg", `WIKIJUMP_GIT_COMMIT=${sourceIdentity.wikijump_commit}`]
@@ -218,6 +219,7 @@ export async function relabelReusedImage(role, baseImageId, sourceIdentity, {
       "--label", `com.rokurolize.wikijump.ftml_sha=${sourceIdentity.ftml_sha}`,
       "--label", "com.rokurolize.wikijump.profile=production-build",
       "--output", "type=image,compression=uncompressed",
+      "--provenance=false",
       ...(tag ? ["--tag", tag] : []),
       "--iidfile", iidfile,
       temporary,
