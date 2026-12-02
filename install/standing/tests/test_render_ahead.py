@@ -5,6 +5,8 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -77,6 +79,59 @@ class RenderAheadRuntimeTest(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             RENDER_AHEAD.config_mount({"Mounts": []})
+
+    def test_render_database_url_disables_parallel_workers(self) -> None:
+        url = "postgres://wikijump:secret@127.0.0.1:5432/wikijump?hostaddr=::1"
+        updated = RENDER_AHEAD.database_url_without_parallel_workers(url)
+        self.assertTrue(
+            updated.startswith("postgres://wikijump:secret@127.0.0.1:5432/wikijump?")
+        )
+        self.assertIn("hostaddr=::1", updated)
+        self.assertIn("options%5Bmax_parallel_workers_per_gather%5D=0", updated)
+        self.assertEqual(RENDER_AHEAD.database_url_without_parallel_workers(updated), updated)
+
+    def test_render_database_url_overrides_an_existing_parallel_worker_setting(self) -> None:
+        url = (
+            "postgres://wikijump/db?options%5Bmax_parallel_workers_per_gather%5D=2"
+            "&hostaddr=::1"
+        )
+        updated = RENDER_AHEAD.database_url_without_parallel_workers(url)
+        self.assertLess(
+            updated.index("options%5Bmax_parallel_workers_per_gather%5D=2"),
+            updated.index("options%5Bmax_parallel_workers_per_gather%5D=0"),
+        )
+
+    def test_render_pass_disables_parallel_workers_in_the_container_environment(self) -> None:
+        captured = {}
+
+        def fake_run(args, **kwargs):
+            env_path = Path(args[args.index("--env-file") + 1])
+            captured["environment"] = env_path.read_text(encoding="utf-8")
+            captured["env_path"] = env_path
+            return subprocess.CompletedProcess(
+                args, 0, stdout='{"action":"render-ahead","dry_run":false}\n', stderr=""
+            )
+
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+            RENDER_AHEAD.subprocess, "run", side_effect=fake_run
+        ):
+            RENDER_AHEAD.render_pass(
+                "sha256:" + "0" * 64,
+                "deepwell",
+                "/srv/config.toml",
+                {
+                    "DATABASE_URL": "postgres://wikijump:secret@127.0.0.1:5432/wikijump?hostaddr=::1",
+                    "REDIS_URL": "redis://cache",
+                },
+                {"DEEPWELL_RENDER_AHEAD_DRY_RUN": "false"},
+                Path(directory) / "render.log",
+            )
+        self.assertIn(
+            "DATABASE_URL=postgres://wikijump:secret@127.0.0.1:5432/wikijump?"
+            "hostaddr=::1&options%5Bmax_parallel_workers_per_gather%5D=0\n",
+            captured["environment"],
+        )
+        self.assertFalse(captured["env_path"].exists())
 
     def test_settings_only_name_not_before_for_a_second_pass(self) -> None:
         first = RENDER_AHEAD.render_ahead_settings(8, 100, None)
