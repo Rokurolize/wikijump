@@ -124,7 +124,7 @@ def untag_candidate_images(candidate_tags: dict[str, str], cwd: Path) -> None:
         if not tag:
             continue
         subprocess.run(
-            ["docker", "rmi", tag],
+            ["docker", "rmi", "--no-prune", tag],
             cwd=cwd,
             check=False,
             text=True,
