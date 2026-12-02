@@ -395,6 +395,56 @@ class PromotionCheckoutTest(unittest.TestCase):
         self.assertEqual(argv[1], str(self.repository / "install" / "standing" / "promote.py"))
         self.assertEqual(argv[2:], ["--source-root", str(self.repository), "--rehearse", "always"])
 
+    def test_run_from_source_root_reexecs_same_path_when_forced(self) -> None:
+        own_root = Path(promote.__file__).resolve().parents[2]
+        with mock.patch.object(promote.os, "execv") as execv:
+            with mock.patch.object(promote.sys, "argv", ["promote.py", "--rehearse", "auto"]):
+                promote.run_from_source_root(own_root, force_reexec=True)
+            executable, argv = execv.call_args.args
+            self.assertEqual(argv[1], str(own_root / "install" / "standing" / "promote.py"))
+            self.assertEqual(argv[2:], ["--source-root", str(own_root), "--rehearse", "auto"])
+
+            execv.reset_mock()
+            with mock.patch.object(promote.sys, "argv", ["promote.py", f"--source-root={own_root}"]):
+                promote.run_from_source_root(own_root, force_reexec=True)
+            executable, argv = execv.call_args.args
+            self.assertEqual(argv[2:], [f"--source-root={own_root}"])
+
+    def test_main_forces_reexec_after_preparing_promotion_checkout(self) -> None:
+        class StopMain(Exception):
+            pass
+
+        with (
+            mock.patch.object(
+                promote,
+                "parse_args",
+                return_value=type("Args", (), {"source_root": None})(),
+            ),
+            mock.patch.object(
+                promote, "prepare_promotion_checkout", return_value=self.checkout
+            ),
+            mock.patch.object(
+                promote, "run_from_source_root", side_effect=StopMain()
+            ) as reexec,
+        ):
+            with self.assertRaises(StopMain):
+                promote.main()
+        reexec.assert_called_once_with(self.checkout, force_reexec=True)
+
+        with (
+            mock.patch.object(
+                promote,
+                "parse_args",
+                return_value=type("Args", (), {"source_root": self.repository})(),
+            ),
+            mock.patch.object(
+                promote, "run_from_source_root", side_effect=StopMain()
+            ) as reexec,
+        ):
+            with self.assertRaises(StopMain):
+                promote.main()
+        reexec.assert_called_once_with(self.repository.resolve())
+
 
 class SavedPageStalenessTest(unittest.TestCase):
     def query(self, *args):

@@ -1105,14 +1105,17 @@ def prepare_promotion_checkout(repository: Path, checkout: Path) -> Path:
     return checkout
 
 
-def run_from_source_root(source_root: Path) -> None:
+def run_from_source_root(source_root: Path, *, force_reexec: bool = False) -> None:
     """Re-run this command from the promoted source's own promote.py, so the
     orchestrator is the one that source ships."""
     own = source_root / "install" / "standing" / "promote.py"
-    if Path(__file__).resolve() == own.resolve():
+    if not force_reexec and Path(__file__).resolve() == own.resolve():
         return
     arguments = [argument for argument in sys.argv[1:]]
-    if "--source-root" not in arguments:
+    if not any(
+        argument == "--source-root" or argument.startswith("--source-root=")
+        for argument in arguments
+    ):
         arguments = ["--source-root", str(source_root), *arguments]
     os.execv(sys.executable, [sys.executable, str(own), *arguments])
 
@@ -1160,9 +1163,10 @@ def main() -> int:
         source_root = prepare_promotion_checkout(
             Path(__file__).resolve().parents[2], state_root() / "promotion-checkout"
         )
+        run_from_source_root(source_root, force_reexec=True)
     else:
         source_root = args.source_root.resolve()
-    run_from_source_root(source_root)
+        run_from_source_root(source_root)
     runtime_home = args.runtime_home.resolve()
     override_file = source_root / "install" / "standing" / "refresh.compose.yaml"
     stages = Stages()
