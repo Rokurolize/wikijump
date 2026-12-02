@@ -6,9 +6,9 @@
 
   let { data }: { data: PageProps["data"] } = $props()
 
-  type CategoryKey = "general" | "page_categories"
+  type CategoryKey = "general" | "page_categories" | "bans"
 
-  const ALL_CATEGORIES: CategoryKey[] = ["general", "page_categories"]
+  const ALL_CATEGORIES: CategoryKey[] = ["general", "page_categories", "bans"]
 
   let exportCategories = $state<CategoryKey[]>([...ALL_CATEGORIES])
   let importCategories = $state<CategoryKey[]>([...ALL_CATEGORIES])
@@ -32,13 +32,17 @@
 
   function categoryLabel(category: CategoryKey): string {
     if (category === "general") return label("admin-settings-transfer.category-general")
-    return label("admin-settings-transfer.category-page-categories")
+    if (category === "page_categories") {
+      return label("admin-settings-transfer.category-page-categories")
+    }
+    return label("admin-settings-transfer.category-bans")
   }
 
   function toggleExportCategory(category: CategoryKey, checked: boolean) {
     if (checked) {
-      if (!exportCategories.includes(category))
+      if (!exportCategories.includes(category)) {
         exportCategories = [...exportCategories, category]
+      }
     } else {
       exportCategories = exportCategories.filter((value) => value !== category)
     }
@@ -46,8 +50,9 @@
 
   function toggleImportCategory(category: CategoryKey, checked: boolean) {
     if (checked) {
-      if (!importCategories.includes(category))
+      if (!importCategories.includes(category)) {
         importCategories = [...importCategories, category]
+      }
     } else {
       importCategories = importCategories.filter((value) => value !== category)
     }
@@ -76,6 +81,7 @@
       const detected: CategoryKey[] = []
       if (/^\[general\]/mu.test(text)) detected.push("general")
       if (/^\[\[page_categories\]\]/mu.test(text)) detected.push("page_categories")
+      if (/^\[\[bans\]\]/mu.test(text)) detected.push("bans")
       detectedCategories = detected
       if (detected.length > 0) importCategories = detected
     } catch {
@@ -259,7 +265,7 @@
             <p class="settings-transfer-error" role="alert">
               {label("admin-settings-transfer.import-failed")}
               {#if importResult.failed_category}
-                {" "}({importResult.failed_category}{importResult.failed_field
+                ({importResult.failed_category}{importResult.failed_field
                   ? `: ${importResult.failed_field}`
                   : ""})
               {/if}

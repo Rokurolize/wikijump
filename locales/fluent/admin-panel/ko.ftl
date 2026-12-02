@@ -194,6 +194,7 @@ admin-settings-transfer =
   .download-snapshot = 가져오기 전 스냅샷 다운로드
   .category-general = 일반 사이트 설정
   .category-page-categories = 페이지 범주
+  .category-bans = 차단
   .category-not-in-file = 파일에 없음
   .error-no-categories = 파일에 있는 범주를 하나 이상 선택하세요.
   .error-import-failed = 설정 가져오기를 완료할 수 없습니다.

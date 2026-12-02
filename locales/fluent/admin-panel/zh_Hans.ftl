@@ -194,6 +194,7 @@ admin-settings-transfer =
   .download-snapshot = 下载导入前快照
   .category-general = 常规站点设置
   .category-page-categories = 页面类别
+  .category-bans = 封禁
   .category-not-in-file = 文件中不存在
   .error-no-categories = 请至少选择文件中存在的一个类别。
   .error-import-failed = 无法完成设置导入。

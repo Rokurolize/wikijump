@@ -83,11 +83,18 @@ async fn grant_site_edit(runner: &TestRunner, site_id: i64, user_id: i64, n: u64
             site_id,
             role_reference: Reference::Id(role.role_id),
             expected_role_revision: role.revision,
-            new_permissions: vec![Permission {
-                resource_type: Resource::Site,
-                resource_category: None,
-                action: Action::Edit,
-            }],
+            new_permissions: vec![
+                Permission {
+                    resource_type: Resource::Site,
+                    resource_category: None,
+                    action: Action::Edit,
+                },
+                Permission {
+                    resource_type: Resource::Role,
+                    resource_category: None,
+                    action: Action::Assign,
+                },
+            ],
             cascade_removals: false,
             updating_user_id: SYSTEM_USER_ID,
             ip_address: common::IP_ADDRESS,
@@ -458,4 +465,302 @@ async fn settings_transfer_import_is_all_or_nothing() {
     let after = run_endpoint!(runner, site_get, json!({"site": site_id})).expect("site");
     assert_eq!(after.site.tagline, "original-tagline");
     assert_eq!(after.site.name, format!("Settings Transfer Atomic {n}"));
+}
+
+#[tokio::test]
+async fn settings_transfer_bans_round_trip() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    let banned_user = create_actor(&runner, n, "banned").await;
+    set_actor(&mut runner, actor);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("settings-xfer-bans-{n}"),
+            "name": format!("Settings Transfer Bans {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_id = site.site_id;
+    grant_site_edit(&runner, site_id, actor, n).await;
+
+    run_endpoint!(
+        runner,
+        site_ban_set,
+        json!({
+            "site_id": site_id,
+            "user_id": banned_user,
+            "created_by": actor,
+            "metadata": {
+                "banned_until": null,
+                "public_reason": "public-reason",
+                "private_reason": "private-reason",
+            },
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let export = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_id,
+            "categories": ["bans"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let export_bytes: Vec<u8> = export.document.clone().into();
+    let export_text = String::from_utf8(export_bytes.clone()).expect("utf8 toml");
+    assert!(export_text.contains("[[bans]]"));
+    assert!(export_text.contains("user_slug"));
+    assert!(export_text.contains("public-reason"));
+    assert!(export_text.contains("private-reason"));
+
+    run_endpoint!(
+        runner,
+        site_ban_remove,
+        json!({
+            "site_id": site_id,
+            "user_id": banned_user,
+            "removed_by": actor,
+            "reason": "clear for import test",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let ban_after_remove = run_endpoint!(
+        runner,
+        site_ban_get,
+        json!({
+            "site_id": site_id,
+            "user_id": banned_user,
+        }),
+    );
+    assert!(
+        ban_after_remove.is_none(),
+        "ban should be removed before import"
+    );
+
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(&export_bytes),
+            "categories": ["bans"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import.error.is_none(),
+        "bans import should succeed: {:?}",
+        import.error
+    );
+    assert_eq!(import.applied_categories, vec![String::from("bans")]);
+
+    let reexport = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_id,
+            "categories": ["bans"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let reexport_text =
+        String::from_utf8(reexport.document.clone().into()).expect("utf8 toml");
+    assert!(reexport_text.contains("[[bans]]"));
+    assert!(reexport_text.contains("public-reason"));
+    assert!(reexport_text.contains("private-reason"));
+}
+
+#[tokio::test]
+async fn settings_transfer_bans_unresolvable_user_fails_with_snapshot() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    let banned_user = create_actor(&runner, n, "banned").await;
+    set_actor(&mut runner, actor);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("settings-xfer-bans-fail-{n}"),
+            "name": format!("Settings Transfer Bans Fail {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_id = site.site_id;
+    grant_site_edit(&runner, site_id, actor, n).await;
+
+    run_endpoint!(
+        runner,
+        site_ban_set,
+        json!({
+            "site_id": site_id,
+            "user_id": banned_user,
+            "created_by": actor,
+            "metadata": {
+                "banned_until": null,
+                "public_reason": "existing-public",
+                "private_reason": "existing-private",
+            },
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let banned_user_info =
+        run_endpoint!(runner, user_get, json!({"user": banned_user})).expect("user");
+    let banned_slug = banned_user_info
+        .user
+        .unwrap_wikijump()
+        .expect("wikijump user")
+        .slug
+        .clone();
+
+    let bad_doc = format!(
+        "format = \"wikijump-site-settings\"\nversion = 1\n\n[[bans]]\nuser_slug = \"{banned_slug}\"\npublic_reason = \"new-public\"\nprivate_reason = \"new-private\"\n\n[[bans]]\nuser_slug = \"no-such-user-{n}\"\npublic_reason = \"bad\"\nprivate_reason = \"bad\"\n"
+    );
+
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(bad_doc.as_bytes()),
+            "categories": ["bans"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    assert!(import.error.is_some(), "import should fail");
+    assert_eq!(import.applied_categories.len(), 0);
+    assert_eq!(import.failed_category.as_deref(), Some("bans"));
+    assert_eq!(import.failed_field.as_deref(), Some("user_slug"));
+    let snapshot: Vec<u8> = import.snapshot.clone().into();
+    let snapshot_text = String::from_utf8(snapshot).expect("snapshot utf8");
+    assert!(snapshot_text.contains("[[bans]]"));
+    assert!(snapshot_text.contains(&banned_slug));
+
+    let reexport = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_id,
+            "categories": ["bans"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let reexport_text =
+        String::from_utf8(reexport.document.clone().into()).expect("utf8 toml");
+    assert!(reexport_text.contains("existing-public"));
+    assert!(reexport_text.contains("existing-private"));
+    assert!(
+        !reexport_text.contains("new-public"),
+        "partial ban state must not be applied"
+    );
+}
+
+#[tokio::test]
+async fn settings_transfer_bans_duplicate_replaces_existing() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    let banned_user = create_actor(&runner, n, "banned").await;
+    set_actor(&mut runner, actor);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("settings-xfer-bans-dup-{n}"),
+            "name": format!("Settings Transfer Bans Dup {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_id = site.site_id;
+    grant_site_edit(&runner, site_id, actor, n).await;
+
+    run_endpoint!(
+        runner,
+        site_ban_set,
+        json!({
+            "site_id": site_id,
+            "user_id": banned_user,
+            "created_by": actor,
+            "metadata": {
+                "banned_until": null,
+                "public_reason": "old-public",
+                "private_reason": "old-private",
+            },
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let banned_user_info =
+        run_endpoint!(runner, user_get, json!({"user": banned_user})).expect("user");
+    let banned_slug = banned_user_info
+        .user
+        .unwrap_wikijump()
+        .expect("wikijump user")
+        .slug
+        .clone();
+
+    let doc = format!(
+        "format = \"wikijump-site-settings\"\nversion = 1\n\n[[bans]]\nuser_slug = \"{banned_slug}\"\npublic_reason = \"new-public\"\nprivate_reason = \"new-private\"\n"
+    );
+
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(doc.as_bytes()),
+            "categories": ["bans"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import.error.is_none(),
+        "duplicate replace import should succeed: {:?}",
+        import.error
+    );
+
+    let reexport = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_id,
+            "categories": ["bans"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let reexport_text =
+        String::from_utf8(reexport.document.clone().into()).expect("utf8 toml");
+    assert!(reexport_text.contains("new-public"));
+    assert!(reexport_text.contains("new-private"));
+    assert!(!reexport_text.contains("old-public"));
+    assert!(!reexport_text.contains("old-private"));
 }
