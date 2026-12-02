@@ -34,14 +34,13 @@ Read every result with the pstack `/statechart` skill. For a violation, it turns
 State counts are the stable part. Durations vary.
 
 ```
-PASS  member (4512 distinct states found)
+PASS  member (3108 distinct states found)
 EXPECTED-FAIL member-joined (2 distinct states found)
 Error: Invariant NeverJoined is violated.
-EXPECTED-FAIL member-banned (8 distinct states found)
+EXPECTED-FAIL member-banned (6 distinct states found)
 Error: Invariant NeverBanned is violated.
-EXPECTED-FAIL member-grants (6 distinct states found)
-Error: Invariant RemoveRevokesGrants is violated.
-EXPECTED-FAIL member-replacement (483 distinct states found)
+PASS  member-grants (3108 distinct states found)
+EXPECTED-FAIL member-replacement (357 distinct states found)
 Error: Invariant ReplacementRemoved is violated.
 PASS  forest (4235 distinct states found)
 EXPECTED-FAIL forest-flat (11 distinct states found)
@@ -50,7 +49,7 @@ EXPECTED-FAIL forest-empty (2 distinct states found)
 Error: Invariant StaysEmpty is violated.
 ```
 
-The joined, banned, grants, replacement, flat, and empty lines are witnesses. They fail because those steps are reachable, so the passes above are not empty. `RemoveRevokesGrants` fails because removing a membership leaves live role grants. That is the current `membership_remove` behavior, recorded in `install/local/formal/membership-moderation/FINDINGS.md`. Leave `ActiveBanClearsGrants` as written.
+The joined, banned, replacement, flat, and empty lines are witnesses. They fail because those steps are reachable, so the passes above are not empty. `RemoveRevokesGrants` used to fail because removing a membership left live role grants; `remove_site_member` now revokes the user's live roles on that site, so `member-grants` passes, and the former `install/local/formal/membership-moderation/FINDINGS.md` is deleted. Leave `ActiveBanClearsGrants` as written.
 
 There is no product finding in the pass list. `member-replacement` runs only while `CleanupCurrentOnly` is true. A source edit that turns a pass guard off fails the `member` or `forest` line.
 
@@ -67,7 +66,7 @@ Two specs. `MembershipBan.tla` is one user on one site, with membership, one inv
 | `Observe` then `Lift`, `CleanupCurrentOnly` | `lift_expired_site_ban_if_current` returns without an update when `banned_until > now().date()`. Otherwise it updates the observed `relation_id` only when `overwritten_at` and `deleted_at` are null, and zero rows is not a lift. |
 | `InviteOnce` | `email_invitation_row` selects `accepted = FALSE`. |
 | `ReviewOnce` | `review_application` rejects a status other than `Pending`. |
-| `RemoveMember` | `remove_site_member` drops the membership and does not revoke roles. |
+| `RemoveMember` | `remove_site_member` drops the membership and revokes the user's live roles on that site. |
 | `ActiveBanClearsMember` | An active ban row implies `member` is false. |
 | `ActiveBanClearsGrants` | An active ban row implies the live grant set is empty. |
 | `MemberOnlyByAccept` | `member` is true only with cause `self`, `password`, `review`, or `invite`. |
@@ -83,9 +82,9 @@ Two specs. `MembershipBan.tla` is one user on one site, with membership, one inv
 - **One user and one site.** Two ban row ids. Accept, remove, grant, ban, unban, and one observed lift are one database transaction each. A crash between the membership delete and the role revoke inside `create_site_ban` is not modeled. They commit together.
 - **Accept paths in the model.** Self-join, site password, reviewer accept, and one email invitation. `CreatedSite` and `Imported` are not in the model. Neither is `carry_over_site_bans`.
 - **Not in the membership model.** The renderer action fingerprint, throttles, the invitation email match, application decline, and the `actor_state` quirk that keeps a removed member pending. `join` and `submit_password` also refuse a ban before `create_site_member`. The constant is the `check_site_ban` call inside `create_site_member`, which every accept path reaches.
-- **Calendar.** A row is either enforcing or expired. The model does not include the expiry date where `>= today` and `> today` disagree. See FINDINGS.md.
+- **Calendar.** A row is either enforcing or expired. The model does not include the expiry date where `>= today` and `> today` disagree; the extractor pins both guards in `deepwell/src/services/relation/site_ban.rs` (the `>=` active-ban guard and the distinct `>` lift-expired guard), and no product defect is asserted for the boundary.
 - **Role forest.** Three roles and the permission bits `p` and `q`. Category-scoped permissions, virtual roles, grant expiry by time, and the permission cache fence are not in this spec. Ban clearing of grants is in `MembershipBan.tla`, not in the forest.
-- **Removal.** `RemoveRevokesGrants` is a witness that membership removal leaves grants. It is not a pass invariant.
+- **Removal.** `RemoveRevokesGrants` is a pass invariant: membership removal revokes the user's live roles on that site.
 
 ## Did my change touch the verified code?
 
@@ -114,7 +113,7 @@ If this lists anything, run the check.
 
 - **A new FAIL on `member`:** compare `BanBlocksCreate`, `BanClearsMember`, `BanClearsRoles`, `GrantBlockedByBan`, `CleanupCurrentOnly`, `InviteOnce`, and `ReviewOnce` with the code. If your edit dropped `check_site_ban`, stopped clearing membership or roles on an active ban, dropped the current-row filter, or let a used invitation or a reviewed application through again, the code broke the promise. Fix the code, not the model.
 - **A new FAIL on `forest`:** `ParentEditGuard`, `ChildEditGuard`, `CascadeRemoves`, `ReparentCycleGuard`, `ReparentSubsetGuard`, `ReparentLiveParent`, or `DeleteKeepsLiveParent` changed. A child has a permission its parent lacks, the parent map cycles, or a live role points at a deleted parent. Fix the code, not the model.
-- **`member-grants` starts passing:** membership removal now revokes live roles. Move that witness off the expected-fail list and say so.
+- **A new FAIL on `member-grants`:** membership removal no longer revokes live roles. A removed member keeps a live role. Fix the code, not the model.
 - **MODEL DRIFT:** an anchor moved, was renamed, or was duplicated. Open the named file and line. If the behavior is unchanged and only the text moved, update the anchor in `extract.py`. If the behavior changed, extend the model before trusting any result.
 - **A FAIL that does not match the code:** if a TLC step is impossible in the real code, the model is wrong. Fix the spec, and say so in the change.
 - **`/statechart`:** use it on the TLC log. Do not copy its command lines into this skill. They move between releases.

@@ -23,7 +23,7 @@ The check needs Java 11+ and Python 3, and runs in about a minute. It downloads 
 
 Exit codes:
 
-- **0**: the pass invariants hold, the witnesses that must fail do fail, and the three known findings still fail with their trace shapes.
+- **0**: the pass invariants hold, and the witnesses that must fail do fail. There are no known findings: `alias-site`, `vote-recast`, and `parent-live` all pass on the current source.
 - **1**: TLC found a new violation, or a witness that must fail did not fail.
 - **2**: the source drifted from the anchors (`MODEL DRIFT: ...`) or the toolchain is missing.
 
@@ -37,9 +37,7 @@ State counts are the stable part. Durations vary.
 PASS  alias-user (80 distinct states found)
 EXPECTED-FAIL alias-aliased (3 distinct states found)
 Error: Invariant NeverAliased is violated.
-EXPECTED-FAIL alias-site (2 distinct states found)
-Error: Invariant OneOwner is violated.
-site slug collision ok
+PASS  alias-site (80 distinct states found)
 PASS  discussion (15 distinct states found)
 EXPECTED-FAIL discussion-bound (2 distinct states found)
 Error: Invariant NeverBound is violated.
@@ -48,25 +46,21 @@ Error: Invariant NeverRejected is violated.
 PASS  revision (82 distinct states found)
 EXPECTED-FAIL revision-race (17 distinct states found)
 Error: Invariant NoRejection is violated.
-PASS  vote (61 distinct states found)
+PASS  vote (43 distinct states found)
 EXPECTED-FAIL vote-cast (2 distinct states found)
 Error: Invariant NeverCast is violated.
 EXPECTED-FAIL vote-disabled (5 distinct states found)
 Error: Invariant NeverDisabled is violated.
-EXPECTED-FAIL vote-recast (13 distinct states found)
-Error: Invariant DisabledStays is violated.
-disabled vote recast ok
-PASS  parent-guard (9362 distinct states found)
+PASS  vote-recast (43 distinct states found)
+PASS  parent-guard (9236 distinct states found)
 EXPECTED-FAIL parent-reject (8 distinct states found)
 Error: Invariant NeverRejected is violated.
-EXPECTED-FAIL parent-live (2337 distinct states found)
-Error: Invariant LiveAcyclic is violated.
-restore closes a cycle ok
+PASS  parent-live (9236 distinct states found)
 ```
 
-`alias-aliased`, `discussion-bound`, `discussion-block`, `revision-race`, `vote-cast`, `vote-disabled`, and `parent-reject` are witnesses. They fail because those steps are reachable, so the passes above are not empty. `alias-site`, `vote-recast`, and `parent-live` are findings in the current code, recorded in `install/local/formal/content-graph/FINDINGS.md`. Do not weaken `OneOwner`, `DisabledStays`, or `LiveAcyclic` to make them pass.
+`alias-aliased`, `discussion-bound`, `discussion-block`, `revision-race`, `vote-cast`, `vote-disabled`, and `parent-reject` are witnesses. They fail because those steps are reachable, so the passes above are not empty. `alias-site`, `vote-recast`, and `parent-live` used to be findings; they pass on the current source (the site slug index, the disabled-vote return in `add`, and the cycle check on restore closed them), and the former `install/local/formal/content-graph/FINDINGS.md` is deleted. Do not weaken `OneOwner`, `DisabledStays`, or `LiveAcyclic` to make them pass.
 
-`alias-site` is an expected failure while `DirectUnique` is false on `alias-site.cfg`. `vote-recast` is an expected failure while `RecastKeepsDisabled` is false. `parent-live` is an expected failure while `RestoreRechecks` is false, `CheckLiveCycle` is true, and `CheckLiveOnly` is true. A source edit that flips one of those guards moves that line to a pass, or fails the pass line.
+`alias-site` passes while `DirectUnique` is true on `alias-site.cfg`. `vote-recast` passes while `RecastKeepsDisabled` is true. `parent-live` passes while `RestoreRechecks` is true, `CheckLiveCycle` is true, and `CheckLiveOnly` is true. A source edit that flips one of those guards fails that line instead.
 
 ## What the model is
 
@@ -75,7 +69,7 @@ Five specs, one promise each. `extract.py` reads the anchors on every run and wr
 | Model element | Code |
 | --- | --- |
 | `Rename` then commit | `UserService::update_name` and `SiteService::update` / `update_slug`. The deferred alias is `AliasService::create_for_pending_target_rename`. The slug assignment is `model.slug = Set(new_slug` in the same transaction. |
-| `DirectUnique` | True for users while `user_slug_active_unique_idx` is `ON "user" (slug) WHERE deleted_at IS NULL`. False for sites while no migration has `ON site (slug) WHERE deleted_at IS NULL`. `UNIQUE (slug, deleted_at)` does not count. |
+| `DirectUnique` | True for users while `user_slug_active_unique_idx` is `ON "user" (slug) WHERE deleted_at IS NULL`, and true for sites since `20261105040000_site_slug_active_unique.sql` added the matching index on `site (slug)`. `UNIQUE (slug, deleted_at)` does not count. |
 | `RejectForeignAlias` | True while `update_name` bails on `alias.target_id != user.user_id`. False for sites, because `update_slug` swaps any alias it finds. |
 | `RenameMovesDirect` | True while the rename function assigns `model.slug` before the transaction commits. |
 | `OneOwner` | No two identities share a direct slug, and no slug is both a direct slug and an alias. |
@@ -90,13 +84,13 @@ Five specs, one promise each. `extract.py` reads the anchors on every run and wr
 | `OneSuccessor`, `LatestIsTip`, `Dense` | Each number above 0 has at most one row, the tip is the greatest number, and `0..tip` has no gaps. Revision 0 is the initial row. |
 | `Add`, `Disable`, `Enable`, `Remove` | `VoteService::add`, `action`, and `remove`. A value change sets `deleted_at` and inserts a new row. |
 | `ScoreIgnoresDisabled` | True while `ScoreService::build_condition` filters `DeletedAt.is_null()` and `DisabledAt.is_null()`. |
-| `RecastKeepsDisabled` | True only if `add` returns on `disabled_at.is_some()` before the tombstone. It is false in the current source. |
+| `RecastKeepsDisabled` | True only if `add` returns on `disabled_at.is_some()` before the tombstone, which the current source does. |
 | `ScoreFollows` | The stored score is the current value, or 0 when the vote is absent or disabled. |
 | `DisabledStays` | A current vote was not disabled earlier, or a moderator enable has run since. |
 | `Create`, `Add`, `RejectAdd`, `Remove`, `Delete`, `Restore` | `ParentService::create` and `remove`, `PageRevisionService::create_tombstone` and `create_resurrection`, and `PageService::restore`. |
 | `CheckLiveCycle` | True while `create` calls `check_cycle` and bails on `if cyclic`. |
 | `CheckLiveOnly` | True while `get_parents_multi` calls `retain_live_edges`. |
-| `RestoreRechecks` | True only if `create_resurrection` or `PageService::restore` calls `check_cycle`. It is false in the current source. `outdate_parents` does not delete `page_parent` rows. |
+| `RestoreRechecks` | True only if `create_resurrection` or `PageService::restore` calls `check_cycle`; `PageService::restore` does, for each live parent. `outdate_parents` does not delete `page_parent` rows. |
 | `LiveAcyclic` | The edges whose endpoints are both live contain no cycle. |
 | `NoCycleWithoutRestore` | The live graph is acyclic in every state where no page has been restored. |
 
@@ -152,13 +146,13 @@ If this lists anything, run the check.
 ## Reading a result
 
 - **A new FAIL on `alias-user`:** `DirectUnique` or `RenameMovesDirect` changed for users. Two live users share a slug, or a rename left the old slug as both the direct row and an alias. Fix the code, not the model.
-- **`alias-site` starts passing:** a migration added `ON site (slug) WHERE deleted_at IS NULL`, or `update_slug` now rejects a live slug before commit. Move `OneOwner` to the pass list for the site run, set the finding aside, and say so.
+- **A new FAIL on `alias-site`:** the site slug index is gone, or `update_slug` now accepts a live slug before commit. Two live sites share a slug. Fix the code, not the model.
 - **A new FAIL on `discussion`:** `UniquePageId` or `CrossPageRejected` changed. A second thread occupied the page id, or the pointer names a different thread than the occupant. Fix the code, not the model.
 - **A new FAIL on `revision`:** `UniqueRevision` changed, or `latest_revision_id` moved off the insert. Two rows share a revision number. Fix the code, not the model.
 - **A new FAIL on `vote`:** `ScoreIgnoresDisabled` changed. A disabled vote still contributes its value. Fix the code, not the model.
-- **`vote-recast` starts passing:** `add` returns when `disabled_at.is_some()` before it tombstones the row. `get_optional` must still return that row so `action` can enable it. Move `DisabledStays` to the pass list, set the finding aside, and say so.
+- **A new FAIL on `vote-recast`:** `add` no longer returns when `disabled_at.is_some()` before it tombstones the row. A disabled vote starts counting again without `action(enable)`. Fix the code, not the model.
 - **A new FAIL on `parent-guard`:** `CheckLiveCycle` changed. An add among live pages closed a cycle. Fix the code, not the model.
-- **`parent-live` starts passing:** restore calls `check_cycle`, or `get_parents_multi` no longer drops tombstoned edges before the add. Move `LiveAcyclic` to the pass list, set the finding aside, and say so.
+- **A new FAIL on `parent-live`:** restore no longer calls `check_cycle`, or `get_parents_multi` drops tombstoned edges before the add again. Restoring a page closes a parent cycle. Fix the code, not the model.
 - **MODEL DRIFT:** an anchor moved, was renamed, or was duplicated. Open the named file and line. If the behavior is unchanged and only the text moved, update the anchor in `extract.py`. If the behavior changed, extend the model before trusting any result.
 - **A FAIL that does not match the code:** if a TLC step is impossible in the real code, the model is wrong. Fix the spec, and say so in the change.
 - **`/statechart`:** use it on the TLC log. Do not copy its command lines into this skill. They move between releases.

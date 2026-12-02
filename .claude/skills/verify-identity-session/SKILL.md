@@ -55,7 +55,7 @@ Error: Invariant GrantNotBeforeFence is violated.
 permission shape ok: load at fence 0, return allow under a later sample
 ```
 
-The restricted, dead, used, re-register, completed, and revoked lines are witnesses. They fail because those steps are reachable, so the passes above are not empty. `permission-grant` is a finding in the current code, recorded in `install/local/formal/identity-session/FINDINGS.md`. Do not weaken `GrantNotBeforeFence` to make it pass.
+The restricted, dead, used, re-register, completed, and revoked lines are witnesses. They fail because those steps are reachable, so the passes above are not empty. `permission-grant` is a finding in the current code: a reader can still return an allow loaded before the fence it sampled. It was never recorded in a FINDINGS file (`install/local/formal/identity-session/FINDINGS.md` never existed), so this skill is the record until the load moves after the fence sample. Do not weaken `GrantNotBeforeFence` to make it pass.
 
 ## What the model is
 
@@ -87,7 +87,7 @@ Four specs, one promise each. `extract.py` reads the anchors on every run and wr
 | `Bump`, `Drop` | `invalidate_user_for_state` and `invalidate_site_for_state` `INCR` a version, then delete the non-version keys. The model uses one counter because either increment moves the sampled pair. |
 | `StaleSample`, `StaleWrite` | The Lua in `set_user_permission_if_fence_current` writes only when both Redis versions still equal the sampled arguments. The key from `site_user_permission_key` contains `fence.site_version` and `fence.user_version`. |
 | `ReadBeforeFence` | The permission load is still before the fence sample, and the helper does not load permissions again after the sample. |
-| `GrantNotBeforeFence` | A returned allow was read at a version at least the sampled fence. This fails today. See FINDINGS.md. |
+| `GrantNotBeforeFence` | A returned allow was read at a version at least the sampled fence. This fails today; the check's `permission shape ok` line shows the trace shape. |
 | `NoLateStaleWrite` | A writer who sampled an older fence does not write after the bump. |
 | `HitMatchesSample` | A cache hit was stored at the fence the reader sampled. |
 

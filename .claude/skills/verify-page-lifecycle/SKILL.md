@@ -23,7 +23,7 @@ The check needs Java 11+ and Python 3, and runs in about half a minute. It downl
 
 Exit codes:
 
-- **0**: the pass invariants hold, the witnesses that must fail do fail, and the known immediate-rerender finding still fails with its trace shape.
+- **0**: the pass invariants hold, and the witnesses that must fail do fail. There is no known finding: `outbox-immediate` passes on the current source.
 - **1**: TLC found a new violation, or a witness that must fail did not fail.
 - **2**: the source drifted from the anchors (`MODEL DRIFT: ...`) or the toolchain is missing.
 
@@ -42,15 +42,13 @@ Error: Invariant NeverRestored is violated.
 PASS  fresh (307 distinct states found)
 EXPECTED-FAIL fresh-discard (24 distinct states found)
 Error: Invariant NoDiscard is violated.
-PASS  outbox (61 distinct states found)
+PASS  outbox (51 distinct states found)
 EXPECTED-FAIL outbox-rollback (8 distinct states found)
 Error: Invariant NeverRolledBack is violated.
-EXPECTED-FAIL outbox-immediate (18 distinct states found)
-Error: Invariant InvalidateBeforeImmediate is violated.
-immediate shape ok: "imm" "inv"
+PASS  outbox-immediate (51 distinct states found)
 ```
 
-The race, restore, discard, and rollback lines are witnesses. They fail because those steps are reachable, so the passes above are not empty. `outbox-immediate` is a finding in the current code, recorded in `install/local/formal/page-lifecycle/FINDINGS.md`. Do not weaken `InvalidateBeforeImmediate` to make it pass.
+The race, restore, discard, and rollback lines are witnesses. They fail because those steps are reachable, so the passes above are not empty. `outbox-immediate` used to be a finding; it passes on the current source (the invalidation insert now splits on `RerenderPageImmediate` too), and the former `install/local/formal/page-lifecycle/FINDINGS.md` is deleted. Do not weaken `InvalidateBeforeImmediate` to make it pass.
 
 The witnesses `page-race` and `fresh-discard` run only while `CommitGuarded` and `FreshnessGuard` are true. A source edit that turns a guard off fails the pass line instead.
 
@@ -78,11 +76,11 @@ Three specs, one promise each. `extract.py` reads the anchors on every run and w
 | `Begin`, `QueueInv`, `QueuePage`, `QueueImm`, `Commit`, `Rollback`, `AuthReject` | The `register!` macro in `deepwell/src/api.rs` and `PostCommitAction` in `deepwell/src/services/context.rs`. |
 | `RunIffCommit` | True while the success path commits and then calls `run_post_commit_actions_for_state`, and the error arm does not run the queue. |
 | `InvalidateFirst` | `defer_public_content_cache_invalidate_site` inserts `PublicContentSite` before the first `RerenderPage`. |
-| `ImmediateSplit` | True only if that insert also splits on `RerenderPageImmediate`. It is false in the current source. |
+| `ImmediateSplit` | True only if that insert also splits on `RerenderPageImmediate`, which the current source does. |
 | `AuthCommits` | The error arm commits when `commit_authentication_rejection` is set, and `auth_mfa_verify` calls `commit_expected_authentication_rejection` on rejection. The queue is not drained. |
 | `ActionsIffCommit` | `ran` is empty unless `phase` is `committed`, and then `ran` equals the queue. |
 | `InvalidateBeforePage` | No `RerenderPage` entry sits before a public-content invalidation. |
-| `InvalidateBeforeImmediate` | No immediate rerender sits before a public-content invalidation. This fails today. See FINDINGS.md. |
+| `InvalidateBeforeImmediate` | No immediate rerender sits before a public-content invalidation. This holds on the current source. |
 | `AuthCountersOnReject` | `phase = "authreject"` implies the attempt counter was committed. |
 
 ## Bounds and assumptions (what a pass does not cover)
@@ -129,7 +127,7 @@ If this lists anything, run the check.
 - **A new FAIL on `page`:** compare `CommitGuarded`, `DeleteSetsDeleted`, and `RestoreKeepsIdentity` with the code. If your edit flipped the predecessor comparison, stopped setting `deleted_at` on delete, or stopped clearing it on the same `page_id`, the code broke the promise. Fix the code, not the model.
 - **A new FAIL on `fresh`:** `FreshnessGuard` or `ServeRequiresCurrentGen` changed. A render whose revision is no longer the head wrote the head's artifact, or the view served a stale generator. Fix the code, not the model.
 - **A new FAIL on `outbox`:** `RunIffCommit`, `InvalidateFirst`, or `AuthCommits` changed. Actions ran without a commit, a `RerenderPage` landed before public invalidation, or a rejection dropped the attempt counter. Fix the code, not the model.
-- **`outbox-immediate` starts passing:** the insert now splits on `RerenderPageImmediate` too. Move that invariant to the pass list, set the finding aside, and say so.
+- **A new FAIL on `outbox-immediate`:** the insert no longer splits on `RerenderPageImmediate`. An immediate rerender sits before a public-content invalidation. Fix the code, not the model.
 - **MODEL DRIFT:** an anchor moved, was renamed, or was duplicated. Open the named file and line. If the behavior is unchanged and only the text moved, update the anchor in `extract.py`. If the behavior changed, extend the model before trusting any result.
 - **A FAIL that does not match the code:** if a TLC step is impossible in the real code, the model is wrong. Fix the spec, and say so in the change.
 - **`/statechart`:** use it on the TLC log. Do not copy its command lines into this skill. They move between releases.
@@ -139,7 +137,7 @@ Counterexamples in the code's words:
 - **Predecessor.** Both writers arm a create at head 0. Both commit. `claims[0]` becomes 2. The second create did not lose the race.
 - **Freshness.** A render starts for revision 1. The head advances to 2. The render commits and `artRev` goes back to 1.
 - **Outbox.** The request queues `inv` and then rolls back. `ran` is `<<"inv">>`.
-- **Immediate finding.** The request queues `imm`, then `inv`. The queue is `<<"imm", "inv">>` because the insert looks for `RerenderPage` only.
+- **Immediate ordering.** The request queues `imm`, then `inv`. The insert splits on `RerenderPageImmediate` too, so the invalidation lands before the immediate rerender; if it looked for `RerenderPage` only, the queue would stay `<<"imm", "inv">>` ahead of the invalidation.
 
 ## Updating the verification on an intended change
 
