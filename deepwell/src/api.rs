@@ -711,6 +711,12 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_lock_release_grant", page_lock_release_grant);
     register!("page_lock_release_revoke", page_lock_release_revoke);
 
+    // Page hold
+    register!("page_hold_create", page_hold_create);
+    register!("page_hold_lift", page_hold_lift);
+    register!("page_hold_get", page_hold_get);
+    register!("page_hold_get_history", page_hold_get_history);
+
     // Page attributions
     register!("page_attribution_get_page", page_attribution_get_page);
     register!("page_attribution_update", page_attribution_update);

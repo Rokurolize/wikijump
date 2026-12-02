@@ -36,7 +36,7 @@ use crate::services::permission::{
     CheckPermissionContext, PermissionService, PermissionTarget,
 };
 use crate::services::relation::GetPageAttributions;
-use crate::services::{PageService, RelationService};
+use crate::services::{PageHoldService, PageService, RelationService};
 use crate::types::{Action, PageLockType, Permission, Reference, Resource};
 use crate::utils::now;
 use sea_orm::{
@@ -134,6 +134,9 @@ impl PageLockService {
                     ErrorType::PageLockExists
                 ));
             } else {
+                PageHoldService::require_not_held(ctx, page_id)
+                    .await
+                    .or_raise(make_error)?;
                 page_lock::ActiveModel {
                     page_lock_id: Set(old_lock.page_lock_id),
                     deleted_at: Set(Some(now())),
@@ -220,6 +223,10 @@ impl PageLockService {
             .await
             .or_raise(make_error)?
             .page_id;
+
+        PageHoldService::require_not_held(ctx, page_id)
+            .await
+            .or_raise(make_error)?;
 
         let maybe_lock = Self::get_active_lock_for_page(ctx, page_id)
             .await

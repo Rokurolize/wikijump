@@ -260,6 +260,27 @@ wiki-page-lock = ページロック
   .rating-enable = 評価を有効にする
   .rating-toast-disabled = ページの評価を無効にしました。
   .rating-toast-enabled = ページの評価を有効にしました。
+### Wiki page hold
+
+wiki-page-hold = ページ保留
+  .active = このページは保留中です。
+  .reason = 理由
+  .creator = 設定者
+  .created-at = 設定日時
+  .place = 保留を設定
+  .lift = 保留を解除
+  .none = このページに有効な保留はありません。
+  .reason-placeholder = このページを保留する理由を入力してください
+  .history = 保留履歴
+  .history-status = 状態
+  .history-user = 設定者
+  .history-created = 設定日時
+  .history-lifted = 解除日時
+  .history-reason = 理由
+  .history-status-active = 有効
+  .history-status-lifted = 解除済み
+  .toast-create = ページ保留を設定しました。
+  .toast-lift = ページ保留を解除しました。
 
 ### Blueprint page fallback strings
 

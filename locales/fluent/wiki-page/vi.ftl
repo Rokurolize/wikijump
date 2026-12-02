@@ -268,6 +268,27 @@ wiki-page-lock = Khóa trang
   .rating-enable = Bật đánh giá
   .rating-toast-disabled = Đã tắt đánh giá trang.
   .rating-toast-enabled = Đã bật đánh giá trang.
+### Wiki page hold
+
+wiki-page-hold = Giữ trang
+  .active = Trang này đang bị giữ.
+  .reason = Lý do
+  .creator = Người đặt giữ
+  .created-at = Thời điểm tạo
+  .place = Đặt giữ
+  .lift = Bỏ giữ
+  .none = Trang này không có lệnh giữ nào đang hoạt động.
+  .reason-placeholder = Giải thích lý do trang này bị giữ
+  .history = Lịch sử giữ trang
+  .history-status = Trạng thái
+  .history-user = Người đặt giữ
+  .history-created = Thời điểm tạo
+  .history-lifted = Thời điểm bỏ giữ
+  .history-reason = Lý do
+  .history-status-active = Đang hoạt động
+  .history-status-lifted = Đã bỏ giữ
+  .toast-create = Đã đặt giữ trang.
+  .toast-lift = Đã bỏ giữ trang.
 
 ### Wiki page parents
 

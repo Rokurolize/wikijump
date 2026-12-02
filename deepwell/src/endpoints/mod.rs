@@ -64,6 +64,7 @@ pub mod all {
     pub use super::page::*;
     pub use super::page_attribution::*;
     pub use super::page_edit_lock::*;
+    pub use super::page_hold::*;
     pub use super::page_lock::*;
     pub use super::page_meta_tag::*;
     pub use super::page_revision::*;
@@ -117,6 +118,7 @@ pub mod normalize;
 pub mod page;
 pub mod page_attribution;
 pub mod page_edit_lock;
+pub mod page_hold;
 pub mod page_lock;
 pub mod page_meta_tag;
 pub mod page_revision;

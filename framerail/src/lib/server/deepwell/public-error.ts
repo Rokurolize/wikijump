@@ -18,6 +18,7 @@ export const DEEPWELL_MESSAGE_DRAFT_NOT_FOUND = 2015
 export const DEEPWELL_SITE_NOT_FOUND = 2004
 export const DEEPWELL_SITE_BLOCK_MEMBER = 6102
 export const DEEPWELL_FORUM_DISABLED = 1328
+export const DEEPWELL_PAGE_HOLD_ACTIVE = 2109
 
 export const isForumDisabledError = (error: unknown): boolean =>
   error !== null &&
@@ -109,6 +110,14 @@ export const isPermissionDeniedError = (error: unknown): boolean =>
   "code" in error &&
   error.code === DEEPWELL_PERMISSION_DENIED
 
+export const isPageHoldActiveError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  error.code === DEEPWELL_PAGE_HOLD_ACTIVE
+
+const PUBLIC_STRUCTURED_ERROR_CODES = new Set<number>([DEEPWELL_PAGE_HOLD_ACTIVE])
+
 export const stripPrivateDeepwellErrorData = <T>(response: T): T => {
   if (Array.isArray(response)) {
     return response.map(stripPrivateDeepwellErrorData) as T
@@ -123,6 +132,13 @@ export const stripPrivateDeepwellErrorData = <T>(response: T): T => {
 
   const errorObject = error as Record<string, unknown>
   if (!("data" in errorObject) || typeof errorObject.data === "string") {
+    return response
+  }
+
+  if (
+    typeof errorObject.code === "number" &&
+    PUBLIC_STRUCTURED_ERROR_CODES.has(errorObject.code)
+  ) {
     return response
   }
 

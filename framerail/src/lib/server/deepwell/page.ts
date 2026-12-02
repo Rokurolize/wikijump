@@ -1168,6 +1168,17 @@ export interface PageLockReleaseModel {
   consumed_by_revision_id: Nullable<number>
   reason: string
 }
+
+export interface PageHoldModel {
+  page_hold_id: number
+  page_id: number
+  site_id: number
+  user_id: number
+  reason: string
+  created_at: string
+  lifted_at: Nullable<string>
+  lifted_by_user_id: Nullable<number>
+}
 export async function pageLockHistory(
   pageId: number,
   reqContext: RequestContext
@@ -1281,6 +1292,52 @@ export async function pageLockReleaseRevoke(
     },
     reqContext
   )
+}
+
+export async function pageHoldCreate(
+  pageId: number,
+  reason: string,
+  userIpAddr: string,
+  reqContext: RequestContext
+): Promise<PageHoldModel> {
+  return client.request(
+    "page_hold_create",
+    {
+      page: pageId,
+      reason,
+      ip_address: userIpAddr
+    },
+    reqContext
+  )
+}
+
+export async function pageHoldLift(
+  pageId: number,
+  userIpAddr: string,
+  reqContext: RequestContext
+): Promise<PageHoldModel> {
+  return client.request(
+    "page_hold_lift",
+    {
+      page: pageId,
+      ip_address: userIpAddr
+    },
+    reqContext
+  )
+}
+
+export async function pageHoldGet(
+  pageId: number,
+  reqContext: RequestContext
+): Promise<Nullable<PageHoldModel>> {
+  return client.request("page_hold_get", { page: pageId }, reqContext)
+}
+
+export async function pageHoldGetHistory(
+  pageId: number,
+  reqContext: RequestContext
+): Promise<PageHoldModel[]> {
+  return client.request("page_hold_get_history", { page: pageId }, reqContext)
 }
 
 export async function pageSetRatingDisabled(

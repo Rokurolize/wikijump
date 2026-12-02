@@ -865,6 +865,25 @@ export interface Locales {
   "wiki-page-lock.rating-enable": string
   "wiki-page-lock.rating-toast-disabled": string
   "wiki-page-lock.rating-toast-enabled": string
+  "wiki-page-hold": string
+  "wiki-page-hold.active": string
+  "wiki-page-hold.reason": string
+  "wiki-page-hold.creator": string
+  "wiki-page-hold.created-at": string
+  "wiki-page-hold.place": string
+  "wiki-page-hold.lift": string
+  "wiki-page-hold.none": string
+  "wiki-page-hold.reason-placeholder": string
+  "wiki-page-hold.history": string
+  "wiki-page-hold.history-status": string
+  "wiki-page-hold.history-user": string
+  "wiki-page-hold.history-created": string
+  "wiki-page-hold.history-lifted": string
+  "wiki-page-hold.history-reason": string
+  "wiki-page-hold.history-status-active": string
+  "wiki-page-hold.history-status-lifted": string
+  "wiki-page-hold.toast-create": string
+  "wiki-page-hold.toast-lift": string
   "wiki-page-parent": string
   "wiki-page-parent.toast": string
   "wiki-page-children": string

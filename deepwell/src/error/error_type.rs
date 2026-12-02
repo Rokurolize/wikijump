@@ -134,6 +134,12 @@ pub enum ErrorType {
     FilterExists,
     CustomDomainExists,
     PageLockExists,
+    PageHoldActive {
+        page_hold_id: i64,
+        user_id: i64,
+        created_at: String,
+        reason: String,
+    },
 
     InvalidAuthentication,
     InvalidSessionToken,
@@ -428,6 +434,7 @@ impl ErrorType {
             ErrorType::FilterExists => 2106,
             ErrorType::CustomDomainExists => 2107,
             ErrorType::PageLockExists => 2108,
+            ErrorType::PageHoldActive { .. } => 2109,
 
             ErrorType::InvalidAuthentication => 3000,
             ErrorType::InvalidSessionToken => 3001,
@@ -651,6 +658,7 @@ impl ErrorType {
                 "Cannot perform, custom domain already exists"
             }
             ErrorType::PageLockExists => "Cannot perform, page lock already exists",
+            ErrorType::PageHoldActive { .. } => "Cannot perform, page has an active hold",
 
             ErrorType::InvalidAuthentication => {
                 "Invalid username, password, or TOTP code"
@@ -906,6 +914,17 @@ impl ErrorType {
                 "actual": actual,
             }),
             ErrorType::BlobBlacklisted(bytes) => json!(*blob_hash_to_hex(bytes)),
+            ErrorType::PageHoldActive {
+                page_hold_id,
+                user_id,
+                created_at,
+                reason,
+            } => json!({
+                "page_hold_id": page_hold_id,
+                "user_id": user_id,
+                "created_at": created_at,
+                "reason": reason,
+            }),
             ErrorType::RoleRevisionConflict {
                 expected_revision,
                 current_revision,
@@ -1039,6 +1058,15 @@ mod tests {
             (ErrorType::FilterExists, 2106),
             (ErrorType::CustomDomainExists, 2107),
             (ErrorType::PageLockExists, 2108),
+            (
+                ErrorType::PageHoldActive {
+                    page_hold_id: 1,
+                    user_id: 2,
+                    created_at: String::from("2026-01-01T00:00:00Z"),
+                    reason: String::from("reason"),
+                },
+                2109,
+            ),
             (ErrorType::InvalidAuthentication, 3000),
             (ErrorType::InvalidSessionToken, 3001),
             (ErrorType::CreateSession, 3002),

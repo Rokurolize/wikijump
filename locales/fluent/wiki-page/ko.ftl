@@ -268,6 +268,27 @@ wiki-page-lock = 페이지 잠금
   .rating-enable = 평가 활성화
   .rating-toast-disabled = 페이지 평가를 비활성화했습니다.
   .rating-toast-enabled = 페이지 평가를 활성화했습니다.
+### Wiki page hold
+
+wiki-page-hold = 페이지 보류
+  .active = 이 페이지는 보류 중입니다.
+  .reason = 사유
+  .creator = 설정한 사용자
+  .created-at = 설정 시각
+  .place = 보류 설정
+  .lift = 보류 해제
+  .none = 이 페이지에 활성 보류가 없습니다.
+  .reason-placeholder = 이 페이지를 보류하는 이유를 입력하세요
+  .history = 보류 기록
+  .history-status = 상태
+  .history-user = 설정한 사용자
+  .history-created = 설정 시각
+  .history-lifted = 해제 시각
+  .history-reason = 사유
+  .history-status-active = 활성
+  .history-status-lifted = 해제됨
+  .toast-create = 페이지 보류를 설정했습니다.
+  .toast-lift = 페이지 보류를 해제했습니다.
 
 ### Wiki page parents
 

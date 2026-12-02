@@ -43,6 +43,10 @@ import {
   pageRollbackAction
 } from "$lib/server/load/page/page-revision-actions"
 import {
+  pageHoldCreateAction,
+  pageHoldGetAction,
+  pageHoldGetHistoryAction,
+  pageHoldLiftAction,
   pageLockCreateAction,
   pageLockHistoryAction,
   pageLockReleaseGetAction,
@@ -95,6 +99,10 @@ export const pageActions = {
   fileHistory: pageFileHistoryAction,
   fileRollback: pageFileRollbackAction,
   history: pageHistoryAction,
+  holdCreate: pageHoldCreateAction,
+  holdGet: pageHoldGetAction,
+  holdHistory: pageHoldGetHistoryAction,
+  holdLift: pageHoldLiftAction,
   lockCreate: pageLockCreateAction,
   lockHistory: pageLockHistoryAction,
   lockReleaseGet: pageLockReleaseGetAction,
