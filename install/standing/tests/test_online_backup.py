@@ -66,10 +66,10 @@ class CopyScriptTest(unittest.TestCase):
         self.assertIn("./global/pg_control", script)
         self.assertIn("pg_tblspc", script)
 
-    def test_the_data_copy_is_parallel_and_uses_direct_io_for_large_files(self) -> None:
+    def test_the_data_copy_is_parallel_and_writes_large_files_directly(self) -> None:
         script = online_backup.COPY_TREE_SCRIPT
         self.assertIn("-P8", script)
-        self.assertIn("iflag=direct", script)
+        self.assertNotIn("iflag=direct", script)
         self.assertIn("oflag=direct", script)
 
     def test_the_wal_copy_requires_every_boundary_segment(self) -> None:
@@ -197,6 +197,10 @@ class CloneOrderingTest(unittest.TestCase):
         self.assertLess(events.index("parallel data-file copy"), events.index("cleanup-target-volume-data-copy"))
         self.assertLess(events.index("cleanup-target-volume-data-copy"), events.index("backup-stop"))
         self.assertLess(events.index("backup-stop"), events.index("session-close"))
+
+    def test_large_file_reads_can_use_page_cache_while_writes_remain_direct(self) -> None:
+        self.assertNotIn("iflag=direct", online_backup.COPY_TREE_SCRIPT)
+        self.assertIn("oflag=direct", online_backup.COPY_TREE_SCRIPT)
 
 
 if __name__ == "__main__":
