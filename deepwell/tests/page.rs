@@ -92,6 +92,9 @@ use deepwell::models::session::Entity as SessionTable;
 use deepwell::models::text;
 use deepwell::models::text_block;
 use deepwell::models::user::Entity as UserTable;
+use deepwell::models::vandalism_score::{
+    Column as VandalismScoreColumn, Entity as VandalismScoreTable,
+};
 use deepwell::services::blob::{ContentTypeDescriptor, EMPTY_BLOB_HASH, EMPTY_BLOB_MIME};
 use deepwell::services::category::CategoryService;
 use deepwell::services::file_revision::CreateFirstFileRevision;
@@ -885,13 +888,24 @@ async fn set_page_rating_policy(
         .await
         .expect("Rate policy category lookup should succeed")
         .expect("Rate policy category should exist");
-    let mut category = category.into_active_model();
-    category.rating_enabled = Set(Some(enabled));
-    category.rating_permission = Set(Some(permission.to_owned()));
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("Rate policy category update should succeed");
+    let permission =
+        deepwell::services::settings::PageRatingPermission::from_storage(permission)
+            .expect("Rate policy permission should be a storage value");
+    CategoryService::update(
+        runner.context(),
+        category.site_id,
+        Reference::Id(category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            rating_enabled: Maybe::Set(Some(enabled)),
+            rating_permission: Maybe::Set(Some(permission)),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("Rate policy category update should succeed");
 }
 
 #[tokio::test]
