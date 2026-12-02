@@ -57,7 +57,7 @@ pub struct CompileInfo {
     pub endian: &'static str,
     pub target: &'static str,
     pub threads: u32,
-    pub git_commit: Option<&'static str>,
+    pub git_commit: Option<String>,
     pub ftml_commit: &'static str,
 }
 
@@ -85,7 +85,7 @@ pub async fn server_info(
             endian: info::CFG_ENDIAN,
             target: info::TARGET,
             threads: info::NUM_JOBS,
-            git_commit: *info::GIT_COMMIT,
+            git_commit: info::GIT_COMMIT.clone(),
             ftml_commit: info::FTML_COMMIT,
         },
         config_path: config.raw_toml_path.clone(),

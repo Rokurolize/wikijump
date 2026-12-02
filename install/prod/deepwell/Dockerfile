@@ -49,8 +49,6 @@ WORKDIR /src/deepwell
 # most expensive step of a release build; the image copies none of them.
 ARG CARGO_PROFILE=release
 ARG CARGO_BUILD_JOBS=
-# Source commit for the platform information page (WJ-1279).
-ARG WIKIJUMP_GIT_COMMIT=
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/src/deepwell/target,id=deepwell-target,sharing=locked \
@@ -83,6 +81,8 @@ COPY ./locales/fluent /opt/locales/fluent
 # Copy the compiled server binary last so source/commit changes reuse all
 # earlier runtime COPY layers.
 COPY --from=rust /out/deepwell /usr/local/bin/deepwell
+ARG WIKIJUMP_GIT_COMMIT=
+RUN printf '%s' "${WIKIJUMP_GIT_COMMIT}" > /etc/wikijump-git-commit
 
 USER daemon
 ENV PORT=2747
