@@ -48,6 +48,7 @@ import tempfile
 import threading
 import time
 
+import online_backup
 import preflight
 import refresh
 import render_ahead
@@ -59,6 +60,7 @@ STANDING_DATABASE = "wikijump-standing-database-1"
 STANDING_DEEPWELL = "wikijump-standing-deepwell-1"
 STANDING_CACHE = "wikijump-standing-cache-1"
 STANDING_NAMESPACE = "wikijump-standing-caddy-1"
+STANDING_DATABASE_VOLUME = "wikijump-standing-postgres-data"
 STANDING_FILES_VOLUME = "wikijump-standing-files-data"
 TEXT_BLOCKS_BUCKET = "deepwell-text-blocks"
 RESOURCE_LIFETIME = timedelta(days=30)
@@ -393,14 +395,32 @@ def standing_database_password() -> str:
     return run("docker", "exec", STANDING_DATABASE, "printenv", "POSTGRES_PASSWORD")
 
 
-def clone_standing_database(volume: str, log: Path, cwd: Path) -> None:
-    """Copy the standing database with pg_basebackup into a new volume.
-
-    The copy is physical and consistent at one point in time; standing keeps
-    serving. The helper joins standing's network namespace and reads the
-    replication password from the database container's own environment."""
+def clone_standing_database(volume: str, log: Path, cwd: Path, method: str) -> dict[str, object]:
+    """Copy the standing database into a new volume while standing keeps serving."""
     image = run("docker", "inspect", "--format", "{{.Image}}", STANDING_DATABASE)
     run("docker", "volume", "create", "--label", "com.rokurolize.wikijump.owner=standing-rehearsal", volume)
+    if method == "online-parallel":
+        result = online_backup.clone_database_tree(
+            STANDING_DATABASE, STANDING_DATABASE_VOLUME, image, volume, log, cwd
+        )
+        slot_name = str(result["slot_name"])
+        remaining = -1
+        for _ in range(20):
+            remaining = int(_psql_scalar(
+                STANDING_DATABASE,
+                "SELECT count(*) FROM pg_replication_slots WHERE slot_name = '"
+                + slot_name.replace("'", "''") + "'",
+            ))
+            if remaining == 0:
+                break
+            time.sleep(0.1)
+        if remaining != 0:
+            raise RuntimeError(
+                f"the rehearsal clone temporary replication slot {slot_name} was not dropped"
+            )
+        return {"method": method, **result, "remaining_replication_slots": remaining}
+    if method != "pg-basebackup":
+        raise ValueError(f"unknown database copy method: {method}")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as env_file:
         os.chmod(env_file.name, 0o600)
         env_file.write(
@@ -425,6 +445,7 @@ def clone_standing_database(volume: str, log: Path, cwd: Path) -> None:
         )
     finally:
         os.unlink(env_file.name)
+    return {"method": method}
 
 
 def overlay_standing_files(volume: str, upper_volume: str) -> None:
@@ -1157,6 +1178,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--health-timeout-seconds", type=int, default=600)
     parser.add_argument(
+        "--database-copy",
+        choices=("online-parallel", "pg-basebackup"),
+        default="online-parallel",
+        help="rehearsal database copy mechanism; pg-basebackup is the fallback selection",
+    )
+    parser.add_argument(
         "--min-free-gib",
         type=float,
         default=10.0,
@@ -1247,15 +1274,16 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
 
     def clone_stage():
         # A previous run at this head may have preserved its rehearsal
-        # volumes (forensics on a failed candidate); pg_basebackup needs an
-        # empty target, so always clone into fresh volumes.
+        # volumes (forensics on a failed candidate); the database copy needs
+        # an empty target, so always clone into fresh volumes.
         remove_volumes(*rehearsal_volumes.values())
         with deepwell_paused_for_clone():
-            clone_standing_database(
-                rehearsal_volumes["database"], evidence / "rehearsal-clone.log", source_root
+            database_copy = clone_standing_database(
+                rehearsal_volumes["database"], evidence / "rehearsal-clone.log", source_root,
+                args.database_copy,
             )
             overlay_standing_files(rehearsal_volumes["files"], rehearsal_volumes["files_upper"])
-        return dict(rehearsal_volumes)
+        return {**rehearsal_volumes, "database_copy": database_copy}
 
     with _record_summary():
         reference = browser_reference(args.browser_reference)
