@@ -193,6 +193,47 @@ async fn self_include_with_parameter_change_renders_to_the_depth_bound() {
 }
 
 #[tokio::test]
+async fn listpages_does_not_reenter_depth_bound_include_residue() {
+    let n = next_n();
+    let (mut runner, site_id) = setup_runner().await;
+    let component_slug = format!("component:incdepth-inject-{n}");
+    let component_created = create_page(
+        &mut runner,
+        site_id,
+        &component_slug,
+        "[[image x{$code}y]][[span class=\"{$code}\"]][[/span]]",
+    )
+    .await;
+    assert_no_parser_errors(&component_created, &component_slug);
+
+    let source = format!(
+        concat!(
+            "[[module ListPages category=\"incdepth-empty-{n}\"]]\n",
+            "[[/module]]\n",
+            "[[include {component_slug} code=alpha]] one\n",
+            "[[include {component_slug} code=beta]] two\n",
+            "[[include {component_slug} code=gamma]]",
+        ),
+        n = n,
+        component_slug = component_slug,
+    );
+    let output = RenderService::render_wikidot_page_preview(
+        runner.context(),
+        site_id,
+        "ListPages depth residue composition",
+        source,
+    )
+    .await
+    .expect(
+        "a ListPages module must not restart expansion of depth-bound include residue",
+    );
+    assert!(
+        output.html_output.body.len() < 4 * 1024 * 1024,
+        "rendered body unexpectedly reached the include-variable cap",
+    );
+}
+
+#[tokio::test]
 async fn mutual_include_cycle_renders_to_the_depth_bound() {
     let n = next_n();
     let (mut runner, site_id) = setup_runner().await;
