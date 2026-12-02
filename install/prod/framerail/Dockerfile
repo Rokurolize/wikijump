@@ -30,14 +30,14 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
 COPY assets ./src/assets
 COPY framerail/ ./
 
-# Source commit for the platform information page (WJ-1279), declared right
-# before `pnpm build` so a new commit SHA does not invalidate dependency layers.
-ARG WIKIJUMP_GIT_COMMIT=
 # Build app
 RUN \
     pnpm build && \
     pnpm prune --prod && \
     rm -rf tests/
+
+ARG WIKIJUMP_GIT_COMMIT=
+RUN printf '%s' "${WIKIJUMP_GIT_COMMIT}" > /etc/wikijump-git-commit
 
 # Run command
 USER node:node
