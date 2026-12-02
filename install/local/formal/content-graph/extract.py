@@ -203,14 +203,16 @@ def vote_constants(facts: list[str]) -> dict[str, bool]:
 
     add_start, add = text(VOTE, "pub async fn add(")
     require(VOTE, add_start, add, "Self::get_optional(")
-    require(VOTE, add_start, add, "deleted_at = Set(Some(now()))")
-    keeps = "disabled_at.is_some()" in add
+    require(VOTE, add_start, add, "page_vote::Column::DeletedAt")
+    require(VOTE, add_start, add, "Expr::value(Some(now()))")
+    keeps = "disabled_at.is_some()" in add and "page_vote::Column::DisabledAt.is_null()" in add
     facts.append(f"vote add {VOTE}:{add_start} recast_keeps_disabled={keeps}")
 
     remove_start, remove = text(VOTE, "pub async fn remove(")
     require(VOTE, remove_start, remove, "Self::get(")
-    require(VOTE, remove_start, remove, "deleted_at = Set(Some(now()))")
-    remove_keeps = "disabled_at.is_some()" in remove
+    require(VOTE, remove_start, remove, "page_vote::Column::DeletedAt")
+    require(VOTE, remove_start, remove, "Expr::value(Some(deleted_at))")
+    remove_keeps = "disabled_at.is_some()" in remove and "page_vote::Column::DisabledAt.is_null()" in remove
     facts.append(f"vote remove {VOTE}:{remove_start} remove_keeps_disabled={remove_keeps}")
 
     get_start, get = text(VOTE, "pub async fn get_optional(")
@@ -218,8 +220,9 @@ def vote_constants(facts: list[str]) -> dict[str, bool]:
     facts.append(f"vote read {VOTE}:{get_start}")
 
     action_start, action = text(VOTE, "pub async fn action(")
-    require(VOTE, action_start, action, "vote.disabled_at = Set(None)")
-    require(VOTE, action_start, action, "vote.disabled_at = Set(Some(now()))")
+    require(VOTE, action_start, action, "(None, None)")
+    require(VOTE, action_start, action, "(Some(now()), Some(acting_user_id))")
+    require(VOTE, action_start, action, "page_vote::Column::DisabledAt, Expr::value(disabled_at)")
     facts.append(f"vote action {VOTE}:{action_start}")
 
     score_start, score = text(SCORE, "fn build_condition(")
