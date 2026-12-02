@@ -1013,8 +1013,8 @@ class CandidateImageTagCleanupTest(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                ["docker", "rmi", "wikijump-promotion-candidate:deepwell-r1"],
-                ["docker", "rmi", "wikijump-promotion-candidate:framerail-r1"],
+                ["docker", "rmi", "--no-prune", "wikijump-promotion-candidate:deepwell-r1"],
+                ["docker", "rmi", "--no-prune", "wikijump-promotion-candidate:framerail-r1"],
             ],
         )
 
