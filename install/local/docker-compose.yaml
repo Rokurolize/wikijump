@@ -85,7 +85,7 @@ services:
       - "DEEPWELL_BUILD_PROFILE=${DEEPWELL_BUILD_PROFILE:-debug}"
       # The development tier runs many stacks at once on one workstation.
       # glibc otherwise keeps up to 8 arenas per core resident and Tokio starts
-      # one worker per core (PLAN-memory-reduction phase 2, intervention 3).
+      # one worker per core.
       - "MALLOC_ARENA_MAX=2"
       - "TOKIO_WORKER_THREADS=${TOKIO_WORKER_THREADS:-4}"
       # Keep rustc peaks bounded: every lane on the box shares one CPU budget.
