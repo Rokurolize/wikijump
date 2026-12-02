@@ -21,7 +21,6 @@
 use super::compat::text_fragments::CompatTextFragments;
 use super::include_comment_branches::remove_unresolved_include_comment_branches_source_local;
 use super::include_variable_iftags::resolve_include_variable_iftags;
-use super::render_budget::SharedRenderCostBudget;
 use super::service::{
     INCLUDE_VARIABLE_CLOSE_SENTINEL, INCLUDE_VARIABLE_OPEN_SENTINEL,
     INCLUDE_VARIABLE_REGEX,
@@ -31,7 +30,7 @@ use ftml::data::PageInfo;
 use ftml::includes::IncludeRef;
 use ftml::{self};
 
-pub(super) const MAX_INCLUDE_VARIABLE_EXPANDED_BYTES: usize = 768_000;
+pub(super) const MAX_INCLUDE_VARIABLE_EXPANDED_BYTES: usize = 4 * 1024 * 1024;
 
 pub(in crate::services::render) fn apply_include_variables(
     content: &mut String,
@@ -49,29 +48,55 @@ pub(in crate::services::render) fn apply_include_variables(
     ] {
         if !names.contains(name) {
             let placeholder = format!("{{${name}}}");
-            *content = content.replace(&placeholder, &value);
+            replace_include_variable_within_budget(content, &placeholder, &value)?;
         }
     }
 
     for (key, value) in arguments {
         let placeholder = format!("{{${key}}}");
-        if content.contains(&placeholder) {
-            *content = content.replace(&placeholder, value);
-        }
-    }
-
-    if content.len() > MAX_INCLUDE_VARIABLE_EXPANDED_BYTES {
-        return Err(Error::new(
-            format!(
-                "include variable expansion exceeded maximum output size of {} bytes",
-                MAX_INCLUDE_VARIABLE_EXPANDED_BYTES
-            ),
-            ErrorType::Render,
-        )
-        .into());
+        replace_include_variable_within_budget(content, &placeholder, value)?;
     }
 
     Ok(())
+}
+
+fn replace_include_variable_within_budget(
+    content: &mut String,
+    placeholder: &str,
+    value: &str,
+) -> Result<()> {
+    let occurrences = content.matches(placeholder).count();
+    if occurrences == 0 {
+        return Ok(());
+    }
+
+    let removed = occurrences
+        .checked_mul(placeholder.len())
+        .ok_or_else(include_variable_expansion_error)?;
+    let inserted = occurrences
+        .checked_mul(value.len())
+        .ok_or_else(include_variable_expansion_error)?;
+    let projected = content
+        .len()
+        .checked_sub(removed)
+        .and_then(|len| len.checked_add(inserted))
+        .ok_or_else(include_variable_expansion_error)?;
+    if projected > MAX_INCLUDE_VARIABLE_EXPANDED_BYTES {
+        return Err(include_variable_expansion_error().into());
+    }
+
+    *content = content.replace(placeholder, value);
+    Ok(())
+}
+
+fn include_variable_expansion_error() -> Error {
+    Error::new(
+        format!(
+            "include variable expansion exceeded maximum output size of {} bytes",
+            MAX_INCLUDE_VARIABLE_EXPANDED_BYTES
+        ),
+        ErrorType::Render,
+    )
 }
 
 pub(in crate::services::render) fn apply_include_variables_before_resolving_iftags(
@@ -84,23 +109,14 @@ pub(in crate::services::render) fn apply_include_variables_before_resolving_ifta
     Ok(())
 }
 
-pub(in crate::services::render) fn prepare_include_source_variables_and_comment_branches_with_budget(
+pub(in crate::services::render) fn prepare_include_source_variables_and_comment_branches(
     content: &mut String,
     include: &IncludeRef<'_>,
     page_info: &PageInfo<'_>,
     compat_text: &mut CompatTextFragments,
-    render_cost_budget: Option<&SharedRenderCostBudget>,
 ) -> Result<()> {
     apply_include_variables_before_resolving_iftags(content, include, page_info)?;
     remove_unresolved_include_comment_branches_source_local(content, compat_text);
-
-    if let Some(budget) = render_cost_budget {
-        let logical_len = compat_text.logical_len(content).unwrap_or(usize::MAX);
-        budget
-            .charge_expanded_bytes(logical_len, "include variable expansion")
-            .map_err(|error| Error::new(error.to_string(), ErrorType::Render))?;
-    }
-
     Ok(())
 }
 
@@ -137,6 +153,8 @@ pub(super) fn unprotect_include_variables(content: &mut String) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::iftags::resolve_outermost_wikidot_iftags_before_include_expansion;
+    use super::super::render_budget::SharedRenderCostBudget;
     use super::*;
     use ftml::data::PageRef;
     use ftml::includes::IncludeArguments;
@@ -201,8 +219,8 @@ mod tests {
         let error = apply_include_variables(&mut content, &include)
             .expect_err("the two-step fold must exceed the byte ceiling");
 
-        assert_eq!(content.len(), MAX_INCLUDE_VARIABLE_EXPANDED_BYTES + 2);
-        assert!(format!("{error:?}").contains("maximum output size of 768000 bytes"));
+        assert_eq!(content.len(), MAX_INCLUDE_VARIABLE_EXPANDED_BYTES / 2 + 5);
+        assert!(format!("{error:?}").contains("maximum output size of 4194304 bytes"));
     }
 
     #[test]
@@ -272,13 +290,25 @@ mod tests {
     ) -> Result<()> {
         let page_info = test_page_info();
         let mut compat_text = CompatTextFragments::new(content);
-        prepare_include_source_variables_and_comment_branches_with_budget(
+        prepare_include_source_variables_and_comment_branches(
             content,
             include,
             &page_info,
             &mut compat_text,
-            budget,
-        )
+        )?;
+        resolve_outermost_wikidot_iftags_before_include_expansion(
+            content,
+            &page_info.tags,
+            &mut compat_text,
+            true,
+        );
+        if let Some(budget) = budget {
+            let logical_len = compat_text.logical_len(content).unwrap_or(usize::MAX);
+            budget
+                .charge_expanded_bytes(logical_len, "include variable expansion")
+                .map_err(|error| Error::new(error.to_string(), ErrorType::Render))?;
+        }
+        Ok(())
     }
 
     #[test]
@@ -297,6 +327,23 @@ mod tests {
         );
 
         assert_eq!(content, "visible-before\nvisible-after\n");
+    }
+
+    #[test]
+    fn inactive_iftags_payload_is_not_charged_to_expanded_budget() {
+        use super::super::render_budget::RenderCostBudget;
+
+        let payload = "x".repeat(4_096);
+        let include = include_with_arguments(&[]);
+        let mut content = format!(
+            "visible-before\n[[iftags +component]]\n{payload}\n[[/iftags]]\nvisible-after\n"
+        );
+        let budget = RenderCostBudget::with_expanded_byte_budget(1_024, 128);
+
+        prepare_with_budget(&mut content, &include, Some(&budget))
+            .expect("inactive iftags bytes must not consume the expanded byte budget");
+
+        assert_eq!(content, "visible-before\n\nvisible-after\n");
     }
 
     #[test]
@@ -319,7 +366,7 @@ mod tests {
         use super::super::render_budget::RenderCostBudget;
 
         let budget = RenderCostBudget::new_default();
-        let payload = "a".repeat(500_000);
+        let payload = "a".repeat(900_000);
         let variables = [(Cow::Borrowed("x"), Cow::Borrowed(payload.as_str()))]
             .into_iter()
             .collect::<VariableMap<'_>>();
@@ -337,7 +384,7 @@ mod tests {
         prepare_with_budget(&mut content, &inc, Some(&budget))
             .expect("single sub-cap include must succeed");
 
-        assert_eq!(content.len(), 500_000);
+        assert_eq!(content.len(), 900_000);
     }
 
     #[test]

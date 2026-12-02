@@ -936,6 +936,7 @@ fn render_wikidot_expanded_alignment_body(top: &str, fragment: &str) -> String {
             wikitext: expanded,
             included_pages: Vec::new(),
             expanded_include_count: 1,
+            nested_list_pages_suppressed: false,
             url_offset_list_pages_content_bytes: 0,
             runtime_css_insertions: Vec::new(),
         },

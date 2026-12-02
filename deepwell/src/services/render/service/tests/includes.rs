@@ -19,12 +19,11 @@ fn prepare_test_nested_include_conditionals(
     page_info.tags = tags.iter().map(|&tag| Cow::Borrowed(tag)).collect();
     let mut source = source.to_owned();
     let mut compat_text = CompatTextFragments::new(&source);
-    super::super::prepare_include_source_variables_and_comment_branches_with_budget(
+    super::super::prepare_include_source_variables_and_comment_branches(
         &mut source,
         &include,
         &page_info,
         &mut compat_text,
-        None,
     )
     .expect("test include source should remain within the byte budget");
     let mut preserved = CompatTextFragments::new(&source);
@@ -1726,12 +1725,11 @@ fn include_source_preparation_preserves_unbounded_malformed_comment_branch() {
     let mut source = original.to_owned();
     let mut compat_text = CompatTextFragments::new(original);
 
-    super::super::prepare_include_source_variables_and_comment_branches_with_budget(
+    super::super::prepare_include_source_variables_and_comment_branches(
         &mut source,
         &include,
         &page_info,
         &mut compat_text,
-        None,
     )
     .expect("malformed branch source should remain within the byte budget");
 
@@ -1756,12 +1754,11 @@ fn malformed_include_comment_branch_cannot_claim_sibling_boundary() {
     );
     let mut compat_text = CompatTextFragments::new(malformed);
     let mut malformed = malformed.to_owned();
-    super::super::prepare_include_source_variables_and_comment_branches_with_budget(
+    super::super::prepare_include_source_variables_and_comment_branches(
         &mut malformed,
         &include,
         &page_info,
         &mut compat_text,
-        None,
     )
     .expect("malformed branch source should remain within the byte budget");
     let start = prepare_test_nested_include_conditionals(
@@ -1958,6 +1955,7 @@ fn included_interwiki_style_embed_survives_production_preparation() {
             wikitext: expanded,
             included_pages: Vec::new(),
             expanded_include_count: 0,
+            nested_list_pages_suppressed: false,
             url_offset_list_pages_content_bytes: 0,
             runtime_css_insertions: Vec::new(),
         },
@@ -2173,6 +2171,7 @@ fn render_pre_expanded_wikidot_page_body(
             wikitext,
             included_pages: Vec::new(),
             expanded_include_count: 1,
+            nested_list_pages_suppressed: false,
             url_offset_list_pages_content_bytes: 0,
             runtime_css_insertions: Vec::new(),
         },
@@ -3126,12 +3125,11 @@ fn prepare_kings_palace_child(source: &str, custom: &str, depth: usize) -> Strin
     );
     let mut prepared = source.to_owned();
     let mut compat_text = CompatTextFragments::new(&prepared);
-    super::super::prepare_include_source_variables_and_comment_branches_with_budget(
+    super::super::prepare_include_source_variables_and_comment_branches(
         &mut prepared,
         &include,
         &page_info,
         &mut compat_text,
-        None,
     )
     .expect("include source preparation should succeed");
     let mut preserved = CompatTextFragments::new(&prepared);

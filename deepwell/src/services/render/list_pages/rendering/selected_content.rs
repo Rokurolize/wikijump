@@ -81,6 +81,7 @@ pub(super) struct RenderedListPagesSource {
     pub(super) included_pages: Vec<PageRef>,
     pub(super) expanded_include_count: usize,
     pub(super) expanded_bytes_charged: usize,
+    pub(super) nested_list_pages_suppressed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -648,6 +649,7 @@ pub(super) async fn render_list_pages_default_summary_source(
         },
     ))
     .await?;
+    let nested_list_pages_suppressed = rendered.nested_list_pages_suppressed;
     let mut html_output = rendered.html_output;
     Ok(RenderedListPagesSource {
         body: summary_text.restore(&html_output.body),
@@ -655,6 +657,7 @@ pub(super) async fn render_list_pages_default_summary_source(
         included_pages: std::mem::take(&mut html_output.backlinks.included_pages),
         expanded_include_count: rendered.expanded_include_count,
         expanded_bytes_charged,
+        nested_list_pages_suppressed,
     })
 }
 
@@ -727,6 +730,7 @@ pub(super) async fn render_list_pages_block_content_source(
         },
     ))
     .await?;
+    let nested_list_pages_suppressed = rendered.nested_list_pages_suppressed;
     let mut html_output = rendered.html_output;
     Ok(RenderedListPagesSource {
         body: html_output.body,
@@ -734,6 +738,7 @@ pub(super) async fn render_list_pages_block_content_source(
         included_pages: std::mem::take(&mut html_output.backlinks.included_pages),
         expanded_include_count: rendered.expanded_include_count,
         expanded_bytes_charged,
+        nested_list_pages_suppressed,
     })
 }
 
@@ -829,6 +834,7 @@ pub(super) async fn render_list_pages_selected_content_source(
         },
     ))
     .await?;
+    let nested_list_pages_suppressed = rendered.nested_list_pages_suppressed;
     let mut html_output = rendered.html_output;
     let rendered_body = selected_content_text.restore(&html_output.body);
     Ok(RenderedListPagesSource {
@@ -837,6 +843,7 @@ pub(super) async fn render_list_pages_selected_content_source(
         included_pages: std::mem::take(&mut html_output.backlinks.included_pages),
         expanded_include_count: rendered.expanded_include_count,
         expanded_bytes_charged,
+        nested_list_pages_suppressed,
     })
 }
 

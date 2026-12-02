@@ -6153,3 +6153,106 @@ async fn computed_order_shapes_return_identical_totals() {
         );
     }
 }
+
+#[tokio::test]
+async fn listpages_context_module_recursion_error_does_not_end_saved_page_rows() {
+    const TAG: &str = "verification-listpages-context-error-row-continuation";
+    const HOLDER: &str = "fixture-listpages-context-error-row-index";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+
+    for (slug, source) in [
+        ("fixture-listpages-context-error-row-a", "ROW_A_VISIBLE\n"),
+        (
+            "fixture-listpages-context-error-row-b",
+            concat!(
+                "ROW_B_BEFORE\n",
+                "[[module PreviousPage]]\n",
+                "ROW_B_AFTER\n",
+            ),
+        ),
+        ("fixture-listpages-context-error-row-c", "ROW_C_VISIBLE\n"),
+    ] {
+        let revision =
+            create_listpages_test_page(&mut runner, site_id, slug, slug, source).await;
+        set_listpages_test_tags(&mut runner, site_id, slug, revision, &[TAG]).await;
+    }
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        HOLDER,
+        "ListPages context error row continuation",
+        &format!(
+            "[[module ListPages tags=\"+{TAG}\" order=\"name\" separate=\"no\"]]\n%%summary%%\n[[/module]]"
+        ),
+    )
+    .await;
+
+    let html = load_listpages_test_compiled_html(&runner, site_id, HOLDER).await;
+    assert!(html.contains("ROW_A_VISIBLE"), "first row missing:\n{html}");
+    assert!(
+        html.contains("The ListPages module does not work recursively."),
+        "context-module error missing:\n{html}"
+    );
+    assert!(
+        html.contains("ROW_C_VISIBLE"),
+        "rows after a context-module error must continue:\n{html}"
+    );
+}
+
+#[tokio::test]
+async fn listpages_default_summary_recursion_error_ends_saved_page_rows() {
+    const TAG: &str = "verification-listpages-recursion-row-boundary";
+    const HOLDER: &str = "fixture-listpages-recursion-row-boundary-index";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+
+    for (slug, source) in [
+        ("fixture-listpages-recursion-row-a", "ROW_A_VISIBLE\n"),
+        (
+            "fixture-listpages-recursion-row-b",
+            concat!(
+                "ROW_B_BEFORE\n",
+                "[[module ListPages category=\"*\" limit=\"1\"]]nested[[/module]]\n",
+                "ROW_B_AFTER\n",
+            ),
+        ),
+        (
+            "fixture-listpages-recursion-row-c",
+            "ROW_C_MUST_NOT_RENDER\n",
+        ),
+    ] {
+        let revision =
+            create_listpages_test_page(&mut runner, site_id, slug, slug, source).await;
+        set_listpages_test_tags(&mut runner, site_id, slug, revision, &[TAG]).await;
+    }
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        HOLDER,
+        "ListPages recursion row boundary",
+        &format!("[[module ListPages tags=\"+{TAG}\" order=\"name\" separate=\"no\"]]"),
+    )
+    .await;
+
+    let html = load_listpages_test_compiled_html(&runner, site_id, HOLDER).await;
+    assert!(html.contains("ROW_A_VISIBLE"), "first row missing:\n{html}");
+    assert!(
+        html.contains("ROW_B_BEFORE"),
+        "recursion row missing:\n{html}"
+    );
+    assert!(
+        html.contains("The ListPages module does not work recursively."),
+        "recursion error missing:\n{html}"
+    );
+    assert!(
+        !html.contains("ROW_C_MUST_NOT_RENDER"),
+        "rows after the recursion error must not render:\n{html}"
+    );
+}
