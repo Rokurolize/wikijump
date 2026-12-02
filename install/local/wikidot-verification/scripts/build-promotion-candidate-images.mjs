@@ -15,6 +15,9 @@ const IMAGE_ID = /^sha256:[0-9a-f]{64}$/u;
 const GIT_OBJECT = /^[0-9a-f]{40}$/u;
 
 export const APPLICATION_IMAGE_ROLES = Object.freeze(["deepwell", "framerail", "wws"]);
+export const RELABEL_REUSABLE_APPLICATION_ROLES = Object.freeze(["wws"]);
+export const WWS_INPUT_PREFIXES = Object.freeze(["wws/", "install/prod/wws/", ".cargo/"]);
+export const WWS_INPUT_FILES = Object.freeze(["rust-toolchain.toml"]);
 
 export const PROMOTION_IMAGE_ROLES = Object.freeze([
   "cache",
@@ -102,8 +105,10 @@ export function promotionCargoBuildJobs(parallelism = os.availableParallelism())
   return String(Math.max(1, Math.floor(parallelism / 2)));
 }
 
-export function promotionImageBuildPlan(sourceRoot, {parallelism} = {}) {
-  const cargoJobs = promotionCargoBuildJobs(parallelism);
+export function promotionImageBuildPlan(sourceRoot, {parallelism, rustBuildCount = 2} = {}) {
+  const cargoJobs = rustBuildCount <= 1
+    ? String(Math.max(1, parallelism ?? os.availableParallelism()))
+    : promotionCargoBuildJobs(parallelism);
   return PROMOTION_IMAGE_ROLES.map((role) => {
     const definition = BUILD_DEFINITIONS[role];
     return Object.freeze({
@@ -166,7 +171,38 @@ async function inspectReusedImage(role, imageId) {
   return {image_id: imageId, os: "linux", architecture: "amd64"};
 }
 
-export async function standingInfrastructureImages(runtimeHome) {
+async function relabelReusedImage(role, baseImageId, sourceIdentity) {
+  await inspectReusedImage(role, baseImageId);
+  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `wikijump-candidate-relabel-${role}-`));
+  const iidfile = path.join(temporary, "iid");
+  try {
+    const args = [
+      "build",
+      "--file", "-",
+      "--label", "com.rokurolize.wikijump.owner=promotion-candidate-build",
+      "--label", `com.rokurolize.wikijump.sha=${sourceIdentity.wikijump_commit}`,
+      "--label", `com.rokurolize.wikijump.tree=${sourceIdentity.wikijump_tree}`,
+      "--label", `com.rokurolize.wikijump.ftml_sha=${sourceIdentity.ftml_sha}`,
+      "--label", "com.rokurolize.wikijump.profile=production-build",
+      "--iidfile", iidfile,
+      temporary,
+    ];
+    await new Promise((resolve, reject) => {
+      const child = execFileCallback(DOCKER, args, {maxBuffer: 16 * 1024 * 1024}, (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+      child.stdin.end(`FROM ${baseImageId}\n`);
+    });
+    const imageId = (await fs.readFile(iidfile, "utf8")).trim();
+    if (!IMAGE_ID.test(imageId)) fail(`relabelled ${role} image did not produce an immutable image ID`);
+    return {image_id: imageId, os: "linux", architecture: "amd64"};
+  } finally {
+    await fs.rm(temporary, {recursive: true, force: true});
+  }
+}
+
+export async function standingRuntimeImages(runtimeHome, roles) {
   const environment = Object.fromEntries(
     (await fs.readFile(path.join(runtimeHome, ".env"), "utf8"))
       .split("\n")
@@ -174,11 +210,18 @@ export async function standingInfrastructureImages(runtimeHome) {
       .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
   );
   return Object.fromEntries(
-    PROMOTION_IMAGE_ROLES.filter((role) => !APPLICATION_IMAGE_ROLES.includes(role)).map((role) => {
+    roles.map((role) => {
       const imageId = environment[`STANDING_${role.toUpperCase()}_IMAGE`];
       if (!IMAGE_ID.test(imageId ?? "")) fail(`standing runtime has no immutable ${role} image`);
       return [role, imageId];
     }),
+  );
+}
+
+export async function standingInfrastructureImages(runtimeHome) {
+  return standingRuntimeImages(
+    runtimeHome,
+    PROMOTION_IMAGE_ROLES.filter((role) => !APPLICATION_IMAGE_ROLES.includes(role)),
   );
 }
 
@@ -195,8 +238,10 @@ export async function buildPromotionCandidateImages({
   runId,
   sourceIdentity,
   reuse = {},
+  relabelReuse = {},
   buildImage = dockerBuildImage,
   reuseImage = inspectReusedImage,
+  relabelImage = relabelReusedImage,
 }) {
   const root = path.resolve(outputDir);
   try {
@@ -210,15 +255,26 @@ export async function buildPromotionCandidateImages({
 
   const staging = await fs.mkdtemp(path.join(path.dirname(root), `.${path.basename(root)}.build-`));
   try {
-    const plan = promotionImageBuildPlan(sourceRoot);
     for (const role of Object.keys(reuse)) {
       if (APPLICATION_IMAGE_ROLES.includes(role) || !PROMOTION_IMAGE_ROLES.includes(role)) {
         fail(`only standing infrastructure images may be reused, not ${role}`);
       }
     }
+    for (const role of Object.keys(relabelReuse)) {
+      if (!RELABEL_REUSABLE_APPLICATION_ROLES.includes(role)) {
+        fail(`only unchanged wws may be relabel-reused, not ${role}`);
+      }
+    }
+    const rustBuildCount = relabelReuse.wws ? 1 : 2;
+    const plan = promotionImageBuildPlan(sourceRoot, {rustBuildCount});
     const results = await Promise.all(plan.map(async (entry) => {
       const reused = reuse[entry.role];
-      const image = await (reused ? reuseImage(entry.role, reused) : buildImage(entry, sourceIdentity));
+      const relabeled = relabelReuse[entry.role];
+      const image = await (reused
+        ? reuseImage(entry.role, reused)
+        : relabeled
+          ? relabelImage(entry.role, relabeled, sourceIdentity)
+          : buildImage(entry, sourceIdentity));
       return {entry, image};
     }));
     const finalImages = [];
@@ -238,6 +294,7 @@ export async function buildPromotionCandidateImages({
       output_dir: root,
       run_id: runId,
       source: sourceIdentity,
+      reused_application_roles: Object.freeze(Object.keys(relabelReuse).sort()),
       images: Object.freeze(Object.fromEntries(finalImages.map(({role, image_id: imageId}) => [role, imageId]))),
     });
   } catch (error) {
@@ -252,7 +309,7 @@ function parseArgs(argv) {
     const flag = argv[index];
     const name = flag?.startsWith("--") ? flag.slice(2) : "";
     const value = argv[index + 1];
-    if (!["source-root", "output-dir", "run-id", "reuse-runtime-home"].includes(name) || Object.hasOwn(args, name) || !value || value.startsWith("--")) fail(`unknown or duplicate option: ${flag}`);
+    if (!["source-root", "output-dir", "run-id", "reuse-runtime-home", "relabel-reuse"].includes(name) || Object.hasOwn(args, name) || !value || value.startsWith("--")) fail(`unknown or duplicate option: ${flag}`);
     args[name] = value;
   }
   for (const name of ["source-root", "output-dir", "run-id"]) if (!args[name]) fail(`--${name} is required`);
@@ -263,6 +320,12 @@ export async function main(argv, {stdout = console.log} = {}) {
   const args = parseArgs(argv);
   const sourceRoot = path.resolve(args["source-root"]);
   const sourceIdentity = await promotionSourceIdentity(sourceRoot);
+  const relabelRoles = args["relabel-reuse"]
+    ? args["relabel-reuse"].split(",").map((r) => r.trim()).filter(Boolean)
+    : [];
+  if (relabelRoles.length > 0 && !args["reuse-runtime-home"]) {
+    fail("--relabel-reuse requires --reuse-runtime-home");
+  }
   const result = await buildPromotionCandidateImages({
     sourceRoot,
     outputDir: path.resolve(args["output-dir"]),
@@ -270,6 +333,9 @@ export async function main(argv, {stdout = console.log} = {}) {
     sourceIdentity,
     reuse: args["reuse-runtime-home"]
       ? await standingInfrastructureImages(path.resolve(args["reuse-runtime-home"]))
+      : {},
+    relabelReuse: relabelRoles.length > 0
+      ? await standingRuntimeImages(path.resolve(args["reuse-runtime-home"]), relabelRoles)
       : {},
   });
   if (await promotionSourceIdentity(sourceRoot).then((after) => JSON.stringify(after) !== JSON.stringify(sourceIdentity))) {

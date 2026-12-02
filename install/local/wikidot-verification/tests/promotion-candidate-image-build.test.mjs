@@ -192,3 +192,62 @@ test("promotion Dockerfiles defer commit-specific layers until after dependency 
   assert.ok(copySqlxIndex < copyLocalesIndex);
   assert.ok(copyLocalesIndex < copyDeepwellIndex);
 });
+
+test("single-rust-image build uses full host width while dual-rust-image build splits it", () => {
+  const fullPlan = promotionImageBuildPlan(repositoryRoot, {parallelism: 16, rustBuildCount: 1});
+  assert.ok(fullPlan.find((e) => e.role === "deepwell").build_args.includes("CARGO_BUILD_JOBS=16"));
+  const splitPlan = promotionImageBuildPlan(repositoryRoot, {parallelism: 16, rustBuildCount: 2});
+  assert.ok(splitPlan.find((e) => e.role === "deepwell").build_args.includes("CARGO_BUILD_JOBS=8"));
+});
+
+test("relabelReuse reuses unchanged wws without rebuilding while rejecting deepwell or framerail", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "promotion-relabel-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
+  const sourceRoot = repositoryRoot;
+  const outputDir = path.join(root, "out");
+  const standingWws = `sha256:${"e".repeat(64)}`;
+  const relabeledWws = `sha256:${"f".repeat(64)}`;
+  const builtRoles = [];
+  const relabeledRoles = [];
+  let deepwellJobs = null;
+
+  const result = await buildPromotionCandidateImages({
+    sourceRoot,
+    outputDir,
+    runId: "promotion-relabel-1",
+    sourceIdentity: {wikijump_commit: "a".repeat(40), wikijump_tree: "b".repeat(40), ftml_sha: "c".repeat(40)},
+    relabelReuse: {wws: standingWws},
+    buildImage: async (entry) => {
+      builtRoles.push(entry.role);
+      if (entry.role === "deepwell") {
+        deepwellJobs = entry.build_args.find((a) => a.startsWith("CARGO_BUILD_JOBS="));
+      }
+      return {
+        image_id: `sha256:${String(builtRoles.length).repeat(64)}`,
+        os: "linux",
+        architecture: "amd64",
+      };
+    },
+    relabelImage: async (role, baseId) => {
+      relabeledRoles.push([role, baseId]);
+      return {image_id: relabeledWws, os: "linux", architecture: "amd64"};
+    },
+  });
+
+  assert.ok(!builtRoles.includes("wws"));
+  assert.deepEqual(relabeledRoles, [["wws", standingWws]]);
+  assert.deepEqual(result.reused_application_roles, ["wws"]);
+  assert.equal(result.images.wws, relabeledWws);
+  assert.equal(deepwellJobs, `CARGO_BUILD_JOBS=${os.availableParallelism()}`);
+
+  await assert.rejects(
+    buildPromotionCandidateImages({
+      sourceRoot,
+      outputDir: `${outputDir}-bad`,
+      runId: "promotion-relabel-bad",
+      sourceIdentity: {wikijump_commit: "a".repeat(40), wikijump_tree: "b".repeat(40), ftml_sha: "c".repeat(40)},
+      relabelReuse: {deepwell: standingWws},
+    }),
+    /only unchanged wws may be relabel-reused/u,
+  );
+});

@@ -127,6 +127,7 @@ IDEMPOTENT_STATEMENT = re.compile(
 )
 SUMMARY_SCHEMA = "wikijump.render_ahead_summary.v1"
 RENDER_TIMEOUT = re.compile(r"^render-timeout-ms\s*=\s*[0-9]+\s*$", re.MULTILINE)
+RENDER_CONCURRENCY = re.compile(r"^render-concurrency\s*=\s*[0-9]+\s*$", re.MULTILINE)
 DEADLINE_MARKERS = ("deadline has elapsed", "due to timeout")
 # The bucket request timeout (deepwell's BUCKET_REQUEST_TIMEOUT) surfaces as
 # a reqwest "operation timed out" on the text-block PUT. It is a load
@@ -290,6 +291,23 @@ def config_with_render_timeout(config: str, timeout_ms: int) -> str:
     if len(matches) != 1:
         raise ValueError("Deepwell config must set render-timeout-ms exactly once")
     return RENDER_TIMEOUT.sub(f"render-timeout-ms = {timeout_ms}", config)
+
+
+def config_for_render_ahead(
+    config: str,
+    *,
+    timeout_ms: int | None = None,
+    render_concurrency: int | None = None,
+) -> str:
+    updated = config
+    if timeout_ms is not None:
+        updated = config_with_render_timeout(updated, timeout_ms)
+    if render_concurrency is not None:
+        matches = RENDER_CONCURRENCY.findall(updated)
+        if len(matches) != 1:
+            raise ValueError("Deepwell config must set render-concurrency exactly once")
+        updated = RENDER_CONCURRENCY.sub(f"render-concurrency = {render_concurrency}", updated)
+    return updated
 
 
 def parse_summary(output: str, dry_run: bool = False) -> dict[str, object]:
@@ -682,7 +700,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--image", required=True, help="Deepwell image ID to render with")
     parser.add_argument("--deepwell-container", default="wikijump-standing-deepwell-1")
     parser.add_argument("--database-container", default="wikijump-standing-database-1")
-    parser.add_argument("--concurrency", type=int, default=16)
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=int(os.environ.get("DEEPWELL_RENDER_AHEAD_CONCURRENCY", "16")),
+    )
     parser.add_argument("--batch-size", type=int, default=200)
     parser.add_argument(
         "--shards",
@@ -992,13 +1014,24 @@ def main() -> int:
     require_idempotent_migration(migration)
     psql(args.database_container, migration)
 
+    base_config_text = Path(config_source).read_text(encoding="utf-8")
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", prefix="render-ahead-serving.", suffix=".toml", delete=False
+    ) as serving_file:
+        serving_file.write(
+            config_for_render_ahead(base_config_text, render_concurrency=args.concurrency)
+        )
+    os.chmod(serving_file.name, 0o644)
+    serving_config = serving_file.name
+
     with tempfile.NamedTemporaryFile(
         "w", encoding="utf-8", prefix="render-ahead-config.", suffix=".toml", delete=False
     ) as config_file:
         config_file.write(
-            config_with_render_timeout(
-                Path(config_source).read_text(encoding="utf-8"),
-                args.tail_render_timeout_ms,
+            config_for_render_ahead(
+                base_config_text,
+                timeout_ms=args.tail_render_timeout_ms,
+                render_concurrency=args.concurrency,
             )
         )
     os.chmod(config_file.name, 0o644)
@@ -1014,7 +1047,7 @@ def main() -> int:
         summary = render_pass(
             image_id,
             args.deepwell_container,
-            extended_config if extended else config_source,
+            extended_config if extended else serving_config,
             environment,
             settings,
             args.output_dir / f"{name}.log",
@@ -1058,7 +1091,9 @@ def main() -> int:
             database_container=args.database_container,
         )
     finally:
-        os.unlink(extended_config)
+        for path in (serving_config, extended_config):
+            if os.path.exists(path):
+                os.unlink(path)
     summary = {
         "schema": SUMMARY_SCHEMA,
         "status": "pass" if final["stale_without_valid_ahead"] == 0 else "incomplete",

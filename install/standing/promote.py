@@ -723,12 +723,23 @@ def rerender_rehearsal_pages(project: str, image: str, slugs: list[str]) -> dict
 ACTIVATION_CATCH_UP_TIMEOUT_SECONDS = 900
 
 
+def default_render_ahead_concurrency() -> int:
+    raw = os.environ.get("DEEPWELL_RENDER_AHEAD_CONCURRENCY")
+    if raw is None:
+        return 16
+    value = int(raw)
+    if value < 1:
+        raise ValueError("DEEPWELL_RENDER_AHEAD_CONCURRENCY must be positive")
+    return value
+
+
 def render_delta_pages(
     image: str,
     page_ids: list[int] | None,
     log_path: Path,
     *,
     dry_run: bool = False,
+    concurrency: int | None = None,
     database: str = STANDING_DATABASE,
     deepwell: str = STANDING_DEEPWELL,
 ) -> dict[str, object]:
@@ -744,15 +755,13 @@ def render_delta_pages(
     migration = run("docker", "run", "--rm", "--entrypoint", "cat", image, render_ahead.MIGRATION_PATH)
     render_ahead.require_idempotent_migration(migration)
     render_ahead.psql(database, migration)
+    cap = default_render_ahead_concurrency() if concurrency is None else concurrency
     summary = render_ahead.render_pass(
         image, deepwell,
         render_ahead.config_mount(inspected),
         render_ahead.runtime_environment(inspected),
         render_ahead.render_ahead_settings(
-            # Cap concurrency at render-ahead's default: the delta can be
-            # thousands of imported pages, and every task uses pool
-            # connections on the live site.
-            min(len(page_ids), 16) if page_ids else 16,
+            min(len(page_ids), cap) if page_ids else cap,
             200, render_ahead.utc_now(), page_ids, dry_run
         ),
         log_path,
@@ -1076,6 +1085,12 @@ def parse_args() -> argparse.Namespace:
         default=10.0,
         help="minimum free GiB required on the promotion volume before build/clone (0 disables)",
     )
+    parser.add_argument(
+        "--render-ahead-concurrency",
+        type=int,
+        default=None,
+        help="concurrent render tasks for render_ahead.py and catch-up (defaults to DEEPWELL_RENDER_AHEAD_CONCURRENCY or 16)",
+    )
     return parser.parse_args()
 
 
@@ -1128,6 +1143,10 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
         expected_generator = refresh.expected_compiled_generator(source_root)
         stale = saved_page_staleness(STANDING_DATABASE, expected_generator)
         migrations = sorted(path for path in changed if path.startswith("deepwell/migrations/"))
+        wws_changed = any(
+            path == "rust-toolchain.toml" or path.startswith(("wws/", "install/prod/wws/", ".cargo/"))
+            for path in changed
+        )
         environment = refresh.read_environment(runtime_home / ".env")
         serving = standing_serving_images(environment, runtime_home)
         serving_images_change = serving_images_will_change(serving, identity)
@@ -1140,6 +1159,7 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
             "stale_pages_before": stale,
             "render_ahead": stale > 0,
             "migration_changes": migrations,
+            "reuse_wws": not wws_changed,
             "serving_images": {service: image["id"] for service, image in serving.items()},
             "rehearse": reason is not None,
             "rehearsal_reason": reason,
@@ -1162,14 +1182,17 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
 
     # 3. build
     def build_stage():
+        cmd = [
+            "node", str(VERIFICATION / "scripts" / "build-promotion-candidate-images.mjs"),
+            "--source-root", str(source_root),
+            "--output-dir", str(evidence / "build"),
+            "--run-id", f"promotion-{target[:12]}-{int(time.time())}",
+            "--reuse-runtime-home", str(runtime_home),
+        ]
+        if plan.get("reuse_wws"):
+            cmd.extend(["--relabel-reuse", "wws"])
         stdout = run_logged(
-            [
-                "node", str(VERIFICATION / "scripts" / "build-promotion-candidate-images.mjs"),
-                "--source-root", str(source_root),
-                "--output-dir", str(evidence / "build"),
-                "--run-id", f"promotion-{target[:12]}-{int(time.time())}",
-                "--reuse-runtime-home", str(runtime_home),
-            ],
+            cmd,
             evidence / "build.log",
             source_root,
         )
@@ -1257,12 +1280,18 @@ def finish(
         "stale_pages_before": 0,
     }
     if plan["render_ahead"]:
+        render_concurrency = (
+            args.render_ahead_concurrency
+            if getattr(args, "render_ahead_concurrency", None) is not None
+            else default_render_ahead_concurrency()
+        )
         def render_stage():
             output = evidence / "render-ahead"
             run_logged(
                 [
                     sys.executable, str(Path(__file__).with_name("render_ahead.py")),
                     "--image", images["deepwell"],
+                    "--concurrency", str(render_concurrency),
                     "--freeze-writer-during-catch-up",
                     "--output-dir", str(output),
                 ],
