@@ -3,7 +3,7 @@
 # measure-stack-memory.sh - read-only memory census of a running Wikijump stack.
 #
 # Prints, for every container of a Compose project (or an explicit list), the
-# numbers the memory-reduction plan compares between phases:
+# numbers used to compare memory use across a stack:
 #
 #   * cgroup v2 memory.current / memory.peak / memory.stat (anon, file, shmem);
 #   * process VmRSS, VmHWM and smaps_rollup PSS, summed over the processes in
