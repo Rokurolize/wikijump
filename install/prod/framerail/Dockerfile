@@ -32,7 +32,7 @@ COPY framerail/ ./
 
 # Build app
 RUN \
-    pnpm build && \
+    PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false pnpm build && \
     pnpm prune --prod && \
     rm -rf tests/
 

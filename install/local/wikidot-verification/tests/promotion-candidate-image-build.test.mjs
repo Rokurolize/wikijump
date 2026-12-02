@@ -177,12 +177,17 @@ test("promotion source identity ignores unrelated operator overlays but rejects 
   );
 });
 
+test("the framerail image build does not repeat dependency verification", async () => {
+  const framerailDockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/framerail/Dockerfile"), "utf8");
+  assert.match(framerailDockerfile, /^\s+PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false pnpm build\b/mu);
+});
+
 test("promotion Dockerfiles defer commit-specific layers until after application builds", async () => {
   const framerailDockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/framerail/Dockerfile"), "utf8");
   const pnpmInstallIndex = framerailDockerfile.search(/^\s+pnpm install --frozen-lockfile/mu);
   const copyFramerailIndex = framerailDockerfile.search(/^COPY framerail\/ \.\//mu);
   const gitCommitArgIndex = framerailDockerfile.search(/^ARG WIKIJUMP_GIT_COMMIT=/mu);
-  const pnpmBuildIndex = framerailDockerfile.search(/^\s+pnpm build\b/mu);
+  const pnpmBuildIndex = framerailDockerfile.indexOf("PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false pnpm build");
   assert.ok(pnpmInstallIndex !== -1 && copyFramerailIndex !== -1 && gitCommitArgIndex !== -1 && pnpmBuildIndex !== -1);
   assert.ok(pnpmInstallIndex < copyFramerailIndex);
   assert.ok(copyFramerailIndex < pnpmBuildIndex);
