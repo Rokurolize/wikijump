@@ -194,6 +194,7 @@ admin-settings-transfer =
   .download-snapshot = Download pre-import snapshot
   .category-general = General site settings
   .category-page-categories = Page categories
+  .category-bans = Bans
   .category-not-in-file = not in file
   .error-no-categories = Select at least one category present in the file.
   .error-import-failed = The settings import could not be completed.

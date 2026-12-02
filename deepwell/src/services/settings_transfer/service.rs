@@ -19,8 +19,8 @@
  */
 
 use super::structs::{
-    CATEGORY_GENERAL, CATEGORY_PAGE_CATEGORIES, GeneralSettingsDocument,
-    MembershipSettingsDocument, PageCategorySettingsDocument,
+    BanSettingsDocument, CATEGORY_BANS, CATEGORY_GENERAL, CATEGORY_PAGE_CATEGORIES,
+    GeneralSettingsDocument, MembershipSettingsDocument, PageCategorySettingsDocument,
     SITE_SETTINGS_TRANSFER_FORMAT, SITE_SETTINGS_TRANSFER_VERSION, SUPPORTED_CATEGORIES,
     SiteSettingsDocument, SiteSettingsImportOutput,
 };
@@ -30,8 +30,14 @@ use crate::models::page_category::Model as PageCategoryModel;
 use crate::models::site::Model as SiteModel;
 use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::category::UpdateCategoryBody;
+use crate::services::relation::{
+    CreateSiteBan, RelationDirection, RelationObject, SiteBanData,
+};
 use crate::services::site::UpdateSiteBody;
-use crate::services::{CategoryService, PageService, ServiceContext, SiteService};
+use crate::services::{
+    CategoryService, PageService, RelationService, ServiceContext, SiteService,
+    UserService,
+};
 use crate::types::{Bytes, Maybe, Reference};
 use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, TransactionTrait};
 use std::collections::BTreeSet;
@@ -243,6 +249,7 @@ impl SettingsTransferService {
             let present = match category.as_str() {
                 CATEGORY_GENERAL => document.general.is_some(),
                 CATEGORY_PAGE_CATEGORIES => document.page_categories.is_some(),
+                CATEGORY_BANS => document.bans.is_some(),
                 _ => false,
             };
             if present {
@@ -305,6 +312,7 @@ impl SettingsTransferService {
             exported_at,
             general: None,
             page_categories: None,
+            bans: None,
         };
 
         for category in categories {
@@ -319,6 +327,9 @@ impl SettingsTransferService {
                         Self::export_page_categories(ctx, site.site_id, page_categories)
                             .await?,
                     );
+                }
+                CATEGORY_BANS => {
+                    document.bans = Some(Self::export_bans(ctx, site.site_id).await?);
                 }
                 _ => {}
             }
@@ -417,6 +428,147 @@ impl SettingsTransferService {
         Ok(exported)
     }
 
+    async fn export_bans(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+    ) -> Result<Vec<BanSettingsDocument>> {
+        let relations = RelationService::get_site_ban_entries(
+            ctx,
+            RelationObject::Site(site_id),
+            RelationDirection::Dest,
+        )
+        .await?;
+
+        let mut bans = Vec::with_capacity(relations.len());
+        for relation in relations {
+            let metadata: SiteBanData =
+                serde_json::from_value(relation.metadata.clone()).map_err(|err| {
+                    Error::new(
+                        format!(
+                            "failed to deserialize ban metadata for relation ID {}: {err}",
+                            relation.relation_id,
+                        ),
+                        ErrorType::Site,
+                    )
+                })?;
+
+            let user = UserService::get(ctx, Reference::Id(relation.from_id)).await?;
+            let user_slug = user.slug().ok_or_else(|| {
+                Error::new(
+                    format!(
+                        "cannot export ban for user ID {}: user has no portable slug",
+                        relation.from_id,
+                    ),
+                    ErrorType::BadRequest,
+                )
+            })?;
+
+            let created_at = relation.created_at.format(&Rfc3339).ok();
+            bans.push(BanSettingsDocument {
+                user_slug: user_slug.to_string(),
+                public_reason: metadata.public_reason,
+                private_reason: metadata.private_reason,
+                banned_until: metadata.banned_until,
+                created_at,
+            });
+        }
+
+        bans.sort_by(|a, b| a.user_slug.cmp(&b.user_slug));
+        Ok(bans)
+    }
+
+    async fn apply_bans(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        bans: &[BanSettingsDocument],
+        actor_user_id: i64,
+        ip_address: IpAddr,
+    ) -> std::result::Result<(), ImportFailure> {
+        let mut seen_slugs = BTreeSet::new();
+        for (index, ban) in bans.iter().enumerate() {
+            let slug = ban.user_slug.trim();
+            if slug.is_empty() {
+                return Err(ImportFailure::new(
+                    CATEGORY_BANS,
+                    Some("user_slug"),
+                    format!("ban record {index}: user_slug cannot be empty"),
+                ));
+            }
+            if !seen_slugs.insert(slug.to_string()) {
+                return Err(ImportFailure::new(
+                    CATEGORY_BANS,
+                    Some("user_slug"),
+                    format!("ban record {index}: duplicate user_slug '{slug}'"),
+                ));
+            }
+
+            let user = UserService::get(
+                ctx,
+                Reference::Slug(std::borrow::Cow::Borrowed(slug)),
+            )
+            .await
+            .map_err(|err| {
+                ImportFailure::new(
+                    CATEGORY_BANS,
+                    Some("user_slug"),
+                    format!("ban record {index}: failed to resolve user '{slug}': {err}"),
+                )
+            })?;
+
+            let user_id = user.user_id();
+            if user_id == 0 {
+                return Err(ImportFailure::new(
+                    CATEGORY_BANS,
+                    Some("user_slug"),
+                    format!(
+                        "ban record {index}: user '{slug}' is not a valid ban target"
+                    ),
+                ));
+            }
+
+            let target_is_active = match &user {
+                crate::services::user::User::Wikijump(user) => user.deleted_at.is_none(),
+                crate::services::user::User::Wikidot(user) => !user.is_deleted,
+            };
+            if !target_is_active {
+                return Err(ImportFailure::new(
+                    CATEGORY_BANS,
+                    Some("user_slug"),
+                    format!("ban record {index}: user '{slug}' is not an active user"),
+                ));
+            }
+
+            let metadata = SiteBanData {
+                banned_until: ban.banned_until,
+                public_reason: ban.public_reason.clone(),
+                private_reason: ban.private_reason.clone(),
+            };
+
+            RelationService::create_site_ban(
+                ctx,
+                CreateSiteBan {
+                    site_id,
+                    user_id,
+                    metadata,
+                    created_by: actor_user_id,
+                },
+                ip_address,
+            )
+            .await
+            .map_err(|err| {
+                ImportFailure::new(
+                    CATEGORY_BANS,
+                    Some("user_slug"),
+                    format!(
+                        "ban record {index}: failed to apply ban for user '{slug}': {err}"
+                    ),
+                )
+            })?;
+        }
+
+        Ok(())
+    }
+
     async fn apply_document(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -449,6 +601,12 @@ impl SettingsTransferService {
                             ip_address,
                         )
                         .await?;
+                    }
+                }
+                CATEGORY_BANS => {
+                    if let Some(bans) = &document.bans {
+                        Self::apply_bans(ctx, site_id, bans, actor_user_id, ip_address)
+                            .await?;
                     }
                 }
                 _ => {}

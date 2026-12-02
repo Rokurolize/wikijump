@@ -31,8 +31,10 @@ pub const SITE_SETTINGS_TRANSFER_FORMAT: &str = "wikijump-site-settings";
 pub const SITE_SETTINGS_TRANSFER_VERSION: u32 = 1;
 pub const CATEGORY_GENERAL: &str = "general";
 pub const CATEGORY_PAGE_CATEGORIES: &str = "page_categories";
+pub const CATEGORY_BANS: &str = "bans";
 
-pub const SUPPORTED_CATEGORIES: &[&str] = &[CATEGORY_GENERAL, CATEGORY_PAGE_CATEGORIES];
+pub const SUPPORTED_CATEGORIES: &[&str] =
+    &[CATEGORY_GENERAL, CATEGORY_PAGE_CATEGORIES, CATEGORY_BANS];
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct SiteSettingsExportInput<'a> {
@@ -79,6 +81,8 @@ pub struct SiteSettingsDocument {
     pub general: Option<GeneralSettingsDocument>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_categories: Option<Vec<PageCategorySettingsDocument>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bans: Option<Vec<BanSettingsDocument>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -147,4 +151,17 @@ pub struct PageCategorySettingsDocument {
     pub theme: Option<ThemeSetting>,
     #[serde(default)]
     pub autonumber_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BanSettingsDocument {
+    pub user_slug: String,
+    #[serde(default)]
+    pub public_reason: String,
+    #[serde(default)]
+    pub private_reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banned_until: Option<time::Date>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
 }

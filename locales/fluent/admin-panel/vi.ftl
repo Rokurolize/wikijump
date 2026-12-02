@@ -194,6 +194,7 @@ admin-settings-transfer =
   .download-snapshot = Tải xuống bản chụp trước khi nhập
   .category-general = Cài đặt chung của trang
   .category-page-categories = Danh mục trang
+  .category-bans = Cấm người dùng
   .category-not-in-file = không có trong tệp
   .error-no-categories = Chọn ít nhất một danh mục có trong tệp.
   .error-import-failed = Không thể hoàn tất việc nhập cài đặt.
