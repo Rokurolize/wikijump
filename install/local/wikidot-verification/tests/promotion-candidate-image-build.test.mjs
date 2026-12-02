@@ -15,6 +15,8 @@ import {
   promotionCargoBuildJobs,
   promotionImageBuildPlan,
   promotionSourceIdentity,
+  relabelReusedImage,
+  relabelSourceImageTag,
   standingInfrastructureImages,
 } from "../scripts/build-promotion-candidate-images.mjs";
 
@@ -252,6 +254,52 @@ test("relabelReuse reuses unchanged wws without rebuilding while rejecting deepw
     }),
     /only unchanged wws may be relabel-reused/u,
   );
+});
+
+test("relabel builds through a local source tag instead of a bare image digest", async () => {
+  const baseImageId = `sha256:${"a".repeat(64)}`;
+  const outputImageId = `sha256:${"b".repeat(64)}`;
+  const candidateTag = candidateImageTag("wws", "relabel-local-1");
+  const sourceTag = relabelSourceImageTag("wws", baseImageId);
+  const operations = [];
+  assert.equal(sourceTag, `wikijump-promotion-relabel-source:wws-${"a".repeat(64)}`);
+
+  const result = await relabelReusedImage("wws", baseImageId, {
+    wikijump_commit: "1".repeat(40),
+    wikijump_tree: "2".repeat(40),
+    ftml_sha: "3".repeat(40),
+  }, {
+    tag: candidateTag,
+    inspectImage: async (role, imageId) => {
+      operations.push(["inspect", role, imageId]);
+      return {image_id: imageId, os: "linux", architecture: "amd64"};
+    },
+    tagImage: async (imageId, tag) => {
+      operations.push(["tag", imageId, tag]);
+    },
+    removeImageTag: async (tag) => {
+      operations.push(["untag", tag]);
+    },
+    buildFromStandardInput: async (args, dockerfile) => {
+      operations.push(["build", args, dockerfile]);
+      await fs.writeFile(args[args.indexOf("--iidfile") + 1], `${outputImageId}\n`);
+    },
+  });
+
+  assert.equal(result.image_id, outputImageId);
+  assert.deepEqual(operations.map(([operation]) => operation), ["inspect", "tag", "build", "inspect", "untag"]);
+  assert.deepEqual(operations[0], ["inspect", "wws", baseImageId]);
+  assert.deepEqual(operations[1], ["tag", baseImageId, sourceTag]);
+  assert.deepEqual(operations[3], ["inspect", "wws", outputImageId]);
+  assert.deepEqual(operations[4], ["untag", sourceTag]);
+  const [, args, dockerfile] = operations[2];
+  const outputTags = [];
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "--tag") outputTags.push(args[index + 1]);
+  }
+  assert.deepEqual(outputTags, [sourceTag, candidateTag]);
+  assert.equal(dockerfile, `FROM ${sourceTag}\n`);
+  assert.ok(!dockerfile.includes(baseImageId));
 });
 
 test("candidate build tags built and relabeled images and verifies all final digests before returning", async (t) => {
