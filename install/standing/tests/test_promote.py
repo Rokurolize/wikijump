@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import concurrent.futures
 import inspect
 import json
 from pathlib import Path
@@ -851,3 +852,73 @@ class DeepwellClonePauseTest(unittest.TestCase):
         self.assertIn("with deepwell_paused_for_clone():", body)
         self.assertLess(body.index("deepwell_paused_for_clone"), body.index("clone_standing_database"))
         self.assertLess(body.index("deepwell_paused_for_clone"), body.index("overlay_standing_files"))
+
+
+class StagesSummaryTest(unittest.TestCase):
+    def test_stages_summary_records_pass_fail_and_concurrent_stages(self) -> None:
+        stages = promote.Stages()
+        stages.run("identity", lambda: {"ok": True})
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(stages.run, "build", lambda: "built")
+            f2 = pool.submit(stages.run, "browser-dependencies", lambda: "deps")
+            f1.result()
+            f2.result()
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            stages.run("rehearsal-start", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+        summary = stages.summary(
+            identity={"wikijump_sha": "a" * 40, "standing_sha": "b" * 40, "ftml_sha": "c" * 40},
+            status="fail",
+            exit_code=1,
+            error="boom",
+        )
+        self.assertEqual(summary["schema"], "wikijump.standing_promotion_summary.v1")
+        self.assertEqual(summary["status"], "fail")
+        self.assertEqual(summary["failure_stage"], "rehearsal-start")
+        self.assertEqual(summary["error"], "boom")
+        self.assertEqual(len(summary["stages"]), 4)
+
+    def test_promote_writes_summary_json_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "src"
+            home = Path(directory) / "home"
+            evidence = Path(directory) / "ev"
+            ref_dir = Path(directory) / "ref"
+            root.mkdir()
+            home.mkdir()
+            evidence.mkdir()
+            ref_dir.mkdir()
+            (ref_dir / "ledger.json").write_text("{}", encoding="utf-8")
+            (ref_dir / "reference.json").write_text(
+                json.dumps(
+                    {
+                        "schema": promote.BROWSER_REFERENCE_SCHEMA,
+                        "live_completion_policy": "p.json",
+                        "live_reference_ledger": "ledger.json",
+                        "source_response_cache_dir": "/c",
+                        "source_response_cache_identity": "c1",
+                        "browser_executable": "/usr/bin/chrome",
+                        "candidate_public_port": 18560,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (home / ".env").write_text("", encoding="utf-8")
+            args = type("Args", (), {
+                "browser_reference": ref_dir,
+                "rehearse": "auto",
+                "health_timeout_seconds": 60,
+            })()
+            identity = {"wikijump_sha": "a" * 40, "standing_sha": "b" * 40, "ftml_sha": "c" * 40}
+            stages = promote.Stages()
+            with mock.patch.object(promote, "changed_paths", side_effect=RuntimeError("plan failed")):
+                with self.assertRaisesRegex(RuntimeError, "plan failed"):
+                    promote.promote(
+                        args, root, home, root / "override.yaml", identity, evidence, stages
+                    )
+            written = json.loads((evidence / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(written["status"], "fail")
+            self.assertEqual(written["exit_code"], 1)
+            self.assertEqual(written["failure_stage"], "plan")
+            self.assertEqual(written["error"], "plan failed")
+            self.assertEqual(len(written["stages"]), 1)
+            self.assertEqual(written["stages"][0]["status"], "fail")
