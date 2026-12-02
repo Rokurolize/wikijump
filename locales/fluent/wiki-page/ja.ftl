@@ -260,6 +260,14 @@ wiki-page-lock = ページロック
   .rating-enable = 評価を有効にする
   .rating-toast-disabled = ページの評価を無効にしました。
   .rating-toast-enabled = ページの評価を有効にしました。
+  .license = ライセンス
+  .license-status-inherited = このページはカテゴリまたはサイトからライセンスを継承しています。
+  .license-status-custom = このページはページ固有のライセンスを使用しています。
+  .license-inherit = カテゴリまたはサイトから継承
+  .license-select = ライセンス
+  .license-other = ライセンスの説明
+  .license-characters-left = 残り { $count } 文字
+  .license-save = ライセンスを保存
 ### Wiki page hold
 
 wiki-page-hold = ページ保留

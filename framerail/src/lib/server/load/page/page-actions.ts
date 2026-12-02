@@ -55,6 +55,7 @@ import {
   pageLockRemoveAction,
   pageLockWhitelistGetAction,
   pageLockWhitelistSetAction,
+  pageLicenseSetAction,
   pageRatingDisabledSetAction
 } from "$lib/server/load/page/page-lock-actions"
 import {
@@ -111,6 +112,7 @@ export const pageActions = {
   lockRemove: pageLockRemoveAction,
   lockWhitelistGet: pageLockWhitelistGetAction,
   lockWhitelistSet: pageLockWhitelistSetAction,
+  licenseSet: pageLicenseSetAction,
   ratingDisabledSet: pageRatingDisabledSetAction,
   revision: pageRevisionAction,
   revisionDiff: pageRevisionDiffAction,

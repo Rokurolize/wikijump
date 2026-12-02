@@ -253,6 +253,13 @@ pub enum AuditEvent<'a> {
         page_id: i64,
         disabled: bool,
     },
+    PageLicenseUpdate {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        license: Option<&'a str>,
+        license_other: Option<&'a str>,
+    },
     PageThemeUpdate {
         user_id: i64,
         site_id: i64,
@@ -1027,6 +1034,24 @@ impl<'a> AuditEvent<'a> {
                 extra_id_2: None,
                 extra_string_1: Some(cow!(if disabled { "disabled" } else { "enabled" })),
                 extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::PageLicenseUpdate {
+                user_id,
+                site_id,
+                page_id,
+                license,
+                license_other,
+            } => RawAuditEvent {
+                event_type: "page_license.update",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: None,
+                extra_id_2: None,
+                extra_string_1: license.map(|s| cow!(s)),
+                extra_string_2: license_other.map(|s| cow!(s)),
                 extra_number: None,
             },
             AuditEvent::PageThemeUpdate {
@@ -2641,6 +2666,42 @@ mod tests {
         });
         assert_event_type(&raw, "page_rating.update");
         assert_eq!(raw.extra_string_1.as_deref(), Some("enabled"));
+
+        let raw = extract(AuditEvent::PageLicenseUpdate {
+            user_id: 27,
+            site_id: 28,
+            page_id: 29,
+            license: Some("cc-by-sa-4.0"),
+            license_other: None,
+        });
+        assert_event_type(&raw, "page_license.update");
+        assert_eq!(raw.extra_string_1.as_deref(), Some("cc-by-sa-4.0"));
+        assert_eq!(raw.extra_string_2, None);
+
+        let raw = extract(AuditEvent::PageLicenseUpdate {
+            user_id: 27,
+            site_id: 28,
+            page_id: 29,
+            license: Some("other"),
+            license_other: Some("<strong>Custom</strong>"),
+        });
+        assert_event_type(&raw, "page_license.update");
+        assert_eq!(raw.extra_string_1.as_deref(), Some("other"));
+        assert_eq!(
+            raw.extra_string_2.as_deref(),
+            Some("<strong>Custom</strong>")
+        );
+
+        let raw = extract(AuditEvent::PageLicenseUpdate {
+            user_id: 27,
+            site_id: 28,
+            page_id: 29,
+            license: None,
+            license_other: None,
+        });
+        assert_event_type(&raw, "page_license.update");
+        assert_eq!(raw.extra_string_1, None);
+        assert_eq!(raw.extra_string_2, None);
     }
 
     #[test]

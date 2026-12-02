@@ -268,6 +268,14 @@ wiki-page-lock = Lock Page
   .rating-enable = Enable rating
   .rating-toast-disabled = Page rating disabled.
   .rating-toast-enabled = Page rating enabled.
+  .license = License
+  .license-status-inherited = This page uses the inherited license from its category or site.
+  .license-status-custom = This page uses a page-specific license.
+  .license-inherit = Inherit from category or site
+  .license-select = License
+  .license-other = License description
+  .license-characters-left = { $count } characters left
+  .license-save = Save license
 ### Wiki page hold
 
 wiki-page-hold = Page Hold

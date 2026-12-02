@@ -20,11 +20,12 @@
 
 use super::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
-    EditPageLease, EditPageOutput, MovePage, MovePageOutput, PageLifecycleIdentity,
-    RestorePage, RestorePageOutput, RollbackPage, SetPageLayout, SetPageRatingDisabled,
-    SetPageTheme,
+    EditPageLease, EditPageOutput, GetPageLicense, GetPageLicenseOutput, MovePage,
+    MovePageOutput, PageLifecycleIdentity, RestorePage, RestorePageOutput, RollbackPage,
+    SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, Result, ResultExt};
+use crate::license::validate_wikidot_license_override;
 use crate::models::page::{self, Entity as Page, Model as PageModel};
 use crate::models::page_category::Model as PageCategoryModel;
 use crate::models::page_revision::{
@@ -2182,6 +2183,95 @@ WHERE page.site_id = $1
         .or_raise(make_error)?;
 
         Ok(())
+    }
+
+    pub async fn set_license(
+        ctx: &ServiceContext<'_>,
+        SetPageLicense {
+            site_id,
+            page_id,
+            license,
+            license_other,
+            user_id,
+            ip_address,
+        }: SetPageLicense,
+    ) -> Result<()> {
+        debug!("Setting page license for site ID {site_id} page ID {page_id}");
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to set license for page ID {} in site ID {}, performed by user ID {}",
+                    page_id, site_id, user_id,
+                ),
+                ErrorType::Page,
+            )
+        };
+
+        let (license, license_other) = validate_wikidot_license_override(
+            license.as_deref(),
+            license_other.as_deref(),
+        )
+        .or_raise(make_error)?;
+
+        let page = Self::get(ctx, site_id, Reference::Id(page_id))
+            .await
+            .or_raise(make_error)?;
+        PageLockService::require_write_allowed_for_page(ctx, &page, user_id).await?;
+
+        ctx.defer_public_content_cache_invalidate_site(site_id)
+            .or_raise(make_error)?;
+
+        let txn = ctx.transaction();
+        let model = page::ActiveModel {
+            page_id: Set(page_id),
+            license: Set(license.clone()),
+            license_other: Set(license_other.clone()),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        };
+        model.update(txn).await.or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PageLicenseUpdate {
+                user_id,
+                site_id,
+                page_id,
+                license: license.as_deref(),
+                license_other: license_other.as_deref(),
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(())
+    }
+
+    pub async fn get_license(
+        ctx: &ServiceContext<'_>,
+        GetPageLicense { site_id, page_id }: GetPageLicense,
+    ) -> Result<GetPageLicenseOutput> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to get license for page ID {} in site ID {}",
+                    page_id, site_id,
+                ),
+                ErrorType::Page,
+            )
+        };
+
+        let page = Self::get(ctx, site_id, Reference::Id(page_id))
+            .await
+            .or_raise(make_error)?;
+
+        Ok(GetPageLicenseOutput {
+            page_id,
+            license: page.license,
+            license_other: page.license_other,
+        })
     }
 
     pub async fn set_theme(

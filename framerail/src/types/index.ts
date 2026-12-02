@@ -866,6 +866,14 @@ export interface Locales {
   "wiki-page-lock.rating-enable": string
   "wiki-page-lock.rating-toast-disabled": string
   "wiki-page-lock.rating-toast-enabled": string
+  "wiki-page-lock.license": string
+  "wiki-page-lock.license-status-inherited": string
+  "wiki-page-lock.license-status-custom": string
+  "wiki-page-lock.license-inherit": string
+  "wiki-page-lock.license-select": string
+  "wiki-page-lock.license-other": string
+  "wiki-page-lock.license-characters-left": string
+  "wiki-page-lock.license-save": string
   "wiki-page-hold": string
   "wiki-page-hold.active": string
   "wiki-page-hold.reason": string

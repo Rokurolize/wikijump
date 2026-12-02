@@ -299,6 +299,8 @@ impl SettingsService {
         ctx: &ServiceContext<'_>,
         site_id: i64,
         category_id: Option<i64>,
+        page_license: Option<&str>,
+        page_license_other: Option<&str>,
     ) -> Result<WikidotLicense> {
         let make_error = || {
             Error::new(
@@ -315,6 +317,11 @@ impl SettingsService {
                 ErrorType::SiteSettings,
             )
         };
+
+        if let Some(license) = page_license {
+            return WikidotLicense::from_storage(license, page_license_other)
+                .or_raise(make_error);
+        }
 
         if let Some(category_id) = category_id {
             let category = CategoryService::get(ctx, site_id, Reference::Id(category_id))

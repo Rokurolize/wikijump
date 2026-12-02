@@ -428,6 +428,18 @@ impl ViewService {
             }
 
             Self::refresh_rate_widget_score(ctx, &mut page).await?;
+            if let GetPageViewOutput::Found {
+                page: page_model, ..
+            } = &page
+            {
+                Self::apply_page_license_override(
+                    ctx,
+                    &mut preload.viewer,
+                    page_model,
+                    &input.locales,
+                )
+                .await?;
+            }
 
             return Ok(GetArticleViewOutput {
                 viewer: preload.viewer,
@@ -451,6 +463,7 @@ impl ViewService {
             });
         }
 
+        let locales = input.locales.clone();
         let mut page_view = Self::page(ctx, input).await?;
         if let (
             Some(cache_key),
@@ -475,6 +488,18 @@ impl ViewService {
         }
 
         Self::refresh_rate_widget_score(ctx, &mut page_view).await?;
+        if let GetPageViewOutput::Found {
+            page: page_model, ..
+        } = &page_view
+        {
+            Self::apply_page_license_override(
+                ctx,
+                &mut preload.viewer,
+                page_model,
+                &locales,
+            )
+            .await?;
+        }
 
         Ok(GetArticleViewOutput {
             viewer: preload.viewer,
@@ -545,27 +570,15 @@ impl ViewService {
         }
     }
 
-    async fn apply_article_category_license(
+    fn apply_wikidot_license_to_viewer(
         ctx: &ServiceContext<'_>,
         viewer: &mut Viewer,
-        input: &GetPageView,
+        license: WikidotLicense,
+        locales: &[unic_langid::LanguageIdentifier],
     ) -> Result<()> {
-        let page_full_slug = input
-            .route
-            .as_ref()
-            .map_or(viewer.site.default_page.as_str(), |route| {
-                route.slug.as_str()
-            });
-        let (category_slug, _) = split_category(page_full_slug);
-        let category_slug = category_slug.unwrap_or("_default");
-        let category_id =
-            Self::get_category_id(ctx, viewer.site.site_id, Some(category_slug)).await?;
-        let license =
-            SettingsService::get_license(ctx, viewer.site.site_id, category_id).await?;
-        let locales = parse_locales(&input.locales)?;
         match license {
             WikidotLicense::Standard(license) => {
-                viewer.license_name = license.translate(ctx.localization(), &locales)?;
+                viewer.license_name = license.translate(ctx.localization(), locales)?;
                 viewer.license_url = license.url();
                 viewer.license_kind = ViewerLicenseKind::Standard;
                 viewer.license_html = None;
@@ -588,6 +601,48 @@ impl ViewService {
             }
         }
         Ok(())
+    }
+
+    async fn apply_article_category_license(
+        ctx: &ServiceContext<'_>,
+        viewer: &mut Viewer,
+        input: &GetPageView,
+    ) -> Result<()> {
+        let page_full_slug = input
+            .route
+            .as_ref()
+            .map_or(viewer.site.default_page.as_str(), |route| {
+                route.slug.as_str()
+            });
+        let (category_slug, _) = split_category(page_full_slug);
+        let category_slug = category_slug.unwrap_or("_default");
+        let category_id =
+            Self::get_category_id(ctx, viewer.site.site_id, Some(category_slug)).await?;
+        let license = SettingsService::get_license(
+            ctx,
+            viewer.site.site_id,
+            category_id,
+            None,
+            None,
+        )
+        .await?;
+        let locales = parse_locales(&input.locales)?;
+        Self::apply_wikidot_license_to_viewer(ctx, viewer, license, &locales)
+    }
+
+    async fn apply_page_license_override(
+        ctx: &ServiceContext<'_>,
+        viewer: &mut Viewer,
+        page: &PageModel,
+        locales: &[String],
+    ) -> Result<()> {
+        let Some(license) = page.license.as_deref() else {
+            return Ok(());
+        };
+        let license =
+            WikidotLicense::from_storage(license, page.license_other.as_deref())?;
+        let locales = parse_locales(locales)?;
+        Self::apply_wikidot_license_to_viewer(ctx, viewer, license, &locales)
     }
 
     pub async fn article_cache_metadata(

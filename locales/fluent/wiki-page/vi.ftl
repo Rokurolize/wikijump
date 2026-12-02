@@ -268,6 +268,14 @@ wiki-page-lock = Khóa trang
   .rating-enable = Bật đánh giá
   .rating-toast-disabled = Đã tắt đánh giá trang.
   .rating-toast-enabled = Đã bật đánh giá trang.
+  .license = Giấy phép
+  .license-status-inherited = Trang này sử dụng giấy phép kế thừa từ danh mục hoặc trang web.
+  .license-status-custom = Trang này sử dụng giấy phép riêng.
+  .license-inherit = Kế thừa từ danh mục hoặc trang web
+  .license-select = Giấy phép
+  .license-other = Mô tả giấy phép
+  .license-characters-left = Còn lại { $count } ký tự
+  .license-save = Lưu giấy phép
 ### Wiki page hold
 
 wiki-page-hold = Giữ trang

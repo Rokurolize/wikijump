@@ -265,6 +265,14 @@ wiki-page-lock = 锁定页面
   .rating-enable = 启用评分
   .rating-toast-disabled = 已禁用页面评分。
   .rating-toast-enabled = 已启用页面评分。
+  .license = 许可协议
+  .license-status-inherited = 此页面使用从分类或站点继承的许可协议。
+  .license-status-custom = 此页面使用页面专用许可协议。
+  .license-inherit = 从分类或站点继承
+  .license-select = 许可协议
+  .license-other = 许可协议说明
+  .license-characters-left = 还剩 { $count } 个字符
+  .license-save = 保存许可协议
 ### Wiki page hold
 
 wiki-page-hold = 页面保留

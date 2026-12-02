@@ -298,6 +298,29 @@ pub struct SetPageRatingDisabled {
 }
 
 #[derive(Deserialize, Debug, Clone)]
+pub struct SetPageLicense {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub license: Option<String>,
+    pub license_other: Option<String>,
+    pub user_id: i64,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Copy, Clone)]
+pub struct GetPageLicense {
+    pub site_id: i64,
+    pub page_id: i64,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct GetPageLicenseOutput {
+    pub page_id: i64,
+    pub license: Option<String>,
+    pub license_other: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
 pub struct SetPageTheme {
     pub site_id: i64,
     pub page_id: i64,
