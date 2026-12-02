@@ -1576,6 +1576,14 @@ def rehearse(
             remove_volumes(volumes["files"], volumes["files_upper"], volumes["database"])
 
 
+def previous_image_identity(container: dict[str, object], runtime_home: Path) -> dict[str, object]:
+    image_id = container["image_id"]
+    try:
+        return refresh.image_identity(image_id, runtime_home)
+    except subprocess.CalledProcessError:
+        return {"reference": image_id, "id": image_id, "repo_digests": [], "labels": {}}
+
+
 def activate(
     source_root, runtime_home, override_file, identity, evidence, stages,
     image_ids, render_ahead, reference, health_timeout,
@@ -1588,7 +1596,7 @@ def activate(
     previous = refresh.runtime_containers(runtime_home)
     previous_owner = refresh.port_443_owner(previous)
     rollback_images = {
-        service: refresh.image_identity(previous[service]["image_id"], runtime_home)
+        service: previous_image_identity(previous[service], runtime_home)
         for service in SERVICES
     }
     images = {}

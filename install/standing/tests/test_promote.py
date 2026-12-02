@@ -71,6 +71,24 @@ class BrowserReferenceTest(unittest.TestCase):
             self.assertEqual(reference["candidate_port"], 18560)
 
 
+class PreviousImageIdentityTest(unittest.TestCase):
+    def test_a_missing_image_record_falls_back_to_the_container_image_id(self) -> None:
+        image_id = "sha256:" + "a" * 64
+        error = subprocess.CalledProcessError(1, ["docker", "image", "inspect", image_id])
+        with mock.patch.object(promote.refresh, "image_identity", side_effect=error):
+            identity = promote.previous_image_identity({"image_id": image_id}, Path("/runtime"))
+        self.assertEqual(
+            identity,
+            {"reference": image_id, "id": image_id, "repo_digests": [], "labels": {}},
+        )
+
+    def test_a_malformed_image_record_is_not_hidden(self) -> None:
+        image_id = "sha256:" + "a" * 64
+        with mock.patch.object(promote.refresh, "image_identity", side_effect=ValueError("mutable")):
+            with self.assertRaisesRegex(ValueError, "mutable"):
+                promote.previous_image_identity({"image_id": image_id}, Path("/runtime"))
+
+
 class FramerailImageCheckTest(unittest.TestCase):
     def test_the_built_framerail_image_must_load_its_server_entry(self) -> None:
         with mock.patch.object(promote, "run_logged") as run_logged:
