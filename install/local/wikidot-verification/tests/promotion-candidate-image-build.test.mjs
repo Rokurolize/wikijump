@@ -297,6 +297,7 @@ test("relabel builds through a local source tag instead of a bare image digest",
   }
   assert.deepEqual(outputTags, [candidateTag]);
   assert.ok(args.includes("type=image,compression=uncompressed"));
+  assert.ok(args.includes("--provenance=false"));
   assert.ok(!outputTags.includes(sourceTag));
   assert.equal(dockerfile, `FROM ${sourceTag}\n`);
   assert.ok(!dockerfile.includes(baseImageId));
