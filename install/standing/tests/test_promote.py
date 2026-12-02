@@ -968,11 +968,50 @@ class RehearsalEvidenceTest(unittest.TestCase):
                     mock.patch.object(promote, "standing_database_password", return_value="p"), \
                     mock.patch.object(promote.subprocess, "run", side_effect=fail_with_stderr) as run:
                 with self.assertRaisesRegex(RuntimeError, "pg_basebackup failed; see .*rehearsal-clone.log"):
-                    promote.clone_standing_database("volume", log, root)
+                    promote.clone_standing_database("volume", log, root, "pg-basebackup")
             self.assertIn("password authentication failed", log.read_text(encoding="utf-8"))
             args = run.call_args.args[0]
             self.assertEqual(args[args.index("--entrypoint") + 1], "pg_basebackup")
             self.assertEqual(args[args.index("--host") + 1], "::1")
+
+    def test_the_online_parallel_copy_verifies_that_the_temporary_slot_is_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clone_result = {
+                "slot_name": "standing_clone_test",
+                "data_copy_seconds": 1.0,
+                "wal_copy_seconds": 0.1,
+                "elapsed_seconds": 1.1,
+                "stop_lsn": "0/01000000",
+                "wal_segments": 1,
+            }
+            with mock.patch.object(promote, "run", return_value="image"), \
+                    mock.patch.object(promote.online_backup, "clone_database_tree", return_value=clone_result) as clone, \
+                    mock.patch.object(promote, "_psql_scalar", return_value="0") as scalar:
+                result = promote.clone_standing_database("volume", root / "clone.log", root, "online-parallel")
+            self.assertEqual(result["method"], "online-parallel")
+            self.assertEqual(result["remaining_replication_slots"], 0)
+            clone.assert_called_once_with(
+                promote.STANDING_DATABASE, promote.STANDING_DATABASE_VOLUME, "image", "volume", root / "clone.log", root
+            )
+            self.assertIn("pg_replication_slots", scalar.call_args.args[1])
+
+    def test_a_surviving_temporary_slot_fails_the_clone(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clone_result = {"slot_name": "standing_clone_test"}
+            with mock.patch.object(promote, "run", return_value="image"), \
+                    mock.patch.object(promote.online_backup, "clone_database_tree", return_value=clone_result), \
+                    mock.patch.object(promote, "_psql_scalar", return_value="1"), \
+                    mock.patch.object(promote.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "temporary replication slot"):
+                    promote.clone_standing_database("volume", root / "clone.log", root, "online-parallel")
+
+    def test_the_database_copy_selection_defaults_to_online_and_keeps_pg_basebackup_selectable(self) -> None:
+        with mock.patch.object(sys, "argv", ["promote.py"]):
+            self.assertEqual(promote.parse_args().database_copy, "online-parallel")
+        with mock.patch.object(sys, "argv", ["promote.py", "--database-copy", "pg-basebackup"]):
+            self.assertEqual(promote.parse_args().database_copy, "pg-basebackup")
 
     def test_the_rehearsal_canary_resolves_ipv6_loopback_before_ipv4(self) -> None:
         self.assertIn(
@@ -1034,7 +1073,7 @@ class DeepwellClonePauseTest(unittest.TestCase):
     def test_the_clone_stage_clones_under_the_pause(self) -> None:
         source = inspect.getsource(promote.promote)
         clone = source.index("def clone_stage")
-        body = source[clone:clone + 500]
+        body = source[clone:clone + 1000]
         self.assertIn("with deepwell_paused_for_clone():", body)
         self.assertLess(body.index("deepwell_paused_for_clone"), body.index("clone_standing_database"))
         self.assertLess(body.index("deepwell_paused_for_clone"), body.index("overlay_standing_files"))
