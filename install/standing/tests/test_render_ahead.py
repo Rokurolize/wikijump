@@ -1274,3 +1274,18 @@ class CatchUpFreezeTest(unittest.TestCase):
         )
         self.assertTrue(new_site.frozen is False)
         self.assert_resume_checked(docker)
+
+
+class RenderAheadConfigTest(unittest.TestCase):
+    def test_config_for_render_ahead_aligns_render_concurrency_and_timeout(self) -> None:
+        base = "[ftml]\nrender-timeout-ms = 2000\nrender-concurrency = 8\n"
+        normal = RENDER_AHEAD.config_for_render_ahead(base, render_concurrency=16)
+        self.assertIn("render-timeout-ms = 2000", normal)
+        self.assertIn("render-concurrency = 16", normal)
+
+        small = RENDER_AHEAD.config_for_render_ahead(base, timeout_ms=300000, render_concurrency=4)
+        self.assertIn("render-timeout-ms = 300000", small)
+        self.assertIn("render-concurrency = 4", small)
+
+        with self.assertRaisesRegex(ValueError, "render-concurrency"):
+            RENDER_AHEAD.config_for_render_ahead("[ftml]\nrender-timeout-ms = 2000\n", render_concurrency=8)

@@ -345,6 +345,9 @@ class RenderDeltaUnitTest(unittest.TestCase):
         self.assertEqual(settings["DEEPWELL_RENDER_AHEAD_CONCURRENCY"], "16")
         settings, _ = self.render_delta([1, 2, 3], ok)
         self.assertEqual(settings["DEEPWELL_RENDER_AHEAD_CONCURRENCY"], "3")
+        with mock.patch.dict("os.environ", {"DEEPWELL_RENDER_AHEAD_CONCURRENCY": "4"}):
+            settings, _ = self.render_delta(list(range(100)), ok)
+            self.assertEqual(settings["DEEPWELL_RENDER_AHEAD_CONCURRENCY"], "4")
 
     def test_a_failed_summary_is_returned_not_raised(self) -> None:
         failed = {"rendered": 0, "failed": 1, "failed_page_ids": [7],
