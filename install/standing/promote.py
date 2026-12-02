@@ -45,6 +45,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import preflight
@@ -118,24 +119,83 @@ def check_framerail_image_loads(image: str, log: Path, cwd: Path) -> None:
 
 
 class Stages:
-    """Run named stages and report each one's duration."""
+    """Run named stages, report durations, and record structured timing entries."""
 
     def __init__(self) -> None:
         self.started = time.monotonic()
+        self.started_at = datetime.now(UTC).isoformat()
+        self._lock = threading.Lock()
+        self.records: list[dict[str, object]] = []
 
     def run(self, name: str, action):
         started = time.monotonic()
+        started_iso = datetime.now(UTC).isoformat()
         print(f"promote: {name} ...", file=sys.stderr, flush=True)
-        result = action()
+        try:
+            result = action()
+        except BaseException as exc:
+            elapsed = time.monotonic() - started
+            with self._lock:
+                self.records.append(
+                    {
+                        "stage": name,
+                        "started_at": started_iso,
+                        "completed_at": datetime.now(UTC).isoformat(),
+                        "elapsed_seconds": round(elapsed, 3),
+                        "status": "fail",
+                        "error": str(exc),
+                    }
+                )
+            raise
+        elapsed = time.monotonic() - started
         print(
-            f"promote: {name} pass in {time.monotonic() - started:.0f}s",
+            f"promote: {name} pass in {elapsed:.0f}s",
             file=sys.stderr,
             flush=True,
         )
+        with self._lock:
+            self.records.append(
+                {
+                    "stage": name,
+                    "started_at": started_iso,
+                    "completed_at": datetime.now(UTC).isoformat(),
+                    "elapsed_seconds": round(elapsed, 3),
+                    "status": "pass",
+                    "error": None,
+                }
+            )
         return result
 
     def elapsed(self) -> float:
         return time.monotonic() - self.started
+
+    def summary(
+        self,
+        *,
+        identity: dict[str, str],
+        status: str,
+        exit_code: int,
+        error: str | None = None,
+        reused_application_roles: list[str] | None = None,
+    ) -> dict[str, object]:
+        with self._lock:
+            records = list(self.records)
+        failed = next((r["stage"] for r in reversed(records) if r["status"] == "fail"), None)
+        return {
+            "schema": "wikijump.standing_promotion_summary.v1",
+            "status": status,
+            "exit_code": exit_code,
+            "wikijump_sha": identity.get("wikijump_sha"),
+            "standing_sha_before": identity.get("standing_sha"),
+            "ftml_sha": identity.get("ftml_sha"),
+            "started_at": self.started_at,
+            "completed_at": datetime.now(UTC).isoformat(),
+            "elapsed_seconds": round(self.elapsed(), 3),
+            "failure_stage": failed,
+            "error": error,
+            "reused_application_roles": list(reused_application_roles or []),
+            "stages": records,
+        }
 
 
 # Validation coverage
@@ -1134,75 +1194,28 @@ def main() -> int:
 
 
 def promote(args, source_root, runtime_home, override_file, identity, evidence, stages) -> int:
+    """Run promotion stages and always write structured summary.json to evidence."""
     target, standing_sha = identity["wikijump_sha"], identity["standing_sha"]
-    reference = browser_reference(args.browser_reference)
+    outcome: dict[str, object] = {"status": "fail", "exit_code": 1, "error": None, "reused": []}
 
-    # 2. plan
-    def plan_stage():
-        changed = changed_paths(source_root, standing_sha, target)
-        expected_generator = refresh.expected_compiled_generator(source_root)
-        stale = saved_page_staleness(STANDING_DATABASE, expected_generator)
-        migrations = sorted(path for path in changed if path.startswith("deepwell/migrations/"))
-        wws_changed = any(
-            path == "rust-toolchain.toml" or path.startswith(("wws/", "install/prod/wws/", ".cargo/"))
-            for path in changed
-        )
-        environment = refresh.read_environment(runtime_home / ".env")
-        serving = standing_serving_images(environment, runtime_home)
-        serving_images_change = serving_images_will_change(serving, identity)
-        reason = rehearsal_reason(
-            args.rehearse, migrations, serving_images_change=serving_images_change
-        )
-        return {
-            "changed_paths": len(changed),
-            "expected_compiled_generator": expected_generator,
-            "stale_pages_before": stale,
-            "render_ahead": stale > 0,
-            "migration_changes": migrations,
-            "reuse_wws": not wws_changed,
-            "serving_images": {service: image["id"] for service, image in serving.items()},
-            "rehearse": reason is not None,
-            "rehearsal_reason": reason,
-        }
-
-    plan = stages.run("plan", plan_stage)
-
-    def preflight_stage():
-        return preflight.run_preflight(
-            source_root,
-            runtime_home,
-            evidence,
-            rehearse=plan["rehearse"],
-            migration_changes=plan["migration_changes"],
-            min_free_gib=args.min_free_gib,
-            database_container=STANDING_DATABASE,
-        )
-
-    stages.run("preflight", preflight_stage)
-
-    # 3. build
-    def build_stage():
-        cmd = [
-            "node", str(VERIFICATION / "scripts" / "build-promotion-candidate-images.mjs"),
-            "--source-root", str(source_root),
-            "--output-dir", str(evidence / "build"),
-            "--run-id", f"promotion-{target[:12]}-{int(time.time())}",
-            "--reuse-runtime-home", str(runtime_home),
-        ]
-        if plan.get("reuse_wws"):
-            cmd.extend(["--relabel-reuse", "wws"])
-        stdout = run_logged(
-            cmd,
-            evidence / "build.log",
-            source_root,
-        )
-        built = last_json_line(stdout)
-        check_framerail_image_loads(
-            built["images"]["framerail"],
-            evidence / "framerail-image-import.log",
-            source_root,
-        )
-        return built
+    @contextlib.contextmanager
+    def _record_summary():
+        try:
+            yield
+        except BaseException as exc:
+            outcome["error"] = str(exc)
+            raise
+        finally:
+            refresh.atomic_json(
+                evidence / "summary.json",
+                stages.summary(
+                    identity=identity,
+                    status=str(outcome["status"]),
+                    exit_code=int(outcome["exit_code"]),
+                    error=outcome["error"],  # type: ignore[arg-type]
+                    reused_application_roles=list(outcome["reused"]),  # type: ignore[arg-type]
+                ),
+            )
 
     rehearsal_volumes = {
         "database": f"wjrehearsal-{target[:12]}-postgres",
@@ -1222,46 +1235,120 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
             overlay_standing_files(rehearsal_volumes["files"], rehearsal_volumes["files_upper"])
         return dict(rehearsal_volumes)
 
-    def browser_dependencies_stage():
-        # The browser parity drives Chromium through Framerail's locked
-        # Playwright; a fresh checkout has no node_modules yet.
-        if (source_root / "framerail" / "node_modules" / "@playwright" / "test").is_dir():
-            return {"status": "present"}
-        run_logged(
-            ["pnpm", "--dir", "framerail", "install", "--frozen-lockfile", "--prefer-offline"],
-            evidence / "browser-dependencies.log",
-            source_root,
-        )
-        return {"status": "installed"}
+    with _record_summary():
+        reference = browser_reference(args.browser_reference)
 
-    # The rehearsal renders the pages it serves itself, so its copy needs
-    # nothing from render-ahead and is taken alongside the build.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        build = pool.submit(stages.run, "build", build_stage)
-        dependencies = pool.submit(stages.run, "browser-dependencies", browser_dependencies_stage)
-        clone = pool.submit(stages.run, "rehearsal-clone", clone_stage) if plan["rehearse"] else None
+        # 2. plan
+        def plan_stage():
+            changed = changed_paths(source_root, standing_sha, target)
+            expected_generator = refresh.expected_compiled_generator(source_root)
+            stale = saved_page_staleness(STANDING_DATABASE, expected_generator)
+            migrations = sorted(path for path in changed if path.startswith("deepwell/migrations/"))
+            wws_changed = any(
+                path == "rust-toolchain.toml" or path.startswith(("wws/", "install/prod/wws/", ".cargo/"))
+                for path in changed
+            )
+            environment = refresh.read_environment(runtime_home / ".env")
+            serving = standing_serving_images(environment, runtime_home)
+            serving_images_change = serving_images_will_change(serving, identity)
+            reason = rehearsal_reason(
+                args.rehearse, migrations, serving_images_change=serving_images_change
+            )
+            return {
+                "changed_paths": len(changed),
+                "expected_compiled_generator": expected_generator,
+                "stale_pages_before": stale,
+                "render_ahead": stale > 0,
+                "migration_changes": migrations,
+                "reuse_wws": not wws_changed,
+                "serving_images": {service: image["id"] for service, image in serving.items()},
+                "rehearse": reason is not None,
+                "rehearsal_reason": reason,
+            }
+
+        plan = stages.run("plan", plan_stage)
+
+        def preflight_stage():
+            return preflight.run_preflight(
+                source_root,
+                runtime_home,
+                evidence,
+                rehearse=plan["rehearse"],
+                migration_changes=plan["migration_changes"],
+                min_free_gib=args.min_free_gib,
+                database_container=STANDING_DATABASE,
+            )
+
+        stages.run("preflight", preflight_stage)
+
+        # 3. build
+        def build_stage():
+            cmd = [
+                "node", str(VERIFICATION / "scripts" / "build-promotion-candidate-images.mjs"),
+                "--source-root", str(source_root),
+                "--output-dir", str(evidence / "build"),
+                "--run-id", f"promotion-{target[:12]}-{int(time.time())}",
+                "--reuse-runtime-home", str(runtime_home),
+            ]
+            if plan.get("reuse_wws"):
+                cmd.extend(["--relabel-reuse", "wws"])
+            stdout = run_logged(
+                cmd,
+                evidence / "build.log",
+                source_root,
+            )
+            built = last_json_line(stdout)
+            check_framerail_image_loads(
+                built["images"]["framerail"],
+                evidence / "framerail-image-import.log",
+                source_root,
+            )
+            return built
+
+        def browser_dependencies_stage():
+            # The browser parity drives Chromium through Framerail's locked
+            # Playwright; a fresh checkout has no node_modules yet.
+            if (source_root / "framerail" / "node_modules" / "@playwright" / "test").is_dir():
+                return {"status": "present"}
+            run_logged(
+                ["pnpm", "--dir", "framerail", "install", "--frozen-lockfile", "--prefer-offline"],
+                evidence / "browser-dependencies.log",
+                source_root,
+            )
+            return {"status": "installed"}
+
+        # The rehearsal renders the pages it serves itself, so its copy needs
+        # nothing from render-ahead and is taken alongside the build.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            build = pool.submit(stages.run, "build", build_stage)
+            dependencies = pool.submit(stages.run, "browser-dependencies", browser_dependencies_stage)
+            clone = pool.submit(stages.run, "rehearsal-clone", clone_stage) if plan["rehearse"] else None
+            try:
+                built = build.result()
+                dependencies.result()
+                if clone:
+                    clone.result()
+            except BaseException:
+                for future in (build, dependencies, clone):
+                    if future:
+                        future.cancel()
+                if plan["rehearse"]:
+                    pool.shutdown(wait=True)
+                    remove_volumes(*rehearsal_volumes.values())
+                raise
+        outcome["reused"] = list(built.get("reused_application_roles") or [])
+        rehearsal_state: dict[str, object] = {"preserve_resources": False}
         try:
-            built = build.result()
-            dependencies.result()
-            if clone:
-                clone.result()
-        except BaseException:
-            for future in (build, dependencies, clone):
-                if future:
-                    future.cancel()
-            if plan["rehearse"]:
-                pool.shutdown(wait=True)
+            rc = finish(
+                args, source_root, runtime_home, override_file, identity, evidence,
+                stages, plan, reference, built, rehearsal_volumes, rehearsal_state,
+            )
+            outcome["exit_code"] = rc
+            outcome["status"] = "pass" if rc == 0 else "fail"
+            return rc
+        finally:
+            if plan["rehearse"] and not rehearsal_state["preserve_resources"]:
                 remove_volumes(*rehearsal_volumes.values())
-            raise
-    rehearsal_state: dict[str, object] = {"preserve_resources": False}
-    try:
-        return finish(
-            args, source_root, runtime_home, override_file, identity, evidence,
-            stages, plan, reference, built, rehearsal_volumes, rehearsal_state,
-        )
-    finally:
-        if plan["rehearse"] and not rehearsal_state["preserve_resources"]:
-            remove_volumes(*rehearsal_volumes.values())
 
 
 def finish(
