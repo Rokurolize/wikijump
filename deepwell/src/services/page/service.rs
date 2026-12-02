@@ -46,9 +46,9 @@ use crate::services::page_revision::{
 use crate::services::permission::{PermissionService, PermissionTarget};
 use crate::services::vandalism::{ScorePageEdit, VandalismScoringService};
 use crate::services::{
-    CategoryService, FilterService, PageEditLockService, PageHoldService, PageLockService,
-    PageMoveHistoryService, PageRevisionService, ParentService, SlugRuleService,
-    TextBlockService, TextService,
+    CategoryService, FilterService, PageEditLockService, PageHoldService,
+    PageLockService, PageMoveHistoryService, PageRevisionService, ParentService,
+    SlugRuleService, TextBlockService, TextService,
 };
 use crate::types::Maybe;
 use crate::types::{
