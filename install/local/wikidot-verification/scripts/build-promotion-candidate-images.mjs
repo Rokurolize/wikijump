@@ -330,7 +330,6 @@ export async function buildPromotionCandidateImages({
     if (verifyImage) {
       await Promise.all(finalImages.map(({role, image_id: imageId}) => verifyImage(role, imageId)));
     }
-    const imageMap = Object.fromEntries(finalImages.map(({role, image_id: imageId}) => [role, {id: imageId}]));
     await writeJson(path.join(staging, "images", "final-images.json"), finalImages);
     await fs.rename(staging, root);
     return Object.freeze({
