@@ -268,6 +268,27 @@ wiki-page-lock = Lock Page
   .rating-enable = Enable rating
   .rating-toast-disabled = Page rating disabled.
   .rating-toast-enabled = Page rating enabled.
+### Wiki page hold
+
+wiki-page-hold = Page Hold
+  .active = This page is on hold.
+  .reason = Reason
+  .creator = Placed by
+  .created-at = Created at
+  .place = Place hold
+  .lift = Lift hold
+  .none = No active hold on this page.
+  .reason-placeholder = Explain why this page is on hold
+  .history = Hold History
+  .history-status = Status
+  .history-user = Placed by
+  .history-created = Created at
+  .history-lifted = Lifted at
+  .history-reason = Reason
+  .history-status-active = Active
+  .history-status-lifted = Lifted
+  .toast-create = Hold placed.
+  .toast-lift = Hold lifted.
 
 ### Wiki page parents
 

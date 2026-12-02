@@ -5,7 +5,11 @@
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
 
-  import type { PageLockModel, PageLockReleaseModel } from "$lib/server/deepwell/page"
+  import type {
+    PageHoldModel,
+    PageLockModel,
+    PageLockReleaseModel
+  } from "$lib/server/deepwell/page"
   import type { PageProps } from "./$types"
 
   let { pagePaneState = $bindable(), data }: PageProps & { pagePaneState: PagePane } =
@@ -55,6 +59,10 @@
   let releaseReason = $state("")
   let releaseMessage = $state("")
   let ratingDisabled = $state(untrack(() => data.page?.rating_disabled ?? false))
+  let activeHold = $state<PageHoldModel | null>(null)
+  let holdHistory = $state<PageHoldModel[]>([])
+  let holdReason = $state("")
+  let holdMessage = $state("")
 
   async function setRatingDisabled(disabled: boolean) {
     const res = await fetch("?/ratingDisabledSet", {
@@ -285,8 +293,9 @@
   ): keyof typeof data.internationalization {
     if (release.revoked_at) return "wiki-page-lock.release-status-revoked"
     if (release.consumed_at) return "wiki-page-lock.release-status-consumed"
-    if (new Date(release.expires_at) <= new Date())
+    if (new Date(release.expires_at) <= new Date()) {
       return "wiki-page-lock.release-status-expired"
+    }
     return "wiki-page-lock.release-status-active"
   }
   async function fetchLockHistory() {
@@ -314,10 +323,120 @@
     }
   }
 
+  async function fetchActiveHold() {
+    const res = await fetch("?/holdGet", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { res: PageHoldModel | null },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure" && result.data?.message) {
+      errorPopupState.current = {
+        state: true,
+        message: result.data.message,
+        data: result.data.data
+      }
+    } else if (result.type === "success") {
+      activeHold = result.data?.res ?? null
+    }
+  }
+
+  async function fetchHoldHistory() {
+    const res = await fetch("?/holdHistory", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { res: PageHoldModel[] },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure" && result.data?.message) {
+      errorPopupState.current = {
+        state: true,
+        message: result.data.message,
+        data: result.data.data
+      }
+    } else if (result.type === "success" && result.data?.res) {
+      holdHistory = result.data.res
+    }
+  }
+
+  async function createHold() {
+    const reason = holdReason.trim()
+    if (!reason) return
+    const res = await fetch("?/holdCreate", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id,
+        reason
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { res: PageHoldModel },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure" && result.data?.message) {
+      errorPopupState.current = {
+        state: true,
+        message: result.data.message,
+        data: result.data.data
+      }
+    } else if (result.type === "success") {
+      holdReason = ""
+      holdMessage = data.internationalization?.["wiki-page-hold.toast-create"] ?? ""
+      await fetchActiveHold()
+      await fetchHoldHistory()
+    }
+  }
+
+  async function liftHold() {
+    const res = await fetch("?/holdLift", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { res: PageHoldModel },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure" && result.data?.message) {
+      errorPopupState.current = {
+        state: true,
+        message: result.data.message,
+        data: result.data.data
+      }
+    } else if (result.type === "success") {
+      holdMessage = data.internationalization?.["wiki-page-hold.toast-lift"] ?? ""
+      await fetchActiveHold()
+      await fetchHoldHistory()
+    }
+  }
+
   $effect(() => {
     fetchLockHistory()
     fetchWhitelist()
     fetchReleases()
+    fetchActiveHold()
+    fetchHoldHistory()
   })
 </script>
 
@@ -326,6 +445,137 @@
 {:else}
   <h2 class="page-lock-header">{data.internationalization?.["wiki-page-lock"]}</h2>
 {/if}
+
+<section class="page-hold" data-page-hold>
+  <h3 class="page-hold-header">
+    {data.internationalization?.["wiki-page-hold"]}
+  </h3>
+
+  {#if activeHold}
+    <div class="page-hold-active" data-page-hold-active>
+      <p class="page-hold-active-message">
+        {data.internationalization?.["wiki-page-hold.active"]}
+      </p>
+      <dl class="page-hold-details">
+        <dt>{data.internationalization?.["wiki-page-hold.reason"]}</dt>
+        <dd data-page-hold-reason>{activeHold.reason}</dd>
+        <dt>{data.internationalization?.["wiki-page-hold.creator"]}</dt>
+        <dd data-page-hold-creator>{activeHold.user_id}</dd>
+        <dt>{data.internationalization?.["wiki-page-hold.created-at"]}</dt>
+        <dd data-page-hold-created-at>
+          {new Date(activeHold.created_at).toLocaleString()}
+        </dd>
+      </dl>
+      {#if pageLayoutState.current === Layout.WIKIDOT}
+        <div class="buttons">
+          <button
+            class="btn btn-danger clickable"
+            data-page-hold-lift
+            onclick={liftHold}
+            type="button"
+          >
+            {data.internationalization?.["wiki-page-hold.lift"]}
+          </button>
+        </div>
+      {:else}
+        <div class="action-row page-hold-actions">
+          <button
+            class="action-button page-hold-button button-lift clickable"
+            data-page-hold-lift
+            onclick={liftHold}
+            type="button"
+          >
+            {data.internationalization?.["wiki-page-hold.lift"]}
+          </button>
+        </div>
+      {/if}
+    </div>
+  {:else}
+    <p class="page-hold-none" data-page-hold-none>
+      {data.internationalization?.["wiki-page-hold.none"]}
+    </p>
+    <div class="page-hold-place">
+      <label class="page-lock-field-label" for="page-hold-reason">
+        {data.internationalization?.["wiki-page-hold.reason"]}
+      </label>
+      <textarea
+        id="page-hold-reason"
+        class="page-hold-reason"
+        data-page-hold-reason-input
+        placeholder={data.internationalization?.["wiki-page-hold.reason-placeholder"]}
+        bind:value={holdReason}></textarea>
+      {#if pageLayoutState.current === Layout.WIKIDOT}
+        <div class="buttons">
+          <button
+            class="btn btn-primary clickable"
+            data-page-hold-create
+            onclick={createHold}
+            type="button"
+          >
+            {data.internationalization?.["wiki-page-hold.place"]}
+          </button>
+        </div>
+      {:else}
+        <div class="action-row page-hold-actions">
+          <button
+            class="action-button page-hold-button button-place clickable"
+            data-page-hold-create
+            onclick={createHold}
+            type="button"
+          >
+            {data.internationalization?.["wiki-page-hold.place"]}
+          </button>
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  {#if holdMessage}
+    <p class="page-hold-toast" data-page-hold-toast>{holdMessage}</p>
+  {/if}
+
+  {#if holdHistory.length > 0}
+    <h4 class="page-hold-history-header">
+      {data.internationalization?.["wiki-page-hold.history"]}
+    </h4>
+    <div class="lock-history-list page-hold-history-list">
+      <div class="lock-history-row lock-history-header-row">
+        <div class="lock-history-attr">
+          {data.internationalization?.["wiki-page-hold.history-status"]}
+        </div>
+        <div class="lock-history-attr">
+          {data.internationalization?.["wiki-page-hold.history-user"]}
+        </div>
+        <div class="lock-history-attr">
+          {data.internationalization?.["wiki-page-hold.history-created"]}
+        </div>
+        <div class="lock-history-attr">
+          {data.internationalization?.["wiki-page-hold.history-lifted"]}
+        </div>
+        <div class="lock-history-attr">
+          {data.internationalization?.["wiki-page-hold.history-reason"]}
+        </div>
+      </div>
+      {#each holdHistory as hold (hold.page_hold_id)}
+        <div class="lock-history-row" data-page-hold-history-row={hold.page_hold_id}>
+          <div class="lock-history-attr">
+            {hold.lifted_at
+              ? data.internationalization?.["wiki-page-hold.history-status-lifted"]
+              : data.internationalization?.["wiki-page-hold.history-status-active"]}
+          </div>
+          <div class="lock-history-attr">{hold.user_id}</div>
+          <div class="lock-history-attr">
+            {new Date(hold.created_at).toLocaleString()}
+          </div>
+          <div class="lock-history-attr">
+            {hold.lifted_at ? new Date(hold.lifted_at).toLocaleString() : "—"}
+          </div>
+          <div class="lock-history-attr">{hold.reason || "—"}</div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+</section>
 
 <form id="page-lock" class="page-lock" action="?/lockCreate" method="POST" use:enhance>
   <div class="page-lock-type-group">
@@ -798,7 +1048,42 @@
   }
 
   .page-lock-whitelist-toast,
-  .page-lock-release-toast {
+  .page-lock-release-toast,
+  .page-hold-toast {
     color: var(--wj-text-muted, inherit);
+  }
+
+  .page-hold {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+    padding: 0 0 1.5em;
+  }
+
+  .page-hold-details {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.25em 0.75em;
+    margin: 0;
+  }
+
+  .page-hold-details dt {
+    font-weight: 600;
+  }
+
+  .page-hold-details dd {
+    margin: 0;
+  }
+
+  .page-hold-place {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+  }
+
+  textarea.page-hold-reason {
+    min-height: 5em;
+    resize: vertical;
+    border-radius: 0.25em;
   }
 </style>

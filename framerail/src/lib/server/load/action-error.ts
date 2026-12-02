@@ -6,6 +6,7 @@ import {
   isNotAuthenticatedError,
   isPageEditLockConflictError,
   isPageEditLockMissingError,
+  isPageHoldActiveError,
   isRoleRevisionConflictError,
   isUserContactTargetUnavailableError,
   isUserRevisionConflictError
@@ -123,6 +124,7 @@ export function failForActionError(
                   ? 422
                   : isPageEditLockConflictError(error) ||
                       isPageEditLockMissingError(error) ||
+                      isPageHoldActiveError(error) ||
                       isUserRevisionConflictError(error) ||
                       isRoleRevisionConflictError(error)
                     ? 409

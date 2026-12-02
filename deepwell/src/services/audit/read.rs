@@ -67,6 +67,8 @@ const ACTOR_USER_ID_EVENTS: &[&str] = &[
     "role.update_permissions",
     "page_lock.create",
     "page_lock.remove",
+    "page_hold.create",
+    "page_hold.lift",
     "authorization_token.create",
     "platform-setting.update",
     "registration-passcode.issue",
@@ -592,6 +594,7 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
         "page_lock.create" | "page_lock.remove" => {
             json_object([("lock_type", json!(model.extra_string_1))])
         }
+        "page_hold.create" | "page_hold.lift" => JsonValue::Null,
         "authorization_token.create" => {
             redacted_fields.push("description");
             json_object([
@@ -673,6 +676,9 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
             }
             "page_lock.create" | "page_lock.remove" => {
                 entries.insert("page_lock_id".into(), json!(model.extra_id_1));
+            }
+            "page_hold.create" | "page_hold.lift" => {
+                entries.insert("page_hold_id".into(), json!(model.extra_id_1));
             }
             "authorization_token.verify" => {
                 entries.insert("token_id".into(), json!(model.extra_id_1));

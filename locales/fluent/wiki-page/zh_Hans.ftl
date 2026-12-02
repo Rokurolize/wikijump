@@ -265,6 +265,27 @@ wiki-page-lock = 锁定页面
   .rating-enable = 启用评分
   .rating-toast-disabled = 已禁用页面评分。
   .rating-toast-enabled = 已启用页面评分。
+### Wiki page hold
+
+wiki-page-hold = 页面保留
+  .active = 此页面已被保留。
+  .reason = 原因
+  .creator = 设置者
+  .created-at = 创建时间
+  .place = 设置保留
+  .lift = 解除保留
+  .none = 此页面当前没有保留。
+  .reason-placeholder = 说明为何保留此页面
+  .history = 保留历史
+  .history-status = 状态
+  .history-user = 设置者
+  .history-created = 创建时间
+  .history-lifted = 解除时间
+  .history-reason = 原因
+  .history-status-active = 有效
+  .history-status-lifted = 已解除
+  .toast-create = 已设置页面保留。
+  .toast-lift = 已解除页面保留。
 
 ### 维基页面父页面
 

@@ -1,4 +1,8 @@
 import {
+  pageHoldCreate,
+  pageHoldGet,
+  pageHoldGetHistory,
+  pageHoldLift,
   pageLockCreate,
   pageLockHistory,
   pageLockReleaseGet,
@@ -234,3 +238,71 @@ const pageLockReleaseRevokeSchema = object({
   ...pageActionBaseSchema,
   releaseId: number()
 })
+
+const pageHoldCreateSchema = object({
+  ...pageActionBaseSchema,
+  reason: string()
+})
+
+export async function pageHoldCreateAction(event: RequestEvent) {
+  const { request, getClientAddress } = event
+  try {
+    const { siteId, pageId, reason } = await readActionJson(request, pageHoldCreateSchema)
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "required"
+    })
+    const res = await pageHoldCreate(
+      pageId,
+      reason,
+      getClientAddress(),
+      context.requestContext
+    )
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+export async function pageHoldLiftAction(event: RequestEvent) {
+  const { request, getClientAddress } = event
+  try {
+    const { siteId, pageId } = await readActionJson(request, pageIdActionSchema)
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "required"
+    })
+    const res = await pageHoldLift(pageId, getClientAddress(), context.requestContext)
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+export async function pageHoldGetAction(event: RequestEvent) {
+  const { request } = event
+  try {
+    const { siteId, pageId } = await readActionJson(request, pageIdActionSchema)
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId
+    })
+    const res = await pageHoldGet(pageId, context.requestContext)
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+export async function pageHoldGetHistoryAction(event: RequestEvent) {
+  const { request } = event
+  try {
+    const { siteId, pageId } = await readActionJson(request, pageIdActionSchema)
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId
+    })
+    const res = await pageHoldGetHistory(pageId, context.requestContext)
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}

@@ -268,6 +268,27 @@ wiki-page-lock = Zablokuj stronę
   .rating-enable = Włącz ocenianie
   .rating-toast-disabled = Wyłączono ocenianie strony.
   .rating-toast-enabled = Włączono ocenianie strony.
+### Wiki page hold
+
+wiki-page-hold = Wstrzymanie strony
+  .active = Ta strona jest wstrzymana.
+  .reason = Powód
+  .creator = Wstrzymał(a)
+  .created-at = Utworzono
+  .place = Wstrzymaj stronę
+  .lift = Zdejmij wstrzymanie
+  .none = Ta strona nie ma aktywnego wstrzymania.
+  .reason-placeholder = Wyjaśnij, dlaczego ta strona jest wstrzymana
+  .history = Historia wstrzymań
+  .history-status = Status
+  .history-user = Wstrzymał(a)
+  .history-created = Utworzono
+  .history-lifted = Zdjęto
+  .history-reason = Powód
+  .history-status-active = Aktywne
+  .history-status-lifted = Zdjęte
+  .toast-create = Wstrzymanie strony zostało ustawione.
+  .toast-lift = Wstrzymanie strony zostało zdjęte.
 
 ### Wiki page parents
 

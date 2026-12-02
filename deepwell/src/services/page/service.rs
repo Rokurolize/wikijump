@@ -46,9 +46,9 @@ use crate::services::page_revision::{
 use crate::services::permission::{PermissionService, PermissionTarget};
 use crate::services::vandalism::{ScorePageEdit, VandalismScoringService};
 use crate::services::{
-    CategoryService, FilterService, PageEditLockService, PageLockService,
-    PageMoveHistoryService, PageRevisionService, ParentService, TextBlockService,
-    TextService,
+    CategoryService, FilterService, PageEditLockService, PageHoldService,
+    PageLockService, PageMoveHistoryService, PageRevisionService, ParentService,
+    TextBlockService, TextService,
 };
 use crate::types::Maybe;
 use crate::types::{
@@ -1641,6 +1641,8 @@ WHERE page.site_id = $1
                 ErrorType::Page,
             ));
         }
+
+        PageHoldService::require_not_held(ctx, page_id).await?;
 
         PageLockService::require_write_allowed_for_page(
             ctx,

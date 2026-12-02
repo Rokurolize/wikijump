@@ -469,6 +469,18 @@ pub enum AuditEvent<'a> {
         page_lock_release_id: i64,
         revision_id: i64,
     },
+    PageHoldCreate {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        page_hold_id: i64,
+    },
+    PageHoldLift {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        page_hold_id: i64,
+    },
     ForumCategoryLockCreate {
         user_id: i64,
         site_id: i64,
@@ -1728,6 +1740,40 @@ impl<'a> AuditEvent<'a> {
                 extra_string_2: None,
                 extra_number: None,
             },
+            AuditEvent::PageHoldCreate {
+                user_id,
+                site_id,
+                page_id,
+                page_hold_id,
+            } => RawAuditEvent {
+                event_type: "page_hold.create",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: Some(page_hold_id),
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::PageHoldLift {
+                user_id,
+                site_id,
+                page_id,
+                page_hold_id,
+            } => RawAuditEvent {
+                event_type: "page_hold.lift",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: Some(page_hold_id),
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
             AuditEvent::ForumCategoryLockCreate {
                 user_id,
                 site_id,
@@ -2935,6 +2981,36 @@ mod tests {
         assert_eq!(raw.extra_id_2, Some(68));
         assert_eq!(raw.extra_string_1.as_deref(), Some("99"));
         assert_eq!(raw.extra_number, None);
+
+        let raw = extract(AuditEvent::PageHoldCreate {
+            user_id: 71,
+            site_id: 59,
+            page_id: 66,
+            page_hold_id: 77,
+        });
+        assert_event_type(&raw, "page_hold.create");
+        assert_eq!(raw.user_id, Some(71));
+        assert_eq!(raw.site_id, Some(59));
+        assert_eq!(raw.page_id, Some(66));
+        assert_eq!(raw.extra_id_1, Some(77));
+        assert_eq!(raw.extra_id_2, None);
+        assert_eq!(raw.extra_string_1, None);
+        assert_eq!(raw.extra_string_2, None);
+
+        let raw = extract(AuditEvent::PageHoldLift {
+            user_id: 72,
+            site_id: 59,
+            page_id: 66,
+            page_hold_id: 77,
+        });
+        assert_event_type(&raw, "page_hold.lift");
+        assert_eq!(raw.user_id, Some(72));
+        assert_eq!(raw.site_id, Some(59));
+        assert_eq!(raw.page_id, Some(66));
+        assert_eq!(raw.extra_id_1, Some(77));
+        assert_eq!(raw.extra_id_2, None);
+        assert_eq!(raw.extra_string_1, None);
+        assert_eq!(raw.extra_string_2, None);
     }
 
     #[test]
