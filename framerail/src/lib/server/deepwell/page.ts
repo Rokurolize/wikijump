@@ -1361,6 +1361,50 @@ export async function pageSetRatingDisabled(
   )
 }
 
+export interface PageLicense {
+  page_id: number
+  license: string | null
+  license_other: string | null
+}
+
+export async function pageGetLicense(
+  siteId: number,
+  pageId: number,
+  reqContext: RequestContext
+): Promise<PageLicense> {
+  return client.request(
+    "page_get_license",
+    {
+      site_id: siteId,
+      page_id: pageId
+    },
+    reqContext
+  )
+}
+
+export async function pageSetLicense(
+  siteId: number,
+  pageId: number,
+  userId: number,
+  license: string | null,
+  licenseOther: string | null,
+  userIpAddr: string,
+  reqContext: RequestContext
+): Promise<void> {
+  return client.request(
+    "page_set_license",
+    {
+      site_id: siteId,
+      page_id: pageId,
+      user_id: userId,
+      license,
+      license_other: licenseOther,
+      ip_address: userIpAddr
+    },
+    reqContext
+  )
+}
+
 export interface PageScore {
   page_id: number
   score: number

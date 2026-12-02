@@ -184,6 +184,8 @@ export interface PageModel {
   theme_external_url: Nullable<string>
   theme_custom_css: Nullable<string>
   rating_disabled: boolean
+  license: Nullable<string>
+  license_other: Nullable<string>
 }
 
 export interface PageRevisionModel {

@@ -43,11 +43,12 @@ use crate::services::legacy_action::{LegacyActionService, SetLegacyActionTags};
 use crate::services::membership::MembershipBrowserAction;
 use crate::services::page::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageOutput,
-    GetDeletedPageOutput, GetPageAnyDetails, GetPageOutput, GetPageReference,
-    GetPageReferenceDetails, GetPageScoreOutput, GetPageSlug, MovePage, MovePageOutput,
-    PageCreatePermissionOutput, PageDeletePermissionOutput, PageEditPermissionOutput,
-    PageLifecycleIdentity, PageMovePermissionOutput, RestorePage, RestorePageOutput,
-    RollbackPage, SetPageLayout, SetPageRatingDisabled, SetPageTheme,
+    GetDeletedPageOutput, GetPageAnyDetails, GetPageLicense, GetPageLicenseOutput,
+    GetPageOutput, GetPageReference, GetPageReferenceDetails, GetPageScoreOutput,
+    GetPageSlug, MovePage, MovePageOutput, PageCreatePermissionOutput,
+    PageDeletePermissionOutput, PageEditPermissionOutput, PageLifecycleIdentity,
+    PageMovePermissionOutput, RestorePage, RestorePageOutput, RollbackPage,
+    SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme,
 };
 use crate::services::page_draft::{
     PageDraftContent, PageDraftIdentity, PageDraftService, SavePageDraft,
@@ -1862,6 +1863,65 @@ pub async fn page_set_rating_disabled(
     )
     .await
     .or_raise(|| Error::new("failed to set page rating disabled", ErrorType::Page))
+}
+
+pub async fn page_get_license(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<GetPageLicenseOutput> {
+    let GetPageLicense { site_id, page_id } = parse!(params, Page);
+
+    let make_error = || Error::new("failed to get page license", ErrorType::Page);
+
+    ensure_page_view_permission(ctx, site_id, page_id)
+        .await
+        .or_raise(make_error)?;
+
+    PageService::get_license(ctx, GetPageLicense { site_id, page_id })
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn page_set_license(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let input: SetPageLicense = parse!(params, Page);
+
+    info!(
+        "Setting license for page ID {} in site ID {} (set by user ID {})",
+        input.page_id, input.site_id, input.user_id,
+    );
+
+    let actor_user_id = require_authenticated_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new("failed to authenticate page license actor", ErrorType::Page)
+        })?;
+    crate::services::MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::BypassLock,
+        },
+        "set page license",
+    )
+    .await
+    .or_raise(|| {
+        Error::new("failed to check page license permission", ErrorType::Page)
+    })?;
+
+    PageService::set_license(
+        ctx,
+        SetPageLicense {
+            user_id: actor_user_id,
+            ..input
+        },
+    )
+    .await
+    .or_raise(|| Error::new("failed to set page license", ErrorType::Page))
 }
 
 pub async fn page_set_theme(

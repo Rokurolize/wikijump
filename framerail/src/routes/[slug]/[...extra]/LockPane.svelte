@@ -1,5 +1,6 @@
 <script lang="ts">
   import { deserialize } from "$app/forms"
+  import { customLicenseSourceForEdit, licenseOptionsFor } from "$lib/admin/admin-license"
   import { errorPopupState, pageLayoutState } from "$lib/layout/stores.svelte"
   import { Layout, PageLockType, PagePane } from "$lib/types"
   import { superForm } from "sveltekit-superforms"
@@ -63,6 +64,53 @@
   let holdHistory = $state<PageHoldModel[]>([])
   let holdReason = $state("")
   let holdMessage = $state("")
+
+  let pageLicenseInherit = $state(untrack(() => data.page?.license === null))
+  let pageLicense = $state(
+    untrack(
+      () =>
+        data.page?.license ??
+        (data.site as { license?: string }).license ??
+        "cc-by-sa-4.0"
+    )
+  )
+  let pageLicenseOther = $state(
+    untrack(() => customLicenseSourceForEdit(data.page?.license_other ?? ""))
+  )
+
+  async function setPageLicense() {
+    const license = pageLicenseInherit ? null : pageLicense
+    const licenseOther =
+      !pageLicenseInherit && pageLicense === "other" ? pageLicenseOther : null
+    const res = await fetch("?/licenseSet", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: data.page!.page_id,
+        license,
+        licenseOther
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { license: string | null; licenseOther: string | null },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure" && result.data?.message) {
+      errorPopupState.current = {
+        state: true,
+        message: result.data.message,
+        data: result.data.data ?? result.data
+      }
+    } else if (result.type === "success") {
+      pageLicenseInherit = license === null
+      if (data.page) {
+        data.page.license = license
+        data.page.license_other = licenseOther
+      }
+    }
+  }
 
   async function setRatingDisabled(disabled: boolean) {
     const res = await fetch("?/ratingDisabledSet", {
@@ -841,6 +889,78 @@
         {ratingDisabled
           ? data.internationalization?.["wiki-page-lock.rating-enable"]
           : data.internationalization?.["wiki-page-lock.rating-disable"]}
+      </button>
+    </div>
+  {/if}
+</section>
+
+<section class="page-license" data-page-license>
+  <h3 class="page-lock-license-header">
+    {data.internationalization?.["wiki-page-lock.license"]}
+  </h3>
+  <p class="page-lock-license-status" data-page-license-status>
+    {pageLicenseInherit
+      ? data.internationalization?.["wiki-page-lock.license-status-inherited"]
+      : data.internationalization?.["wiki-page-lock.license-status-custom"]}
+  </p>
+
+  <label class="checkbox-label" for="page-license-inherit">
+    <input id="page-license-inherit" type="checkbox" bind:checked={pageLicenseInherit} />
+    {data.internationalization?.["wiki-page-lock.license-inherit"]}
+  </label>
+
+  <div class="page-license-fields" class:inherited={pageLicenseInherit}>
+    <label class="page-lock-field-label" for="page-license-select">
+      {data.internationalization?.["wiki-page-lock.license-select"]}
+    </label>
+    <select
+      id="page-license-select"
+      bind:value={pageLicense}
+      disabled={pageLicenseInherit}
+    >
+      {#each licenseOptionsFor(pageLicense) as option (option.value)}
+        <option value={option.value}>{option.label}</option>
+      {/each}
+    </select>
+
+    {#if pageLicense === "other" && !pageLicenseInherit}
+      <label class="page-lock-field-label" for="page-license-other">
+        {data.internationalization?.["wiki-page-lock.license-other"]}
+      </label>
+      <textarea
+        id="page-license-other"
+        maxlength="300"
+        rows="4"
+        bind:value={pageLicenseOther}></textarea>
+      <p class="settings-note">
+        {data.internationalization?.["wiki-page-lock.license-characters-left"]?.replace(
+          "300",
+          String(300 - pageLicenseOther.length)
+        )}
+      </p>
+    {/if}
+  </div>
+
+  {#if pageLayoutState.current === Layout.WIKIDOT}
+    <div class="buttons">
+      <button
+        class="btn btn-primary clickable"
+        data-page-license-save
+        onclick={setPageLicense}
+        type="button"
+      >
+        {data.internationalization?.["wiki-page-lock.license-save"]}
+      </button>
+    </div>
+  {:else}
+    <div class="action-row page-lock-actions">
+      <button
+        class="action-button page-lock-button clickable"
+        data-page-license-save
+        onclick={setPageLicense}
+        type="button"
+      >
+        {data.internationalization?.["wiki-page-lock.license-save"]}
       </button>
     </div>
   {/if}

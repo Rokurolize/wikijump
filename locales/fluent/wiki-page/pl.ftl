@@ -268,6 +268,14 @@ wiki-page-lock = Zablokuj stronę
   .rating-enable = Włącz ocenianie
   .rating-toast-disabled = Wyłączono ocenianie strony.
   .rating-toast-enabled = Włączono ocenianie strony.
+  .license = Licencja
+  .license-status-inherited = Ta strona korzysta z licencji odziedziczonej z kategorii lub witryny.
+  .license-status-custom = Ta strona korzysta z własnej licencji.
+  .license-inherit = Dziedzicz z kategorii lub witryny
+  .license-select = Licencja
+  .license-other = Opis licencji
+  .license-characters-left = Pozostało znaków: { $count }
+  .license-save = Zapisz licencję
 ### Wiki page hold
 
 wiki-page-hold = Wstrzymanie strony

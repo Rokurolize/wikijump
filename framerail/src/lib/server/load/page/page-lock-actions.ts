@@ -11,6 +11,7 @@ import {
   pageLockRemove,
   pageLockWhitelistGet,
   pageLockWhitelistSet,
+  pageSetLicense,
   pageSetRatingDisabled
 } from "$lib/server/deepwell/page"
 import {
@@ -22,7 +23,16 @@ import { resolvePageActionRequestContext } from "$lib/server/load/page/page-acti
 import { PageLockType } from "$lib/types"
 import { fail, superValidate } from "sveltekit-superforms"
 import { valibot } from "sveltekit-superforms/adapters"
-import { array, boolean, number, object, optional, string, enum as vEnum } from "valibot"
+import {
+  array,
+  boolean,
+  nullable,
+  number,
+  object,
+  optional,
+  string,
+  enum as vEnum
+} from "valibot"
 
 import type { RequestEvent } from "@sveltejs/kit"
 
@@ -306,3 +316,35 @@ export async function pageHoldGetHistoryAction(event: RequestEvent) {
     return failForActionError(error)
   }
 }
+
+export async function pageLicenseSetAction(event: RequestEvent) {
+  const { request, getClientAddress } = event
+  try {
+    const { siteId, pageId, license, licenseOther } = await readActionJson(
+      request,
+      pageLicenseSetSchema
+    )
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "required"
+    })
+    await pageSetLicense(
+      siteId,
+      pageId,
+      context.sessionUserId,
+      license,
+      licenseOther,
+      getClientAddress(),
+      context.requestContext
+    )
+    return { license, licenseOther }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+const pageLicenseSetSchema = object({
+  ...pageActionBaseSchema,
+  license: nullable(string()),
+  licenseOther: nullable(string())
+})

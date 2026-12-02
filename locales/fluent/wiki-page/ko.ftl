@@ -268,6 +268,14 @@ wiki-page-lock = 페이지 잠금
   .rating-enable = 평가 활성화
   .rating-toast-disabled = 페이지 평가를 비활성화했습니다.
   .rating-toast-enabled = 페이지 평가를 활성화했습니다.
+  .license = 라이선스
+  .license-status-inherited = 이 페이지는 카테고리 또는 사이트의 라이선스를 상속합니다.
+  .license-status-custom = 이 페이지는 페이지별 라이선스를 사용합니다.
+  .license-inherit = 카테고리 또는 사이트에서 상속
+  .license-select = 라이선스
+  .license-other = 라이선스 설명
+  .license-characters-left = { $count }자 남음
+  .license-save = 라이선스 저장
 ### Wiki page hold
 
 wiki-page-hold = 페이지 보류
