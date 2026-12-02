@@ -131,9 +131,19 @@ class RenderAheadRuntimeTest(unittest.TestCase):
         }
         deadline = {"error": "failed to render\n`-- deadline has elapsed, at service.rs"}
         other = {"error": "include expansion exceeded maximum total includes 256"}
+        shared_memory = {
+            "error": "Query Error: error returned from database: could not resize "
+            "shared memory segment \"/PostgreSQL.1810643006\" to 4194304 bytes: "
+            "No space left on device at line 308, at src/services/page_query/service.rs:815:39"
+        }
         self.assertTrue(RENDER_AHEAD.tail_retryable_only({"failed": 1, "failures": [storage]}))
         self.assertTrue(
             RENDER_AHEAD.tail_retryable_only({"failed": 2, "failures": [deadline, storage]})
+        )
+        self.assertTrue(
+            RENDER_AHEAD.tail_retryable_only(
+                {"failed": 3, "failures": [deadline, storage, shared_memory]}
+            )
         )
         self.assertFalse(RENDER_AHEAD.deadline_only({"failed": 1, "failures": [storage]}))
         self.assertFalse(
