@@ -12,7 +12,7 @@ There are two important things to note about the local tier:
 1. It runs its containers in "watch mode". This means that building the service takes place after container start, not at container build time, and that if you modify local watched files, the service will rebuild and restart.
 2. Which is related to the fact that several directories are instead *mapped* into the container rather than copied into it. This way, any local changes are reflected in the container.
 
-See `docs/development.md` for more information on local deployments.
+Hostnames select the seeded site, and Framerail HTML requests need an explicit `Accept: text/html` header, for example `curl -ik -H 'Accept: text/html' https://scp-wiki.wikijump.dev.localhost:18443/scp-002`. The standing runtime uses `wikijump.localhost` on port 443 instead.
 
 ## Memory on a shared workstation
 
@@ -58,7 +58,7 @@ limitations are documented in `docs/deepwell-container-hot-reload.md`.
 
 ## Local HTTPS certificates
 
-The local Caddy container terminates HTTPS for `*.wikijump.dev.localhost` and `*.wjfiles.dev.localhost` on 127.0.0.1:18443 using Caddy's local certificate authority. These names identify the local development environment; the standing runtime serves `*.wikijump.localhost` on 443 (see `docs/development.md`). The Caddy data and config directories are stored in named Docker volumes:
+The local Caddy container terminates HTTPS for `*.wikijump.dev.localhost` and `*.wjfiles.dev.localhost` on 127.0.0.1:18443 using Caddy's local certificate authority. These names identify the local development environment; the standing runtime serves `*.wikijump.localhost` on 443. The Caddy data and config directories are stored in named Docker volumes:
 
 ```text
 <namespace>-dev-caddy-data -> /data

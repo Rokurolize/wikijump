@@ -194,7 +194,7 @@ test("documentation stays cheap and unknown local-preflight paths fail closed", 
   const docs = classifyChanges([
     "README.md",
     "AGENTS.md",
-    "docs/development.md",
+    "docs/contributing.md",
     "install/local/README.md",
   ])
   for (const group of GROUPS) assert.equal(docs[group], false, group)
