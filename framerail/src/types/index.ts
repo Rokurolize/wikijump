@@ -113,6 +113,18 @@ export interface Locales {
   "admin-filters.severity-block": string
   "admin-filters.severity-flag": string
   "admin-filters.public-reason": string
+  "admin-slug-rules.heading": string
+  "admin-slug-rules.description": string
+  "admin-slug-rules.pattern": string
+  "admin-slug-rules.kind": string
+  "admin-slug-rules.kind-blacklist": string
+  "admin-slug-rules.kind-whitelist": string
+  "admin-slug-rules.note": string
+  "admin-slug-rules.create": string
+  "admin-slug-rules.delete": string
+  "admin-slug-rules.empty": string
+  "admin-slug-rules.id": string
+  "admin-slug-rules.actions": string
   "admin-settings-transfer": string
   "admin-settings-transfer.heading": string
   "admin-settings-transfer.description": string

@@ -9,6 +9,7 @@
   import CloneSettings from "./CloneSettings.svelte"
   import CustomDomainSettings from "./CustomDomainSettings.svelte"
   import FilterManagementSettings from "./FilterManagementSettings.svelte"
+  import SlugRuleManagementSettings from "./SlugRuleManagementSettings.svelte"
   import ForumSettings from "./ForumSettings.svelte"
   import InvitationsSettings from "./InvitationsSettings.svelte"
   import PermissionsSettings from "./PermissionsSettings.svelte"
@@ -43,6 +44,7 @@
 <MembershipSettings {data} />
 <MemberManagementSettings {data} actionData={form} />
 <FilterManagementSettings {data} />
+<SlugRuleManagementSettings {data} />
 <ModerationReviewSettings {data} />
 <InvitationsSettings />
 <AutonumberSettings {data} />

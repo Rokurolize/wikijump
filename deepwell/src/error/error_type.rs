@@ -99,6 +99,7 @@ pub enum ErrorType {
     ForumPostRevision,
     ModerationReview,
     Vandalism,
+    SlugRule,
 
     AliasNotFound,
     RelationNotFound,
@@ -124,6 +125,7 @@ pub enum ErrorType {
     ForumPostRevisionNotFound,
     TextBlockNotFound,
     ModerationReviewNotFound,
+    SlugRuleNotFound,
 
     UserExists,
     UserMfaExists,
@@ -140,6 +142,7 @@ pub enum ErrorType {
         created_at: String,
         reason: String,
     },
+    SlugRuleExists,
 
     InvalidAuthentication,
     InvalidSessionToken,
@@ -251,6 +254,10 @@ pub enum ErrorType {
         regex: String,
     },
     FilterNotDeleted,
+    SlugRuleRegexInvalid {
+        regex: String,
+    },
+    PageSlugRuleBlocked,
 
     BlobNotUploaded,
     BlobTooBig,
@@ -399,6 +406,7 @@ impl ErrorType {
             ErrorType::Role => 1329,
             ErrorType::ModerationReview => 1330,
             ErrorType::Vandalism => 1331,
+            ErrorType::SlugRule => 1332,
 
             ErrorType::AliasNotFound => 2001,
             ErrorType::RelationNotFound => 2002,
@@ -424,6 +432,7 @@ impl ErrorType {
             ErrorType::ForumPostRevisionNotFound => 2022,
             ErrorType::TextBlockNotFound => 2023,
             ErrorType::ModerationReviewNotFound => 2024,
+            ErrorType::SlugRuleNotFound => 2025,
 
             ErrorType::UserExists => 2100,
             ErrorType::UserMfaExists => 2101,
@@ -435,6 +444,7 @@ impl ErrorType {
             ErrorType::CustomDomainExists => 2107,
             ErrorType::PageLockExists => 2108,
             ErrorType::PageHoldActive { .. } => 2109,
+            ErrorType::SlugRuleExists => 2110,
 
             ErrorType::InvalidAuthentication => 3000,
             ErrorType::InvalidSessionToken => 3001,
@@ -502,6 +512,8 @@ impl ErrorType {
             ErrorType::FilterViolation { .. } => 5100,
             ErrorType::FilterRegexInvalid { .. } => 5101,
             ErrorType::FilterNotDeleted => 5102,
+            ErrorType::SlugRuleRegexInvalid { .. } => 5103,
+            ErrorType::PageSlugRuleBlocked => 5104,
 
             ErrorType::BlobNotUploaded => 5200,
             ErrorType::BlobTooBig => 5202,
@@ -619,6 +631,7 @@ impl ErrorType {
             ErrorType::Role => "Failed to act on a role",
             ErrorType::ModerationReview => "Moderation review operation failed",
             ErrorType::Vandalism => "Vandalism scoring operation failed",
+            ErrorType::SlugRule => "Slug rule operation failed",
 
             ErrorType::AliasNotFound => "Alias does not exist",
             ErrorType::RelationNotFound => "Relation value does not exist",
@@ -646,6 +659,7 @@ impl ErrorType {
             ErrorType::ModerationReviewNotFound => {
                 "Moderation review item does not exist"
             }
+            ErrorType::SlugRuleNotFound => "Slug rule does not exist",
 
             ErrorType::UserExists => "Cannot perform, user already exists",
             ErrorType::UserMfaExists => "Cannot set up user MFA, already set up",
@@ -659,6 +673,7 @@ impl ErrorType {
             }
             ErrorType::PageLockExists => "Cannot perform, page lock already exists",
             ErrorType::PageHoldActive { .. } => "Cannot perform, page has an active hold",
+            ErrorType::SlugRuleExists => "Cannot perform, slug rule already exists",
 
             ErrorType::InvalidAuthentication => {
                 "Invalid username, password, or TOTP code"
@@ -780,6 +795,12 @@ impl ErrorType {
                 "The proposed filter has invalid regex"
             }
             ErrorType::FilterNotDeleted => "Cannot restore a non-deleted filter",
+            ErrorType::SlugRuleRegexInvalid { .. } => {
+                "The proposed slug rule has an invalid regular expression"
+            }
+            ErrorType::PageSlugRuleBlocked => {
+                "Cannot perform, page slug is restricted by a site slug rule"
+            }
 
             ErrorType::BlobNotUploaded => "Blob not uploaded",
             ErrorType::BlobTooBig => "Uploaded blob is too big for this operation",
@@ -906,7 +927,8 @@ impl ErrorType {
                 "value": value,
                 "failed_count": failed.len(),
             }),
-            ErrorType::FilterRegexInvalid { regex } => json!({
+            ErrorType::FilterRegexInvalid { regex }
+            | ErrorType::SlugRuleRegexInvalid { regex } => json!({
                 "regex": regex,
             }),
             ErrorType::BlobSizeMismatch { expected, actual } => json!({
@@ -1049,6 +1071,8 @@ mod tests {
             (ErrorType::ForumPostNotFound, 2021),
             (ErrorType::ForumPostRevisionNotFound, 2022),
             (ErrorType::TextBlockNotFound, 2023),
+            (ErrorType::ModerationReviewNotFound, 2024),
+            (ErrorType::SlugRuleNotFound, 2025),
             (ErrorType::UserExists, 2100),
             (ErrorType::UserMfaExists, 2101),
             (ErrorType::SiteExists, 2102),
@@ -1067,6 +1091,7 @@ mod tests {
                 },
                 2109,
             ),
+            (ErrorType::SlugRuleExists, 2110),
             (ErrorType::InvalidAuthentication, 3000),
             (ErrorType::InvalidSessionToken, 3001),
             (ErrorType::CreateSession, 3002),
@@ -1207,6 +1232,13 @@ mod tests {
                 5101,
             ),
             (ErrorType::FilterNotDeleted, 5102),
+            (
+                ErrorType::SlugRuleRegexInvalid {
+                    regex: "(".to_string(),
+                },
+                5103,
+            ),
+            (ErrorType::PageSlugRuleBlocked, 5104),
             (ErrorType::BlobNotUploaded, 5200),
             (ErrorType::BlobTooBig, 5202),
             (
@@ -1415,6 +1447,14 @@ mod tests {
             .data(),
             json!({ "regex": "(" }),
         );
+        assert_eq!(
+            ErrorType::SlugRuleRegexInvalid {
+                regex: "(".to_string(),
+            }
+            .data(),
+            json!({ "regex": "(" }),
+        );
+        assert_eq!(ErrorType::PageSlugRuleBlocked.data(), json!(null));
         assert_eq!(
             ErrorType::BlobSizeMismatch {
                 expected: 10,

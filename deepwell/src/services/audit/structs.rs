@@ -21,6 +21,7 @@
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::license::License;
 use crate::models::filter::Model as FilterModel;
+use crate::models::slug_rule::Model as SlugRuleModel;
 use crate::services::authorization_token::AuthorizedObject;
 use crate::services::filter::FilterSummary;
 use crate::types::Maybe;
@@ -80,6 +81,39 @@ impl From<&FilterModel> for FilterAuditRule {
 struct FilterManagementMetadata<'a> {
     before: Option<&'a FilterAuditRule>,
     after: Option<&'a FilterAuditRule>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct SlugRuleAuditRule {
+    pub slug_rule_id: i64,
+    pub site_id: i64,
+    pub kind: crate::types::SlugRuleKind,
+    pub pattern: String,
+    pub note: Option<String>,
+    pub created_by: i64,
+    pub created_at: String,
+    pub deleted_at: Option<String>,
+}
+
+impl From<&SlugRuleModel> for SlugRuleAuditRule {
+    fn from(rule: &SlugRuleModel) -> Self {
+        SlugRuleAuditRule {
+            slug_rule_id: rule.slug_rule_id,
+            site_id: rule.site_id,
+            kind: rule.kind,
+            pattern: rule.pattern.clone(),
+            note: rule.note.clone(),
+            created_by: rule.created_by,
+            created_at: rule.created_at.to_string(),
+            deleted_at: rule.deleted_at.map(|value| value.to_string()),
+        }
+    }
+}
+
+#[derive(Serialize, Debug)]
+struct SlugRuleManagementMetadata<'a> {
+    before: Option<&'a SlugRuleAuditRule>,
+    after: Option<&'a SlugRuleAuditRule>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq, Hash)]
@@ -365,6 +399,19 @@ pub enum AuditEvent<'a> {
         filter_id: i64,
         before: FilterAuditRule,
         after: FilterAuditRule,
+    },
+    SlugRuleCreate {
+        user_id: i64,
+        site_id: i64,
+        slug_rule_id: i64,
+        after: SlugRuleAuditRule,
+    },
+    SlugRuleDelete {
+        user_id: i64,
+        site_id: i64,
+        slug_rule_id: i64,
+        before: SlugRuleAuditRule,
+        after: SlugRuleAuditRule,
     },
     RoleCreate {
         site_id: i64,
@@ -1444,6 +1491,55 @@ impl<'a> AuditEvent<'a> {
                     site_id,
                     page_id: None,
                     extra_id_1: Some(filter_id),
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(metadata_json)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
+            AuditEvent::SlugRuleCreate {
+                user_id,
+                site_id,
+                slug_rule_id,
+                ref after,
+            } => {
+                let metadata_json = serde_json::to_string(&SlugRuleManagementMetadata {
+                    before: None,
+                    after: Some(after),
+                })
+                .or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "slug_rule.create",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id: Some(site_id),
+                    page_id: None,
+                    extra_id_1: Some(slug_rule_id),
+                    extra_id_2: None,
+                    extra_string_1: Some(Cow::Owned(metadata_json)),
+                    extra_string_2: None,
+                    extra_number: None,
+                }
+            }
+            AuditEvent::SlugRuleDelete {
+                user_id,
+                site_id,
+                slug_rule_id,
+                ref before,
+                ref after,
+            } => {
+                let metadata_json = serde_json::to_string(&SlugRuleManagementMetadata {
+                    before: Some(before),
+                    after: Some(after),
+                })
+                .or_raise(make_error)?;
+                RawAuditEvent {
+                    event_type: "slug_rule.delete",
+                    ip_address,
+                    user_id: Some(user_id),
+                    site_id: Some(site_id),
+                    page_id: None,
+                    extra_id_1: Some(slug_rule_id),
                     extra_id_2: None,
                     extra_string_1: Some(Cow::Owned(metadata_json)),
                     extra_string_2: None,
