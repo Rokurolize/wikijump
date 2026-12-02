@@ -47,6 +47,7 @@ import sys
 import tempfile
 import time
 
+import preflight
 import refresh
 import render_ahead
 
@@ -1069,6 +1070,12 @@ def parse_args() -> argparse.Namespace:
         help="auto rehearses when migrations or serving images change; never skips rehearsal",
     )
     parser.add_argument("--health-timeout-seconds", type=int, default=600)
+    parser.add_argument(
+        "--min-free-gib",
+        type=float,
+        default=10.0,
+        help="minimum free GiB required on the promotion volume before build/clone (0 disables)",
+    )
     return parser.parse_args()
 
 
@@ -1139,6 +1146,19 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
         }
 
     plan = stages.run("plan", plan_stage)
+
+    def preflight_stage():
+        return preflight.run_preflight(
+            source_root,
+            runtime_home,
+            evidence,
+            rehearse=plan["rehearse"],
+            migration_changes=plan["migration_changes"],
+            min_free_gib=args.min_free_gib,
+            database_container=STANDING_DATABASE,
+        )
+
+    stages.run("preflight", preflight_stage)
 
     # 3. build
     def build_stage():
