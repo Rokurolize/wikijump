@@ -9612,14 +9612,18 @@ async fn render_budget_include_malformed_trailing_text_recursion_stays_within_re
     )
     .await;
 
+    let mut consumer_source = String::new();
+    for index in 0..10 {
+        consumer_source.push_str(&format!(
+            "[[include {COMPONENT_SLUG} code=tsf token={index}]] Test 1\n[[include {COMPONENT_SLUG} code=mww token={index}]] Test 2\n[[include {COMPONENT_SLUG} code=sek token={index}]]\n"
+        ));
+    }
     create_listpages_test_page(
         &mut runner,
         site_id,
         CONSUMER_SLUG,
         "Malformed include recursion badge consumer",
-        &format!(
-            "[[include {COMPONENT_SLUG} code=tsf]] Test 1\n[[include {COMPONENT_SLUG} code=mww]] Test 2\n[[include {COMPONENT_SLUG} code=sek]]\n"
-        ),
+        &consumer_source,
     )
     .await;
 
