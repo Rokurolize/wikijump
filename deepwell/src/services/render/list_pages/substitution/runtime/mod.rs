@@ -28,13 +28,15 @@ use super::{
     list_pages_first_paragraph, list_pages_plain_text, list_pages_preview,
     list_pages_preview_length, list_pages_tag_target_prefix,
     list_pages_variable_capture_has_unknown_name, list_pages_variable_capture_is_valid,
+    list_pages_variable_inside_delayed_image_attribute,
     list_pages_variable_inside_quoted_attribute,
     list_pages_variable_starts_triple_link_target, neutralize_authored_markers,
     protect_list_pages_content_insertion, protect_list_pages_generated_html,
     push_list_pages_rendered_fragment, push_list_pages_rendered_fragment_with_mode,
     render_list_pages_form_wiki_value, render_list_pages_linked_title,
     render_list_pages_snapshot_user, render_list_pages_snapshot_wikidot_user,
-    render_list_pages_tags, render_list_pages_wikidot_user, sanitize_list_pages_title,
+    render_list_pages_tags, render_list_pages_tags_legacy_attribute_source,
+    render_list_pages_wikidot_user, sanitize_list_pages_title,
     substitute_list_pages_form_data, substitute_list_pages_form_hint,
     substitute_list_pages_form_label, substitute_list_pages_form_raw,
     wikidot_content_section, wikidot_empty_imported_title_label,
@@ -392,6 +394,15 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                 .any(|range| range.start <= matched.start() && matched.end() <= range.end);
             let inside_quoted_attribute =
                 list_pages_variable_inside_quoted_attribute(template, matched.start());
+            let typed_attribute_owner = matches!(
+                captures["name"].to_ascii_lowercase().as_str(),
+                "tags_linked" | "tagslinked"
+            ) && list_pages_variable_inside_delayed_image_attribute(
+                template,
+                matched.start(),
+            );
+            let legacy_attribute_projection =
+                inside_quoted_attribute && !typed_attribute_owner;
             substituted_cursor += matched.start() - source_cursor;
             let replacement_start = substituted_cursor;
             let runtime_origin = if generated_slots.is_some()
@@ -404,6 +415,17 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                     && runtime_title_is_delayed
                 {
                     Some(ftml::delayed::TextOrigin::RuntimeScalar)
+                } else if list_pages_variable_capture_is_valid(captures)
+                    && legacy_attribute_projection
+                    && match captures["name"].to_ascii_lowercase().as_str() {
+                        "title_linked" | "linked_title" => true,
+                        "tags_linked" | "tagslinked" => {
+                            captures.name("format").is_none() && context.tag_target.is_none()
+                        }
+                        _ => false,
+                    }
+                {
+                    Some(ftml::delayed::TextOrigin::RuntimeLiteral)
                 } else {
                     None
                 }
@@ -415,17 +437,20 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
             } else {
                 match captures["name"].to_ascii_lowercase().as_str() {
                 "title_linked" | "linked_title"
-                    if let Some(slots) = generated_slots.as_mut() =>
+                    if generated_slots.is_some() && !legacy_attribute_projection =>
                 {
                     let marker = captures[0].to_owned();
-                    slots.push(ListPagesGeneratedSlot {
-                        source_range: replacement_start
-                            ..replacement_start + marker.len(),
-                        value: ftml::delayed::GeneratedValue::PageLink {
-                            page: ftml::data::PageRef::page_only(full_slug),
-                            label: Cow::Owned(title.clone()),
-                        },
-                    });
+                    generated_slots
+                        .as_mut()
+                        .expect("generated slot registry exists")
+                        .push(ListPagesGeneratedSlot {
+                            source_range: replacement_start
+                                ..replacement_start + marker.len(),
+                            value: ftml::delayed::GeneratedValue::PageLink {
+                                page: ftml::data::PageRef::page_only(full_slug),
+                                label: Cow::Owned(title.clone()),
+                            },
+                        });
                     marker
                 }
                 "title_linked" | "linked_title" => title_linked.clone(),
@@ -548,6 +573,7 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                 }
                 "tags_linked" | "tagslinked"
                     if generated_slots.is_some()
+                        && !legacy_attribute_projection
                         && captures.name("format").is_none()
                         && context.tag_target.is_none() =>
                 {
@@ -572,6 +598,13 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                         });
                     marker
                 }
+                "tags_linked" | "tagslinked"
+                    if legacy_attribute_projection
+                        && captures.name("format").is_none()
+                        && context.tag_target.is_none() =>
+                {
+                    render_list_pages_tags_legacy_attribute_source(&visible_tags)
+                }
                 "tags_linked" | "tagslinked" => {
                     let tag_target_prefix;
                     let path_prefix = match captures.name("format") {
@@ -586,7 +619,7 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                     render_list_pages_tags(
                         &visible_tags,
                         path_prefix,
-                        context.render_generated_html,
+                        context.render_generated_html && !legacy_attribute_projection,
                         compat_html,
                     )
                 }

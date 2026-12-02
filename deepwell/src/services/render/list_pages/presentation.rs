@@ -89,6 +89,19 @@ pub(in crate::services::render) fn substitute_count_pages_variables(
     substituted
 }
 
+pub(in crate::services::render) fn render_list_pages_tags_legacy_attribute_source(
+    tags: &[String],
+) -> String {
+    tags.iter()
+        .map(|tag| {
+            let tag = escape_list_pages_html_attr(&tag.replace(['[', ']'], ""))
+                .replace('\'', "&#39;");
+            format!("[/system:page-tags/tag/{tag} {tag}]")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(in crate::services::render) fn render_list_pages_tags(
     tags: &[String],
     path_prefix: Option<&str>,
@@ -439,6 +452,7 @@ mod tests {
         list_pages_tag_link_href, list_pages_tag_target_prefix,
         percent_encode_list_pages_href_prefix, percent_encode_list_pages_path_segment,
         protect_list_pages_generated_html, render_list_pages_tags,
+        render_list_pages_tags_legacy_attribute_source,
         render_list_pages_wikidot_feed_user, render_list_pages_wikidot_user,
     };
     use crate::services::render::compat::CompatHtmlFragments;
@@ -759,5 +773,19 @@ mod tests {
         );
         let whitespace = fragments.restore(&rendered);
         assert!(whitespace.contains("/tag/alpha "), "{whitespace}");
+    }
+
+    #[test]
+    fn legacy_attribute_tag_projection_preserves_text_without_breaking_the_attribute() {
+        assert_eq!(
+            render_list_pages_tags_legacy_attribute_source(&[
+                "alpha\" beta".to_owned(),
+                "bracket[ed]".to_owned(),
+            ]),
+            concat!(
+                "[/system:page-tags/tag/alpha&quot; beta alpha&quot; beta] ",
+                "[/system:page-tags/tag/bracketed bracketed]",
+            ),
+        );
     }
 }

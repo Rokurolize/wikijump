@@ -89,6 +89,7 @@ pub(in crate::services::render) use self::template_values::{
     list_pages_unknown_link_target_slugs, substitute_list_pages_rating_only,
 };
 use self::template_values::{
+    list_pages_variable_inside_delayed_image_attribute,
     list_pages_variable_inside_quoted_attribute,
     list_pages_variable_starts_triple_link_target, protect_list_pages_content_insertion,
 };
@@ -136,7 +137,7 @@ use super::presentation::{
     list_pages_created_by_slug, list_pages_tag_target_prefix,
     protect_list_pages_generated_html, render_list_pages_snapshot_user,
     render_list_pages_snapshot_wikidot_user, render_list_pages_tags,
-    render_list_pages_wikidot_user,
+    render_list_pages_tags_legacy_attribute_source, render_list_pages_wikidot_user,
 };
 use super::preview::{
     list_pages_plain_text, list_pages_preview, list_pages_preview_length,
