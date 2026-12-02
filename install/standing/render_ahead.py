@@ -135,7 +135,8 @@ DEADLINE_MARKERS = ("deadline has elapsed", "due to timeout")
 # latency tail, not a property of the page: the same page renders once the
 # concurrent write pressure is gone, so it belongs to the tail-retry class.
 STORAGE_TIMEOUT_MARKERS = ("operation timed out",)
-TAIL_RETRY_MARKERS = DEADLINE_MARKERS + STORAGE_TIMEOUT_MARKERS
+POSTGRES_SHARED_MEMORY_MARKERS = ("could not resize shared memory segment",)
+TAIL_RETRY_MARKERS = DEADLINE_MARKERS + STORAGE_TIMEOUT_MARKERS + POSTGRES_SHARED_MEMORY_MARKERS
 # A render that a newer revision superseded mid-render is discarded by
 # deepwell (page_revision/service.rs). The discard is the correct outcome,
 # not a failure of the page: the newer revision is the one that must
