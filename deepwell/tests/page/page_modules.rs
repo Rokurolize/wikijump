@@ -8370,6 +8370,11 @@ async fn wikidot_listpages_feed_skips_imported_pages_without_revisions() {
         .update(runner.context().transaction())
         .await
         .expect("the incomplete imported page should have no current revision pointer");
+    VandalismScoreTable::delete_many()
+        .filter(VandalismScoreColumn::PageId.eq(incomplete_page_id))
+        .exec(runner.context().transaction())
+        .await
+        .expect("the incomplete imported page vandalism scores should be removed");
     PageRevisionTable::delete_many()
         .filter(page_revision::Column::PageId.eq(incomplete_page_id))
         .exec(runner.context().transaction())
