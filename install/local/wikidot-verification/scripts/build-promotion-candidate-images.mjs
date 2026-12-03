@@ -185,11 +185,49 @@ async function resolveSccacheBinary() {
   }
 }
 
+const SCCACHE_PROMOTION_SERVER_PORT = 47226;
+
+function promotionSccacheCacheDir() {
+  const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+  return path.join(cacheHome, "wikijump-promotion-sccache");
+}
+
+function sccacheServerEnv() {
+  return {
+    ...process.env,
+    SCCACHE_SERVER_PORT: String(SCCACHE_PROMOTION_SERVER_PORT),
+    SCCACHE_DIR: promotionSccacheCacheDir(),
+    SCCACHE_MULTILEVEL_CHAIN: "disk",
+  };
+}
+
+async function promotionSccacheStats(binary) {
+  try {
+    const {stdout} = await execFile(binary, ["--show-stats", "--stats-format", "json"], {
+      encoding: "utf8",
+      env: sccacheServerEnv(),
+      maxBuffer: 1024 * 1024,
+    });
+    return JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+}
+
+function isRawTransportSccache(stats) {
+  return Array.isArray(stats?.stats?.multi_level)
+    && stats.stats.multi_level.some((level) => typeof level?.name === "string" && level.name.includes("disk"));
+}
+
 async function ensureHostSccacheServer(binary) {
-  if (await tcpPortOpen(4226, "127.0.0.1")) return true;
-  try { await execFile(binary, ["--start-server"], {maxBuffer: 1024 * 1024}); } catch {}
+  if (await tcpPortOpen(SCCACHE_PROMOTION_SERVER_PORT, "127.0.0.1")) {
+    return isRawTransportSccache(await promotionSccacheStats(binary));
+  }
+  try { await execFile(binary, ["--start-server"], {env: sccacheServerEnv(), maxBuffer: 1024 * 1024}); } catch {}
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (await tcpPortOpen(4226, "127.0.0.1")) return true;
+    if (await tcpPortOpen(SCCACHE_PROMOTION_SERVER_PORT, "127.0.0.1")) {
+      if (isRawTransportSccache(await promotionSccacheStats(binary))) return true;
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return false;
@@ -211,7 +249,7 @@ async function startSccacheBridgeProxy() {
   const server = net.createServer((client) => {
     sockets.add(client);
     client.once("close", () => sockets.delete(client));
-    const upstream = net.connect(4226, "127.0.0.1");
+    const upstream = net.connect(SCCACHE_PROMOTION_SERVER_PORT, "127.0.0.1");
     client.pipe(upstream);
     upstream.pipe(client);
     client.once("error", () => upstream.destroy());

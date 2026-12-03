@@ -433,3 +433,15 @@ test("the promotion builder wires the host sccache client context and bridge int
   assert.match(script, /ensureHostSccacheServer/u);
   assert.match(script, /startSccacheBridgeProxy/u);
 });
+
+test("the promotion sccache daemon uses raw-object transport instead of unusable host paths", async () => {
+  const script = await fs.readFile(path.join(repositoryRoot, "install/local/wikidot-verification/scripts/build-promotion-candidate-images.mjs"), "utf8");
+  assert.match(script, /SCCACHE_PROMOTION_SERVER_PORT = 47226/u);
+  assert.match(script, /SCCACHE_SERVER_PORT: String\(SCCACHE_PROMOTION_SERVER_PORT\)/u);
+  assert.match(script, /SCCACHE_MULTILEVEL_CHAIN: "disk"/u);
+  assert.match(script, /SCCACHE_DIR: promotionSccacheCacheDir\(\)/u);
+  assert.match(script, /wikijump-promotion-sccache/u);
+  assert.match(script, /multi_level/u);
+  assert.match(script, /net\.connect\(SCCACHE_PROMOTION_SERVER_PORT, "127\.0\.0\.1"\)/u);
+  assert.doesNotMatch(script, /net\.connect\(4226, "127\.0\.0\.1"\)/u);
+});
