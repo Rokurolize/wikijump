@@ -12,11 +12,16 @@
 	request_header -X-Wikijump-*
 }
 
+(edge_tls_settings) {
+	curves x25519mlkem768 x25519 secp256r1
+}
+
 (wildcard_tls) {
 	# Set settings for DNS-based ACME challenge
 	# Needed for wildcard TLS certificates
 	tls {
 		dns digitalocean token123
+		import edge_tls_settings
 	}
 }
 
@@ -221,6 +226,9 @@ wjfiles.test {
 
 # Missing custom domains
 https:// {
+	tls {
+		import edge_tls_settings
+	}
 	import strip_headers
 	request_header X-Wikijump-Basic-Error 1
 	rewrite * /-/basic-error/site-custom

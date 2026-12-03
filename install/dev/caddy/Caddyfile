@@ -10,6 +10,9 @@
 # Variables (denoted by '<<NAME>>') are replaced in the image build.
 
 deploy.wikijump.dev {
+	tls {
+		curves x25519mlkem768 x25519 secp256r1
+	}
 	# Never forward client-supplied Wikijump trust headers to Komodo.
 	request_header -X-Wikijump-*
 	reverse_proxy <<DEPLOY_HOST>>

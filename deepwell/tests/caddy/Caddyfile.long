@@ -12,6 +12,10 @@
 	request_header -X-Wikijump-*
 }
 
+(edge_tls_settings) {
+	curves x25519mlkem768 x25519 secp256r1
+}
+
 (reverse_proxy_framerail) {
 	reverse_proxy * {
 		# Single upstream: framerail_host is one host. Multiple upstreams need a
@@ -217,6 +221,9 @@ http://*.wjfiles.host.site.somedomain.example.com {
 
 # Missing custom domains
 https:// {
+	tls {
+		import edge_tls_settings
+	}
 	import strip_headers
 	request_header X-Wikijump-Basic-Error 1
 	rewrite * /-/basic-error/site-custom
