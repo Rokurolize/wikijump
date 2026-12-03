@@ -161,6 +161,88 @@ async function readDeepwellDependencyInputs(sourceRoot) {
   }));
 }
 
+export function deepwellLeafArtifactKey({deepwellTree, dependencyImageId, dockerfileBlob, cargoProfile}) {
+  if (!GIT_OBJECT.test(deepwellTree)) fail("deepwell artifact key requires the deepwell Git tree object");
+  if (!IMAGE_ID.test(dependencyImageId)) fail("deepwell artifact key requires the dependency image ID");
+  if (!GIT_OBJECT.test(dockerfileBlob)) fail("deepwell artifact key requires the Dockerfile Git blob object");
+  const hash = crypto.createHash("sha256");
+  hash.update("wikijump-deepwell-leaf-artifact-v1");
+  hash.update("\0").update(cargoProfile);
+  hash.update("\0").update(dependencyImageId);
+  hash.update("\0").update(dockerfileBlob);
+  hash.update("\0").update(deepwellTree);
+  return hash.digest("hex");
+}
+
+function promotionDeepwellArtifactCacheDir() {
+  const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+  return path.join(cacheHome, "wikijump-promotion-deepwell-artifacts");
+}
+
+async function deepwellLeafArtifact(sourceRoot, cargoProfile, dependencyImageId) {
+  const [deepwellTree, dockerfileBlob] = await Promise.all([
+    git(sourceRoot, "rev-parse", "HEAD:deepwell"),
+    git(sourceRoot, "rev-parse", "HEAD:install/prod/deepwell/Dockerfile"),
+  ]);
+  const key = deepwellLeafArtifactKey({deepwellTree, dependencyImageId, dockerfileBlob, cargoProfile});
+  const cacheDir = promotionDeepwellArtifactCacheDir();
+  const binaryPath = path.join(cacheDir, key);
+  const hit = await fs.stat(binaryPath).then((stat) => stat.isFile() && stat.size > 0, () => false);
+  return {key, cacheDir, binaryPath, hit};
+}
+
+async function linkOrCopy(source, target) {
+  try {
+    await fs.link(source, target);
+  } catch {
+    await fs.copyFile(source, target);
+  }
+}
+
+async function prepareDeepwellArtifactContext(temporary, artifact) {
+  const contextDir = path.join(temporary, "deepwell-artifact-context");
+  const artifactDir = path.join(contextDir, "artifact");
+  await fs.mkdir(artifactDir, {recursive: true});
+  if (artifact.hit) {
+    await linkOrCopy(artifact.binaryPath, path.join(artifactDir, "deepwell"));
+    await fs.writeFile(path.join(artifactDir, "key"), `${artifact.key}
+`, {mode: 0o600});
+  }
+  return contextDir;
+}
+
+async function pruneDeepwellArtifactCache(cacheDir, keep = 8) {
+  const entries = await fs.readdir(cacheDir, {withFileTypes: true}).catch(() => []);
+  const artifacts = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.name.endsWith(".tmp")) continue;
+    const filePath = path.join(cacheDir, entry.name);
+    const stat = await fs.stat(filePath).catch(() => null);
+    if (stat) artifacts.push({filePath, mtimeMs: stat.mtimeMs});
+  }
+  artifacts.sort((left, right) => right.mtimeMs - left.mtimeMs);
+  await Promise.all(artifacts.slice(keep).map(({filePath}) => fs.rm(filePath, {force: true})));
+}
+
+async function storeDeepwellLeafArtifact(imageId, artifact) {
+  const temporary = path.join(artifact.cacheDir, `.${artifact.key}.${process.pid}.tmp`);
+  let container = null;
+  await fs.mkdir(artifact.cacheDir, {recursive: true});
+  try {
+    const {stdout} = await execFile(DOCKER, ["container", "create", imageId], {encoding: "utf8", maxBuffer: 1024 * 1024});
+    container = stdout.trim();
+    await execFile(DOCKER, ["container", "cp", `${container}:/usr/local/bin/deepwell`, temporary], {maxBuffer: 1024 * 1024});
+    const stat = await fs.stat(temporary);
+    if (!stat.isFile() || stat.size < 1024 * 1024) fail("compiled deepwell artifact is unexpectedly small");
+    await fs.chmod(temporary, 0o555);
+    await fs.rename(temporary, artifact.binaryPath);
+    await pruneDeepwellArtifactCache(artifact.cacheDir);
+  } finally {
+    if (container) await execFile(DOCKER, ["container", "rm", container], {maxBuffer: 1024 * 1024}).catch(() => {});
+    await fs.rm(temporary, {force: true});
+  }
+}
+
 function cargoProfileFromBuildArgs(buildArgs) {
   const value = buildArgs.find((arg) => arg.startsWith("CARGO_PROFILE="));
   return value ? value.slice("CARGO_PROFILE=".length) : "release";
@@ -173,6 +255,16 @@ async function dockerImagePresent(reference) {
   } catch {
     return false;
   }
+}
+
+async function dockerImageId(reference) {
+  const {stdout} = await execFile(DOCKER, ["image", "inspect", reference, "--format", "{{.Id}}"], {
+    encoding: "utf8",
+    maxBuffer: 1024 * 1024,
+  });
+  const imageId = stdout.trim();
+  if (!IMAGE_ID.test(imageId)) fail(`docker image ${reference} did not resolve to an immutable image ID`);
+  return imageId;
 }
 
 async function tcpPortOpen(port, host) {
@@ -389,9 +481,14 @@ async function dockerBuildImage({role, dockerfile, context, build_args: buildArg
     const dependencyImage = role === "deepwell"
       ? await ensureDeepwellDependencyImage({dockerfile, context, build_args: buildArgs}, sccacheSupport)
       : null;
+    const artifact = role === "deepwell" && dependencyImage
+      ? await deepwellLeafArtifact(context, cargoProfileFromBuildArgs(buildArgs), await dockerImageId(dependencyImage))
+      : null;
+    const artifactContext = artifact ? await prepareDeepwellArtifactContext(temporary, artifact) : null;
     const effectiveBuildArgs = [
       ...buildArgs,
       ...(dependencyImage ? [`DEEPWELL_DEPS_IMAGE=${dependencyImage}`] : []),
+      ...(artifact ? [`DEEPWELL_ARTIFACT_KEY=${artifact.key}`] : []),
       ...(sccacheSupport?.port ? [`SCCACHE_BRIDGE_PORT=${sccacheSupport.port}`] : []),
     ];
     const args = [
@@ -405,6 +502,7 @@ async function dockerBuildImage({role, dockerfile, context, build_args: buildArg
       "--output", "type=image,compression=uncompressed",
       "--provenance=false",
       ...(sccacheSupport ? ["--build-context", `wikijump-sccache=${sccacheSupport.contextDir}`] : []),
+      ...(artifactContext ? ["--build-context", `deepwell-artifact=${artifactContext}`] : []),
       ...effectiveBuildArgs.flatMap((value) => ["--build-arg", value]),
       ...(role === "deepwell" || role === "framerail"
         ? ["--build-arg", `WIKIJUMP_GIT_COMMIT=${sourceIdentity.wikijump_commit}`]
@@ -424,6 +522,16 @@ async function dockerBuildImage({role, dockerfile, context, build_args: buildArg
     if (inspect?.Os !== "linux" || inspect?.Architecture !== "amd64") {
       fail(`candidate ${role} image is not linux/amd64`);
     }
+    let artifactStored = false;
+    let artifactError = null;
+    if (artifact && !artifact.hit) {
+      try {
+        await storeDeepwellLeafArtifact(imageId, artifact);
+        artifactStored = true;
+      } catch (error) {
+        artifactError = error instanceof Error ? error.message : String(error);
+      }
+    }
     const sccacheAfter = sccacheSupport?.binary ? await promotionSccacheStats(sccacheSupport.binary) : null;
     const sccache = sccacheBefore || sccacheAfter
       ? {
@@ -437,6 +545,7 @@ async function dockerBuildImage({role, dockerfile, context, build_args: buildArg
       os: "linux",
       architecture: "amd64",
       ...(sccache ? {sccache} : {}),
+      ...(artifact ? {artifact: {key: artifact.key, hit: artifact.hit, stored: artifactStored, error: artifactError}} : {}),
     };
   } finally {
     if (typeof sccacheSupport?.close === "function") await sccacheSupport.close();
@@ -611,6 +720,12 @@ export async function buildPromotionCandidateImages({
     if (Object.keys(sccacheEvidence).length > 0) {
       await writeJson(path.join(staging, "images", "sccache.json"), sccacheEvidence);
     }
+    const artifactEvidence = Object.fromEntries(results
+      .filter(({image}) => image.artifact)
+      .map(({entry, image}) => [entry.role, image.artifact]));
+    if (Object.keys(artifactEvidence).length > 0) {
+      await writeJson(path.join(staging, "images", "deepwell-artifact.json"), artifactEvidence);
+    }
     await fs.rename(staging, root);
     return Object.freeze({
       output_dir: root,
@@ -620,6 +735,7 @@ export async function buildPromotionCandidateImages({
       candidate_tags: Object.freeze(candidateTags),
       images: Object.freeze(Object.fromEntries(finalImages.map(({role, image_id: imageId}) => [role, imageId]))),
       ...(Object.keys(sccacheEvidence).length > 0 ? {sccache: Object.freeze(sccacheEvidence)} : {}),
+      ...(Object.keys(artifactEvidence).length > 0 ? {artifact: Object.freeze(artifactEvidence)} : {}),
     });
   } catch (error) {
     await fs.rm(staging, {recursive: true, force: true});

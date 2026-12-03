@@ -24,6 +24,10 @@ FROM rust-base AS wikijump-sccache
 
 RUN cp /bin/true /sccache
 
+FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS deepwell-artifact
+
+RUN mkdir -p /artifact
+
 FROM rust-base AS deepwell-deps
 
 COPY --from=wikijump-sccache /sccache /usr/local/bin/sccache
@@ -57,8 +61,10 @@ FROM ${DEEPWELL_DEPS_IMAGE} AS rust
 
 COPY ./deepwell /src/deepwell
 WORKDIR /src/deepwell
+COPY --from=deepwell-artifact /artifact /prebuilt-artifact
 
 ARG CARGO_PROFILE=release
+ARG DEEPWELL_ARTIFACT_KEY=
 ARG CARGO_BUILD_JOBS=
 ARG SCCACHE_BRIDGE_PORT=
 RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
@@ -73,9 +79,18 @@ RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
         export RUSTC_WRAPPER=/usr/local/bin/sccache SCCACHE_SERVER_PORT=4226 SCCACHE_CLIENT_SIDE=1; \
     fi; \
     status=0; \
-    CARGO_HOME=/home/roku/.cargo cargo clean --profile "${CARGO_PROFILE}" --package deepwell --package deepwell-relation-impl-derive \
-    && CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-11-30-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell \
-    && install -D "target/${CARGO_PROFILE}/deepwell" /out/deepwell || status="$?"; \
+    if [ -f /prebuilt-artifact/deepwell ]; then \
+        if [ ! -f /prebuilt-artifact/key ] || [ "$(cat /prebuilt-artifact/key)" != "${DEEPWELL_ARTIFACT_KEY}" ]; then \
+            echo "deepwell artifact key mismatch" >&2; \
+            status=1; \
+        else \
+            install -D /prebuilt-artifact/deepwell /out/deepwell || status="$?"; \
+        fi; \
+    else \
+        (CARGO_HOME=/home/roku/.cargo cargo clean --profile "${CARGO_PROFILE}" --package deepwell --package deepwell-relation-impl-derive \
+        && CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-11-30-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell \
+        && install -D "target/${CARGO_PROFILE}/deepwell" /out/deepwell) || status="$?"; \
+    fi; \
     if [ -n "${proxy_pid}" ]; then kill "${proxy_pid}" 2>/dev/null || true; fi; \
     exit "${status}"
 
