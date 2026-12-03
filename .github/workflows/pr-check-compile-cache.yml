@@ -65,5 +65,17 @@ jobs:
           RUSTC_WRAPPER: sccache
         run: |
           set -euo pipefail
-          cargo test --manifest-path deepwell/Cargo.toml --lib --locked --profile ci --no-run
-          cargo clippy --manifest-path deepwell/Cargo.toml --tests --locked --profile ci -- -D warnings
+          test_log="$(mktemp)"
+          clippy_log="$(mktemp)"
+          CARGO_TARGET_DIR="${RUNNER_TEMP}/deepwell-test-target" cargo test --manifest-path deepwell/Cargo.toml --lib --locked --profile ci --no-run >"$test_log" 2>&1 & test_pid=$!
+          CARGO_TARGET_DIR="${RUNNER_TEMP}/deepwell-clippy-target" cargo clippy --manifest-path deepwell/Cargo.toml --tests --locked --profile ci -- -D warnings >"$clippy_log" 2>&1 & clippy_pid=$!
+          test_status=0
+          clippy_status=0
+          wait "$test_pid" || test_status="$?"
+          wait "$clippy_pid" || clippy_status="$?"
+          echo "=== cargo test --no-run ==="
+          cat "$test_log"
+          echo "=== cargo clippy ==="
+          cat "$clippy_log"
+          test "$test_status" -eq 0
+          test "$clippy_status" -eq 0
