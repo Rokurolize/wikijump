@@ -154,6 +154,8 @@ async fn build_server_state_inner(
     start_workers: bool,
     job_queue_namespace: Option<&str>,
 ) -> Result<ServerState> {
+    crate::tls::install_crypto_provider()?;
+
     let make_error =
         || Error::new("failed to build server state", ErrorType::ServerSetup);
 
