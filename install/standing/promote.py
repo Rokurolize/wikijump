@@ -274,6 +274,62 @@ def rehearsal_reason(
     return None
 
 
+PROMOTION_HARNESS_PREFIXES = (
+    "install/standing/",
+    "install/local/wikidot-verification/scripts/start-promotion-candidate.mjs",
+    "install/local/wikidot-verification/src/standing-browser-",
+    "install/prod/compose",
+)
+DEEPWELL_DATA_PREFIXES = (
+    "deepwell/",
+    "install/prod/deepwell/",
+    ".cargo/",
+)
+DEEPWELL_DATA_FILES = {"rust-toolchain.toml"}
+SKIP_SAFE_PREFIXES = ("framerail/", "install/prod/framerail/")
+
+
+def classify_clone_requirement(paths: list[str]) -> dict[str, object]:
+    """Classify whether the diff requires a production-data rehearsal clone.
+
+    The safe set is deliberately narrow: only a pure Framerail change can use
+    smoke mode in the initial rollout. Every unknown path fails closed."""
+    if any(path.startswith("deepwell/migrations/") for path in paths):
+        return {"mode": "full-clone", "class": "migration-bearing", "unclassified_paths": []}
+    if any(path.startswith(DEEPWELL_DATA_PREFIXES) or path in DEEPWELL_DATA_FILES for path in paths):
+        return {"mode": "full-clone", "class": "deepwell-data-plane", "unclassified_paths": []}
+    if any(path.startswith(PROMOTION_HARNESS_PREFIXES) for path in paths):
+        return {"mode": "full-clone", "class": "promotion-harness", "unclassified_paths": []}
+    unclassified = [path for path in paths if not path.startswith(SKIP_SAFE_PREFIXES)]
+    if unclassified:
+        return {"mode": "full-clone", "class": "unclassified-fail-closed", "unclassified_paths": unclassified}
+    return {"mode": "smoke", "class": "framerail-only-no-data-plane", "unclassified_paths": []}
+
+
+def image_file_sha256(image: str, path: str, cwd: Path) -> str:
+    output = run(
+        "docker", "run", "--rm", "--entrypoint", "sha256sum", image, path,
+        cwd=cwd,
+    )
+    return output.split()[0]
+
+
+def verify_smoke_payload_identity(plan: dict[str, object], images: dict[str, str], source_root: Path, evidence: Path) -> dict[str, object]:
+    serving = plan.get("serving_images")
+    if not isinstance(serving, dict):
+        raise RuntimeError("smoke mode lacks serving image identity")
+    result = {"status": "pass", "payloads": {}}
+    for service, binary in (("deepwell", "/usr/local/bin/deepwell"), ("wws", "/usr/local/bin/wws")):
+        previous = image_file_sha256(str(serving[service]), binary, source_root)
+        candidate = image_file_sha256(images[service], binary, source_root)
+        result["payloads"][service] = {"path": binary, "serving_sha256": previous, "candidate_sha256": candidate, "identical": previous == candidate}
+        if previous != candidate:
+            refresh.atomic_json(evidence / "payload-identity.json", {**result, "status": "fail-closed"})
+            raise RuntimeError(f"smoke-mode payload identity failed closed: {service} payload changed")
+    refresh.atomic_json(evidence / "payload-identity.json", result)
+    return result
+
+
 # Live migration
 
 
@@ -1519,14 +1575,21 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
             environment = refresh.read_environment(runtime_home / ".env")
             serving = standing_serving_images(environment, runtime_home)
             serving_images_change = serving_images_will_change(serving, identity)
-            reason = rehearsal_reason(
-                args.rehearse, migrations, serving_images_change=serving_images_change
-            )
+            clone_class = classify_clone_requirement(changed)
             pending = pending_migration_files(
                 candidate_migration_files(source_root), applied_migration_versions()
             )
+            reason = rehearsal_reason(
+                args.rehearse, migrations, serving_images_change=serving_images_change
+            )
+            smoke_safe = not migrations and not pending and stale == 0
+            if clone_class["mode"] == "smoke" and args.rehearse == "auto" and smoke_safe:
+                reason = None
+            elif args.rehearse == "auto":
+                reason = f"clone classifier: {clone_class['class']}" if clone_class["mode"] == "full-clone" else "clone classifier: migration or render-ahead guard"
             return {
                 "changed_paths": len(changed),
+                "clone_classification": clone_class,
                 "expected_compiled_generator": expected_generator,
                 "stale_pages_before": stale,
                 "render_ahead": stale > 0,
@@ -1536,6 +1599,7 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
                 "serving_images": {service: image["id"] for service, image in serving.items()},
                 "rehearse": reason is not None,
                 "rehearsal_reason": reason,
+                "candidate_smoke": clone_class["mode"] == "smoke" and args.rehearse == "auto" and smoke_safe,
             }
 
         plan = stages.run("plan", plan_stage)
@@ -1698,6 +1762,15 @@ def finish(
     # stage is a no-op and render-ahead's write set (the live ahead table,
     # its text rows and link writes) is disjoint from the rehearsal's copy,
     # so the two run together.
+    if plan.get("candidate_smoke"):
+        verify_smoke_payload_identity(plan, images, source_root, evidence)
+        refresh.atomic_json(evidence / "candidate-smoke-mode.json", {
+            "status": "smoke",
+            "browser_parity": "standing-proof-only",
+            "clone": "skipped-by-exact-classification",
+        })
+        smoke_candidate(source_root, evidence, stages, target, rehearsal_state)
+
     overlap = (
         plan["render_ahead"]
         and plan["rehearse"]
@@ -1748,6 +1821,55 @@ def append_rehearsal_log_tail(evidence: Path, limit: int = 200) -> None:
     with driver.open("a", encoding="utf-8") as output:
         output.write("\n=== rehearsal deepwell log tail ===\n")
         output.write("".join(f"{line}\n" for line in lines[-limit:]))
+
+
+def smoke_candidate(
+    source_root, evidence, stages, target, rehearsal_state,
+) -> dict[str, object]:
+    project = f"wjcand-smoke-{target[:12]}"
+    candidate_root = evidence / "smoke"
+    ports = {"public": free_port(), "rpc": free_port(), "object_store": free_port()}
+    clean_success = False
+    try:
+        def smoke_stage():
+            stdout = run_logged(
+                [
+                    "node", str(VERIFICATION / "scripts" / "start-promotion-candidate.mjs"),
+                    "--source-root", str(source_root),
+                    "--build-evidence", str(evidence / "build"),
+                    "--candidate-root", str(candidate_root),
+                    "--staging-home", str(evidence / "smoke-staging"),
+                    "--evidence-dir", str(evidence),
+                    "--public-port", str(ports["public"]),
+                    "--rpc-port", str(ports["rpc"]),
+                    "--object-store-port", str(ports["object_store"]),
+                    "--project", project,
+                    "--expires-at", (datetime.now(UTC) + timedelta(hours=2)).isoformat(),
+                ],
+                evidence / "candidate-smoke.log",
+                source_root,
+            )
+            return last_json_line(stdout)
+
+        result = stages.run("candidate-smoke", smoke_stage)
+        clean_success = True
+        return {
+            "status": "pass",
+            "project": project,
+            "browser_parity": "deferred-to-standing-proof",
+            "start": result,
+        }
+    except BaseException:
+        rehearsal_state["preserve_resources"] = True
+        raise
+    finally:
+        compose = candidate_root / "compose.json"
+        if clean_success and compose.exists():
+            subprocess.run(
+                ["docker", "compose", "-p", project, "-f", str(compose), "down", "--volumes", "--remove-orphans"],
+                capture_output=True,
+                env={**os.environ, "DEEPWELL_RPC_TOKEN": "0" * 64},
+            )
 
 
 def rehearse(
