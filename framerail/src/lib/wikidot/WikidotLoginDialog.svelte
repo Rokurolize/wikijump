@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import { enhance } from "$app/forms"
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { resolve } from "$app/paths"
   import { page } from "$app/state"
   import {
@@ -77,7 +77,7 @@
         const outcome = interpretLoginActionResult(result)
         if (outcome.kind === "success") {
           dialog?.close()
-          await invalidateAll()
+          await refreshAll()
           return
         }
         if (outcome.kind === "mfa") {

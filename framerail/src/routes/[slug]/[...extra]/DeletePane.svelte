@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { goto, invalidateAll } from "$app/navigation"
+  import { goto, refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { DeleteOptions, Layout, PagePane } from "$lib/types"
@@ -37,7 +37,7 @@
             pagePaneState = PagePane.None
           } else if (result.data.option === DeleteOptions.Delete) {
             pagePaneState = PagePane.None
-            invalidateAll()
+            refreshAll()
           }
         }
         if (result.type === "failure" && result.data) {

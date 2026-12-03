@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { deserialize } from "$app/forms"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { PagePane } from "$lib/types"
@@ -133,7 +133,7 @@
         syncLease()
       }
       pagePaneState = PagePane.None
-      await invalidateAll()
+      await refreshAll()
       return
     }
     if (result.type === "failure" && result.data) {

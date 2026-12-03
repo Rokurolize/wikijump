@@ -46,7 +46,7 @@
   }
 
   const cancelRegistration = async () => {
-    await goto(resolve(authCancelDestination()), { replaceState: true })
+    await goto(resolve(authCancelDestination()), { replace: true })
   }
 
   const { form, enhance, errors } = superForm(

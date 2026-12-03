@@ -2,7 +2,7 @@
   import { page } from "$app/state"
   import { deserialize } from "$app/forms"
   import { resolve } from "$app/paths"
-  import { goto, invalidateAll } from "$app/navigation"
+  import { goto, refreshAll } from "$app/navigation"
   import { Layout } from "$lib/types"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
@@ -368,7 +368,7 @@
       onResult: async ({ result }) => {
         if (result.type === "success" && result.data) {
           showRestoreAction = false
-          invalidateAll()
+          refreshAll()
         }
         if (result.type === "failure" && result.data) {
           errorPopupState.current = {

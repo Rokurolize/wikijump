@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { WIKIDOT_SITE_LANGUAGES } from "$lib/admin/wikidot-site-languages"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { untrack } from "svelte"
@@ -23,7 +23,7 @@
         })
       },
       onResult: async ({ result, cancel }) => {
-        if (result.type === "success" && result.data?.res) await invalidateAll()
+        if (result.type === "success" && result.data?.res) await refreshAll()
         if (result.type === "failure" && result.data) {
           cancel()
           errorPopupState.current = {

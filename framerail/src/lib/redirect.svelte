@@ -10,7 +10,7 @@
 
   $effect(() => {
     goto(resolve(redirectPage), {
-      replaceState: true
+      replace: true
     })
   })
 </script>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { deserialize } from "$app/forms"
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { resolve } from "$app/paths"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { onDestroy } from "svelte"
@@ -147,7 +147,7 @@
       fileRevisionMap.clear()
       await getFileList()
       await loadFileHistory(fileEditId, true)
-      await invalidateAll()
+      await refreshAll()
     }
   }
 
