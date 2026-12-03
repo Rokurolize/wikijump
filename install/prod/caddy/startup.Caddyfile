@@ -6,6 +6,9 @@
 # A fresh local startup state on every boot; never resume saved application routes.
 https://*.wikijump.localhost, https://wikijump.localhost,
 https://*.wjfiles.localhost, https://wjfiles.localhost {
+	tls {
+		curves x25519mlkem768 x25519 secp256r1
+	}
 	header Cache-Control no-store
 	respond "Wikijump is starting" 503
 }
