@@ -23,7 +23,7 @@ The check needs Java 11 or newer, Python 3, and `bwrap`. It runs in about a minu
 
 Exit codes:
 
-- **0**: the pass invariants hold, the witnesses that must fail do fail, the two known findings still fail with their shapes, and every upgrade boundary kill leaves a startable directory.
+- **0**: the pass invariants hold, the witnesses that must fail do fail, and every upgrade boundary kill leaves a startable directory. There are no known findings: `parking-surviving` and `upgrade-move` both pass on the current source.
 - **1**: TLC found a new violation, a witness that must fail did not fail, or an upgrade kill left a directory neither generation can start.
 - **2**: the source drifted from the anchors (`MODEL DRIFT: ...`) or the toolchain is missing.
 
@@ -41,9 +41,6 @@ EXPECTED-FAIL parking-refuse (46 distinct states found)
 Error: Invariant NeverRefused is violated.
 EXPECTED-FAIL parking-recreate (25 distinct states found)
 Error: Invariant NeverRecreated is violated.
-EXPECTED-FAIL parking-surviving (25 distinct states found)
-Error: Invariant SurvivingContainerKept is violated.
-surviving shape ok: wws recreated from the pinned image
 PASS  volume (392 distinct states found)
 EXPECTED-FAIL volume-pass (378 distinct states found)
 Error: Invariant NeverPasses is violated.
@@ -67,10 +64,11 @@ PASS  upgrade-kill 10 (new)
 PASS  upgrade-kill 11 (new)
 PASS  upgrade-kill 12 (new)
 PASS  upgrade-kill 13 (new)
-EXPECTED-FAIL upgrade-move (neither) root missing pg_hba.conf,postgresql.conf,base,global sidecar missing PG_VERSION
+PASS  upgrade-kill 14 (new)
+PASS  upgrade-move (new-sidecar)
 ```
 
-`parking-restore`, `parking-refuse`, `parking-recreate`, `volume-pass`, and `volume-fail` are witnesses. They fail because those outcomes are reachable, so the passes above are not empty. `parking-surviving` and `upgrade-move` are findings in the current code, recorded in `install/local/formal/standing-operations/FINDINGS.md`. Do not weaken `SurvivingContainerKept`, and do not treat the partial move as a passing kill.
+`parking-restore`, `parking-refuse`, `parking-recreate`, `volume-pass`, and `volume-fail` are witnesses. They fail because those outcomes are reachable, so the passes above are not empty. `parking-surviving` and `upgrade-move` used to be findings; both pass on the current source (`SurvivingContainerKept` is now checked inside the passing `parking` run, and the move-up leaves a complete sidecar), and the former `install/local/formal/standing-operations/FINDINGS.md` is deleted. Do not weaken `SurvivingContainerKept`, and do not treat the partial move as a passing kill.
 
 `volume-fail` runs only while `DigestGuard` is true. A source edit that accepts a changed source no longer produces a failed record, and the volume pass fails instead.
 
@@ -93,7 +91,7 @@ Three checks, one promise each. `extract.py` reads the anchors on every run and 
 | `NoUnverifiedImage` | An accepted rollback or activation never runs an image other than the parked container, its verified snapshot, the pinned pre-switch image, or the new build. |
 | `NoRebuildWhenAllPresent` | `outcome = recreated` only when some parked container is gone. |
 | `ActivatedRunsNew` | After activation, every running image is the new build. |
-| `SurvivingContainerKept` | A container that is still present keeps its id across rollback. This fails today. See FINDINGS.md. |
+| `SurvivingContainerKept` | A container that is still present keeps its id across rollback. This holds on the current source; the check runs it inside the passing `parking` case. |
 | `Stop`, `StartMigrate`, `Corrupt`, `Copy`, `WriteRecord`, `MountDurable`, `RemoveLegacy`, `PostCutover` | `migrate` and `post_cutover`. Legacy removal is the operator, not the tool. |
 | `QuiesceGuard` | True while `require_quiesced()` is called before the role loop. |
 | `DigestGuard` | True while a changed source or a destination mismatch raises. |
@@ -141,8 +139,8 @@ If this lists anything, run the check.
 
 - **A new FAIL on `parking`:** compare `IdentityGuard`, `SnapshotGuard`, `EnvGuard`, `RecreateGuard`, and `PresentGuard` with the code. An accepted result is running an image that was not recorded, or it rebuilds while every parked container still exists. Fix the code, not the model.
 - **A new FAIL on `volume`:** `PassMeansVerified` failed. A pass was reached without a verified quiesced copy, without the durable mount, or without the legacy volumes. Fix the code, not the model.
-- **`parking-surviving` starts passing:** a still-present parked container keeps its id. Move that invariant to the pass list, delete the finding, and say so.
-- **`upgrade-move` starts passing:** the move-up no longer has a prefix where both directories are incomplete. Delete that finding and say so.
+- **A new FAIL on `parking`:** a still-present parked container no longer keeps its id. Rollback recreates a container that was never removed. Fix the code, not the model.
+- **A new FAIL on `upgrade-move`:** the move-up has a prefix where both directories are incomplete again. A kill there leaves a directory neither generation can start. Fix the script, or record a finding if the window is real and this change did not intend to close it.
 - **A new FAIL on `upgrade-kill`:** name the command from `steps.log`. The directory left behind matches neither generation. That is a new crash window. Fix the script, or record a finding if the window is real and this change did not intend to close it.
 - **MODEL DRIFT:** an anchor moved, was renamed, or was duplicated. Open the named file and line. If the behavior is unchanged and only the text moved, update the anchor in `extract.py`. If the behavior changed, extend the check before trusting any result.
 - **A FAIL that does not match the code:** if a TLC step is impossible in the real code, the model is wrong. Fix the spec, and say so in the change.
