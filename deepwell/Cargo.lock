@@ -1546,7 +1546,7 @@ dependencies = [
 [[package]]
 name = "ftml"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=3a0147987caeaf52e5e34dcb58c76cb6cf571f8b#3a0147987caeaf52e5e34dcb58c76cb6cf571f8b"
+source = "git+https://github.com/Rokurolize/ftml?rev=4b189a91fc157a8e17811f944c61b5fc3e44d0be#4b189a91fc157a8e17811f944c61b5fc3e44d0be"
 dependencies = [
  "built 0.9.0",
  "cfg-if",
