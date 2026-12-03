@@ -74,9 +74,9 @@
         <label for="slug-rule-note-create">{label("admin-slug-rules.note")}</label>
         <input id="slug-rule-note-create" name="note" maxlength="4096" />
       </div>
-      <button class="btn btn-primary" type="submit"
-        >{label("admin-slug-rules.create")}</button
-      >
+      <button class="btn btn-primary" type="submit">
+        {label("admin-slug-rules.create")}
+      </button>
     </form>
 
     {#if rules.length === 0}

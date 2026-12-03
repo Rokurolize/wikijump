@@ -94,16 +94,16 @@ jobs:
         if: steps.plan.outputs.node == '1'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.1
+          node-version: 26.14.0
 
       - name: Enable pnpm via Corepack
         if: steps.plan.outputs.node == '1'
         run: |
           corepack enable
-          # Both packages pin pnpm@11.10.0; activate exactly that version,
+          # Both packages pin pnpm@12.26.0; activate exactly that version,
           # or Corepack serves its own default and pnpm refuses with
           # ERR_PNPM_BAD_PM_VERSION.
-          corepack prepare pnpm@11.10.0 --activate
+          corepack prepare pnpm@12.26.0 --activate
 
       - name: Install the pinned Rust toolchain
         if: steps.plan.outputs.rust == '1'

@@ -45,8 +45,9 @@
   <div class="page-header"><h2>Wikidot Toolbars</h2></div>
   <form class="form form-horizontal" action="?/toolbar" method="POST" use:enhance>
     <div class="control-group">
-      <label class="control-label" for="sm-show-toolbar-input1">Display top toolbar</label
-      >
+      <label class="control-label" for="sm-show-toolbar-input1">
+        Display top toolbar
+      </label>
       <div class="controls">
         <input
           id="sm-show-toolbar-input1"
@@ -58,9 +59,9 @@
       </div>
     </div>
     <div class="control-group">
-      <label class="control-label" for="sm-show-toolbar-input2"
-        >Display bottom toolbar</label
-      >
+      <label class="control-label" for="sm-show-toolbar-input2">
+        Display bottom toolbar
+      </label>
       <div class="controls">
         <input
           id="sm-show-toolbar-input2"
@@ -72,9 +73,9 @@
       </div>
     </div>
     <div class="control-group">
-      <label class="control-label" for="sm-promote"
-        >Promote this site on other sites</label
-      >
+      <label class="control-label" for="sm-promote">
+        Promote this site on other sites
+      </label>
       <div class="controls">
         <input
           id="sm-promote"

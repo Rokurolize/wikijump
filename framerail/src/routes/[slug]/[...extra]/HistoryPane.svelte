@@ -430,12 +430,12 @@
     <table class="form">
       <tbody>
         <tr>
-          <td
-            >{historyInternationalization(
+          <td>
+            {historyInternationalization(
               "wiki-page-revision-filter.show",
               "Show page changes:"
-            )}</td
-          >
+            )}
+          </td>
           <td>
             <input
               class="checkbox"
@@ -503,12 +503,12 @@
           </td>
         </tr>
         <tr>
-          <td
-            >{historyInternationalization(
+          <td>
+            {historyInternationalization(
               "wiki-page-revision-perpage",
               "Revisions per page:"
-            )}</td
-          >
+            )}
+          </td>
           <td>
             <select id="h-perpage" bind:value={historyPerPage}>
               {#each HISTORY_PER_PAGE_OPTIONS as perPageOption (perPageOption)}
@@ -557,14 +557,14 @@
         <span class="pager-no">{historyPager.label}</span>
         {#if pagerPrev !== null}
           <!-- svelte-ignore a11y_invalid_attribute -->
-          <span class="target"
-            ><a href="javascript:;" onclick={() => updateHistoryPage(pagerPrev)}
-              >&laquo; {historyInternationalization(
+          <span class="target">
+            <a href="javascript:;" onclick={() => updateHistoryPage(pagerPrev)}>
+              &laquo; {historyInternationalization(
                 "wiki-page-revision-pager.previous",
                 "previous"
-              )}</a
-            ></span
-          >
+              )}
+            </a>
+          </span>
         {/if}
         {#each historyPager.numbers as segment (segment.kind === "dots" ? "dots" : segment.page)}
           {#if segment.kind === "dots"}
@@ -573,11 +573,11 @@
             <span class="current">{segment.page}</span>
           {:else}
             <!-- svelte-ignore a11y_invalid_attribute -->
-            <span class="target"
-              ><a href="javascript:;" onclick={() => updateHistoryPage(segment.page ?? 1)}
-                >{segment.page}</a
-              ></span
-            >
+            <span class="target">
+              <a href="javascript:;" onclick={() => updateHistoryPage(segment.page ?? 1)}>
+                {segment.page}
+              </a>
+            </span>
           {/if}
         {/each}
         {#if historyPager.trailingDots}
@@ -585,11 +585,11 @@
         {/if}
         {#if pagerNext !== null}
           <!-- svelte-ignore a11y_invalid_attribute -->
-          <span class="target"
-            ><a href="javascript:;" onclick={() => updateHistoryPage(pagerNext)}
-              >{historyInternationalization("wiki-page-revision-pager.next", "next")} &raquo;</a
-            ></span
-          >
+          <span class="target">
+            <a href="javascript:;" onclick={() => updateHistoryPage(pagerNext)}>
+              {historyInternationalization("wiki-page-revision-pager.next", "next")} &raquo;
+            </a>
+          </span>
         {/if}
       </div>
     {/if}

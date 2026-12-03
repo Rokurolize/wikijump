@@ -9,8 +9,7 @@ not rebuild an image or reinstall dependencies.
 ## Deterministic toolchain
 
 Rust is selected by `rust-toolchain.toml` (`nightly-2026-12-03`). The local Rust images are pinned to `rustlang/rust:nightly@sha256:f4fbad61f5032af769cbb63f4127e0433e12958b8f4dc127b21637f5c0389af3`, whose `RUST_VERSION` is `nightly-2026-12-03`.
-Node and pnpm are pinned to `24.22.1` and `11.10.0`; the local Node image is
-`node:24.22.1-alpine@sha256:6a1c190e17215d844926b0677f4bf87273ff7d5e54db06d3b5b5863ab0b09a3d`.
+Node and pnpm are pinned to `26.14.0` and `12.26.0`; the local Node image is `node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f`.
 The Rust watcher helpers are `cargo-watch 8.5.3` and `sqlx-cli 0.9.0`.
 Postgres, Valkey, MinIO, and Caddy use the digest-pinned references in their
 local Dockerfiles.

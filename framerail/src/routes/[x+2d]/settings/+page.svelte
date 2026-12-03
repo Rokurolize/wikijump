@@ -167,8 +167,10 @@
           onclick={() => {
             $form.locales = moveLocalePreference($form.locales, localeValue, -1)
             announceLocaleOrder()
-          }}>↑</button
+          }}
         >
+          ↑
+        </button>
         <button
           class="action-button button-order clickable"
           type="button"
@@ -177,8 +179,10 @@
           onclick={() => {
             $form.locales = moveLocalePreference($form.locales, localeValue, 1)
             announceLocaleOrder()
-          }}>↓</button
+          }}
         >
+          ↓
+        </button>
         <button
           class="action-button button-order clickable"
           type="button"
@@ -187,8 +191,10 @@
           onclick={() => {
             $form.locales = removeLocalePreference($form.locales, localeValue)
             announceLocaleOrder()
-          }}>×</button
+          }}
         >
+          ×
+        </button>
       </li>
     {/each}
   </ol>
@@ -208,8 +214,10 @@
         $form.locales = addLocalePreference($form.locales, localeToAdd)
         localeToAdd = ""
         announceLocaleOrder()
-      }}>Add</button
+      }}
     >
+      Add
+    </button>
   </div>
   <p class="visually-hidden" role="status" aria-live="polite">
     {localeOrderAnnouncement}

@@ -152,8 +152,10 @@
             class="edit-meta-remove"
             disabled={busy}
             onclick={() => remove(row)}
-            type="button">remove</button
+            type="button"
           >
+            remove
+          </button>
           &lt;meta name="{row.name}" content="{row.content}"/&gt;{#if row.all_pages}
             (all pages)
           {/if}
@@ -201,8 +203,10 @@
             class="btn btn-danger btn-small btn-sm"
             disabled={busy}
             onclick={cancelAdding}
-            type="button">Cancel</button
+            type="button"
           >
+            Cancel
+          </button>
           <!-- svelte-ignore a11y_invalid_attribute -->
           <a
             class="button btn btn-primary btn-small btn-sm"
@@ -210,8 +214,10 @@
             onclick={(event) => {
               event.preventDefault()
               void save(true)
-            }}>Add to All Pages</a
+            }}
           >
+            Add to All Pages
+          </a>
           <!-- svelte-ignore a11y_invalid_attribute -->
           <a
             class="button btn btn-primary btn-small btn-sm"
@@ -219,16 +225,18 @@
             onclick={(event) => {
               event.preventDefault()
               void save(false)
-            }}>Add to This Page</a
+            }}
           >
+            Add to This Page
+          </a>
         </div>
       </form>
     </div>
   {:else}
     <p id="edit-meta-addbutton">
-      <button class="btn btn-primary" onclick={() => (adding = true)} type="button"
-        >Add a new meta tag</button
-      >
+      <button class="btn btn-primary" onclick={() => (adding = true)} type="button">
+        Add a new meta tag
+      </button>
     </p>
   {/if}
 

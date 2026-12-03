@@ -164,9 +164,9 @@
           </div>
 
           <div class="control-group">
-            <label class="control-label" for="sm-general-welcome"
-              >Welcome page for new members</label
-            >
+            <label class="control-label" for="sm-general-welcome">
+              Welcome page for new members
+            </label>
             <div class="controls">
               <div class="autocomplete-container">
                 <input
@@ -187,9 +187,9 @@
   </div>
 
   <div class="form-actions">
-    <button id="sm-general-save" class="btn btn-primary" type="submit"
-      >Save changes</button
-    >
+    <button id="sm-general-save" class="btn btn-primary" type="submit">
+      Save changes
+    </button>
   </div>
 </form>
 

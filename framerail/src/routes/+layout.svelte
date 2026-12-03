@@ -510,16 +510,17 @@
         </div>
       {:else if !useSandboxWikidotChrome && !viewData?.user_session}
         <div id="login-status">
-          <a class="login-status-create-account btn" href={resolve("-/register")}
-            >{wikidotLoginLabels.createAccount}</a
-          >
+          <a class="login-status-create-account btn" href={resolve("-/register")}>
+            {wikidotLoginLabels.createAccount}
+          </a>
           <span>{wikidotLoginLabels.or}</span>
           <a
             class="login-status-sign-in btn btn-primary"
             href={resolve("-/login")}
             onclick={isImportedWikidotLayout ? openWikidotSignIn : undefined}
-            >{wikidotLoginLabels.signIn}</a
           >
+            {wikidotLoginLabels.signIn}
+          </a>
           {#if isImportedWikidotLayout}
             <WikidotLoginDialog
               open={wikidotSignInOpen}
@@ -556,9 +557,9 @@
         <div class="options">
           {#each SIGMA_FOOTER_ORDER as key, index (key)}
             {#if index > 0}|{/if}
-            <a href={nativeFooterHref(key)} rel="external"
-              >{viewData?.internationalization?.[key]}</a
-            >
+            <a href={nativeFooterHref(key)} rel="external">
+              {viewData?.internationalization?.[key]}
+            </a>
           {/each}
         </div>
         <div class="footer-powered-by">
@@ -614,9 +615,9 @@
                 They never resolve against the viewed wiki and never inherit a
                 site origin.
               -->
-              <a href={link.href} rel="external"
-                >{viewData?.internationalization?.[link.key]}</a
-              >
+              <a href={link.href} rel="external">
+                {viewData?.internationalization?.[link.key]}
+              </a>
             </li>
           {/each}
         </ul>

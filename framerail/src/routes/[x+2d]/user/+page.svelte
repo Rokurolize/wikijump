@@ -105,9 +105,9 @@
       type="text"
       bind:value={$form.name}
     />
-    <label for="real-name"
-      >{data.internationalization?.["user-profile-info.real-name"]}</label
-    >
+    <label for="real-name">
+      {data.internationalization?.["user-profile-info.real-name"]}
+    </label>
     <input
       id="real-name"
       name="realName"
@@ -123,9 +123,9 @@
       type="text"
       bind:value={$form.email}
     />
-    <label for="current-password"
-      >{data.internationalization?.["user-profile-info.current-password"]}</label
-    >
+    <label for="current-password">
+      {data.internationalization?.["user-profile-info.current-password"]}
+    </label>
     <input
       id="current-password"
       name="currentPassword"
@@ -178,9 +178,9 @@
       type="text"
       bind:value={$form.gender}
     />
-    <label for="birthday"
-      >{data.internationalization?.["user-profile-info.birthday"]}</label
-    >
+    <label for="birthday">
+      {data.internationalization?.["user-profile-info.birthday"]}
+    </label>
     <input
       id="birthday"
       name="birthday"
@@ -188,9 +188,9 @@
       type="date"
       bind:value={$form.birthday}
     />
-    <label for="location"
-      >{data.internationalization?.["user-profile-info.location"]}</label
-    >
+    <label for="location">
+      {data.internationalization?.["user-profile-info.location"]}
+    </label>
     <input
       id="location"
       name="location"
@@ -198,8 +198,9 @@
       type="text"
       bind:value={$form.location}
     />
-    <label for="website">{data.internationalization?.["user-profile-info.website"]}</label
-    >
+    <label for="website">
+      {data.internationalization?.["user-profile-info.website"]}
+    </label>
     <input
       id="website"
       name="website"
@@ -207,9 +208,9 @@
       type="text"
       bind:value={$form.website}
     />
-    <label for="user-page"
-      >{data.internationalization?.["user-profile-info.user-page"]}</label
-    >
+    <label for="user-page">
+      {data.internationalization?.["user-profile-info.user-page"]}
+    </label>
     <input
       id="user-page"
       name="userPage"
@@ -217,9 +218,9 @@
       type="text"
       bind:value={$form.userPage}
     />
-    <label for="biography"
-      >{data.internationalization?.["user-profile-info.biography"]}</label
-    >
+    <label for="biography">
+      {data.internationalization?.["user-profile-info.biography"]}
+    </label>
     <input
       id="biography"
       name="biography"
@@ -227,8 +228,9 @@
       type="text"
       bind:value={$form.biography}
     />
-    <label for="locales">{data.internationalization?.["user-profile-info.locales"]}</label
-    >
+    <label for="locales">
+      {data.internationalization?.["user-profile-info.locales"]}
+    </label>
     <input
       id="locales"
       name="locales"

@@ -347,12 +347,13 @@
           <div class="forum-tier-lock-row forum-tier-lock-category">
             <span>{category.name}</span>
             {#if category.active_lock}
-              <span class="forum-tier-lock-status"
-                >{label("admin-forum.tier-locked")}</span
-              >
+              <span class="forum-tier-lock-status">
+                {label("admin-forum.tier-locked")}
+              </span>
               {#if category.active_lock.reason}
-                <span class="forum-tier-lock-reason">({category.active_lock.reason})</span
-                >
+                <span class="forum-tier-lock-reason">
+                  ({category.active_lock.reason})
+                </span>
               {/if}
               <form
                 method="POST"

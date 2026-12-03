@@ -203,8 +203,10 @@
             onclick={() => castVote(1)}
             aria-label={data.internationalization["wiki-page-vote.like"]}
             title={data.internationalization["wiki-page-vote.like"]}
-            type="button">+</a
+            type="button"
           >
+            +
+          </a>
         </span>{#if pageRating.rating_type === "plus_minus"}<span
             class="ratedown btn btn-default"
           >
@@ -214,8 +216,10 @@
               onclick={() => castVote(-1)}
               aria-label={data.internationalization["wiki-page-vote.dislike"]}
               title={data.internationalization["wiki-page-vote.dislike"]}
-              type="button">–</a
+              type="button"
             >
+              –
+            </a>
           </span>{/if}<span class="cancel btn btn-default">
           <!-- svelte-ignore a11y_invalid_attribute -->
           <a
@@ -223,8 +227,10 @@
             onclick={cancelVote}
             aria-label={data.internationalization["wiki-page-vote.cancel"]}
             title={data.internationalization["wiki-page-vote.cancel"]}
-            type="button">x</a
+            type="button"
           >
+            x
+          </a>
         </span>
       </div>
     {/if}

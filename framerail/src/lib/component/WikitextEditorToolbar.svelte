@@ -59,8 +59,10 @@
           ? `${labels[labelIds[operation.id]]} (${operation.shortcut.display})`
           : labels[labelIds[operation.id]]}
         onmousedown={(event) => event.preventDefault()}
-        onclick={() => onOperate(operation.id)}>{operation.label}</button
+        onclick={() => onOperate(operation.id)}
       >
+        {operation.label}
+      </button>
     {/each}
   </div>
   <p class="wikitext-editor-toolbar-note" id={noteId}>

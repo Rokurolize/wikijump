@@ -609,16 +609,16 @@
                 />
               {/if}{field.after ? ` ${field.after}` : " "}<span
                 class="form-message text-danger"
-                >{validationErrors.get(field.name) ?? ""}</span
               >
+                {validationErrors.get(field.name) ?? ""}
+              </span>
             </div>
           {:else}
             <span
               class={`form-value field-${field.name}`}
               class:form-error={validationErrors.has(field.name)}
-              >{field.before
-                ? `${field.before} `
-                : " "}{#if field.field_type === "static"}
+            >
+              {field.before ? `${field.before} ` : " "}{#if field.field_type === "static"}
                 {field.configured_value ?? ""}
               {:else if field.field_type === "pagepath"}
                 {@const levels = buildWikidotDataFormPagepathLevels(
@@ -659,13 +659,17 @@
                       {#each level.options as option (option.fullname)}
                         <option
                           selected={level.selected === option.fullname}
-                          value={option.fullname}>{option.name}</option
+                          value={option.fullname}
                         >
+                          {option.name}
+                        </option>
                       {/each}
                       <option
                         selected={pagepathCreateNew[field.name]?.parent === level.parent}
-                        value="+">Create new</option
+                        value="+"
                       >
+                        Create new
+                      </option>
                     </select>{#if pagepathCreateNew[field.name]?.parent === level.parent}
                       {@const pending = pagepathCreateNew[field.name]}
                       <input
@@ -685,8 +689,10 @@
                       <!-- svelte-ignore a11y_invalid_attribute -->
                       <a
                         href="javascript:;"
-                        onclick={() => (pagepathCreateNew[field.name] = undefined)}>[x]</a
+                        onclick={() => (pagepathCreateNew[field.name] = undefined)}
                       >
+                        [x]
+                      </a>
                     {/if}
                   {/each}
                 </div>
@@ -795,9 +801,10 @@
                 />
               {/if}{field.after ? ` ${field.after}` : " "}<span
                 class="form-message text-danger"
-                >{validationErrors.get(field.name) ?? ""}</span
-              ></span
-            >
+              >
+                {validationErrors.get(field.name) ?? ""}
+              </span>
+            </span>
           {/if}
         {/each}
       </div>
@@ -811,8 +818,10 @@
         id="edit-cancel-button"
         class="btn btn-danger"
         href="javascript:;"
-        onclick={cancelEdit}>{labels.cancel}</a
+        onclick={cancelEdit}
       >
+        {labels.cancel}
+      </a>
       <!-- svelte-ignore a11y_invalid_attribute -->
       <a
         id="edit-save-button"
@@ -820,8 +829,9 @@
         href="javascript:;"
         onclick={() =>
           document.querySelector<HTMLFormElement>("#edit-page-form")?.requestSubmit()}
-        >{labels.save}</a
       >
+        {labels.save}
+      </a>
     </div>
   </div>
 </form>

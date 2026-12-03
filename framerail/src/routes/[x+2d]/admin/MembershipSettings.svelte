@@ -45,9 +45,9 @@
   <div class="page-header"><h2>Membership</h2></div>
   <form class="form form-horizontal" action="?/membership" method="POST" use:enhance>
     <div class="control-group">
-      <label class="control-label" for="membership-application-enabled"
-        >Allow membership applications</label
-      >
+      <label class="control-label" for="membership-application-enabled">
+        Allow membership applications
+      </label>
       <div class="controls">
         <input
           id="membership-application-enabled"
@@ -58,9 +58,9 @@
       </div>
     </div>
     <div class="control-group">
-      <label class="control-label" for="membership-password-enabled"
-        >Allow membership by password</label
-      >
+      <label class="control-label" for="membership-password-enabled">
+        Allow membership by password
+      </label>
       <div class="controls">
         <input
           id="membership-password-enabled"
@@ -118,15 +118,19 @@
                       name="decision"
                       class="link-button"
                       type="submit"
-                      value="accept">accept</button
+                      value="accept"
                     >
+                      accept
+                    </button>
                     <span> or </span>
                     <button
                       name="decision"
                       class="link-button"
                       type="submit"
-                      value="decline">decline</button
+                      value="decline"
                     >
+                      decline
+                    </button>
                   </form>
                 </td>
               </tr>

@@ -12,12 +12,12 @@
   <nav class="private-message-nav" aria-label={data.internationalization?.messages}>
     <a href={resolve("-/messages")}>{data.internationalization?.inbox}</a>
     <a href={resolve("-/messages/sent")}>{data.internationalization?.sent}</a>
-    <a href={resolve("-/messages/drafts")}
-      >{data.internationalization?.["private-messages.drafts"]}</a
-    >
-    <a href={resolve("-/messages/compose")}
-      >{data.internationalization?.["private-messages.compose"]}</a
-    >
+    <a href={resolve("-/messages/drafts")}>
+      {data.internationalization?.["private-messages.drafts"]}
+    </a>
+    <a href={resolve("-/messages/compose")}>
+      {data.internationalization?.["private-messages.compose"]}
+    </a>
   </nav>
   <MessageList
     messages={data.list.messages}

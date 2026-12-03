@@ -48,27 +48,27 @@
 
   {#if userData?.realName}
     <div class="user-attribute real-name">
-      <span class="user-attribute-label"
-        >{data.internationalization?.["user-profile-info.real-name"]}</span
-      >
+      <span class="user-attribute-label">
+        {data.internationalization?.["user-profile-info.real-name"]}
+      </span>
       <span class="user-attribute-value">{userData.realName}</span>
     </div>
   {/if}
 
   {#if userData?.gender}
     <div class="user-attribute gender">
-      <span class="user-attribute-label"
-        >{data.internationalization?.["user-profile-info.gender"]}</span
-      >
+      <span class="user-attribute-label">
+        {data.internationalization?.["user-profile-info.gender"]}
+      </span>
       <span class="user-attribute-value">{userData.gender}</span>
     </div>
   {/if}
 
   {#if avatar}
     <div class="user-attribute avatar">
-      <span class="user-attribute-label"
-        >{data.internationalization?.["user-profile-info.avatar"]}</span
-      >
+      <span class="user-attribute-label">
+        {data.internationalization?.["user-profile-info.avatar"]}
+      </span>
       <img
         class="user-attribute-value"
         alt={data.internationalization?.avatar}
@@ -79,32 +79,32 @@
 
   {#if userData?.birthday}
     <div class="user-attribute birthday">
-      <span class="user-attribute-label"
-        >{data.internationalization?.["user-profile-info.birthday"]}</span
-      >
+      <span class="user-attribute-label">
+        {data.internationalization?.["user-profile-info.birthday"]}
+      </span>
       <span class="user-attribute-value">{userData.birthday}</span>
     </div>
   {/if}
 
   {#if userData?.location}
     <div class="user-attribute location">
-      <span class="user-attribute-label"
-        >{data.internationalization?.["user-profile-info.location"]}</span
-      >
+      <span class="user-attribute-label">
+        {data.internationalization?.["user-profile-info.location"]}
+      </span>
       <span class="user-attribute-value">{userData.location}</span>
     </div>
   {/if}
 
   {#if userData?.website}
     <div class="user-attribute website">
-      <span class="user-attribute-label"
-        >{data.internationalization?.["user-profile-info.website"]}</span
-      >
+      <span class="user-attribute-label">
+        {data.internationalization?.["user-profile-info.website"]}
+      </span>
       {#if websiteHref}
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- user-supplied external website URL -->
-        <a class="user-attribute-value website-link" href={websiteHref}
-          >{userData.website}</a
-        >
+        <a class="user-attribute-value website-link" href={websiteHref}>
+          {userData.website}
+        </a>
       {:else}
         <span class="user-attribute-value">{userData.website}</span>
       {/if}
@@ -113,27 +113,27 @@
 
   {#if userData?.userPage}
     <div class="user-attribute user-page">
-      <span class="user-attribute-label"
-        >{data.internationalization?.["user-profile-info.user-page"]}</span
-      >
+      <span class="user-attribute-label">
+        {data.internationalization?.["user-profile-info.user-page"]}
+      </span>
       <span class="user-attribute-value">{userData.userPage}</span>
     </div>
   {/if}
 
   {#if userData?.biography}
     <div class="user-attribute biography">
-      <span class="user-attribute-label"
-        >{data.internationalization?.["user-profile-info.biography"]}</span
-      >
+      <span class="user-attribute-label">
+        {data.internationalization?.["user-profile-info.biography"]}
+      </span>
       <span class="user-attribute-value">{userData.biography}</span>
     </div>
   {/if}
 
   {#if userData?.locales}
     <div class="user-attribute locales">
-      <span class="user-attribute-label"
-        >{data.internationalization?.["user-profile-info.locales"]}</span
-      >
+      <span class="user-attribute-label">
+        {data.internationalization?.["user-profile-info.locales"]}
+      </span>
       <span class="user-attribute-value">{userData.locales.split(" ").join(", ")}</span>
     </div>
   {/if}
