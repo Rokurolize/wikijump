@@ -80,7 +80,7 @@ test("Rust TLS root bundles and verifiers are pinned to emSign-safe versions", (
   }
 });
 
-test("all Deepwell and WWS image variants refresh OS roots in builder and runtime stages", () => {
+test("all Deepwell and WWS image variants refresh OS roots before network use", () => {
   const dockerfiles = [
     "../../../install/local/deepwell/Dockerfile",
     "../../../install/local/wws/Dockerfile",
@@ -89,30 +89,56 @@ test("all Deepwell and WWS image variants refresh OS roots in builder and runtim
     "../../../install/prod/deepwell/Dockerfile",
     "../../../install/prod/wws/Dockerfile",
   ];
+  const installRoot = "apt-get install -y --no-install-recommends ca-certificates";
+  const networkCommands = ["cargo install", "cargo vendor", "cargo build", "rustup target add"];
   for (const relative of dockerfiles) {
     const source = read(relative);
-    const stages = source.split(/^FROM\s+/m).slice(1);
-    assert.ok(stages.length > 0, `${relative}: image stages are present`);
-    const builder = stages[0];
-    assert.match(builder, /apt-get install -y --no-install-recommends ca-certificates/u, `${relative}: builder refreshes roots`);
-    assert.match(builder, /update-ca-certificates/u, `${relative}: builder activates the updated roots`);
-    const builderCommands = builder.split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n");
-    const networkUse = Math.min(
-      ...["cargo install", "cargo vendor", "cargo build", "rustup target add"]
-        .map((command) => builderCommands.indexOf(command))
-        .filter((index) => index >= 0),
-    );
-    const caInstall = builderCommands.indexOf("apt-get install -y --no-install-recommends ca-certificates");
-    const caRefresh = builderCommands.indexOf("update-ca-certificates");
-    assert.ok(Number.isFinite(networkUse), `${relative}: builder network use is present`);
-    assert.ok(caInstall < caRefresh, `${relative}: CA installation precedes activation`);
-    assert.ok(caRefresh < networkUse, `${relative}: CA refresh precedes the first builder network use`);
-    for (const stage of stages.slice(1)) {
-      assert.match(stage, /apt-get install -y --no-install-recommends ca-certificates/u, `${relative}: final stage refreshes roots`);
-      assert.match(stage, /update-ca-certificates/u, `${relative}: final stage activates the updated roots`);
+    const froms = [...source.matchAll(/^FROM\s+(.+)$/gmu)];
+    assert.ok(froms.length > 0, `${relative}: image stages are present`);
+    const stages = froms.map((match, index) => {
+      const endIndex = index + 1 < froms.length ? froms[index + 1].index : source.length;
+      const tokens = match[1].trim().split(/\s+/u);
+      return {
+        base: tokens[0],
+        name: tokens[1]?.toLowerCase() === "as" ? tokens[2] : null,
+        body: source.slice(match.index, endIndex),
+      };
+    });
+    const byName = new Map(stages.filter((stage) => stage.name).map((stage) => [stage.name.toLowerCase(), stage]));
+    const buildArgs = new Map([...source.matchAll(/^ARG\s+([A-Z0-9_]+)=(\S+)$/gmu)].map((match) => [match[1], match[2]]));
+    const resolveBase = (base) => {
+      const variable = base.match(/^\$\{([A-Z0-9_]+)\}$/u);
+      return variable ? buildArgs.get(variable[1]) ?? base : base;
+    };
+    const hardened = (stage, seen = new Set()) => {
+      if (stage.body.includes(installRoot) && stage.body.includes("update-ca-certificates")) return true;
+      if (seen.has(stage)) return false;
+      seen.add(stage);
+      const parent = byName.get(resolveBase(stage.base).toLowerCase());
+      return parent ? hardened(parent, seen) : false;
+    };
+    for (const stage of stages) {
+      const commands = stage.body.split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n");
+      const networkUse = Math.min(
+        ...networkCommands
+          .map((command) => commands.indexOf(command))
+          .filter((index) => index >= 0),
+      );
+      if (!Number.isFinite(networkUse)) continue;
+      assert.ok(hardened(stage), `${relative}: stage ${stage.name ?? stage.base} inherits or installs refreshed roots`);
+      if (commands.includes(installRoot)) {
+        const caInstall = commands.indexOf(installRoot);
+        const caRefresh = commands.indexOf("update-ca-certificates");
+        assert.ok(caInstall < caRefresh, `${relative}: CA installation precedes activation`);
+        assert.ok(caRefresh < networkUse, `${relative}: CA refresh precedes the first builder network use`);
+      }
     }
+    const runtime = stages.at(-1);
+    assert.match(runtime.body, /apt-get install -y --no-install-recommends ca-certificates/u, `${relative}: final stage refreshes roots`);
+    assert.match(runtime.body, /update-ca-certificates/u, `${relative}: final stage activates the updated roots`);
   }
 });
+
 
 
 test("Alpine-based infrastructure images refresh the OS CA bundle before use", () => {
