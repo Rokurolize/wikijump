@@ -8,6 +8,7 @@ export const GROUPS = ["deepwell", "wws", "framerail", "locales", "workflow", "t
 const WORKFLOW_POLICY_SUBJECTS = new Set([
   "framerail/package.json",
   "framerail/playwright.config.ts",
+  "scripts/check-agent-text.mjs",
 ])
 
 // All services in these reviewed local Compose manifests are supplied by the
@@ -74,7 +75,8 @@ export function classifyChanges(paths, all = false) {
     if (
       file === ".github/scripts/classify-changes.mjs" ||
       file === ".github/tests/ci-gate-workflow.test.mjs" ||
-      file === "scripts/preflight.sh"
+      file === "scripts/preflight.sh" ||
+      file === "scripts/check-agent-text.mjs"
     ) {
       selectWorkflow(selected)
       continue

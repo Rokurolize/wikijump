@@ -190,7 +190,8 @@ test("local classifier keeps workflow and verification ownership", () => {
   for (const file of [
     ".github/workflows/README.md",
     ".github/scripts/classify-changes.mjs",
-    ".github/tests/ci-gate-workflow.test.mjs"
+    ".github/tests/ci-gate-workflow.test.mjs",
+    "scripts/check-agent-text.mjs"
   ]) {
     const selected = classifyChanges([file])
     assert.equal(selected.workflow, true, `${file}: workflow`)

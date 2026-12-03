@@ -1,0 +1,166 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { execFileSync, spawnSync } from "node:child_process"
+import test from "node:test"
+import { fileURLToPath } from "node:url"
+import { lintChangeSet, parseDiff, parseNameStatus, proseWrapViolations } from "../../scripts/check-agent-text.mjs"
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const script = path.join(root, "scripts/check-agent-text.mjs")
+
+function addedFile(filePath, lines) {
+  return {
+    path: filePath,
+    hunks: [lines.map((line, index) => ({ kind: "added", line, number: index + 1 }))]
+  }
+}
+
+function lint({ rows = [], files = [], prose = [] }) {
+  return lintChangeSet(rows, files, prose)
+}
+
+test("new documentation and ADR files are rejected while legal, attribution, and skill manifests are allowed", () => {
+  const rows = [
+    { status: "A", path: "docs/new-guide.md" },
+    { status: "A", path: "docs/adr/0001-choice.md" },
+    { status: "A", path: "deepwell/README-new.md" },
+    { status: "A", path: "deepwell/seeder/ATTRIBUTION.md" },
+    { status: "A", path: "LICENSES/New-License.md" },
+    { status: "A", path: ".claude/skills/verify-example/SKILL.md" },
+  ]
+  const violations = lint({ rows })
+  assert.deepEqual(violations.map((violation) => violation.path), [
+    "docs/new-guide.md",
+    "docs/adr/0001-choice.md",
+    "deepwell/README-new.md",
+  ])
+})
+
+test("adjacent added Markdown prose lines are rejected and single-line paragraphs pass", () => {
+  const wrapped = addedFile("docs/contributing.md", [
+    "This paragraph starts here",
+    "and continues on the next line.",
+  ])
+  assert.equal(lint({ files: [wrapped] }).length, 1)
+
+  const separate = addedFile("docs/contributing.md", [
+    "This paragraph is one line.",
+    "",
+    "This is another paragraph.",
+  ])
+  assert.equal(lint({ files: [separate] }).length, 0)
+})
+
+test("prose input scanning ignores lists and code fences", () => {
+  const bad = proseWrapViolations("A paragraph starts\nand continues here.\n", "pull request body")
+  assert.equal(bad.length, 1)
+  const good = proseWrapViolations("- item line\n- next item\n```\ncode\ncode\n```\nOne paragraph.\n\nNext paragraph.\n", "pull request body")
+  assert.equal(good.length, 0)
+})
+
+test("forbidden added comment shapes are rejected and externally constrained comments pass", () => {
+  const file = addedFile("deepwell/src/example.rs", [
+    "// Step 1: load the page",
+    "// ===== Render handling =====",
+    "// This function returns the page",
+    "// let output = render(page);",
+    "// Wikidot requires this malformed shape: https://example.test/evidence",
+  ])
+  const violations = lint({ files: [file] })
+  assert.equal(violations.length, 4)
+  assert.ok(violations.every((violation) => violation.path === "deepwell/src/example.rs"))
+})
+
+test("bulk Wikidot-shaped additions are rejected", () => {
+  const lines = ["# seed"]
+  for (let index = 0; index < 900; index += 1) lines.push(`[[module Rate]] [[include component:x]] [[div]] ${"x".repeat(40)}`)
+  const violations = lint({ files: [addedFile("deepwell/seeder/scp-new.ftml", lines)] })
+  assert.ok(violations.some((violation) => violation.message.includes("bulk Wikidot")))
+})
+
+test("new wiki-derived material requires the owning attribution file", () => {
+  const rows = [{ status: "A", path: "install/local/wikidot-verification/artifacts/example.json" }]
+  assert.equal(lint({ rows }).length, 1)
+  rows.push({ status: "M", path: "install/local/wikidot-verification/ATTRIBUTION.md" })
+  assert.equal(lint({ rows }).length, 0)
+})
+
+test("diff and name-status parsers preserve added lines and paths", () => {
+  const rows = parseNameStatus("M\0docs/contributing.md\0A\0scripts/example.mjs\0")
+  assert.deepEqual(rows, [
+    { status: "M", path: "docs/contributing.md" },
+    { status: "A", path: "scripts/example.mjs" },
+  ])
+  const files = parseDiff([
+    "diff --git a/docs/contributing.md b/docs/contributing.md",
+    "--- a/docs/contributing.md",
+    "+++ b/docs/contributing.md",
+    "@@ -1,2 +1,3 @@",
+    " existing",
+    "+added one",
+    "+added two",
+    "-removed",
+    "",
+  ].join("\n"))
+  assert.equal(files.length, 1)
+  assert.equal(files[0].path, "docs/contributing.md")
+  assert.deepEqual(files[0].hunks[0].map((row) => row.line), ["existing", "added one", "added two"])
+})
+
+test("CLI reads a git diff and reports a violation", (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "agent-text-policy-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  execFileSync("git", ["init", "-q"], { cwd: directory })
+  writeFileSync(path.join(directory, "seed.txt"), "seed\n")
+  execFileSync("git", ["add", "seed.txt"], { cwd: directory })
+  execFileSync("git", ["commit", "-q", "-m", "seed"], { cwd: directory })
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: directory, encoding: "utf8" }).trim()
+  writeFileSync(path.join(directory, "new.md"), "New documentation.\n")
+  execFileSync("git", ["add", "new.md"], { cwd: directory })
+  execFileSync("git", ["commit", "-q", "-m", "add documentation"], { cwd: directory })
+  const result = spawnSync(process.execPath, [script, "--base", base], { cwd: directory, encoding: "utf8" })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /new\.md:1: new architecture decision records and documentation files/u)
+})
+
+test("CLI passes a clean source change", (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "agent-text-policy-clean-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  execFileSync("git", ["init", "-q"], { cwd: directory })
+  writeFileSync(path.join(directory, "seed.txt"), "seed\n")
+  execFileSync("git", ["add", "seed.txt"], { cwd: directory })
+  execFileSync("git", ["commit", "-q", "-m", "seed"], { cwd: directory })
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: directory, encoding: "utf8" }).trim()
+  writeFileSync(path.join(directory, "example.rs"), "fn example() {}\n")
+  execFileSync("git", ["add", "example.rs"], { cwd: directory })
+  execFileSync("git", ["commit", "-q", "-m", "add source"], { cwd: directory })
+  const result = spawnSync(process.execPath, [script, "--base", base], { cwd: directory, encoding: "utf8" })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /agent text policy: ok/u)
+})
+
+test("the policy is wired into preflight and every pull request", () => {
+  const preflight = readFileSync(path.join(root, "scripts/preflight.sh"), "utf8")
+  assert.match(preflight, /check-agent-text\.mjs --base "\$\{MERGE_BASE\}" --worktree/u)
+  const workflow = readFileSync(path.join(root, ".github/workflows/pr-checks.yml"), "utf8")
+  assert.match(workflow, /refs\/remotes\/ci\/pr-base/u)
+  assert.match(workflow, /--github-event "\$GITHUB_EVENT_PATH"/u)
+  assert.match(workflow, /--prose-file \/tmp\/pr-commit-messages\.txt/u)
+  assert.match(workflow, /- name: Set up Node\n        uses:/u)
+})
+
+test("CLI worktree mode sees an untracked documentation file", (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "agent-text-policy-untracked-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  execFileSync("git", ["init", "-q"], { cwd: directory })
+  writeFileSync(path.join(directory, "seed.txt"), "seed\n")
+  execFileSync("git", ["add", "seed.txt"], { cwd: directory })
+  execFileSync("git", ["commit", "-q", "-m", "seed"], { cwd: directory })
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: directory, encoding: "utf8" }).trim()
+  writeFileSync(path.join(directory, "untracked.md"), "documentation\n")
+  const result = spawnSync(process.execPath, [script, "--base", base, "--worktree"], { cwd: directory, encoding: "utf8" })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /untracked\.md:1: new architecture decision records and documentation files/u)
+})

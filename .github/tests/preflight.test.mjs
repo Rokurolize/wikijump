@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url"
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const headOid = "1".repeat(40)
 const remoteOid = "2".repeat(40)
+const agentTextCommand = `node scripts/check-agent-text.mjs --base ${remoteOid} --worktree`
 
 const writeExecutable = (file, source) => {
   writeFileSync(file, source)
@@ -163,6 +164,7 @@ test("checkpoint preflight avoids compiled checks for every selected group", (t)
 
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(harness.commands(), [
+    agentTextCommand,
     "cargo fmt --manifest-path deepwell/Cargo.toml --check",
     "cargo fmt --manifest-path wws/Cargo.toml --check",
     "pnpm --dir framerail lint",
@@ -181,6 +183,7 @@ test("preflight preserves changed path boundaries", (t) => {
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(harness.receivedPaths(), ["deepwell/src/file with space.rs"])
   assert.deepEqual(harness.commands(), [
+    agentTextCommand,
     "cargo fmt --manifest-path deepwell/Cargo.toml --check"
   ])
 })
@@ -213,6 +216,7 @@ test("final preflight is the single explicit full-check barrier", (t) => {
 
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(harness.commands(), [
+    agentTextCommand,
     "cargo fmt --manifest-path deepwell/Cargo.toml --check",
     "cargo machete deepwell",
     "cargo clippy --manifest-path deepwell/Cargo.toml --tests --no-deps -- -D warnings",
@@ -281,8 +285,9 @@ test("final preflight runs groups side by side with the same checks, ordered log
 })
 
 test("verification inputs run only the final verification barrier", async (t) => {
-  const checkpointExpected = []
+  const checkpointExpected = [agentTextCommand]
   const finalExpected = [
+    agentTextCommand,
     "pnpm --dir install/local/wikidot-verification test",
     "python3 -m unittest discover -s install/standing/tests -p test_*.py",
     "python3 -m unittest discover -s install/dev/komodo/tests -p test_variables.py",
@@ -318,9 +323,9 @@ test("a docs-only change is a clean pass that says nothing was selected", (t) =>
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /preflight: 1 changed path\(s\)/)
   assert.match(result.stdout, /preflight: groups: .*verification=false/mu)
-  assert.match(result.stdout, /no validation groups selected for these changed paths; nothing to check/)
+  assert.match(result.stdout, /no further validation groups selected for these changed paths/)
   assert.doesNotMatch(result.stdout, /all selected checks passed/)
-  assert.deepEqual(harness.commands(), [])
+  assert.deepEqual(harness.commands(), [agentTextCommand])
 })
 
 test("explicit groups run without a change-set and unknown groups are refused", (t) => {

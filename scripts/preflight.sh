@@ -112,8 +112,29 @@ echo "preflight: mode: ${MODE}"
 echo "preflight: ${#CHANGED_PATHS[@]} changed path(s)"
 echo "preflight: groups: $(tr '\n' ' ' <<<"${SELECTED}")"
 
+AGENT_TEXT_FAILED=false
+if (( ${#CHANGED_PATHS[@]} > 0 )); then
+  if "${LIST}"; then
+    echo "  would run: agent text policy"
+  else
+    echo ""
+    echo "=== agent text policy"
+    started="${SECONDS}"
+    if node scripts/check-agent-text.mjs --base "${MERGE_BASE}" --worktree; then
+      echo "--- agent text policy: ok ($((SECONDS - started))s)"
+    else
+      echo "--- agent text policy: FAILED ($((SECONDS - started))s)"
+      AGENT_TEXT_FAILED=true
+    fi
+  fi
+fi
+
 if [[ "${LIST}" != true ]] && ! grep -q '=true' <<<"${SELECTED}"; then
-  echo "preflight: no validation groups selected for these changed paths; nothing to check"
+  echo "preflight: no further validation groups selected for these changed paths"
+  if [[ "${AGENT_TEXT_FAILED}" == true ]]; then
+    echo "preflight: FAILED: agent text policy"
+    exit 1
+  fi
   exit 0
 fi
 
@@ -484,6 +505,10 @@ fi
 
 if "${LIST}"; then
   exit 0
+fi
+
+if [[ "${AGENT_TEXT_FAILED}" == true ]]; then
+  FAILED+=("agent text policy")
 fi
 
 echo ""
