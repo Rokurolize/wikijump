@@ -53,6 +53,7 @@ fn corpus_replay_worker_preparation_uses_production_protection_order() {
             page_id: 3,
         },
         included_pages: vec![PageRef::page_only("component:fixture")],
+        cumulative_expanded_bytes_charged: 0,
         wikidot_compat_html: CompatHtmlFragments::new(""),
         wikidot_compat_text: CompatTextFragments::new(""),
     };
@@ -120,6 +121,7 @@ fn corpus_replay_worker_preprocesses_many_flat_collapsibles() {
             page_id: 3,
         },
         included_pages: Vec::new(),
+        cumulative_expanded_bytes_charged: 0,
         wikidot_compat_html: CompatHtmlFragments::new(""),
         wikidot_compat_text: CompatTextFragments::new(""),
     };
@@ -922,6 +924,7 @@ fn large_tabbed_page_with_collapsible_images_and_headings_stays_parse_eligible()
             page_id: 3,
         },
         included_pages: Vec::new(),
+        cumulative_expanded_bytes_charged: 0,
         wikidot_compat_html: CompatHtmlFragments::new(""),
         wikidot_compat_text: CompatTextFragments::new(""),
     };

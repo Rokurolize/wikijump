@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-pub(in crate::services::render) type SharedRenderCostBudget = Arc<RenderCostBudget>;
+pub(crate) type SharedRenderCostBudget = Arc<RenderCostBudget>;
 
 pub(in crate::services::render) const DEFAULT_RENDER_COST_UNITS: u64 = 1_000_000;
 pub(in crate::services::render) const DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET: usize =
@@ -10,9 +10,64 @@ pub(in crate::services::render) const DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET: usize
 pub(in crate::services::render) const MAX_SELECTED_CONTENT_RENDER_DEPTH: usize = 8;
 
 #[derive(Debug)]
-pub(in crate::services::render) struct RenderCostBudget {
+struct ExpandedOutputByteBudget {
+    remaining: AtomicUsize,
+    charged: AtomicUsize,
+    exhausted: AtomicUsize,
+}
+
+impl ExpandedOutputByteBudget {
+    fn new(maximum: usize) -> Self {
+        Self {
+            remaining: AtomicUsize::new(maximum),
+            charged: AtomicUsize::new(0),
+            exhausted: AtomicUsize::new(0),
+        }
+    }
+
+    fn charge(
+        &self,
+        requested: usize,
+        operation: &'static str,
+    ) -> Result<(), RenderBudgetExceeded> {
+        let mut remaining = self.remaining.load(Ordering::Relaxed);
+        loop {
+            if requested > remaining {
+                self.exhausted.store(1, Ordering::Relaxed);
+                return Err(RenderBudgetExceeded {
+                    operation,
+                    requested: requested as u64,
+                    remaining: remaining as u64,
+                });
+            }
+            match self.remaining.compare_exchange_weak(
+                remaining,
+                remaining - requested,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => {
+                    self.charged.fetch_add(requested, Ordering::Relaxed);
+                    return Ok(());
+                }
+                Err(observed) => remaining = observed,
+            }
+        }
+    }
+
+    fn charged(&self) -> usize {
+        self.charged.load(Ordering::Relaxed)
+    }
+
+    fn is_exhausted(&self) -> bool {
+        self.exhausted.load(Ordering::Relaxed) != 0
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct RenderCostBudget {
     remaining: AtomicU64,
-    remaining_expanded_bytes: AtomicUsize,
+    expanded_bytes: Arc<ExpandedOutputByteBudget>,
     nested_render_depth: AtomicUsize,
     exhausted: AtomicUsize,
 }
@@ -37,24 +92,43 @@ impl fmt::Display for RenderBudgetExceeded {
 impl std::error::Error for RenderBudgetExceeded {}
 
 impl RenderCostBudget {
-    pub(in crate::services::render) fn new(maximum: u64) -> SharedRenderCostBudget {
+    pub(crate) fn new(maximum: u64) -> SharedRenderCostBudget {
         Self::with_expanded_byte_budget(maximum, DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET)
     }
 
-    pub(in crate::services::render) fn with_expanded_byte_budget(
+    pub(crate) fn with_expanded_byte_budget(
         maximum: u64,
         maximum_expanded_bytes: usize,
     ) -> SharedRenderCostBudget {
+        Self::with_shared_expanded_byte_budget(
+            maximum,
+            Arc::new(ExpandedOutputByteBudget::new(maximum_expanded_bytes)),
+        )
+    }
+
+    fn with_shared_expanded_byte_budget(
+        maximum: u64,
+        expanded_bytes: Arc<ExpandedOutputByteBudget>,
+    ) -> SharedRenderCostBudget {
         Arc::new(Self {
             remaining: AtomicU64::new(maximum),
-            remaining_expanded_bytes: AtomicUsize::new(maximum_expanded_bytes),
+            expanded_bytes,
             nested_render_depth: AtomicUsize::new(0),
             exhausted: AtomicUsize::new(0),
         })
     }
 
-    pub(in crate::services::render) fn new_default() -> SharedRenderCostBudget {
+    pub(crate) fn new_default() -> SharedRenderCostBudget {
         Self::new(DEFAULT_RENDER_COST_UNITS)
+    }
+
+    pub(in crate::services::render) fn new_default_sharing_expanded_bytes(
+        parent: &SharedRenderCostBudget,
+    ) -> SharedRenderCostBudget {
+        Self::with_shared_expanded_byte_budget(
+            DEFAULT_RENDER_COST_UNITS,
+            Arc::clone(&parent.expanded_bytes),
+        )
     }
 
     pub(in crate::services::render) fn charge_expanded_bytes(
@@ -62,26 +136,11 @@ impl RenderCostBudget {
         requested: usize,
         operation: &'static str,
     ) -> Result<(), RenderBudgetExceeded> {
-        let mut remaining = self.remaining_expanded_bytes.load(Ordering::Relaxed);
-        loop {
-            if requested > remaining {
-                self.exhausted.store(1, Ordering::Relaxed);
-                return Err(RenderBudgetExceeded {
-                    operation,
-                    requested: requested as u64,
-                    remaining: remaining as u64,
-                });
-            }
-            match self.remaining_expanded_bytes.compare_exchange_weak(
-                remaining,
-                remaining - requested,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => return Ok(()),
-                Err(observed) => remaining = observed,
-            }
-        }
+        self.expanded_bytes.charge(requested, operation)
+    }
+
+    pub(in crate::services::render) fn charged_expanded_bytes(&self) -> usize {
+        self.expanded_bytes.charged()
     }
 
     pub(super) fn charge(
@@ -112,7 +171,7 @@ impl RenderCostBudget {
     }
 
     pub(super) fn is_exhausted(&self) -> bool {
-        self.exhausted.load(Ordering::Relaxed) != 0
+        self.exhausted.load(Ordering::Relaxed) != 0 || self.expanded_bytes.is_exhausted()
     }
 
     pub(super) fn enter_nested_render(
@@ -206,6 +265,34 @@ fn expanded_byte_budget_is_shared_across_operations() {
     assert_eq!(error.requested, 300);
     assert_eq!(error.remaining, 250);
     assert!(budget.is_exhausted());
+}
+
+#[test]
+fn nested_viewer_budget_shares_expanded_bytes_but_not_generic_cost_units() {
+    let parent = RenderCostBudget::with_expanded_byte_budget(10, 1_000);
+    let child = RenderCostBudget::new_default_sharing_expanded_bytes(&parent);
+
+    parent
+        .charge(9, "parent scanner work")
+        .expect("parent cost fits");
+    child
+        .charge(9, "child scanner work")
+        .expect("child cost is independent");
+    parent
+        .charge_expanded_bytes(600, "include variable expansion")
+        .expect("parent bytes fit");
+    child
+        .charge_expanded_bytes(300, "cached include expansion")
+        .expect("child bytes share the parent byte budget");
+
+    assert_eq!(parent.charged_expanded_bytes(), 900);
+    assert_eq!(child.charged_expanded_bytes(), 900);
+    let error = child
+        .charge_expanded_bytes(200, "selected-content render")
+        .expect_err("shared byte budget exhausts");
+    assert_eq!(error.remaining, 100);
+    assert!(parent.is_exhausted());
+    assert!(child.is_exhausted());
 }
 
 #[test]

@@ -244,6 +244,7 @@ async fn run_case(
                 expanded_sha256: String::new(),
                 prepared_sha256: String::new(),
                 included_page_count: 0,
+                cumulative_expanded_bytes_charged: 0,
                 preparation_stages: vec![StageMeasurement {
                     stage: ReplayStage::Expand,
                     elapsed_us: elapsed_micros(expand_started),
@@ -267,6 +268,7 @@ async fn run_case(
     let expanded_sha256 = sha256_hex(expanded.wikitext.as_bytes());
     let expanded_bytes = expanded.wikitext.len();
     let included_page_count = expanded.included_page_count();
+    let cumulative_expanded_bytes_charged = expanded.cumulative_expanded_bytes_charged;
     write_bytes(
         &artifact_dir.join(format!("{case_id}.expanded.wikidot")),
         expanded.wikitext.as_bytes(),
@@ -301,6 +303,7 @@ async fn run_case(
         expanded_sha256,
         prepared_sha256,
         included_page_count,
+        cumulative_expanded_bytes_charged,
         preparation_stages,
         result: run.result,
         duration_ms: duration_millis(started.elapsed()),

@@ -32,6 +32,7 @@ mod structs;
 pub use self::backlinks::{GetPageBacklinksView, PageBacklinkView};
 pub(crate) use self::module_render::{
     VIEWER_SAFE_TIMEOUT_FALLBACK_HTML, viewer_safe_compiled_body,
+    viewer_safe_compiled_body_with_budget,
 };
 pub use self::service::ViewService;
 pub use self::site_tools::{

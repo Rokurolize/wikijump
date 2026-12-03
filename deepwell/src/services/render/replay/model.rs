@@ -150,6 +150,7 @@ pub(crate) struct ReplayCaseObservation {
     pub expanded_sha256: String,
     pub prepared_sha256: String,
     pub included_page_count: usize,
+    pub cumulative_expanded_bytes_charged: usize,
     pub preparation_stages: Vec<StageMeasurement>,
     pub result: WorkerResult,
     pub duration_ms: u64,

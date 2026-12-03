@@ -26,8 +26,9 @@ use crate::models::page_revision::Model as PageRevisionModel;
 use crate::models::site::Model as SiteModel;
 use crate::services::blueprint::BlueprintPageService;
 use crate::services::render::{
-    RenderService, UrlArguments, wikitext_may_compose_visibility_sensitive_module,
-    wikitext_reads_url_arguments, wikitext_requires_runtime_render,
+    RenderService, SharedRenderCostBudget, UrlArguments,
+    wikitext_may_compose_visibility_sensitive_module, wikitext_reads_url_arguments,
+    wikitext_requires_runtime_render,
 };
 use crate::services::score::ScoreService;
 use crate::services::settings::SettingsService;
@@ -55,6 +56,7 @@ pub(super) struct RenderBodyForModuleArgumentsInput<'a, 'txn> {
     pub site: &'a SiteModel,
     pub viewer_user_id: Option<i64>,
     pub stored_body_html: String,
+    pub parent_render_cost_budget: Option<SharedRenderCostBudget>,
 }
 
 pub(super) async fn render_body_for_module_arguments(
@@ -69,6 +71,7 @@ pub(super) async fn render_body_for_module_arguments(
         site,
         viewer_user_id,
         stored_body_html,
+        parent_render_cost_budget,
     } = input;
     let (category_slug, page_slug) = split_category(&page_revision.slug);
     let wikitext = BlueprintPageService::apply_page_template(
@@ -134,7 +137,7 @@ pub(super) async fn render_body_for_module_arguments(
     scoped_pages.insert(page_key);
     let output = VIEWER_SAFE_RENDER_ACTIVE_PAGES
         .scope(scoped_pages, async {
-            RenderService::render_page_for_viewer(
+            RenderService::render_page_for_viewer_with_budget(
                 ctx,
                 wikitext,
                 &page_info,
@@ -148,6 +151,7 @@ pub(super) async fn render_body_for_module_arguments(
                     offset: module_arguments.offset,
                     path_arguments: &module_arguments.path_arguments,
                 },
+                parent_render_cost_budget,
             )
             .await
         })
@@ -185,6 +189,30 @@ pub(crate) async fn viewer_safe_compiled_body(
     viewer_user_id: Option<i64>,
     stored_body: String,
 ) -> Result<String> {
+    viewer_safe_compiled_body_with_budget(
+        ctx,
+        site_id,
+        page_id,
+        page_revision,
+        wikitext,
+        viewer_user_id,
+        stored_body,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn viewer_safe_compiled_body_with_budget(
+    ctx: &ServiceContext<'_>,
+    site_id: i64,
+    page_id: i64,
+    page_revision: &PageRevisionModel,
+    wikitext: Option<&str>,
+    viewer_user_id: Option<i64>,
+    stored_body: String,
+    parent_render_cost_budget: Option<SharedRenderCostBudget>,
+) -> Result<String> {
     let wikitext = match wikitext {
         Some(wikitext) => Cow::Borrowed(wikitext),
         None => Cow::Owned(
@@ -214,6 +242,7 @@ pub(crate) async fn viewer_safe_compiled_body(
         site: &site,
         viewer_user_id,
         stored_body_html: stored_body,
+        parent_render_cost_budget,
     })
     .await
 }

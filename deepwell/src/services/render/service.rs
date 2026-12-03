@@ -143,7 +143,7 @@ use super::next_previous_page::{
 };
 use super::pages::{ExpandPageIndexModulesArgs, expand_page_index_modules};
 use super::percent_encoding::percent_encode_path_segment;
-use super::render_budget::RenderCostBudget;
+use super::render_budget::{RenderCostBudget, SharedRenderCostBudget};
 use super::render_options::{
     RenderContext, RenderExpansionOptions, RenderInnerOptions, RenderLifecycle,
     RenderPageOptions,
@@ -209,6 +209,7 @@ pub(crate) struct CorpusReplayExpandedWikitext {
     pub settings: WikitextSettings,
     pub id: PageId,
     pub included_pages: Vec<PageRef>,
+    pub cumulative_expanded_bytes_charged: usize,
     pub(super) wikidot_compat_html: CompatHtmlFragments,
     pub(super) wikidot_compat_text: CompatTextFragments,
 }
@@ -1055,6 +1056,7 @@ impl RenderService {
                 inflight_include_wikitext: None,
                 persist_page_artifacts: true,
                 url,
+                parent_render_cost_budget: None,
                 trace: None,
             },
         ))
@@ -1085,6 +1087,7 @@ impl RenderService {
                 inflight_include_wikitext,
                 persist_page_artifacts: true,
                 url: UrlArguments::default(),
+                parent_render_cost_budget: None,
                 trace: None,
             },
         ))
@@ -1100,6 +1103,30 @@ impl RenderService {
         viewer_user_id: Option<i64>,
         url: UrlArguments<'_>,
     ) -> Result<RenderPageOutput> {
+        Self::render_page_for_viewer_with_budget(
+            ctx,
+            wikitext,
+            page_info,
+            layout,
+            id,
+            viewer_user_id,
+            url,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn render_page_for_viewer_with_budget(
+        ctx: &ServiceContext<'_>,
+        wikitext: String,
+        page_info: &PageInfo<'_>,
+        layout: Layout,
+        id: PageId,
+        viewer_user_id: Option<i64>,
+        url: UrlArguments<'_>,
+        parent_render_cost_budget: Option<SharedRenderCostBudget>,
+    ) -> Result<RenderPageOutput> {
         Box::pin(Self::render_page_with_include_limit(
             ctx,
             wikitext,
@@ -1114,6 +1141,7 @@ impl RenderService {
                 current_page_data_form_values: None,
                 inflight_include_wikitext: None,
                 persist_page_artifacts: false,
+                parent_render_cost_budget,
                 url,
                 trace: None,
             },
@@ -1143,6 +1171,7 @@ impl RenderService {
                 inflight_include_wikitext: None,
                 persist_page_artifacts: true,
                 url: UrlArguments::default(),
+                parent_render_cost_budget: None,
                 trace: None,
             },
         ))
@@ -1172,6 +1201,7 @@ impl RenderService {
                 inflight_include_wikitext: None,
                 persist_page_artifacts: true,
                 url: UrlArguments::default(),
+                parent_render_cost_budget: None,
                 trace: Some(trace),
             },
         ))
@@ -1196,6 +1226,7 @@ impl RenderService {
             current_page_data_form_values,
             inflight_include_wikitext,
             persist_page_artifacts,
+            parent_render_cost_budget,
             url,
             trace,
         }: RenderPageOptions<'_>,
@@ -1215,7 +1246,9 @@ impl RenderService {
         let nav_settings = WikitextSettings::from_mode(WikitextMode::PageNav, layout);
 
         let wikitext_len = wikitext.len();
-        let render_cost_budget = RenderCostBudget::new_default();
+        let render_cost_budget = parent_render_cost_budget
+            .map(|parent| RenderCostBudget::new_default_sharing_expanded_bytes(&parent))
+            .unwrap_or_else(RenderCostBudget::new_default);
         let make_error = || {
             Error::new(
                 format!(
@@ -1393,6 +1426,7 @@ impl RenderService {
         settings: WikitextSettings,
         id: PageId,
     ) -> Result<CorpusReplayExpandedWikitext> {
+        let render_cost_budget = RenderCostBudget::new_default();
         let expanded = Self::expand_render_wikitext(
             ctx,
             wikitext,
@@ -1408,7 +1442,7 @@ impl RenderService {
                 inflight_include_wikitext: None,
                 max_include_expansions: corpus_include_expansion_limit(ctx.config()),
                 trusted_corpus_render: true,
-                render_cost_budget: RenderCostBudget::new_default(),
+                render_cost_budget: render_cost_budget.clone(),
                 expanded_include_cache: SharedExpandedIncludeCache::default(),
                 trace: None,
                 url: UrlArguments::default(),
@@ -1426,6 +1460,8 @@ impl RenderService {
             settings,
             id,
             included_pages: expanded.included_pages,
+            cumulative_expanded_bytes_charged: render_cost_budget
+                .charged_expanded_bytes(),
             wikidot_compat_html: expanded.wikidot_compat_html,
             wikidot_compat_text: expanded.wikidot_compat_text,
         })
@@ -1441,6 +1477,7 @@ impl RenderService {
             settings,
             id,
             included_pages,
+            cumulative_expanded_bytes_charged: _,
             wikidot_compat_html,
             wikidot_compat_text,
         } = input;
