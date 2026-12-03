@@ -108,7 +108,7 @@ export function candidateCompose({
       ...common("database"),
       environment: {
         POSTGRES_DB: "wikijump", POSTGRES_USER: "wikijump", POSTGRES_PASSWORD: "${STANDING_DB_PASSWORD:-wikijump}",
-        POSTGRES_HOST_AUTH_METHOD: "md5", POSTGRES_INITDB_ARGS: "--locale en_US.UTF-8",
+        POSTGRES_HOST_AUTH_METHOD: "scram-sha-256", POSTGRES_INITDB_ARGS: "--locale en_US.UTF-8 --set password_encryption=scram-sha-256",
       },
       volumes: ["database-data:/var/lib/postgresql/data"],
       healthcheck: healthcheck(["CMD", "wikijump-health-check"]),

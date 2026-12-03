@@ -431,8 +431,8 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   assert.ok(!dockerfile.includes("id=deepwell-target"));
   assert.match(dockerfile, /SCCACHE_CLIENT_SIDE=1/u);
   assert.match(dockerfile, /CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS/u);
-  assert.match(dockerfile, /cp -al \/usr\/local\/rustup\/toolchains\/nightly-2026-11-30-x86_64-unknown-linux-gnu \/home\/roku\/.rustup\/toolchains\//u);
-  assert.match(dockerfile, /RUSTC=\/home\/roku\/.rustup\/toolchains\/nightly-2026-11-30-x86_64-unknown-linux-gnu\/bin\/rustc/u);
+  assert.match(dockerfile, /cp -al \/usr\/local\/rustup\/toolchains\/nightly-2026-12-03-x86_64-unknown-linux-gnu \/home\/roku\/.rustup\/toolchains\//u);
+  assert.match(dockerfile, /RUSTC=\/home\/roku\/.rustup\/toolchains\/nightly-2026-12-03-x86_64-unknown-linux-gnu\/bin\/rustc/u);
   assert.match(dockerfile, /CARGO_HOME=\/home\/roku\/.cargo/u);
   assert.match(dockerfile, /target=\/home\/roku\/.cargo\/registry,sharing=locked/u);
   const depsIndex = dockerfile.indexOf("FROM rust-base AS deepwell-deps");
@@ -488,7 +488,7 @@ test("deepwell leaf artifact identity covers source tree dependency image and pr
 
 test("the deepwell image verifies keyed prebuilt artifacts before using them", async () => {
   const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
-  assert.match(dockerfile, /^FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS deepwell-artifact$/mu);
+  assert.match(dockerfile, /^FROM debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d AS deepwell-artifact$/mu);
   assert.match(dockerfile, /^COPY --from=deepwell-artifact \/artifact \/prebuilt-artifact$/mu);
   assert.match(dockerfile, /^ARG DEEPWELL_ARTIFACT_KEY=$/mu);
   assert.match(dockerfile, /deepwell artifact key mismatch/u);

@@ -4,7 +4,7 @@ services:
   postgres:
     # Pin to a specific version. Updates can be breaking.
     # https://github.com/FerretDB/documentdb/pkgs/container/postgres-documentdb
-    image: ghcr.io/ferretdb/postgres-documentdb:17
+    image: ghcr.io/ferretdb/postgres-documentdb:17-0.107.0
     init: true
     restart: unless-stopped
     labels:
@@ -20,7 +20,7 @@ services:
   ferretdb:
     # Likewise here, pin a version.
     # https://github.com/FerretDB/FerretDB/pkgs/container/ferretdb
-    image: ghcr.io/ferretdb/ferretdb:2.5
+    image: ghcr.io/ferretdb/ferretdb:2.7.0
     init: true
     restart: unless-stopped
     labels:
