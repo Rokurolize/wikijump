@@ -698,15 +698,6 @@ dependencies = [
 
 [[package]]
 name = "built"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c0e531d93d39c34eef561e929e8a7f86d77a5af08aac4f6d6e39976c51858e9"
-dependencies = [
- "chrono",
-]
-
-[[package]]
-name = "built"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6192709ebc97997197804bcbb092ef897b5a6a2f33e2c77779f694dbe90fec1e"
@@ -1176,7 +1167,7 @@ dependencies = [
  "arraystring",
  "arrayvec",
  "askama",
- "built 0.8.1",
+ "built",
  "bytes",
  "clap",
  "color-backtrace",
@@ -1613,7 +1604,7 @@ name = "ftml"
 version = "1.42.1+roku.20261123.31"
 source = "git+https://github.com/Rokurolize/ftml?rev=4b189a91fc157a8e17811f944c61b5fc3e44d0be#4b189a91fc157a8e17811f944c61b5fc3e44d0be"
 dependencies = [
- "built 0.9.0",
+ "built",
  "cfg-if",
  "entities",
  "enum-map",

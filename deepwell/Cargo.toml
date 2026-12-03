@@ -91,7 +91,7 @@ pretty_assertions = "1"
 self_cell = "1"
 
 [build-dependencies]
-built = { version = "0.8", features = ["chrono"] }
+built = { version = "0.9", features = ["jiff"] }
 
 # Lints
 
