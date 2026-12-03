@@ -1,5 +1,4 @@
-import { writable, type Readable } from "svelte/store"
-
+import { SvelteSet } from "svelte/reactivity"
 const HAS_MATCH_MEDIA = typeof globalThis.matchMedia === "function"
 
 const OPERATORS = [">", "<", ">=", "<=", "=="] as const
@@ -62,15 +61,26 @@ class BreakpointMapping {
   }
 }
 
+type Subscriber<T> = (value: T) => void
+
 class MediaQueryHandler {
-  store = writable<MediaQueryStore>({
+  state = $state<MediaQueryStore>({
     reducedMotion: false,
     colorScheme: "light",
     canHover: true,
     breakpoint: "normal",
     orientation: "landscape"
   })
-  subscribe = this.store.subscribe
+
+  private subscribers = new SvelteSet<Subscriber<MediaQueryStore>>()
+
+  subscribe = (fn: Subscriber<MediaQueryStore>) => {
+    this.subscribers.add(fn)
+    fn(this.state)
+    return () => {
+      this.subscribers.delete(fn)
+    }
+  }
 
   private _reducedMotion = this.addQuery("(prefers-reduced-motion: reduce)")
   private _colorSchemeLight = this.addQuery("(prefers-color-scheme: light)")
@@ -126,13 +136,15 @@ class MediaQueryHandler {
   }
 
   private refresh() {
-    this.store.set({
+    const next = {
       reducedMotion: this.reducedMotion,
       colorScheme: this.colorScheme,
       canHover: this.canHover,
       breakpoint: this.breakpoint,
       orientation: this.orientation
-    })
+    }
+    this.state = next
+    for (const fn of this.subscribers) fn(next)
   }
 
   test(query: string) {
@@ -181,19 +193,32 @@ class MediaQueryHandler {
 
 export const Media = new MediaQueryHandler()
 
-const matchBreakpointStore = writable<MediaQueryHandler["matchBreakpoint"]>((query) =>
+let matchBreakpointState = $state<MediaQueryHandler["matchBreakpoint"]>((query) =>
   Media.matchBreakpoint(query)
 )
+
+const matchBreakpointSubscribers = new SvelteSet<
+  Subscriber<MediaQueryHandler["matchBreakpoint"]>
+>()
 
 let lastBreakpoint: BreakpointName
 Media.subscribe((store) => {
   const current = store.breakpoint
   if (lastBreakpoint !== current) {
-    matchBreakpointStore.set((query) => Media.matchBreakpoint(query))
+    matchBreakpointState = (query) => Media.matchBreakpoint(query)
+    for (const fn of matchBreakpointSubscribers) fn(matchBreakpointState)
   }
   lastBreakpoint = current
 })
 
-export const matchBreakpoint: Readable<MediaQueryHandler["matchBreakpoint"]> = {
-  subscribe: matchBreakpointStore.subscribe
+export const matchBreakpoint: {
+  subscribe: (fn: Subscriber<MediaQueryHandler["matchBreakpoint"]>) => () => void
+} = {
+  subscribe(fn) {
+    matchBreakpointSubscribers.add(fn)
+    fn(matchBreakpointState)
+    return () => {
+      matchBreakpointSubscribers.delete(fn)
+    }
+  }
 }

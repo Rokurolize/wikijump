@@ -1,5 +1,5 @@
 import * as easings from "svelte/easing"
-import { Media } from "./media"
+import { Media } from "./media.svelte"
 
 export interface AnimOpts {
   delay?: number
