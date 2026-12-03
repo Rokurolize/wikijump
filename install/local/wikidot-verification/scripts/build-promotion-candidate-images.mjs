@@ -147,8 +147,18 @@ export function deepwellDependencyImageTag(contents, cargoProfile) {
   return `${DEEPWELL_DEPENDENCY_IMAGE_REPOSITORY}:${hash.digest("hex").slice(0, 32)}`;
 }
 
+export function deepwellDependencyStageSource(dockerfile) {
+  const marker = "\nFROM ${DEEPWELL_DEPS_IMAGE} AS rust";
+  const index = dockerfile.indexOf(marker);
+  if (index === -1) fail("deepwell Dockerfile does not contain the final rust stage boundary");
+  return dockerfile.slice(0, index);
+}
+
 async function readDeepwellDependencyInputs(sourceRoot) {
-  return Promise.all(DEEPWELL_DEPENDENCY_INPUTS.map((file) => fs.readFile(path.join(sourceRoot, file), "utf8")));
+  return Promise.all(DEEPWELL_DEPENDENCY_INPUTS.map(async (file) => {
+    const contents = await fs.readFile(path.join(sourceRoot, file), "utf8");
+    return file === "install/prod/deepwell/Dockerfile" ? deepwellDependencyStageSource(contents) : contents;
+  }));
 }
 
 function cargoProfileFromBuildArgs(buildArgs) {

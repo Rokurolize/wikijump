@@ -12,6 +12,7 @@ import {
   PROMOTION_IMAGE_ROLES,
   buildPromotionCandidateImages,
   deepwellDependencyImageTag,
+  deepwellDependencyStageSource,
   candidateImageTag,
   promotionCargoBuildJobs,
   promotionImageBuildPlan,
@@ -436,6 +437,15 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   const finalCargoCleanIndex = dockerfile.indexOf("cargo clean --profile", sourceIndex);
   const finalCargoBuildIndex = dockerfile.indexOf("cargo build --profile", sourceIndex);
   assert.ok(finalCargoCleanIndex !== -1 && finalCargoCleanIndex < finalCargoBuildIndex);
+});
+
+test("deepwell dependency identity ignores final-stage-only Dockerfile changes", async () => {
+  const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
+  const finalStageMarker = "\nFROM ${DEEPWELL_DEPS_IMAGE} AS rust";
+  const finalStageIndex = dockerfile.indexOf(finalStageMarker);
+  const finalStageChange = `${dockerfile.slice(0, finalStageIndex)}${finalStageMarker}\n# changed final stage${dockerfile.slice(finalStageIndex + finalStageMarker.length)}`;
+  assert.equal(deepwellDependencyStageSource(dockerfile), deepwellDependencyStageSource(finalStageChange));
+  assert.notEqual(deepwellDependencyStageSource(dockerfile), deepwellDependencyStageSource(dockerfile.replace("cargo build --profile", "cargo build --verbose --profile")));
 });
 
 test("sccache evidence summarizes counters and per-run deltas", () => {
