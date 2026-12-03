@@ -4,16 +4,7 @@ Every workflow here costs wall-clock time on a pull request, so each one needs a
 
 ## Pull-request validation
 
-Pull requests are checked by `pr-checks.yml`: fast, path-scoped targeted
-checks, and nothing else. It maps each changed path to the targeted checks
-for the area it touches (Deepwell formatting, library tests and Clippy for
-`deepwell/**`, WWS tests and formatting for `wws/**`, Framerail lint and unit
-tests for `framerail/**`, the verification package suite for
-`install/local/wikidot-verification/**`, the standing tooling tests for
-`install/standing/**`, the workflow policy tests for `.github/**` and
-`scripts/**`, a formatting check for `locales/**`) and runs only those.
-That targeted evidence is the merge signal; development runs the same
-targeted checks locally first and never waits on the full suite.
+Pull requests are checked by `pr-checks.yml`: fast, path-scoped targeted checks plus the cheap agent-text policy that applies to every diff. It maps each changed path to the targeted checks for the area it touches (Deepwell formatting, library tests and Clippy for `deepwell/**`, WWS tests and formatting for `wws/**`, Framerail lint and unit tests for `framerail/**`, the verification package suite for `install/local/wikidot-verification/**`, the standing tooling tests for `install/standing/**`, the workflow policy tests for `.github/**` and `scripts/**`, a formatting check for `locales/**`) and runs only those. That targeted evidence is the merge signal; development runs the same targeted checks locally first and never waits on the full suite.
 
 The full preflight barrier is informational only.
 `consolidated-validation.yml` runs `scripts/preflight.sh --final` nightly on
