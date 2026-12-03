@@ -1,5 +1,5 @@
 # Do not lower this below install/standing/cache-data-compatibility.json.
-FROM valkey/valkey:9.1-alpine@sha256:48332870af354a799964c0012ae1194a0bf2bf894eb508f945810596dc2d8d11
+FROM valkey/valkey:9.2-alpine@sha256:ca8d8948b0cba1138480c813db24b6bdcad15d6e72a506c09905028d200a1ad0
 
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 

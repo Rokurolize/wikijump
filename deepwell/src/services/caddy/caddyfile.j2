@@ -74,12 +74,17 @@ www.{{ domain }} {
 	# Strip internal headers used by Wikijump
 	request_header -X-Wikijump-*
 }
+
+(edge_tls_settings) {
+	curves x25519mlkem768 x25519 secp256r1
+}
 {% if let Some(provider) = wildcard_cert %}
 (wildcard_tls) {
 	# Set settings for DNS-based ACME challenge
 	# Needed for wildcard TLS certificates
 	tls {
 		dns {{ provider }}
+		import edge_tls_settings
 	}
 }
 {% endif %}
@@ -304,6 +309,9 @@ localhost {
 {%- else -%}
 https:// {
 {%- endif %}
+	tls {
+		import edge_tls_settings
+	}
 	import strip_headers
 	request_header X-Wikijump-Basic-Error 1
 	rewrite * /-/basic-error/site-custom

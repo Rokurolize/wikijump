@@ -49,8 +49,8 @@ services:
       POSTGRES_DB: wikijump
       POSTGRES_USER: wikijump
       POSTGRES_PASSWORD: ${STANDING_DB_PASSWORD:?STANDING_DB_PASSWORD is required}
-      POSTGRES_HOST_AUTH_METHOD: md5
-      POSTGRES_INITDB_ARGS: --locale en_US.UTF-8
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: --locale en_US.UTF-8 --set password_encryption=scram-sha-256
     volumes:
       - wikijump-standing-postgres-data:/var/lib/postgresql/data
     labels:

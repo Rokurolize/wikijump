@@ -4,9 +4,8 @@
 # WWS build
 #
 
-# Docker Hub has no dated nightly tag; this digest is the nightly-2026-11-30 image
-# and ships rustup 1.29.3.
-FROM rustlang/rust:nightly@sha256:15b90685d4a55da035d8177aea091b6c85cbb1a7a1a7d08f922e88aca40854c0 AS rust
+# Docker Hub has no dated nightly tag; this digest is the nightly-2026-12-03 image
+FROM rustlang/rust:nightly@sha256:f4fbad61f5032af769cbb63f4127e0433e12958b8f4dc127b21637f5c0389af3 AS rust
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
@@ -37,7 +36,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 
 # Match the pinned Rust builder's Debian 13/trixie libc family so the
 # dynamically linked WWS binary runs on the immutable standing image.
-FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd
+FROM debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
 
 # Install dependencies.
 RUN apt-get update && \
