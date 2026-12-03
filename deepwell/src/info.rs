@@ -58,6 +58,15 @@ pub static BUILT_TIME_UTC_FORMATTED: LazyLock<String> = LazyLock::new(|| {
         .expect("Unable to format built time")
 });
 
+fn deployment_build_jobs_file(path: &std::path::Path) -> Option<u32> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+pub static BUILD_JOBS: LazyLock<u32> = LazyLock::new(|| {
+    deployment_build_jobs_file(std::path::Path::new("/etc/wikijump-build-jobs"))
+        .unwrap_or(NUM_JOBS)
+});
+
 pub static VERSION_INFO: LazyLock<String> = LazyLock::new(|| {
     let mut version = format!("v{PKG_VERSION}");
 
@@ -73,7 +82,7 @@ pub static COMPILE_INFO: LazyLock<String> = LazyLock::new(|| {
     str_writeln!(&mut info, "* on {}", *BUILT_TIME_UTC_FORMATTED);
     str_writeln!(&mut info, "* by {RUSTC_VERSION}");
     str_writeln!(&mut info, "* for {TARGET}");
-    str_writeln!(&mut info, "* across {NUM_JOBS} threads");
+    str_writeln!(&mut info, "* across {} threads", *BUILD_JOBS);
     info
 });
 
@@ -168,4 +177,16 @@ fn deployment_build_time_file_reads_fixture() {
     );
     std::fs::remove_file(&path).expect("remove build-time fixture");
     assert_eq!(deployment_build_time_file(&path), None);
+}
+
+#[test]
+fn deployment_build_jobs_file_reads_fixture() {
+    let path = std::env::temp_dir().join(format!(
+        "deepwell-deployment-build-jobs-{}",
+        std::process::id(),
+    ));
+    std::fs::write(&path, b"16\n").expect("write build-jobs fixture");
+    assert_eq!(deployment_build_jobs_file(&path), Some(16));
+    std::fs::remove_file(&path).expect("remove build-jobs fixture");
+    assert_eq!(deployment_build_jobs_file(&path), None);
 }
