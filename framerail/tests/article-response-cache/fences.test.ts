@@ -25,7 +25,7 @@ const REQUEST_HOST = "scp-wiki.example"
 test("anonymous article response cache gate allows only plain anonymous article GETs", () => {
   const allowed = canConsiderAnonymousArticleResponseCache({
     method: "GET",
-    routeId: "/[slug]/[...extra]",
+    routeId: "/(app)/[slug]/[...extra]",
     url: new URL("https://scp-wiki.example/scp-173"),
     siteId: 6000005,
     siteSlug: "scp-wiki",
@@ -51,7 +51,7 @@ test("anonymous article response cache gate allows only plain anonymous article 
     assert.equal(
       canConsiderAnonymousArticleResponseCache({
         method: "GET",
-        routeId: "/[slug]/[...extra]",
+        routeId: "/(app)/[slug]/[...extra]",
         url: new URL("https://scp-wiki.example/scp-173"),
         siteId: 6000005,
         siteSlug: "scp-wiki",

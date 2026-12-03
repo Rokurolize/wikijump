@@ -36,7 +36,7 @@
         />
       </div>
       <div class="pull-left title">
-        <a href={resolve("/")}><span class="project-name">{siteName}</span></a><br />
+        <a href={resolve("/(app)")}><span class="project-name">{siteName}</span></a><br />
         <span class="admin-panel">Admin Panel</span>
       </div>
       {#if sessionUserName}

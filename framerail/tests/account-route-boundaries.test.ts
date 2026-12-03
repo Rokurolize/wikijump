@@ -56,7 +56,7 @@ const pageRequest = (path: any) =>
   new Request(`https://wikijump.test${path}`, { headers: siteHeaders })
 
 test("account route loads expose their public SvelteKit page data", async () => {
-  assert.equal(routes.preload.pageRouteProvidesPreload("/[x+2d]/user/[slug]"), true)
+  assert.equal(routes.preload.pageRouteProvidesPreload("/(app)/[x+2d]/user/[slug]"), true)
   const userViewNames: any[] = []
   const translateCalls: any[] = []
   client.request = async (method: any, params: any) => {
