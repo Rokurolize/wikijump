@@ -9,7 +9,7 @@
   import SigmaEsque from "$lib/sigma-esque/sigma-esque.svelte"
   import Wikidot from "$lib/sigma-esque/wikidot.svelte"
   import ErrorPopup from "$lib/popup/error.svelte"
-  import { toasts } from "$lib/component/scripts/toasts"
+  import { toasts } from "$lib/component/scripts/toasts.svelte"
 
   import { page } from "$app/state"
   import { onMount, setContext } from "svelte"
@@ -329,7 +329,7 @@
 {/if}
 
 <div id="toasts" aria-live="polite">
-  {#each [...$toasts] as item (item)}
+  {#each [...toasts.items] as item (item)}
     <div class="toast toast-{item.type}" role="status">
       <span class="toast-message">{item.message}</span>
       <button class="toast-close" type="button" onclick={item.remove} aria-label="Close">

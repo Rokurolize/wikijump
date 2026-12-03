@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
-  import { toast } from "$lib/component/scripts/toasts"
+  import { toast } from "$lib/component/scripts/toasts.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { Layout } from "$lib/types"
   import { resolve } from "$app/paths"

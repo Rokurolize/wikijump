@@ -14,7 +14,6 @@
 <script lang="ts">
   import { focusGroup } from "$lib/dom"
   import { onMount, setContext, type Snippet } from "svelte"
-  import { writable, type Writable } from "svelte/store"
 
   let {
     conditional = false,
@@ -34,16 +33,24 @@
 
   let buttons: HTMLElement | undefined
 
-  let key = writable<string | null>(null)
+  let key = $state<string | null>(null)
 
   interface Tabs {
     buttons?: HTMLElement
-    key: Writable<string | null>
+    key: string | null
     conditional: boolean
   }
 
   // svelte-ignore state_referenced_locally
-  const tabs: Tabs = { key, conditional }
+  const tabs: Tabs = {
+    get key() {
+      return key
+    },
+    set key(value: string | null) {
+      key = value
+    },
+    conditional
+  }
   setContext("tabs", tabs)
 
   onMount(() => {

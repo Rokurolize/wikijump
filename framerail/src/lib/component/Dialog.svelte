@@ -4,13 +4,11 @@
 -->
 <script lang="ts">
   import { scrollElement } from "$lib/dom/scrolling"
-  import { createEventDispatcher, onMount, type Component, type Snippet } from "svelte"
+  import { onMount, type Component, type Snippet } from "svelte"
 
   let dialog:
     | HTMLDialogElement
     | (HTMLElement & { showModal: () => void; close: () => void; show: () => void })
-
-  let dispatch = createEventDispatcher()
 
   let {
     component = null,
@@ -18,6 +16,8 @@
     open = $bindable(false),
     lazy = true,
     children,
+    onOpen,
+    onChange,
     ...rest
   }: {
     component?: Component | null
@@ -29,6 +29,10 @@
     lazy?: boolean
 
     children?: Snippet
+
+    onOpen?: () => void
+
+    onChange?: (open: boolean) => void
     [key: string]: unknown
   } = $props()
 
@@ -60,7 +64,7 @@
     previousFocus = document.activeElement as HTMLElement
     dialog.showModal()
     document.addEventListener("wheel", preventPageScrolling, { passive: false })
-    dispatch("open")
+    onOpen?.()
   }
 
   function close() {
@@ -73,7 +77,7 @@
       if (open && !state) show()
       else if (!open && state) close()
       state = open
-      dispatch("change", state)
+      onChange?.(state)
     }
   })
 

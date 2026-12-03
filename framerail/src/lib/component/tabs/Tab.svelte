@@ -14,7 +14,6 @@
 <script lang="ts">
   import { createID } from "$lib/util"
   import { getContext, type Snippet } from "svelte"
-  import type { Writable } from "svelte/store"
   import Button from "../Button.svelte"
   import { portal } from "../scripts/portal"
 
@@ -33,18 +32,18 @@
 
   interface Tabs {
     buttons?: HTMLElement
-    key: Writable<string | null>
+    key: string | null
     conditional: boolean
   }
 
-  const { buttons, key, conditional } = getContext<Required<Tabs>>("tabs")
+  const tabs = getContext<Required<Tabs>>("tabs")
 
-  let selected = $derived($key === id)
+  let selected = $derived(tabs.key === id)
 
-  if (!$key) selectThis()
+  if (!tabs.key) selectThis()
 
   function selectThis() {
-    $key = id
+    tabs.key = id
   }
 </script>
 
@@ -52,7 +51,7 @@
   class="tab-button"
   class:is-selected={selected}
   role="presentation"
-  use:portal={buttons}
+  use:portal={tabs.buttons}
 >
   <Button
     id={buttonID}
@@ -76,7 +75,7 @@
   hidden={!selected}
   tabindex="0"
 >
-  {#if selected || !conditional}{@render children?.()}{/if}
+  {#if selected || !tabs.conditional}{@render children?.()}{/if}
 </div>
 
 <style global lang="scss">
