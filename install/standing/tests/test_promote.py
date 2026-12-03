@@ -1083,6 +1083,21 @@ class RehearsalEvidenceTest(unittest.TestCase):
             physical.assert_called_once_with("volume", root / "clone.log", root, "online-parallel")
             capacity.assert_called_once_with(root, 10.0, "online-parallel")
 
+    def test_a_failed_fallback_capacity_check_names_the_chain_reason(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            error = promote.backup_chain.ChainUnavailable("summary gap", {"gap": "x"})
+            with mock.patch.object(promote.backup_chain, "clone_rehearsal_database", side_effect=error), \
+                    mock.patch.object(promote, "require_physical_fallback_capacity", side_effect=RuntimeError("insufficient disk space")) as capacity, \
+                    mock.patch.object(promote, "clone_standing_database") as physical:
+                with self.assertRaisesRegex(RuntimeError, "summary gap") as caught:
+                    promote.clone_database_with_fallback(
+                        "volume", root / "clone.log", root, root, "run", "backup-chain", "online-parallel", 10.0
+                    )
+            self.assertIn("insufficient disk space", str(caught.exception))
+            capacity.assert_called_once_with(root, 10.0, "online-parallel")
+            physical.assert_not_called()
+
     def test_a_valid_chain_clone_does_not_invoke_the_physical_copier(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

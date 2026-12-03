@@ -163,6 +163,39 @@ class WalCoverageTest(unittest.TestCase):
         self.assertEqual(result["gaps"][0]["from_lsn"], "10/20000000")
 
 
+class PostIncrementalRevalidationTest(unittest.TestCase):
+    def validate(self, project: bool, summaries: list[dict[str, object]]) -> dict[str, object]:
+        chain_state = state()
+        with mock.patch.object(backup_chain, "store_readiness", return_value={"status": "ready"}), \
+                mock.patch.object(backup_chain, "live_database_state", return_value=live()), \
+                mock.patch.object(backup_chain, "store_read_text", return_value=json.dumps(chain_state)), \
+                mock.patch.object(backup_chain, "read_backup_record", side_effect=lambda path: records(chain_state)[path]), \
+                mock.patch.object(backup_chain, "backup_has_external_tablespaces", return_value=False), \
+                mock.patch.object(backup_chain, "available_summaries", return_value=summaries), \
+                mock.patch.object(backup_chain, "measurement", return_value={}):
+            return backup_chain.validate_chain(project=project)
+
+    def gap_summaries(self) -> list[dict[str, object]]:
+        # Every summary ends before the latest incremental's start: the
+        # summarizer has not yet covered a reference that is seconds old.
+        return [{
+            "tli": 1,
+            "start_lsn": "10/10000000",
+            "end_lsn": "10/20000000",
+            "start_int": backup_chain.lsn_to_int("10/10000000"),
+            "end_int": backup_chain.lsn_to_int("10/20000000"),
+        }]
+
+    def test_post_incremental_revalidation_does_not_require_summary_coverage(self) -> None:
+        result = self.validate(project=False, summaries=self.gap_summaries())
+        self.assertEqual(result["status"], "pass")
+        self.assertFalse(result["wal_summary_projection"]["coverage_contiguous"])
+
+    def test_pre_incremental_validation_still_requires_summary_coverage(self) -> None:
+        with self.assertRaisesRegex(backup_chain.ChainUnavailable, "WAL summary coverage"):
+            self.validate(project=True, summaries=self.gap_summaries())
+
+
 class SelectionAndPolicyTest(unittest.TestCase):
     def test_the_valid_chain_is_selected_and_invalid_chain_reports_fallback(self) -> None:
         self.assertEqual(
