@@ -1593,7 +1593,7 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 [[package]]
 name = "ftml"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=9898541a7a8dbf046197fce4582c0d5ab9db213a#9898541a7a8dbf046197fce4582c0d5ab9db213a"
+source = "git+https://github.com/Rokurolize/ftml?rev=e06b5c446cd6ceb2a2ba609fcca353be53ad6ecb#e06b5c446cd6ceb2a2ba609fcca353be53ad6ecb"
 dependencies = [
  "built 0.9.0",
  "cfg-if",
