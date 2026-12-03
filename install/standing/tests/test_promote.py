@@ -657,7 +657,9 @@ class RehearsalObjectStoreTest(unittest.TestCase):
         self.assertEqual(result["copy_mode"], "whole-bucket-fallback")
         self.assertEqual(result["invalid_key_count"], 1)
 
-    def missing(self, stored: list[str], named: str) -> list[str]:
+    def missing(self, stored: list[str], named: str, current: str | None = None) -> list[str]:
+        if current is None:
+            current = named
         with tempfile.TemporaryDirectory() as root:
             for key in stored:
                 path = Path(root, "deepwell-text-blocks", key)
@@ -670,21 +672,34 @@ class RehearsalObjectStoreTest(unittest.TestCase):
                 script = command[-1].replace("/data/", f"{root}/")
                 return real_run(["sh", "-c", script], **kwargs)
 
-            with mock.patch.object(promote, "psql", return_value=named) as psql, \
+            def keys_for(container, _script):
+                return named if container == "rehearsal-database-1" else current
+
+            with mock.patch.object(promote, "psql", side_effect=keys_for) as psql, \
                     mock.patch.object(promote.subprocess, "run", side_effect=local_exec) as run:
                 result = promote.missing_text_blocks("rehearsal-database-1", "rehearsal-files-1")
-        self.assertEqual(psql.call_args.args[0], "rehearsal-database-1")
-        self.assertEqual(run.call_args.args[0][:4], ["docker", "exec", "-i", "rehearsal-files-1"])
+        self.assertEqual(psql.call_args_list[0].args[0], "rehearsal-database-1")
+        self.assertEqual(psql.call_args_list[1].args[0], promote.STANDING_DATABASE)
+        if run.call_args is not None:
+            self.assertEqual(run.call_args.args[0][:4], ["docker", "exec", "-i", "rehearsal-files-1"])
         return result
 
     def test_every_named_text_block_present_is_not_missing(self) -> None:
         keys = ["3000000005_code_1", "text-blocks/3000000693/code/3693aa64"]
         self.assertEqual(self.missing(keys, "\n".join(keys) + "\n"), [])
 
-    def test_text_blocks_deleted_after_the_clone_are_reported(self) -> None:
+    def test_text_blocks_superseded_on_standing_are_not_required(self) -> None:
+        named = "3000000005_code_1\ntext-blocks/3000000693/code/old-uuid\n"
+        current = "3000000005_code_1\ntext-blocks/3000000693/code/new-uuid\n"
+        self.assertEqual(
+            self.missing(["3000000005_code_1", "text-blocks/3000000693/code/new-uuid"], named, current),
+            [],
+        )
+
+    def test_a_current_text_block_deleted_after_the_clone_is_reported(self) -> None:
         named = "3000000005_code_1\ntext-blocks/3000000693/code/old-uuid\n"
         self.assertEqual(
-            self.missing(["3000000005_code_1", "text-blocks/3000000693/code/new-uuid"], named),
+            self.missing(["3000000005_code_1"], named),
             ["text-blocks/3000000693/code/old-uuid"],
         )
 
@@ -1256,6 +1271,7 @@ class CandidateImageTagCleanupTest(unittest.TestCase):
             )
             with (
                 mock.patch.object(promote, "changed_paths", return_value=[]),
+                mock.patch.object(promote, "applied_migration_versions", return_value=set()),
                 mock.patch.object(promote.refresh, "expected_compiled_generator", return_value="g1"),
                 mock.patch.object(promote, "saved_page_staleness", return_value=0),
                 mock.patch.object(promote, "standing_serving_images", return_value={}),
