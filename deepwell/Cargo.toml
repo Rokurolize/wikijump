@@ -253,6 +253,7 @@ opt-level = 0
 
 [profile.ci.package.deepwell]
 opt-level = 1
+codegen-units = 256
 
 [profile.debugging]
 inherits = "dev"
