@@ -399,7 +399,7 @@ async fn serve_text_block(
         }
     };
 
-    let s3::request::request_trait::ResponseDataStream { mut bytes, .. } = match state
+    let mut stream = match state
         .s3_tblocks_bucket
         .get_object_stream(&s3_filename)
         .await
@@ -440,7 +440,7 @@ async fn serve_text_block(
     };
 
     let mut raw_body = Vec::new();
-    while let Some(chunk) = bytes.next().await {
+    while let Some(chunk) = stream.next().await {
         let chunk = match chunk {
             Ok(chunk) => chunk,
             Err(error) => {

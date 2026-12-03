@@ -20,7 +20,7 @@
 
 use missive::providers::{LocalMailer, MailjetMailer};
 use missive::{DeliveryResult, Email, EmailClient, MailError, StoredEmail};
-use reqwest::Client as ReqwestClient;
+use reqwest_missive::Client as ReqwestClient;
 use std::fmt::{self, Debug};
 
 /// The backend used to deliver emails.

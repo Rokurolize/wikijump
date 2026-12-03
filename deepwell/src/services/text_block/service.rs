@@ -49,10 +49,7 @@ const TEXT_BLOCK_WIKIDOT_SHA1_BACKFILL_BATCH_SIZE: u64 = 256;
 const MAX_TEXT_BLOCK_OBJECT_BYTES: usize = 16 * 1024 * 1024;
 
 async fn sha1_s3_object(bucket: &Bucket, s3_filename: &str) -> Result<Vec<u8>> {
-    let s3::request::request_trait::ResponseDataStream {
-        mut bytes,
-        status_code,
-    } = bucket
+    let mut stream = bucket
         .get_object_stream(s3_filename)
         .await
         .map_err(|error| {
@@ -63,10 +60,11 @@ async fn sha1_s3_object(bucket: &Bucket, s3_filename: &str) -> Result<Vec<u8>> {
                 ErrorType::TextBlock,
             )
         })?;
-    if status_code != 200 {
+    if stream.status_code != 200 {
         return Err(Error::new(
             format!(
-                "S3 returned HTTP {status_code} for legacy HTML text block '{s3_filename}'"
+                "S3 returned HTTP {} for legacy HTML text block '{s3_filename}'",
+                stream.status_code,
             ),
             ErrorType::TextBlock,
         )
@@ -75,7 +73,7 @@ async fn sha1_s3_object(bucket: &Bucket, s3_filename: &str) -> Result<Vec<u8>> {
 
     let mut total: usize = 0;
     let mut digest = Sha1::new();
-    while let Some(chunk) = bytes.next().await {
+    while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|error| {
             Error::new(
                 format!("failed to read legacy HTML text block '{s3_filename}': {error}"),

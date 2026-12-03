@@ -250,7 +250,7 @@ async fn build_server_state_inner(
             secret_key,
         } => {
             info!("Using Mailjet as the email provider");
-            let client = ReqwestClient::builder()
+            let client = reqwest_missive::Client::builder()
                 .timeout(EMAIL_REQUEST_TIMEOUT)
                 .build()
                 .or_raise(make_error)?;

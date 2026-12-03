@@ -156,7 +156,7 @@ use sea_orm::{
 };
 use serde_json::{Value as JsonValue, json};
 use sha1::{Digest as Sha1Digest, Sha1};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -24229,7 +24229,7 @@ async fn text_block_get_index_requires_parent_page_view_permission() {
             .starts_with(&format!("text-blocks/{}/html/", public_page.page_id))
     );
 
-    let public_sha1 = format!("{:x}", Sha1::digest(PUBLIC_HTML_BYTES));
+    let public_sha1 = hex::encode(Sha1::digest(PUBLIC_HTML_BYTES));
     let public_by_hash = run_endpoint!(
         runner,
         text_block_get_index,
@@ -24243,7 +24243,7 @@ async fn text_block_get_index_requires_parent_page_view_permission() {
     assert_eq!(public_by_hash.index, 1);
     assert_eq!(public_by_hash.s3_filename, public_block.s3_filename);
 
-    let duplicate_sha1 = format!("{:x}", Sha1::digest(DUPLICATE_HTML_BYTES));
+    let duplicate_sha1 = hex::encode(Sha1::digest(DUPLICATE_HTML_BYTES));
     let duplicate_anonymous = run_endpoint!(
         runner,
         text_block_get_index,
@@ -24260,7 +24260,7 @@ async fn text_block_get_index_requires_parent_page_view_permission() {
         "sentinel-public-duplicate-html-block"
     );
 
-    let two_visible_sha1 = format!("{:x}", Sha1::digest(TWO_VISIBLE_HTML_BYTES));
+    let two_visible_sha1 = hex::encode(Sha1::digest(TWO_VISIBLE_HTML_BYTES));
     let two_visible = run_endpoint!(
         runner,
         text_block_get_index,
@@ -24275,7 +24275,7 @@ async fn text_block_get_index_requires_parent_page_view_permission() {
         "two ACL-visible rows with one SHA-1 must fail closed"
     );
 
-    let overflow_sha1 = format!("{:x}", Sha1::digest(OVERFLOW_HTML_BYTES));
+    let overflow_sha1 = hex::encode(Sha1::digest(OVERFLOW_HTML_BYTES));
     let overflow = run_endpoint!(
         runner,
         text_block_get_index,
@@ -24310,7 +24310,7 @@ async fn text_block_get_index_requires_parent_page_view_permission() {
     );
     assert!(mismatch.is_none());
 
-    let private_sha1 = format!("{:x}", Sha1::digest(PRIVATE_HTML_BYTES));
+    let private_sha1 = hex::encode(Sha1::digest(PRIVATE_HTML_BYTES));
     let private_anonymous = run_endpoint!(
         runner,
         text_block_get_index,

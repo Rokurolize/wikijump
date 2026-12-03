@@ -26,7 +26,6 @@ use crate::state::ServerState;
 use axum::body::Body;
 use axum::http::header::HeaderMap;
 use axum::http::status::StatusCode;
-use s3::request::request_trait::ResponseDataStream;
 
 async fn resolve_file_info(
     state: &ServerState,
@@ -112,12 +111,12 @@ async fn fetch_blob_body(
         .get_object_stream(&file_info.s3_hash)
         .await
     {
-        Ok(ResponseDataStream { bytes, status_code }) => match status_code {
-            200 => Ok(Body::from_stream(bytes)),
+        Ok(stream) => match stream.status_code {
+            200 => Ok(Body::from_stream(stream)),
             404 => Err(missing_blob(file_info)),
             _ => Err(Error::S3(s3::error::S3Error::HttpFailWithBody(
-                status_code,
-                format!("expected 200, got {status_code}"),
+                stream.status_code,
+                format!("expected 200, got {}", stream.status_code),
             ))),
         },
         Err(error) if is_missing_blob_error(&error) => Err(missing_blob(file_info)),
@@ -152,7 +151,7 @@ pub async fn fetch_blob(
         )));
     }
 
-    Ok((BlobData { size, mime }, Body::from_stream(stream.bytes)))
+    Ok((BlobData { size, mime }, Body::from_stream(stream)))
 }
 
 pub async fn fetch_full_body(
@@ -201,22 +200,21 @@ pub async fn fetch_range_stream(
 ) -> Result<Body, s3::error::S3Error> {
     let mut bucket = (*state.s3_files_bucket).clone();
     bucket.add_header("range", &format!("bytes={}-{}", range.start, range.end));
-    let ResponseDataStream { bytes, status_code } =
-        bucket.get_object_stream(&file_info.s3_hash).await?;
+    let stream = bucket.get_object_stream(&file_info.s3_hash).await?;
 
-    if status_code != 206 {
+    if stream.status_code != 206 {
         error!(
             s3_hash = &file_info.s3_hash,
-            status_code = status_code,
+            status_code = stream.status_code,
             "S3 range stream returned unexpected status (expected 206)",
         );
         return Err(s3::error::S3Error::HttpFailWithBody(
-            status_code,
-            format!("expected 206, got {status_code}"),
+            stream.status_code,
+            format!("expected 206, got {}", stream.status_code),
         ));
     }
 
-    Ok(Body::from_stream(bytes))
+    Ok(Body::from_stream(stream))
 }
 
 #[cfg(test)]
@@ -347,11 +345,11 @@ mod tests {
         let state = Arc::get_mut(state).expect("test state should have one owner");
         let files_bucket = state
             .s3_files_bucket
-            .set_proxy(reqwest::Proxy::custom(|_| None::<reqwest::Url>))
+            .set_proxy(reqwest_s3::Proxy::custom(|_| None::<reqwest_s3::Url>))
             .unwrap();
         let tblocks_bucket = state
             .s3_tblocks_bucket
-            .set_proxy(reqwest::Proxy::custom(|_| None::<reqwest::Url>))
+            .set_proxy(reqwest_s3::Proxy::custom(|_| None::<reqwest_s3::Url>))
             .unwrap();
         *state.s3_files_bucket = files_bucket;
         *state.s3_tblocks_bucket = tblocks_bucket;
