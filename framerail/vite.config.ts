@@ -8,7 +8,7 @@ import { resolve } from "path"
 
 import type { UserConfig } from "vite"
 
-import svelteKitOptions from "./sveltekit-options.ts"
+import svelteKitOptions, { FONT_ASSET_VERSION } from "./sveltekit-options.ts"
 
 const pnpmVersion = pkg.packageManager?.startsWith("pnpm@")
   ? pkg.packageManager.slice("pnpm@".length)
@@ -38,6 +38,13 @@ if (testCacheDir) {
 
 const config: UserConfig = {
   ...(testCacheDir ? { cacheDir: testCacheDir } : {}),
+  css: {
+    preprocessorOptions: {
+      scss: {
+        additionalData: `$font-version: "${FONT_ASSET_VERSION}";\n`
+      }
+    }
+  },
   server: {
     host: "::",
     port: 3393,

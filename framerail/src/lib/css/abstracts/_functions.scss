@@ -1,3 +1,5 @@
+@use "font-version" as *;
+
 /// Helper for setting the font-size of an element.
 /// This function will emit a `calc` expression that multiplies
 /// the given size by the --font-content-size variable.
@@ -8,8 +10,9 @@
 /// Helper for emitting a `@font-face` `src:` url.
 @function fontsrc($font, $variable: true) {
   @if $variable {
-    @return url("/fonts/variable/#{$font}.woff2") format("woff2-variations");
+    @return url("/fonts/variable/#{$font}.woff2?v=#{$font-version}")
+      format("woff2-variations");
   } @else {
-    @return url("/fonts/#{$font}.woff2") format("woff2");
+    @return url("/fonts/#{$font}.woff2?v=#{$font-version}") format("woff2");
   }
 }

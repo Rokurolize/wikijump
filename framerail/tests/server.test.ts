@@ -4,7 +4,11 @@ import test from "node:test"
 import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
 
-import { createFramerailHttpServer, resolveFramerailListenHost } from "../server.ts"
+import {
+  createFramerailHttpServer,
+  resolveFramerailListenHost,
+  staticAssetCacheControl
+} from "../server.ts"
 import { createStartupReadiness } from "../startup-readiness.ts"
 
 const listen = async (server: Server) => {
@@ -123,4 +127,85 @@ test("shutdown cannot promote a pending startup probe to ready", async () => {
   release(true)
   await pending
   assert.equal(readiness.isReady(), false)
+})
+
+test("staticAssetCacheControl returns immutable for versioned fonts and hashed wikidot assets", () => {
+  assert.equal(
+    staticAssetCacheControl("/fonts/variable/PublicSans-VariableFont.woff2?v=abc123"),
+    "public, max-age=31536000, immutable"
+  )
+  assert.equal(
+    staticAssetCacheControl("/fonts/NotoSansMonoCJKjp-Regular.woff2?v=abc123"),
+    "public, max-age=31536000, immutable"
+  )
+  assert.equal(
+    staticAssetCacheControl("/wikidot/styles/wikidot-base-165bc434fd1d.css"),
+    "public, max-age=31536000, immutable"
+  )
+  assert.equal(
+    staticAssetCacheControl("/wikidot/styles/sigma-076b14dcd8d4.css"),
+    "public, max-age=31536000, immutable"
+  )
+})
+
+test("staticAssetCacheControl requires revalidation for unhashed static assets", () => {
+  assert.equal(
+    staticAssetCacheControl("/fonts/variable/PublicSans-VariableFont.woff2"),
+    "public, max-age=0, must-revalidate"
+  )
+  assert.equal(
+    staticAssetCacheControl("/wikidot/scripts/tabview-compat.js"),
+    "public, max-age=0, must-revalidate"
+  )
+  assert.equal(
+    staticAssetCacheControl("/common--misc/blank.html"),
+    "public, max-age=0, must-revalidate"
+  )
+})
+
+test("staticAssetCacheControl ignores app and immutable paths", () => {
+  assert.equal(staticAssetCacheControl("/"), null)
+  assert.equal(staticAssetCacheControl("/-/login"), null)
+  assert.equal(staticAssetCacheControl("/_app/immutable/entry/app.abc.js"), null)
+  assert.equal(staticAssetCacheControl(undefined), null)
+})
+
+test("Framerail HTTP server applies static cache control to fallback responses", async (t) => {
+  const lifecycle = createFramerailHttpServer({
+    fastPathHandler: async (request, response) => {
+      if (request.url?.startsWith("/fonts/")) {
+        response.statusCode = 200
+        response.setHeader("Content-Type", "font/woff2")
+        response.end("font")
+        return
+      }
+      response.statusCode = 200
+      response.end("page")
+    },
+    fenceCache: { close: () => {} }
+  })
+  t.after(lifecycle.closeServer)
+  const baseUrl = await listen(lifecycle.server)
+
+  const versioned = await fetch(
+    `${baseUrl}/fonts/variable/PublicSans-VariableFont.woff2?v=abc123`
+  )
+  assert.equal(versioned.status, 200)
+  assert.equal(
+    versioned.headers.get("cache-control"),
+    "public, max-age=31536000, immutable"
+  )
+
+  const unversioned = await fetch(
+    `${baseUrl}/fonts/variable/PublicSans-VariableFont.woff2`
+  )
+  assert.equal(unversioned.status, 200)
+  assert.equal(
+    unversioned.headers.get("cache-control"),
+    "public, max-age=0, must-revalidate"
+  )
+
+  const page = await fetch(`${baseUrl}/-/login`)
+  assert.equal(page.status, 200)
+  assert.equal(page.headers.get("cache-control"), null)
 })
