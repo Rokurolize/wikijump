@@ -95,7 +95,7 @@ CONFIG_PATH = "/etc/deepwell.toml"
 # Per-page link content: endpoints, type and count, not row timestamps, which
 # rendering rewrites even when the links are unchanged.
 LINK_DIGEST_QUERY = """
-SELECT links.page_id, md5(string_agg(row, ',' ORDER BY row)) FROM (
+SELECT links.page_id, encode(sha256(convert_to(string_agg(row, ',' ORDER BY row), 'UTF8')), 'hex') FROM (
   SELECT from_page_id AS page_id, 'c' || ROW(to_page_id, connection_type, count)::text AS row
   FROM page_connection
   UNION ALL

@@ -53,7 +53,7 @@ sql "CREATE EXTENSION pgcrypto;
        SELECT n, repeat(encode(digest(n::text, 'sha256'), 'hex'), 500), ARRAY['tag' || n % 10]
        FROM generate_series(1, 5000) AS n;
      ANALYZE upgrade_probe;"
-expected="$(sql "SELECT count(*), md5(string_agg(body, '' ORDER BY id)) FROM upgrade_probe")"
+expected="$(sql "SELECT count(*), encode(sha256(convert_to(string_agg(body, '' ORDER BY id), 'UTF8')), 'hex') FROM upgrade_probe")"
 stop
 
 "${ROOT}/scripts/upgrade-postgres-volume.sh" "${volume}" --check >/dev/null 2>&1
@@ -62,7 +62,7 @@ stop
 start "${new_image}"
 major="$(docker run --rm --entrypoint sh "${new_image}" -c 'echo "${PG_MAJOR}"')"
 [[ "$(sql "SHOW server_version_num")" == "${major}"* ]]
-[[ "$(sql "SELECT count(*), md5(string_agg(body, '' ORDER BY id)) FROM upgrade_probe")" == "${expected}" ]]
+[[ "$(sql "SELECT count(*), encode(sha256(convert_to(string_agg(body, '' ORDER BY id), 'UTF8')), 'hex') FROM upgrade_probe")" == "${expected}" ]]
 [[ "$(sql "SELECT count(*) FROM upgrade_probe WHERE tags && ARRAY['tag3']")" == 500 ]]
 [[ "$(sql "SELECT count(*) FROM pg_stats WHERE tablename = 'upgrade_probe'")" != 0 ]]
 stop

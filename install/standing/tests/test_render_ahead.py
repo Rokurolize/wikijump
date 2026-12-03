@@ -147,6 +147,11 @@ class RenderAheadRuntimeTest(unittest.TestCase):
         for table in ("page_connection", "page_connection_missing", "page_link"):
             self.assertIn(f"FROM {table}", RENDER_AHEAD.LINK_DIGEST_QUERY)
 
+    def test_link_digest_uses_sha256(self) -> None:
+        query = RENDER_AHEAD.LINK_DIGEST_QUERY
+        self.assertIn("sha256(", query)
+        self.assertNotIn("md5(", query)
+
     def test_link_digest_only_considers_renderable_live_source_pages(self) -> None:
         query = RENDER_AHEAD.LINK_DIGEST_QUERY
         self.assertIn("JOIN page AS source_page ON source_page.page_id = links.page_id", query)
