@@ -79,7 +79,7 @@ function runtimeLabels({source, expiry, role}) {
 }
 
 function healthcheck(test, startPeriod = "10s") {
-  return {test, interval: "5s", timeout: "3s", retries: 120, start_period: startPeriod};
+  return {test, interval: "5s", timeout: "3s", retries: 120, start_period: startPeriod, start_interval: "500ms"};
 }
 
 export function candidateCompose({
@@ -304,21 +304,41 @@ export async function prepareCandidateFiles({sourceRoot, candidateRoot, publicPo
 }
 
 export async function startPromotionCandidate({sourceRoot, buildEvidencePath, candidateRoot, stagingHome, evidenceDir, publicPort, rpcPort, objectStorePort, project, expiry, dataVolumes = {}}) {
+  const totalStarted = Date.now();
   const source = await promotionSourceIdentity(sourceRoot);
   const images = await builtImages(buildEvidencePath);
   const token = randomBytes(32).toString("hex");
   const seed = !dataVolumes.database;
+  const prepareStarted = Date.now();
   const files = await prepareCandidateFiles({sourceRoot, candidateRoot, publicPort, images, source, token, stagingHome, seed});
+  const prepareMs = Date.now() - prepareStarted;
   const composePath = path.join(candidateRoot, "compose.json");
+  const composeWriteStarted = Date.now();
   await writeJson(composePath, candidateCompose({
     project, source, images, expiry, publicPort, rpcPort, objectStorePort,
     deepwellConfigPath: files.deepwellConfigPath, caddyRequestPath: files.caddyRequestPath, caddyGeneratorPath: files.caddyGeneratorPath,
     dataVolumes,
   }));
+  const composeWriteMs = Date.now() - composeWriteStarted;
   try {
+    const composeUpStarted = Date.now();
     await dockerCompose(composePath, project, token, ["up", "--detach", "--no-build"]);
+    const composeUpMs = Date.now() - composeUpStarted;
+    const healthWaitStarted = Date.now();
     await waitForCandidateHealth(project);
-    return {project, candidateRoot, stagingHome};
+    const healthWaitMs = Date.now() - healthWaitStarted;
+    return {
+      project,
+      candidateRoot,
+      stagingHome,
+      timings: {
+        prepare_ms: prepareMs,
+        compose_write_ms: composeWriteMs,
+        compose_up_ms: composeUpMs,
+        health_wait_ms: healthWaitMs,
+        total_ms: Date.now() - totalStarted,
+      },
+    };
   } catch (error) {
     await captureCandidateLogs(project, evidenceDir).catch((captureError) => {
       console.error(`could not capture rehearsal container logs: ${captureError}`);

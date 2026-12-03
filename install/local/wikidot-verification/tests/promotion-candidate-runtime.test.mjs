@@ -36,6 +36,7 @@ test("promotion candidate topology uses isolated volumes and only loopback non-4
     assert.equal(service.init, true);
     assert.equal(service.labels["com.rokurolize.wikijump.role"], role);
     assert.equal(service.healthcheck.test.length > 0, true);
+    assert.equal(service.healthcheck.start_interval, "500ms");
   }
 });
 
