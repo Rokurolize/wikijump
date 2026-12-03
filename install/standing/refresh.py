@@ -156,6 +156,23 @@ def expected_compiled_generator(source_root: Path) -> str:
     versions = {package.get("version") for package in packages}
     if len(versions) != 1 or not all(isinstance(version, str) and version for version in versions):
         raise ValueError("deepwell/Cargo.lock must contain exactly one FTML package version")
+    commits = set()
+    for package in packages:
+        source_field = package.get("source")
+        fragment = (
+            source_field.rsplit("#", 1)[-1]
+            if isinstance(source_field, str) and "#" in source_field
+            else ""
+        )
+        if len(fragment) != 40 or not all(
+            character in "0123456789abcdef" for character in fragment
+        ):
+            raise ValueError(
+                "deepwell/Cargo.lock must pin FTML to a full git commit in its source"
+            )
+        commits.add(fragment)
+    if len(commits) != 1:
+        raise ValueError("deepwell/Cargo.lock must contain exactly one FTML git commit")
     source = (
         source_root / "deepwell" / "src" / "services" / "render" / "generator.rs"
     ).read_text(encoding="utf-8")
@@ -164,7 +181,10 @@ def expected_compiled_generator(source_root: Path) -> str:
     )
     if len(epochs) != 1:
         raise ValueError("Deepwell renderer source must contain exactly one renderer epoch")
-    return f"ftml v{versions.pop()}; deepwell-render/v{epochs.pop()}"
+    return (
+        f"ftml v{versions.pop()}; ftml-git/{commits.pop()}; "
+        f"deepwell-render/v{epochs.pop()}"
+    )
 
 
 def wait_for_health(
