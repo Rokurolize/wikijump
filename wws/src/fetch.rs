@@ -347,11 +347,11 @@ mod tests {
         let state = Arc::get_mut(state).expect("test state should have one owner");
         let files_bucket = state
             .s3_files_bucket
-            .set_proxy(reqwest::Proxy::custom(|_| None::<reqwest::Url>))
+            .set_proxy(reqwest_s3::Proxy::custom(|_| None::<reqwest_s3::Url>))
             .unwrap();
         let tblocks_bucket = state
             .s3_tblocks_bucket
-            .set_proxy(reqwest::Proxy::custom(|_| None::<reqwest::Url>))
+            .set_proxy(reqwest_s3::Proxy::custom(|_| None::<reqwest_s3::Url>))
             .unwrap();
         *state.s3_files_bucket = files_bucket;
         *state.s3_tblocks_bucket = tblocks_bucket;
