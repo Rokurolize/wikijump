@@ -254,7 +254,7 @@ jobs:
           pnpm test:unit
 
       - name: Configure the runner's git identity
-        if: steps.plan.outputs.verification == '1'
+        if: steps.plan.outputs.verification == '1' || steps.plan.outputs.policy == '1'
         run: |
           # Same ambient precondition as the local environment: without
           # a git identity, git's ident heuristic resolves the machine's
