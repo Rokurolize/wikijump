@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24.22.1-alpine@sha256:6a1c190e17215d844926b0677f4bf87273ff7d5e54db06d3b5b5863ab0b09a3d AS prod-deps
+FROM node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS prod-deps
 
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 RUN apk add --no-cache curl && \
-    npm install --global pnpm@11.10.0
+    npm install --global pnpm@12.26.0
 RUN mkdir /app
 WORKDIR /app
 COPY framerail/package.json framerail/pnpm-lock.yaml framerail/pnpm-workspace.yaml framerail/.npmrc ./
@@ -12,7 +12,7 @@ COPY framerail/patches ./patches
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
     pnpm install --frozen-lockfile --prod
 
-FROM node:24.22.1-alpine@sha256:6a1c190e17215d844926b0677f4bf87273ff7d5e54db06d3b5b5863ab0b09a3d AS build
+FROM node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS build
 
 # SvelteKit materializes CSP and CSRF options while `pnpm build` runs; standing may pass `local` for CSP only.
 ARG FRAMERAIL_ENV=prod
@@ -22,7 +22,7 @@ ENV FRAMERAIL_CSRF_CHECK_ORIGIN=${FRAMERAIL_CSRF_CHECK_ORIGIN}
 
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 RUN apk add --no-cache curl && \
-    npm install --global pnpm@11.10.0
+    npm install --global pnpm@12.26.0
 RUN mkdir /app
 WORKDIR /app
 COPY framerail/package.json framerail/pnpm-lock.yaml framerail/pnpm-workspace.yaml framerail/.npmrc ./
@@ -41,7 +41,7 @@ RUN \
     mv build/client /out/client-static && \
     mv build/handler.js build/index.js build/adapter-node.js /out/
 
-FROM node:24.22.1-alpine@sha256:6a1c190e17215d844926b0677f4bf87273ff7d5e54db06d3b5b5863ab0b09a3d
+FROM node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
 
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 RUN apk add --no-cache curl
