@@ -52,7 +52,7 @@ use crate::hash::k12_hash;
 use crate::services::blueprint::BlueprintPageService;
 use crate::services::render::wikitext_may_compose_visibility_sensitive_module;
 use crate::services::view::{
-    VIEWER_SAFE_TIMEOUT_FALLBACK_HTML, viewer_safe_compiled_body,
+    VIEWER_SAFE_TIMEOUT_FALLBACK_HTML, viewer_safe_compiled_body_with_budget,
 };
 
 const MAX_VIEWER_SAFE_PREVIEW_RERENDERS: usize = 8;
@@ -864,7 +864,7 @@ impl RenderService {
                                 PageRevisionService::get_latest(ctx, site_id, page_id)
                                     .await?;
                             Some(
-                                viewer_safe_compiled_body(
+                                viewer_safe_compiled_body_with_budget(
                                     ctx,
                                     site_id,
                                     page_id,
@@ -872,6 +872,7 @@ impl RenderService {
                                     wikitext.as_deref(),
                                     viewer_user_id,
                                     stored_body,
+                                    Some(render_cost_budget.clone()),
                                 )
                                 .await?,
                             )

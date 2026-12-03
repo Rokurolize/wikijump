@@ -127,6 +127,7 @@ mod tests {
             expanded_sha256: String::new(),
             prepared_sha256: String::new(),
             included_page_count: 0,
+            cumulative_expanded_bytes_charged: 0,
             preparation_stages: Vec::new(),
             result: WorkerResult {
                 outcome: ReplayOutcome::Timeout {

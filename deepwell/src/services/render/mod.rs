@@ -123,6 +123,7 @@ pub use self::rate_actions::{
 pub(crate) use self::rate_module::{
     format_score_value, render_disabled_rate_module, replace_rate_modules_with_disabled,
 };
+pub(crate) use self::render_budget::SharedRenderCostBudget;
 pub use self::render_dependency::{
     RenderDependencyClass, RenderDependencyClasses,
     classify_anonymous_render_dependencies, classify_render_dependencies,

@@ -32570,6 +32570,122 @@ async fn members_module_arguments_follow_live_leniency() {
 }
 
 #[tokio::test]
+async fn viewer_safe_preview_rerenders_share_request_expanded_byte_budget() {
+    const COMPONENT_SLUG: &str = "component:fixture-request-budget-cell";
+    const VICTIM_PREFIX: &str = "fixture-request-budget-victim-";
+    const INDEX_SLUG: &str = "fixture-request-budget-index";
+    const INCLUDE_REPEATS: usize = 7;
+    const PREVIEW_ROWS: usize = 8;
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist");
+    let site_id = site.site.site_id;
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        COMPONENT_SLUG,
+        "Request Budget Cell",
+        &format!("REQUEST_BUDGET_CELL\n{}", "x".repeat(80 * 1024)),
+    )
+    .await;
+
+    let victim_source = format!("[[include {COMPONENT_SLUG}]]\n").repeat(INCLUDE_REPEATS);
+    let victims = (0..PREVIEW_ROWS)
+        .map(|index| format!("{VICTIM_PREFIX}{index}"))
+        .collect::<Vec<_>>();
+    for (index, slug) in victims.iter().enumerate() {
+        create_listpages_test_page(
+            &mut runner,
+            site_id,
+            slug,
+            &format!("Request Budget Victim {index}"),
+            &victim_source,
+        )
+        .await;
+    }
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        INDEX_SLUG,
+        "Request Budget Index",
+        "placeholder",
+    )
+    .await;
+
+    let index = run_endpoint!(
+        runner,
+        page_get,
+        json!({"site_id": site_id, "page": INDEX_SLUG}),
+    )
+    .expect("request-budget index should exist");
+    runner.set_request_context(RequestContext {
+        session: None,
+        user_id: Some(ADMIN_USER_ID),
+        site_id: Some(site_id),
+        page_reference: Some(Reference::Slug(Cow::Borrowed(INDEX_SLUG))),
+    });
+    let page_info = PageInfo {
+        page: Cow::Borrowed(INDEX_SLUG),
+        category: None,
+        site: Cow::Borrowed("test"),
+        title: Cow::Borrowed("Request Budget Index"),
+        alt_title: None,
+        score: ScoreValue::Integer(0),
+        tags: Vec::new(),
+        language: Cow::Borrowed("en"),
+    };
+    let page_id = PageId {
+        site_id,
+        category_id: index.page_category_id,
+        page_id: index.page_id,
+    };
+    let module = |slug: &str| {
+        format!(
+            "[[module ListPages fullname=\"{slug}\" separate=\"no\" wrapper=\"no\"]]\n%%preview%%\n[[/module]]\n"
+        )
+    };
+
+    let within_budget = module(&victims[0]);
+    let rendered = RenderService::render_page(
+        runner.context(),
+        within_budget,
+        &page_info,
+        Layout::Wikidot,
+        page_id,
+        UrlArguments::default(),
+    )
+    .await
+    .expect("one viewer-safe preview render remains within the request byte budget");
+    assert_eq!(
+        rendered.html_output.body,
+        r#"<p><span style="white-space: pre-wrap;">REQUEST_BUDGET_CELL...</span></p>"#,
+        "the legitimate sub-budget control must remain byte-identical",
+    );
+
+    let multiplied = victims.iter().map(|slug| module(slug)).collect::<String>();
+    let error = RenderService::render_page(
+        runner.context(),
+        multiplied,
+        &page_info,
+        Layout::Wikidot,
+        page_id,
+        UrlArguments::default(),
+    )
+    .await
+    .expect_err(
+        "independent victim renders must accumulate into the request byte budget",
+    );
+    assert!(
+        format!("{error:?}").contains("render cost budget exhausted"),
+        "the repeated-include multiplication shape must trip the byte budget: {error:?}",
+    );
+
+    runner.teardown().await;
+}
+
+#[tokio::test]
 async fn listpages_expanded_byte_budget_charges_every_selected_content_path() {
     const INDEX_SLUG: &str = "fixture-expanded-budget-index";
     const VICTIM_PREFIX: &str = "fixture-expanded-budget-victim-";

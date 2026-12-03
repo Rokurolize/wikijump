@@ -72,6 +72,7 @@ pub(super) struct RenderPageOptions<'a> {
     pub(super) inflight_include_wikitext: Option<String>,
 
     pub(super) persist_page_artifacts: bool,
+    pub(super) parent_render_cost_budget: Option<SharedRenderCostBudget>,
 
     pub(super) url: UrlArguments<'a>,
 

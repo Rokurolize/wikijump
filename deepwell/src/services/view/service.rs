@@ -1075,6 +1075,7 @@ impl ViewService {
                                 .as_ref()
                                 .map(|session| session.user.user_id),
                             stored_body_html: compiled_body_html,
+                            parent_render_cost_budget: None,
                         },
                     )
                     .await

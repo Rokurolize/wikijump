@@ -29,7 +29,7 @@ use crate::services::page_query::{
     IncludedCategories, OrderBySelector, PageParentSelector, PageQuery,
     PageQueryScoreFilterCache, PageTypeSelector, PaginationSelector, TagCondition,
 };
-use crate::services::view::viewer_safe_compiled_body;
+use crate::services::view::viewer_safe_compiled_body_with_budget;
 use crate::services::{PageRevisionService, ServiceContext, SiteService, TextService};
 use crate::types::Reference;
 use std::borrow::Cow;
@@ -349,7 +349,7 @@ impl RenderService {
                     });
                 }
             };
-            let body_html = viewer_safe_compiled_body(
+            let body_html = viewer_safe_compiled_body_with_budget(
                 ctx,
                 site_id,
                 page.page_id,
@@ -357,6 +357,7 @@ impl RenderService {
                 None,
                 ctx.request().user_id,
                 stored_body_html,
+                Some(render_cost_budget.clone()),
             )
             .await
             .or_raise(|| {
