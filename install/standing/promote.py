@@ -48,6 +48,7 @@ import tempfile
 import threading
 import time
 
+import backup_chain
 import online_backup
 import preflight
 import refresh
@@ -81,11 +82,11 @@ def run(*args: str, cwd: Path | None = None, env: dict[str, str] | None = None) 
 
 def run_logged(
     args: list[str], log: Path, cwd: Path, env: dict[str, str] | None = None,
-    label: str | None = None,
+    label: str | None = None, append: bool = False,
 ) -> str:
     """Run a step, keep its output in the evidence directory, and return
     stdout; a failure names the log."""
-    with log.open("w", encoding="utf-8") as output:
+    with log.open("a" if append else "w", encoding="utf-8") as output:
         result = subprocess.run(
             args, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=output
         )
@@ -446,6 +447,74 @@ def clone_standing_database(volume: str, log: Path, cwd: Path, method: str) -> d
     finally:
         os.unlink(env_file.name)
     return {"method": method}
+
+
+def require_physical_fallback_capacity(evidence: Path, min_free_gib: float, method: str) -> dict[str, object]:
+    db_size = int(_psql_scalar(STANDING_DATABASE, "SELECT pg_database_size(current_database());"))
+    return preflight.check_disk_space_floor(
+        evidence,
+        rehearse=True,
+        db_size_bytes=db_size,
+        min_free_gib=min_free_gib,
+        database_copy=method,
+    )
+
+
+def clone_database_with_fallback(
+    volume: str,
+    log: Path,
+    cwd: Path,
+    evidence: Path,
+    run_id: str,
+    requested: str,
+    fallback: str,
+    min_free_gib: float,
+) -> dict[str, object]:
+    if requested != "backup-chain":
+        return clone_standing_database(volume, log, cwd, requested)
+    chain_error = None
+    try:
+        result = backup_chain.clone_rehearsal_database(
+            volume,
+            run_id,
+            log,
+            cwd,
+            min_free_bytes=int(min_free_gib * preflight.GIB),
+            run_logged=run_logged,
+        )
+        return {**result, "selection": "chain-validated"}
+    except backup_chain.ChainUnavailable as error:
+        chain_error = error
+    selection = backup_chain.select_database_copy_method(requested, fallback, chain_error)
+    require_physical_fallback_capacity(evidence, min_free_gib, str(selection["method"]))
+    result = clone_standing_database(volume, log, cwd, str(selection["method"]))
+    fallback_record = {
+        "status": "rehearsal-database-copy-fallback",
+        "from": selection.get("fallback_from"),
+        "to": selection["method"],
+        "reason": selection.get("fallback_reason"),
+    }
+    print(json.dumps(fallback_record, sort_keys=True), file=sys.stderr, flush=True)
+    return {
+        **result,
+        "selection": "fallback",
+        "fallback_from": selection.get("fallback_from"),
+        "fallback_reason": selection.get("fallback_reason"),
+        "fallback_details": selection.get("fallback_details"),
+    }
+
+
+def reclaim_backup_chain_output(rehearsal_state: dict[str, object], evidence: Path) -> None:
+    database_copy = rehearsal_state.get("database_copy")
+    if not isinstance(database_copy, dict) or database_copy.get("method") != "backup-chain" or database_copy.get("reclaimed"):
+        return
+    result = backup_chain.reclaim_work(
+        str(database_copy["work_path"]),
+        volume=str(database_copy.get("volume") or "") or None,
+    )
+    database_copy["reclaimed"] = True
+    database_copy["reclaim"] = result
+    refresh.atomic_json(evidence / "rehearsal-chain-reclaim.json", result)
 
 
 def text_block_object_keys() -> list[str]:
@@ -1272,9 +1341,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--health-timeout-seconds", type=int, default=600)
     parser.add_argument(
         "--database-copy",
-        choices=("online-parallel", "pg-basebackup"),
+        choices=("backup-chain", "online-parallel", "pg-basebackup"),
+        default="backup-chain",
+        help="rehearsal database copy mechanism",
+    )
+    parser.add_argument(
+        "--database-copy-fallback",
+        choices=("online-parallel", "pg-basebackup", "none"),
         default="online-parallel",
-        help="rehearsal database copy mechanism; pg-basebackup is the fallback selection",
+        help="physical copy used when the backup chain cannot serve; none fails instead",
     )
     parser.add_argument(
         "--min-free-gib",
@@ -1370,13 +1445,39 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
         # volumes (forensics on a failed candidate); the database copy needs
         # an empty target, so always clone into fresh volumes.
         remove_volumes(*rehearsal_volumes.values())
-        with deepwell_paused_for_clone():
-            database_copy = clone_standing_database(
-                rehearsal_volumes["database"], evidence / "rehearsal-clone.log", source_root,
-                args.database_copy,
+        database_copy = None
+        object_copy = None
+        try:
+            with deepwell_paused_for_clone():
+                database_copy = clone_database_with_fallback(
+                    rehearsal_volumes["database"], evidence / "rehearsal-clone.log", source_root,
+                    evidence, evidence.name, args.database_copy, args.database_copy_fallback,
+                    args.min_free_gib,
+                )
+                object_copy = overlay_standing_files(rehearsal_volumes["files"], rehearsal_volumes["files_upper"])
+            result = {
+                "status": "pass",
+                "database_copy": database_copy,
+                "object_copy": object_copy,
+            }
+            refresh.atomic_json(evidence / "rehearsal-clone.json", result)
+            rehearsal_state["database_copy"] = database_copy
+            return {**rehearsal_volumes, "database_copy": database_copy, "object_copy": object_copy}
+        except BaseException as error:
+            refresh.atomic_json(
+                evidence / "rehearsal-clone.json",
+                {
+                    "status": "fail",
+                    "error": str(error),
+                    "database_copy": database_copy,
+                    "object_copy": object_copy,
+                },
             )
-            object_copy = overlay_standing_files(rehearsal_volumes["files"], rehearsal_volumes["files_upper"])
-        return {**rehearsal_volumes, "database_copy": database_copy, "object_copy": object_copy}
+            if database_copy is not None:
+                rehearsal_state["database_copy"] = database_copy
+                if not rehearsal_state["preserve_resources"]:
+                    reclaim_backup_chain_output(rehearsal_state, evidence)
+            raise
 
     with _record_summary():
         reference = browser_reference(args.browser_reference)
@@ -1424,6 +1525,7 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
                 migration_changes=plan["migration_changes"],
                 min_free_gib=args.min_free_gib,
                 database_container=STANDING_DATABASE,
+                database_copy=args.database_copy,
             )
 
         stages.run("preflight", preflight_stage)
@@ -1485,6 +1587,8 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
                 if plan["rehearse"]:
                     pool.shutdown(wait=True)
                     remove_volumes(*rehearsal_volumes.values())
+                    if not rehearsal_state["preserve_resources"]:
+                        reclaim_backup_chain_output(rehearsal_state, evidence)
                 raise
         outcome["reused"] = list(built.get("reused_application_roles") or [])
         try:
@@ -1498,6 +1602,7 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
         finally:
             if plan["rehearse"] and not rehearsal_state["preserve_resources"]:
                 remove_volumes(*rehearsal_volumes.values())
+                reclaim_backup_chain_output(rehearsal_state, evidence)
 
 
 def finish(
@@ -1726,6 +1831,7 @@ def rehearse(
                     env={**os.environ, "DEEPWELL_RPC_TOKEN": "0" * 64},
                 )
             remove_volumes(volumes["files"], volumes["files_upper"], volumes["database"])
+            reclaim_backup_chain_output(rehearsal_state, evidence)
 
 
 def previous_image_identity(container: dict[str, object], runtime_home: Path) -> dict[str, object]:

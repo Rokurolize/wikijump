@@ -114,20 +114,26 @@ def check_standing_containers_ready(
     return len(containers)
 
 
+def physical_rehearsal_required_bytes(db_size_bytes: int) -> int:
+    return 2 * db_size_bytes + 4 * GIB
+
+
 def check_disk_space_floor(
     path: Path,
     *,
     rehearse: bool,
     db_size_bytes: int,
     min_free_gib: float,
+    database_copy: str = "online-parallel",
     disk_usage_fn=shutil.disk_usage,
 ) -> dict[str, int | float]:
-    """Verify sufficient free space on the promotion volume before build and pg_basebackup."""
+    """Verify sufficient free space on the promotion volume before build and clone."""
     free_bytes = int(disk_usage_fn(path).free)
     if min_free_gib <= 0:
         return {"free_gib": round(free_bytes / GIB, 2), "required_gib": 0.0}
     floor_bytes = int(min_free_gib * GIB)
-    required_bytes = max(floor_bytes, 2 * db_size_bytes + 4 * GIB) if rehearse else floor_bytes
+    physical = rehearse and database_copy in ("online-parallel", "pg-basebackup")
+    required_bytes = max(floor_bytes, physical_rehearsal_required_bytes(db_size_bytes)) if physical else floor_bytes
     if free_bytes < required_bytes:
         raise RuntimeError(
             f"insufficient disk space at {path}: {free_bytes / GIB:.2f} GiB free < "
@@ -218,6 +224,7 @@ def run_preflight(
     migration_changes: list[str],
     min_free_gib: float = 10.0,
     database_container: str = "wikijump-standing-database-1",
+    database_copy: str = "online-parallel",
 ) -> dict[str, object]:
     """Run all cheap preflight checks before starting build or rehearsal-clone."""
     check_source_build_inputs_clean(source_root)
@@ -232,6 +239,7 @@ def run_preflight(
         rehearse=rehearse,
         db_size_bytes=db_size_bytes,
         min_free_gib=min_free_gib,
+        database_copy=database_copy,
     )
     return {
         "status": "pass",
