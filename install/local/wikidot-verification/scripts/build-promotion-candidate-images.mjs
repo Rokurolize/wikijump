@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 
 import {execFile as execFileCallback} from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
 import {promisify} from "node:util";
 
 import {runCliIfMain} from "../src/cli-entry.mjs";
@@ -128,10 +131,161 @@ export function promotionImageBuildPlan(sourceRoot, {parallelism, rustBuildCount
   });
 }
 
+export const DEEPWELL_DEPENDENCY_IMAGE_REPOSITORY = "wikijump-deepwell-deps";
+export const DEEPWELL_DEPENDENCY_INPUTS = Object.freeze([
+  "deepwell/Cargo.toml",
+  "deepwell/Cargo.lock",
+  "deepwell/build.rs",
+  "deepwell/relation-impl-derive/Cargo.toml",
+  "install/prod/deepwell/Dockerfile",
+]);
+
+export function deepwellDependencyImageTag(contents, cargoProfile) {
+  const hash = crypto.createHash("sha256");
+  hash.update(cargoProfile);
+  for (const content of contents) hash.update("\0").update(content);
+  return `${DEEPWELL_DEPENDENCY_IMAGE_REPOSITORY}:${hash.digest("hex").slice(0, 32)}`;
+}
+
+async function readDeepwellDependencyInputs(sourceRoot) {
+  return Promise.all(DEEPWELL_DEPENDENCY_INPUTS.map((file) => fs.readFile(path.join(sourceRoot, file), "utf8")));
+}
+
+function cargoProfileFromBuildArgs(buildArgs) {
+  const value = buildArgs.find((arg) => arg.startsWith("CARGO_PROFILE="));
+  return value ? value.slice("CARGO_PROFILE=".length) : "release";
+}
+
+async function dockerImagePresent(reference) {
+  try {
+    await execFile(DOCKER, ["image", "inspect", reference, "--format", "{{json .Id}}"], {maxBuffer: 1024 * 1024});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function tcpPortOpen(port, host) {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, host);
+    socket.setTimeout(500);
+    socket.once("connect", () => { socket.end(); resolve(true); });
+    socket.once("timeout", () => { socket.destroy(); resolve(false); });
+    socket.once("error", () => resolve(false));
+  });
+}
+
+async function resolveSccacheBinary() {
+  if (process.env.SCCACHE_BINARY) return path.resolve(process.env.SCCACHE_BINARY);
+  try {
+    const {stdout} = await execFile("/usr/bin/which", ["sccache"], {encoding: "utf8", maxBuffer: 1024 * 1024});
+    return stdout.trim().split("\n")[0];
+  } catch {
+    return null;
+  }
+}
+
+async function ensureHostSccacheServer(binary) {
+  if (await tcpPortOpen(4226, "127.0.0.1")) return true;
+  try { await execFile(binary, ["--start-server"], {maxBuffer: 1024 * 1024}); } catch {}
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (await tcpPortOpen(4226, "127.0.0.1")) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
+async function dockerBridgeGateway() {
+  const {stdout} = await execFile(DOCKER, ["network", "inspect", "bridge", "--format", "{{json .IPAM.Config}}"], {
+    encoding: "utf8",
+    maxBuffer: 1024 * 1024,
+  });
+  const configs = JSON.parse(stdout);
+  return configs.find((entry) => entry.Gateway)?.Gateway ?? null;
+}
+
+async function startSccacheBridgeProxy() {
+  const gateway = await dockerBridgeGateway();
+  if (!gateway) return null;
+  const sockets = new Set();
+  const server = net.createServer((client) => {
+    sockets.add(client);
+    client.once("close", () => sockets.delete(client));
+    const upstream = net.connect(4226, "127.0.0.1");
+    client.pipe(upstream);
+    upstream.pipe(client);
+    client.once("error", () => upstream.destroy());
+    upstream.once("error", () => client.destroy());
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, gateway, resolve);
+    });
+  } catch {
+    server.close();
+    return null;
+  }
+  return {
+    port: server.address().port,
+    close: () => new Promise((resolve) => {
+      for (const socket of sockets) socket.destroy();
+      server.close(() => resolve());
+    }),
+  };
+}
+
+async function prepareSccacheBuildSupport(temporary) {
+  const binary = await resolveSccacheBinary();
+  const contextDir = path.join(temporary, "sccache-context");
+  await fs.mkdir(contextDir, {recursive: true});
+  const target = path.join(contextDir, "sccache");
+  if (binary) await fs.copyFile(binary, target);
+  else await fs.writeFile(target, "");
+  await fs.chmod(target, 0o755);
+  if (!binary || !(await ensureHostSccacheServer(binary))) return {contextDir, port: null, close: null};
+  const bridge = await startSccacheBridgeProxy();
+  if (!bridge) return {contextDir, port: null, close: null};
+  return {contextDir, port: bridge.port, close: bridge.close};
+}
+
+async function ensureDeepwellDependencyImage({dockerfile, context, build_args: buildArgs}, sccacheSupport) {
+  const cargoProfile = cargoProfileFromBuildArgs(buildArgs);
+  const contents = await readDeepwellDependencyInputs(context);
+  const tag = deepwellDependencyImageTag(contents, cargoProfile);
+  if (await dockerImagePresent(tag)) return tag;
+  const args = [
+    "build",
+    "--target", "deepwell-deps",
+    "--file", dockerfile,
+    "--label", "com.rokurolize.wikijump.owner=promotion-dependency-cache",
+    "--output", "type=image,compression=uncompressed",
+    "--provenance=false",
+    ...(sccacheSupport ? ["--build-context", `wikijump-sccache=${sccacheSupport.contextDir}`] : []),
+    ...buildArgs.flatMap((value) => ["--build-arg", value]),
+    ...(sccacheSupport?.port ? ["--build-arg", `SCCACHE_BRIDGE_PORT=${sccacheSupport.port}`] : []),
+    "--tag", tag,
+    context,
+  ];
+  await execFile(DOCKER, args, {maxBuffer: 64 * 1024 * 1024});
+  if (!(await dockerImagePresent(tag))) fail(`deepwell dependency image ${tag} is not present after its build`);
+  return tag;
+}
+
 async function dockerBuildImage({role, dockerfile, context, build_args: buildArgs}, sourceIdentity, {tag} = {}) {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), `wikijump-candidate-${role}-`));
   const iidfile = path.join(temporary, "iid");
+  let sccacheSupport = null;
   try {
+    sccacheSupport = role === "deepwell" ? await prepareSccacheBuildSupport(temporary) : null;
+    const dependencyImage = role === "deepwell"
+      ? await ensureDeepwellDependencyImage({dockerfile, context, build_args: buildArgs}, sccacheSupport)
+      : null;
+    const effectiveBuildArgs = [
+      ...buildArgs,
+      ...(dependencyImage ? [`DEEPWELL_DEPS_IMAGE=${dependencyImage}`] : []),
+      ...(sccacheSupport?.port ? [`SCCACHE_BRIDGE_PORT=${sccacheSupport.port}`] : []),
+    ];
     const args = [
       "build",
       "--file", dockerfile,
@@ -142,7 +296,8 @@ async function dockerBuildImage({role, dockerfile, context, build_args: buildArg
       "--label", "com.rokurolize.wikijump.profile=production-build",
       "--output", "type=image,compression=uncompressed",
       "--provenance=false",
-      ...buildArgs.flatMap((value) => ["--build-arg", value]),
+      ...(sccacheSupport ? ["--build-context", `wikijump-sccache=${sccacheSupport.contextDir}`] : []),
+      ...effectiveBuildArgs.flatMap((value) => ["--build-arg", value]),
       ...(role === "deepwell" || role === "framerail"
         ? ["--build-arg", `WIKIJUMP_GIT_COMMIT=${sourceIdentity.wikijump_commit}`]
         : []),
@@ -163,6 +318,7 @@ async function dockerBuildImage({role, dockerfile, context, build_args: buildArg
     }
     return {image_id: imageId, os: "linux", architecture: "amd64"};
   } finally {
+    if (typeof sccacheSupport?.close === "function") await sccacheSupport.close();
     await fs.rm(temporary, {recursive: true, force: true});
   }
 }

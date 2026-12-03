@@ -11,6 +11,7 @@ import {
   CANDIDATE_IMAGE_REPOSITORY,
   PROMOTION_IMAGE_ROLES,
   buildPromotionCandidateImages,
+  deepwellDependencyImageTag,
   candidateImageTag,
   promotionCargoBuildJobs,
   promotionImageBuildPlan,
@@ -388,4 +389,47 @@ test("candidate build tags built and relabeled images and verifies all final dig
     /No such image/u,
   );
   await assert.rejects(fs.lstat(missingDir), {code: "ENOENT"});
+});
+
+test("deepwell dependency cache identity covers dependency inputs and profile", () => {
+  const base = deepwellDependencyImageTag(["toml", "lock", "build", "relation", "dockerfile"], "standing");
+  assert.match(base, /^wikijump-deepwell-deps:[0-9a-f]{32}$/u);
+  assert.equal(base, deepwellDependencyImageTag(["toml", "lock", "build", "relation", "dockerfile"], "standing"));
+  assert.notEqual(base, deepwellDependencyImageTag(["toml", "lock2", "build", "relation", "dockerfile"], "standing"));
+  assert.notEqual(base, deepwellDependencyImageTag(["toml", "lock", "build", "relation", "dockerfile"], "release"));
+});
+
+test("the deepwell image bakes dependency artifacts into a reusable builder stage", async () => {
+  const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
+  assert.match(dockerfile, /^FROM debian:trixie-slim@sha256:.+ AS wikijump-sccache$/mu);
+  assert.match(dockerfile, /^RUN cp \/bin\/true \/sccache$/mu);
+  assert.match(dockerfile, /^FROM rust-base AS deepwell-deps$/mu);
+  assert.match(dockerfile, /^ARG DEEPWELL_DEPS_IMAGE=rust-base$/mu);
+  assert.match(dockerfile, /^FROM \$\{DEEPWELL_DEPS_IMAGE\} AS rust$/mu);
+  assert.match(dockerfile, /^COPY \.\/deepwell\/Cargo\.toml \.\/deepwell\/Cargo\.lock \.\/deepwell\/build\.rs \.\/$/mu);
+  assert.match(dockerfile, /cargo build --profile "\$\{CARGO_PROFILE\}" --locked --bin deepwell/u);
+  assert.ok(!dockerfile.includes("id=deepwell-target"));
+  assert.match(dockerfile, /SCCACHE_CLIENT_SIDE=1/u);
+  assert.match(dockerfile, /CARGO_INCREMENTAL=0 RUSTFLAGS/u);
+  assert.match(dockerfile, /cp -al \/usr\/local\/rustup\/toolchains\/nightly-2026-11-30-x86_64-unknown-linux-gnu \/home\/roku\/.rustup\/toolchains\//u);
+  assert.match(dockerfile, /RUSTC=\/home\/roku\/.rustup\/toolchains\/nightly-2026-11-30-x86_64-unknown-linux-gnu\/bin\/rustc/u);
+  assert.match(dockerfile, /CARGO_HOME=\/home\/roku\/.cargo/u);
+  assert.match(dockerfile, /target=\/home\/roku\/.cargo\/registry,sharing=locked/u);
+  const depsIndex = dockerfile.indexOf("FROM rust-base AS deepwell-deps");
+  const depsCargoIndex = dockerfile.indexOf("cargo build --profile", depsIndex);
+  const depsRegistryMountIndex = dockerfile.indexOf("--mount=type=cache,target=/home/roku/.cargo/registry", depsIndex);
+  const sourceIndex = dockerfile.indexOf("COPY ./deepwell /src/deepwell");
+  assert.ok(depsIndex !== -1 && sourceIndex !== -1 && depsIndex < sourceIndex);
+  assert.ok(depsRegistryMountIndex !== -1 && depsRegistryMountIndex < depsCargoIndex);
+  const finalCargoCleanIndex = dockerfile.indexOf("cargo clean --profile", sourceIndex);
+  const finalCargoBuildIndex = dockerfile.indexOf("cargo build --profile", sourceIndex);
+  assert.ok(finalCargoCleanIndex !== -1 && finalCargoCleanIndex < finalCargoBuildIndex);
+});
+
+test("the promotion builder wires the host sccache client context and bridge into deepwell builds", async () => {
+  const script = await fs.readFile(path.join(repositoryRoot, "install/local/wikidot-verification/scripts/build-promotion-candidate-images.mjs"), "utf8");
+  assert.match(script, /--build-context", `wikijump-sccache=/u);
+  assert.match(script, /SCCACHE_BRIDGE_PORT=\$\{sccacheSupport\.port\}/u);
+  assert.match(script, /ensureHostSccacheServer/u);
+  assert.match(script, /startSccacheBridgeProxy/u);
 });

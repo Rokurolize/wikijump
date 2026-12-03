@@ -1,68 +1,83 @@
 # syntax=docker/dockerfile:1
 
-#
-# DEEPWELL build
-#
+FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS wikijump-sccache
 
-# Docker Hub has no dated nightly tag; this digest is the nightly-2026-11-30 image
-# and ships rustup 1.29.3.
-FROM rustlang/rust:nightly@sha256:15b90685d4a55da035d8177aea091b6c85cbb1a7a1a7d08f922e88aca40854c0 AS rust
+RUN cp /bin/true /sccache
+
+FROM rustlang/rust:nightly@sha256:15b90685d4a55da035d8177aea091b6c85cbb1a7a1a7d08f922e88aca40854c0 AS rust-base
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
     update-ca-certificates && \
     rm -rf /var/lib/apt/lists/*
-
-# Install system dependencies
 RUN apt update
-RUN apt install -y build-essential libmagic-dev pkg-config
-
-# Keep migration execution in the immutable standing image.  The runtime
-# wrapper runs this binary before the prebuilt Deepwell server starts.  It does
-# not depend on the Deepwell sources, so it is built before they are copied and
-# a source change reuses this layer.
-#
-# cargo install compiles into a temporary target directory unless one is
-# named, so the sqlx-cli build was repeated from scratch whenever this layer
-# was rebuilt.  A cache mount for the target directory keeps that
-# compilation between builds.
-RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+RUN apt install -y build-essential iproute2 libmagic-dev pkg-config socat
+COPY --from=wikijump-sccache /sccache /usr/local/bin/sccache
+RUN mkdir -p /home/roku/.cargo /home/roku/.rustup/toolchains && \
+    cp -al /usr/local/rustup/toolchains/nightly-2026-11-30-x86_64-unknown-linux-gnu /home/roku/.rustup/toolchains/
+RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
+    --mount=type=cache,target=/home/roku/.cargo/git,sharing=locked \
     --mount=type=cache,target=/tmp/sqlx-target,sharing=locked \
-    CARGO_TARGET_DIR=/tmp/sqlx-target \
+    CARGO_HOME=/home/roku/.cargo CARGO_TARGET_DIR=/tmp/sqlx-target \
     cargo install sqlx-cli --version 0.9.0 --locked \
     --root /tmp/sqlx-root \
     --no-default-features --features rustls,postgres
 
-# Copy source
-RUN mkdir /src
+FROM rust-base AS deepwell-deps
+
+ARG CARGO_PROFILE=release
+ARG CARGO_BUILD_JOBS=
+WORKDIR /src/deepwell
+RUN mkdir -p src relation-impl-derive/src migrations
+COPY ./deepwell/Cargo.toml ./deepwell/Cargo.lock ./deepwell/build.rs ./
+COPY ./deepwell/relation-impl-derive/Cargo.toml ./relation-impl-derive/Cargo.toml
+ARG SCCACHE_BRIDGE_PORT=
+RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
+    --mount=type=cache,target=/home/roku/.cargo/git,sharing=locked \
+    printf '\n' > src/lib.rs; \
+    printf 'fn main() {}\n' > src/main.rs; \
+    printf '\n' > relation-impl-derive/src/lib.rs; \
+    proxy_pid=""; \
+    if [ -n "${SCCACHE_BRIDGE_PORT}" ]; then \
+        gateway="$(ip route | awk '$1 == "default" {print $3; exit}')"; \
+        socat TCP-LISTEN:4226,bind=127.0.0.1,reuseaddr,fork "TCP:${gateway}:${SCCACHE_BRIDGE_PORT}" & \
+        proxy_pid="$!"; \
+    fi; \
+    if [ -n "${proxy_pid}" ]; then \
+        export RUSTC_WRAPPER=/usr/local/bin/sccache SCCACHE_SERVER_PORT=4226 SCCACHE_CLIENT_SIDE=1; \
+    fi; \
+    status=0; \
+    CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-11-30-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell || status="$?"; \
+    if [ -n "${proxy_pid}" ]; then kill "${proxy_pid}" 2>/dev/null || true; fi; \
+    exit "${status}"
+
+ARG DEEPWELL_DEPS_IMAGE=rust-base
+FROM ${DEEPWELL_DEPS_IMAGE} AS rust
+
 COPY ./deepwell /src/deepwell
 WORKDIR /src/deepwell
 
-# Build deepwell server.  The registry and target directory are build caches,
-# so a source change recompiles only what it affects; the binary is copied out
-# of the cache because cache mounts are not part of the image.  Standing
-# promotion builds pass CARGO_PROFILE=standing (see deepwell/Cargo.toml).
-#
-# Only the server binary is built.  The package also carries three helper
-# binaries, and each one pays its own whole-program LTO link, which is the
-# most expensive step of a release build; the image copies none of them.
 ARG CARGO_PROFILE=release
 ARG CARGO_BUILD_JOBS=
-RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,target=/src/deepwell/target,id=deepwell-target,sharing=locked \
-    RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell \
-    && install -D "target/${CARGO_PROFILE}/deepwell" /out/deepwell
+ARG SCCACHE_BRIDGE_PORT=
+RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
+    --mount=type=cache,target=/home/roku/.cargo/git,sharing=locked \
+    proxy_pid=""; \
+    if [ -n "${SCCACHE_BRIDGE_PORT}" ]; then \
+        gateway="$(ip route | awk '$1 == "default" {print $3; exit}')"; \
+        socat TCP-LISTEN:4226,bind=127.0.0.1,reuseaddr,fork "TCP:${gateway}:${SCCACHE_BRIDGE_PORT}" & \
+        proxy_pid="$!"; \
+    fi; \
+    if [ -n "${proxy_pid}" ]; then \
+        export RUSTC_WRAPPER=/usr/local/bin/sccache SCCACHE_SERVER_PORT=4226 SCCACHE_CLIENT_SIDE=1; \
+    fi; \
+    status=0; \
+    CARGO_HOME=/home/roku/.cargo cargo clean --profile "${CARGO_PROFILE}" --package deepwell --package deepwell-relation-impl-derive \
+    && CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-11-30-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell \
+    && install -D "target/${CARGO_PROFILE}/deepwell" /out/deepwell || status="$?"; \
+    if [ -n "${proxy_pid}" ]; then kill "${proxy_pid}" 2>/dev/null || true; fi; \
+    exit "${status}"
 
-#
-# Final image
-#
-
-# Match the pinned Rust builder's Debian 13/trixie libc family.  Deepwell is
-# intentionally shipped dynamically linked because libmagic is a runtime
-# dependency; keeping both stages on the same pinned distribution avoids a
-# hidden builder-to-runtime libc mismatch.
 FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd
 
 ENV LOCALIZATION_PATH="/opt/locales"
@@ -78,8 +93,6 @@ COPY ./install/prod/deepwell/deepwell-start /usr/local/bin/wikijump-deepwell-sta
 COPY ./install/prod/deepwell/health-check.sh /bin/wikijump-health-check
 COPY ./install/prod/deepwell/config.toml /etc/deepwell.toml
 COPY ./locales/fluent /opt/locales/fluent
-# Copy the compiled server binary last so source/commit changes reuse all
-# earlier runtime COPY layers.
 COPY --from=rust /out/deepwell /usr/local/bin/deepwell
 ARG WIKIJUMP_GIT_COMMIT=
 RUN printf '%s' "${WIKIJUMP_GIT_COMMIT}" > /etc/wikijump-git-commit
