@@ -431,8 +431,8 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   assert.ok(!dockerfile.includes("id=deepwell-target"));
   assert.match(dockerfile, /SCCACHE_CLIENT_SIDE=1/u);
   assert.match(dockerfile, /CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS/u);
-  assert.match(dockerfile, /cp -al \/usr\/local\/rustup\/toolchains\/nightly-2026-11-30-x86_64-unknown-linux-gnu \/home\/roku\/.rustup\/toolchains\//u);
-  assert.match(dockerfile, /RUSTC=\/home\/roku\/.rustup\/toolchains\/nightly-2026-11-30-x86_64-unknown-linux-gnu\/bin\/rustc/u);
+  assert.match(dockerfile, /cp -al \/usr\/local\/rustup\/toolchains\/nightly-2026-12-03-x86_64-unknown-linux-gnu \/home\/roku\/.rustup\/toolchains\//u);
+  assert.match(dockerfile, /RUSTC=\/home\/roku\/.rustup\/toolchains\/nightly-2026-12-03-x86_64-unknown-linux-gnu\/bin\/rustc/u);
   assert.match(dockerfile, /CARGO_HOME=\/home\/roku\/.cargo/u);
   assert.match(dockerfile, /target=\/home\/roku\/.cargo\/registry,sharing=locked/u);
   const depsIndex = dockerfile.indexOf("FROM rust-base AS deepwell-deps");
