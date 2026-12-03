@@ -24,7 +24,7 @@ FROM rust-base AS wikijump-sccache
 
 RUN cp /bin/true /sccache
 
-FROM rust-base AS deepwell-artifact
+FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS deepwell-artifact
 
 RUN mkdir -p /artifact
 
