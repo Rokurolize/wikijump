@@ -613,18 +613,41 @@ def deepwell_paused_for_clone():
             )
 
 
-def missing_text_blocks(database_container: str, files_container: str) -> list[str]:
-    """Hosted text blocks the database names but its object store lacks.
+def missing_text_blocks(
+    database_container: str,
+    files_container: str,
+    current_database_container: str = STANDING_DATABASE,
+) -> list[str]:
+    """Hosted text blocks current page revisions reference but the store lacks.
 
-    Each key is checked as a stored object directory in the bucket; the
-    object store image has a shell but no find."""
-    keys = psql(database_container, "SELECT s3_filename FROM text_block ORDER BY 1")
+    The cloned database can name blocks a newer standing render has already
+    superseded: a replacement uploads fresh objects, commits fresh rows, and
+    only then deletes the old objects, so a superseded key is legitimately
+    absent everywhere and no current render needs it. Only keys standing's
+    own text_block rows still name are required of the rehearsal store; the
+    rest are noted as superseded and skipped. Each required key is checked
+    as a stored object directory in the bucket; the object store image has
+    a shell but no find."""
+    named = psql(database_container, "SELECT s3_filename FROM text_block ORDER BY 1").split()
+    current = set(
+        psql(current_database_container, "SELECT s3_filename FROM text_block ORDER BY 1").split()
+    )
+    required = [key for key in named if key in current]
+    superseded = [key for key in named if key not in current]
+    if superseded:
+        print(
+            "rehearsal text blocks superseded on standing and not required: "
+            f"{len(superseded)}, e.g. {', '.join(superseded[:5])}",
+            flush=True,
+        )
+    if not required:
+        return []
     return subprocess.run(
         [
             "docker", "exec", "-i", files_container, "sh", "-c",
             f'while IFS= read -r key; do [ -f "/data/{TEXT_BLOCKS_BUCKET}/$key/xl.meta" ] || echo "$key"; done',
         ],
-        input=keys, check=True, text=True, capture_output=True,
+        input="\n".join(required) + "\n", check=True, text=True, capture_output=True,
     ).stdout.split()
 
 
