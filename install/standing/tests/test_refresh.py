@@ -696,7 +696,10 @@ class RefreshStandingTest(unittest.TestCase):
             cargo = root / "deepwell" / "Cargo.lock"
             cargo.parent.mkdir(parents=True)
             cargo.write_text(
-                '[[package]]\nname = "ftml"\nversion = "1.2.3+test"\n',
+                '[[package]]\nname = "ftml"\nversion = "1.2.3+test"\n'
+                'source = "git+https://example.invalid/ftml'
+                '?rev=0123456789abcdef0123456789abcdef01234567'
+                '#0123456789abcdef0123456789abcdef01234567"\n',
                 encoding="utf-8",
             )
             generator = root / "deepwell" / "src" / "services" / "render" / "generator.rs"
@@ -707,8 +710,28 @@ class RefreshStandingTest(unittest.TestCase):
             )
             self.assertEqual(
                 REFRESH.expected_compiled_generator(root),
-                "ftml v1.2.3+test; deepwell-render/v17",
+                "ftml v1.2.3+test; "
+                "ftml-git/0123456789abcdef0123456789abcdef01234567; "
+                "deepwell-render/v17",
             )
+
+    def test_expected_compiled_generator_requires_a_full_commit_pin(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir)
+            cargo = root / "deepwell" / "Cargo.lock"
+            cargo.parent.mkdir(parents=True)
+            cargo.write_text(
+                '[[package]]\nname = "ftml"\nversion = "1.2.3+test"\n',
+                encoding="utf-8",
+            )
+            generator = root / "deepwell" / "src" / "services" / "render" / "generator.rs"
+            generator.parent.mkdir(parents=True)
+            generator.write_text(
+                "pub(crate) const DEEPWELL_RENDERER_EPOCH: u32 = 17;\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                REFRESH.expected_compiled_generator(root)
 
     def test_standing_deepwell_migrations_are_explicit_in_the_image(self) -> None:
         dockerfile = (SCRIPT.parents[1] / "prod/deepwell/Dockerfile").read_text(
