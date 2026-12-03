@@ -488,7 +488,7 @@ test("deepwell leaf artifact identity covers source tree dependency image and pr
 
 test("the deepwell image verifies keyed prebuilt artifacts before using them", async () => {
   const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
-  assert.match(dockerfile, /^FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS deepwell-artifact$/mu);
+  assert.match(dockerfile, /^FROM debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d AS deepwell-artifact$/mu);
   assert.match(dockerfile, /^COPY --from=deepwell-artifact \/artifact \/prebuilt-artifact$/mu);
   assert.match(dockerfile, /^ARG DEEPWELL_ARTIFACT_KEY=$/mu);
   assert.match(dockerfile, /deepwell artifact key mismatch/u);

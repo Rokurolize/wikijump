@@ -36,7 +36,7 @@ RUN cargo build --release --bin deepwell
 # Final image
 #
 
-FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd
+FROM debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
 
 ENV LOCALIZATION_PATH="/opt/locales"
 
