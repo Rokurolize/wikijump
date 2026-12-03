@@ -605,3 +605,11 @@ test("the promotion sccache daemon uses raw-object transport instead of unusable
   assert.match(script, /net\.connect\(SCCACHE_PROMOTION_SERVER_PORT, "127\.0\.0\.1"\)/u);
   assert.doesNotMatch(script, /net\.connect\(4226, "127\.0\.0\.1"\)/u);
 });
+
+
+test("artifact prepay uses the production Deepwell image build path", async () => {
+  const script = await fs.readFile(path.join(repositoryRoot, "install/local/wikidot-verification/scripts/build-promotion-candidate-images.mjs"), "utf8");
+  assert.match(script, /prepayDeepwellLeafArtifact/u);
+  assert.match(script, /dockerBuildImage\(entry, sourceIdentity/u);
+  assert.match(script, /prepay-deepwell-artifact/u);
+})

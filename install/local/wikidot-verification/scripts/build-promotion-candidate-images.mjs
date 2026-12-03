@@ -650,6 +650,15 @@ export async function buildApplicationImages(sourceRoot, {buildImage = dockerBui
   return Object.fromEntries(plan.map(({role}, index) => [role, images[index].image_id]));
 }
 
+export async function prepayDeepwellLeafArtifact({sourceRoot, sourceIdentity}) {
+  const entry = promotionImageBuildPlan(sourceRoot).find(({role}) => role === "deepwell");
+  const image = await dockerBuildImage(entry, sourceIdentity, {});
+  return {
+    image_id: image.image_id,
+    artifact: image.artifact ?? null,
+  };
+}
+
 export async function buildPromotionCandidateImages({
   sourceRoot,
   outputDir,
@@ -745,14 +754,23 @@ export async function buildPromotionCandidateImages({
 
 function parseArgs(argv) {
   const args = {};
-  for (let index = 0; index < argv.length; index += 2) {
+  for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     const name = flag?.startsWith("--") ? flag.slice(2) : "";
+    if (name === "prepay-deepwell-artifact") {
+      if (Object.hasOwn(args, name)) fail(`unknown or duplicate option: ${flag}`);
+      args[name] = true;
+      continue;
+    }
     const value = argv[index + 1];
     if (!["source-root", "output-dir", "run-id", "reuse-runtime-home", "relabel-reuse"].includes(name) || Object.hasOwn(args, name) || !value || value.startsWith("--")) fail(`unknown or duplicate option: ${flag}`);
     args[name] = value;
+    index += 1;
   }
-  for (const name of ["source-root", "output-dir", "run-id"]) if (!args[name]) fail(`--${name} is required`);
+  if (!args["source-root"]) fail("--source-root is required");
+  if (!args["prepay-deepwell-artifact"]) {
+    for (const name of ["output-dir", "run-id"]) if (!args[name]) fail(`--${name} is required`);
+  }
   return args;
 }
 
@@ -760,6 +778,11 @@ export async function main(argv, {stdout = console.log} = {}) {
   const args = parseArgs(argv);
   const sourceRoot = path.resolve(args["source-root"]);
   const sourceIdentity = await promotionSourceIdentity(sourceRoot);
+  if (args["prepay-deepwell-artifact"]) {
+    const result = await prepayDeepwellLeafArtifact({sourceRoot, sourceIdentity});
+    stdout(JSON.stringify(result));
+    return 0;
+  }
   const relabelRoles = args["relabel-reuse"]
     ? args["relabel-reuse"].split(",").map((r) => r.trim()).filter(Boolean)
     : [];
