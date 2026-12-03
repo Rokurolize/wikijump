@@ -44,7 +44,6 @@ extern crate str_macro;
 #[macro_use]
 mod macros;
 
-
 pub mod models;
 
 #[cfg(feature = "watch")]

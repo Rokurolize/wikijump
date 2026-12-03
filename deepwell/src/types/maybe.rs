@@ -91,7 +91,7 @@ impl<T> From<Maybe<T>> for Option<T> {
 }
 
 #[test]
-fn serde() {
+fn serde_maybe() {
     use serde_json::json;
 
     #[derive(Serialize, Deserialize, Debug)]
