@@ -187,10 +187,16 @@ async function resolveSccacheBinary() {
 
 const SCCACHE_PROMOTION_SERVER_PORT = 47226;
 
+function promotionSccacheCacheDir() {
+  const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+  return path.join(cacheHome, "wikijump-promotion-sccache");
+}
+
 function sccacheServerEnv() {
   return {
     ...process.env,
     SCCACHE_SERVER_PORT: String(SCCACHE_PROMOTION_SERVER_PORT),
+    SCCACHE_DIR: promotionSccacheCacheDir(),
     SCCACHE_MULTILEVEL_CHAIN: "disk",
   };
 }
