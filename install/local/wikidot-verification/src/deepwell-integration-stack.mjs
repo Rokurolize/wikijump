@@ -243,8 +243,8 @@ async function provisionStack(callback, {
       "-e", "POSTGRES_DB=wikijump",
       "-e", "POSTGRES_USER=wikijump",
       "-e", "POSTGRES_PASSWORD=wikijump",
-      "-e", "POSTGRES_HOST_AUTH_METHOD=md5",
-      "-e", "POSTGRES_INITDB_ARGS=--locale en_US.UTF-8",
+      "-e", "POSTGRES_HOST_AUTH_METHOD=scram-sha-256",
+      "-e", "POSTGRES_INITDB_ARGS=--locale en_US.UTF-8 --set password_encryption=scram-sha-256",
       "-p", "127.0.0.1::5432",
       images.database,
     ], {capture: true});
