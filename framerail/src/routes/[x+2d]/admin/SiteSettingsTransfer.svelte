@@ -58,12 +58,13 @@
     }
   }
 
-  function exportHref(): string {
-    const base = resolve("-/admin/site-settings-export")
+  function exportHref() {
     const params = new SvelteURLSearchParams()
     for (const category of exportCategories) params.append("category", category)
     const query = params.toString()
-    return query ? `${base}?${query}` : base
+    return resolve(
+      query ? `-/admin/site-settings-export?${query}` : "-/admin/site-settings-export"
+    )
   }
 
   async function onFileChange(event: Event) {

@@ -524,9 +524,9 @@
         {@html defaultMissingMessage}
         <ul id="create-it-now-link">
           <li>
-            <a href={resolve(`${missingPageSlug}/edit/true`)} onclick={startCreate}
-              >Create page</a
-            >
+            <a href={resolve(`${missingPageSlug}/edit/true`)} onclick={startCreate}>
+              Create page
+            </a>
           </li>
         </ul>
       </div>
@@ -658,12 +658,17 @@
                 bind:group={$restoreForm.pageId}
               />
               <label for={`restore-page-id-${deletedPage.page_id}`}>
-                <span class="page-restore-title">{deletedPage.title}</span
-                >{#if deletedPage.alt_title}&nbsp;-&nbsp;<span
-                    class="page-restore-alt-title">{deletedPage.alt_title}</span
-                  >{/if} (<span class="page-restore-rating"
-                  >{(deletedPage.rating > 0 ? "+" : "") + deletedPage.rating}</span
-                >) - {errorData.internationalization?.["wiki-page-deleted"]?.replace(
+                <span class="page-restore-title">
+                  {deletedPage.title}
+                </span>{#if deletedPage.alt_title}&nbsp;-&nbsp;<span
+                    class="page-restore-alt-title"
+                  >
+                    {deletedPage.alt_title}
+                  </span>{/if} (<span class="page-restore-rating">
+                  {(deletedPage.rating > 0 ? "+" : "") + deletedPage.rating}
+                </span>) - {errorData.internationalization?.[
+                  "wiki-page-deleted"
+                ]?.replace(
                   "{$datetime}",
                   new Date(deletedPage.page_deleted_at).toLocaleString()
                 )}

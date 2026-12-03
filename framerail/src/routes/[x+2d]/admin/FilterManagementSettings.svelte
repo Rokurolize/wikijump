@@ -122,9 +122,9 @@
         <input id="filter-regex-create" name="regex" required maxlength="4096" />
       </div>
       <div class="form-group">
-        <label for="filter-description-create"
-          >{label("admin-filters.description-label")}</label
-        >
+        <label for="filter-description-create">
+          {label("admin-filters.description-label")}
+        </label>
         <input id="filter-description-create" name="description" maxlength="4096" />
       </div>
       <div class="form-group">
@@ -142,9 +142,9 @@
         </select>
       </div>
       <div class="form-group">
-        <label for="filter-public-reason-create"
-          >{label("admin-filters.public-reason")}</label
-        >
+        <label for="filter-public-reason-create">
+          {label("admin-filters.public-reason")}
+        </label>
         <input id="filter-public-reason-create" name="publicReason" maxlength="300" />
       </div>
       <fieldset>
@@ -161,9 +161,9 @@
         {label("admin-filters.case-sensitive")}
       </label>
       <div class="action-row">
-        <button class="btn btn-primary" type="submit"
-          >{label("admin-filters.create")}</button
-        >
+        <button class="btn btn-primary" type="submit">
+          {label("admin-filters.create")}
+        </button>
       </div>
     </form>
 
@@ -196,27 +196,27 @@
                       : label("admin-filters.deleted")}
                   </div>
                 </td>
-                <td
-                  >{label(
+                <td>
+                  {label(
                     rule.match_kind === "substring"
                       ? "admin-filters.match-kind-substring"
                       : "admin-filters.match-kind-regex"
-                  )}</td
-                >
-                <td
-                  >{label(
+                  )}
+                </td>
+                <td>
+                  {label(
                     rule.severity === "flag"
                       ? "admin-filters.severity-flag"
                       : "admin-filters.severity-block"
-                  )}</td
-                >
-                <td
-                  >{typesFor(rule)
+                  )}
+                </td>
+                <td>
+                  {typesFor(rule)
                     .map((type) =>
                       label(`admin-filters.${type.toLowerCase()}` as FilterLabelKey)
                     )
-                    .join(", ")}</td
-                >
+                    .join(", ")}
+                </td>
                 <td>{rule.description ?? ""}</td>
                 <td>
                   <details>
@@ -253,25 +253,26 @@
                       <label>
                         {label("admin-filters.match-kind")}
                         <select name="matchKind">
-                          <option value="regex" selected={rule.match_kind === "regex"}
-                            >{label("admin-filters.match-kind-regex")}</option
-                          >
+                          <option value="regex" selected={rule.match_kind === "regex"}>
+                            {label("admin-filters.match-kind-regex")}
+                          </option>
                           <option
                             value="substring"
                             selected={rule.match_kind === "substring"}
-                            >{label("admin-filters.match-kind-substring")}</option
                           >
+                            {label("admin-filters.match-kind-substring")}
+                          </option>
                         </select>
                       </label>
                       <label>
                         {label("admin-filters.severity")}
                         <select name="severity">
-                          <option value="block" selected={rule.severity === "block"}
-                            >{label("admin-filters.severity-block")}</option
-                          >
-                          <option value="flag" selected={rule.severity === "flag"}
-                            >{label("admin-filters.severity-flag")}</option
-                          >
+                          <option value="block" selected={rule.severity === "block"}>
+                            {label("admin-filters.severity-block")}
+                          </option>
+                          <option value="flag" selected={rule.severity === "flag"}>
+                            {label("admin-filters.severity-flag")}
+                          </option>
                         </select>
                       </label>
                       <label>
@@ -305,9 +306,9 @@
                         />
                         {label("admin-filters.case-sensitive")}
                       </label>
-                      <button class="btn btn-primary" type="submit"
-                        >{label("admin-filters.update")}</button
-                      >
+                      <button class="btn btn-primary" type="submit">
+                        {label("admin-filters.update")}
+                      </button>
                     </form>
                   </details>
                   <form

@@ -120,9 +120,9 @@
       </div>
 
       <div class="form-group">
-        <label for="platform-registration-challenge"
-          >Registration challenge override</label
-        >
+        <label for="platform-registration-challenge">
+          Registration challenge override
+        </label>
         <select
           id="platform-registration-challenge"
           name="registrationChallengeRequiredMode"
@@ -202,8 +202,9 @@
       </div>
 
       <div class="form-group">
-        <label for="passcode-max-uses">Max uses (blank = unlimited, 1 = single-use)</label
-        >
+        <label for="passcode-max-uses">
+          Max uses (blank = unlimited, 1 = single-use)
+        </label>
         <input
           id="passcode-max-uses"
           name="maxUses"
@@ -215,9 +216,9 @@
       </div>
 
       <div class="form-group">
-        <label for="passcode-custom"
-          >Custom passcode (optional, auto-generated if blank)</label
-        >
+        <label for="passcode-custom">
+          Custom passcode (optional, auto-generated if blank)
+        </label>
         <input
           id="passcode-custom"
           name="passcode"
@@ -250,9 +251,9 @@
             <tr>
               <td>#{item.passcode_id}</td>
               <td>{item.label ?? "—"}</td>
-              <td
-                >{item.use_count}{item.max_uses !== null ? ` / ${item.max_uses}` : ""}</td
-              >
+              <td>
+                {item.use_count}{item.max_uses !== null ? ` / ${item.max_uses}` : ""}
+              </td>
               <td>{item.expires_at}</td>
               <td>{passcodeStatus(item)}</td>
               <td>

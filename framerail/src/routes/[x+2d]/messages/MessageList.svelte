@@ -38,11 +38,11 @@
               </span>
             {/if}
           </td>
-          <td
-            >{message.sender.user_name ??
+          <td>
+            {message.sender.user_name ??
               message.sender.user_slug ??
-              message.sender.user_id}</td
-          >
+              message.sender.user_id}
+          </td>
           <td>
             {message.recipients
               .map(

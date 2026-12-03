@@ -93,18 +93,18 @@
           <p id="model-message-extra" class="modal-message-extra">
             {errorExtraMessage}{#if inlineAction}
               <!-- eslint-disable-next-line svelte/no-useless-mustaches, svelte/no-navigation-without-resolve -- popup action hrefs may be external or pre-resolved -->
-              {" "}<a bind:this={actionLink} href={inlineAction.href}
-                >{inlineAction.label}</a
-              >
+              {" "}<a bind:this={actionLink} href={inlineAction.href}>
+                {inlineAction.label}
+              </a>
             {/if}
           </p>
         {/if}
         {#if errorPopupState.current.actionLink && !inlineAction}
           <p class="modal-action-link">
             <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- popup action hrefs may be external or pre-resolved -->
-            <a bind:this={actionLink} href={errorPopupState.current.actionLink.href}
-              >{errorPopupState.current.actionLink.label}</a
-            >
+            <a bind:this={actionLink} href={errorPopupState.current.actionLink.href}>
+              {errorPopupState.current.actionLink.label}
+            </a>
           </p>
         {/if}
       </div>
@@ -117,10 +117,11 @@
           onkeydown={escKeydown}
           role="button"
           tabindex="0"
-          >{errorPopupState.current.closeLabel ??
-            page.data?.internationalization?.close ??
-            page.error?.internationalization?.close}</a
         >
+          {errorPopupState.current.closeLabel ??
+            page.data?.internationalization?.close ??
+            page.error?.internationalization?.close}
+        </a>
       </div>
     </div>
   </div>

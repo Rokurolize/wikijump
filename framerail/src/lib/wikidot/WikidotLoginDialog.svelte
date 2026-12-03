@@ -122,17 +122,20 @@
         <a
           href={`${resolve("-/login")}?return=${encodeURIComponent(
             page.url.pathname + page.url.search
-          )}`}>{labels.signInPage}</a
+          )}`}
         >
+          {labels.signInPage}
+        </a>
         <!-- eslint-enable svelte/no-navigation-without-resolve -->
       </p>
     {/if}
     <div class="action-row">
-      <button class="button-cancel" type="button" onclick={cancel}>{labels.cancel}</button
-      >
-      <button class="button-login" type="submit" disabled={pending}
-        >{labels.submit}</button
-      >
+      <button class="button-cancel" type="button" onclick={cancel}>
+        {labels.cancel}
+      </button>
+      <button class="button-login" type="submit" disabled={pending}>
+        {labels.submit}
+      </button>
     </div>
   </form>
 </dialog>

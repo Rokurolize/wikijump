@@ -114,12 +114,9 @@
           {@const uploaded = fileUploadDate(earliest.created_at)}
           <tr>
             <td>{text("wiki-page-file-info.uploaded-by", "Uploaded by:")}</td>
-            <td
-              ><WikidotRevisionAuthor
-                author={earliest.author}
-                userId={earliest.user_id}
-              /></td
-            >
+            <td>
+              <WikidotRevisionAuthor author={earliest.author} userId={earliest.user_id} />
+            </td>
           </tr>
           <tr>
             <td>{text("wiki-page-file-info.upload-date", "Upload date:")}</td>

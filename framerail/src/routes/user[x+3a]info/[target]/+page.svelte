@@ -35,8 +35,10 @@
               onclick={(event) => {
                 event.preventDefault()
                 tabState = selectUserInfoTab(tabState, tab.id)
-              }}>{tab.label}</a
+              }}
             >
+              {tab.label}
+            </a>
           </li>
         {/each}
       </ul>
@@ -184,9 +186,11 @@
         If you think this user violates wikidot.com <a
           href="https://www.wikidot.com/legal:terms-of-service"
           target="_blank"
-          rel="noopener noreferrer">Terms of Service</a
-        >, posts objectionable content, may offend by his/her actions etc., you can flag
-        him/her as abusive.
+          rel="noopener noreferrer"
+        >
+          Terms of Service
+        </a>, posts objectionable content, may offend by his/her actions etc., you can
+        flag him/her as abusive.
         <br /><br />
         No user will be automatically blocked, banned nor removed but the responsible authorities
         will be notified about the user and (if necessary) take some action.
@@ -197,16 +201,16 @@
         <input type="hidden" name="targetUserId" value={reportTarget.userId} />
         <p id="flag-user-options-flag" style:text-align="center">
           <span class="flag-user-ok btn btn-success">This user is OK</span>
-          <button class="flag-user-abusive btn btn-default" type="submit"
-            >This user is abusive</button
-          >
+          <button class="flag-user-abusive btn btn-default" type="submit">
+            This user is abusive
+          </button>
         </p>
       </form>
     </div>
     <div class="button-bar">
-      <button type="button" onclick={() => (reportDialogOpen = false)}
-        >Close this window</button
-      >
+      <button type="button" onclick={() => (reportDialogOpen = false)}>
+        Close this window
+      </button>
     </div>
   </div>
 {/if}

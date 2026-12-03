@@ -257,12 +257,16 @@
       {data.internationalization?.["register.legal-notice"]}<a
         class="register-legal-link"
         href={data.legalDestinations.termsOfService}
-        rel="external">{data.internationalization?.["register.legal-terms"]}</a
-      >{data.internationalization?.["register.legal-conjunction"]}<a
+        rel="external"
+      >
+        {data.internationalization?.["register.legal-terms"]}
+      </a>{data.internationalization?.["register.legal-conjunction"]}<a
         class="register-legal-link"
         href={data.legalDestinations.privacyPolicy}
-        rel="external">{data.internationalization?.["register.legal-privacy"]}</a
-      >{data.internationalization?.["register.legal-suffix"]}
+        rel="external"
+      >
+        {data.internationalization?.["register.legal-privacy"]}
+      </a>{data.internationalization?.["register.legal-suffix"]}
     </p>
 
     <div class="action-row auth-actions">

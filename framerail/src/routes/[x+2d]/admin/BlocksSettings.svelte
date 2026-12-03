@@ -199,9 +199,9 @@
         <form class="editor" action="?/blockSet" method="POST">
           <input name="siteId" type="hidden" value={data.site.site_id} />
           <input name="userId" type="hidden" value={lookupUser.user_id} />
-          <label class="control-label" for="block-reason"
-            >{label("admin-blocks.reason")}</label
-          >
+          <label class="control-label" for="block-reason">
+            {label("admin-blocks.reason")}
+          </label>
           <input
             id="block-reason"
             class="text"
@@ -210,9 +210,9 @@
             maxlength="200"
             required
           />
-          <label class="control-label" for="block-private-reason"
-            >{label("admin-blocks.private-reason")}</label
-          >
+          <label class="control-label" for="block-private-reason">
+            {label("admin-blocks.private-reason")}
+          </label>
           <input
             id="block-private-reason"
             class="text"
@@ -253,9 +253,9 @@
         maxlength="200"
         required
       />
-      <label class="control-label" for="batch-block-private-reason"
-        >{label("admin-blocks.private-reason")}</label
-      >
+      <label class="control-label" for="batch-block-private-reason">
+        {label("admin-blocks.private-reason")}
+      </label>
       <input
         id="batch-block-private-reason"
         class="text"

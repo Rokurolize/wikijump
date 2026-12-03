@@ -470,8 +470,10 @@
                 data-id={detail.page_id}
                 fill="none"
                 x={scaleOffset(detail.x ?? 0) - 3}
-                y={scaleOffset(maxY)}>{detail.title || detail.slug}</text
-              ><rect
+                y={scaleOffset(maxY)}
+              >
+                {detail.title || detail.slug}
+              </text><rect
                 fill="transparent"
                 height={scaleOffset(maxY + 0.5)}
                 stroke="none"
@@ -492,8 +494,10 @@
               data-id={detail.page_id}
               fill="currentColor"
               x={scaleOffset(detail.x ?? 0) - 3}
-              y={scaleOffset(maxY)}>{detail.title || detail.slug}</text
+              y={scaleOffset(maxY)}
             >
+              {detail.title || detail.slug}
+            </text>
           {/if}
           <path
             d={`M ${scaleOffset((detail.x ?? 0) - 0.5)} 0

@@ -110,9 +110,9 @@
         ></textarea>
       {/if}
 
-      <button id="sm-appearance-save" class="btn btn-primary" type="submit"
-        >Save Changes</button
-      >
+      <button id="sm-appearance-save" class="btn btn-primary" type="submit">
+        Save Changes
+      </button>
     </form>
   {:else}
     <p>No page categories are available.</p>

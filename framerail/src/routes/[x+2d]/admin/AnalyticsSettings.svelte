@@ -75,8 +75,8 @@
         />
       </div>
     </div>
-    <button id="sm-ganalytics-save" class="btn btn-primary" type="submit"
-      >Save changes</button
-    >
+    <button id="sm-ganalytics-save" class="btn btn-primary" type="submit">
+      Save changes
+    </button>
   </form>
 </section>

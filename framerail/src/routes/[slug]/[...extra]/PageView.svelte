@@ -645,8 +645,10 @@
         type="button"
         class="content-warning-dismiss"
         aria-label={data.internationalization?.["wiki-page-content-warning-dismiss"]}
-        onclick={() => (contentWarningDismissed = true)}>×</button
+        onclick={() => (contentWarningDismissed = true)}
       >
+        ×
+      </button>
     </div>
   {/if}
 
@@ -702,8 +704,10 @@
         {#if data.wikidot_page_info_date}
           {data.wikidot_page_info_date.prefix}<span
             class={data.wikidot_page_info_date.className}
-            style:display="inline">{data.wikidot_page_info_date.text}</span
+            style:display="inline"
           >
+            {data.wikidot_page_info_date.text}
+          </span>
         {:else if data.wikidot_page_info}
           {data.wikidot_page_info}
         {:else}
@@ -725,8 +729,10 @@
         {#if data.wikidot_page_info_date}
           {data.wikidot_page_info_date.prefix}<span
             class={data.wikidot_page_info_date.className}
-            style:display="inline">{data.wikidot_page_info_date.text}</span
+            style:display="inline"
           >
+            {data.wikidot_page_info_date.text}
+          </span>
         {:else if data.wikidot_page_info}
           {data.wikidot_page_info}
         {:else}
@@ -739,9 +745,9 @@
           <!-- svelte-ignore a11y_invalid_attribute -->
           <a href="javascript:;">{wikidotPageWatch.label}</a>
           <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- Wikidot help link, external -->
-          [<a href={wikidotPageWatch.helpHref} rel="noopener noreferrer" target="_blank"
-            >{wikidotPageWatch.helpLabel}</a
-          >]
+          [<a href={wikidotPageWatch.helpHref} rel="noopener noreferrer" target="_blank">
+            {wikidotPageWatch.helpLabel}
+          </a>]
         </div>
       {/if}
       <div
@@ -769,8 +775,9 @@
             type={wikidotPageActions ? undefined : "button"}
           >
             {#if wikidotPageActions?.ratingText}
-              {wikidotPageActions.ratePrefix} (<span>{wikidotPageActions.ratingText}</span
-              >)
+              {wikidotPageActions.ratePrefix} (<span>
+                {wikidotPageActions.ratingText}
+              </span>)
             {:else}
               {wikidotPageActions?.rate ?? data.internationalization?.vote}
             {/if}
@@ -1090,8 +1097,10 @@
         type="button"
         class="content-warning-dismiss"
         aria-label={data.internationalization?.["wiki-page-content-warning-dismiss"]}
-        onclick={() => (contentWarningDismissed = true)}>×</button
+        onclick={() => (contentWarningDismissed = true)}
       >
+        ×
+      </button>
     </div>
   {/if}
 
