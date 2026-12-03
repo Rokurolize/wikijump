@@ -5,7 +5,7 @@
   "main": "index.ts",
   "private": true,
   "scripts": {
-    "generate":"tsx index.ts ../fluent ../../framerail/src/types"
+    "generate": "tsx index.ts ../fluent ../../framerail/src/types"
   },
   "keywords": [],
   "author": "",
@@ -16,6 +16,6 @@
     "typescript": "^7.0.2"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6"
+    "@types/node": "^26.6.11"
   }
 }
