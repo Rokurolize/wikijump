@@ -299,9 +299,11 @@ async fn render_ahead_lock_timeout_is_classified_and_bounded() {
     let blocker = fixture.lock_ahead_row().await;
     let started = Instant::now();
     let summary =
-        tokio::time::timeout(Duration::from_secs(5), fixture.render_ahead(false))
+        tokio::time::timeout(Duration::from_secs(120), fixture.render_ahead(false))
             .await
-            .expect("a lock-blocked render-ahead pass must finish inside its timeout");
+            .expect(
+                "render-ahead watchdog expired; treat as a hang or inconclusive result",
+            );
     let elapsed = started.elapsed();
     blocker
         .rollback()

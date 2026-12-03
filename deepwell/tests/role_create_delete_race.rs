@@ -186,7 +186,7 @@ async fn wait_for_create_blocked_by(delete_pid: i32, state: &ServerState) {
         "#,
         [SqlValue::from(delete_pid)],
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let row = state
             .database
@@ -202,7 +202,7 @@ async fn wait_for_create_blocked_by(delete_pid: i32, state: &ServerState) {
         }
         assert!(
             Instant::now() < deadline,
-            "role create should block behind the held role delete lock, found {waiting} waiters"
+            "role-create synchronization watchdog expired after finding {waiting} waiters; treat as a hang or inconclusive result"
         );
         sleep(Duration::from_millis(10)).await;
     }

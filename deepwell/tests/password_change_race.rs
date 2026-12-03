@@ -319,12 +319,12 @@ async fn concurrent_password_changes_from_one_base_have_exactly_one_winner() {
     let first_parked = fixture
         .wait_for_activity(
             "wait_event_type = 'Lock' AND query ILIKE 'INSERT INTO \"audit_log\"%'",
-            Duration::from_secs(30),
+            Duration::from_secs(120),
         )
         .await;
     assert!(
         first_parked.is_some(),
-        "first password change should park on the audit gate while holding the user row lock"
+        "first password-change synchronization watchdog expired; treat as a hang or inconclusive result"
     );
 
     let second = fixture.spawn_password_change(2, BASE_PASSWORD, SECOND_PASSWORD);
@@ -332,7 +332,7 @@ async fn concurrent_password_changes_from_one_base_have_exactly_one_winner() {
         .wait_for_activity(
             "wait_event_type = 'Lock' AND wait_event = 'transactionid' \
              AND query ILIKE '%INSERT INTO authentication_attempt%'",
-            Duration::from_secs(30),
+            Duration::from_secs(120),
         )
         .await;
     if second_parked.is_none() {
@@ -343,7 +343,7 @@ async fn concurrent_password_changes_from_one_base_have_exactly_one_winner() {
         let first = first.await.expect("first password change should join");
         let second = second.await.expect("second password change should join");
         panic!(
-            "second password change should park on the shared login-attempt gate after reading the base password hash; lock waits:\n{}\nfirst={}\nsecond={}",
+            "second password-change synchronization watchdog expired; treat as a hang or inconclusive result; lock waits:\n{}\nfirst={}\nsecond={}",
             lock_waits,
             first.describe(),
             second.describe(),

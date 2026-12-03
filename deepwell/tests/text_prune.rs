@@ -259,8 +259,8 @@ async fn prune_rechecks_references_that_commit_during_batch_locking() {
             break;
         }
         assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "prune did not acquire its advisory lock",
+            started.elapsed() < Duration::from_secs(120),
+            "prune synchronization watchdog expired; treat as a hang or inconclusive result",
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }

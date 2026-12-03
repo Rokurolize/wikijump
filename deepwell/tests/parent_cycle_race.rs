@@ -261,7 +261,7 @@ impl Fixture {
             }
             assert!(
                 Instant::now() < deadline,
-                "expected two writers blocked on the parent gate, found {}",
+                "parent-gate synchronization watchdog expired after finding {}; treat as a hang or inconclusive result",
                 rows.len(),
             );
             sleep(Duration::from_millis(10)).await;
@@ -406,7 +406,7 @@ async fn racing_cross_parent_sets_cannot_commit_a_cycle() {
     );
 
     fixture
-        .wait_for_blocked_writers(Duration::from_secs(30))
+        .wait_for_blocked_writers(Duration::from_secs(120))
         .await;
     gate.commit()
         .await

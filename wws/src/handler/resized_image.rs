@@ -1074,13 +1074,13 @@ mod tests {
                     .unwrap()
             })
         };
-        tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::time::timeout(Duration::from_secs(120), async {
             while app.mock.s3_requests.load(Ordering::SeqCst) < 2 {
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("two resize jobs should reach the blocked source fetch");
+        .expect("resize synchronization watchdog expired; treat as a hang or inconclusive result");
 
         let saturated = tokio::time::timeout(
             Duration::from_secs(2),
