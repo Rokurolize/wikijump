@@ -2,10 +2,6 @@
 
 ARG DEEPWELL_DEPS_IMAGE=rust-base
 
-FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS wikijump-sccache
-
-RUN cp /bin/true /sccache
-
 FROM rustlang/rust:nightly@sha256:15b90685d4a55da035d8177aea091b6c85cbb1a7a1a7d08f922e88aca40854c0 AS rust-base
 
 RUN apt-get update && \
@@ -14,7 +10,6 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 RUN apt update
 RUN apt install -y build-essential iproute2 libmagic-dev pkg-config socat
-COPY --from=wikijump-sccache /sccache /usr/local/bin/sccache
 RUN mkdir -p /home/roku/.cargo /home/roku/.rustup/toolchains && \
     cp -al /usr/local/rustup/toolchains/nightly-2026-11-30-x86_64-unknown-linux-gnu /home/roku/.rustup/toolchains/
 RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
@@ -25,8 +20,13 @@ RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
     --root /tmp/sqlx-root \
     --no-default-features --features rustls,postgres
 
+FROM rust-base AS wikijump-sccache
+
+RUN cp /bin/true /sccache
+
 FROM rust-base AS deepwell-deps
 
+COPY --from=wikijump-sccache /sccache /usr/local/bin/sccache
 ARG CARGO_PROFILE=release
 ARG CARGO_BUILD_JOBS=
 WORKDIR /src/deepwell

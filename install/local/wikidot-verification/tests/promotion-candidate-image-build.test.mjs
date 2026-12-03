@@ -401,7 +401,7 @@ test("deepwell dependency cache identity covers dependency inputs and profile", 
 
 test("the deepwell image bakes dependency artifacts into a reusable builder stage", async () => {
   const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
-  assert.match(dockerfile, /^FROM debian:trixie-slim@sha256:.+ AS wikijump-sccache$/mu);
+  assert.match(dockerfile, /^FROM rust-base AS wikijump-sccache$/mu);
   assert.match(dockerfile, /^RUN cp \/bin\/true \/sccache$/mu);
   assert.match(dockerfile, /^FROM rust-base AS deepwell-deps$/mu);
   assert.match(dockerfile, /^ARG DEEPWELL_DEPS_IMAGE=rust-base$/mu);
