@@ -221,6 +221,59 @@ function isRawTransportSccache(stats) {
     && stats.stats.multi_level.some((level) => typeof level?.name === "string" && level.name.includes("disk"));
 }
 
+function countCacheKinds(value) {
+  return Object.values(value?.counts ?? {}).reduce((total, count) => total + count, 0);
+}
+
+export function sccacheStatsEvidence(stats) {
+  if (!stats?.stats) return null;
+  const inner = stats.stats;
+  return {
+    compile_requests: inner.compile_requests ?? 0,
+    requests_executed: inner.requests_executed ?? 0,
+    requests_not_cacheable: inner.requests_not_cacheable ?? 0,
+    compilations: inner.compilations ?? 0,
+    cache_hits: countCacheKinds(inner.cache_hits),
+    cache_misses: countCacheKinds(inner.cache_misses),
+    cache_read_errors: inner.cache_read_errors ?? 0,
+    cache_write_errors: inner.cache_write_errors ?? 0,
+    cache_writes: inner.cache_writes ?? 0,
+    cache_size: stats.cache_size ?? null,
+    multi_level: (inner.multi_level ?? []).map((level) => ({
+      name: level.name,
+      hits: level.hits ?? 0,
+      misses: level.misses ?? 0,
+      writes: level.writes ?? 0,
+      write_failures: level.write_failures ?? 0,
+    })),
+    not_cached: inner.not_cached ?? {},
+  };
+}
+
+export function sccacheStatsDelta(before, after) {
+  if (!after) return null;
+  const value = (stats, key) => stats?.[key] ?? 0;
+  const levels = (stats, key) => (stats?.multi_level ?? []).reduce((total, level) => total + (level[key] ?? 0), 0);
+  const keys = [
+    "compile_requests",
+    "requests_executed",
+    "requests_not_cacheable",
+    "compilations",
+    "cache_hits",
+    "cache_misses",
+    "cache_read_errors",
+    "cache_write_errors",
+    "cache_writes",
+  ];
+  return {
+    ...Object.fromEntries(keys.map((key) => [key, value(after, key) - value(before, key)])),
+    multi_level_hits: levels(after, "hits") - levels(before, "hits"),
+    multi_level_misses: levels(after, "misses") - levels(before, "misses"),
+    multi_level_writes: levels(after, "writes") - levels(before, "writes"),
+    multi_level_write_failures: levels(after, "write_failures") - levels(before, "write_failures"),
+  };
+}
+
 async function ensureHostSccacheServer(binary) {
   if (await tcpPortOpen(SCCACHE_PROMOTION_SERVER_PORT, "127.0.0.1")) {
     try { await execFile(binary, ["--stop-server"], {env: sccacheServerEnv(), maxBuffer: 1024 * 1024}); } catch {}
@@ -287,10 +340,10 @@ async function prepareSccacheBuildSupport(temporary) {
   if (binary) await fs.copyFile(binary, target);
   else await fs.writeFile(target, "");
   await fs.chmod(target, 0o755);
-  if (!binary || !(await ensureHostSccacheServer(binary))) return {contextDir, port: null, close: null};
+  if (!binary || !(await ensureHostSccacheServer(binary))) return {binary, contextDir, port: null, close: null};
   const bridge = await startSccacheBridgeProxy();
-  if (!bridge) return {contextDir, port: null, close: null};
-  return {contextDir, port: bridge.port, close: bridge.close};
+  if (!bridge) return {binary, contextDir, port: null, close: null};
+  return {binary, contextDir, port: bridge.port, close: bridge.close};
 }
 
 async function ensureDeepwellDependencyImage({dockerfile, context, build_args: buildArgs}, sccacheSupport) {
@@ -322,6 +375,7 @@ async function dockerBuildImage({role, dockerfile, context, build_args: buildArg
   let sccacheSupport = null;
   try {
     sccacheSupport = role === "deepwell" ? await prepareSccacheBuildSupport(temporary) : null;
+    const sccacheBefore = sccacheSupport?.binary ? await promotionSccacheStats(sccacheSupport.binary) : null;
     const dependencyImage = role === "deepwell"
       ? await ensureDeepwellDependencyImage({dockerfile, context, build_args: buildArgs}, sccacheSupport)
       : null;
@@ -360,7 +414,20 @@ async function dockerBuildImage({role, dockerfile, context, build_args: buildArg
     if (inspect?.Os !== "linux" || inspect?.Architecture !== "amd64") {
       fail(`candidate ${role} image is not linux/amd64`);
     }
-    return {image_id: imageId, os: "linux", architecture: "amd64"};
+    const sccacheAfter = sccacheSupport?.binary ? await promotionSccacheStats(sccacheSupport.binary) : null;
+    const sccache = sccacheBefore || sccacheAfter
+      ? {
+        before: sccacheStatsEvidence(sccacheBefore),
+        after: sccacheStatsEvidence(sccacheAfter),
+        delta: sccacheStatsDelta(sccacheStatsEvidence(sccacheBefore), sccacheStatsEvidence(sccacheAfter)),
+      }
+      : null;
+    return {
+      image_id: imageId,
+      os: "linux",
+      architecture: "amd64",
+      ...(sccache ? {sccache} : {}),
+    };
   } finally {
     if (typeof sccacheSupport?.close === "function") await sccacheSupport.close();
     await fs.rm(temporary, {recursive: true, force: true});
@@ -528,6 +595,12 @@ export async function buildPromotionCandidateImages({
       await Promise.all(finalImages.map(({role, image_id: imageId}) => verifyImage(role, imageId)));
     }
     await writeJson(path.join(staging, "images", "final-images.json"), finalImages);
+    const sccacheEvidence = Object.fromEntries(results
+      .filter(({image}) => image.sccache)
+      .map(({entry, image}) => [entry.role, image.sccache]));
+    if (Object.keys(sccacheEvidence).length > 0) {
+      await writeJson(path.join(staging, "images", "sccache.json"), sccacheEvidence);
+    }
     await fs.rename(staging, root);
     return Object.freeze({
       output_dir: root,
@@ -536,6 +609,7 @@ export async function buildPromotionCandidateImages({
       reused_application_roles: Object.freeze(Object.keys(relabelReuse).sort()),
       candidate_tags: Object.freeze(candidateTags),
       images: Object.freeze(Object.fromEntries(finalImages.map(({role, image_id: imageId}) => [role, imageId]))),
+      ...(Object.keys(sccacheEvidence).length > 0 ? {sccache: Object.freeze(sccacheEvidence)} : {}),
     });
   } catch (error) {
     await fs.rm(staging, {recursive: true, force: true});

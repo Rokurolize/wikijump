@@ -18,6 +18,8 @@ import {
   promotionSourceIdentity,
   relabelReusedImage,
   relabelSourceImageTag,
+  sccacheStatsDelta,
+  sccacheStatsEvidence,
   standingInfrastructureImages,
 } from "../scripts/build-promotion-candidate-images.mjs";
 
@@ -54,19 +56,29 @@ test("promotion candidate image build records all seven production runtime roles
     ftml_sha: "3".repeat(40),
   };
   const roles = [];
-  await buildPromotionCandidateImages({
+  const sccache = {before: null, after: {cache_hits: 0, cache_misses: 1, cache_writes: 0}};
+  const result = await buildPromotionCandidateImages({
     sourceRoot,
     outputDir,
     runId: "candidate-build-20260818",
     sourceIdentity,
     buildImage: async (entry) => {
       roles.push(entry.role);
-      return {image_id: `sha256:${String(roles.length).repeat(64)}`, os: "linux", architecture: "amd64"};
+      return {
+        image_id: `sha256:${String(roles.length).repeat(64)}`,
+        os: "linux",
+        architecture: "amd64",
+        ...(entry.role === "deepwell" ? {sccache} : {}),
+      };
     },
   });
   assert.deepEqual(roles, PROMOTION_IMAGE_ROLES);
   const images = JSON.parse(await fs.readFile(path.join(outputDir, "images", "final-images.json"), "utf8"));
   assert.deepEqual(images.map(({role}) => role), PROMOTION_IMAGE_ROLES);
+  assert.equal(images.find(({role}) => role === "deepwell").sccache, undefined);
+  const sccacheEvidence = JSON.parse(await fs.readFile(path.join(outputDir, "images", "sccache.json"), "utf8"));
+  assert.deepEqual(sccacheEvidence.deepwell, sccache);
+  assert.deepEqual(result.sccache.deepwell, sccache);
 });
 
 test("a standing promotion builds only the application images, side by side, and reuses standing's others", async (t) => {
@@ -424,6 +436,71 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   const finalCargoCleanIndex = dockerfile.indexOf("cargo clean --profile", sourceIndex);
   const finalCargoBuildIndex = dockerfile.indexOf("cargo build --profile", sourceIndex);
   assert.ok(finalCargoCleanIndex !== -1 && finalCargoCleanIndex < finalCargoBuildIndex);
+});
+
+test("sccache evidence summarizes counters and per-run deltas", () => {
+  const before = sccacheStatsEvidence({
+    cache_size: 100,
+    stats: {
+      compile_requests: 2,
+      requests_executed: 1,
+      requests_not_cacheable: 1,
+      compilations: 1,
+      cache_hits: {counts: {Rust: 1}},
+      cache_misses: {counts: {Rust: 1}},
+      cache_read_errors: 0,
+      cache_write_errors: 0,
+      cache_writes: 1,
+      multi_level: [{name: "L0 (disk)", hits: 1, misses: 1, writes: 1, write_failures: 0}],
+      not_cached: {"crate-type (bin)": 1},
+    },
+  });
+  const after = sccacheStatsEvidence({
+    cache_size: 200,
+    stats: {
+      compile_requests: 5,
+      requests_executed: 4,
+      requests_not_cacheable: 3,
+      compilations: 2,
+      cache_hits: {counts: {Rust: 3, "C/C++": 1}},
+      cache_misses: {counts: {Rust: 1}},
+      cache_read_errors: 0,
+      cache_write_errors: 1,
+      cache_writes: 2,
+      multi_level: [{name: "L0 (disk)", hits: 4, misses: 2, writes: 2, write_failures: 1}],
+      not_cached: {"crate-type (bin)": 2},
+    },
+  });
+  assert.equal(after.cache_hits, 4);
+  assert.equal(after.cache_size, 200);
+  assert.deepEqual(sccacheStatsDelta(before, after), {
+    compile_requests: 3,
+    requests_executed: 3,
+    requests_not_cacheable: 2,
+    compilations: 1,
+    cache_hits: 3,
+    cache_misses: 0,
+    cache_read_errors: 0,
+    cache_write_errors: 1,
+    cache_writes: 1,
+    multi_level_hits: 3,
+    multi_level_misses: 1,
+    multi_level_writes: 1,
+    multi_level_write_failures: 1,
+  });
+});
+
+test("promotion sccache evidence captures before and after daemon accounting", async () => {
+  const script = await fs.readFile(path.join(repositoryRoot, "install/local/wikidot-verification/scripts/build-promotion-candidate-images.mjs"), "utf8");
+  assert.match(script, /sccacheStatsEvidence/u);
+  assert.match(script, /promotionSccacheStats\(sccacheSupport\.binary\)/u);
+  assert.match(script, /cache_read_errors/u);
+  assert.match(script, /cache_write_errors/u);
+  assert.match(script, /multi_level/u);
+  assert.match(script, /sccacheStatsDelta/u);
+  assert.match(script, /multi_level_write_failures/u);
+  assert.match(script, /sccacheEvidence/u);
+  assert.match(script, /sccache\.json/u);
 });
 
 test("the promotion builder wires the host sccache client context and bridge into deepwell builds", async () => {
