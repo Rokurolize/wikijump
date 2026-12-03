@@ -47,6 +47,9 @@ max-delay-poll-secs = 360  # 6 minutes
 prune-session-secs = 300  # 5 minutes
 prune-upload-secs = 300  # 5 minutes
 prune-text-secs = 86400  # 1 day
+prune-text-batch-rows = 500
+prune-text-scan-rows = 250000
+prune-text-run-secs = 20
 name-change-refill-secs = 86400  # 1 day
 lift-expired-punishments-secs = 86400  # 1 day
 

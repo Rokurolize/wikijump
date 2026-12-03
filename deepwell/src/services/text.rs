@@ -33,16 +33,31 @@ use crate::models::text::{self, Entity as Text};
 use crate::services::ServiceContext;
 use crate::services::permission::PermissionService;
 use pastey::paste;
-use sea_orm::sea_query::{DynIden, IntoIden, OnConflict, TableRef};
+use sea_orm::sea_query::{DynIden, Expr, ExprTrait, IntoIden, OnConflict, TableRef};
 use sea_orm::{
-    ColumnTrait, Condition, DeleteResult, EntityName, EntityTrait, Identity, Iterable,
-    JoinType, QueryFilter, QuerySelect, RelationTrait, Set,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityName, EntityTrait,
+    Identity, Iterable, JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    Select, Set, Statement, TransactionTrait, Value,
 };
-use sea_query::Query;
+use sea_query::{LockType, Query};
 use std::collections::HashSet;
+use std::time::Instant;
 
 #[derive(Debug)]
 pub struct TextService;
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum TextPruneOutcome {
+    Completed {
+        scanned_rows: u64,
+        deleted_rows: u64,
+        batches: u64,
+        scan_completed: bool,
+    },
+    LockHeld,
+}
+
+const TEXT_PRUNE_STATE_ID: i16 = 0;
 
 impl TextService {
     pub async fn get_optional(
@@ -352,29 +367,187 @@ impl TextService {
         references
     }
 
-    fn prune_condition() -> Condition {
+    fn orphan_condition() -> Condition {
+        let text_table_name = Text.table_ref().sea_orm_table().clone();
+        let text_hash = text::Column::Hash.into_iden();
         Self::text_references().into_iter().fold(
             Condition::all(),
             |condition, (table, column)| {
-                condition.add(text::Column::Hash.not_in_subquery(
-                    Query::select().column(column).from(table).to_owned(),
-                ))
+                let table_name = table.sea_orm_table().clone();
+                let mut subquery = Query::select();
+                subquery.column(column.clone()).from(table).and_where(
+                    Expr::col((table_name, column))
+                        .equals((text_table_name.clone(), text_hash.clone())),
+                );
+                condition.add(Expr::not_exists(subquery))
             },
         )
     }
 
-    pub async fn prune(ctx: &ServiceContext<'_>) -> Result<()> {
-        let txn = ctx.transaction();
-        let DeleteResult { rows_affected, .. } = Text::delete_many()
-            .filter(Self::prune_condition())
-            .exec(txn)
-            .await
-            .or_raise(|| {
-                Error::new("failed to prune unused text entries", ErrorType::Text)
-            })?;
+    fn prune_candidates(resume_after: Option<&[u8]>, limit: u64) -> Select<Text> {
+        let query = Text::find()
+            .select_only()
+            .column(text::Column::Hash)
+            .order_by_asc(text::Column::Hash)
+            .limit(limit)
+            .lock(LockType::Update);
+        match resume_after {
+            Some(hash) => query.filter(text::Column::Hash.gt(hash.to_vec())),
+            None => query,
+        }
+    }
 
-        debug!("Pruned {rows_affected} unused text rows");
+    async fn read_prune_resume_after(
+        database: &impl ConnectionTrait,
+    ) -> Result<Option<Vec<u8>>> {
+        let make_error = || {
+            Error::new(
+                "failed to read unused-text prune scan state",
+                ErrorType::Text,
+            )
+        };
+        let row = database
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Postgres,
+                "SELECT resume_after FROM text_prune_state WHERE id = 0",
+            ))
+            .await
+            .or_raise(make_error)?
+            .ok_or_else(make_error)?;
+        row.try_get::<Option<Vec<u8>>>("", "resume_after")
+            .or_raise(make_error)
+    }
+
+    async fn write_prune_resume_after(
+        database: &impl ConnectionTrait,
+        resume_after: Option<Vec<u8>>,
+    ) -> Result<()> {
+        let make_error = || {
+            Error::new(
+                "failed to write unused-text prune scan state",
+                ErrorType::Text,
+            )
+        };
+        database
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "INSERT INTO text_prune_state (id, resume_after) VALUES ($1, $2) \
+                 ON CONFLICT (id) DO UPDATE SET resume_after = EXCLUDED.resume_after",
+                [
+                    Value::SmallInt(Some(TEXT_PRUNE_STATE_ID)),
+                    Value::Bytes(resume_after),
+                ],
+            ))
+            .await
+            .or_raise(make_error)?;
         Ok(())
+    }
+
+    async fn try_acquire_prune_lock(ctx: &ServiceContext<'_>) -> Result<bool> {
+        let make_error = || {
+            Error::new(
+                "failed to acquire unused-text prune advisory lock",
+                ErrorType::Text,
+            )
+        };
+        let row = ctx
+            .transaction()
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Postgres,
+                "SELECT pg_try_advisory_xact_lock(hashtextextended('wikijump-text-prune', 0)) AS acquired",
+            ))
+            .await
+            .or_raise(make_error)?
+            .ok_or_else(make_error)?;
+        row.try_get::<bool>("", "acquired").or_raise(make_error)
+    }
+
+    pub async fn prune(ctx: &ServiceContext<'_>) -> Result<TextPruneOutcome> {
+        let make_error =
+            || Error::new("failed to prune unused text entries", ErrorType::Text);
+
+        if !Self::try_acquire_prune_lock(ctx).await? {
+            debug!("Unused text prune lock is held by another execution");
+            return Ok(TextPruneOutcome::LockHeld);
+        }
+
+        let state = ctx.state();
+        let batch_rows = u64::from(ctx.config().job_prune_text_batch_rows.get());
+        let scan_budget = ctx.config().job_prune_text_scan_rows.get();
+        let time_budget = ctx.config().job_prune_text_run_time;
+        let started_at = Instant::now();
+        let mut cursor = Self::read_prune_resume_after(&state.database).await?;
+        let mut scanned_rows = 0_u64;
+        let mut deleted_rows = 0_u64;
+        let mut batches = 0_u64;
+        let mut scan_completed = false;
+
+        loop {
+            if scanned_rows >= scan_budget
+                || (batches > 0 && started_at.elapsed() >= time_budget)
+            {
+                break;
+            }
+
+            let limit = std::cmp::min(batch_rows, scan_budget - scanned_rows);
+            let batch_txn = state.database.begin().await.or_raise(make_error)?;
+            let candidates: Vec<Vec<u8>> =
+                Self::prune_candidates(cursor.as_deref(), limit)
+                    .into_tuple()
+                    .all(&batch_txn)
+                    .await
+                    .or_raise(make_error)?;
+            let batch_len = candidates.len() as u64;
+            scanned_rows += batch_len;
+
+            if let Some(last) = candidates.last() {
+                cursor = Some(last.clone());
+            }
+
+            if !candidates.is_empty() {
+                let hashes: Vec<Vec<u8>> = Text::find()
+                    .select_only()
+                    .column(text::Column::Hash)
+                    .filter(text::Column::Hash.is_in(candidates.clone()))
+                    .filter(Self::orphan_condition())
+                    .into_tuple()
+                    .all(&batch_txn)
+                    .await
+                    .or_raise(make_error)?;
+
+                if !hashes.is_empty() {
+                    let result = Text::delete_many()
+                        .filter(text::Column::Hash.is_in(hashes))
+                        .filter(Self::orphan_condition())
+                        .exec(&batch_txn)
+                        .await
+                        .or_raise(make_error)?;
+                    deleted_rows += result.rows_affected;
+                }
+            }
+
+            if batch_len < limit {
+                cursor = None;
+                scan_completed = true;
+            }
+            Self::write_prune_resume_after(&batch_txn, cursor.clone()).await?;
+            batch_txn.commit().await.or_raise(make_error)?;
+            batches += 1;
+
+            if scan_completed {
+                break;
+            }
+        }
+
+        debug!(
+            "Pruned {deleted_rows} unused text rows after scanning {scanned_rows} rows in {batches} batches (scan completed: {scan_completed})",
+        );
+        Ok(TextPruneOutcome::Completed {
+            scanned_rows,
+            deleted_rows,
+            batches,
+            scan_completed,
+        })
     }
 }
 
@@ -429,9 +602,9 @@ mod tests {
     }
 
     #[test]
-    fn prune_condition_excludes_every_text_reference() {
+    fn orphan_condition_excludes_every_text_reference() {
         let statement = Text::delete_many()
-            .filter(TextService::prune_condition())
+            .filter(TextService::orphan_condition())
             .build(DbBackend::Postgres)
             .to_string();
         for column in [
@@ -445,6 +618,20 @@ mod tests {
         ] {
             assert!(statement.contains(column), "missing {column}: {statement}");
         }
-        assert_eq!(statement.matches("NOT IN").count(), 11);
+        assert_eq!(statement.matches("NOT EXISTS").count(), 11);
+        assert_eq!(statement.matches("\"text\".\"hash\"").count(), 11);
+        assert!(!statement.contains("NOT IN"), "{statement}");
+    }
+
+    #[test]
+    fn prune_candidates_select_text_primary_keys_in_order() {
+        let statement =
+            TextService::prune_candidates(Some(&[0xaa; TEXT_HASH_LENGTH]), 500)
+                .build(DbBackend::Postgres)
+                .to_string();
+        assert!(statement.contains("FOR UPDATE"), "{statement}");
+        assert!(statement.contains("ORDER BY"), "{statement}");
+        assert!(statement.contains("LIMIT"), "{statement}");
+        assert!(statement.contains("hash"), "{statement}");
     }
 }

@@ -24,7 +24,7 @@ use femme::LevelFilter;
 use ftml::layout::Layout;
 use std::env;
 use std::net::SocketAddr;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU64};
 use std::path::PathBuf;
 use std::time::Duration as StdDuration;
 use time::Duration as TimeDuration;
@@ -104,6 +104,12 @@ pub struct Config {
     pub job_prune_uploads: StdDuration,
 
     pub job_prune_text: StdDuration,
+
+    pub job_prune_text_batch_rows: NonZeroU16,
+
+    pub job_prune_text_scan_rows: NonZeroU64,
+
+    pub job_prune_text_run_time: StdDuration,
 
     pub job_name_change_refill: StdDuration,
 
@@ -284,6 +290,9 @@ impl Config {
             job_prune_session: StdDuration::from_secs(60),
             job_prune_uploads: StdDuration::from_secs(60),
             job_prune_text: StdDuration::from_secs(60),
+            job_prune_text_batch_rows: NonZeroU16::new(500).unwrap(),
+            job_prune_text_scan_rows: NonZeroU64::new(250_000).unwrap(),
+            job_prune_text_run_time: StdDuration::from_secs(20),
             job_name_change_refill: StdDuration::from_secs(60),
             job_lift_expired_punishments: StdDuration::from_secs(60),
             preprocess_timeout: StdDuration::from_millis(1_000),
