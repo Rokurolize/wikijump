@@ -27,6 +27,7 @@ env:
   # its cache on the ephemeral local disk and every run misses (measured
   # 2026-11-26 in pr-checks: 835 compile requests executed, 0 hits).
   SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_GHA_RW_MODE: READ_ONLY
 
 on:
   pull_request:

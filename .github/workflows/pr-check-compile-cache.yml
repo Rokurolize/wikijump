@@ -1,0 +1,69 @@
+name: PR check compile cache
+
+env:
+  SCCACHE_GHA_ENABLED: "true"
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - deepwell/Cargo.toml
+      - deepwell/Cargo.lock
+      - deepwell/relation-impl-derive/Cargo.toml
+      - rust-toolchain.toml
+      - .github/workflows/pr-checks.yml
+      - .github/workflows/pr-check-compile-cache.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-check-compile-cache-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  deepwell:
+    name: Warm Deepwell PR-check compilation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out develop
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 1
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt,rust-src
+          rustup default "$channel"
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libmagic-dev
+
+      - name: Start sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - name: Cache the Cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'wws/Cargo.lock', 'locales/validator/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-
+
+      - name: Compile the Deepwell PR-check shape
+        env:
+          RUSTC_WRAPPER: sccache
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path deepwell/Cargo.toml --lib --locked --profile ci --no-run
+          cargo clippy --manifest-path deepwell/Cargo.toml --tests --locked --profile ci -- -D warnings
