@@ -76,6 +76,16 @@ class PreflightChecksTest(unittest.TestCase):
                 disk_usage_fn=fake_du,
             )
 
+        chain = preflight.check_disk_space_floor(
+            Path("."),
+            rehearse=True,
+            db_size_bytes=5 * preflight.GIB,
+            min_free_gib=10.0,
+            database_copy="backup-chain",
+            disk_usage_fn=fake_du,
+        )
+        self.assertEqual(chain["required_gib"], 10.0)
+
     def test_migrations_consistent_catches_invalid_empty_duplicate_and_failed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -177,6 +187,8 @@ class PreflightChecksTest(unittest.TestCase):
                 rehearse="auto",
                 health_timeout_seconds=60,
                 min_free_gib=10.0,
+                database_copy="backup-chain",
+                database_copy_fallback="online-parallel",
             )
             identity = {"wikijump_sha": "a" * 40, "standing_sha": "b" * 40, "ftml_sha": "c" * 40}
             stages = promote.Stages()

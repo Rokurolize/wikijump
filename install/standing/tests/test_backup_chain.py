@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+import backup_chain  # noqa: E402
+
+
+def label(start: str, tli: int = 1, parent: tuple[str, int] | None = None) -> str:
+    logid, offset = start.split("/")
+    text = (
+        f"START WAL LOCATION: {start} (file 0000000{tli}{int(logid, 16):08X}{int(offset, 16) // 16777216:08X})\n"
+        "CHECKPOINT LOCATION: 0/0\nBACKUP METHOD: streamed\nBACKUP FROM: primary\n"
+        "START TIME: x\nLABEL: x\n"
+        f"START TIMELINE: {tli}\n"
+    )
+    if parent:
+        text += f"INCREMENTAL FROM LSN: {parent[0]}\nINCREMENTAL FROM TLI: {parent[1]}\n"
+    return text
+
+
+def manifest(system: int, start: str, end: str, tli: int = 1) -> str:
+    return json.dumps(
+        {
+            "PostgreSQL-Backup-Manifest-Version": 2,
+            "System-Identifier": system,
+            "Files": [{"Path": "backup_label", "Size": 1}],
+            "WAL-Ranges": [{"Timeline": tli, "Start-LSN": start, "End-LSN": end}],
+        }
+    )
+
+
+def state(generation: int = 1, increments: int = 1) -> dict[str, object]:
+    full = {
+        "path": backup_chain.expected_full_path(generation),
+        "completed_at": "2026-12-03T01:00:00Z",
+        "system_identifier": 123,
+        "backup_start_lsn": "10/10000028",
+        "backup_end_lsn": "10/20000120",
+        "timeline": 1,
+    }
+    rows = []
+    for index in range(1, increments + 1):
+        rows.append(
+            {
+                "sequence": index,
+                "path": backup_chain.expected_incremental_path(generation, index),
+                "completed_at": "2026-12-03T02:00:00Z",
+                "system_identifier": 123,
+                "backup_start_lsn": f"10/{index + 2}0000028",
+                "backup_end_lsn": f"10/{index + 2}1000120",
+                "timeline": 1,
+            }
+        )
+    return {
+        "schema": backup_chain.SCHEMA,
+        "status": "active",
+        "generation": generation,
+        "full": full,
+        "incrementals": rows,
+    }
+
+
+def records(chain_state: dict[str, object], system: int = 123) -> dict[str, dict[str, str]]:
+    result = {}
+    full = chain_state["full"]
+    result[full["path"]] = {
+        "backup_label": label(full["backup_start_lsn"], full["timeline"]),
+        "backup_manifest": manifest(system, full["backup_start_lsn"], full["backup_end_lsn"], full["timeline"]),
+    }
+    parent_start = full["backup_start_lsn"]
+    for item in chain_state["incrementals"]:
+        result[item["path"]] = {
+            "backup_label": label(item["backup_start_lsn"], item["timeline"], (parent_start, item["timeline"])),
+            "backup_manifest": manifest(system, item["backup_start_lsn"], item["backup_end_lsn"], item["timeline"]),
+        }
+        parent_start = item["backup_start_lsn"]
+    return result
+
+
+def live(**overrides) -> dict[str, object]:
+    values = {
+        "database_size_bytes": 1000,
+        "wal_lsn": "10/90000000",
+        "system_identifier": 123,
+        "timeline": 1,
+        "summarize_wal": "on",
+        "wal_compression": "off",
+        "wal_summary_keep_time": "10d",
+        "external_tablespaces": 0,
+    }
+    values.update(overrides)
+    return values
+
+
+class ChainMetadataValidationTest(unittest.TestCase):
+    def validate(self, chain_state=None, backup_records=None, live_state=None):
+        chain_state = chain_state or state()
+        return backup_chain.validate_chain_metadata(
+            chain_state,
+            backup_records if backup_records is not None else records(chain_state),
+            live_state or live(),
+        )
+
+    def test_a_valid_chain_resolves_the_latest_incremental_as_reference(self) -> None:
+        result = self.validate()
+        self.assertEqual(result["reference"]["path"], backup_chain.expected_incremental_path(1, 1))
+        self.assertEqual(result["reference"]["incremental_from_lsn"], "10/10000028")
+
+    def test_an_incremental_parent_mismatch_is_chain_damage(self) -> None:
+        chain_state = state()
+        bad = records(chain_state)
+        path = chain_state["incrementals"][0]["path"]
+        bad[path]["backup_label"] = label("10/30000028", 1, ("10/99999999", 1))
+        with self.assertRaisesRegex(backup_chain.ChainUnavailable, "predecessor"):
+            self.validate(chain_state, bad)
+
+    def test_a_system_identifier_mismatch_is_chain_damage(self) -> None:
+        with self.assertRaisesRegex(backup_chain.ChainUnavailable, "system identifier"):
+            self.validate(live_state=live(system_identifier=999))
+
+    def test_a_missing_backup_input_is_chain_damage(self) -> None:
+        chain_state = state()
+        broken = records(chain_state)
+        broken.pop(chain_state["incrementals"][0]["path"])
+        with self.assertRaisesRegex(backup_chain.ChainUnavailable, "exactly match"):
+            self.validate(chain_state, broken)
+
+    def test_start_lsn_must_advance_along_the_chain(self) -> None:
+        chain_state = state(increments=2)
+        chain_state["incrementals"][1]["backup_start_lsn"] = "10/2000028"
+        broken = records(chain_state)
+        with self.assertRaisesRegex(backup_chain.ChainUnavailable, "strictly increase"):
+            self.validate(chain_state, broken)
+
+
+class WalCoverageTest(unittest.TestCase):
+    def row(self, tli: int, start: str, end: str) -> dict[str, object]:
+        return {
+            "tli": tli,
+            "start_lsn": start,
+            "end_lsn": end,
+            "start_int": backup_chain.lsn_to_int(start),
+            "end_int": backup_chain.lsn_to_int(end),
+        }
+
+    def test_contiguous_coverage_accepts_an_unsummarized_tail(self) -> None:
+        rows = [self.row(1, "10/10000000", "10/20000000"), self.row(1, "10/20000000", "10/30000000")]
+        result = backup_chain.wal_summary_coverage(rows, "10/10000028", 1)
+        self.assertTrue(result["coverage_contiguous"])
+        self.assertEqual(result["summarized_end_lsn"], "10/30000000")
+
+    def test_an_interior_summary_gap_is_detected(self) -> None:
+        rows = [self.row(1, "10/10000000", "10/20000000"), self.row(1, "10/30000000", "10/40000000")]
+        result = backup_chain.wal_summary_coverage(rows, "10/10000028", 1)
+        self.assertFalse(result["coverage_contiguous"])
+        self.assertEqual(result["gaps"][0]["from_lsn"], "10/20000000")
+
+
+class SelectionAndPolicyTest(unittest.TestCase):
+    def test_the_valid_chain_is_selected_and_invalid_chain_reports_fallback(self) -> None:
+        self.assertEqual(
+            backup_chain.select_database_copy_method("backup-chain", "online-parallel", None)["method"],
+            "backup-chain",
+        )
+        error = backup_chain.ChainUnavailable("summary gap", {"gap": 1})
+        result = backup_chain.select_database_copy_method("backup-chain", "online-parallel", error)
+        self.assertEqual(result["method"], "online-parallel")
+        self.assertEqual(result["selection"], "fallback")
+        self.assertEqual(result["fallback_reason"], "summary gap")
+        self.assertEqual(result["fallback_details"], {"gap": 1})
+
+    def test_fallback_none_reraises_the_chain_error(self) -> None:
+        error = backup_chain.ChainUnavailable("store unavailable")
+        with self.assertRaisesRegex(backup_chain.ChainUnavailable, "store unavailable"):
+            backup_chain.select_database_copy_method("backup-chain", "none", error)
+
+    def test_an_explicit_physical_method_is_not_rewritten(self) -> None:
+        self.assertEqual(
+            backup_chain.select_database_copy_method("pg-basebackup", "online-parallel", None),
+            {"method": "pg-basebackup", "selection": "requested"},
+        )
+
+    def test_rebase_policy_triggers_on_delta_cost_and_age(self) -> None:
+        base = state(increments=0)
+        base["full"]["completed_at"] = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        self.assertFalse(backup_chain.rebase_recommendation(base)["due"])
+
+        aged = dict(base)
+        aged["full"] = dict(base["full"], completed_at=(datetime.now(UTC) - timedelta(days=8)).isoformat().replace("+00:00", "Z"))
+        self.assertIn("age", " ".join(backup_chain.rebase_recommendation(aged)["reasons"]))
+
+        costly = dict(base)
+        costly["last_reconstruction"] = {
+            "backing_allocated_bytes_delta": backup_chain.REBASE_RECONSTRUCTION_BYTES,
+            "elapsed_seconds": 1.0,
+        }
+        self.assertIn("allocation", " ".join(backup_chain.rebase_recommendation(costly)["reasons"]))
+
+        delta = state(increments=1)
+        delta["incrementals"][0]["tree_stats"] = {"apparent_bytes": backup_chain.REBASE_INCREMENTAL_BYTES}
+        self.assertIn("incremental bytes", " ".join(backup_chain.rebase_recommendation(delta)["reasons"]))
+
+
+class PathAndCleanupTest(unittest.TestCase):
+    def test_cleanup_refuses_chain_input_paths(self) -> None:
+        for path in ("chain/generations/000001/full", "/tmp/x", "work/../chain", "work"):
+            with self.assertRaisesRegex(backup_chain.ChainUnavailable, "work root|unsafe|normalized"):
+                backup_chain.validate_work_path(path)
+
+    def test_reclaim_removes_only_the_work_tree_then_trims(self) -> None:
+        calls = []
+        with mock.patch.object(backup_chain, "measurement", side_effect=[{"host_free_bytes": 1}, {"host_free_bytes": 2}]), \
+                mock.patch.object(backup_chain, "xfs_host_path", return_value="/xfs-host"), \
+                mock.patch.object(backup_chain, "container_consumers", return_value=[]), \
+                mock.patch.object(backup_chain, "remove_volume_reference") as remove_volume, \
+                mock.patch.object(backup_chain, "store_exists", return_value=True), \
+                mock.patch.object(backup_chain, "store_remove_work_path", side_effect=lambda path: calls.append(("remove", path))), \
+                mock.patch.object(backup_chain, "store_trim", side_effect=lambda: calls.append(("trim",))):
+            result = backup_chain.reclaim_work("work/run", volume="volume")
+        self.assertEqual(calls, [("remove", "work/run"), ("trim",)])
+        remove_volume.assert_called_once_with("volume")
+        self.assertEqual(result["measurement_delta"]["host_free_bytes_delta"], 1)
+
+    def test_reclaim_refuses_a_path_still_mounted_by_a_container(self) -> None:
+        with mock.patch.object(backup_chain, "measurement", return_value={"host_free_bytes": 1}), \
+                mock.patch.object(backup_chain, "xfs_host_path", return_value="/xfs-host"), \
+                mock.patch.object(backup_chain, "container_consumers", return_value=[{"name": "rehearsal"}]), \
+                mock.patch.object(backup_chain, "store_remove_work_path") as remove:
+            with self.assertRaisesRegex(backup_chain.ChainOperationError, "still mounted"):
+                backup_chain.reclaim_work("work/run")
+        remove.assert_not_called()
+
+    def test_unreferenced_generation_removal_never_touches_state_inputs(self) -> None:
+        with mock.patch.object(backup_chain, "chain_state_references", return_value=True), \
+                mock.patch.object(backup_chain, "store_exec") as store_exec:
+            with self.assertRaisesRegex(backup_chain.ChainOperationError, "referenced"):
+                backup_chain.remove_unreferenced_generation_path("chain/generations/000001/incr-000001")
+        store_exec.assert_not_called()
+
+    def test_chain_lock_excludes_a_second_holder(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "chain.lock"
+            with backup_chain.chain_lock(path):
+                with self.assertRaisesRegex(backup_chain.ChainUnavailable, "chain lock"):
+                    with backup_chain.chain_lock(path):
+                        pass
+
+    def test_combine_inputs_are_oldest_to_newest(self) -> None:
+        validated = {
+            "full": {"path": "chain/generations/000001/full"},
+            "incrementals": [
+                {"path": "chain/generations/000001/incr-000001"},
+                {"path": "chain/generations/000001/incr-000002"},
+            ],
+        }
+        self.assertEqual(
+            backup_chain.combine_inputs(validated),
+            [
+                "chain/generations/000001/full",
+                "chain/generations/000001/incr-000001",
+                "chain/generations/000001/incr-000002",
+            ],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1047,11 +1047,15 @@ class RehearsalEvidenceTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "temporary replication slot"):
                     promote.clone_standing_database("volume", root / "clone.log", root, "online-parallel")
 
-    def test_the_database_copy_selection_defaults_to_online_and_keeps_pg_basebackup_selectable(self) -> None:
+    def test_the_database_copy_selection_defaults_to_the_chain_and_keeps_physical_methods_selectable(self) -> None:
         with mock.patch.object(sys, "argv", ["promote.py"]):
-            self.assertEqual(promote.parse_args().database_copy, "online-parallel")
+            args = promote.parse_args()
+            self.assertEqual(args.database_copy, "backup-chain")
+            self.assertEqual(args.database_copy_fallback, "online-parallel")
         with mock.patch.object(sys, "argv", ["promote.py", "--database-copy", "pg-basebackup"]):
             self.assertEqual(promote.parse_args().database_copy, "pg-basebackup")
+        with mock.patch.object(sys, "argv", ["promote.py", "--database-copy-fallback", "none"]):
+            self.assertEqual(promote.parse_args().database_copy_fallback, "none")
 
     def test_the_rehearsal_canary_resolves_ipv6_loopback_before_ipv4(self) -> None:
         self.assertIn(
@@ -1061,6 +1065,47 @@ class RehearsalEvidenceTest(unittest.TestCase):
     def test_the_clone_stage_writes_its_log_into_the_evidence_directory(self) -> None:
         source = inspect.getsource(promote.promote)
         self.assertIn('evidence / "rehearsal-clone.log"', source)
+
+    def test_chain_clone_failure_selects_the_visible_physical_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            error = promote.backup_chain.ChainUnavailable("summary gap", {"gap": "x"})
+            with mock.patch.object(promote.backup_chain, "clone_rehearsal_database", side_effect=error), \
+                    mock.patch.object(promote, "require_physical_fallback_capacity") as capacity, \
+                    mock.patch.object(promote, "clone_standing_database", return_value={"method": "online-parallel"}) as physical, \
+                    mock.patch.object(promote.sys, "stderr"):
+                result = promote.clone_database_with_fallback(
+                    "volume", root / "clone.log", root, root, "run", "backup-chain", "online-parallel", 10.0
+                )
+            self.assertEqual(result["selection"], "fallback")
+            self.assertEqual(result["fallback_reason"], "summary gap")
+            self.assertEqual(result["fallback_details"], {"gap": "x"})
+            physical.assert_called_once_with("volume", root / "clone.log", root, "online-parallel")
+            capacity.assert_called_once_with(root, 10.0, "online-parallel")
+
+    def test_a_valid_chain_clone_does_not_invoke_the_physical_copier(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            chain_result = {"method": "backup-chain", "work_path": "work/run", "volume": "volume", "reclaimed": False}
+            with mock.patch.object(promote.backup_chain, "clone_rehearsal_database", return_value=chain_result), \
+                    mock.patch.object(promote, "clone_standing_database") as physical:
+                result = promote.clone_database_with_fallback(
+                    "volume", root / "clone.log", root, root, "run", "backup-chain", "online-parallel", 10.0
+                )
+            self.assertEqual(result["selection"], "chain-validated")
+            physical.assert_not_called()
+
+    def test_fallback_none_does_not_invoke_the_physical_copier(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            error = promote.backup_chain.ChainUnavailable("store unavailable")
+            with mock.patch.object(promote.backup_chain, "clone_rehearsal_database", side_effect=error), \
+                    mock.patch.object(promote, "clone_standing_database") as physical:
+                with self.assertRaisesRegex(promote.backup_chain.ChainUnavailable, "store unavailable"):
+                    promote.clone_database_with_fallback(
+                        "volume", root / "clone.log", root, root, "run", "backup-chain", "none", 10.0
+                    )
+            physical.assert_not_called()
 
 
 if __name__ == "__main__":
@@ -1115,7 +1160,7 @@ class DeepwellClonePauseTest(unittest.TestCase):
         clone = source.index("def clone_stage")
         body = source[clone:clone + 1000]
         self.assertIn("with deepwell_paused_for_clone():", body)
-        self.assertLess(body.index("deepwell_paused_for_clone"), body.index("clone_standing_database"))
+        self.assertLess(body.index("deepwell_paused_for_clone"), body.index("clone_database_with_fallback"))
         self.assertLess(body.index("deepwell_paused_for_clone"), body.index("overlay_standing_files"))
 
 
@@ -1247,6 +1292,8 @@ class CandidateImageTagCleanupTest(unittest.TestCase):
                     "rehearse": "never",
                     "health_timeout_seconds": 60,
                     "min_free_gib": 0.0,
+                    "database_copy": "backup-chain",
+                    "database_copy_fallback": "online-parallel",
                 },
             )()
             identity = {
