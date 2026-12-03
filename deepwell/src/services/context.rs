@@ -33,13 +33,14 @@ use crate::services::page_revision::{PageRevisionService, RerenderType};
 use crate::services::permission::{PermissionCache, PermissionService};
 use crate::services::public_cache::PublicContentCache;
 use crate::services::render::CascadePageQueryCache;
+use crate::services::render::transaction::begin_render_transaction;
 use crate::services::text_block::cleanup_uploaded_text_blocks;
 use crate::types::{Action, PageId, Permission, Reference, RerenderDepth, Resource};
 use exn::ErrorExt;
 use redis::aio::MultiplexedConnection as RedisMultiplexedConnection;
 use rsmq_async::Rsmq;
 use s3::bucket::Bucket;
-use sea_orm::{DatabaseTransaction, TransactionTrait};
+use sea_orm::DatabaseTransaction;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -714,7 +715,7 @@ impl<'txn> ServiceContext<'txn> {
 
                     async {
                         let transaction =
-                            state.database.begin().await.or_raise(make_error)?;
+                            begin_render_transaction(state).await.or_raise(make_error)?;
                         let ctx = ServiceContext::new(state, &transaction);
                         let ctx = match &cascade_page_query_cache {
                             Some(cache) => ctx.with_cascade_page_query_cache(Arc::clone(cache)),

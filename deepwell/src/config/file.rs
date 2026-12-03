@@ -163,6 +163,8 @@ fn default_https_port() -> u16 {
 struct Ftml {
     preprocess_timeout_ms: u64,
     render_timeout_ms: u64,
+    #[serde(default = "default_render_lock_timeout_ms")]
+    render_lock_timeout_ms: u64,
     rerender_skip: Vec<RerenderSkip>,
     layout: FtmlLayout,
     /// Maximum number of blocking renders in flight. 512 is the Tokio
@@ -173,6 +175,10 @@ struct Ftml {
     /// retryable capacity error. This wait is outside the render timeout.
     #[serde(default = "default_render_queue_timeout_ms")]
     render_queue_timeout_ms: u64,
+}
+
+fn default_render_lock_timeout_ms() -> u64 {
+    30_000
 }
 
 fn default_render_concurrency() -> usize {
@@ -439,6 +445,7 @@ impl ConfigFile {
                 Ftml {
                     preprocess_timeout_ms,
                     render_timeout_ms,
+                    render_lock_timeout_ms,
                     rerender_skip,
                     render_concurrency,
                     render_queue_timeout_ms,
@@ -600,6 +607,7 @@ impl ConfigFile {
             ),
             preprocess_timeout: StdDuration::from_millis(preprocess_timeout_ms),
             render_timeout: StdDuration::from_millis(render_timeout_ms),
+            render_lock_timeout: StdDuration::from_millis(render_lock_timeout_ms),
             render_concurrency,
             render_queue_timeout: StdDuration::from_millis(render_queue_timeout_ms),
             rerender_skip: rerender_skip
@@ -774,6 +782,7 @@ mod tests {
             ftml: Ftml {
                 preprocess_timeout_ms: 1_000,
                 render_timeout_ms: 9_000,
+                render_lock_timeout_ms: 30_000,
                 render_concurrency: 512,
                 render_queue_timeout_ms: 30_000,
                 rerender_skip: vec![
@@ -915,6 +924,7 @@ mod tests {
         );
         assert_eq!(config.preprocess_timeout, StdDuration::from_millis(1_000));
         assert_eq!(config.render_timeout, StdDuration::from_millis(9_000));
+        assert_eq!(config.render_lock_timeout, StdDuration::from_millis(30_000),);
         assert_eq!(
             config.rerender_skip,
             vec![(2, None), (5, Some(TimeDuration::milliseconds(250))),],
@@ -1049,13 +1059,19 @@ mod tests {
         let toml = toml::to_string(&sample_config_file()).unwrap();
 
         let absent_toml = toml
+            .replace("render-lock-timeout-ms = 30000\n", "")
             .replace("render-concurrency = 512\n", "")
             .replace("render-queue-timeout-ms = 30000\n", "");
         let absent_config: ConfigFile = toml::from_str(&absent_toml).unwrap();
+        assert_eq!(absent_config.ftml.render_lock_timeout_ms, 30_000);
         assert_eq!(absent_config.ftml.render_concurrency, 512);
         assert_eq!(absent_config.ftml.render_queue_timeout_ms, 30_000);
 
         let parsed_toml = toml
+            .replace(
+                "render-lock-timeout-ms = 30000",
+                "render-lock-timeout-ms = 250",
+            )
             .replace("render-concurrency = 512", "render-concurrency = 8")
             .replace(
                 "render-queue-timeout-ms = 30000",
@@ -1063,6 +1079,7 @@ mod tests {
             );
         let parsed_config: ConfigFile = toml::from_str(&parsed_toml).unwrap();
         let config = parsed_config.into_config(extra_config());
+        assert_eq!(config.render_lock_timeout, StdDuration::from_millis(250),);
         assert_eq!(config.render_concurrency, 8);
         assert_eq!(
             config.render_queue_timeout,

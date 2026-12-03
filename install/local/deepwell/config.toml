@@ -60,6 +60,7 @@ path = "/opt/locales"
 
 [ftml]
 render-timeout-ms = 300000
+render-lock-timeout-ms = 30000
 preprocess-timeout-ms = 30000
 # The workstation runs many stacks at once; bound concurrent renders so a
 # burst in one stack cannot hold a large multiple of a render's footprint

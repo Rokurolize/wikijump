@@ -21,6 +21,7 @@
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::runtime::ServerState;
 use crate::services::ServiceContext;
+use crate::services::render::transaction::begin_render_transaction;
 use crate::services::render::{
     CORPUS_RENDER_BUDGET_US, CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace,
     CorpusRenderTraceSnapshot, StageGuard,
@@ -792,7 +793,7 @@ impl CorpusRenderFinalizerService {
                 Some((trace, CorpusRenderScope::Finalizer)),
                 CorpusRenderStage::TxBegin,
             );
-            state.database.begin().await.or_raise(make_error)?
+            begin_render_transaction(state).await.or_raise(make_error)?
         };
         let result = async {
             let ctx = ServiceContext::new(state, &txn);
