@@ -748,11 +748,20 @@ def validate_chain(*, project: bool = True) -> dict[str, object]:
             projection = wal_summary_projection(
                 str(reference["backup_start_lsn"]), str(live["wal_lsn"]), str(live["wal_compression"]), int(live["timeline"])
             )
+            if not projection["coverage_contiguous"]:
+                raise ChainUnavailable("WAL summary coverage has a gap for the next incremental backup", projection["gaps"])
         else:
+            # Post-incremental revalidation: structure, manifests, and LSN
+            # chaining were already checked above. WAL-summary coverage of
+            # the just-taken reference is not required here: the summarizer
+            # has not yet produced a summary past a start LSN that is
+            # seconds old, and the combine consumes no summaries. The
+            # coverage leg runs at the next incremental's pre-validation
+            # (project=True), by which time the reference is old enough
+            # to be covered. The coverage state is still recorded below
+            # so the revalidation evidence shows it.
             rows = available_summaries()
             projection = wal_summary_coverage(rows, str(reference["backup_start_lsn"]), int(live["timeline"]))
-        if not projection["coverage_contiguous"]:
-            raise ChainUnavailable("WAL summary coverage has a gap for the next incremental backup", projection["gaps"])
         return {
             "status": "pass",
             "store": readiness,

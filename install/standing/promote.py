@@ -486,7 +486,12 @@ def clone_database_with_fallback(
     except backup_chain.ChainUnavailable as error:
         chain_error = error
     selection = backup_chain.select_database_copy_method(requested, fallback, chain_error)
-    require_physical_fallback_capacity(evidence, min_free_gib, str(selection["method"]))
+    try:
+        require_physical_fallback_capacity(evidence, min_free_gib, str(selection["method"]))
+    except BaseException as capacity_error:
+        raise RuntimeError(
+            f"backup-chain unavailable ({chain_error}); physical fallback unavailable: {capacity_error}"
+        ) from capacity_error
     result = clone_standing_database(volume, log, cwd, str(selection["method"]))
     fallback_record = {
         "status": "rehearsal-database-copy-fallback",
