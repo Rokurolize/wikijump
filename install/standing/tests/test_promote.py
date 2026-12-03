@@ -792,6 +792,32 @@ class ActivationSafetyTest(unittest.TestCase):
         self.assertIn('activation.json', activation)
 
 
+class CloneRequirementClassificationTest(unittest.TestCase):
+    def test_a_pure_framerail_change_is_smoke_eligible(self) -> None:
+        result = promote.classify_clone_requirement(["framerail/src/routes/+page.svelte", "install/prod/framerail/Dockerfile"])
+        self.assertEqual(result["mode"], "smoke")
+        self.assertEqual(result["class"], "framerail-only-no-data-plane")
+
+    def test_migrations_deepwell_harness_and_unknown_paths_fail_closed(self) -> None:
+        cases = [
+            (["deepwell/migrations/20270101000000_x.sql"], "migration-bearing"),
+            (["deepwell/src/services/page/service.rs"], "deepwell-data-plane"),
+            (["install/standing/promote.py"], "promotion-harness"),
+            (["wws/src/main.rs"], "unclassified-fail-closed"),
+            (["docs/example.md"], "unclassified-fail-closed"),
+        ]
+        for paths, expected in cases:
+            with self.subTest(expected=expected):
+                result = promote.classify_clone_requirement(paths)
+                self.assertEqual(result["mode"], "full-clone")
+                self.assertEqual(result["class"], expected)
+
+    def test_a_mixed_framerail_and_unknown_change_fails_closed(self) -> None:
+        result = promote.classify_clone_requirement(["framerail/src/app.css", "package.json"])
+        self.assertEqual(result["mode"], "full-clone")
+        self.assertEqual(result["unclassified_paths"], ["package.json"])
+
+
 class LiveMigrationTest(unittest.TestCase):
     CANDIDATE = ["20260101000000_init.sql", "20261104010000_user_mfa_last_totp_step.sql"]
 
