@@ -290,6 +290,12 @@ check_install_tests() {
   run_test "production caddyfile test" node --test install/prod/caddy/tests/provisional-caddyfile.test.mjs
 }
 
+group_formal() {
+  if group_selected formal; then
+    run "formal model checks" node install/local/formal/run-selected.mjs --paths-file "${CHANGED_PATHS_FILE}"
+  fi
+}
+
 group_verification() {
   if group_selected verification && [[ "${MODE}" == "final" ]]; then
     if "${LIST}" || [[ "${JOBS}" == 1 ]]; then
@@ -450,7 +456,7 @@ group_locales() {
   fi
 }
 
-GROUP_ORDER=(theme_lab workflow verification deepwell_lint deepwell wws framerail_lint framerail locales)
+GROUP_ORDER=(theme_lab workflow formal verification deepwell_lint deepwell wws framerail_lint framerail locales)
 
 if "${LIST}" || [[ "${JOBS}" == 1 ]]; then
   for group in "${GROUP_ORDER[@]}"; do "group_${group}"; done
@@ -475,7 +481,7 @@ else
   # ~160s of uncontended shard execution). The Deepwell tests then run
   # beside only the small Rust groups.
   WAVES=(
-    "theme_lab workflow verification deepwell_lint framerail_lint framerail"
+    "theme_lab workflow formal verification deepwell_lint framerail_lint framerail"
     "deepwell wws locales"
   )
   for wave in "${WAVES[@]}"; do

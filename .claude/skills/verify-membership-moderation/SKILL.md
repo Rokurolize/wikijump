@@ -86,29 +86,6 @@ Two specs. `MembershipBan.tla` is one user on one site, with membership, one inv
 - **Role forest.** Three roles and the permission bits `p` and `q`. Category-scoped permissions, virtual roles, grant expiry by time, and the permission cache fence are not in this spec. Ban clearing of grants is in `MembershipBan.tla`, not in the forest.
 - **Removal.** `RemoveRevokesGrants` is a pass invariant: membership removal revokes the user's live roles on that site.
 
-## Did my change touch the verified code?
-
-It did if the diff touches any of these:
-
-- `deepwell/src/services/relation/site_member.rs`: `create_site_member`, `remove_site_member`
-- `deepwell/src/services/relation/site_ban.rs`: `create_site_ban`, `lift_expired_site_ban_if_current`, `active_site_ban_exists`, `check_site_ban`
-- `deepwell/src/services/membership/service.rs`: `join`, `submit_password`, `review_application`, `accept_email_invitation`, `email_invitation_row`
-- `deepwell/src/services/role/service.rs`: `grant_role_to_user`, `reparent_role`, `delete`, `validate_reparent_no_cycle`, `validate_child_role_subset_of_parent`
-- `deepwell/src/services/permission/service.rs`: `update_permissions_for_role`, `cascade_permission_removals`
-
-To list the covered files changed since the last sync:
-
-```bash
-git diff --stat "$(git log -1 --format=%h -- .claude/skills/verify-membership-moderation/SKILL.md)" -- \
-  deepwell/src/services/relation/site_member.rs \
-  deepwell/src/services/relation/site_ban.rs \
-  deepwell/src/services/membership/service.rs \
-  deepwell/src/services/role/service.rs \
-  deepwell/src/services/permission/service.rs
-```
-
-If this lists anything, run the check.
-
 ## Reading a result
 
 - **A new FAIL on `member`:** compare `BanBlocksCreate`, `BanClearsMember`, `BanClearsRoles`, `GrantBlockedByBan`, `CleanupCurrentOnly`, `InviteOnce`, and `ReviewOnce` with the code. If your edit dropped `check_site_ban`, stopped clearing membership or roles on an active ban, dropped the current-row filter, or let a used invitation or a reviewed application through again, the code broke the promise. Fix the code, not the model.
@@ -126,14 +103,9 @@ Counterexamples in the code's words:
 
 ## Updating the verification on an intended change
 
-1. Change the model or extractor so it matches the new code. Keep the properties as they are.
-2. Prove that it can still fail. Temporarily break the real code with the following and check that the runner exits 1:
-   - In `create_site_member`, remove the `check_site_ban` call. `ActiveBanClearsMember` fails.
-3. Revert the scratch edit (`git checkout -- deepwell/src/services/relation/site_member.rs`) and confirm the expected result above.
-4. `check.sh mutations` is the same ban-create break, plus the membership clear, role revoke, grant refusal, current-row filter, invitation, review, and the seven role-forest guards, without editing Rust. Use it when you cannot edit the source tree.
-5. Move the sync commit below forward, but only after you have confirmed that the model describes the code at the new commit.
-
-Bring the verification back in line with `/maintain-formal-verification-skill` when the covered code changed and this check was not rerun.
+- Change the model, extractor, or harness so it matches the intended code. Keep the properties unless the behavior change intentionally changes the promise.
+- `install/local/formal/checks.json` owns the covered-path trigger list; preflight and PR checks run this check when a covered path changes, and they run `install/local/formal/membership-moderation/check.sh mutations` when this skill or its formal harness changes.
+- If a mutation or scratch break does not fail, treat the verification as broken and strengthen it before relying on a pass.
 
 ## Coverage record
 

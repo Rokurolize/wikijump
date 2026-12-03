@@ -112,29 +112,6 @@ Three checks, one promise each. `extract.py` reads the anchors on every run and 
 - **Upgrade:** the binaries are stubs. A directory is startable when `PG_VERSION` matches, `pg_hba.conf`, `postgresql.conf`, `base`, and `global` exist, and `UNSTARTABLE` is absent. `pg_upgrade --link` is the stub writing `UNSTARTABLE` on the old root after the sidecar is complete. Relation-file bytes and real `pg_upgrade` are not run. The sidecar counts as the new cluster until the move finishes.
 - **Single writer:** the lock is the real `flock` on the volume directory. The check does not start PostgreSQL.
 
-## Did my change touch the verified code?
-
-It did if the diff touches any of these:
-
-- `install/standing/refresh.py`: `park_containers`, `_park_one_container`, `restore_parked_containers`, `restore_or_recreate_previous_containers`
-- `install/standing/volume_transfer.py`: `migrate`, `load_migration_record`, `post_cutover`
-- `install/standing/volume_contract.py`: `DURABLE_VOLUMES`, `LEGACY_VOLUMES`
-- `install/common/postgres/upgrade/upgrade-cluster.sh`
-- `install/common/postgres/locked-entrypoint.sh`
-
-To list the covered files changed since the last sync:
-
-```bash
-git diff --stat "$(git log -1 --format=%h -- .claude/skills/verify-standing-operations/SKILL.md)" -- \
-  install/standing/refresh.py \
-  install/standing/volume_transfer.py \
-  install/standing/volume_contract.py \
-  install/common/postgres/upgrade/upgrade-cluster.sh \
-  install/common/postgres/locked-entrypoint.sh
-```
-
-If this lists anything, run the check.
-
 ## Reading a result
 
 - **A new FAIL on `parking`:** compare `IdentityGuard`, `SnapshotGuard`, `EnvGuard`, `RecreateGuard`, and `PresentGuard` with the code. An accepted result is running an image that was not recorded, or it rebuilds while every parked container still exists. Fix the code, not the model.
@@ -155,16 +132,9 @@ Counterexamples in the code's words:
 
 ## Updating the verification on an intended change
 
-1. Change the model, the extractor, or the harness so it matches the new code. Keep the properties as they are.
-2. Prove that it can still fail. Temporarily break the real code with each of the following and check that the runner exits 1:
-   - In `restore_or_recreate_previous_containers`, change `actual != spec.get("image_id")` to `==`. `SnapshotGuard` is false. `NoUnverifiedImage` fails.
-   - In `migrate`, change `source_before != source_after` to `==`. `DigestGuard` is false. `PassMeansVerified` fails.
-   - In `upgrade-cluster.sh`, delete `/volume/PG_VERSION` after the move and before the final echo. `upgrade-full` reports `neither`.
-3. Revert the scratch edits (`git checkout -- <file>`) and confirm the expected result above.
-4. `check.sh mutations` repeats those guards as constant overrides, and it runs a script copy that deletes the sidecar instead of moving it, plus an entrypoint copy whose `flock -n` test is `false`. Use it when you cannot edit the source tree.
-5. Move the sync commit below forward, but only after you have confirmed that the check describes the code at the new commit.
-
-Bring the verification back in line with `/maintain-formal-verification-skill` when the covered code changed and this check was not rerun.
+- Change the model, extractor, or harness so it matches the intended code. Keep the properties unless the behavior change intentionally changes the promise.
+- `install/local/formal/checks.json` owns the covered-path trigger list; preflight and PR checks run this check when a covered path changes, and they run `install/local/formal/standing-operations/check.sh mutations` when this skill or its formal harness changes.
+- If a mutation or scratch break does not fail, treat the verification as broken and strengthen it before relying on a pass.
 
 ## Coverage record
 

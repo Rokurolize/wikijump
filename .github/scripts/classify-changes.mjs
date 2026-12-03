@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 
-export const GROUPS = ["deepwell", "wws", "framerail", "locales", "workflow", "theme_lab"]
+export const GROUPS = ["deepwell", "wws", "framerail", "locales", "workflow", "theme_lab", "formal"]
 
 /// Files outside `.github/` that `.github/tests/ci-gate-workflow.test.mjs`
 /// makes assertions about. Keep in step with the `read(...)` calls there.
@@ -9,6 +9,9 @@ const WORKFLOW_POLICY_SUBJECTS = new Set([
   "framerail/package.json",
   "framerail/playwright.config.ts",
   "scripts/check-agent-text.mjs",
+  "install/local/formal/checks.json",
+  "install/local/formal/select-checks.mjs",
+  "install/local/formal/run-selected.mjs",
 ])
 
 // All services in these reviewed local Compose manifests are supplied by the
@@ -48,6 +51,17 @@ const metadataOnly = (file) =>
     "install/local/README.md"
   ].includes(file)
 
+const formalManifest = JSON.parse(readFileSync(new URL("../../install/local/formal/checks.json", import.meta.url), "utf8"))
+const formalProductPaths = new Map()
+const formalSkillPaths = new Set()
+for (const check of formalManifest.checks) {
+  for (const path of check.paths ?? []) {
+    if (!formalProductPaths.has(path)) formalProductPaths.set(path, [])
+    formalProductPaths.get(path).push(check.id)
+  }
+  if (check.skill) formalSkillPaths.add(check.skill)
+}
+
 const verificationInput = (file) =>
   file.startsWith("install/local/wikidot-verification/") ||
   file.startsWith("install/standing/") ||
@@ -71,6 +85,13 @@ export function classifyChanges(paths, all = false) {
     if (!file) continue
 
     if (verificationInput(file)) selected.verification = true
+    if (formalProductPaths.has(file)) selected.formal = true
+
+    if (file.startsWith("install/local/formal/") || formalSkillPaths.has(file)) {
+      selected.formal = true
+      selected.workflow = true
+      continue
+    }
 
     if (
       file === ".github/scripts/classify-changes.mjs" ||
