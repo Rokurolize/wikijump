@@ -1,8 +1,9 @@
 import adapter from "@sveltejs/adapter-node"
 import type { Config } from "@sveltejs/kit/vite"
-import { rmSync, statSync } from "fs"
+import { createHash } from "node:crypto"
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs"
 import { tmpdir } from "os"
-import { dirname, resolve } from "path"
+import { dirname, join, resolve } from "path"
 import { sveltePreprocess } from "svelte-preprocess"
 import { fileURLToPath } from "url"
 import {
@@ -27,6 +28,36 @@ function resolveAssets() {
   } catch {
     return resolve(__dirname, "src/assets")
   }
+}
+
+function resolveFontAssetVersion(): string {
+  const fontsDir = resolve(__dirname, "static/fonts")
+  const files: string[] = []
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    )) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith(".woff2")) files.push(full)
+    }
+  }
+  walk(fontsDir)
+  const hash = createHash("sha256")
+  for (const file of files) hash.update(readFileSync(file))
+  return hash.digest("hex").slice(0, 16)
+}
+
+export const FONT_ASSET_VERSION = resolveFontAssetVersion()
+
+const fontVersionFile = resolve(__dirname, "src/lib/css/abstracts/_font-version.scss")
+const fontVersionSource = `$font-version: "${FONT_ASSET_VERSION}";\n`
+try {
+  if (readFileSync(fontVersionFile, "utf8") !== fontVersionSource) {
+    writeFileSync(fontVersionFile, fontVersionSource)
+  }
+} catch {
+  writeFileSync(fontVersionFile, fontVersionSource)
 }
 
 type CspDirectives = NonNullable<NonNullable<Config["csp"]>["directives"]>
@@ -221,7 +252,11 @@ function frameSources(): CspSources {
 const options: Config = {
   // Consult https://github.com/sveltejs/svelte-preprocess
   // for more information about preprocessors
-  preprocess: sveltePreprocess(),
+  preprocess: sveltePreprocess({
+    scss: {
+      prependData: `$font-version: "${FONT_ASSET_VERSION}";\n`
+    }
+  }),
   adapter: adapter(),
   ...(testOutDir ? { outDir: testOutDir } : {}),
   csrf: {

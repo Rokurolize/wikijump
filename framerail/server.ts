@@ -13,6 +13,64 @@ import { createMemoryArticleResponseFenceCache } from "./src/lib/server/cache/ar
 import { configureArticleResponseCacheStores } from "./src/lib/server/cache/article-response/runtime.ts"
 import { createArticleResponseCacheStores } from "./src/lib/server/cache/article-response/stores.ts"
 
+const CONTENT_HASHED_STATIC = /-[0-9a-f]{8,}\.[a-z0-9]+$/i
+
+export const staticAssetCacheControl = (url: string | undefined): string | null => {
+  if (!url) return null
+  const [pathname, search = ""] = url.split("?", 2)
+  if (pathname.startsWith("/_app/immutable/")) return null
+  if (pathname.startsWith("/fonts/")) {
+    return search.includes("v=")
+      ? "public, max-age=31536000, immutable"
+      : "public, max-age=0, must-revalidate"
+  }
+  if (
+    pathname.startsWith("/wikidot/") ||
+    pathname.startsWith("/common--misc/") ||
+    pathname.startsWith("/common--theme/")
+  ) {
+    return CONTENT_HASHED_STATIC.test(pathname)
+      ? "public, max-age=31536000, immutable"
+      : "public, max-age=0, must-revalidate"
+  }
+  return null
+}
+
+const withStaticAssetCacheControl = (
+  request: http.IncomingMessage,
+  response: http.ServerResponse
+): http.ServerResponse => {
+  const policy = staticAssetCacheControl(request.url)
+  if (!policy) return response
+
+  const originalWriteHead = response.writeHead.bind(response)
+  response.writeHead = ((statusCode: number, ...args: unknown[]) => {
+    if (statusCode === 200 || statusCode === 206 || statusCode === 304) {
+      const hasCacheControl =
+        response.getHeader("cache-control") !== undefined ||
+        response.getHeader("Cache-Control") !== undefined
+      if (!hasCacheControl) {
+        const headers = args.length === 1 ? args[0] : args[1]
+        if (headers && typeof headers === "object" && !Array.isArray(headers)) {
+          const record = headers as Record<string, unknown>
+          const existing = Object.keys(record).find(
+            (name) => name.toLowerCase() === "cache-control"
+          )
+          if (!existing) record["cache-control"] = policy
+        } else {
+          response.setHeader("Cache-Control", policy)
+        }
+      }
+    }
+    return (originalWriteHead as (...a: unknown[]) => http.ServerResponse)(
+      statusCode,
+      ...args
+    )
+  }) as typeof response.writeHead
+
+  return response
+}
+
 export const createFramerailHttpServer = ({
   fastPathHandler,
   fenceCache,
@@ -32,9 +90,14 @@ export const createFramerailHttpServer = ({
       response.end(readiness.isReady() ? "Ready\n" : "Wikijump is starting\n")
       return
     }
-    void fastPathHandler(request, response).catch((error) => {
-      response.statusCode = 500
-      response.end(error instanceof Error ? error.message : "Internal Server Error")
+    const handledResponse = withStaticAssetCacheControl(request, response)
+    void fastPathHandler(request, handledResponse).catch((error) => {
+      if (!handledResponse.headersSent) {
+        handledResponse.statusCode = 500
+        handledResponse.end(
+          error instanceof Error ? error.message : "Internal Server Error"
+        )
+      }
     })
   })
 

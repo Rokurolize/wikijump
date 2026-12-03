@@ -79,13 +79,6 @@
     var(--font-cjk),
     var(--font-system-rounded);
 
-  /// Ordinary serif font.
-  --font-serif:
-    "Bitter",
-    var(--font-system-symbol),
-    var(--font-cjk),
-    var(--font-system-serif);
-
   /// Font used for code, monospaced text, etc.
   --font-mono:
     "Cascadia Mono",
