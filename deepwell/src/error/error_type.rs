@@ -58,6 +58,7 @@ pub enum ErrorType {
     DatabaseQuery,
     RedisQuery,
     RenderTimeout,
+    RenderLockBlocked,
     RenderBusy,
     RateLimited,
     EmailVerification,
@@ -363,6 +364,7 @@ impl ErrorType {
             ErrorType::DatabaseQuery => 1200,
             ErrorType::RedisQuery => 1201,
             ErrorType::RenderTimeout => 1202,
+            ErrorType::RenderLockBlocked => 1211,
             ErrorType::RenderBusy => 1210,
             ErrorType::RateLimited => 1203,
             ErrorType::EmailVerification => 1204,
@@ -587,6 +589,9 @@ impl ErrorType {
             ErrorType::RedisQuery => "Redis query failed",
             ErrorType::RateLimited => "An external API has ratelimited us",
             ErrorType::RenderTimeout => "Wikitext parsing and rendering has timed out",
+            ErrorType::RenderLockBlocked => {
+                "The render transaction could not acquire a database lock before its timeout"
+            }
             ErrorType::RenderBusy => "All wikitext render slots are busy",
             ErrorType::EmailVerification => "Email verification failed",
             ErrorType::DatabaseImport => "Database import operation failed",
@@ -1009,6 +1014,7 @@ mod tests {
             (ErrorType::DatabaseQuery, 1200),
             (ErrorType::RedisQuery, 1201),
             (ErrorType::RenderTimeout, 1202),
+            (ErrorType::RenderLockBlocked, 1211),
             (ErrorType::RenderBusy, 1210),
             (ErrorType::RateLimited, 1203),
             (ErrorType::EmailVerification, 1204),

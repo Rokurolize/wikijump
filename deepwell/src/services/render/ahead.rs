@@ -24,6 +24,9 @@ use super::{CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, StageGuard}
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::runtime::ServerState;
 use crate::services::public_cache::PublicContentCache;
+use crate::services::render::transaction::{
+    begin_render_transaction, classify_render_lock_error, is_render_lock_blocked,
+};
 use crate::services::{PageRevisionService, ServiceContext};
 use crate::types::PageId;
 use exn::ErrorExt;
@@ -99,6 +102,7 @@ pub struct RenderAheadSummary {
     rendered: usize,
     failed: usize,
     failed_page_ids: Vec<i64>,
+    lock_blocked_page_ids: Vec<i64>,
     link_reader_page_ids: Vec<i64>,
     stale_without_valid_ahead: i64,
     elapsed_ms: u128,
@@ -120,6 +124,7 @@ pub struct RenderAheadTiming {
 pub struct RenderAheadFailure {
     site_id: i64,
     page_id: i64,
+    lock_blocked: bool,
     error: String,
 }
 
@@ -175,6 +180,7 @@ impl RenderAheadService {
         let mut rendered = 0;
         let mut failures = Vec::new();
         let mut failed_page_ids = Vec::new();
+        let mut lock_blocked_page_ids = Vec::new();
         let mut link_reader_page_ids = Vec::new();
         let mut timings = Vec::new();
         let mut trace_timings = BTreeMap::<String, u64>::new();
@@ -243,7 +249,12 @@ impl RenderAheadService {
                         }
                     }
                     Err(error) => {
+                        let error = classify_render_lock_error(error);
                         failed_page_ids.push(id.page_id);
+                        let lock_blocked = is_render_lock_blocked(&error);
+                        if lock_blocked {
+                            lock_blocked_page_ids.push(id.page_id);
+                        }
                         warn!(
                             "render-ahead failed for page ID {} on site ID {}: {error}",
                             id.page_id, id.site_id,
@@ -252,6 +263,7 @@ impl RenderAheadService {
                             failures.push(RenderAheadFailure {
                                 site_id: id.site_id,
                                 page_id: id.page_id,
+                                lock_blocked,
                                 error: format!("{error:?}"),
                             });
                         }
@@ -265,6 +277,8 @@ impl RenderAheadService {
         let elapsed = started_at.elapsed();
         let elapsed_secs = elapsed.as_secs_f64();
         failed_page_ids.sort_unstable();
+        lock_blocked_page_ids.sort_unstable();
+        lock_blocked_page_ids.dedup();
         link_reader_page_ids.sort_unstable();
         let (slow_renders, slowest_renders) = slowest_renders(timings);
         Ok(RenderAheadSummary {
@@ -277,6 +291,7 @@ impl RenderAheadService {
             rendered,
             failed: failed_page_ids.len(),
             failed_page_ids,
+            lock_blocked_page_ids,
             link_reader_page_ids,
             stale_without_valid_ahead,
             elapsed_ms: elapsed.as_millis(),
@@ -483,7 +498,7 @@ impl RenderAheadService {
                 trace_ref.map(|trace| (trace, CorpusRenderScope::Rerender)),
                 CorpusRenderStage::TxBegin,
             );
-            state.database.begin().await.or_raise(make_error)?
+            begin_render_transaction(state).await.or_raise(make_error)?
         };
         let result: Result<_> = async {
             let ctx = ServiceContext::new(state, &txn);

@@ -113,6 +113,8 @@ pub struct Config {
 
     pub render_timeout: StdDuration,
 
+    pub render_lock_timeout: StdDuration,
+
     pub render_concurrency: usize,
 
     pub render_queue_timeout: StdDuration,
@@ -286,6 +288,7 @@ impl Config {
             job_lift_expired_punishments: StdDuration::from_secs(60),
             preprocess_timeout: StdDuration::from_millis(1_000),
             render_timeout: StdDuration::from_millis(9_000),
+            render_lock_timeout: StdDuration::from_millis(30_000),
             render_concurrency: 512,
             render_queue_timeout: StdDuration::from_millis(30_000),
             rerender_skip: vec![

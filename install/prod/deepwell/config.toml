@@ -55,6 +55,7 @@ path = "/opt/locales"
 
 [ftml]
 render-timeout-ms = 2000
+render-lock-timeout-ms = 30000
 preprocess-timeout-ms = 500
 # Bound concurrent blocking renders. 8 is about the CPU quota of the
 # small-node target with room for the default render-ahead concurrency to

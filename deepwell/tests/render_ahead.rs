@@ -33,6 +33,7 @@ use serde_json::Value as JsonValue;
 use std::borrow::Cow;
 use std::env;
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const TEST_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 84));
@@ -60,9 +61,25 @@ impl Fixture {
     }
 
     async fn new_with_body(label: &str, body_suffix: &str) -> Self {
+        Self::new_with_body_and_lock_timeout(label, body_suffix, None).await
+    }
+
+    async fn new_with_lock_timeout(label: &str, lock_timeout: Duration) -> Self {
+        Self::new_with_body_and_lock_timeout(label, "", Some(lock_timeout)).await
+    }
+
+    async fn new_with_body_and_lock_timeout(
+        label: &str,
+        body_suffix: &str,
+        lock_timeout: Option<Duration>,
+    ) -> Self {
         let namespace = format!("rsmq-render-ahead-{label}-{}", Uuid::new_v4().simple());
+        let mut config = Config::integration_testing();
+        if let Some(lock_timeout) = lock_timeout {
+            config.render_lock_timeout = lock_timeout;
+        }
         let state = build_server_state_without_workers_with_job_queue_namespace(
-            Config::integration_testing(),
+            config,
             Secrets::load_for_test(),
             &namespace,
         )
@@ -180,6 +197,35 @@ impl Fixture {
             .expect("count should be an integer")
     }
 
+    async fn invalidate_ahead_row(&self) {
+        self.state
+            .database
+            .execute_raw(Statement::from_sql_and_values(
+                self.state.database.get_database_backend(),
+                "UPDATE page_revision_render_ahead SET compiled_generator = 'invalidated-for-lock-test' WHERE page_id = $1",
+                [Value::from(self.page_id)],
+            ))
+            .await
+            .expect("ahead row should be invalidated");
+    }
+
+    async fn lock_ahead_row(&self) -> sea_orm::DatabaseTransaction {
+        let txn = self
+            .state
+            .database
+            .begin()
+            .await
+            .expect("locking transaction should begin");
+        txn.execute_raw(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            "UPDATE page_revision_render_ahead SET rendered_at = NOW() WHERE page_id = $1",
+            [Value::from(self.page_id)],
+        ))
+        .await
+        .expect("locking transaction should lock the ahead row");
+        txn
+    }
+
     async fn touch_served_revision(&self) {
         self.state
             .database
@@ -236,6 +282,74 @@ async fn render_ahead_reports_listpages_link_to_as_link_graph_reader() {
         summary["link_reader_page_ids"],
         serde_json::json!([fixture.page_id]),
         "a ListPages link_to render must be revisited after link updates: {summary}"
+    );
+
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn render_ahead_lock_timeout_is_classified_and_bounded() {
+    let fixture =
+        Fixture::new_with_lock_timeout("lock-timeout", Duration::from_millis(250)).await;
+    let first = fixture.render_ahead(false).await;
+    assert_eq!(count(&first, "rendered"), 1, "{first}");
+    assert_eq!(count(&first, "failed"), 0, "{first}");
+    fixture.invalidate_ahead_row().await;
+
+    let blocker = fixture.lock_ahead_row().await;
+    let started = Instant::now();
+    let summary =
+        tokio::time::timeout(Duration::from_secs(5), fixture.render_ahead(false))
+            .await
+            .expect("a lock-blocked render-ahead pass must finish inside its timeout");
+    let elapsed = started.elapsed();
+    blocker
+        .rollback()
+        .await
+        .expect("locking transaction should roll back");
+
+    assert_eq!(count(&summary, "rendered"), 0, "{summary}");
+    assert_eq!(count(&summary, "failed"), 1, "{summary}");
+    assert_eq!(count(&summary, "stale_without_valid_ahead"), 1, "{summary}");
+    assert_eq!(
+        summary["lock_blocked_page_ids"],
+        serde_json::json!([fixture.page_id]),
+        "the typed lock-blocked classification must name every blocked page: {summary}",
+    );
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "a 250ms test lock timeout must bound the wait; elapsed: {elapsed:?}",
+    );
+    let failure = summary["failures"]
+        .as_array()
+        .and_then(|failures| failures.first())
+        .unwrap_or_else(|| {
+            panic!("the blocked page should have failure detail: {summary}")
+        });
+    assert_eq!(
+        failure["lock_blocked"],
+        serde_json::json!(true),
+        "{summary}"
+    );
+    let error = failure["error"]
+        .as_str()
+        .expect("failure error should be text");
+    assert!(
+        error.contains("render transaction exceeded its database lock timeout"),
+        "typed lock-blocked frame missing from failure detail: {error}",
+    );
+    assert!(
+        error.contains("canceling statement due to lock timeout"),
+        "PostgreSQL lock-timeout detail missing from failure detail: {error}",
+    );
+
+    let recovered = fixture.render_ahead(false).await;
+    assert_eq!(count(&recovered, "rendered"), 1, "{recovered}");
+    assert_eq!(count(&recovered, "failed"), 0, "{recovered}");
+    assert_eq!(
+        recovered["lock_blocked_page_ids"],
+        serde_json::json!([]),
+        "{recovered}",
     );
 
     fixture.cleanup().await;

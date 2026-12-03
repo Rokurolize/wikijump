@@ -40,6 +40,9 @@ use crate::services::data_form::{
 };
 use crate::services::page_query::parse_static_wikidot_data_form_values;
 use crate::services::render::render_dependency::wikitext_needs_latest_revision_for_render;
+use crate::services::render::transaction::{
+    apply_render_lock_timeout, classify_render_lock_error,
+};
 use crate::services::render::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, RenderPageOutput, StageGuard,
 };
@@ -1315,6 +1318,7 @@ impl PageRevisionService {
             None,
         )
         .await
+        .map_err(classify_render_lock_error)
     }
 
     pub(crate) async fn rerender_dependent_for_corpus_finalizer(
@@ -1333,6 +1337,7 @@ impl PageRevisionService {
             None,
         )
         .await
+        .map_err(classify_render_lock_error)
     }
 
     pub(crate) async fn rerender_for_corpus_finalizer_traced(
@@ -1353,6 +1358,7 @@ impl PageRevisionService {
             Some(trace),
         )
         .await
+        .map_err(classify_render_lock_error)
     }
 
     async fn check_render_freshness(
@@ -1386,6 +1392,9 @@ impl PageRevisionService {
         let PageId {
             site_id, page_id, ..
         } = id;
+
+        apply_render_lock_timeout(ctx.transaction(), ctx.config().render_lock_timeout)
+            .await?;
 
         let (wikitext, score, layout) = {
             let _stage = StageGuard::new(

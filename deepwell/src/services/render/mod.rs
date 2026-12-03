@@ -81,6 +81,7 @@ mod site_changes_feed;
 mod site_utility_modules;
 mod sitemap;
 mod structs;
+pub(crate) mod transaction;
 mod url_arguments;
 mod user_directory;
 mod wikidot_hosts;

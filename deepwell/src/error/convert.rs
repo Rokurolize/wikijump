@@ -21,7 +21,7 @@
 use super::{Error, ErrorType};
 use exn::{ErrorExt, Exn, Frame};
 use jsonrpsee::types::error::ErrorObjectOwned;
-use sea_orm::TransactionError;
+use sea_orm::{DbErr, TransactionError};
 use serde_json::{Value as JsonValue, json};
 
 pub fn unwrap_transaction_error(txn_error: TransactionError<Exn<Error>>) -> Exn<Error> {
@@ -37,6 +37,17 @@ pub fn unwrap_transaction_error(txn_error: TransactionError<Exn<Error>>) -> Exn<
 pub fn exn_any_error(exn_error: &Exn<Error>, predicate: impl Fn(&Error) -> bool) -> bool {
     fn walk(frame: &Frame, predicate: &dyn Fn(&Error) -> bool) -> bool {
         frame.error().downcast_ref::<Error>().is_some_and(predicate)
+            || frame.children().iter().any(|child| walk(child, predicate))
+    }
+    walk(exn_error.frame(), &predicate)
+}
+
+pub fn exn_any_db_error(
+    exn_error: &Exn<Error>,
+    predicate: impl Fn(&DbErr) -> bool,
+) -> bool {
+    fn walk(frame: &Frame, predicate: &dyn Fn(&DbErr) -> bool) -> bool {
+        frame.error().downcast_ref::<DbErr>().is_some_and(predicate)
             || frame.children().iter().any(|child| walk(child, predicate))
     }
     walk(exn_error.frame(), &predicate)

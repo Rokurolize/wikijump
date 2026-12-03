@@ -29,9 +29,10 @@ crosses the bucket's per-request timeout under the same load is retried the
 same way: alone, the write pressure that starved it is gone. Two failure
 classes are reported but do not stop the run: a render discarded because a
 newer revision superseded it mid-render (the newer revision renders on
-demand, like any page edited after a promotion), and a page that still
-misses the deadline after the extended-deadline retry (a property of that
-page's parse cost, tracked separately from the promotion). Any other
+demand, like any page edited after a promotion), a render blocked past its
+database lock timeout (retried after the catch-up freeze lifts), and a page
+that still misses the deadline after the extended-deadline retry (a property
+of that page's parse cost, tracked separately from the promotion). Any other
 failure stops the run. A final dry run checks the whole site.
 
 Each run renders every stale page itself: rows left by an earlier run are not
@@ -42,9 +43,12 @@ convergence segment only. When the first whole-site verify still finds stale
 pages, the serving Deepwell is paused after proving it has gone quiet, every
 catch-up round and the link-reader settle that follows run while it is frozen,
 and it is resumed and checked before this command returns on every exit path.
-The pause is bounded and fails closed if quiescence cannot be proven, if the
-resume check fails, or if the bound is exceeded. Without the flag, standalone
-runs keep the historical always-live behavior.
+Pages whose frozen renders failed only because they were blocked on database
+locks are rendered again after that verified resume, with a finite per-page
+attempt budget and counts in the summary. The pause is bounded and fails
+closed if quiescence cannot be proven, if the resume check fails, or if the
+bound is exceeded. Without the flag, standalone runs keep the historical
+always-live behavior.
 
 The full pass dominates render-ahead wall-clock (about 97% on recent
 generation changes: every stale page must render exactly once, so the pass is
@@ -150,6 +154,7 @@ SUPERSEDED_MARKERS = ("was superseded by revision", "discarding the stale render
 # the graph around them is still settling), so the bound is 8. A chain
 # deeper than the bound still fails closed.
 MAX_READER_ROUNDS = 8
+MOP_UP_ATTEMPTS_PER_PAGE = 2
 
 
 def run(*args: str, input_text: str | None = None) -> str:
@@ -267,6 +272,48 @@ def is_superseded(failure: dict[str, object]) -> bool:
     """Whether a failure is a render discarded because a newer revision
     superseded it mid-render."""
     return any(marker in failure["error"] for marker in SUPERSEDED_MARKERS)
+
+
+def lock_blocked_pages(summary: dict[str, object]) -> set[int]:
+    page_ids = summary.get("lock_blocked_page_ids")
+    if isinstance(page_ids, list):
+        return {int(page_id) for page_id in page_ids}
+    failures = summary.get("failures")
+    if not isinstance(failures, list):
+        return set()
+    return {
+        int(failure["page_id"])
+        for failure in failures
+        if isinstance(failure, dict)
+        and failure.get("lock_blocked") is True
+        and "page_id" in failure
+    }
+
+
+def split_lock_blocked(summary: dict[str, object]):
+    blocked = lock_blocked_pages(summary)
+    if not blocked:
+        return summary, []
+    page_ids = summary["failed_page_ids"]
+    kept_page_ids = [page_id for page_id in page_ids if page_id not in blocked]
+    indexed_failures = list(zip(page_ids, summary.get("failures") or []))
+    filtered = dict(summary)
+    filtered["failed"] = len(kept_page_ids)
+    filtered["failed_page_ids"] = kept_page_ids
+    filtered["failures"] = [
+        failure for page_id, failure in indexed_failures if page_id not in blocked
+    ]
+    return filtered, sorted(blocked)
+
+
+def absorb_lock_blocked(summary: dict[str, object], name: str) -> dict[str, object]:
+    summary, blocked = split_lock_blocked(summary)
+    if blocked:
+        print(
+            f"render-ahead {name}: {len(blocked)} render(s) blocked by database locks "
+            f"(deferred): {blocked[:20]}"
+        )
+    return summary
 
 
 def split_superseded(summary: dict[str, object]):
@@ -435,6 +482,9 @@ def merge_summaries(summaries: list[dict[str, object]]) -> dict[str, object]:
         "failed_page_ids": sorted(
             {page for summary in summaries for page in summary["failed_page_ids"]}
         ),
+        "lock_blocked_page_ids": sorted(
+            {page for summary in summaries for page in summary.get("lock_blocked_page_ids") or []}
+        ),
         "link_reader_page_ids": sorted(
             {page for summary in summaries for page in summary["link_reader_page_ids"]}
         ),
@@ -569,6 +619,7 @@ def render_with_deadline_tail(render, name, cutoff, pages=None):
     selected = summary["candidates"]
     readers = link_readers(summary)
     summary = absorb_superseded(summary, name)
+    summary = absorb_lock_blocked(summary, name)
     for tail, extended in (("tail-serial", False), ("tail-extended-deadline", True)):
         failed = summary["failed_page_ids"]
         if not failed:
@@ -583,6 +634,7 @@ def render_with_deadline_tail(render, name, cutoff, pages=None):
         summary = render(f"{name}-{tail}", cutoff, failed, serial=not extended, extended=extended)
         readers |= link_readers(summary)
         summary = absorb_superseded(summary, f"{name}-{tail}")
+        summary = absorb_lock_blocked(summary, f"{name}-{tail}")
     if summary["failed_page_ids"]:
         if deadline_only(summary):
             print(
@@ -926,27 +978,31 @@ def deepwell_paused_for_catch_up(container: str, database_container: str):
 def _catch_up(render, cutoff, snapshot, readers, rounds, final):
     links_before_catch_up: dict[str, str] | None = None
     caught_up_readers: set[int] = set()
+    details: dict[str, object] = {"readers": set(readers), "links_before": None}
     for round_number in range(1, rounds + 1):
         if final["stale_without_valid_ahead"] == 0:
             break
         if snapshot is not None and links_before_catch_up is None:
             links_before_catch_up = snapshot("links-before-catch-up")
+            details["links_before"] = links_before_catch_up
         summary = render(f"catch-up-{round_number}", cutoff)
         if snapshot is not None:
             caught_up_readers |= link_readers(summary)
+            details["readers"] = set(readers) | caught_up_readers
         final = render(f"verify-{round_number}", cutoff, dry_run=True)
     if (
         snapshot is None
         or links_before_catch_up is None
         or final["stale_without_valid_ahead"] != 0
     ):
-        return final
+        return final, details
     changed = set(
         changed_pages(links_before_catch_up, snapshot("links-after-catch-up"))
     )
     known_readers = set(readers) | caught_up_readers
+    details["readers"] = known_readers
     if not changed or not known_readers:
-        return final
+        return final, details
     _settle_link_readers(
         render,
         snapshot,
@@ -955,7 +1011,70 @@ def _catch_up(render, cutoff, snapshot, readers, rounds, final):
         pass_prefix="catch-up-",
         stage_prefix="catch-up-",
     )
-    return render("verify-after-catch-up", cutoff, dry_run=True)
+    return render("verify-after-catch-up", cutoff, dry_run=True), details
+
+
+def empty_mop_up() -> dict[str, object]:
+    return {
+        "attempted": 0,
+        "recovered": 0,
+        "still_blocked": 0,
+        "render_attempts": 0,
+        "page_ids": [],
+        "recovered_page_ids": [],
+        "still_blocked_page_ids": [],
+        "other_failed_page_ids": [],
+        "link_reader_page_ids": [],
+        "rounds": [],
+    }
+
+
+def mop_up_lock_blocked(render, cutoff, page_ids, *, attempts: int = MOP_UP_ATTEMPTS_PER_PAGE):
+    if attempts < 1:
+        raise ValueError("the lock-blocked mop-up attempt budget must be positive")
+    initial = sorted(set(page_ids))
+    result = empty_mop_up()
+    result["attempted"] = len(initial)
+    result["page_ids"] = initial
+    remaining = set(initial)
+    recovered: set[int] = set()
+    other_failed: set[int] = set()
+    readers: set[int] = set()
+    rounds: list[dict[str, object]] = []
+    for round_number in range(1, attempts + 1):
+        if not remaining:
+            break
+        requested = sorted(remaining)
+        result["render_attempts"] = int(result["render_attempts"]) + len(requested)
+        summary = render(f"mop-up-{round_number}", cutoff, requested, serial=True)
+        failed = {int(page_id) for page_id in summary.get("failed_page_ids") or []}
+        blocked = lock_blocked_pages(summary)
+        readers |= link_readers(summary)
+        round_recovered = set(requested) - failed
+        recovered |= round_recovered
+        still_blocked = set(requested) & failed & blocked
+        round_other_failed = (set(requested) & failed) - blocked
+        other_failed |= round_other_failed
+        remaining = still_blocked
+        rounds.append(
+            {
+                "round": round_number,
+                "page_ids": requested,
+                "recovered_page_ids": sorted(round_recovered),
+                "still_blocked_page_ids": sorted(still_blocked),
+                "other_failed_page_ids": sorted(round_other_failed),
+                "failed_page_ids": sorted(failed),
+            }
+        )
+    result["recovered"] = len(recovered)
+    remaining -= recovered
+    result["still_blocked"] = len(remaining)
+    result["recovered_page_ids"] = sorted(recovered)
+    result["still_blocked_page_ids"] = sorted(remaining)
+    result["other_failed_page_ids"] = sorted(other_failed - recovered)
+    result["link_reader_page_ids"] = sorted(readers)
+    result["rounds"] = rounds
+    return result
 
 
 def verify_with_catch_up(
@@ -987,6 +1106,9 @@ def verify_with_catch_up(
     pauses. Without the flag the historical always-live behavior is kept.
     """
     final = render("verify", cutoff, dry_run=True)
+    live_render = render
+    frozen = False
+    lock_blocked: set[int] = set()
     with contextlib.ExitStack() as stack:
         if freeze_writer and final["stale_without_valid_ahead"] > 0:
             if not deepwell_container:
@@ -996,13 +1118,17 @@ def verify_with_catch_up(
             check = stack.enter_context(
                 deepwell_paused_for_catch_up(deepwell_container, database_container)
             )
+            frozen = True
 
             original_render = render
             original_digests = digests
 
             def frozen_render(*args, **kwargs):
                 check()
-                return original_render(*args, **kwargs)
+                summary = original_render(*args, **kwargs)
+                if not kwargs.get("dry_run", False):
+                    lock_blocked.update(lock_blocked_pages(summary))
+                return summary
 
             render = frozen_render
             if original_digests is not None:
@@ -1012,7 +1138,33 @@ def verify_with_catch_up(
 
                 digests = frozen_digests
         snapshot = _digest_snapshot(digests, timings) if digests is not None else None
-        return _catch_up(render, cutoff, snapshot, readers, rounds, final)
+        final, catch_up = _catch_up(render, cutoff, snapshot, readers, rounds, final)
+
+    mop_up = empty_mop_up()
+    if frozen and lock_blocked:
+        mop_up = mop_up_lock_blocked(live_render, cutoff, sorted(lock_blocked))
+        if snapshot is not None and catch_up.get("links_before") is not None:
+            changed = set(
+                changed_pages(
+                    catch_up["links_before"], snapshot("links-after-lock-mop-up")
+                )
+            )
+            known_readers = set(catch_up.get("readers") or ()) | set(
+                mop_up["link_reader_page_ids"]
+            )
+            if changed and known_readers:
+                _settle_link_readers(
+                    live_render,
+                    snapshot,
+                    known_readers,
+                    changed,
+                    pass_prefix="mop-up-",
+                    stage_prefix="mop-up-",
+                )
+        final = live_render("verify-after-lock-mop-up", cutoff, dry_run=True)
+    final = dict(final)
+    final["mop_up"] = mop_up
+    return final
 
 
 def main() -> int:
@@ -1135,6 +1287,7 @@ def main() -> int:
         "link_reader_page_ids": readers,
         "nondeterministic_link_page_ids": nondeterministic,
         "stale_without_valid_ahead": final["stale_without_valid_ahead"],
+        "mop_up": final["mop_up"],
     }
     summary_path = args.output_dir / "render-ahead-summary.json"
     with summary_path.open("x", encoding="utf-8") as output:

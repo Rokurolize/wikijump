@@ -671,25 +671,29 @@ class MergeSummariesTest(unittest.TestCase):
             [
                 image_summary(
                     candidates=3, rendered=2, failed=1, failed_page_ids=[7],
-                    failures=[{"page_id": 7}], link_reader_page_ids=[5],
+                    lock_blocked_page_ids=[7], failures=[{"page_id": 7}],
+                    link_reader_page_ids=[5],
                     stale_without_valid_ahead=1, elapsed_ms=1000,
                     slow_renders=1,
                     slowest_renders=[{"site_id": 1, "page_id": 5, "elapsed_ms": 1200}],
                 ),
                 image_summary(
-                    candidates=2, rendered=2, failed=0, link_reader_page_ids=[9, 5],
+                    candidates=2, rendered=1, failed=1, failed_page_ids=[8],
+                    lock_blocked_page_ids=[8], failures=[{"page_id": 8}],
+                    link_reader_page_ids=[9, 5],
                     elapsed_ms=2000,
                     slowest_renders=[{"site_id": 1, "page_id": 9, "elapsed_ms": 1500}],
                 ),
             ]
         )
-        self.assertEqual((merged["candidates"], merged["rendered"], merged["failed"]), (5, 4, 1))
-        self.assertEqual(merged["failed_page_ids"], [7])
+        self.assertEqual((merged["candidates"], merged["rendered"], merged["failed"]), (5, 3, 2))
+        self.assertEqual(merged["failed_page_ids"], [7, 8])
+        self.assertEqual(merged["lock_blocked_page_ids"], [7, 8])
         self.assertEqual(merged["link_reader_page_ids"], [5, 9])
         self.assertEqual(merged["stale_without_valid_ahead"], 1)
         # Concurrent shards: wall-clock is the slowest shard, not the sum.
         self.assertEqual(merged["elapsed_ms"], 2000)
-        self.assertAlmostEqual(merged["rows_per_sec"], 2.0)
+        self.assertAlmostEqual(merged["rows_per_sec"], 1.5)
         self.assertEqual(merged["slow_renders"], 1)
         self.assertEqual(
             [entry["page_id"] for entry in merged["slowest_renders"]], [9, 5]
@@ -1314,6 +1318,204 @@ class CatchUpFreezeTest(unittest.TestCase):
             trace.index(("docker", "unpause", CONTAINER)),
         )
         self.assert_resume_checked(docker)
+
+    def test_lock_blocked_renders_mop_up_after_the_resume(self) -> None:
+        trace = []
+        docker = FreezeDocker(trace)
+        stale = {"verify": 1}
+        calls = []
+
+        def render(name, cutoff, pages=None, *, serial=False, extended=False, dry_run=False):
+            calls.append((name, pages, serial, dry_run))
+            trace.append(("render", name, dry_run))
+            if dry_run:
+                if name == "verify-after-lock-mop-up":
+                    return {"stale_without_valid_ahead": 0, "compiled_generator": "g"}
+                return {"stale_without_valid_ahead": stale.get("verify", 1), "compiled_generator": "g"}
+            if name.startswith("catch-up"):
+                return {
+                    "candidates": 1,
+                    "rendered": 0,
+                    "failed": 1,
+                    "failed_page_ids": [7],
+                    "lock_blocked_page_ids": [7],
+                    "failures": [{"page_id": 7, "lock_blocked": True, "error": "locked"}],
+                    "link_reader_page_ids": [],
+                }
+            if name.startswith("mop-up"):
+                stale["verify"] = 0
+                return {
+                    "candidates": 1,
+                    "rendered": 1,
+                    "failed": 0,
+                    "failed_page_ids": [],
+                    "lock_blocked_page_ids": [],
+                    "failures": [],
+                    "link_reader_page_ids": [],
+                }
+            raise AssertionError(name)
+
+        final = self.call(
+            lambda: RENDER_AHEAD.verify_with_catch_up(
+                render, "cutoff",
+                freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
+            ),
+            docker,
+        )
+        self.assertEqual(final["stale_without_valid_ahead"], 0)
+        self.assertEqual(
+            final["mop_up"],
+            {
+                "attempted": 1,
+                "recovered": 1,
+                "still_blocked": 0,
+                "render_attempts": 1,
+                "page_ids": [7],
+                "recovered_page_ids": [7],
+                "still_blocked_page_ids": [],
+                "other_failed_page_ids": [],
+                "link_reader_page_ids": [],
+                "rounds": [
+                    {
+                        "round": 1,
+                        "page_ids": [7],
+                        "recovered_page_ids": [7],
+                        "still_blocked_page_ids": [],
+                        "other_failed_page_ids": [],
+                        "failed_page_ids": [],
+                    }
+                ],
+            },
+        )
+        mopups = [call for call in calls if call[0] == "mop-up-1"]
+        self.assertEqual(mopups, [("mop-up-1", [7], True, False)])
+        self.assertLess(
+            trace.index(("docker", "unpause", CONTAINER)),
+            trace.index(("render", "mop-up-1", False)),
+        )
+        self.assertNotIn(("render", "catch-up-1-tail-serial", False), trace)
+        self.assert_resume_checked(docker)
+
+    def test_links_moved_by_a_mop_up_render_settle_readers_after_the_resume(self) -> None:
+        trace = []
+        docker = FreezeDocker(trace)
+        links = {"7": "old", "8": "reader"}
+        stale = {"value": 1}
+
+        def render(name, cutoff, pages=None, *, serial=False, extended=False, dry_run=False):
+            trace.append(("render", name, dry_run))
+            if dry_run:
+                return {"stale_without_valid_ahead": stale["value"], "compiled_generator": "g"}
+            if name == "catch-up-1":
+                return {
+                    "candidates": 1,
+                    "rendered": 0,
+                    "failed": 1,
+                    "failed_page_ids": [7],
+                    "lock_blocked_page_ids": [7],
+                    "failures": [{"page_id": 7, "lock_blocked": True, "error": "locked"}],
+                    "link_reader_page_ids": [],
+                }
+            if name == "mop-up-1":
+                links["7"] = "new"
+                stale["value"] = 0
+                return {
+                    "candidates": 1,
+                    "rendered": 1,
+                    "failed": 0,
+                    "failed_page_ids": [],
+                    "lock_blocked_page_ids": [],
+                    "failures": [],
+                    "link_reader_page_ids": [],
+                }
+            if name == "mop-up-link-readers-1":
+                self.assertEqual(pages, [8])
+                return {
+                    "candidates": 1,
+                    "rendered": 1,
+                    "failed": 0,
+                    "failed_page_ids": [],
+                    "lock_blocked_page_ids": [],
+                    "failures": [],
+                    "link_reader_page_ids": [8],
+                }
+            raise AssertionError(name)
+
+        final = self.call(
+            lambda: RENDER_AHEAD.verify_with_catch_up(
+                render, "cutoff", rounds=1, digests=lambda: dict(links), readers=[8],
+                freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
+            ),
+            docker,
+        )
+        self.assertEqual(final["stale_without_valid_ahead"], 0)
+        self.assertEqual(final["mop_up"]["recovered_page_ids"], [7])
+        self.assertLess(
+            trace.index(("render", "mop-up-1", False)),
+            trace.index(("render", "mop-up-link-readers-1", False)),
+        )
+        self.assertLess(
+            trace.index(("docker", "unpause", CONTAINER)),
+            trace.index(("render", "mop-up-link-readers-1", False)),
+        )
+        self.assert_resume_checked(docker)
+
+    def test_lock_blocked_mop_up_stops_at_the_attempt_budget(self) -> None:
+        trace = []
+        docker = FreezeDocker(trace)
+        calls = []
+
+        def render(name, cutoff, pages=None, *, serial=False, extended=False, dry_run=False):
+            calls.append((name, pages, serial, dry_run))
+            trace.append(("render", name, dry_run))
+            if dry_run:
+                return {"stale_without_valid_ahead": 1, "compiled_generator": "g"}
+            return {
+                "candidates": len(pages or [7]),
+                "rendered": 0,
+                "failed": len(pages or [7]),
+                "failed_page_ids": list(pages or [7]),
+                "lock_blocked_page_ids": list(pages or [7]),
+                "failures": [
+                    {"page_id": page, "lock_blocked": True, "error": "locked"}
+                    for page in pages or [7]
+                ],
+                "link_reader_page_ids": [],
+            }
+
+        final = self.call(
+            lambda: RENDER_AHEAD.verify_with_catch_up(
+                render, "cutoff", rounds=1,
+                freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
+            ),
+            docker,
+        )
+        self.assertEqual(final["stale_without_valid_ahead"], 1)
+        mopup = final["mop_up"]
+        self.assertEqual(mopup["attempted"], 1)
+        self.assertEqual(mopup["recovered"], 0)
+        self.assertEqual(mopup["still_blocked"], 1)
+        self.assertEqual(mopup["render_attempts"], RENDER_AHEAD.MOP_UP_ATTEMPTS_PER_PAGE)
+        self.assertEqual(mopup["still_blocked_page_ids"], [7])
+        self.assertEqual(len(mopup["rounds"]), RENDER_AHEAD.MOP_UP_ATTEMPTS_PER_PAGE)
+        mopups = [call for call in calls if call[0].startswith("mop-up")]
+        self.assertEqual(len(mopups), RENDER_AHEAD.MOP_UP_ATTEMPTS_PER_PAGE)
+        self.assertTrue(all(call[1] == [7] and call[2] for call in mopups))
+        self.assert_resume_checked(docker)
+
+    def test_no_lock_blocked_pages_means_an_empty_mop_up(self) -> None:
+        trace = []
+        docker = FreezeDocker(trace)
+        render = fake_verifies([2, 0], trace)
+        final = self.call(
+            lambda: RENDER_AHEAD.verify_with_catch_up(
+                render, "cutoff",
+                freeze_writer=True, deepwell_container=CONTAINER, database_container=DB_CONTAINER,
+            ),
+            docker,
+        )
+        self.assertEqual(final["mop_up"]["attempted"], 0)
+        self.assertNotIn(("render", "mop-up-1", False), trace)
 
     def test_a_live_writer_never_converges_but_a_frozen_one_does(self) -> None:
         old_trace = []
