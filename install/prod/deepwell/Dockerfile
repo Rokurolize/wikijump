@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
 
+ARG DEEPWELL_DEPS_IMAGE=rust-base
+
 FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS wikijump-sccache
 
 RUN cp /bin/true /sccache
@@ -51,7 +53,6 @@ RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
     if [ -n "${proxy_pid}" ]; then kill "${proxy_pid}" 2>/dev/null || true; fi; \
     exit "${status}"
 
-ARG DEEPWELL_DEPS_IMAGE=rust-base
 FROM ${DEEPWELL_DEPS_IMAGE} AS rust
 
 COPY ./deepwell /src/deepwell
