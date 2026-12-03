@@ -21,13 +21,13 @@
     "wikijump-identifier-leaks": "node scripts/check-wikijump-identifier-leaks.mjs"
   },
   "dependencies": {
-    "devalue": "6.0.3",
+    "devalue": "6.0.4",
     "parse5": "^8.1.1",
     "pg": "^8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "eslint": "^10.15.0",
-    "globals": "^17.14.0"
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0"
   }
 }
