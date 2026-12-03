@@ -439,6 +439,9 @@ test("the promotion sccache daemon uses raw-object transport instead of unusable
   assert.match(script, /SCCACHE_PROMOTION_SERVER_PORT = 47226/u);
   assert.match(script, /SCCACHE_SERVER_PORT: String\(SCCACHE_PROMOTION_SERVER_PORT\)/u);
   assert.match(script, /SCCACHE_MULTILEVEL_CHAIN: "disk"/u);
+  assert.match(script, /SCCACHE_MAX_FRAME_LENGTH: SCCACHE_PROMOTION_MAX_FRAME_LENGTH/u);
+  assert.match(script, /SCCACHE_PROMOTION_MAX_FRAME_LENGTH = "1073741824"/u);
+  assert.match(script, /"--stop-server"/u);
   assert.match(script, /SCCACHE_DIR: promotionSccacheCacheDir\(\)/u);
   assert.match(script, /wikijump-promotion-sccache/u);
   assert.match(script, /multi_level/u);
