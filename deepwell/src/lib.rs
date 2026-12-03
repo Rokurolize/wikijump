@@ -64,6 +64,7 @@ pub mod locales;
 pub mod middleware;
 pub mod redis;
 pub mod runtime;
+mod scan_work;
 pub mod services;
 mod tls;
 pub mod types;

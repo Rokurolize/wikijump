@@ -69,6 +69,7 @@ impl TextTokenIndex {
         let mut ranges = Vec::new();
         let mut scan = TextTokenScanCursor::new();
         while scan.position < bytes.len() {
+            crate::scan_work::record_scan_work();
             let cursor = scan.position;
             if bytes[cursor].is_ascii_alphanumeric() {
                 if matches!(bytes[cursor], b'f' | b'h' | b'm')
@@ -150,6 +151,7 @@ impl TextTokenCursor {
 fn scan_identifier(bytes: &[u8], start: usize) -> usize {
     let mut end = start;
     while bytes.get(end).is_some_and(u8::is_ascii_alphanumeric) {
+        crate::scan_work::record_scan_work();
         end += 1;
     }
     end
@@ -215,6 +217,7 @@ fn is_email_label_byte(byte: u8) -> bool {
 fn scan_email_dotted(bytes: &[u8], start: usize, part: fn(u8) -> bool) -> usize {
     let mut end = start;
     while bytes.get(end).copied().is_some_and(part) {
+        crate::scan_work::record_scan_work();
         end += 1;
         if bytes.get(end) == Some(&b'.') && bytes.get(end + 1).copied().is_some_and(part)
         {
@@ -239,6 +242,7 @@ fn scan_url(source: &str, start: usize) -> Option<usize> {
     };
     let mut end = body_start;
     while end < bytes.len() {
+        crate::scan_work::record_scan_work();
         let character = source[end..].chars().next()?;
         if is_discarded_control(bytes[end])
             || matches!(
@@ -1065,7 +1069,8 @@ mod tests {
     fn many_urls_in_a_long_page_index_in_linear_time() {
         let source =
             "see https://scp-wiki.wikidot.com/scp-173 and ü日本\n".repeat(32_768);
-        let started = std::time::Instant::now();
+        ftml::reset_work();
+        ftml::work::observe_input(source.len());
         let index = TextTokenIndex::new(&source);
 
         assert_eq!(index.ranges.len(), 32_768);
@@ -1074,9 +1079,10 @@ mod tests {
             "https://scp-wiki.wikidot.com/scp-173",
         );
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(5),
-            "{:?}",
-            started.elapsed(),
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
         );
     }
 

@@ -106,7 +106,7 @@ use ftml::settings::{WikitextMode, WikitextSettings};
 use ftml::tree::VariableMap;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod alignment;
 mod fallback;
@@ -2823,10 +2823,16 @@ fn deeply_indented_list_items_stay_bounded() {
         source.push_str(&format!("* Item {index}\n"));
     }
 
-    let started = Instant::now();
+    ftml::reset_work();
+    ftml::work::observe_input(source.len());
     let html = render_native_list_page_for_regression(&source, false);
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(html.contains("Root"), "{html}");
     assert!(html.contains("Item 7"), "{html}");
 }
@@ -2888,13 +2894,15 @@ fn leaves_many_unclosed_native_list_wikidot_spans_literal() {
     }
     item.push_str("text");
 
-    let started = Instant::now();
+    ftml::reset_work();
+    ftml::work::observe_input(item.len());
     let rendered = render_native_list_inline_wikidot_spans(&item);
 
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "unclosed span scan exceeded its linear-work budget: {:?}",
-        started.elapsed(),
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
     );
     assert!(rendered.starts_with(r#"attack [[span class="safe"]]"#));
     assert!(rendered.ends_with("text"));

@@ -517,13 +517,18 @@ fn protects_nested_bold_underline_closers_without_crossing_table_cells() {
             .any(|span| span.html == "<strong><u>V.O.:</u></strong>"),
     );
 
-    let started = Instant::now();
+    ftml::reset_work();
     ftml::preprocess_for_layout(&mut source, settings.layout);
     let tokens = ftml::tokenize(&source);
     let result = ftml::parse(&tokens, &page_info, &settings);
     let (_tree, errors) = result.into();
 
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        ftml::work_within_linear_bound(256, 4096),
+        "work {} exceeded linear bound for {} input bytes",
+        ftml::work_units(),
+        ftml::input_bytes(),
+    );
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
