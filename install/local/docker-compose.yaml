@@ -7,8 +7,8 @@ services:
       - "POSTGRES_DB=wikijump"
       - "POSTGRES_USER=wikijump"
       - "POSTGRES_PASSWORD=wikijump"
-      - "POSTGRES_HOST_AUTH_METHOD=md5"
-      - "POSTGRES_INITDB_ARGS=--locale en_US.UTF-8"
+      - "POSTGRES_HOST_AUTH_METHOD=scram-sha-256"
+      - "POSTGRES_INITDB_ARGS=--locale en_US.UTF-8 --set password_encryption=scram-sha-256"
     volumes:
       - local-postgres-data:/var/lib/postgresql/data
     init: true
