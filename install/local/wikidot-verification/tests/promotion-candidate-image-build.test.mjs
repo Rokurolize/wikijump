@@ -13,6 +13,7 @@ import {
   buildPromotionCandidateImages,
   deepwellDependencyImageTag,
   deepwellDependencyStageSource,
+  deepwellLeafArtifactKey,
   candidateImageTag,
   promotionCargoBuildJobs,
   promotionImageBuildPlan,
@@ -58,6 +59,7 @@ test("promotion candidate image build records all seven production runtime roles
   };
   const roles = [];
   const sccache = {before: null, after: {cache_hits: 0, cache_misses: 1, cache_writes: 0}};
+  const artifact = {key: "a".repeat(64), hit: true, stored: false, error: null};
   const result = await buildPromotionCandidateImages({
     sourceRoot,
     outputDir,
@@ -69,7 +71,7 @@ test("promotion candidate image build records all seven production runtime roles
         image_id: `sha256:${String(roles.length).repeat(64)}`,
         os: "linux",
         architecture: "amd64",
-        ...(entry.role === "deepwell" ? {sccache} : {}),
+        ...(entry.role === "deepwell" ? {sccache, artifact} : {}),
       };
     },
   });
@@ -80,6 +82,9 @@ test("promotion candidate image build records all seven production runtime roles
   const sccacheEvidence = JSON.parse(await fs.readFile(path.join(outputDir, "images", "sccache.json"), "utf8"));
   assert.deepEqual(sccacheEvidence.deepwell, sccache);
   assert.deepEqual(result.sccache.deepwell, sccache);
+  const artifactEvidence = JSON.parse(await fs.readFile(path.join(outputDir, "images", "deepwell-artifact.json"), "utf8"));
+  assert.deepEqual(artifactEvidence.deepwell, artifact);
+  assert.deepEqual(result.artifact.deepwell, artifact);
 });
 
 test("a standing promotion builds only the application images, side by side, and reuses standing's others", async (t) => {
@@ -439,6 +444,69 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   const finalCargoCleanIndex = dockerfile.indexOf("cargo clean --profile", sourceIndex);
   const finalCargoBuildIndex = dockerfile.indexOf("cargo build --profile", sourceIndex);
   assert.ok(finalCargoCleanIndex !== -1 && finalCargoCleanIndex < finalCargoBuildIndex);
+});
+
+test("deepwell leaf artifact identity covers source tree dependency image and profile", () => {
+  const base = deepwellLeafArtifactKey({
+    deepwellTree: "1".repeat(40),
+    dependencyImageId: `sha256:${"a".repeat(64)}`,
+    dockerfileBlob: "3".repeat(40),
+    cargoProfile: "standing",
+  });
+  assert.match(base, /^[0-9a-f]{64}$/u);
+  assert.equal(base, deepwellLeafArtifactKey({
+    deepwellTree: "1".repeat(40),
+    dependencyImageId: `sha256:${"a".repeat(64)}`,
+    dockerfileBlob: "3".repeat(40),
+    cargoProfile: "standing",
+  }));
+  assert.notEqual(base, deepwellLeafArtifactKey({
+    deepwellTree: "2".repeat(40),
+    dependencyImageId: `sha256:${"a".repeat(64)}`,
+    dockerfileBlob: "3".repeat(40),
+    cargoProfile: "standing",
+  }));
+  assert.notEqual(base, deepwellLeafArtifactKey({
+    deepwellTree: "1".repeat(40),
+    dependencyImageId: `sha256:${"b".repeat(64)}`,
+    dockerfileBlob: "3".repeat(40),
+    cargoProfile: "standing",
+  }));
+  assert.notEqual(base, deepwellLeafArtifactKey({
+    deepwellTree: "1".repeat(40),
+    dependencyImageId: `sha256:${"a".repeat(64)}`,
+    dockerfileBlob: "4".repeat(40),
+    cargoProfile: "standing",
+  }));
+  assert.notEqual(base, deepwellLeafArtifactKey({
+    deepwellTree: "1".repeat(40),
+    dependencyImageId: `sha256:${"a".repeat(64)}`,
+    dockerfileBlob: "3".repeat(40),
+    cargoProfile: "release",
+  }));
+});
+
+test("the deepwell image verifies keyed prebuilt artifacts before using them", async () => {
+  const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
+  assert.match(dockerfile, /^FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS deepwell-artifact$/mu);
+  assert.match(dockerfile, /^COPY --from=deepwell-artifact \/artifact \/prebuilt-artifact$/mu);
+  assert.match(dockerfile, /^ARG DEEPWELL_ARTIFACT_KEY=$/mu);
+  assert.match(dockerfile, /deepwell artifact key mismatch/u);
+  assert.match(dockerfile, /install -D \/prebuilt-artifact\/deepwell \/out\/deepwell/u);
+  const artifactIndex = dockerfile.indexOf("if [ -f /prebuilt-artifact/deepwell ]");
+  const cleanIndex = dockerfile.indexOf("cargo clean --profile", artifactIndex);
+  assert.ok(artifactIndex !== -1 && cleanIndex !== -1 && artifactIndex < cleanIndex);
+});
+
+test("the promotion builder supplies and records keyed deepwell artifacts", async () => {
+  const script = await fs.readFile(path.join(repositoryRoot, "install/local/wikidot-verification/scripts/build-promotion-candidate-images.mjs"), "utf8");
+  assert.match(script, /deepwellLeafArtifactKey/u);
+  assert.match(script, /rev-parse", "HEAD:deepwell/u);
+  assert.match(script, /prepareDeepwellArtifactContext/u);
+  assert.match(script, /--build-context", `deepwell-artifact=/u);
+  assert.match(script, /DEEPWELL_ARTIFACT_KEY=\$\{artifact\.key\}/u);
+  assert.match(script, /storeDeepwellLeafArtifact/u);
+  assert.match(script, /deepwell-artifact\.json/u);
 });
 
 test("deepwell dependency identity ignores final-stage-only Dockerfile changes", async () => {
