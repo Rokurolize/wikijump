@@ -24,7 +24,7 @@ mod build {
 
 use std::sync::LazyLock;
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc2822;
+use time::format_description::well_known::{Rfc2822, Rfc3339};
 
 /// The full `cargo --version` line of the cargo that built this
 /// binary, captured by build.rs (WJ-1279).
@@ -36,9 +36,26 @@ pub use self::build::{
     TARGET,
 };
 
+fn deployment_build_time_file(path: &std::path::Path) -> Option<OffsetDateTime> {
+    let built = std::fs::read_to_string(path).ok()?;
+    OffsetDateTime::parse(built.trim(), &Rfc3339).ok()
+}
+
 pub static BUILT_TIME_UTC: LazyLock<OffsetDateTime> = LazyLock::new(|| {
+    if let Some(built) =
+        deployment_build_time_file(std::path::Path::new("/etc/wikijump-build-time"))
+    {
+        return built;
+    }
+
     OffsetDateTime::parse(BUILT_TIME_UTC_STR, &Rfc2822)
         .expect("Unable to parse built time string")
+});
+
+pub static BUILT_TIME_UTC_FORMATTED: LazyLock<String> = LazyLock::new(|| {
+    BUILT_TIME_UTC
+        .format(&Rfc2822)
+        .expect("Unable to format built time")
 });
 
 pub static VERSION_INFO: LazyLock<String> = LazyLock::new(|| {
@@ -53,7 +70,7 @@ pub static VERSION_INFO: LazyLock<String> = LazyLock::new(|| {
 
 pub static COMPILE_INFO: LazyLock<String> = LazyLock::new(|| {
     let mut info = str!("Compile info:\n");
-    str_writeln!(&mut info, "* on {BUILT_TIME_UTC_STR}");
+    str_writeln!(&mut info, "* on {}", *BUILT_TIME_UTC_FORMATTED);
     str_writeln!(&mut info, "* by {RUSTC_VERSION}");
     str_writeln!(&mut info, "* for {TARGET}");
     str_writeln!(&mut info, "* across {NUM_JOBS} threads");
@@ -136,4 +153,19 @@ fn deployment_commit_file() {
     );
     std::fs::remove_file(&path).expect("remove commit fixture");
     assert_eq!(deployment_git_commit_file(&path), None);
+}
+
+#[test]
+fn deployment_build_time_file_reads_fixture() {
+    let path = std::env::temp_dir().join(format!(
+        "deepwell-deployment-build-time-{}",
+        std::process::id(),
+    ));
+    std::fs::write(&path, b"1970-01-01T00:00:00Z\n").expect("write build-time fixture");
+    assert_eq!(
+        deployment_build_time_file(&path),
+        Some(OffsetDateTime::UNIX_EPOCH),
+    );
+    std::fs::remove_file(&path).expect("remove build-time fixture");
+    assert_eq!(deployment_build_time_file(&path), None);
 }
