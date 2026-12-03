@@ -1,6 +1,6 @@
 <script lang="ts">
   import { enhance } from "$app/forms"
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
 
   import type { PageProps } from "./$types"
@@ -36,7 +36,7 @@
         data: result.data.data
       }
     }
-    return invalidateAll()
+    return refreshAll()
   }
 
   const rules = $derived(data.slugRules?.rules ?? [])

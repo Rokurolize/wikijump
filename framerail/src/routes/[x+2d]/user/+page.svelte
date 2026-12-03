@@ -3,7 +3,7 @@
 
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { acceptedSnapshot, partialPatch } from "$lib/user-profile-draft.js"
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { fileProxy, superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
 
@@ -53,7 +53,7 @@
       onResult: async ({ result, cancel }) => {
         if (result.type === "success" && result.data) {
           isEdit = false
-          await invalidateAll()
+          await refreshAll()
           cancel()
           lastSubmitted = profileSnapshot(data.user)
           discardDraft()

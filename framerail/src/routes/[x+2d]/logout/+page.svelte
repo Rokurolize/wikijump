@@ -1,6 +1,6 @@
 <script lang="ts">
   import { deserialize } from "$app/forms"
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
 
   import type { PageProps } from "./$types"
@@ -22,7 +22,7 @@
 
     if (result.type === "success" && result.data?.success) {
       isLoggedIn = false
-      await invalidateAll()
+      await refreshAll()
     } else if (result.type === "failure") {
       errorPopupState.current = {
         state: true,

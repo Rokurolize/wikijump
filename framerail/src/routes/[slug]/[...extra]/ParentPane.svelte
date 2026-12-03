@@ -1,6 +1,6 @@
 <script lang="ts">
   import { deserialize } from "$app/forms"
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { Layout, PagePane } from "$lib/types"
@@ -52,7 +52,7 @@
         if (result.type === "success" && result.data) {
           cancel()
           pagePaneState = PagePane.None
-          invalidateAll()
+          refreshAll()
         }
         if (result.type === "failure" && result.data) {
           errorPopupState.current = {

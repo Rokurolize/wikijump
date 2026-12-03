@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { Layout } from "$lib/types"
   import { untrack } from "svelte"
@@ -21,7 +21,7 @@
         })
       },
       onResult: async ({ result }) => {
-        if (result.type === "success" && result.data?.res) await invalidateAll()
+        if (result.type === "success" && result.data?.res) await refreshAll()
         if (result.type === "failure" && result.data) {
           errorPopupState.current = {
             state: true,

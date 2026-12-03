@@ -1,6 +1,6 @@
 <script lang="ts">
   import { enhance } from "$app/forms"
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import type { IssuedRegistrationPasscode } from "$lib/server/deepwell/platform-settings"
 
@@ -88,7 +88,7 @@
       use:enhance={() => {
         return async ({ result, update }) => {
           if (result.type === "success") {
-            await invalidateAll()
+            await refreshAll()
           } else if (result.type === "failure" && result.data?.message) {
             errorPopupState.current = {
               state: true,
@@ -164,7 +164,7 @@
             }
             label = ""
             customPasscode = ""
-            await invalidateAll()
+            await refreshAll()
           } else if (result.type === "failure" && result.data?.message) {
             errorPopupState.current = {
               state: true,
@@ -264,7 +264,7 @@
                     use:enhance={() => {
                       return async ({ result }) => {
                         if (result.type === "success") {
-                          await invalidateAll()
+                          await refreshAll()
                         } else if (result.type === "failure" && result.data?.message) {
                           errorPopupState.current = {
                             state: true,

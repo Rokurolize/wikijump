@@ -17,7 +17,7 @@
   let totpOrCode = $state("")
 
   const cancelLogin = async () => {
-    await goto(resolve(authCancelDestination()), { replaceState: true })
+    await goto(resolve(authCancelDestination()), { replace: true })
   }
 
   const { form, enhance } = superForm(
@@ -37,8 +37,8 @@
           if (isLoggedIn) {
             // eslint-disable-next-line svelte/no-navigation-without-resolve -- return target is a validated same-site path
             await goto(authReturnDestination(new URL(page.url.href)), {
-              replaceState: true,
-              invalidateAll: true
+              replace: true,
+              refreshAll: true
             })
           }
           return

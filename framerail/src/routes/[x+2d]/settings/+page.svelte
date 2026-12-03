@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { resolve } from "$app/paths"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
@@ -130,7 +130,7 @@
           savedFontPreference = $form.fontPreference
           savedNoRedirect = $form.noRedirect
           savedDesktopNotificationsEnabled = $form.desktopNotificationsEnabled
-          await invalidateAll()
+          await refreshAll()
         } else if (result.type === "failure" && result.data) {
           errorPopupState.current = {
             state: true,

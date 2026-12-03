@@ -1,6 +1,6 @@
 <script lang="ts">
   import { deserialize } from "$app/forms"
-  import { invalidateAll } from "$app/navigation"
+  import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import {
@@ -391,7 +391,7 @@
         data: result.data
       }
     } else if (result.type === "success" && result.data?.res) {
-      invalidateAll()
+      refreshAll()
     }
   }
 
