@@ -114,15 +114,15 @@ def check_standing_containers_ready(
     return len(containers)
 
 
-def physical_rehearsal_required_bytes(db_size_bytes: int) -> int:
-    return 2 * db_size_bytes + 4 * GIB
+def physical_rehearsal_required_bytes(db_volume_bytes: int) -> int:
+    return db_volume_bytes + 4 * GIB
 
 
 def check_disk_space_floor(
     path: Path,
     *,
     rehearse: bool,
-    db_size_bytes: int,
+    db_volume_bytes: int,
     min_free_gib: float,
     database_copy: str = "online-parallel",
     disk_usage_fn=shutil.disk_usage,
@@ -133,7 +133,7 @@ def check_disk_space_floor(
         return {"free_gib": round(free_bytes / GIB, 2), "required_gib": 0.0}
     floor_bytes = int(min_free_gib * GIB)
     physical = rehearse and database_copy in ("online-parallel", "pg-basebackup")
-    required_bytes = max(floor_bytes, physical_rehearsal_required_bytes(db_size_bytes)) if physical else floor_bytes
+    required_bytes = max(floor_bytes, physical_rehearsal_required_bytes(db_volume_bytes)) if physical else floor_bytes
     if free_bytes < required_bytes:
         raise RuntimeError(
             f"insufficient disk space at {path}: {free_bytes / GIB:.2f} GiB free < "
@@ -188,8 +188,8 @@ def check_config_and_env_portability(source_root: Path, runtime_home: Path) -> N
             raise ValueError(f"standing runtime .env has invalid {key}: {val!r}")
 
 
-def query_standing_db_preflight(database_container: str) -> tuple[int, set[int]]:
-    """Read Standing database size in bytes and any failed _sqlx_migrations versions."""
+def query_standing_db_preflight(database_container: str) -> tuple[int, int, set[int]]:
+    """Read Standing database sizes in bytes and any failed _sqlx_migrations versions."""
     def query(sql: str) -> str:
         return subprocess.run(
             [
@@ -212,7 +212,14 @@ def query_standing_db_preflight(database_container: str) -> tuple[int, set[int]]
     db_size_bytes = int(query("SELECT pg_database_size(current_database());").strip())
     failed_out = query("SELECT version FROM _sqlx_migrations WHERE NOT success;")
     failed_versions = {int(line.strip()) for line in failed_out.splitlines() if line.strip()}
-    return db_size_bytes, failed_versions
+    volume_out = subprocess.run(
+        ["docker", "exec", database_container, "du", "-sk", "/var/lib/postgresql/data"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    db_volume_bytes = int(volume_out.split()[0]) * 1024
+    return db_size_bytes, db_volume_bytes, failed_versions
 
 
 def run_preflight(
@@ -230,14 +237,14 @@ def run_preflight(
     check_source_build_inputs_clean(source_root)
     check_config_and_env_portability(source_root, runtime_home)
     containers_checked = check_standing_containers_ready()
-    db_size_bytes, failed_versions = query_standing_db_preflight(database_container)
+    db_size_bytes, db_volume_bytes, failed_versions = query_standing_db_preflight(database_container)
     migrations_checked = check_migrations_consistent(
         source_root, migration_changes, failed_versions
     )
     disk = check_disk_space_floor(
         evidence,
         rehearse=rehearse,
-        db_size_bytes=db_size_bytes,
+        db_volume_bytes=db_volume_bytes,
         min_free_gib=min_free_gib,
         database_copy=database_copy,
     )
@@ -246,5 +253,6 @@ def run_preflight(
         "containers_checked": containers_checked,
         "migrations_checked": migrations_checked,
         "db_size_bytes": db_size_bytes,
+        "db_volume_bytes": db_volume_bytes,
         **disk,
     }
