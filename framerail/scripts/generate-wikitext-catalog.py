@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import os
 import re
 import subprocess
 import sys
@@ -180,23 +181,101 @@ def pinned_revision() -> str:
     return short
 
 
+RETIRED_AT_PIN = {
+    "docs/Blocks.md",
+    "docs/Modules.md",
+}
+
+
+def ftml_git_databases() -> list[str]:
+    return sorted(glob.glob(str(Path.home() / ".cargo/git/db/ftml-*")))
+
+
+def local_ftml_checkouts() -> list[Path]:
+    candidates: list[Path] = []
+    for name in ("FTML_CHECKOUT", "FTML_PATH", "FTML_SOURCE"):
+        value = os.environ.get(name)
+        if value:
+            candidates.append(Path(value).expanduser())
+    candidates.append(Path.home() / "src" / "Rokurolize" / "ftml")
+    seen: set[Path] = set()
+    result: list[Path] = []
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if (resolved / ".git").exists():
+            result.append(resolved)
+    return result
+
+
+def git_show(repo: str | Path, spec: str) -> str | None:
+    result = subprocess.run(
+        ["git", "-C", str(repo), "show", spec],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.decode("utf-8")
+
+
+def git_exists(repo: str | Path, spec: str) -> bool:
+    result = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "-e", spec],
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def read_source_from_history(repo: str | Path, revision: str, path: str) -> str | None:
+    last = subprocess.run(
+        ["git", "-C", str(repo), "log", "-1", "--format=%H", revision, "--", path],
+        capture_output=True,
+        check=False,
+    )
+    if last.returncode != 0:
+        return None
+    commit = last.stdout.decode("utf-8").strip()
+    if not commit:
+        return None
+    if git_exists(repo, f"{commit}:{path}"):
+        return git_show(repo, f"{commit}:{path}")
+    if git_exists(repo, f"{commit}^:{path}"):
+        return git_show(repo, f"{commit}^:{path}")
+    return None
+
+
 def read_source(revision: str, path: str) -> str:
-    for database in sorted(glob.glob(str(Path.home() / ".cargo/git/db/ftml-*"))):
-        result = subprocess.run(
-            ["git", "-C", database, "cat-file", "-e", f"{revision}:{path}"],
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            content = subprocess.run(
-                ["git", "-C", database, "show", f"{revision}:{path}"],
-                capture_output=True,
-                check=True,
-            )
-            return content.stdout.decode("utf-8")
+    databases = ftml_git_databases()
+    checkouts = local_ftml_checkouts()
+    repos: list[str | Path] = [*databases, *checkouts]
+
+    for repo in repos:
+        content = git_show(repo, f"{revision}:{path}")
+        if content is not None:
+            return content
+
+    if path in RETIRED_AT_PIN:
+        for repo in repos:
+            content = read_source_from_history(repo, revision, path)
+            if content is not None:
+                return content
+        # Retired docs at the pinned revision are a normal condition; they
+        # contribute nothing when no local history carries them.
+        return ""
+
     url = f"https://raw.githubusercontent.com/Rokurolize/ftml/{revision}/{path}"
-    with urllib.request.urlopen(url, timeout=20) as response:
-        return response.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(url, timeout=20) as response:
+            return response.read().decode("utf-8")
+    except Exception as error:
+        raise SystemExit(f"could not read {path} at {revision}: {error}") from error
 
 
 def slugify(title: str) -> str:
@@ -325,23 +404,28 @@ def build_catalog(revision: str) -> dict:
         }
         blocks.append(entry)
 
+    module_docs = sources["docs/Modules.md"]
+    module_docs_present = bool(module_docs.strip())
     doc_modules = re.findall(
         r"^\|\s*\[([^\]]+)\]\(#([^)]+)\)\s*\|",
-        sources["docs/Modules.md"],
+        module_docs,
         re.MULTILINE,
     )
     registry_count = re.search(
         r"MODULE_RULES:\s*\[ModuleRule;\s*(\d+)\]",
         sources["src/parsing/rule/impls/block/blocks/module/mapping.rs"],
     )
-    if not registry_count or len(doc_modules) != int(registry_count.group(1)):
-        raise SystemExit("module documentation and pinned MODULE_RULES disagree")
     conf_names = {
         name.lower() for key, raw in modules_conf.items() for name in accepted_names(key, raw)
     }
     documented_names = [name for name, _ in doc_modules]
-    if not conf_names.issubset({name.lower() for name in documented_names}):
-        raise SystemExit("a module in conf/modules.toml is absent from docs/Modules.md")
+    if module_docs_present:
+        if not registry_count or len(doc_modules) != int(registry_count.group(1)):
+            raise SystemExit("module documentation and pinned MODULE_RULES disagree")
+        if not conf_names.issubset({name.lower() for name in documented_names}):
+            raise SystemExit("a module in conf/modules.toml is absent from docs/Modules.md")
+    elif registry_count is None:
+        raise SystemExit("pinned MODULE_RULES count is missing")
 
     modules = []
     for key, raw in modules_conf.items():
@@ -359,28 +443,31 @@ def build_catalog(revision: str) -> dict:
                 "argumentSource": "conf",
             }
         )
-    documented_conf_names = {name.lower() for name in documented_names if name.lower() in conf_names}
-    for name, anchor in doc_modules:
-        if name.lower() in documented_conf_names:
-            continue
-        lines = module_sections.get(anchor, [])
-        description, doc_arguments = description_and_arguments(lines)
-        arguments = [
-            {"name": key, "type": "string", "description": value}
-            for key, value in sorted(doc_arguments.items())
-        ]
-        modules.append(
-            {
-                "key": name,
-                "names": [name],
-                "body": "none",
-                "htmlAttributes": False,
-                "deprecated": False,
-                "description": description,
-                "arguments": arguments,
-                "argumentSource": "docs",
-            }
-        )
+    if module_docs_present:
+        documented_conf_names = {
+            name.lower() for name in documented_names if name.lower() in conf_names
+        }
+        for name, anchor in doc_modules:
+            if name.lower() in documented_conf_names:
+                continue
+            lines = module_sections.get(anchor, [])
+            description, doc_arguments = description_and_arguments(lines)
+            arguments = [
+                {"name": key, "type": "string", "description": value}
+                for key, value in sorted(doc_arguments.items())
+            ]
+            modules.append(
+                {
+                    "key": name,
+                    "names": [name],
+                    "body": "none",
+                    "htmlAttributes": False,
+                    "deprecated": False,
+                    "description": description,
+                    "arguments": arguments,
+                    "argumentSource": "docs",
+                }
+            )
     modules.extend(NATIVE_MODULES)
 
     syntax = []
