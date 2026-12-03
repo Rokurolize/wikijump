@@ -306,6 +306,7 @@ async fn measure_at_row_count(row_count: usize) -> ScalingMeasurement {
 }
 
 #[tokio::test]
+#[ignore = "wall-clock scaling measurement; run explicitly as a performance harness"]
 async fn view_permission_scaling_is_flat_in_row_count() {
     const ROW_COUNTS: [usize; 5] = [10, 20, 40, 80, 160];
     const MAX_BATCHED_GROWTH: f64 = 6.0;
