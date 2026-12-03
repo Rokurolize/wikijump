@@ -228,6 +228,8 @@ test("promotion Dockerfiles defer commit-specific layers until after application
   assert.ok(copySqlxIndex < copyLocalesIndex);
   assert.ok(copyLocalesIndex < copyDeepwellIndex);
   assert.ok(copyDeepwellIndex < deepwellGitCommitArgIndex);
+  assert.match(deepwellDockerfile, /date -u '\+%Y-%m-%dT%H:%M:%SZ' > \/etc\/wikijump-build-time/u);
+  assert.match(deepwellDockerfile, /printf '%s' "\$\{CARGO_BUILD_JOBS:-\$\(nproc\)\}" > \/etc\/wikijump-build-jobs/u);
 });
 
 test("single-rust-image build uses full host width while dual-rust-image build splits it", () => {
@@ -423,7 +425,7 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   assert.match(dockerfile, /cargo build --profile "\$\{CARGO_PROFILE\}" --locked --bin deepwell/u);
   assert.ok(!dockerfile.includes("id=deepwell-target"));
   assert.match(dockerfile, /SCCACHE_CLIENT_SIDE=1/u);
-  assert.match(dockerfile, /CARGO_INCREMENTAL=0 RUSTFLAGS/u);
+  assert.match(dockerfile, /CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS/u);
   assert.match(dockerfile, /cp -al \/usr\/local\/rustup\/toolchains\/nightly-2026-11-30-x86_64-unknown-linux-gnu \/home\/roku\/.rustup\/toolchains\//u);
   assert.match(dockerfile, /RUSTC=\/home\/roku\/.rustup\/toolchains\/nightly-2026-11-30-x86_64-unknown-linux-gnu\/bin\/rustc/u);
   assert.match(dockerfile, /CARGO_HOME=\/home\/roku\/.cargo/u);

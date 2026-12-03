@@ -49,7 +49,7 @@ RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
         export RUSTC_WRAPPER=/usr/local/bin/sccache SCCACHE_SERVER_PORT=4226 SCCACHE_CLIENT_SIDE=1; \
     fi; \
     status=0; \
-    CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-11-30-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell || status="$?"; \
+    CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-11-30-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell || status="$?"; \
     if [ -n "${proxy_pid}" ]; then kill "${proxy_pid}" 2>/dev/null || true; fi; \
     exit "${status}"
 
@@ -74,7 +74,7 @@ RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
     fi; \
     status=0; \
     CARGO_HOME=/home/roku/.cargo cargo clean --profile "${CARGO_PROFILE}" --package deepwell --package deepwell-relation-impl-derive \
-    && CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-11-30-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell \
+    && CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-11-30-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --bin deepwell \
     && install -D "target/${CARGO_PROFILE}/deepwell" /out/deepwell || status="$?"; \
     if [ -n "${proxy_pid}" ]; then kill "${proxy_pid}" 2>/dev/null || true; fi; \
     exit "${status}"
@@ -96,7 +96,10 @@ COPY ./install/prod/deepwell/config.toml /etc/deepwell.toml
 COPY ./locales/fluent /opt/locales/fluent
 COPY --from=rust /out/deepwell /usr/local/bin/deepwell
 ARG WIKIJUMP_GIT_COMMIT=
-RUN printf '%s' "${WIKIJUMP_GIT_COMMIT}" > /etc/wikijump-git-commit
+ARG CARGO_BUILD_JOBS=
+RUN printf '%s' "${WIKIJUMP_GIT_COMMIT}" > /etc/wikijump-git-commit && \
+    date -u '+%Y-%m-%dT%H:%M:%SZ' > /etc/wikijump-build-time && \
+    printf '%s' "${CARGO_BUILD_JOBS:-$(nproc)}" > /etc/wikijump-build-jobs
 
 USER daemon
 ENV PORT=2747

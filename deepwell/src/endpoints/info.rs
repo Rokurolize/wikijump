@@ -84,7 +84,7 @@ pub async fn server_info(
             cargo_version: info::CARGO_VERSION,
             endian: info::CFG_ENDIAN,
             target: info::TARGET,
-            threads: info::NUM_JOBS,
+            threads: *info::BUILD_JOBS,
             git_commit: info::GIT_COMMIT.clone(),
             ftml_commit: info::FTML_COMMIT,
         },
