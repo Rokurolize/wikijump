@@ -60,6 +60,25 @@ test("targeted PR checks are the merge signal; the full suite is informational",
     assert.doesNotMatch(stubTrigger, /pull_request:|merge_group:|push:/u, name)
   }
 })
+test("PR checks read the develop compile cache while the warmer writes the matching shape", () => {
+  const prChecks = workflow("pr-checks.yml")
+  assert.match(prChecks, /SCCACHE_GHA_RW_MODE: READ_ONLY/u)
+
+  const warmer = workflow("pr-check-compile-cache.yml")
+  const trigger = triggerBlock(warmer)
+  assert.match(trigger, /push:/u)
+  assert.match(trigger, /- develop/u)
+  assert.match(trigger, /workflow_dispatch:/u)
+  assert.doesNotMatch(trigger, /pull_request:|merge_group:|schedule:/u)
+  assert.match(trigger, /deepwell\/Cargo\.toml/u)
+  assert.match(trigger, /deepwell\/Cargo\.lock/u)
+  assert.match(trigger, /rust-toolchain\.toml/u)
+  assert.match(warmer, /cargo test --manifest-path deepwell\/Cargo\.toml --lib --locked --profile ci --no-run/u)
+  assert.match(warmer, /cargo clippy --manifest-path deepwell\/Cargo\.toml --tests --locked --profile ci -- -D warnings/u)
+  assert.doesNotMatch(warmer, /path: wikijump/u)
+  assert.doesNotMatch(warmer, /SCCACHE_GHA_RW_MODE/u)
+})
+
 test("Browser CI is manual-only and runs no browser validation", () => {
   const source = workflow("full-ci.yaml")
   const trigger = triggerBlock(source)
