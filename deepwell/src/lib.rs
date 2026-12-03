@@ -65,6 +65,7 @@ pub mod middleware;
 pub mod redis;
 pub mod runtime;
 pub mod services;
+mod tls;
 pub mod types;
 pub mod utils;
 
