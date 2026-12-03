@@ -252,7 +252,7 @@ inherits = "dev"
 opt-level = 0
 
 [profile.ci.package.deepwell]
-opt-level = 1
+opt-level = 0
 
 [profile.debugging]
 inherits = "dev"
