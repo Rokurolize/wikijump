@@ -186,6 +186,7 @@ async function resolveSccacheBinary() {
 }
 
 const SCCACHE_PROMOTION_SERVER_PORT = 47226;
+const SCCACHE_PROMOTION_MAX_FRAME_LENGTH = "1073741824";
 
 function promotionSccacheCacheDir() {
   const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
@@ -198,6 +199,7 @@ function sccacheServerEnv() {
     SCCACHE_SERVER_PORT: String(SCCACHE_PROMOTION_SERVER_PORT),
     SCCACHE_DIR: promotionSccacheCacheDir(),
     SCCACHE_MULTILEVEL_CHAIN: "disk",
+    SCCACHE_MAX_FRAME_LENGTH: SCCACHE_PROMOTION_MAX_FRAME_LENGTH,
   };
 }
 
@@ -221,7 +223,11 @@ function isRawTransportSccache(stats) {
 
 async function ensureHostSccacheServer(binary) {
   if (await tcpPortOpen(SCCACHE_PROMOTION_SERVER_PORT, "127.0.0.1")) {
-    return isRawTransportSccache(await promotionSccacheStats(binary));
+    try { await execFile(binary, ["--stop-server"], {env: sccacheServerEnv(), maxBuffer: 1024 * 1024}); } catch {}
+    for (let attempt = 0; attempt < 20 && await tcpPortOpen(SCCACHE_PROMOTION_SERVER_PORT, "127.0.0.1"); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (await tcpPortOpen(SCCACHE_PROMOTION_SERVER_PORT, "127.0.0.1")) return false;
   }
   try { await execFile(binary, ["--start-server"], {env: sccacheServerEnv(), maxBuffer: 1024 * 1024}); } catch {}
   for (let attempt = 0; attempt < 20; attempt += 1) {
