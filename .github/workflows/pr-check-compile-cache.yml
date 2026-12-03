@@ -2,7 +2,7 @@ name: PR check compile cache
 
 env:
   SCCACHE_GHA_ENABLED: "true"
-  BUILT_TIME_UTC: "Thu, 01 Jan 1970 00:00:00 GMT"
+  BUILT_OVERRIDE_DEEPWELL_BUILT_TIME_UTC: "Thu, 01 Jan 1970 00:00:00 GMT"
 
 on:
   push:
