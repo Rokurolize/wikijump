@@ -228,7 +228,7 @@ test("promotion Dockerfiles defer commit-specific layers until after application
   assert.ok(copyLocalesIndex < copyDeepwellIndex);
   assert.ok(copyDeepwellIndex < deepwellGitCommitArgIndex);
   assert.match(deepwellDockerfile, /date -u '\+%Y-%m-%dT%H:%M:%SZ' > \/etc\/wikijump-build-time/u);
-  assert.match(deepwellDockerfile, /COPY --from=rust \/out\/deepwell-build-jobs \/etc\/wikijump-build-jobs/u);
+  assert.match(deepwellDockerfile, /printf '%s' "\$\{CARGO_BUILD_JOBS:-\$\(nproc\)\}" > \/etc\/wikijump-build-jobs/u);
 });
 
 test("single-rust-image build uses full host width while dual-rust-image build splits it", () => {
