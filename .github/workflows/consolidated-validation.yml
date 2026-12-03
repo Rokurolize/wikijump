@@ -102,8 +102,8 @@ jobs:
         run: |
           set -euo pipefail
           # sqlx-cli matches the sqlx version in deepwell/Cargo.lock
-          # (0.9.0); preflight refuses the Deepwell group without sqlx.
-          cargo install sqlx-cli --version 0.9.0 --locked
+          # (0.9.1); preflight refuses the Deepwell group without sqlx.
+          cargo install sqlx-cli --version 0.9.1 --locked
           machete="cargo-machete-v0.10.1-x86_64-unknown-linux-musl"
           curl -fsSLO "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/${machete}.tar.gz"
           curl -fsSLO "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/${machete}.tar.gz.sha256"
