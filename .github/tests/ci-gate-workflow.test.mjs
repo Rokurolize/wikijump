@@ -289,3 +289,12 @@ test("Theme Lab inputs select their own acceptance gates without selecting runti
   assert.equal(mixed.theme_lab, true)
   assert.equal(mixed.deepwell, true)
 })
+
+
+test("Deepwell production artifact prepay is present but cannot gate the PR", () => {
+  const source = workflow("pr-checks.yml")
+  assert.match(source, /Prepay the production Deepwell leaf artifact/u)
+  assert.match(source, /continue-on-error: true/u)
+  assert.match(source, /heavy-build\.sh/u)
+  assert.match(source, /--prepay-deepwell-artifact/u)
+})

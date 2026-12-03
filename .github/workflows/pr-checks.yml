@@ -187,6 +187,18 @@ jobs:
           cargo test --manifest-path deepwell/Cargo.toml --lib --locked --profile ci
           cargo clippy --manifest-path deepwell/Cargo.toml --tests --locked --profile ci -- -D warnings
 
+      - name: Prepay the production Deepwell leaf artifact
+        if: steps.plan.outputs.deepwell == '1'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          guard="$HOME/.local/state/wikijump/muse-bhl/tools/heavy-build.sh"
+          if [ ! -x "$guard" ]; then
+            echo "heavy-build guard is unavailable; skipping non-gating Deepwell artifact prepay"
+            exit 0
+          fi
+          "$guard" node install/local/wikidot-verification/scripts/build-promotion-candidate-images.mjs             --source-root .             --prepay-deepwell-artifact
+
       - name: Start the ambient Valkey the WWS tests expect
         if: steps.plan.outputs.wws == '1'
         run: |
