@@ -383,6 +383,11 @@ class ActivationTest(unittest.TestCase):
 
     def test_a_passing_activation_removes_the_parked_containers(self) -> None:
         self.standing.run(self.root / "evidence", NO_RENDER)
+        activation = json.loads((self.root / "evidence" / "activation.json").read_text(encoding="utf-8"))
+        self.assertIn("timings", activation)
+        self.assertIn("health", activation)
+        self.assertIn("gateway", activation)
+        self.assertIn("catch_up", activation)
         removed = [call for call in self.standing.calls if call[:3] == ("subprocess", "docker", "rm")]
         self.assertEqual([call[-1] for call in removed], [f"parked-{s}" for s in promote.SERVICES])
         self.assertNotIn(("snapshot",), self.standing.calls, "no generator change, nothing to keep")
@@ -776,6 +781,15 @@ class ActivationSafetyTest(unittest.TestCase):
         self.assertIn('project = f"wjcand-rehearsal-{target[:12]}"', source)
         self.assertIn('"down", "--volumes"', source)
         self.assertNotIn("wikijump-standing", source)
+
+    def test_rehearsal_render_and_activation_persist_timing_evidence(self) -> None:
+        rehearsal = inspect.getsource(promote.rehearse)
+        self.assertIn('rehearsal-render.json', rehearsal)
+        render = inspect.getsource(promote.rerender_rehearsal_pages)
+        for key in ("mark_stale_seconds", "render_seconds", "docker_restart_seconds", "health_wait_seconds"):
+            self.assertIn(key, render)
+        activation = inspect.getsource(promote.activate)
+        self.assertIn('activation.json', activation)
 
 
 class LiveMigrationTest(unittest.TestCase):

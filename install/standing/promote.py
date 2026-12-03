@@ -938,9 +938,11 @@ def rerender_rehearsal_pages(project: str, image: str, slugs: list[str]) -> dict
     these pages stale on the copy lets render-ahead render them with the new
     image and the rehearsal's configuration; restarting its Deepwell promotes
     them, as activation would."""
+    total_started = time.monotonic()
     database = f"{project}-database-1"
     deepwell = f"{project}-deepwell-1"
     quoted = ", ".join("'" + slug.replace("'", "''") + "'" for slug in slugs)
+    mark_started = time.monotonic()
     page_ids = [
         int(value)
         for value in psql(
@@ -953,8 +955,10 @@ def rerender_rehearsal_pages(project: str, image: str, slugs: list[str]) -> dict
             "SELECT page_id FROM canary;\n",
         ).split()
     ]
+    mark_seconds = time.monotonic() - mark_started
     if len(page_ids) != len(slugs):
         raise RuntimeError(f"the rehearsal has {len(page_ids)} of the {len(slugs)} canary pages")
+    render_started = time.monotonic()
     inspected = render_ahead.container_inspect(deepwell)
     migration = run("docker", "run", "--rm", "--entrypoint", "cat", image, render_ahead.MIGRATION_PATH)
     render_ahead.require_idempotent_migration(migration)
@@ -967,15 +971,30 @@ def rerender_rehearsal_pages(project: str, image: str, slugs: list[str]) -> dict
             render_ahead.render_ahead_settings(len(page_ids), 200, render_ahead.utc_now(), page_ids),
             Path(directory) / "render.log",
         )
+    render_seconds = time.monotonic() - render_started
     if summary["rendered"] != len(page_ids) or summary["failed"]:
         raise RuntimeError(f"the rehearsal could not render its canary pages: {summary['failures']}")
+    restart_started = time.monotonic()
     run("docker", "restart", deepwell)
+    restart_seconds = time.monotonic() - restart_started
+    health_started = time.monotonic()
     deadline = time.monotonic() + 300
     while run("docker", "inspect", "--format", "{{.State.Health.Status}}", deepwell) != "healthy":
         if time.monotonic() > deadline:
             raise RuntimeError("the rehearsal Deepwell did not become healthy after its restart")
         time.sleep(1)
-    return {"pages": len(page_ids), "slugs": slugs}
+    health_seconds = time.monotonic() - health_started
+    return {
+        "pages": len(page_ids),
+        "slugs": slugs,
+        "timings": {
+            "mark_stale_seconds": round(mark_seconds, 3),
+            "render_seconds": round(render_seconds, 3),
+            "docker_restart_seconds": round(restart_seconds, 3),
+            "health_wait_seconds": round(health_seconds, 3),
+            "total_seconds": round(time.monotonic() - total_started, 3),
+        },
+    }
 
 
 # Activation catch-up and post-rollback convergence
@@ -1772,10 +1791,11 @@ def rehearse(
             append_rehearsal_log_tail(evidence)
             raise
         slugs = browser_canary_slugs(source_root)
-        stages.run(
+        rendered = stages.run(
             "rehearsal-render",
             lambda: rerender_rehearsal_pages(project, deepwell_image, slugs),
         )
+        refresh.atomic_json(evidence / "rehearsal-render.json", rendered)
 
         def check_stage():
             # After a generator change only the pages the rehearsal rendered
@@ -1939,6 +1959,7 @@ def activate(
 
     try:
         switched_result = stages.run("activation", switch_stage)
+        refresh.atomic_json(evidence / "activation.json", switched_result)
         proof = stages.run(
             "standing-proof",
             lambda: browser_parity(
