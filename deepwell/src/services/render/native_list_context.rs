@@ -9,7 +9,6 @@ pub(super) use source_scopes::{
 mod tests {
     use super::super::literal_regions::LiteralRegionIndex;
     use super::*;
-    use std::time::{Duration, Instant};
 
     #[test]
     fn mismatched_scope_closers_stay_within_a_linear_scan_budget() {
@@ -21,9 +20,15 @@ mod tests {
             source.push_str("[[/bold]]");
         }
         let literals = LiteralRegionIndex::new_wikidot_module_recognition(&source);
-        let started = Instant::now();
+        ftml::reset_work();
+        ftml::work::observe_input(source.len());
         let ranges = collect_unproven_scope_ranges(&source, &literals);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
+        );
         assert_eq!(ranges, vec![0..source.len()]);
     }
 }

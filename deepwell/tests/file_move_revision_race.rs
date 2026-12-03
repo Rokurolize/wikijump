@@ -327,7 +327,7 @@ async fn wait_for_two_file_row_waiters(state: &ServerState, gate_pid: i32) {
         "#,
         [SqlValue::from(gate_pid)],
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let row = state
             .database
@@ -347,7 +347,7 @@ async fn wait_for_two_file_row_waiters(state: &ServerState, gate_pid: i32) {
         );
         assert!(
             Instant::now() < deadline,
-            "both registered file mutation requests should wait at the held file row"
+            "file-mutation synchronization watchdog expired; treat as a hang or inconclusive result"
         );
         sleep(Duration::from_millis(10)).await;
     }

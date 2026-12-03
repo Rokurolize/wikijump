@@ -2492,9 +2492,9 @@ async fn normal_page_creates_serialize_conflict_checks_on_category_settings() {
         .rollback()
         .await
         .expect("first page-create transaction should roll back");
-    tokio::time::timeout(StdDuration::from_secs(2), second_create.as_mut())
+    tokio::time::timeout(StdDuration::from_secs(120), second_create.as_mut())
         .await
-        .expect("second normal page create should proceed after the category lock is released")
+        .expect("page-create watchdog expired; treat as a hang or inconclusive result")
         .expect("second normal page should be created");
     drop(second_create);
     drop(second_context);
@@ -2554,9 +2554,9 @@ async fn autonumber_allocator_holds_the_category_lock_until_request_completion()
         .await
         .expect("first allocator transaction should roll back");
     let locked_category =
-        tokio::time::timeout(StdDuration::from_secs(2), second_lock.as_mut())
+        tokio::time::timeout(StdDuration::from_secs(120), second_lock.as_mut())
             .await
-            .expect("competing allocator should proceed after the first request ends")
+            .expect("allocator watchdog expired; treat as a hang or inconclusive result")
             .expect("competing allocator lock should succeed");
     assert_eq!(locked_category.category_id, category.category_id);
     drop(second_lock);

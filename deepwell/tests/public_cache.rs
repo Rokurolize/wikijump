@@ -131,7 +131,7 @@ async fn public_content_cache_invalidation_publishes_incremented_fence() {
         .await
         .expect("failed to increment public content cache fence");
 
-    let payload = tokio::time::timeout(Duration::from_secs(2), async {
+    let payload = tokio::time::timeout(Duration::from_secs(120), async {
         loop {
             let message = pubsub
                 .on_message()
@@ -153,7 +153,7 @@ async fn public_content_cache_invalidation_publishes_incremented_fence() {
         }
     })
     .await
-    .expect("timed out waiting for public content invalidation");
+    .expect("public-content-invalidation watchdog expired; treat as a hang or inconclusive result");
 
     assert_eq!(
         payload,

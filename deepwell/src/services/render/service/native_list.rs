@@ -618,6 +618,7 @@ fn render_native_list_inline_wikidot_spans_at_depth(value: &str, depth: usize) -
     let mut rest = value;
 
     while let Some(start) = rest.find("[[span") {
+        crate::scan_work::record_scan_work();
         let (before, marker_start) = rest.split_at(start);
         output.push_str(&escape_list_pages_html_text(before));
 
@@ -662,6 +663,7 @@ fn find_matching_wikidot_span_close(value: &str) -> Option<usize> {
     let mut offset = 0;
 
     while offset < bytes.len() {
+        crate::scan_work::record_scan_work();
         if bytes[offset..].starts_with(SPAN_CLOSE) {
             if depth == 1 {
                 return Some(offset);
@@ -676,6 +678,7 @@ fn find_matching_wikidot_span_close(value: &str) -> Option<usize> {
             offset += SPAN_OPEN_PREFIX.len();
 
             loop {
+                crate::scan_work::record_scan_work();
                 if bytes[offset..].starts_with(SPAN_CLOSE) {
                     break;
                 }

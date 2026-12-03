@@ -106,6 +106,7 @@ fn resolve_outermost_wikidot_iftags_with_mode(
     let mut seen_skipped_opener = false;
 
     for captures in IFTAGS_TOKEN_REGEX.captures_iter(wikitext) {
+        crate::scan_work::record_scan_work();
         let token = captures.get(0).expect("iftags token");
         let literal = literal_regions.containing_range(token.start());
         let closes_inactive_root = captures.name("close").is_some()
@@ -212,6 +213,7 @@ fn resolve_outermost_wikidot_iftags_with_mode(
         }
 
         for unclosed in stack {
+            crate::scan_work::record_scan_work();
             replacements.push(Replacement {
                 range: unclosed.start..unclosed.end,
                 text: preserved.push_gate_token_escaped_html_text(
@@ -230,6 +232,7 @@ fn resolve_outermost_wikidot_iftags_with_mode(
     let mut output = String::with_capacity(wikitext.len());
     let mut cursor = 0;
     for replacement in replacements {
+        crate::scan_work::record_scan_work();
         debug_assert!(cursor <= replacement.range.start);
         output.push_str(&wikitext[cursor..replacement.range.start]);
         output.push_str(&replacement.text);
@@ -307,6 +310,7 @@ fn preserve_nested_tokens(
     let mut output = String::with_capacity(body.len());
     let mut cursor = body.start;
     for token in tokens {
+        crate::scan_work::record_scan_work();
         debug_assert!(body.start <= token.start && token.end <= body.end);
         output.push_str(&source[cursor..token.start]);
         output.push_str(&preserved.push_gate_token_escaped_html_text(
@@ -1035,7 +1039,6 @@ fn wikidot_conditions_match(
 mod tests {
     use super::*;
     use crate::services::render::compat::text_fragments;
-    use std::time::{Duration, Instant};
 
     fn resolve(source: &str, tags: &[&str], passes: usize) -> String {
         let mut source = source.to_owned();
@@ -1769,9 +1772,10 @@ mod tests {
         }
         let tags = [Cow::Borrowed("alpha")];
         let mut preserved = CompatTextFragments::new(&source);
-        let started = Instant::now();
+        ftml::reset_work();
+        ftml::work::observe_input(source.len());
         resolve_outermost_wikidot_iftags(&mut source, &tags, &mut preserved);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(ftml::work_within_linear_bound(256, 4096));
         source = preserved.restore(&source);
         assert_eq!(source.matches("selected-").count(), 10_000);
         assert_eq!(source.matches("[[iftags +alpha]]").count(), 10_000);
@@ -1784,9 +1788,10 @@ mod tests {
             source.push_str("[[/iftags]]");
         }
         let mut preserved = CompatTextFragments::new(&source);
-        let started = Instant::now();
+        ftml::reset_work();
+        ftml::work::observe_input(source.len());
         resolve_outermost_wikidot_iftags(&mut source, &tags, &mut preserved);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(ftml::work_within_linear_bound(256, 4096));
         source = preserved.restore(&source);
         assert_eq!(source.matches("[[iftags +beta]]").count(), 10_000);
         assert_eq!(source.matches("[[/iftags]]").count(), 9_998);
@@ -1804,9 +1809,10 @@ mod tests {
         }
         source.push_str("--]");
 
-        let started = Instant::now();
+        ftml::reset_work();
+        ftml::work::observe_input(source.len());
         let resolved = resolve(&source, &[], 1);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(ftml::work_within_linear_bound(256, 4096));
         assert_eq!(resolved, "--]");
     }
 

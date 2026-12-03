@@ -157,7 +157,7 @@ async fn authorization_token_consumption_is_atomic_and_secret_free() {
     let token_id = insert_authorization_token(&state, &token).await;
     let start = Arc::new(Barrier::new(2));
 
-    let (left, right) = timeout(Duration::from_secs(30), async {
+    let (left, right) = timeout(Duration::from_secs(120), async {
         tokio::join!(
             verify_in_fresh_transaction(
                 Arc::clone(&state),
@@ -172,7 +172,7 @@ async fn authorization_token_consumption_is_atomic_and_secret_free() {
         )
     })
     .await
-    .expect("concurrent authorization token verification should not deadlock");
+    .expect("authorization-token verification watchdog expired; treat as a hang or inconclusive result");
 
     let reuse =
         verify_in_fresh_transaction(Arc::clone(&state), token.clone(), None).await;

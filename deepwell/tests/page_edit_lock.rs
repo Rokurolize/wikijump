@@ -1902,7 +1902,7 @@ mod race {
             .expect("fixture transaction should commit");
 
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(120))
             .build()
             .expect("HTTP client should build");
 

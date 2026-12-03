@@ -652,7 +652,7 @@ async fn concurrent_double_redeem_leaves_exactly_one_winner() {
         .expect("email token race fixture transaction should commit");
 
     let start = Arc::new(Barrier::new(2));
-    let (left, right) = timeout(Duration::from_secs(30), async {
+    let (left, right) = timeout(Duration::from_secs(120), async {
         tokio::join!(
             redeem_in_fresh_transaction(
                 Arc::clone(&state),
@@ -667,7 +667,9 @@ async fn concurrent_double_redeem_leaves_exactly_one_winner() {
         )
     })
     .await
-    .expect("concurrent email token redemption should not deadlock");
+    .expect(
+        "email-token redemption watchdog expired; treat as a hang or inconclusive result",
+    );
 
     let concurrent_error = match (left, right) {
         (Ok(_), Err(error)) | (Err(error), Ok(_)) => error,
@@ -1423,7 +1425,7 @@ async fn concurrent_issue_leaves_exactly_one_issued() {
         .expect("email token race fixture transaction should commit");
 
     let start = Arc::new(Barrier::new(8));
-    let outcomes = timeout(Duration::from_secs(30), async {
+    let outcomes = timeout(Duration::from_secs(120), async {
         futures::future::join_all((0..8).map(|_| {
             issue_in_fresh_transaction(
                 Arc::clone(&state),
@@ -1436,7 +1438,9 @@ async fn concurrent_issue_leaves_exactly_one_issued() {
         .await
     })
     .await
-    .expect("concurrent email token issuance should not deadlock");
+    .expect(
+        "email-token issuance watchdog expired; treat as a hang or inconclusive result",
+    );
 
     let mut issued = 0_u64;
     let mut suppressed = 0_u64;

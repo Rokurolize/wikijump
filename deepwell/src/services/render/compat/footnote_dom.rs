@@ -28,6 +28,7 @@ pub(in crate::services::render) fn restore_wikidot_footnote_list_dom(
     let mut cursor = 0usize;
 
     while let Some(offset) = html[cursor..].find(FOOTNOTE_LIST_OPEN) {
+        crate::scan_work::record_scan_work();
         let start = cursor + offset;
         restored.push_str(&html[cursor..start]);
         let Some(end) = balanced_element_end(html, start, "<div", "</div>") else {
@@ -55,8 +56,10 @@ pub(in crate::services::render) fn enclose_list_pages_footnote_footer(
     let mut enclosed = html.to_owned();
     let mut search_start = 0usize;
     while let Some(relative_start) = enclosed[search_start..].find(FOOTNOTES_OPEN) {
+        crate::scan_work::record_scan_work();
         let mut footnotes_start = search_start + relative_start;
         loop {
+            crate::scan_work::record_scan_work();
             let close_end = enclosed[..footnotes_start]
                 .trim_end_matches([' ', '\t', '\r', '\n'])
                 .len();
@@ -126,6 +129,7 @@ fn restore_items(items: &str) -> String {
     let mut cursor = 0usize;
 
     while let Some(offset) = items[cursor..].find(ITEM_OPEN) {
+        crate::scan_work::record_scan_work();
         let start = cursor + offset;
         restored.push_str(&items[cursor..start]);
         let Some(end) = balanced_element_end(items, start, "<li", "</li>") else {
@@ -189,6 +193,7 @@ fn balanced_element_end(
     let mut depth = 0usize;
 
     while cursor < html.len() {
+        crate::scan_work::record_scan_work();
         if html[cursor..].starts_with(open_tag) {
             depth += 1;
             cursor += open_tag.len();
@@ -295,8 +300,6 @@ mod tests {
 
     #[test]
     fn handles_a_large_unrecognized_footnote_candidate_within_a_bounded_scan() {
-        use std::time::{Duration, Instant};
-
         const NESTED_DIVS: usize = 64_000;
         let mut html = String::with_capacity(NESTED_DIVS * 11 + 64);
         html.push_str(FOOTNOTE_LIST_OPEN);
@@ -308,12 +311,14 @@ mod tests {
         }
         html.push_str("</div>");
 
-        let started = Instant::now();
+        ftml::reset_work();
+        ftml::work::observe_input(html.len());
         assert_eq!(restore_wikidot_footnote_list_dom(&html), html);
         assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "large unrecognized footnote candidate took {:?}",
-            started.elapsed()
+            ftml::work_within_linear_bound(256, 4096),
+            "work {} exceeded linear bound for {} input bytes",
+            ftml::work_units(),
+            ftml::input_bytes(),
         );
     }
 }

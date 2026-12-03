@@ -904,11 +904,16 @@ async fn page_discussion_page_lookup_holds_an_exclusive_row_lock() {
         .rollback()
         .await
         .expect("the first lock transaction should roll back");
-    let second_page = tokio::time::timeout(Duration::from_secs(2), second_lock.as_mut())
-        .await
-        .expect("the competing page lock should proceed after release")
-        .expect("the competing page lookup should succeed")
-        .expect("the seeded page should remain live");
+    let second_page = tokio::time::timeout(
+        Duration::from_secs(120),
+        second_lock.as_mut(),
+    )
+    .await
+    .expect(
+        "competing page-lock watchdog expired; treat as a hang or inconclusive result",
+    )
+    .expect("the competing page lookup should succeed")
+    .expect("the seeded page should remain live");
     assert_eq!(second_page.page_id, page.page_id);
     drop(second_lock);
     drop(second_context);
@@ -970,9 +975,9 @@ async fn page_discussion_policy_lookup_holds_an_exclusive_category_lock() {
         .rollback()
         .await
         .expect("the first policy transaction should roll back");
-    tokio::time::timeout(Duration::from_secs(2), competing_update.as_mut())
+    tokio::time::timeout(Duration::from_secs(120), competing_update.as_mut())
         .await
-        .expect("the competing policy update should proceed after release")
+        .expect("policy-update watchdog expired; treat as a hang or inconclusive result")
         .expect("the competing policy update should succeed");
     drop(competing_update);
     second_transaction

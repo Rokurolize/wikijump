@@ -33,6 +33,7 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
     let mut cursor = 0usize;
 
     while cursor < bytes.len() {
+        crate::scan_work::record_scan_work();
         if let Some(end) = literal_cursor.advance_to_containing_end(cursor) {
             cursor = end;
             continue;
@@ -87,6 +88,7 @@ pub(in crate::services::render) fn collect_unproven_scope_ranges_with_closure(
     }
 
     for open in open_scopes {
+        crate::scan_work::record_scan_work();
         if open.is_known_body_owner() {
             ranges.push((open.start..source.len(), false));
         }
@@ -110,6 +112,7 @@ pub(in crate::services::render) fn matching_source_scope_close(
     let mut cursor = scope_start;
 
     while cursor < bytes.len() {
+        crate::scan_work::record_scan_work();
         if let Some(end) = literal_cursor.advance_to_containing_end(cursor) {
             cursor = end;
             continue;
@@ -316,6 +319,7 @@ fn source_scope_tag(bytes: &[u8], start: usize, end: usize) -> Option<SourceScop
     let close_body_end = end.checked_sub(2)?;
     let mut cursor = start + 2;
     while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+        crate::scan_work::record_scan_work();
         cursor += 1;
     }
     let closing = bytes.get(cursor) == Some(&b'/');
@@ -323,12 +327,14 @@ fn source_scope_tag(bytes: &[u8], start: usize, end: usize) -> Option<SourceScop
     if closing {
         cursor += 1;
         while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+            crate::scan_work::record_scan_work();
             cursor += 1;
         }
     } else if bytes.get(cursor) == Some(&b'*') {
         starred = true;
         cursor += 1;
         while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+            crate::scan_work::record_scan_work();
             cursor += 1;
         }
     }

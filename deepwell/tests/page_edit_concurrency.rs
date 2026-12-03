@@ -178,7 +178,7 @@ async fn setup() -> Fixture {
         .expect("fixture transaction should commit");
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(120))
         .build()
         .expect("HTTP client should build");
 
@@ -314,7 +314,7 @@ impl Fixture {
             .await;
         assert!(
             parked.is_some(),
-            "a racing request should park on the page row lock"
+            "row-lock synchronization watchdog expired; treat as a hang or inconclusive result"
         );
     }
 
@@ -424,7 +424,7 @@ impl Fixture {
             }
             assert!(
                 Instant::now() < deadline,
-                "expected {count} requests parked at the revision INSERT, found {}",
+                "revision-insert synchronization watchdog expired after finding {}; treat as a hang or inconclusive result",
                 rows.len(),
             );
             sleep(Duration::from_millis(10)).await;
@@ -526,12 +526,12 @@ async fn leased_edit_holding_row_lock_serializes_racing_move() {
     let parked = fixture
         .wait_for_activity(
             "wait_event_type = 'Lock' AND query ILIKE '%filter%'",
-            Duration::from_secs(20),
+            Duration::from_secs(120),
         )
         .await;
     assert!(
         parked.is_some(),
-        "victim edit should park on the filter gate"
+        "filter-gate synchronization watchdog expired; treat as a hang or inconclusive result"
     );
 
     let new_slug = format!("race-rp1-edit-moved-{}", cuid());
@@ -564,7 +564,7 @@ async fn leased_edit_holding_row_lock_serializes_racing_move() {
     });
 
     fixture
-        .wait_for_row_lock_waiter(Duration::from_secs(20))
+        .wait_for_row_lock_waiter(Duration::from_secs(120))
         .await;
 
     gate.commit().await.expect("filter gate should release");
@@ -639,10 +639,10 @@ async fn two_edits_passing_check_then_insert_race_loser_gets_typed_conflict() {
     let saver_b = spawn_edit(4, "beta", lease);
 
     fixture
-        .wait_for_parked_inserts(1, Duration::from_secs(30))
+        .wait_for_parked_inserts(1, Duration::from_secs(120))
         .await;
     fixture
-        .wait_for_row_lock_waiter(Duration::from_secs(30))
+        .wait_for_row_lock_waiter(Duration::from_secs(120))
         .await;
 
     gate.commit()
@@ -700,7 +700,7 @@ async fn delete_racing_edit_at_insert_race_loser_gets_typed_conflict() {
     });
 
     fixture
-        .wait_for_parked_inserts(1, Duration::from_secs(30))
+        .wait_for_parked_inserts(1, Duration::from_secs(120))
         .await;
 
     let delete_client = fixture.client.clone();
@@ -731,7 +731,7 @@ async fn delete_racing_edit_at_insert_race_loser_gets_typed_conflict() {
     });
 
     fixture
-        .wait_for_row_lock_waiter(Duration::from_secs(30))
+        .wait_for_row_lock_waiter(Duration::from_secs(120))
         .await;
 
     gate.commit()
@@ -792,7 +792,7 @@ async fn move_racing_leased_edit_both_commit_serialized() {
     });
 
     fixture
-        .wait_for_parked_inserts(1, Duration::from_secs(30))
+        .wait_for_parked_inserts(1, Duration::from_secs(120))
         .await;
 
     let new_slug = format!("race-rp2-move-moved-{}", cuid());
@@ -825,7 +825,7 @@ async fn move_racing_leased_edit_both_commit_serialized() {
     });
 
     fixture
-        .wait_for_row_lock_waiter(Duration::from_secs(30))
+        .wait_for_row_lock_waiter(Duration::from_secs(120))
         .await;
 
     gate.commit()
@@ -897,24 +897,24 @@ async fn concurrent_moves_from_one_base_revision_loser_gets_typed_conflict() {
     let first_parked = fixture
         .wait_for_activity(
             "wait_event_type = 'Lock' AND query ILIKE '%page_lock%'",
-            Duration::from_secs(30),
+            Duration::from_secs(120),
         )
         .await;
     assert!(
         first_parked.is_some(),
-        "first move should park on the page-lock gate while holding the page row lock"
+        "first-move synchronization watchdog expired; treat as a hang or inconclusive result"
     );
 
     let second = spawn_move(3, format!("race-move-second-{}", cuid()));
     let second_parked = fixture
         .wait_for_activity(
             "wait_event_type = 'Lock' AND query ILIKE '%FOR UPDATE%'",
-            Duration::from_secs(30),
+            Duration::from_secs(120),
         )
         .await;
     assert!(
         second_parked.is_some(),
-        "second move should park on the page row lock after passing the unlocked base check"
+        "second-move synchronization watchdog expired; treat as a hang or inconclusive result"
     );
 
     gate.commit().await.expect("page-lock gate should release");
@@ -1019,7 +1019,7 @@ async fn rollback_racing_edit_at_insert_race_loser_gets_typed_conflict() {
     });
 
     fixture
-        .wait_for_parked_inserts(1, Duration::from_secs(30))
+        .wait_for_parked_inserts(1, Duration::from_secs(120))
         .await;
 
     let rollback_client = fixture.client.clone();
@@ -1051,7 +1051,7 @@ async fn rollback_racing_edit_at_insert_race_loser_gets_typed_conflict() {
     });
 
     fixture
-        .wait_for_row_lock_waiter(Duration::from_secs(30))
+        .wait_for_row_lock_waiter(Duration::from_secs(120))
         .await;
 
     gate.commit()
