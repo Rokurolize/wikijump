@@ -1271,6 +1271,7 @@ class CandidateImageTagCleanupTest(unittest.TestCase):
             )
             with (
                 mock.patch.object(promote, "changed_paths", return_value=[]),
+                mock.patch.object(promote, "applied_migration_versions", return_value=set()),
                 mock.patch.object(promote.refresh, "expected_compiled_generator", return_value="g1"),
                 mock.patch.object(promote, "saved_page_staleness", return_value=0),
                 mock.patch.object(promote, "standing_serving_images", return_value={}),
