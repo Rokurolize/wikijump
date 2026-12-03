@@ -24,6 +24,7 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::runtime::ServerState;
 use crate::services::ServiceContext;
 use crate::services::page_revision::RerenderType;
+use crate::services::text::TextPruneOutcome;
 use crate::services::{
     BlobService, PageRevisionService, RelationService, SessionService, TextService,
     UserService,
@@ -48,6 +49,32 @@ enum JobProcessStatus {
 enum NextJob {
     Next { job: Job, delay: Option<Duration> },
     Done,
+}
+
+fn prune_text_next_job(
+    outcome: TextPruneOutcome,
+    recurrence_delay: Option<Duration>,
+) -> NextJob {
+    match outcome {
+        TextPruneOutcome::Completed {
+            scanned_rows,
+            deleted_rows,
+            batches,
+            scan_completed,
+        } => {
+            debug!(
+                "Unused text prune completed: scanned {scanned_rows} rows, deleted {deleted_rows} rows, committed {batches} batches (scan completed: {scan_completed})",
+            );
+            NextJob::Next {
+                job: Job::PruneText,
+                delay: recurrence_delay,
+            }
+        }
+        TextPruneOutcome::LockHeld => {
+            debug!("Unused text prune skipped because another execution is active");
+            NextJob::Done
+        }
+    }
 }
 
 trait JobQueue {
@@ -244,12 +271,9 @@ impl JobWorker {
                 }
             }
             Job::PruneText => {
-                debug!("Pruning all unused text items from database");
-                TextService::prune(ctx).await.or_raise(make_error)?;
-                NextJob::Next {
-                    job: Job::PruneText,
-                    delay: Some(self.state.config.job_prune_text),
-                }
+                debug!("Pruning unused text items from database");
+                let outcome = TextService::prune(ctx).await.or_raise(make_error)?;
+                prune_text_next_job(outcome, Some(self.state.config.job_prune_text))
             }
             Job::NameChangeRefill => {
                 debug!("Checking users for those who can get a name change token refill");
@@ -419,6 +443,41 @@ mod tests {
         assert!(!is_final_attempt(2, 3));
         assert!(is_final_attempt(3, 3));
         assert!(is_final_attempt(4, 3));
+    }
+
+    #[test]
+    fn completed_text_prune_queues_its_recurring_successor() {
+        let delay = Duration::from_secs(60);
+        let next = prune_text_next_job(
+            TextPruneOutcome::Completed {
+                scanned_rows: 10,
+                deleted_rows: 2,
+                batches: 1,
+                scan_completed: true,
+            },
+            Some(delay),
+        );
+        match next {
+            NextJob::Next {
+                job,
+                delay: queued_delay,
+            } => {
+                assert!(matches!(job, Job::PruneText));
+                assert_eq!(queued_delay, Some(delay));
+            }
+            NextJob::Done => panic!("completed prune must queue its successor"),
+        }
+    }
+
+    #[test]
+    fn lock_held_text_prune_produces_no_successor() {
+        assert!(matches!(
+            prune_text_next_job(
+                TextPruneOutcome::LockHeld,
+                Some(Duration::from_secs(60))
+            ),
+            NextJob::Done,
+        ));
     }
 
     #[tokio::test]

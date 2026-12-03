@@ -206,6 +206,10 @@ prune-upload-secs = 7200  # 2 hours
 # the cleanup query is slow, the job should be run infrequently.
 prune-text-secs = 86400  # 1 day
 
+prune-text-batch-rows = 500
+prune-text-scan-rows = 250000
+prune-text-run-secs = 20
+
 # Users can change their name, but because it creates a permanent redirect there,
 # they are limited in how often they can rename.
 #

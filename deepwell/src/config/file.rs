@@ -26,7 +26,7 @@ use std::convert::TryFrom;
 use std::fs::File;
 use std::io::Read;
 use std::net::SocketAddr;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU64};
 use std::path::PathBuf;
 use std::time::Duration as StdDuration;
 use time::Duration as TimeDuration;
@@ -135,8 +135,26 @@ struct Job {
     prune_session_secs: u64,
     prune_upload_secs: u64,
     prune_text_secs: u64,
+    #[serde(default = "default_prune_text_batch_rows")]
+    prune_text_batch_rows: NonZeroU16,
+    #[serde(default = "default_prune_text_scan_rows")]
+    prune_text_scan_rows: NonZeroU64,
+    #[serde(default = "default_prune_text_run_secs")]
+    prune_text_run_secs: NonZeroU64,
     name_change_refill_secs: u64,
     lift_expired_punishments_secs: u64,
+}
+
+fn default_prune_text_batch_rows() -> NonZeroU16 {
+    NonZeroU16::new(500).unwrap()
+}
+
+fn default_prune_text_scan_rows() -> NonZeroU64 {
+    NonZeroU64::new(250_000).unwrap()
+}
+
+fn default_prune_text_run_secs() -> NonZeroU64 {
+    NonZeroU64::new(20).unwrap()
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -435,6 +453,9 @@ impl ConfigFile {
                     prune_session_secs: job_prune_session_secs,
                     prune_upload_secs: job_prune_upload_secs,
                     prune_text_secs: job_prune_text_secs,
+                    prune_text_batch_rows: job_prune_text_batch_rows,
+                    prune_text_scan_rows: job_prune_text_scan_rows,
+                    prune_text_run_secs: job_prune_text_run_secs,
                     name_change_refill_secs: job_name_change_refill_secs,
                     lift_expired_punishments_secs: job_lift_expired_punishments_secs,
                 },
@@ -601,6 +622,11 @@ impl ConfigFile {
             job_prune_session: StdDuration::from_secs(job_prune_session_secs),
             job_prune_uploads: StdDuration::from_secs(job_prune_upload_secs),
             job_prune_text: StdDuration::from_secs(job_prune_text_secs),
+            job_prune_text_batch_rows,
+            job_prune_text_scan_rows,
+            job_prune_text_run_time: StdDuration::from_secs(
+                job_prune_text_run_secs.get(),
+            ),
             job_name_change_refill: StdDuration::from_secs(job_name_change_refill_secs),
             job_lift_expired_punishments: StdDuration::from_secs(
                 job_lift_expired_punishments_secs,
@@ -776,6 +802,9 @@ mod tests {
                 prune_session_secs: 60,
                 prune_upload_secs: 70,
                 prune_text_secs: 80,
+                prune_text_batch_rows: NonZeroU16::new(40).unwrap(),
+                prune_text_scan_rows: NonZeroU64::new(400).unwrap(),
+                prune_text_run_secs: NonZeroU64::new(8).unwrap(),
                 name_change_refill_secs: 90,
                 lift_expired_punishments_secs: 100,
             },
@@ -917,6 +946,15 @@ mod tests {
         assert_eq!(config.job_prune_session, StdDuration::from_secs(60));
         assert_eq!(config.job_prune_uploads, StdDuration::from_secs(70));
         assert_eq!(config.job_prune_text, StdDuration::from_secs(80));
+        assert_eq!(
+            config.job_prune_text_batch_rows,
+            NonZeroU16::new(40).unwrap()
+        );
+        assert_eq!(
+            config.job_prune_text_scan_rows,
+            NonZeroU64::new(400).unwrap(),
+        );
+        assert_eq!(config.job_prune_text_run_time, StdDuration::from_secs(8));
         assert_eq!(config.job_name_change_refill, StdDuration::from_secs(90));
         assert_eq!(
             config.job_lift_expired_punishments,
