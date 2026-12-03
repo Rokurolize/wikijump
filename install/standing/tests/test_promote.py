@@ -1336,6 +1336,7 @@ class CandidateImageTagCleanupTest(unittest.TestCase):
                 mock.patch.object(promote, "applied_migration_versions", return_value=set()),
                 mock.patch.object(promote.refresh, "expected_compiled_generator", return_value="g1"),
                 mock.patch.object(promote, "saved_page_staleness", return_value=0),
+                mock.patch.object(promote, "applied_migration_versions", return_value=set()),
                 mock.patch.object(promote, "standing_serving_images", return_value={}),
                 mock.patch.object(promote, "serving_images_will_change", return_value=False),
                 mock.patch.object(promote.preflight, "run_preflight", return_value={"status": "pass"}),
