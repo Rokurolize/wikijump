@@ -96,7 +96,7 @@ jobs:
             echo "formal=$formal"
             echo "compat=$compat"
             echo "rust=$(( deepwell || wws || locales || verification ))"
-            echo "node=$(( framerail || verification ))"
+            echo "node=$(( framerail || verification || compat ))"
           } >> "$GITHUB_OUTPUT"
           {
             echo "## Targeted checks for this PR"
@@ -185,7 +185,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install Wikidot verification dependencies
-        if: steps.plan.outputs.verification == '1'
+        if: steps.plan.outputs.verification == '1' || steps.plan.outputs.compat == '1'
         working-directory: install/local/wikidot-verification
         run: pnpm install --frozen-lockfile
 
