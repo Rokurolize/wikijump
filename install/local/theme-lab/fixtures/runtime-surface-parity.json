@@ -10,7 +10,7 @@
       "sha256": "165bc434fd1da2092fee0ea6bdeb55aa38402aaaafd6d1e3303180d2b595b981",
       "evidence_reference": [
         "install/local/theme-lab/tests/integration.test.mjs",
-        "docs/wikidot-specifications/specifications/platform/site-themes.md#persisted-built-in-theme-ids-serve-exact-ordered-versioned-common--theme-stylesheets"
+        "docs/wikidot-specifications/conformance/platform-api-site-structure-layout.json#site-themes"
       ]
     },
     "scp_en_theme_site": {

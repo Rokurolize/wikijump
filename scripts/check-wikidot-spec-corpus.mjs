@@ -5,7 +5,7 @@ const specUrl = new URL("../docs/wikidot-specifications/", import.meta.url)
 const evidenceDirUrl = new URL("../docs/wikidot-specifications/conformance/", import.meta.url)
 const hex64 = /^[0-9a-f]{64}$/u
 const corpusPrefix = "~/src/Rokurolize/scp-wiki-translation/corpus/www/pages/"
-const roles = new Set(["canonical", "supporting", "redirect", "invocation-only", "included", "legacy"])
+const roles = new Set(["canonical", "supporting", "redirect", "invocation-only", "included", "legacy", "site-navigation-example", "template-example"])
 const templates = new Map([["wiki-syntax", "wikidot-syntax"], ["data-forms", "data-forms"], ["module", "wikidot-module"], ["api", "wikidot-api"], ["platform", "wikidot-platform"], ["site-structure", "wikidot-site-structure"], ["layout", "wikidot-layout"]])
 const categoryPrefixes = new Map([["wiki-syntax", "syntax-"], ["data-forms", "data-forms-"], ["module", "module-"], ["api", "api-"]])
 
