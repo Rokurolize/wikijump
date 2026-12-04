@@ -10,6 +10,7 @@ import {
   materializeCorpusRowAttachments,
   readCorpusAttachmentBytes,
   rerenderDirectCorpusAttachmentPages,
+  verifyDirectCorpusAttachmentPages,
 } from '../src/corpus-import-attachments.mjs';
 
 function attachmentFixture(bytes = Buffer.from('fixture attachment')) {
@@ -272,5 +273,101 @@ test('rerenderDirectCorpusAttachmentPages refreshes each page whose saved file r
       rerenderPage: async () => assert.fail('mismatched page must not rerender'),
     }),
     /page identity mismatch/,
+  );
+});
+
+test('verifyDirectCorpusAttachmentPages verifies each reconciled page against the planned source inventory', async () => {
+  const calls = [];
+  const result = await verifyDirectCorpusAttachmentPages({
+    attachments: [
+      { fullname: 'scp-173', filename: 'a.png', size: 10, s3_key_hex: 'aa'.repeat(64) },
+      { fullname: 'scp-173', filename: 'b.png', size: 20, s3_key_hex: 'bb'.repeat(64) },
+      { fullname: 'scp-174', filename: 'c.jpg', size: 30, s3_key_hex: 'cc'.repeat(64) },
+    ],
+    stagingRows: [
+      { action: 'insert', fullname: 'scp-173', page_id: 173 },
+      { action: 'skip_existing', fullname: 'scp-174', page_id: 174 },
+    ],
+    siteId: 6000005,
+    getPage: async () => assert.fail('staging rows already provided page ids'),
+    verifyPageFiles: async (params) => {
+      calls.push(params);
+      return { site_id: params.site_id, page_id: params.page_id, verified_files: params.expected.length };
+    },
+  });
+
+  assert.deepEqual(calls, [
+    {
+      site_id: 6000005,
+      page_id: 173,
+      expected: [
+        { name: 'a.png', size: 10, s3_hash: 'aa'.repeat(64) },
+        { name: 'b.png', size: 20, s3_hash: 'bb'.repeat(64) },
+      ],
+    },
+    {
+      site_id: 6000005,
+      page_id: 174,
+      expected: [
+        { name: 'c.jpg', size: 30, s3_hash: 'cc'.repeat(64) },
+      ],
+    },
+  ]);
+  assert.deepEqual(result, {
+    attachment_direct_pages_verified: 2,
+    attachment_direct_files_verified: 3,
+  });
+});
+
+test('verifyDirectCorpusAttachmentPages fails closed when the RPC verify rejects the inventory', async () => {
+  await assert.rejects(
+    verifyDirectCorpusAttachmentPages({
+      attachments: [
+        { fullname: 'scp-173', filename: 'a.png', size: 10, s3_key_hex: 'aa'.repeat(64) },
+      ],
+      stagingRows: [{ action: 'insert', fullname: 'scp-173', page_id: 173 }],
+      siteId: 6000005,
+      getPage: async () => assert.fail('staging rows already provided page id'),
+      verifyPageFiles: async () => {
+        throw new Error('import_wikidot_page_files_verify failed: source attachment mismatch');
+      },
+    }),
+    /source attachment mismatch/,
+  );
+});
+
+test('verifyDirectCorpusAttachmentPages fails closed when the verify count disagrees', async () => {
+  await assert.rejects(
+    verifyDirectCorpusAttachmentPages({
+      attachments: [
+        { fullname: 'scp-173', filename: 'a.png', size: 10, s3_key_hex: 'aa'.repeat(64) },
+        { fullname: 'scp-173', filename: 'b.png', size: 20, s3_key_hex: 'bb'.repeat(64) },
+      ],
+      stagingRows: [{ action: 'insert', fullname: 'scp-173', page_id: 173 }],
+      siteId: 6000005,
+      getPage: async () => assert.fail('staging rows already provided page id'),
+      verifyPageFiles: async () => ({ verified_files: 1 }),
+    }),
+    /reported 1 verified file\(s\) for 2 expected attachment\(s\)/,
+  );
+});
+
+test('verifyDirectCorpusAttachmentPages fails closed when the verify response omits or malforms verified_files', async () => {
+  const base = {
+    attachments: [
+      { fullname: 'scp-173', filename: 'a.png', size: 10, s3_key_hex: 'aa'.repeat(64) },
+    ],
+    stagingRows: [{ action: 'insert', fullname: 'scp-173', page_id: 173 }],
+    siteId: 6000005,
+    getPage: async () => assert.fail('staging rows already provided page id'),
+  };
+
+  await assert.rejects(
+    verifyDirectCorpusAttachmentPages({ ...base, verifyPageFiles: async () => ({}) }),
+    /reported undefined verified file\(s\) for 1 expected attachment\(s\)/,
+  );
+  await assert.rejects(
+    verifyDirectCorpusAttachmentPages({ ...base, verifyPageFiles: async () => ({ verified_files: '1' }) }),
+    /reported "1" verified file\(s\) for 1 expected attachment\(s\)/,
   );
 });
