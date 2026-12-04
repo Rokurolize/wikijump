@@ -52,6 +52,8 @@
   const { form, enhance, errors } = superForm(
     untrack(() => data.registerForm),
     {
+      invalidateAll: false,
+      resetForm: false,
       onResult: async ({ result, cancel }) => {
         if (result.type === "success" && result.data?.isRegistered) {
           enhancedRegistrationSucceeded = true
@@ -85,7 +87,7 @@
     <a href={resolve("-/login")}>{data.internationalization?.login}</a>
   </p>
 {:else}
-  <form id="register" class="register-form" method="POST" use:enhance>
+  <form id="register" class="register-form" action="?/register" method="POST" use:enhance>
     <label for="username">
       {data.internationalization?.["username"]}
     </label>
@@ -284,6 +286,17 @@
       >
         {data.internationalization?.["create-account"]}
       </button>
+      {#if currentChallenge}
+        <button
+          id="register-challenge-reload"
+          class="action-button auth-button clickable challenge-reload"
+          type="submit"
+          formaction="?/reloadChallenge"
+          formnovalidate
+        >
+          {data.internationalization?.["register.challenge-reload"]}
+        </button>
+      {/if}
     </div>
   </form>
 {/if}

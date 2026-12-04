@@ -117,6 +117,7 @@ register = Register
   .challenge = Security check
   .challenge-instruction = Solve this arithmetic problem to continue:{ " " }
   .challenge-placeholder = Enter the answer...
+  .challenge-reload = Reload security check
   .failure-retry = We could not complete registration. Answer the new security check and try again.
   .passcode = Registration passcode
   .passcode-info = Open registration is disabled. Enter a valid temporary passcode to create an account.

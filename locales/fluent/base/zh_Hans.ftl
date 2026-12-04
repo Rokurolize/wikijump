@@ -116,6 +116,7 @@ register = 注册
   .challenge = 安全检查
   .challenge-instruction = 请解答这道算术题以继续:{ " " }
   .challenge-placeholder = 输入答案...
+  .challenge-reload = 重新加载安全检查
   .failure-retry = 我们无法完成注册。请解答新的安全检查，然后重试。
   .passcode = 注册通行码
   .passcode-info = 公开注册已停用。请输入有效的临时通行码来创建账号。

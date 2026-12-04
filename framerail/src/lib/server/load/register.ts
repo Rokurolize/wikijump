@@ -82,6 +82,7 @@ export async function loadRegisterPage(
     "register.challenge": {},
     "register.challenge-instruction": {},
     "register.challenge-placeholder": {},
+    "register.challenge-reload": {},
     "register.failure-retry": {},
     "register.passcode": {},
     "register.passcode-info": {},
@@ -132,6 +133,35 @@ export async function loadRegisterPage(
 async function issueReplacementChallenge(ipAddress: string) {
   return registrationChallengeIssue(ipAddress).catch(
     (): IssuedRegistrationChallenge | null => null
+  )
+}
+
+export async function reloadRegistrationChallengeAction({
+  request,
+  getClientAddress
+}: RequestEvent) {
+  const form = await superValidate(request, valibot(registerSchema), { errors: false })
+  const submittedPasswords = [form.data.password, form.data.confirmPassword]
+  const ipAddress = getClientAddress()
+  const { registration_open, registration_mode, registration_challenge_required } =
+    await info()
+  const registrationMode = registration_mode ?? (registration_open ? "open" : "closed")
+  const registrationChallengeRequired = registration_challenge_required === true
+  const registrationChallenge =
+    registrationChallengeRequired && registrationMode !== "closed"
+      ? await issueReplacementChallenge(ipAddress)
+      : null
+
+  form.data.challengeToken = ""
+  form.data.challengeResponse = ""
+
+  return redactAuthActionPayload(
+    {
+      form: clearRegisterPasswords(form),
+      registrationChallenge,
+      registrationChallengeReloaded: registrationChallenge !== null
+    },
+    submittedPasswords
   )
 }
 

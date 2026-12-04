@@ -69,12 +69,57 @@ test("human-shaped browser registration succeeds through the arithmetic challeng
   await fillRegistration(page, "success")
   await responseInput.fill("41")
   await waitForNativeEventListener(page, "#register", "submit")
-  await page.locator("#register button[type=submit]").click()
+  await page.locator("#register .button-create").click()
 
   await expect(page.getByRole("status")).toContainText("register.toast")
   const creates = await userCreateRequests(request)
   expect(creates).toHaveLength(1)
   expect(creates[0].name).toBe("fixture-challenge-success")
+  expect(creates[0].has_registration_proof).toBe(true)
+})
+
+test("challenge reload is keyboard operable and preserves non-secret fields", async ({
+  page,
+  request
+}) => {
+  await installNativeEventListenerProbe(page)
+  await setChallengeRequired(request, true)
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  await page.goto(`${APP_URL}/-/register`)
+  await fillRegistration(page, "reload")
+
+  const initialToken = await challengeToken(page)
+  const reloadButton = page.locator("#register-challenge-reload")
+  await expect(reloadButton).toBeVisible()
+  await expect(reloadButton).toContainText("register.challenge-reload")
+  await reloadButton.focus()
+  await expect(reloadButton).toBeFocused()
+  await waitForNativeEventListener(page, "#register", "submit")
+  await page.keyboard.press("Enter")
+
+  await expect(page.locator('input[name="challengeToken"]')).not.toHaveValue(initialToken)
+  const reloadedToken = await challengeToken(page)
+  expect(reloadedToken).not.toBe("")
+  await expect(page.locator("#username")).toHaveValue("fixture-challenge-reload")
+  await expect(page.locator("#register .email")).toHaveValue(
+    "fixture-challenge-reload@example.invalid"
+  )
+  expect(await page.locator("#locale").inputValue()).toBe("en")
+  await expect(page.locator("#register .auth-password")).toHaveValue("")
+  await expect(page.locator(".confirm-password")).toHaveValue("")
+  await expect(page.locator("#register-challenge-response")).toHaveValue("")
+  expect(await userCreateRequests(request)).toEqual([])
+
+  await page.locator("#register .auth-password").fill("Good-fixture-password-2026")
+  await page.locator(".confirm-password").fill("Good-fixture-password-2026")
+  await page.locator("#register-challenge-response").fill("41")
+  await waitForNativeEventListener(page, "#register", "submit")
+  await page.locator("#register-challenge-response").press("Enter")
+
+  await expect(page.getByRole("status")).toContainText("register.toast")
+  const creates = await userCreateRequests(request)
+  expect(creates).toHaveLength(1)
+  expect(creates[0].name).toBe("fixture-challenge-reload")
   expect(creates[0].has_registration_proof).toBe(true)
 })
 
@@ -91,7 +136,7 @@ test("invalid replayed and expired challenges fail and every retry carries a fre
   const invalidToken = await challengeToken(page)
   await page.locator("#register-challenge-response").fill("0")
   await waitForNativeEventListener(page, "#register", "submit")
-  await page.locator("#register button[type=submit]").click()
+  await page.locator("#register .button-create").click()
   await expect(page.locator("#register-challenge-failure")).toContainText(
     "register.failure-retry"
   )
@@ -105,7 +150,7 @@ test("invalid replayed and expired challenges fail and every retry carries a fre
   const consumedToken = await challengeToken(page)
   await page.locator("#register-challenge-response").fill("41")
   await waitForNativeEventListener(page, "#register", "submit")
-  await page.locator("#register button[type=submit]").click()
+  await page.locator("#register .button-create").click()
   await expect(page.getByRole("status")).toContainText("register.toast")
   expect(await userCreateRequests(request)).toHaveLength(1)
 
@@ -116,7 +161,7 @@ test("invalid replayed and expired challenges fail and every retry carries a fre
   await page.locator('input[name="challengeToken"]').evaluate((input, token) => {
     ;(input as HTMLInputElement).value = token
   }, consumedToken)
-  await page.locator("#register button[type=submit]").click()
+  await page.locator("#register .button-create").click()
   await expect(page.locator("#register-challenge-failure")).toContainText(
     "register.failure-retry"
   )
@@ -131,7 +176,7 @@ test("invalid replayed and expired challenges fail and every retry carries a fre
   expect((await expire.json()).expired).toBe(true)
   await page.locator("#register-challenge-response").fill("41")
   await waitForNativeEventListener(page, "#register", "submit")
-  await page.locator("#register button[type=submit]").click()
+  await page.locator("#register .button-create").click()
   await expect(page.locator("#register-challenge-failure")).toContainText(
     "register.failure-retry"
   )
@@ -152,7 +197,7 @@ test("challenge honeypot and rate-limit retries expose the same visible failure 
   const visibleStates: string[] = []
   const submitAndRecord = async () => {
     await waitForNativeEventListener(page, "#register", "submit")
-    await page.locator("#register button[type=submit]").click()
+    await page.locator("#register .button-create").click()
     await expect(page.locator("#register-challenge-failure")).toContainText(
       "register.failure-retry"
     )
