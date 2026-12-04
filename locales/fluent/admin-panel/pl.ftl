@@ -208,6 +208,7 @@ admin-settings-transfer =
   .category-general = Ogólne ustawienia witryny
   .category-page-categories = Kategorie stron
   .category-bans = Bany
+  .category-roles = Role
   .category-not-in-file = brak w pliku
   .error-no-categories = Wybierz co najmniej jedną kategorię obecną w pliku.
   .error-import-failed = Nie udało się ukończyć importu ustawień.

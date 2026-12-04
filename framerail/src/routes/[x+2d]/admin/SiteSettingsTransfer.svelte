@@ -6,9 +6,9 @@
 
   let { data }: { data: PageProps["data"] } = $props()
 
-  type CategoryKey = "general" | "page_categories" | "bans"
+  type CategoryKey = "general" | "page_categories" | "bans" | "roles"
 
-  const ALL_CATEGORIES: CategoryKey[] = ["general", "page_categories", "bans"]
+  const ALL_CATEGORIES: CategoryKey[] = ["general", "page_categories", "bans", "roles"]
 
   let exportCategories = $state<CategoryKey[]>([...ALL_CATEGORIES])
   let importCategories = $state<CategoryKey[]>([...ALL_CATEGORIES])
@@ -35,7 +35,8 @@
     if (category === "page_categories") {
       return label("admin-settings-transfer.category-page-categories")
     }
-    return label("admin-settings-transfer.category-bans")
+    if (category === "bans") return label("admin-settings-transfer.category-bans")
+    return label("admin-settings-transfer.category-roles")
   }
 
   function toggleExportCategory(category: CategoryKey, checked: boolean) {
@@ -83,6 +84,7 @@
       if (/^\[general\]/mu.test(text)) detected.push("general")
       if (/^\[\[page_categories\]\]/mu.test(text)) detected.push("page_categories")
       if (/^\[\[bans\]\]/mu.test(text)) detected.push("bans")
+      if (/^\[\[roles\]\]/mu.test(text)) detected.push("roles")
       detectedCategories = detected
       if (detected.length > 0) importCategories = detected
     } catch {
@@ -289,8 +291,8 @@
 
 <style lang="scss">
   .settings-transfer-block {
-    margin-top: 1rem;
     padding-top: 1rem;
+    margin-top: 1rem;
     border-top: 1px solid var(--col-border, #ccc);
   }
 

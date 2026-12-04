@@ -27,6 +27,6 @@ pub use self::cache::{
     PERMISSION_CACHE_FENCE_TTL_SECONDS, PERMISSION_CACHE_INVALIDATION_CHANNEL,
     PERMISSION_CACHE_TTL_SECONDS, PermissionCache, SetUserPermissionInput,
 };
-pub use self::resolvers::resolve_category_reference;
+pub use self::resolvers::{resolve_category_reference, resolve_category_slug};
 pub use self::service::PermissionService;
 pub use self::structs::{CheckPermissionContext, DecoratedPermission, PermissionTarget};

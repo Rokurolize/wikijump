@@ -208,6 +208,7 @@ admin-settings-transfer =
   .category-general = サイト全般設定
   .category-page-categories = ページカテゴリ
   .category-bans = 禁止
+  .category-roles = 役割
   .category-not-in-file = ファイルに含まれていません
   .error-no-categories = ファイルに含まれるカテゴリを1つ以上選択してください。
   .error-import-failed = 設定のインポートを完了できませんでした。

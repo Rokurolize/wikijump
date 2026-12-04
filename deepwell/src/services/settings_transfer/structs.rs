@@ -32,9 +32,14 @@ pub const SITE_SETTINGS_TRANSFER_VERSION: u32 = 1;
 pub const CATEGORY_GENERAL: &str = "general";
 pub const CATEGORY_PAGE_CATEGORIES: &str = "page_categories";
 pub const CATEGORY_BANS: &str = "bans";
+pub const CATEGORY_ROLES: &str = "roles";
 
-pub const SUPPORTED_CATEGORIES: &[&str] =
-    &[CATEGORY_GENERAL, CATEGORY_PAGE_CATEGORIES, CATEGORY_BANS];
+pub const SUPPORTED_CATEGORIES: &[&str] = &[
+    CATEGORY_GENERAL,
+    CATEGORY_PAGE_CATEGORIES,
+    CATEGORY_BANS,
+    CATEGORY_ROLES,
+];
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct SiteSettingsExportInput<'a> {
@@ -83,6 +88,8 @@ pub struct SiteSettingsDocument {
     pub page_categories: Option<Vec<PageCategorySettingsDocument>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bans: Option<Vec<BanSettingsDocument>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roles: Option<Vec<RoleSettingsDocument>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -164,4 +171,16 @@ pub struct BanSettingsDocument {
     pub banned_until: Option<time::Date>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RoleSettingsDocument {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub is_virtual: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_role: Option<String>,
+    #[serde(default)]
+    pub permissions: Vec<String>,
 }
