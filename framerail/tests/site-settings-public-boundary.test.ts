@@ -174,39 +174,39 @@ before(async () => {
   }
 
   ;({ default: siteSettingsComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/SiteSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/SiteSettings.svelte"
   ))
   ;({ default: layoutSettingsComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/LayoutSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/LayoutSettings.svelte"
   ))
   ;({ default: analyticsSettingsComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/AnalyticsSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/AnalyticsSettings.svelte"
   ))
   ;({ default: membershipSettingsComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/MembershipSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/MembershipSettings.svelte"
   ))
   ;({ default: rootLayoutComponent } = await vite.ssrLoadModule(
-    "/src/routes/+layout.svelte"
+    "/src/routes/(app)/+layout.svelte"
   ))
   ;({ default: canonicalAdminPage } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/+page.svelte"
+    "/src/routes/(app)/[x+2d]/admin/+page.svelte"
   ))
   ;({ default: legacyAdminPage } = await vite.ssrLoadModule(
-    "/src/routes/_admin/+page.svelte"
+    "/src/routes/(app)/_admin/+page.svelte"
   ))
   ;({ default: canonicalAdminError } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/+error.svelte"
+    "/src/routes/(app)/[x+2d]/admin/+error.svelte"
   ))
   ;({ default: legacyAdminError } = await vite.ssrLoadModule(
-    "/src/routes/_admin/+error.svelte"
+    "/src/routes/(app)/_admin/+error.svelte"
   ))
   ;({ wikidotCollapsibles } = await vite.ssrLoadModule(
     "/src/lib/wikidot/wikidot-collapsibles.ts"
   ))
   canonicalAdminServer = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/+page.server.ts"
+    "/src/routes/(app)/[x+2d]/admin/+page.server.ts"
   )
-  legacyAdminServer = await vite.ssrLoadModule("/src/routes/_admin/+page.server.ts")
+  legacyAdminServer = await vite.ssrLoadModule("/src/routes/(app)/_admin/+page.server.ts")
 })
 
 after(async () => {

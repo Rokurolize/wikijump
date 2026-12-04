@@ -23,7 +23,7 @@ before(async () => {
     requests.push(method)
     throw new Error(`Unexpected Deepwell request: ${method}`)
   }
-  pageRoute = await vite.ssrLoadModule("/src/routes/[slug]/[...extra]/+page.server.ts")
+  pageRoute = await vite.ssrLoadModule("/src/routes/(app)/[slug]/[...extra]/+page.server.ts")
   printerRoute = await vite.ssrLoadModule(
     "/src/routes/printer--friendly/[...path]/+page.server.ts"
   )

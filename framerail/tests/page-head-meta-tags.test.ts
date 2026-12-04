@@ -20,7 +20,7 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ default: pageHeadComponent } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/PageHead.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/PageHead.svelte"
   ))
 })
 
@@ -68,7 +68,7 @@ test("page head emits two same-name site tags with different values, in stored o
 
 test("the meta tag each key is unique for every stored row", async () => {
   const source = await readFile(
-    new URL("../src/routes/[slug]/[...extra]/PageHead.svelte", import.meta.url),
+    new URL("../src/routes/(app)/[slug]/[...extra]/PageHead.svelte", import.meta.url),
     "utf8"
   )
   const blocks: any[] = []

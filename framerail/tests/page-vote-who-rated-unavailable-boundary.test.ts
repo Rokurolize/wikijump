@@ -59,7 +59,7 @@ before(async () => {
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   originalClientRequest = client.request
   ;({ POST: post } = await vite.ssrLoadModule(
-    "/src/routes/ajax-module-connector.php/+server.ts"
+    "/src/routes/(app)/ajax-module-connector.php/+server.ts"
   ))
 })
 

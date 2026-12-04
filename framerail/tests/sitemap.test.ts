@@ -85,8 +85,8 @@ test("uses the configured canonical host rather than a request Host header", () 
 
 test("public sitemap routes do not forward signed-in cookies to their inventory", async () => {
   for (const route of [
-    "../src/routes/sitemap.xml/+server.ts",
-    "../src/routes/sitemap_page_[n].xml/+server.ts"
+    "../src/routes/(app)/sitemap.xml/+server.ts",
+    "../src/routes/(app)/sitemap_page_[n].xml/+server.ts"
   ]) {
     const source = await readFile(new URL(route, import.meta.url), "utf8")
     assert.match(source, /wikidotSitemap\(siteId, (?:0|shard), \{ siteId \}\)/u, route)
@@ -96,8 +96,8 @@ test("public sitemap routes do not forward signed-in cookies to their inventory"
 
 test("both sitemap routes resolve the configured site domain rather than request Host", async () => {
   for (const route of [
-    "../src/routes/sitemap.xml/+server.ts",
-    "../src/routes/sitemap_page_[n].xml/+server.ts"
+    "../src/routes/(app)/sitemap.xml/+server.ts",
+    "../src/routes/(app)/sitemap_page_[n].xml/+server.ts"
   ]) {
     const source = await readFile(new URL(route, import.meta.url), "utf8")
     assert.match(source, /await siteSitemapOrigin\(siteId\)/u, route)

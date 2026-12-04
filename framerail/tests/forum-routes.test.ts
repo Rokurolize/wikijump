@@ -212,9 +212,9 @@ test("the observed category pager suffix reaches the exact AMC page", async () =
 test("the public forum Svelte body boundary server-compiles", async () => {
   for (const relativePath of [
     "../src/lib/ForumModuleBody.svelte",
-    "../src/routes/forum/start/[...extra]/+page.svelte",
-    "../src/routes/forum/c-[category=id]/[...name]/+page.svelte",
-    "../src/routes/forum/t-[thread=id]/[...name]/+page.svelte"
+    "../src/routes/(app)/forum/start/[...extra]/+page.svelte",
+    "../src/routes/(app)/forum/c-[category=id]/[...name]/+page.svelte",
+    "../src/routes/(app)/forum/t-[thread=id]/[...name]/+page.svelte"
   ]) {
     const url = new URL(relativePath, import.meta.url)
     const source = await readFile(url, "utf8")

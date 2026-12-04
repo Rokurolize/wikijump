@@ -46,10 +46,10 @@ before(async () => {
     "/src/lib/server/load/page/page-relation-actions.ts"
   ))
   ;({ default: watchersPane } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/WatchersPane.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/WatchersPane.svelte"
   ))
   ;({ default: watchersList } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/WatchersList.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/WatchersList.svelte"
   ))
 })
 

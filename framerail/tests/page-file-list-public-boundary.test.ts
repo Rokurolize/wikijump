@@ -20,7 +20,7 @@ before(async () => {
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ SvelteMap } = await vite.ssrLoadModule("svelte/reactivity"))
   ;({ default: fileListComponent } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/FileList.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/FileList.svelte"
   ))
 })
 

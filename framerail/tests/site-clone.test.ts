@@ -67,13 +67,13 @@ before(async () => {
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   originalClientRequest = client.request
   ;({ actions } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/clone/+page.server.ts"
+    "/src/routes/(app)/[x+2d]/admin/clone/+page.server.ts"
   ))
   ;({ default: clonePage } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/clone/+page.svelte"
+    "/src/routes/(app)/[x+2d]/admin/clone/+page.svelte"
   ))
   ;({ default: cloneSettings } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/CloneSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/CloneSettings.svelte"
   ))
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
 })

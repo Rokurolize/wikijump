@@ -15,11 +15,11 @@ describe("authoring workflows", () => {
 
   it("replaces the settings placeholder with an authenticated persisted form", async () => {
     const page = await readFile(
-      new URL("../src/routes/[x+2d]/settings/+page.svelte", import.meta.url),
+      new URL("../src/routes/(app)/[x+2d]/settings/+page.svelte", import.meta.url),
       "utf8"
     )
     const server = await readFile(
-      new URL("../src/routes/[x+2d]/settings/+page.server.ts", import.meta.url),
+      new URL("../src/routes/(app)/[x+2d]/settings/+page.server.ts", import.meta.url),
       "utf8"
     )
     const loader = await readFile(
@@ -53,7 +53,7 @@ describe("authoring workflows", () => {
       "utf8"
     )
     const pane = await readFile(
-      new URL("../src/routes/[slug]/[...extra]/HistoryPane.svelte", import.meta.url),
+      new URL("../src/routes/(app)/[slug]/[...extra]/HistoryPane.svelte", import.meta.url),
       "utf8"
     )
 

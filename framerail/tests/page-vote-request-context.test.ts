@@ -5,7 +5,7 @@ import { after, before, test } from "node:test"
 import { pageActionEvent, startPageActionHarness } from "./page-action-test-harness.ts"
 
 const votePaneSourceUrl = new URL(
-  "../src/routes/[slug]/[...extra]/VotePane.svelte",
+  "../src/routes/(app)/[slug]/[...extra]/VotePane.svelte",
   import.meta.url
 )
 

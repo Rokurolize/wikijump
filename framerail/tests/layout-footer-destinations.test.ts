@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 
 const layout = readFileSync(
-  new URL("../src/routes/+layout.svelte", import.meta.url),
+  new URL("../src/routes/(app)/+layout.svelte", import.meta.url),
   "utf8"
 )
 

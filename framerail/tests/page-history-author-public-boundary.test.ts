@@ -19,10 +19,10 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ default: revisionAuthorComponent } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/RevisionAuthor.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/RevisionAuthor.svelte"
   ))
   ;({ default: wikidotRevisionAuthorComponent } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/WikidotRevisionAuthor.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/WikidotRevisionAuthor.svelte"
   ))
 })
 

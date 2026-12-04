@@ -26,13 +26,13 @@ type PostHandler = (event: {
 const endpoints: Record<string, EndpointDefinition> = {
   ajax: {
     path: "/ajax-module-connector.php",
-    route: "/src/routes/ajax-module-connector.php/+server.ts",
+    route: "/src/routes/(app)/ajax-module-connector.php/+server.ts",
     contentType: "application/x-www-form-urlencoded",
     body: "moduleName=list%2FListPagesModule&category=_default"
   },
   xmlRpc: {
     path: "/xml-rpc-api.php",
-    route: "/src/routes/xml-rpc-api.php/+server.ts",
+    route: "/src/routes/(app)/xml-rpc-api.php/+server.ts",
     contentType: "text/xml",
     body: '<?xml version="1.0"?><methodCall><methodName>system.listMethods</methodName></methodCall>'
   }

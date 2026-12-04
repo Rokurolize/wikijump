@@ -57,7 +57,7 @@ test("vendored Wikidot base assets match their pinned sources", async () => {
 
 test("the Wikidot shell links only the pinned local copies", async () => {
   const layout = await fs.readFile(
-    new URL("../src/routes/+layout.svelte", import.meta.url),
+    new URL("../src/routes/(app)/+layout.svelte", import.meta.url),
     "utf8"
   )
 
@@ -112,11 +112,11 @@ test("the modern top bar styles cannot match imported Wikidot navigation", async
 test("the modern page-tag layout cannot override imported Wikidot theme CSS", async () => {
   const [page, pageStyles] = await Promise.all([
     fs.readFile(
-      new URL("../src/routes/[slug]/[...extra]/PageView.svelte", import.meta.url),
+      new URL("../src/routes/(app)/[slug]/[...extra]/PageView.svelte", import.meta.url),
       "utf8"
     ),
     fs.readFile(
-      new URL("../src/routes/[slug]/[...extra]/page.scss", import.meta.url),
+      new URL("../src/routes/(app)/[slug]/[...extra]/page.scss", import.meta.url),
       "utf8"
     )
   ])
@@ -206,7 +206,7 @@ test("the Wikidot header exposes the three legacy extension hooks in source orde
 
 test("the Wikidot shell preserves the legacy two-input search chrome", async () => {
   const layout = await fs.readFile(
-    new URL("../src/routes/+layout.svelte", import.meta.url),
+    new URL("../src/routes/(app)/+layout.svelte", import.meta.url),
     "utf8"
   )
 

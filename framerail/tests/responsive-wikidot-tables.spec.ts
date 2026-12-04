@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { expect, test } from "./hermetic-playwright"
 
 const responsiveTableStyles = fileURLToPath(
-  new URL("../src/routes/[slug]/[...extra]/responsive-tables.css", import.meta.url)
+  new URL("../src/routes/(app)/[slug]/[...extra]/responsive-tables.css", import.meta.url)
 )
 
 test("narrow Wikidot transcript tables wrap without widening the document", async ({

@@ -60,7 +60,7 @@ test("resolves the authenticated user name for Wikidot-compatible chrome", () =>
 
 test("authenticated Wikidot chrome retains the legacy account menu toggle before its options", () => {
   const layout = fs.readFileSync(
-    new URL("../src/routes/+layout.svelte", import.meta.url),
+    new URL("../src/routes/(app)/+layout.svelte", import.meta.url),
     "utf8"
   )
   assert.match(

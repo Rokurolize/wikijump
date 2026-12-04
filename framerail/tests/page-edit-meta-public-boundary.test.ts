@@ -7,9 +7,9 @@ const read = (relativePath: string) =>
 
 test("Edit Meta is a lazy native pane and never mounts the legacy response HTML", async () => {
   const [page, content, pane] = await Promise.all([
-    read("src/routes/[slug]/[...extra]/PageView.svelte"),
-    read("src/routes/[slug]/[...extra]/PagePaneContent.svelte"),
-    read("src/routes/[slug]/[...extra]/EditMetaPane.svelte")
+    read("src/routes/(app)/[slug]/[...extra]/PageView.svelte"),
+    read("src/routes/(app)/[slug]/[...extra]/PagePaneContent.svelte"),
+    read("src/routes/(app)/[slug]/[...extra]/EditMetaPane.svelte")
   ])
   assert.match(page, /activatePagePane\(PagePane\.EditMeta\)/u)
   assert.match(content, /await import\("\.\/EditMetaPane\.svelte"\)/u)
@@ -21,8 +21,8 @@ test("Edit Meta is a lazy native pane and never mounts the legacy response HTML"
 
 test("effective metadata is projected through escaped Svelte head attributes", async () => {
   const [page, head] = await Promise.all([
-    read("src/routes/[slug]/[...extra]/PageView.svelte"),
-    read("src/routes/[slug]/[...extra]/PageHead.svelte")
+    read("src/routes/(app)/[slug]/[...extra]/PageView.svelte"),
+    read("src/routes/(app)/[slug]/[...extra]/PageHead.svelte")
   ])
   assert.match(page, /metaTags=\{showRevision \? \[\] : \(data\.meta_tags \?\? \[\]\)\}/u)
   assert.match(head, /<meta name=\{metaTag\.name\} content=\{metaTag\.content\} \/>/u)
@@ -31,7 +31,7 @@ test("effective metadata is projected through escaped Svelte head attributes", a
 
 test("the public AMC route maps Edit Meta to the fixed Deepwell RPC boundary", async () => {
   const [route, deepwell] = await Promise.all([
-    read("src/routes/ajax-module-connector.php/+server.ts"),
+    read("src/routes/(app)/ajax-module-connector.php/+server.ts"),
     read("src/lib/server/deepwell/page.ts")
   ])
   assert.match(route, /renderEditMetaModule/u)

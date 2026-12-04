@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
 
-const ROUTES = new URL("../src/routes/", import.meta.url).pathname
+const ROUTES = new URL("../src/routes/(app)/", import.meta.url).pathname
 
 function svelteFiles(directory: string): string[] {
   return readdirSync(directory).flatMap((name) => {

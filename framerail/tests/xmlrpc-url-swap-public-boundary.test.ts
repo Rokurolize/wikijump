@@ -8,7 +8,7 @@ import { createJiti } from "jiti"
 
 const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
 const routePath = fileURLToPath(
-  new URL("../src/routes/xml-rpc-api.php/+server.ts", import.meta.url)
+  new URL("../src/routes/(app)/xml-rpc-api.php/+server.ts", import.meta.url)
 )
 const clientPath = fileURLToPath(
   new URL(

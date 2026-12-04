@@ -10,7 +10,7 @@ const { client } = await jiti.import<any>(
   fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url))
 )
 const { POST } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/routes/xml-rpc-api.php/+server.ts", import.meta.url))
+  fileURLToPath(new URL("../src/routes/(app)/xml-rpc-api.php/+server.ts", import.meta.url))
 )
 
 const basicAuth = `Basic ${Buffer.from("canonical-app:canonical-key").toString("base64")}`

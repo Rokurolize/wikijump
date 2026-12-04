@@ -12,7 +12,7 @@ export const startPageActionHarness = async () => {
   const { client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts")
   const originalClientRequest = client.request
   const { actions } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/+page.server.ts"
+    "/src/routes/(app)/[slug]/[...extra]/+page.server.ts"
   )
 
   return {

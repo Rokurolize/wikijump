@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 
 const components = [
-  "src/routes/[slug]/[...extra]/FilePane.svelte",
-  "src/routes/[slug]/[...extra]/FileUploadPanel.svelte"
+  "src/routes/(app)/[slug]/[...extra]/FilePane.svelte",
+  "src/routes/(app)/[slug]/[...extra]/FileUploadPanel.svelte"
 ]
 
 test("Files form name controls do not expose the generic name theme hook", async () => {

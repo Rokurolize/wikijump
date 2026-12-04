@@ -22,7 +22,7 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ default: userInfoPage } = await vite.ssrLoadModule(
-    "/src/routes/user[x+3a]info/[target]/+page.svelte"
+    "/src/routes/(app)/user[x+3a]info/[target]/+page.svelte"
   ))
 })
 
@@ -169,7 +169,7 @@ test("no profile action URL encodes the numeric target identity", async () => {
 
 test("both same-page controls wire activation to the guard", async () => {
   const source = await readFile(
-    new URL("../src/routes/user[x+3a]info/[target]/+page.svelte", import.meta.url),
+    new URL("../src/routes/(app)/user[x+3a]info/[target]/+page.svelte", import.meta.url),
     "utf8"
   )
 

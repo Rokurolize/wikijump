@@ -7,7 +7,7 @@ const read = (relativePath: string) =>
 
 test("the public AMC route wires ListDrafts to its persisted renderer", async () => {
   const [route, renderer, deepwellPage, connector, editLease] = await Promise.all([
-    read("src/routes/ajax-module-connector.php/+server.ts"),
+    read("src/routes/(app)/ajax-module-connector.php/+server.ts"),
     read("src/lib/server/wikidot-site-tools.ts"),
     read("src/lib/server/deepwell/page.ts"),
     read("src/lib/server/ajax-module-connector.ts"),
