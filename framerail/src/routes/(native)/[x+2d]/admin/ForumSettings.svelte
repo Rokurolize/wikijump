@@ -403,9 +403,9 @@
 
 <style>
   .forum-tier-lock-group {
-    border: 1px solid var(--admin-border, #ccc);
     padding: 0.75rem;
     margin-bottom: 0.75rem;
+    border: 1px solid var(--admin-border, #ccc);
   }
 
   .forum-tier-lock-row {

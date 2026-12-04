@@ -25,6 +25,9 @@ use self::common::TestRunner;
 use deepwell::constants::SYSTEM_USER_ID;
 use deepwell::error::prelude::*;
 use deepwell::services::RequestContext;
+use deepwell::services::forum::{
+    CreateForumCategory, CreateForumGroup, ForumService, GetForumStructure,
+};
 use deepwell::services::permission::PermissionService;
 use deepwell::services::role::{
     GrantUserRoleInput, InternalCreateRoleInput, RoleService, UpdateRolePermissionsInput,
@@ -1144,4 +1147,479 @@ permissions = ["page:view"]
     );
     assert_eq!(import.applied_categories.len(), 0);
     assert_eq!(import.failed_category.as_deref(), Some("roles"));
+}
+
+#[tokio::test]
+async fn settings_transfer_forum_structure_round_trip_cross_site_and_ordering() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    set_actor(&mut runner, actor);
+
+    let site_a = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("forum-xfer-a-{n}"),
+            "name": format!("Forum Transfer A {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_a_id = site_a.site_id;
+    grant_site_edit(&runner, site_a_id, actor, n).await;
+
+    let group_b = ForumService::create_group(
+        runner.context(),
+        CreateForumGroup {
+            site_id: site_a_id,
+            user_id: actor,
+            name: format!("Group B {n}"),
+            description: String::from("second group"),
+            visible: true,
+            sort_index: Some(20),
+            from_wikidot: false,
+        },
+    )
+    .await
+    .expect("create group b");
+
+    let group_a = ForumService::create_group(
+        runner.context(),
+        CreateForumGroup {
+            site_id: site_a_id,
+            user_id: actor,
+            name: format!("Group A {n}"),
+            description: String::from("first group"),
+            visible: false,
+            sort_index: Some(10),
+            from_wikidot: false,
+        },
+    )
+    .await
+    .expect("create group a");
+
+    ForumService::create_category(
+        runner.context(),
+        CreateForumCategory {
+            forum_group_id: group_a.forum_group_id,
+            user_id: actor,
+            name: format!("Cat A2 {n}"),
+            description: String::from("cat a2"),
+            sort_index: Some(5),
+            max_nest_level: Some(3),
+            per_page_discussion: Some(true),
+            layout: Some(String::from("wikidot")),
+            from_wikidot: false,
+        },
+    )
+    .await
+    .expect("create cat a2");
+
+    ForumService::create_category(
+        runner.context(),
+        CreateForumCategory {
+            forum_group_id: group_a.forum_group_id,
+            user_id: actor,
+            name: format!("Cat A1 {n}"),
+            description: String::from("cat a1"),
+            sort_index: Some(1),
+            max_nest_level: Some(0),
+            per_page_discussion: Some(false),
+            layout: None,
+            from_wikidot: false,
+        },
+    )
+    .await
+    .expect("create cat a1");
+
+    ForumService::create_category(
+        runner.context(),
+        CreateForumCategory {
+            forum_group_id: group_b.forum_group_id,
+            user_id: actor,
+            name: format!("Cat B1 {n}"),
+            description: String::from("cat b1"),
+            sort_index: Some(7),
+            max_nest_level: None,
+            per_page_discussion: None,
+            layout: None,
+            from_wikidot: false,
+        },
+    )
+    .await
+    .expect("create cat b1");
+
+    let export = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_a_id,
+            "categories": ["forum_structure"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let export_bytes: Vec<u8> = export.document.clone().into();
+    let export_text = String::from_utf8(export_bytes.clone()).expect("utf8 toml");
+    assert!(
+        export_text.contains("[forum_structure"),
+        "export missing forum_structure:\n{export_text}"
+    );
+    assert!(export_text.contains(&format!("Group A {n}")));
+
+    let site_b = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("forum-xfer-b-{n}"),
+            "name": format!("Forum Transfer B {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_b_id = site_b.site_id;
+    grant_site_edit(&runner, site_b_id, actor, n + 1000).await;
+
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_b_id,
+            "document": encode_hex_bytes(&export_bytes),
+            "categories": ["forum_structure"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import.error.is_none(),
+        "forum_structure import should succeed: {:?}",
+        import.error
+    );
+    assert_eq!(
+        import.applied_categories,
+        vec![String::from("forum_structure")]
+    );
+
+    let reexport = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_b_id,
+            "categories": ["forum_structure"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let reexport_text =
+        String::from_utf8(reexport.document.clone().into()).expect("utf8 toml");
+    let a_doc: toml::Value = toml::from_str(&export_text).expect("parse a");
+    let b_doc: toml::Value = toml::from_str(&reexport_text).expect("parse b");
+    assert_eq!(
+        a_doc["forum_structure"], b_doc["forum_structure"],
+        "forum structure should round-trip exactly"
+    );
+
+    // Ordering preserved exactly: assert sort_index values explicitly.
+    let b_groups = b_doc["forum_structure"]["groups"]
+        .as_array()
+        .expect("groups array");
+    let mut group_sorts: Vec<(String, i64)> = b_groups
+        .iter()
+        .map(|g| {
+            (
+                g["name"].as_str().unwrap().to_string(),
+                g["sort_index"].as_integer().unwrap(),
+            )
+        })
+        .collect();
+    group_sorts.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        group_sorts,
+        vec![(format!("Group A {n}"), 10), (format!("Group B {n}"), 20),]
+    );
+
+    let b_cats = b_doc["forum_structure"]["categories"]
+        .as_array()
+        .expect("categories array");
+    let mut cat_sorts: Vec<(String, String, i64)> = b_cats
+        .iter()
+        .map(|c| {
+            (
+                c["group"].as_str().unwrap().to_string(),
+                c["name"].as_str().unwrap().to_string(),
+                c["sort_index"].as_integer().unwrap(),
+            )
+        })
+        .collect();
+    cat_sorts.sort();
+    assert_eq!(
+        cat_sorts,
+        vec![
+            (format!("Group A {n}"), format!("Cat A1 {n}"), 1),
+            (format!("Group A {n}"), format!("Cat A2 {n}"), 5),
+            (format!("Group B {n}"), format!("Cat B1 {n}"), 7),
+        ]
+    );
+
+    // REPLACE-by-key, never deletes: add a group on B not in import, re-import, it remains.
+    let extra_group = ForumService::create_group(
+        runner.context(),
+        CreateForumGroup {
+            site_id: site_b_id,
+            user_id: actor,
+            name: format!("Extra B {n}"),
+            description: String::from("not in import"),
+            visible: true,
+            sort_index: Some(99),
+            from_wikidot: false,
+        },
+    )
+    .await
+    .expect("create extra group on b");
+
+    let import2 = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_b_id,
+            "document": encode_hex_bytes(&export_bytes),
+            "categories": ["forum_structure"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import2.error.is_none(),
+        "re-import should succeed: {:?}",
+        import2.error
+    );
+
+    let structure_b = ForumService::get_structure(
+        runner.context(),
+        GetForumStructure {
+            site_id: site_b_id,
+            include_deleted: false,
+            visible_groups_only: false,
+        },
+    )
+    .await
+    .expect("get structure b");
+    assert!(
+        structure_b
+            .iter()
+            .any(|g| g.group.forum_group_id == extra_group.forum_group_id),
+        "non-imported group must remain after import"
+    );
+}
+
+#[tokio::test]
+async fn settings_transfer_forum_structure_unknown_parent_refused_atomically() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    set_actor(&mut runner, actor);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("forum-xfer-badparent-{n}"),
+            "name": format!("Forum BadParent {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_id = site.site_id;
+    grant_site_edit(&runner, site_id, actor, n).await;
+
+    let before = ForumService::get_structure(
+        runner.context(),
+        GetForumStructure {
+            site_id,
+            include_deleted: false,
+            visible_groups_only: false,
+        },
+    )
+    .await
+    .expect("structure before");
+
+    let bad_doc = format!(
+        r#"format = "wikijump-site-settings"
+version = 1
+
+[forum_structure]
+
+[[forum_structure.categories]]
+name = "Orphan Cat {n}"
+group = "Missing Group {n}"
+description = ""
+sort_index = 0
+"#
+    );
+
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(bad_doc.as_bytes()),
+            "categories": ["forum_structure"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    assert!(import.error.is_some(), "unknown parent should be refused");
+    assert_eq!(import.applied_categories.len(), 0);
+    assert_eq!(import.failed_category.as_deref(), Some("forum_structure"));
+    assert_eq!(import.failed_field.as_deref(), Some("categories.group"));
+    let snapshot: Vec<u8> = import.snapshot.clone().into();
+    assert!(
+        !snapshot.is_empty(),
+        "snapshot should be present on failure"
+    );
+
+    let after = ForumService::get_structure(
+        runner.context(),
+        GetForumStructure {
+            site_id,
+            include_deleted: false,
+            visible_groups_only: false,
+        },
+    )
+    .await
+    .expect("structure after");
+    assert_eq!(before.len(), after.len(), "no partial changes applied");
+}
+
+#[tokio::test]
+async fn settings_transfer_forum_structure_duplicate_keys_refused_atomically() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    set_actor(&mut runner, actor);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("forum-xfer-dup-{n}"),
+            "name": format!("Forum Dup {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_id = site.site_id;
+    grant_site_edit(&runner, site_id, actor, n).await;
+
+    // Duplicate group name.
+    let dup_group_doc = format!(
+        r#"format = "wikijump-site-settings"
+version = 1
+
+[forum_structure]
+
+[[forum_structure.groups]]
+name = "Dup Group {n}"
+description = ""
+visible = true
+sort_index = 0
+
+[[forum_structure.groups]]
+name = "Dup Group {n}"
+description = "again"
+visible = true
+sort_index = 1
+"#
+    );
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(dup_group_doc.as_bytes()),
+            "categories": ["forum_structure"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import.error.is_some(),
+        "duplicate group name should be refused"
+    );
+    assert_eq!(import.applied_categories.len(), 0);
+    assert_eq!(import.failed_category.as_deref(), Some("forum_structure"));
+    assert_eq!(import.failed_field.as_deref(), Some("groups.name"));
+
+    // Duplicate category key within same group.
+    let dup_cat_doc = format!(
+        r#"format = "wikijump-site-settings"
+version = 1
+
+[forum_structure]
+
+[[forum_structure.groups]]
+name = "G {n}"
+description = ""
+visible = true
+sort_index = 0
+
+[[forum_structure.categories]]
+name = "C {n}"
+group = "G {n}"
+description = ""
+sort_index = 0
+
+[[forum_structure.categories]]
+name = "C {n}"
+group = "G {n}"
+description = "again"
+sort_index = 1
+"#
+    );
+    let import2 = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(dup_cat_doc.as_bytes()),
+            "categories": ["forum_structure"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import2.error.is_some(),
+        "duplicate category key should be refused"
+    );
+    assert_eq!(import2.applied_categories.len(), 0);
+    assert_eq!(import2.failed_category.as_deref(), Some("forum_structure"));
+    assert_eq!(import2.failed_field.as_deref(), Some("categories.name"));
+
+    let after = ForumService::get_structure(
+        runner.context(),
+        GetForumStructure {
+            site_id,
+            include_deleted: false,
+            visible_groups_only: false,
+        },
+    )
+    .await
+    .expect("structure after");
+    assert!(after.is_empty(), "no partial changes applied");
 }

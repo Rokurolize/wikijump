@@ -33,12 +33,14 @@ pub const CATEGORY_GENERAL: &str = "general";
 pub const CATEGORY_PAGE_CATEGORIES: &str = "page_categories";
 pub const CATEGORY_BANS: &str = "bans";
 pub const CATEGORY_ROLES: &str = "roles";
+pub const CATEGORY_FORUM_STRUCTURE: &str = "forum_structure";
 
 pub const SUPPORTED_CATEGORIES: &[&str] = &[
     CATEGORY_GENERAL,
     CATEGORY_PAGE_CATEGORIES,
     CATEGORY_BANS,
     CATEGORY_ROLES,
+    CATEGORY_FORUM_STRUCTURE,
 ];
 
 #[derive(Deserialize, Debug, Clone)]
@@ -90,6 +92,8 @@ pub struct SiteSettingsDocument {
     pub bans: Option<Vec<BanSettingsDocument>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roles: Option<Vec<RoleSettingsDocument>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_structure: Option<ForumStructureSettingsDocument>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -183,4 +187,37 @@ pub struct RoleSettingsDocument {
     pub parent_role: Option<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForumStructureSettingsDocument {
+    #[serde(default)]
+    pub groups: Vec<ForumGroupSettingsDocument>,
+    #[serde(default)]
+    pub categories: Vec<ForumCategorySettingsDocument>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForumGroupSettingsDocument {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub visible: bool,
+    pub sort_index: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForumCategorySettingsDocument {
+    pub name: String,
+    /// Parent group portable key.
+    pub group: String,
+    #[serde(default)]
+    pub description: String,
+    pub sort_index: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_nest_level: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_page_discussion: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
 }

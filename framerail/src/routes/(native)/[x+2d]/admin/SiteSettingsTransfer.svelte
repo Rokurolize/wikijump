@@ -6,9 +6,15 @@
 
   let { data }: { data: PageProps["data"] } = $props()
 
-  type CategoryKey = "general" | "page_categories" | "bans" | "roles"
+  type CategoryKey = "general" | "page_categories" | "bans" | "roles" | "forum_structure"
 
-  const ALL_CATEGORIES: CategoryKey[] = ["general", "page_categories", "bans", "roles"]
+  const ALL_CATEGORIES: CategoryKey[] = [
+    "general",
+    "page_categories",
+    "bans",
+    "roles",
+    "forum_structure"
+  ]
 
   let exportCategories = $state<CategoryKey[]>([...ALL_CATEGORIES])
   let importCategories = $state<CategoryKey[]>([...ALL_CATEGORIES])
@@ -36,7 +42,8 @@
       return label("admin-settings-transfer.category-page-categories")
     }
     if (category === "bans") return label("admin-settings-transfer.category-bans")
-    return label("admin-settings-transfer.category-roles")
+    if (category === "roles") return label("admin-settings-transfer.category-roles")
+    return label("admin-settings-transfer.category-forum-structure")
   }
 
   function toggleExportCategory(category: CategoryKey, checked: boolean) {
@@ -85,6 +92,7 @@
       if (/^\[\[page_categories\]\]/mu.test(text)) detected.push("page_categories")
       if (/^\[\[bans\]\]/mu.test(text)) detected.push("bans")
       if (/^\[\[roles\]\]/mu.test(text)) detected.push("roles")
+      if (/^\[{1,2}forum_structure[.\]]/mu.test(text)) detected.push("forum_structure")
       detectedCategories = detected
       if (detected.length > 0) importCategories = detected
     } catch {
