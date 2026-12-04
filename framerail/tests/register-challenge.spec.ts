@@ -123,6 +123,40 @@ test("challenge reload is keyboard operable and preserves non-secret fields", as
   expect(creates[0].has_registration_proof).toBe(true)
 })
 
+test("a native challenge reload preserves non-secret fields without JavaScript", async ({
+  browser,
+  request
+}) => {
+  await setChallengeRequired(request, true)
+  const context = await browser.newContext({ javaScriptEnabled: false })
+  try {
+    const page = await context.newPage()
+    await page.setExtraHTTPHeaders(SITE_HEADERS)
+    await page.goto(`${APP_URL}/-/register`)
+    await fillRegistration(page, "native-reload")
+    await page.locator("#register-challenge-response").fill("0")
+
+    const initialToken = await challengeToken(page)
+    await page.locator("#register-challenge-reload").click()
+
+    await expect(page.locator('input[name="challengeToken"]')).not.toHaveValue(
+      initialToken
+    )
+    expect(await challengeToken(page)).not.toBe("")
+    await expect(page.locator("#username")).toHaveValue("fixture-challenge-native-reload")
+    await expect(page.locator("#register .email")).toHaveValue(
+      "fixture-challenge-native-reload@example.invalid"
+    )
+    expect(await page.locator("#locale").inputValue()).toBe("en")
+    await expect(page.locator("#register .auth-password")).toHaveValue("")
+    await expect(page.locator(".confirm-password")).toHaveValue("")
+    await expect(page.locator("#register-challenge-response")).toHaveValue("")
+    expect(await userCreateRequests(request)).toEqual([])
+  } finally {
+    await context.close()
+  }
+})
+
 test("invalid replayed and expired challenges fail and every retry carries a fresh token", async ({
   page,
   request

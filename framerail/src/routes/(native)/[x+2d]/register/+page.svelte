@@ -49,28 +49,30 @@
     await goto(resolve(authCancelDestination()), { replace: true })
   }
 
-  const { form, enhance, errors } = superForm(
-    untrack(() => data.registerForm),
-    {
-      invalidateAll: false,
-      resetForm: false,
-      onResult: async ({ result, cancel }) => {
-        if (result.type === "success" && result.data?.isRegistered) {
-          enhancedRegistrationSucceeded = true
-          cancel()
-          return
-        }
+  const initialRegisterForm = untrack(
+    () =>
+      (actionData as { form?: typeof data.registerForm } | null)?.form ??
+      data.registerForm
+  )
+  const { form, enhance, errors } = superForm(initialRegisterForm, {
+    invalidateAll: false,
+    resetForm: false,
+    onResult: async ({ result, cancel }) => {
+      if (result.type === "success" && result.data?.isRegistered) {
+        enhancedRegistrationSucceeded = true
+        cancel()
+        return
+      }
 
-        if (result.type === "failure" && result.data?.message) {
-          errorPopupState.current = {
-            state: true,
-            message: result.data?.message,
-            data: result.data?.data
-          }
+      if (result.type === "failure" && result.data?.message) {
+        errorPopupState.current = {
+          state: true,
+          message: result.data?.message,
+          data: result.data?.data
         }
       }
     }
-  )
+  })
 </script>
 
 {#if data.registrationMode === "closed"}
