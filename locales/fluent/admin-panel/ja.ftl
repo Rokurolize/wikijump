@@ -210,6 +210,7 @@ admin-settings-transfer =
   .category-bans = 禁止
   .category-roles = 役割
   .category-forum-structure = フォーラム構成
+  .category-membership = メンバーシップと招待
   .category-not-in-file = ファイルに含まれていません
   .error-no-categories = ファイルに含まれるカテゴリを1つ以上選択してください。
   .error-import-failed = 設定のインポートを完了できませんでした。

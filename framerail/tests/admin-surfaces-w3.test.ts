@@ -104,6 +104,7 @@ let domainComponent: any
 let rolesComponent: any
 let blocksComponent: any
 let memberComponent: any
+let transferComponent: any
 let serverModule: any
 
 const parentData = async () => ({
@@ -295,6 +296,9 @@ before(async () => {
   ;({ default: memberComponent } = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/admin/MemberManagementSettings.svelte"
   ))
+  ;({ default: transferComponent } = await vite.ssrLoadModule(
+    "/src/routes/(native)/[x+2d]/admin/SiteSettingsTransfer.svelte"
+  ))
   serverModule = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/admin/+page.server.ts"
   )
@@ -414,6 +418,15 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
   assert.match(memberBody, /Moderator/u)
   assert.match(memberBody, /\?\/memberRoles/u)
   assert.match(memberBody, /\?\/memberRemove/u)
+
+  const transferBody = render(transferComponent, {
+    props: { data },
+    context: requestContext(data)
+  }).body
+  assert.match(transferBody, /category=forum_structure/u)
+  assert.match(transferBody, /admin-settings-transfer\.category-forum-structure/u)
+  assert.match(transferBody, /category=membership/u)
+  assert.match(transferBody, /admin-settings-transfer\.category-membership/u)
 })
 
 test("admin member search query reaches the roster endpoint", async () => {

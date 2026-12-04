@@ -210,6 +210,7 @@ admin-settings-transfer =
   .category-bans = 封禁
   .category-roles = 角色
   .category-forum-structure = 论坛结构
+  .category-membership = 成员资格和邀请
   .category-not-in-file = 文件中不存在
   .error-no-categories = 请至少选择文件中存在的一个类别。
   .error-import-failed = 无法完成设置导入。

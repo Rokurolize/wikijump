@@ -34,6 +34,7 @@ pub const CATEGORY_PAGE_CATEGORIES: &str = "page_categories";
 pub const CATEGORY_BANS: &str = "bans";
 pub const CATEGORY_ROLES: &str = "roles";
 pub const CATEGORY_FORUM_STRUCTURE: &str = "forum_structure";
+pub const CATEGORY_MEMBERSHIP: &str = "membership";
 
 pub const SUPPORTED_CATEGORIES: &[&str] = &[
     CATEGORY_GENERAL,
@@ -41,6 +42,7 @@ pub const SUPPORTED_CATEGORIES: &[&str] = &[
     CATEGORY_BANS,
     CATEGORY_ROLES,
     CATEGORY_FORUM_STRUCTURE,
+    CATEGORY_MEMBERSHIP,
 ];
 
 #[derive(Deserialize, Debug, Clone)]
@@ -94,6 +96,8 @@ pub struct SiteSettingsDocument {
     pub roles: Option<Vec<RoleSettingsDocument>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forum_structure: Option<ForumStructureSettingsDocument>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership: Option<MembershipCategoryDocument>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -173,6 +177,44 @@ pub struct BanSettingsDocument {
     pub private_reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banned_until: Option<time::Date>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MembershipCategoryDocument {
+    #[serde(default)]
+    pub members: Vec<MembershipRecordDocument>,
+    #[serde(default)]
+    pub invitations: Vec<MembershipInvitationDocument>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MembershipRecordDocument {
+    pub user_slug: String,
+    pub accepted_cause: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_user_slug: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MembershipInvitationDocument {
+    pub email: String,
+    pub sender_user_slug: String,
+    #[serde(default)]
+    pub recipient_name: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub to_contacts: bool,
+    #[serde(default)]
+    pub delivered: bool,
+    #[serde(default)]
+    pub attempts: i16,
+    #[serde(default)]
+    pub accepted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
 }
