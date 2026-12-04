@@ -3,12 +3,13 @@ import { pathToFileURL } from "node:url"
 
 export const GROUPS = ["deepwell", "wws", "framerail", "locales", "workflow", "theme_lab", "formal", "compat"]
 
-/// Files outside `.github/` that `.github/tests/ci-gate-workflow.test.mjs`
-/// makes assertions about. Keep in step with the `read(...)` calls there.
+/// Files outside `.github/` that workflow policy tests make assertions
+/// about. Keep in step with their `read(...)` calls.
 const WORKFLOW_POLICY_SUBJECTS = new Set([
   "framerail/package.json",
   "framerail/playwright.config.ts",
   "scripts/check-agent-text.mjs",
+  "scripts/retrigger-pr-checks.mjs",
   "install/local/formal/checks.json",
   "install/local/formal/select-checks.mjs",
   "install/local/formal/run-selected.mjs",
@@ -108,7 +109,8 @@ export function classifyChanges(paths, all = false) {
       file === ".github/scripts/classify-changes.mjs" ||
       file === ".github/tests/ci-gate-workflow.test.mjs" ||
       file === "scripts/preflight.sh" ||
-      file === "scripts/check-agent-text.mjs"
+      file === "scripts/check-agent-text.mjs" ||
+      file === "scripts/retrigger-pr-checks.mjs"
     ) {
       selectWorkflow(selected)
       continue

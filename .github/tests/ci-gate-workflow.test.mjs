@@ -257,6 +257,7 @@ test("local classifier keeps workflow and verification ownership", () => {
     ".github/scripts/classify-changes.mjs",
     ".github/tests/ci-gate-workflow.test.mjs",
     "scripts/check-agent-text.mjs",
+    "scripts/retrigger-pr-checks.mjs",
     "install/local/formal/checks.json",
     "install/local/formal/select-checks.mjs",
     "install/local/formal/run-selected.mjs"
