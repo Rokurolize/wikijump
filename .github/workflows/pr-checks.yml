@@ -12,6 +12,7 @@ name: PR checks
 #   wws/**                                 cargo test --all-features + fmt check + clippy
 #   framerail/**                           pnpm test:unit
 #   install/local/wikidot-verification/**  pnpm test (the package suite)
+#   compatibility-owned paths               selected checkpoint compatibility gates
 #   install/standing/**                    python3 -m unittest (the standing tooling tests)
 #   formal-model covered paths               install/local/formal/*/check.sh, plus mutations for formal inputs
 #   .github/**, scripts/**                 node --test .github/tests/ (policy suite)
