@@ -334,8 +334,13 @@ class RenderDeltaUnitTest(unittest.TestCase):
         with mock.patch.object(promote.render_ahead, "container_inspect", return_value=inspected), \
                 mock.patch.object(promote, "run", return_value="CREATE TABLE IF NOT EXISTS t (x int);"), \
                 mock.patch.object(promote.render_ahead, "psql"), \
+                mock.patch.object(
+                    promote.render_ahead, "campaign_lock", side_effect=lambda path: contextlib.nullcontext()
+                ), \
+                mock.patch.object(promote.render_ahead, "invalidate_campaign_certificates") as invalidate, \
                 mock.patch.object(promote.render_ahead, "render_pass", side_effect=fake_render_pass):
             result = promote.render_delta_pages("img", page_ids, Path("/tmp/render.log"))
+        captured["certificates_invalidated"] = invalidate.call_count
         return captured, result
 
     def test_render_concurrency_is_capped_at_the_default(self) -> None:
@@ -345,6 +350,7 @@ class RenderDeltaUnitTest(unittest.TestCase):
         self.assertEqual(settings["DEEPWELL_RENDER_AHEAD_CONCURRENCY"], "16")
         settings, _ = self.render_delta([1, 2, 3], ok)
         self.assertEqual(settings["DEEPWELL_RENDER_AHEAD_CONCURRENCY"], "3")
+        self.assertEqual(settings["certificates_invalidated"], 1)
         with mock.patch.dict("os.environ", {"DEEPWELL_RENDER_AHEAD_CONCURRENCY": "4"}):
             settings, _ = self.render_delta(list(range(100)), ok)
             self.assertEqual(settings["DEEPWELL_RENDER_AHEAD_CONCURRENCY"], "4")
