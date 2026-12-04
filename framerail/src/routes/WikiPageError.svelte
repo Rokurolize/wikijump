@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from "$app/state"
   import { deserialize } from "$app/forms"
-  import { resolve } from "$app/paths"
+  import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { goto, refreshAll } from "$app/navigation"
   import { Layout } from "$lib/types"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -137,7 +137,7 @@
   }
 
   function cancelCreate() {
-    goto(resolve(`${page.params.slug}`), {
+    goto(resolveWikidotPageRoute(String(page.params.slug)), {
       reset: false
     })
   }
@@ -158,7 +158,7 @@
       showCreateDenied()
       return
     }
-    goto(resolve(`${missingPageSlug}/edit/true`), {
+    goto(resolveWikidotPageRoute(`${missingPageSlug}/edit/true`), {
       reset: false
     })
   }
@@ -219,7 +219,7 @@
             }
             return
           }
-          goto(resolve(`${destinationSlug}`), {
+          goto(resolveWikidotPageRoute(destinationSlug), {
             reset: false
           })
         }
@@ -524,7 +524,10 @@
         {@html defaultMissingMessage}
         <ul id="create-it-now-link">
           <li>
-            <a href={resolve(`${missingPageSlug}/edit/true`)} onclick={startCreate}>
+            <a
+              href={resolveWikidotPageRoute(`${missingPageSlug}/edit/true`)}
+              onclick={startCreate}
+            >
               Create page
             </a>
           </li>

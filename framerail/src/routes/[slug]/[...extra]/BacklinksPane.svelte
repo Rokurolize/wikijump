@@ -1,6 +1,6 @@
 <script lang="ts">
   import { deserialize } from "$app/forms"
-  import { resolve } from "$app/paths"
+  import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { Layout } from "$lib/types"
 
@@ -111,7 +111,7 @@
     {:else}
       <ul>
         {#each state.items as backlink (backlink.slug)}
-          <li><a href={resolve(`${backlink.slug}`)}>{backlink.title}</a></li>
+          <li><a href={resolveWikidotPageRoute(backlink.slug)}>{backlink.title}</a></li>
         {/each}
       </ul>
     {/if}

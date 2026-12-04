@@ -4,7 +4,7 @@
   import { toast } from "$lib/component/scripts/toasts.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { Layout } from "$lib/types"
-  import { resolve } from "$app/paths"
+  import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { focusAfterNavigation } from "$lib/util/editor-focus"
   import {
     currentEditorLabels,
@@ -228,7 +228,7 @@
   function cancelEdit() {
     void leaseSession.close()
     void goto(
-      resolve(
+      resolveWikidotPageRoute(
         canceledPageRoute(params.slug, {
           noRender: data.options.no_render,
           noRedirect: data.options.no_redirect
@@ -374,9 +374,12 @@
           }
           saveRedirectEffective = result.data.redirectEffective === true
           announcement = labels.saveResult
-          void goto(resolve(savedPageRoute(params.slug, saveRedirectEffective)), {
-            reset: false
-          }).then(focusAfterNavigation)
+          void goto(
+            resolveWikidotPageRoute(savedPageRoute(params.slug, saveRedirectEffective)),
+            {
+              reset: false
+            }
+          ).then(focusAfterNavigation)
         }
         if (result.type === "failure" && result.data) {
           if ((result.data as { code?: number }).code === 5100) {
@@ -517,9 +520,12 @@
     }
     void runParentMutation().then((applied) => {
       if (applied) {
-        goto(resolve(savedPageRoute(params.slug, saveRedirectEffective)), {
-          reset: false
-        })
+        goto(
+          resolveWikidotPageRoute(savedPageRoute(params.slug, saveRedirectEffective)),
+          {
+            reset: false
+          }
+        )
       }
     })
   }
