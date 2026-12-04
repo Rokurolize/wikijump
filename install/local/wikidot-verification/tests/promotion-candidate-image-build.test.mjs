@@ -10,10 +10,15 @@ import {
   APPLICATION_IMAGE_ROLES,
   CANDIDATE_IMAGE_REPOSITORY,
   PROMOTION_IMAGE_ROLES,
+  DEEPWELL_EMBEDDED_SEEDER_FILES,
   buildPromotionCandidateImages,
+  deepwellBinaryInputHash,
+  deepwellBinaryInputIdentity,
+  deepwellBinaryInputPath,
   deepwellDependencyImageTag,
   deepwellDependencyStageSource,
   deepwellLeafArtifactKey,
+  deepwellLeafStageSource,
   candidateImageTag,
   promotionCargoBuildJobs,
   promotionImageBuildPlan,
@@ -45,6 +50,56 @@ async function createPromotionSourceFixture(t) {
   git(root, "add", ".");
   git(root, "commit", "--quiet", "-m", "fixture");
   return root;
+}
+
+async function writeFixtureFile(root, filePath, contents) {
+  const target = path.join(root, filePath);
+  await fs.mkdir(path.dirname(target), {recursive: true});
+  await fs.writeFile(target, contents);
+}
+
+function commitFixtureFile(root, filePath, message) {
+  git(root, "add", "--", filePath);
+  git(root, "commit", "--quiet", "-m", message);
+}
+
+async function writeAndCommitFixtureFile(root, filePath, contents, message) {
+  await writeFixtureFile(root, filePath, contents);
+  commitFixtureFile(root, filePath, message);
+}
+
+async function createDeepwellBinaryInputFixture(t) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "deepwell-binary-inputs-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
+  const files = {
+    "deepwell/Cargo.toml": "[package]\nname = \"deepwell\"\nversion = \"0.0.0\"\n",
+    "deepwell/Cargo.lock": "# lock\n",
+    "deepwell/build.rs": "fn main() {}\n",
+    "deepwell/askama.toml": "[general]\n",
+    "deepwell/src/main.rs": "fn main() {}\n",
+    "deepwell/relation-impl-derive/Cargo.toml": "[package]\nname = \"deepwell-relation-impl-derive\"\nversion = \"0.0.0\"\n",
+    "deepwell/relation-impl-derive/src/lib.rs": "pub fn derive() {}\n",
+    "deepwell/seeder/roles.json": "[]\n",
+    "rust-toolchain.toml": "[toolchain]\nchannel = \"nightly-2026-12-03\"\n",
+  };
+  for (const [filePath, contents] of Object.entries(files)) await writeFixtureFile(root, filePath, contents);
+  git(root, "init", "--quiet");
+  git(root, "config", "user.email", "promotion-source@example.invalid");
+  git(root, "config", "user.name", "Promotion Source Test");
+  git(root, "add", ".");
+  git(root, "commit", "--quiet", "-m", "fixture");
+  return root;
+}
+
+async function rustSourceFiles(root) {
+  const entries = await fs.readdir(root, {withFileTypes: true});
+  const files = [];
+  for (const entry of entries) {
+    const filePath = path.join(root, entry.name);
+    if (entry.isDirectory()) files.push(...await rustSourceFiles(filePath));
+    else if (entry.isFile() && entry.name.endsWith(".rs")) files.push(filePath);
+  }
+  return files;
 }
 
 test("promotion candidate image build records all seven production runtime roles", async (t) => {
@@ -446,44 +501,157 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   assert.ok(finalCargoCleanIndex !== -1 && finalCargoCleanIndex < finalCargoBuildIndex);
 });
 
-test("deepwell leaf artifact identity covers source tree dependency image and profile", () => {
+test("deepwell leaf artifact identity covers binary inputs dependency image leaf stage and profile", () => {
   const base = deepwellLeafArtifactKey({
-    deepwellTree: "1".repeat(40),
+    binaryInputHash: "1".repeat(64),
     dependencyImageId: `sha256:${"a".repeat(64)}`,
-    dockerfileBlob: "3".repeat(40),
+    leafStageHash: "3".repeat(64),
     cargoProfile: "standing",
   });
   assert.match(base, /^[0-9a-f]{64}$/u);
   assert.equal(base, deepwellLeafArtifactKey({
-    deepwellTree: "1".repeat(40),
+    binaryInputHash: "1".repeat(64),
     dependencyImageId: `sha256:${"a".repeat(64)}`,
-    dockerfileBlob: "3".repeat(40),
+    leafStageHash: "3".repeat(64),
     cargoProfile: "standing",
   }));
   assert.notEqual(base, deepwellLeafArtifactKey({
-    deepwellTree: "2".repeat(40),
+    binaryInputHash: "2".repeat(64),
     dependencyImageId: `sha256:${"a".repeat(64)}`,
-    dockerfileBlob: "3".repeat(40),
+    leafStageHash: "3".repeat(64),
     cargoProfile: "standing",
   }));
   assert.notEqual(base, deepwellLeafArtifactKey({
-    deepwellTree: "1".repeat(40),
+    binaryInputHash: "1".repeat(64),
     dependencyImageId: `sha256:${"b".repeat(64)}`,
-    dockerfileBlob: "3".repeat(40),
+    leafStageHash: "3".repeat(64),
     cargoProfile: "standing",
   }));
   assert.notEqual(base, deepwellLeafArtifactKey({
-    deepwellTree: "1".repeat(40),
+    binaryInputHash: "1".repeat(64),
     dependencyImageId: `sha256:${"a".repeat(64)}`,
-    dockerfileBlob: "4".repeat(40),
+    leafStageHash: "4".repeat(64),
     cargoProfile: "standing",
   }));
   assert.notEqual(base, deepwellLeafArtifactKey({
-    deepwellTree: "1".repeat(40),
+    binaryInputHash: "1".repeat(64),
     dependencyImageId: `sha256:${"a".repeat(64)}`,
-    dockerfileBlob: "3".repeat(40),
+    leafStageHash: "3".repeat(64),
     cargoProfile: "release",
   }));
+});
+
+test("deepwell binary input hash ignores nonbinary paths and tracks input content", () => {
+  const entry = (filePath, digit) => ({mode: "100644", type: "blob", objectId: digit.repeat(40), path: filePath});
+  const entries = [
+    entry("deepwell/src/main.rs", "1"),
+    entry("deepwell/Cargo.toml", "2"),
+    entry("deepwell/Cargo.lock", "3"),
+    entry("deepwell/seeder/roles.json", "4"),
+    entry("rust-toolchain.toml", "5"),
+  ];
+  const base = deepwellBinaryInputHash(entries);
+  assert.match(base, /^[0-9a-f]{64}$/u);
+  assert.equal(base, deepwellBinaryInputHash([...entries].reverse()));
+  assert.equal(base, deepwellBinaryInputHash([
+    ...entries,
+    entry("framerail/src/routes/+page.svelte", "6"),
+    entry("deepwell/migrations/20261204000000_runtime.sql", "7"),
+    entry("deepwell/tests/integration.rs", "8"),
+    entry("deepwell/importer/import_missing_wikidot_users.py", "9"),
+    entry("deepwell/seeder/scp-main.ftml", "a"),
+  ]));
+  assert.notEqual(base, deepwellBinaryInputHash([
+    ...entries,
+    entry("deepwell/new-unclassified-input.rs", "b"),
+  ]));
+  assert.notEqual(base, deepwellBinaryInputHash([
+    entry("deepwell/src/main.rs", "c"),
+    ...entries.slice(1),
+  ]));
+});
+
+test("deepwell binary input path classification is narrow and conservative", () => {
+  for (const filePath of [
+    "deepwell/src/main.rs",
+    "deepwell/src/services/caddy/caddyfile.j2",
+    "deepwell/Cargo.toml",
+    "deepwell/Cargo.lock",
+    "deepwell/build.rs",
+    "deepwell/askama.toml",
+    "deepwell/relation-impl-derive/src/lib.rs",
+    "deepwell/seeder/roles.json",
+    "rust-toolchain.toml",
+  ]) assert.equal(deepwellBinaryInputPath(filePath), true, filePath);
+
+  for (const filePath of [
+    "framerail/src/routes/+page.svelte",
+    "wws/src/main.rs",
+    "deepwell/migrations/20261204000000_runtime.sql",
+    "deepwell/tests/integration.rs",
+    "deepwell/importer/import_missing_wikidot_users.py",
+    "deepwell/scripts/request.py",
+    "deepwell/misc/config.toml",
+    "deepwell/seeder/scp-main.ftml",
+    "deepwell/README.md",
+    "deepwell/relation-impl-derive/Cargo.lock",
+    "deepwell/relation-impl-derive/README.md",
+  ]) assert.equal(deepwellBinaryInputPath(filePath), false, filePath);
+
+  assert.equal(deepwellBinaryInputPath("deepwell/not-yet-classified-build-input"), true);
+});
+
+test("embedded seeder artifact inputs match production include_str uses", async () => {
+  const sourceRoot = path.join(repositoryRoot, "deepwell", "src");
+  const productionIncludes = new Set();
+  for (const absolutePath of await rustSourceFiles(sourceRoot)) {
+    const filePath = path.relative(repositoryRoot, absolutePath).split(path.sep).join("/");
+    if (/\/tests?(\.|\/)/u.test(filePath)) continue;
+    const source = await fs.readFile(absolutePath, "utf8");
+    const testStart = source.search(/^\s*#\[cfg\(test\)\]/mu);
+    const productionSource = testStart === -1 ? source : source.slice(0, testStart);
+    for (const match of productionSource.matchAll(/include_(?:str|bytes)!\(\s*"([^"]+)"/gu)) {
+      const includePath = path.posix.normalize(path.posix.join(path.posix.dirname(filePath), match[1]));
+      if (includePath.startsWith("deepwell/seeder/")) productionIncludes.add(includePath);
+      else assert.ok(includePath.startsWith("deepwell/src/"), `production include escapes the keyed binary inputs: ${includePath}`);
+    }
+  }
+  assert.deepEqual([...productionIncludes].sort(), [...DEEPWELL_EMBEDDED_SEEDER_FILES].sort());
+});
+
+test("deepwell binary input identity hits for Framerail and other nonbinary changes", async (t) => {
+  const root = await createDeepwellBinaryInputFixture(t);
+  const base = await deepwellBinaryInputIdentity(root);
+  for (const [filePath, contents] of [
+    ["framerail/src/routes/[slug]/+page.svelte", "<h1>framerail-only</h1>\n"],
+    ["deepwell/migrations/20261204000000_runtime.sql", "SELECT 1;\n"],
+    ["deepwell/tests/binary_input_fixture.rs", "#[test] fn only_tests() {}\n"],
+    ["deepwell/importer/import_missing_wikidot_users.py", "# importer-only\n"],
+    ["deepwell/scripts/request.py", "# script-only\n"],
+    ["deepwell/seeder/scp-main.ftml", "runtime seeder data\n"],
+  ]) {
+    await writeAndCommitFixtureFile(root, filePath, contents, `nonbinary ${filePath}`);
+    assert.equal(await deepwellBinaryInputIdentity(root), base, filePath);
+  }
+});
+
+test("deepwell binary input identity misses for source lockfile toolchain and embedded data changes", async (t) => {
+  const root = await createDeepwellBinaryInputFixture(t);
+  let previous = await deepwellBinaryInputIdentity(root);
+  for (const [filePath, contents] of [
+    ["deepwell/src/main.rs", "fn main() { println!(\"changed\"); }\n"],
+    ["deepwell/Cargo.lock", "# lock changed\n"],
+    ["rust-toolchain.toml", "[toolchain]\nchannel = \"nightly-2026-12-04\"\n"],
+    ["deepwell/build.rs", "fn main() { println!(\"cargo:rerun-if-changed=build.rs\"); }\n"],
+    ["deepwell/askama.toml", "[general]\nwhitespace = \"suppress\"\n"],
+    ["deepwell/relation-impl-derive/src/lib.rs", "pub fn derive() { compile_error!(\"changed\"); }\n"],
+    ["deepwell/seeder/roles.json", "[{\"name\":\"changed\"}]\n"],
+  ]) {
+    await writeAndCommitFixtureFile(root, filePath, contents, `binary ${filePath}`);
+    const current = await deepwellBinaryInputIdentity(root);
+    assert.notEqual(current, previous, filePath);
+    previous = current;
+  }
 });
 
 test("the deepwell image verifies keyed prebuilt artifacts before using them", async () => {
@@ -501,7 +669,9 @@ test("the deepwell image verifies keyed prebuilt artifacts before using them", a
 test("the promotion builder supplies and records keyed deepwell artifacts", async () => {
   const script = await fs.readFile(path.join(repositoryRoot, "install/local/wikidot-verification/scripts/build-promotion-candidate-images.mjs"), "utf8");
   assert.match(script, /deepwellLeafArtifactKey/u);
-  assert.match(script, /rev-parse", "HEAD:deepwell/u);
+  assert.match(script, /deepwellBinaryInputIdentity/u);
+  assert.match(script, /ls-tree", "-r", "-z", "HEAD", "--", "deepwell", "rust-toolchain\.toml/u);
+  assert.match(script, /deepwellLeafStageSource/u);
   assert.match(script, /prepareDeepwellArtifactContext/u);
   assert.match(script, /--build-context", `deepwell-artifact=/u);
   assert.match(script, /DEEPWELL_ARTIFACT_KEY=\$\{artifact\.key\}/u);
@@ -516,6 +686,23 @@ test("deepwell dependency identity ignores final-stage-only Dockerfile changes",
   const finalStageChange = `${dockerfile.slice(0, finalStageIndex)}${finalStageMarker}\n# changed final stage${dockerfile.slice(finalStageIndex + finalStageMarker.length)}`;
   assert.equal(deepwellDependencyStageSource(dockerfile), deepwellDependencyStageSource(finalStageChange));
   assert.notEqual(deepwellDependencyStageSource(dockerfile), deepwellDependencyStageSource(dockerfile.replace("cargo build --profile", "cargo build --verbose --profile")));
+});
+
+test("deepwell leaf artifact stage identity ignores runtime packaging and tracks leaf build changes", async () => {
+  const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
+  const leafMarker = "\nFROM ${DEEPWELL_DEPS_IMAGE} AS rust";
+  const leafStart = dockerfile.indexOf(leafMarker);
+  const leafEnd = dockerfile.indexOf("\nFROM ", leafStart + leafMarker.length);
+  assert.notEqual(leafStart, -1);
+  assert.notEqual(leafEnd, -1);
+  const leafSource = dockerfile.slice(leafStart, leafEnd);
+  assert.equal(deepwellLeafStageSource(dockerfile), leafSource);
+
+  const runtimeOnlyChange = `${dockerfile}\n# runtime packaging only\n`;
+  assert.equal(deepwellLeafStageSource(dockerfile), deepwellLeafStageSource(runtimeOnlyChange));
+
+  const leafBuildChange = `${dockerfile.slice(0, leafStart)}${leafSource.replace("cargo build --profile", "cargo build --verbose --profile")}${dockerfile.slice(leafEnd)}`;
+  assert.notEqual(deepwellLeafStageSource(dockerfile), deepwellLeafStageSource(leafBuildChange));
 });
 
 test("sccache evidence summarizes counters and per-run deltas", () => {

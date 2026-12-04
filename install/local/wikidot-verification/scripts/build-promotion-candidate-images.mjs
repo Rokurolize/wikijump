@@ -16,6 +16,7 @@ const DOCKER = "/usr/bin/docker";
 const GIT = "/usr/bin/git";
 const IMAGE_ID = /^sha256:[0-9a-f]{64}$/u;
 const GIT_OBJECT = /^[0-9a-f]{40}$/u;
+const SHA256_HEX = /^[0-9a-f]{64}$/u;
 
 export const APPLICATION_IMAGE_ROLES = Object.freeze(["deepwell", "framerail", "wws"]);
 export const RELABEL_REUSABLE_APPLICATION_ROLES = Object.freeze(["wws"]);
@@ -140,6 +141,104 @@ export const DEEPWELL_DEPENDENCY_INPUTS = Object.freeze([
   "install/prod/deepwell/Dockerfile",
 ]);
 
+export const DEEPWELL_EMBEDDED_SEEDER_FILES = Object.freeze([
+  "deepwell/seeder/_admin.ftml",
+  "deepwell/seeder/admin-manage.ftml",
+  "deepwell/seeder/join.ftml",
+  "deepwell/seeder/list-all-pages.ftml",
+  "deepwell/seeder/members.ftml",
+  "deepwell/seeder/page-tags.ftml",
+  "deepwell/seeder/platform-activity.ftml",
+  "deepwell/seeder/platform-sites.ftml",
+  "deepwell/seeder/recent-changes.ftml",
+  "deepwell/seeder/roles.json",
+  "deepwell/seeder/search-site.ftml",
+  "deepwell/seeder/sidebar.ftml",
+  "deepwell/seeder/template-start.ftml",
+  "deepwell/seeder/topbar.ftml",
+]);
+
+const embeddedSeederFiles = new Set(DEEPWELL_EMBEDDED_SEEDER_FILES);
+const DEEPWELL_BINARY_NONINPUT_FILES = new Set([
+  "deepwell/.clippy.toml",
+  "deepwell/.editorconfig",
+  "deepwell/.env.example",
+  "deepwell/.gitattributes",
+  "deepwell/.gitignore",
+  "deepwell/.rustfmt.toml",
+  "deepwell/.tarpaulin.toml",
+  "deepwell/README.md",
+  "deepwell/config.example.toml",
+]);
+const DEEPWELL_BINARY_NONINPUT_PREFIXES = Object.freeze([
+  "deepwell/.config/",
+  "deepwell/importer/",
+  "deepwell/migrations/",
+  "deepwell/misc/",
+  "deepwell/scripts/",
+  "deepwell/tests/",
+]);
+
+export function deepwellBinaryInputPath(filePath) {
+  if (filePath === "rust-toolchain.toml") return true;
+  if (!filePath.startsWith("deepwell/")) return false;
+  if (DEEPWELL_BINARY_NONINPUT_FILES.has(filePath)) return false;
+  if (DEEPWELL_BINARY_NONINPUT_PREFIXES.some((prefix) => filePath.startsWith(prefix))) return false;
+  if (filePath.startsWith("deepwell/seeder/")) return embeddedSeederFiles.has(filePath);
+  if (filePath.startsWith("deepwell/relation-impl-derive/")) {
+    return filePath === "deepwell/relation-impl-derive/Cargo.toml"
+      || filePath === "deepwell/relation-impl-derive/build.rs"
+      || filePath.startsWith("deepwell/relation-impl-derive/src/");
+  }
+  return true;
+}
+
+function parseGitTreeEntries(output) {
+  return output.split("\0").filter(Boolean).map((record) => {
+    const match = record.match(/^([0-7]{6}) (\S+) ([0-9a-f]{40})\t([\s\S]+)$/u);
+    if (!match) fail("git tree output did not parse as recursive ls-tree entries");
+    const [, mode, type, objectId, filePath] = match;
+    return {mode, type, objectId, path: filePath};
+  });
+}
+
+export function deepwellBinaryInputHash(entries) {
+  const selected = entries
+    .filter(({path: filePath}) => deepwellBinaryInputPath(filePath))
+    .sort((left, right) => left.path === right.path ? 0 : left.path < right.path ? -1 : 1);
+  if (selected.length === 0) fail("deepwell artifact key found no binary inputs");
+  const hash = crypto.createHash("sha256");
+  hash.update("wikijump-deepwell-binary-inputs-v1");
+  for (const entry of selected) {
+    if (!/^[0-7]{6}$/u.test(entry.mode) || !["blob", "commit"].includes(entry.type) || !GIT_OBJECT.test(entry.objectId) || typeof entry.path !== "string" || entry.path.includes("\0")) {
+      fail("deepwell binary input entry is invalid");
+    }
+    hash.update("\0").update(entry.path);
+    hash.update("\0").update(entry.mode);
+    hash.update("\0").update(entry.type);
+    hash.update("\0").update(entry.objectId);
+  }
+  return hash.digest("hex");
+}
+
+export async function deepwellBinaryInputIdentity(sourceRoot) {
+  const output = await git(sourceRoot, "ls-tree", "-r", "-z", "HEAD", "--", "deepwell", "rust-toolchain.toml");
+  return deepwellBinaryInputHash(parseGitTreeEntries(output));
+}
+
+export function deepwellLeafStageSource(dockerfile) {
+  const marker = "\nFROM ${DEEPWELL_DEPS_IMAGE} AS rust";
+  const start = dockerfile.indexOf(marker);
+  if (start === -1) fail("deepwell Dockerfile does not contain the leaf rust stage boundary");
+  const end = dockerfile.indexOf("\nFROM ", start + marker.length);
+  if (end === -1) fail("deepwell Dockerfile does not contain a runtime stage after the leaf rust stage");
+  return dockerfile.slice(start, end);
+}
+
+function sha256Hex(contents) {
+  return crypto.createHash("sha256").update(contents).digest("hex");
+}
+
 export function deepwellDependencyImageTag(contents, cargoProfile) {
   const hash = crypto.createHash("sha256");
   hash.update(cargoProfile);
@@ -161,16 +260,16 @@ async function readDeepwellDependencyInputs(sourceRoot) {
   }));
 }
 
-export function deepwellLeafArtifactKey({deepwellTree, dependencyImageId, dockerfileBlob, cargoProfile}) {
-  if (!GIT_OBJECT.test(deepwellTree)) fail("deepwell artifact key requires the deepwell Git tree object");
+export function deepwellLeafArtifactKey({binaryInputHash, dependencyImageId, leafStageHash, cargoProfile}) {
+  if (!SHA256_HEX.test(binaryInputHash)) fail("deepwell artifact key requires the binary input digest");
   if (!IMAGE_ID.test(dependencyImageId)) fail("deepwell artifact key requires the dependency image ID");
-  if (!GIT_OBJECT.test(dockerfileBlob)) fail("deepwell artifact key requires the Dockerfile Git blob object");
+  if (!SHA256_HEX.test(leafStageHash)) fail("deepwell artifact key requires the leaf stage digest");
   const hash = crypto.createHash("sha256");
-  hash.update("wikijump-deepwell-leaf-artifact-v1");
+  hash.update("wikijump-deepwell-leaf-artifact-v2");
   hash.update("\0").update(cargoProfile);
   hash.update("\0").update(dependencyImageId);
-  hash.update("\0").update(dockerfileBlob);
-  hash.update("\0").update(deepwellTree);
+  hash.update("\0").update(leafStageHash);
+  hash.update("\0").update(binaryInputHash);
   return hash.digest("hex");
 }
 
@@ -180,11 +279,13 @@ function promotionDeepwellArtifactCacheDir() {
 }
 
 async function deepwellLeafArtifact(sourceRoot, cargoProfile, dependencyImageId) {
-  const [deepwellTree, dockerfileBlob] = await Promise.all([
-    git(sourceRoot, "rev-parse", "HEAD:deepwell"),
-    git(sourceRoot, "rev-parse", "HEAD:install/prod/deepwell/Dockerfile"),
+  const dockerfilePath = path.join(sourceRoot, "install/prod/deepwell/Dockerfile");
+  const [binaryInputHash, dockerfile] = await Promise.all([
+    deepwellBinaryInputIdentity(sourceRoot),
+    fs.readFile(dockerfilePath, "utf8"),
   ]);
-  const key = deepwellLeafArtifactKey({deepwellTree, dependencyImageId, dockerfileBlob, cargoProfile});
+  const leafStageHash = sha256Hex(deepwellLeafStageSource(dockerfile));
+  const key = deepwellLeafArtifactKey({binaryInputHash, dependencyImageId, leafStageHash, cargoProfile});
   const cacheDir = promotionDeepwellArtifactCacheDir();
   const binaryPath = path.join(cacheDir, key);
   const hit = await fs.stat(binaryPath).then((stat) => stat.isFile() && stat.size > 0, () => false);
