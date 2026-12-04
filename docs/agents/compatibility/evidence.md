@@ -10,48 +10,28 @@ Treat security-sensitive output as parity first: reproduce evidenced Wikidot beh
 
 ## External response cache
 
-External acquisition is cache-first: reuse identity-bound retained responses from Wikidot, WDFiles, public providers, and other external origins. On genuine miss, write durable acquisition barrier before fetch, fetch once, durably sync complete reusable response before routed request completes, and clear barrier only after response sealing; process/transport failure after acquisition begins makes later runs fail closed without guessing/refetching. Inter-request interval: 0 ms. Honor explicit `Retry-After` retry demands on 429/503; on 2xx it is a cache hint (`600` on Wikidot HTML), not browser throttling. Replay keys request variants (`HEAD`, `Range`, HTTP conditional headers) separately; binds named `Vary` fields to exact anonymous request headers; collapses concurrent misses across browser contexts and persistent cache instances to one acquisition; retains terminal HTTP responses, preventing repeated failure/load on reruns. Persistent evidence is append-only: capacity pressure cannot evict identities or trigger refetches. Never put credential-bearing requests in shared URL cache; strip `Set-Cookie` from retained public responses; cache-only candidates fail closed rather than refetching credential-bearing traffic. Candidate/standing reruns replay exact responses, not server hits.
+External acquisition is cache-first and fail-closed. Reuse identity-bound retained responses; on a genuine miss, write the durable acquisition barrier, fetch once, seal the complete response before completing the routed request, and never guess or refetch after a process failure. Replay exact request variants, including method, range, conditional headers, and named `Vary` bindings. Never put credential-bearing traffic in the shared URL cache, never retain `Set-Cookie`, and never evict persistent evidence under capacity pressure.
 
-Retained `Vary: *` responses are historical, not exact replay: after first acquisition they block later proof attempts fail-closed and are neither replayed nor reacquired. Retain `304 Not Modified` exchanges as evidence of original conditional requests, but neither replay them as standalone representations in a fresh browser cache nor automatically reacquire them. Older cache manifests remain valid. Legacy `Vary` entries predating request-header binding remain historical, not exact replay; never bulk-refresh. When needed, acquire only exact anonymous request variant once, append its `vary_binding` to the existing manifest, and reuse it. Legacy non-`Vary` entries remain directly reusable.
+Historical `Vary: *` and incomplete legacy `Vary` evidence blocks later proof attempts fail-closed; acquire only the exact anonymous variant needed. Retained `304` exchanges are evidence, not standalone fresh-browser representations. Ordinary regression and CI never perform live acquisition; accepted behavior becomes frozen fixtures or repository-owned replay.
 
-CI and ordinary developer regression must never perform live compatibility acquisition. Repository-owned offline units, frozen fixtures, retained-artifact checks, syntax differential tests, and other hermetic replay are the normal regression path and may run in CI or local WSL. Live acquisition, authenticated probes, candidate parity against newly acquired evidence, and `live-reference` production are explicit discovery/refresh operations only. Once an external behavior is accepted, reduce it to a frozen fixture so later regression runs do not need Wikidot or another public provider.
-
-The SCP-9506 full-page oracle is the reference model for browser-facing regression: the frozen Wikidot observation and accepted local golden are checked into `install/local/wikidot-verification/fixtures/offline-compatibility/`, public rendering dependencies are replayed from a repository-owned response fixture, and missing responses fail closed instead of falling back to the network. Non-browser offline suites use the process network guard. The browser oracle runs in a fresh user+network namespace with only loopback and reaches the host standing listener only through a Unix-domain-socket bridge fixed to `127.0.0.1:443`, so Chromium has no external IP route.
-
-Browser parity against a retained live reference binds executable identity as evidence. Use the same retained browser binary/SHA when exact identity is required; host Chrome updates can cause ORB, font, layout, and resource-policy differences unrelated to product.
-
-Pass maintained response-cache directory and cache identity explicitly where supported. Unexpected external requests are configuration defects until proven otherwise; classify resource failures as product differences only after that check.
+Browser parity binds the retained browser executable identity when exact identity matters. Pass the maintained response-cache directory and identity explicitly; unexpected external requests are configuration defects until proven otherwise.
 
 ## Browser and file routing
 
-Keep candidate/standing file-routing authorities separate. Candidate helpers may rewrite a non-443 files port; standing owns normal port-443 host routing. Use standing’s 443 route and pin `.localhost` to intended local address when supported; candidate-only rewrites against standing can cause `ERR_TUNNEL_CONNECTION_FAILED`, missing fonts/images, and false geometry differences.
-
-Use the maintained comparison contract; a fresh capture with selectors or normalization differing from candidate admission is a different test on same pages.
-
-Browser-visible compatibility covers intermediate paints/loading, focus, repeated clicks, reload/navigation, and observable cleanup; a settled DOM screenshot alone does not prove temporal acceptance.
+Keep candidate and standing file-routing authorities separate. Candidate helpers may use a non-443 files port; standing owns normal port-443 host routing. Use the maintained comparison contract because changed selectors or normalization define a different test. Browser-visible compatibility includes intermediate paints, focus, repeated clicks, navigation, reload, and cleanup, not only a settled DOM screenshot.
 
 ## Authenticated Wikidot probes
 
-Before authenticated work, use `wikidot-sandbox-access` and `wikidot-py-operations`. Keep credentials/session material in process memory or restrictive private task-owned files. Records carry the redacted request shape, actor role, site, result, and cleanup, never secrets.
+Use `wikidot-sandbox-access` and `wikidot-py-operations` before authenticated work. Keep credentials and session material in process memory or restrictive private task-owned files; records carry redacted request shape, actor role, site, result, and cleanup, never secrets. Real EN/JP Wikidot sites remain read-only. Writes require explicit authorization and a run-owned sandbox.
 
-Keep real EN/JP Wikidot sites read-only. Writes require explicit user authorization and a run-owned sandbox; prefer disposable state; never mutate production/reference state.
-
-An authenticated `wikidot.py` AMC session cookie and browser page-login cookie are separate boundaries. For browser auth, follow live UI and observe actual window/navigation before choosing selectors; current Wikidot Sign in may open a popup, not an original-DOM modal.
-
-Site Manager navigation has hidden second-level entries. Use visible parent/navigation controls or an already-observed authenticated module action; hidden-menu selectors can stall probes without testing the product.
-
-After live UI identifies the relevant asset, fetch static Wikidot JavaScript once; retain and decompress or inspect its saved bytes locally. It recovers exact module/action/field names and request shape, not paid server behavior or successful mutation semantics.
+A `wikidot.py` AMC session cookie and a browser page-login cookie are separate boundaries. Observe the live UI before choosing selectors. Static Wikidot JavaScript may establish module/action/field names, but cannot prove paid behavior or mutation success.
 
 ## Run-owned mutation authority
 
-Use one disposable, task-owned Wikidot site when a shared sandbox cannot safely roll back required mutations. Batch causal cases: record baseline, perform mutations, verify each cleanup, and delete it when no case remains.
+Use one disposable, task-owned Wikidot site when a shared sandbox cannot safely roll back required mutations. Define rollback before every write, mark run-owned state, batch causal cases, verify terminal cleanup, and use a fresh disposable actor or site when a terminal record cannot be removed.
 
-Define rollback before every write. Use run markers for created applications, invitations, pages, and other state; verify terminal state/cleanup, never trusting API success to restore baseline. If a terminal record cannot be removed, use a separate disposable actor or site for the next branch to protect the observation matrix.
-
-Internal membership invitations and email invitation tokens are different contracts: an internal invite proves recipient-bound invited-user transitions, not opaque email-token expiry/cancellation/one-use semantics; keep acceptances separate.
+Internal membership invitations and email invitation tokens are different contracts; do not use one to prove the other.
 
 ## Paid and external-provider boundaries
 
-When the current free Site Manager exposes only an Upgrade/Pro boundary with no paid test authority or retained paid observation, record that exact boundary. Static JavaScript may establish action names/fields for future acquisition, but cannot prove paid server behavior/mutation success or justify implementing a guessed path.
-
-For mail delivery, Flickr/other providers, private domains, or external capabilities without a controlled sink/account, prove the locally observable boundary, identify the smallest missing authority, and keep the row actionable—not PASS.
+When free Site Manager exposure ends at an Upgrade/Pro boundary, record that exact boundary. Static JavaScript can guide future acquisition but does not prove paid server behavior. For mail delivery, external providers, private domains, or capabilities without a controlled sink/account, prove the locally observable boundary, identify the missing authority, and keep the row actionable rather than PASS.
