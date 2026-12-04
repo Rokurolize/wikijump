@@ -2562,7 +2562,11 @@ fn import_idempotency_revision(
 ) -> ImportPageRevision {
     ImportPageRevision {
         revision_id: params.revision_id,
-        revision_type: PageRevisionType::Regular,
+        revision_type: if params.revision_number == 0 {
+            PageRevisionType::Create
+        } else {
+            PageRevisionType::Regular
+        },
         created_at: OffsetDateTime::UNIX_EPOCH,
         updated_at: None,
         revision_number: params.revision_number,
@@ -2611,6 +2615,295 @@ async fn import_idempotency_current(
             .wikitext
             .expect("imported source should be readable"),
     )
+}
+
+#[tokio::test]
+async fn import_revision_marks_imported_rows_and_local_edits_remain_local() {
+    let mut runner = TestRunner::setup().await;
+    let site_id = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .unwrap()
+        .site
+        .site_id;
+    let author_id = import_idempotency_author(&runner).await;
+
+    let slug = "revision-origin-marking";
+    let page_id = 3_260_000_051;
+    let imported_revision_id = 4_260_000_051;
+    ImportService::add_page(
+        runner.context(),
+        import_idempotency_page(page_id, site_id, slug),
+    )
+    .await
+    .expect("source page should import");
+    let imported_output = ImportService::add_page_revision(
+        runner.context(),
+        import_idempotency_revision(ImportIdempotencyRevision {
+            revision_id: imported_revision_id,
+            revision_number: 0,
+            page_id,
+            site_id,
+            author_id,
+            slug,
+            title: "Imported Title",
+            wikitext: "Imported source body.\n",
+            tags: &["imported"],
+        }),
+    )
+    .await
+    .expect("source revision should import");
+
+    let imported = stored_imported_revision(&runner, imported_revision_id).await;
+    assert!(imported.from_wikidot);
+    assert_eq!(imported.revision_number, 0);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        site_id: Some(site_id),
+        page_reference: Some(Reference::Id(page_id)),
+        ..Default::default()
+    });
+    let edited = run_endpoint!(
+        runner,
+        page_edit,
+        json!({
+            "site_id": site_id,
+            "page": page_id,
+            "last_revision_id": imported_output.page_revision_id,
+            "revision_comments": "local title edit",
+            "user_id": ADMIN_USER_ID,
+            "title": "Local Title",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    )
+    .expect("local title edit should create a revision");
+
+    let local = stored_revision(&runner, edited.revision_id).await;
+    assert!(!local.from_wikidot);
+    assert_eq!(local.revision_number, 1);
+    assert_eq!(local.revision_type, PageRevisionType::Regular);
+
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn import_revision_exact_replay_is_noop_without_duplicating() {
+    let runner = TestRunner::setup().await;
+    let site_id = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .unwrap()
+        .site
+        .site_id;
+    let author_id = import_idempotency_author(&runner).await;
+
+    let slug = "revision-exact-replay";
+    let page_id = 3_260_000_052;
+    ImportService::add_page(
+        runner.context(),
+        import_idempotency_page(page_id, site_id, slug),
+    )
+    .await
+    .expect("source page should import");
+
+    let first_output = ImportService::add_page_revision(
+        runner.context(),
+        import_idempotency_revision(ImportIdempotencyRevision {
+            revision_id: 4_260_000_052,
+            revision_number: 0,
+            page_id,
+            site_id,
+            author_id,
+            slug,
+            title: "Replay Title v0",
+            wikitext: "Replay v0 body.\n",
+            tags: &["replay"],
+        }),
+    )
+    .await
+    .expect("first source revision should import");
+    let second_output = ImportService::add_page_revision(
+        runner.context(),
+        import_idempotency_revision(ImportIdempotencyRevision {
+            revision_id: 4_260_000_053,
+            revision_number: 1,
+            page_id,
+            site_id,
+            author_id,
+            slug,
+            title: "Replay Title v1",
+            wikitext: "Replay v1 body.\n",
+            tags: &["replay", "updated"],
+        }),
+    )
+    .await
+    .expect("second source revision should import");
+
+    let replay_first = ImportService::add_page_revision(
+        runner.context(),
+        import_idempotency_revision(ImportIdempotencyRevision {
+            revision_id: 4_260_000_052,
+            revision_number: 0,
+            page_id,
+            site_id,
+            author_id,
+            slug,
+            title: "Replay Title v0",
+            wikitext: "Replay v0 body.\n",
+            tags: &["replay"],
+        }),
+    )
+    .await
+    .expect("exact first-revision replay should be a no-op");
+    assert_eq!(replay_first.page_revision_id, first_output.page_revision_id);
+    assert_eq!(replay_first.page_revision_number, 0);
+
+    let replay_second = ImportService::add_page_revision(
+        runner.context(),
+        import_idempotency_revision(ImportIdempotencyRevision {
+            revision_id: 4_260_000_053,
+            revision_number: 1,
+            page_id,
+            site_id,
+            author_id,
+            slug,
+            title: "Replay Title v1",
+            wikitext: "Replay v1 body.\n",
+            tags: &["replay", "updated"],
+        }),
+    )
+    .await
+    .expect("exact latest-revision replay should be a no-op");
+    assert_eq!(
+        replay_second.page_revision_id,
+        second_output.page_revision_id
+    );
+    assert_eq!(replay_second.page_revision_number, 1);
+
+    assert_eq!(imported_revision_count(&runner, page_id).await, 2);
+    let (title, tags, wikitext) =
+        import_idempotency_current(&runner, site_id, slug).await;
+    assert_eq!(title, "Replay Title v1");
+    assert_eq!(tags, ["replay", "updated"]);
+    assert_eq!(wikitext, "Replay v1 body.\n");
+
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn import_revision_conflicting_replay_fails_closed_without_duplicating() {
+    let runner = TestRunner::setup().await;
+    let site_id = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .unwrap()
+        .site
+        .site_id;
+    let author_id = import_idempotency_author(&runner).await;
+
+    let slug = "revision-conflicting-replay";
+    let page_id = 3_260_000_061;
+    ImportService::add_page(
+        runner.context(),
+        import_idempotency_page(page_id, site_id, slug),
+    )
+    .await
+    .expect("source page should import");
+    ImportService::add_page_revision(
+        runner.context(),
+        import_idempotency_revision(ImportIdempotencyRevision {
+            revision_id: 4_260_000_061,
+            revision_number: 0,
+            page_id,
+            site_id,
+            author_id,
+            slug,
+            title: "Conflict Title",
+            wikitext: "Original source body.\n",
+            tags: &["conflict"],
+        }),
+    )
+    .await
+    .expect("source revision should import");
+
+    let error = ImportService::add_page_revision(
+        runner.context(),
+        import_idempotency_revision(ImportIdempotencyRevision {
+            revision_id: 4_260_000_061,
+            revision_number: 0,
+            page_id,
+            site_id,
+            author_id,
+            slug,
+            title: "Conflict Title",
+            wikitext: "Conflicting source body.\n",
+            tags: &["conflict"],
+        }),
+    )
+    .await
+    .expect_err("same-coordinates content conflict must fail closed");
+    assert_contains_error!(error, ErrorType::DatabaseImport);
+
+    let error = ImportService::add_page_revision(
+        runner.context(),
+        import_idempotency_revision(ImportIdempotencyRevision {
+            revision_id: 4_260_000_061,
+            revision_number: 1,
+            page_id,
+            site_id,
+            author_id,
+            slug,
+            title: "Conflict Title",
+            wikitext: "Original source body.\n",
+            tags: &["conflict"],
+        }),
+    )
+    .await
+    .expect_err("same revision ID at different coordinates must fail closed");
+    assert_contains_error!(error, ErrorType::DatabaseImport);
+
+    assert_eq!(imported_revision_count(&runner, page_id).await, 1);
+    let stored = stored_imported_revision(&runner, 4_260_000_061).await;
+    assert!(stored.from_wikidot);
+    assert_eq!(stored.revision_number, 0);
+    assert_eq!(stored.title, "Conflict Title");
+
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn import_revision_rejects_non_create_first_revision_type() {
+    let runner = TestRunner::setup().await;
+    let site_id = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .unwrap()
+        .site
+        .site_id;
+    let author_id = import_idempotency_author(&runner).await;
+
+    let slug = "revision-first-type-validation";
+    let page_id = 3_260_000_071;
+    ImportService::add_page(
+        runner.context(),
+        import_idempotency_page(page_id, site_id, slug),
+    )
+    .await
+    .expect("source page should import");
+
+    let mut input = import_idempotency_revision(ImportIdempotencyRevision {
+        revision_id: 4_260_000_071,
+        revision_number: 0,
+        page_id,
+        site_id,
+        author_id,
+        slug,
+        title: "Invalid First Type",
+        wikitext: "Invalid first revision type body.\n",
+        tags: &[],
+    });
+    input.revision_type = PageRevisionType::Regular;
+
+    let error = ImportService::add_page_revision(runner.context(), input)
+        .await
+        .expect_err("a non-create first revision type must fail closed");
+    assert_contains_error!(error, ErrorType::DatabaseImport);
+    assert_eq!(imported_revision_count(&runner, page_id).await, 0);
+
+    runner.teardown().await;
 }
 
 #[tokio::test]

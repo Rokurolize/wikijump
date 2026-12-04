@@ -29,7 +29,7 @@ use super::structs::{
 };
 use crate::constants::{ANONYMOUS_USER_ID, SYSTEM_USER_ID};
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
-use crate::hash::{BLOB_HASH_LENGTH, sha512_hash, slice_to_blob_hash};
+use crate::hash::{BLOB_HASH_LENGTH, k12_hash, sha512_hash, slice_to_blob_hash};
 use crate::models::file::{self, Entity as File, Model as FileModel};
 use crate::models::file_revision::{self, Entity as FileRevision};
 use crate::models::page::{self, Entity as Page};
@@ -61,8 +61,8 @@ use crate::services::page_revision::{
 use crate::services::relation::{SiteMemberAccepted, SiteMemberData};
 use crate::services::{CategoryService, PageService, ScoreService, UserService};
 use crate::types::{
-    FileRevisionType, Maybe, PageId, PageLockType, Reference, RelationObjectType,
-    RelationType, UserType,
+    FileRevisionType, Maybe, PageId, PageLockType, PageRevisionType, Reference,
+    RelationObjectType, RelationType, UserType,
 };
 use crate::utils::{get_category_name, now};
 use ftml::data::KarmaLevel;
@@ -1155,6 +1155,15 @@ impl ImportService {
             tags,
         }: ImportPageRevision,
     ) -> Result<ImportPageRevisionOutput> {
+        if revision_number == 0 && revision_type != PageRevisionType::Create {
+            bail!(Error::new(
+                format!(
+                    "failed to import page revision ID {} (number 0), because the first revision type was {} instead of create",
+                    revision_id, revision_type,
+                ),
+                ErrorType::DatabaseImport,
+            ));
+        }
         if user_id.is_some() && anonymous_ip.is_some() {
             bail!(Error::new(
                 format!(
@@ -1181,6 +1190,74 @@ impl ImportService {
                 ErrorType::DatabaseImport,
             )
         };
+
+        let expected_wikitext_hash = k12_hash(wikitext.as_bytes());
+        let stored_revision_matches = |revision: &page_revision::Model| {
+            revision.revision_id == revision_id
+                && revision.revision_type == revision_type
+                && revision.created_at == created_at
+                && revision.updated_at == updated_at
+                && revision.revision_number == revision_number
+                && revision.page_id == page_id
+                && revision.site_id == site_id
+                && revision.user_id == user_id
+                && revision.anonymous_author_ip == anonymous_ip
+                && revision.from_wikidot
+                && revision.wikitext_hash[..] == expected_wikitext_hash[..]
+                && revision.comments == comments
+                && revision.title == title
+                && revision.slug == slug
+                && revision.tags == tags
+        };
+
+        let existing_at_number = PageRevision::find()
+            .filter(
+                Condition::all()
+                    .add(page_revision::Column::SiteId.eq(site_id))
+                    .add(page_revision::Column::PageId.eq(page_id))
+                    .add(page_revision::Column::RevisionNumber.eq(revision_number)),
+            )
+            .one(txn)
+            .await
+            .or_raise(make_error)?;
+
+        if let Some(existing) = existing_at_number {
+            if stored_revision_matches(&existing) {
+                info!(
+                    "Page revision ID {} (number {}) on page ID {} on site ID {} is already imported exactly; skipping",
+                    revision_id, revision_number, page_id, site_id,
+                );
+                return Ok(ImportPageRevisionOutput {
+                    site_id,
+                    page_id,
+                    page_revision_id: revision_id,
+                    page_revision_number: revision_number,
+                });
+            }
+
+            bail!(Error::new(
+                format!(
+                    "failed to import page revision ID {} (number {}), because a conflicting revision already occupies that page revision number",
+                    revision_id, revision_number,
+                ),
+                ErrorType::DatabaseImport,
+            ));
+        }
+
+        if PageRevision::find_by_id(revision_id)
+            .one(txn)
+            .await
+            .or_raise(make_error)?
+            .is_some()
+        {
+            bail!(Error::new(
+                format!(
+                    "failed to import page revision ID {} (number {}), because that revision ID is already present with different coordinates",
+                    revision_id, revision_number,
+                ),
+                ErrorType::DatabaseImport,
+            ));
+        }
 
         let PageCategoryModel { category_id, .. } =
             CategoryService::get_or_create(ctx, site_id, get_category_name(&slug))
@@ -1311,6 +1388,7 @@ impl ImportService {
                 page_revision::Column::AnonymousAuthorIp,
                 Expr::value(anonymous_ip),
             )
+            .col_expr(page_revision::Column::FromWikidot, Expr::value(true))
             .filter(page_revision::Column::RevisionId.eq(output_revision_id))
             .exec(txn)
             .await
