@@ -117,6 +117,7 @@ register = Zarejestruj się
   .challenge = Weryfikacja zabezpieczająca
   .challenge-instruction = Rozwiąż to działanie, aby kontynuować:{ " " }
   .challenge-placeholder = Wpisz odpowiedź...
+  .challenge-reload = Wczytaj ponownie weryfikację zabezpieczającą
   .failure-retry = Nie udało się ukończyć rejestracji. Rozwiąż nową weryfikację zabezpieczającą i spróbuj ponownie.
   .passcode = Kod rejestracyjny
   .passcode-info = Rejestracja otwarta jest wyłączona. Wpisz ważny kod tymczasowy, aby utworzyć konto.

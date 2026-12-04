@@ -79,7 +79,7 @@ test("reserved compatibility routes expose their public fail-closed responses", 
 test("previously unattributed public route actions stay wired to their owning handlers", () => {
   assert.equal(routes.admin.actions.template, owners.admin.templateAction)
   assert.equal(routes.login.actions.default, owners.login.loginAction)
-  assert.equal(routes.register.actions.default, owners.register.registerAction)
+  assert.equal(routes.register.actions.register, owners.register.registerAction)
 
   for (const action of [
     "createPermission",

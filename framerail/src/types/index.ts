@@ -392,6 +392,7 @@ export interface Locales {
   "register.challenge": string
   "register.challenge-instruction": string
   "register.challenge-placeholder": string
+  "register.challenge-reload": string
   "register.failure-retry": string
   "register.passcode": string
   "register.passcode-info": string

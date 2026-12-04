@@ -85,7 +85,7 @@ test("register action forwards passcode to user_create in passcode mode", async 
     locale: "en"
   })
 
-  const result = await registerRoute.actions.default({
+  const result = await registerRoute.actions.register({
     request: new Request("https://wikijump.test/-/register", {
       method: "POST",
       headers: {

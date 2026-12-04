@@ -1,4 +1,8 @@
-import { loadRegisterPage, registerAction } from "$lib/server/load/register"
+import {
+  loadRegisterPage,
+  registerAction,
+  reloadRegistrationChallengeAction
+} from "$lib/server/load/register"
 import { redirect } from "@sveltejs/kit"
 
 export async function load({ request, parent, getClientAddress = () => "127.0.0.1" }) {
@@ -7,4 +11,7 @@ export async function load({ request, parent, getClientAddress = () => "127.0.0.
   return data
 }
 
-export const actions = { default: registerAction }
+export const actions = {
+  register: registerAction,
+  reloadChallenge: reloadRegistrationChallengeAction
+}

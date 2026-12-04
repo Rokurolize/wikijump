@@ -444,7 +444,7 @@ test("register binds account creation to the request address and redacts submitt
   formData.set("confirmPassword", password)
   formData.append("locale", "en")
 
-  const result = await routes.register.actions.default({
+  const result = await routes.register.actions.register({
     request: new Request("https://wikijump.test/-/register", {
       method: "POST",
       headers: siteHeaders,
@@ -503,7 +503,7 @@ test("registration succeeds when verification issuance fails after account creat
   formData.set("confirmPassword", password)
   formData.append("locale", "en")
 
-  const result = await routes.register.actions.default({
+  const result = await routes.register.actions.register({
     request: new Request("https://wikijump.test/-/register", {
       method: "POST",
       headers: siteHeaders,
@@ -537,7 +537,7 @@ test("register offers only deployment-advertised locales and rejects others befo
   formData.append("locale", "ja")
   formData.append("locale", "xx-unadvertised")
 
-  const result = await routes.register.actions.default({
+  const result = await routes.register.actions.register({
     request: new Request("https://wikijump.test/-/register", {
       method: "POST",
       headers: siteHeaders,

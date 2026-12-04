@@ -132,7 +132,7 @@ function registrationRequest(fields: Record<string, string> = {}) {
 }
 
 async function postRegistration(fields: Record<string, string> = {}) {
-  return registerRoute.actions.default({
+  return registerRoute.actions.register({
     request: registrationRequest(fields),
     getClientAddress: () => "127.0.0.99"
   })
@@ -203,6 +203,44 @@ test("correct challenge creates one account with a single-use proof", async () =
   assert.equal(
     state.calls.filter(({ method }: any) => method === "user_create").length,
     1
+  )
+})
+
+test("reload action replaces the challenge and preserves non-secret fields", async () => {
+  const state = installChallengeMock()
+  const result = await registerRoute.actions.reloadChallenge({
+    request: registrationRequest({
+      challengeToken: "challenge-stale",
+      challengeResponse: "41",
+      passcode: "SECRET-CODE-123"
+    }),
+    getClientAddress: () => "127.0.0.99"
+  })
+
+  assert.equal(result.registrationChallengeReloaded, true)
+  assert.equal(typeof result.registrationChallenge?.token, "string")
+  assert.notEqual(result.registrationChallenge.token, "challenge-stale")
+  assert.equal(result.form.data.username, "Challenge User")
+  assert.equal(result.form.data.email, "challenge-user@example.com")
+  assert.deepEqual(result.form.data.locale, ["en"])
+  assert.equal(result.form.data.passcode, "SECRET-CODE-123")
+  assert.equal(result.form.data.password, "")
+  assert.equal(result.form.data.confirmPassword, "")
+  assert.equal(result.form.data.challengeToken, "")
+  assert.equal(result.form.data.challengeResponse, "")
+  assert.equal(JSON.stringify(result).includes("very-secure-password-123"), false)
+
+  const methods = state.calls.map(({ method }: any) => method)
+  assert.equal(
+    methods.filter((method: string) => method === "registration_challenge_issue").length,
+    1
+  )
+  assert.equal(methods.includes("registration_challenge_verify"), false)
+  assert.equal(methods.includes("user_create"), false)
+  assert.deepEqual(
+    state.calls.find(({ method }: any) => method === "registration_challenge_issue")
+      ?.params,
+    { ip_address: "127.0.0.99" }
   )
 })
 
