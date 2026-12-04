@@ -6,16 +6,16 @@ Develop in the local incremental stack. GitHub targeted PR checks are the merge 
 
 ## Candidates
 
-Use `install/local/wikidot-verification/scripts/build-promotion-candidate-images.mjs` and `start-promotion-candidate.mjs`. Candidates never publish port 443. They are disposable build outputs, so remove their containers and images when the run ends. Use `docs/development/cargo-target-policy.md` for build targets.
+Use the maintained candidate build/start helpers. Candidates never publish port 443 and are disposable: remove their containers and images when the run ends.
 
 ## Promotion
 
-Use a normal two-parent merge, then run `install/standing/promote.py` on the merged head. It builds from the merged head, rehearses when migrations change, and renders ahead when the saved-page generator changes. A failed canary or parity check after activation rolls standing back. Preserve the protected standing volumes.
+Promote only a normal two-parent merge with `install/standing/promote.py`; the script owns migration rehearsal, render-ahead, canary/parity failure rollback, and protected-volume handling.
 
 ## Saved-page freshness
 
-Expected `compiled_generator` derives from the current FTML version and the Deepwell renderer epoch. Increment the epoch when persisted HTML semantics change so the stale-page gate can tell old output from new. Activation requires zero stale active pages.
+`install/standing/refresh.py` derives the expected `compiled_generator`; increment the renderer epoch when persisted HTML semantics change. Activation requires zero stale active pages.
 
 ## Cleanup
 
-Keep the active runtime and one rollback set. Remove everything else that no running process needs. `docs/deployment/runtime-drift-policy.md` covers standing image retention.
+Keep the active runtime and one rollback set. Remove other task-owned runtime resources once no running process needs them.

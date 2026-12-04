@@ -2,11 +2,11 @@
 
 ## Waiting
 
-Wait on a long build, validation, promotion, or browser campaign under a watchdog cap, not indefinitely. When the cap expires, the waiter dumps the current stage, the elapsed time, and the state of the processes it was waiting on before anything is stopped. An uncapped waiter cannot distinguish a slow stage from a hung one — a promotion once waited 64 minutes on an idle browser worker — and the dump is what makes the hang diagnosable afterwards.
+Wait on long builds, validation, promotion, and browser campaigns under a watchdog cap. When the cap expires, dump the current stage, elapsed time, and waited-on process state before stopping anything.
 
 ## Batching
 
-For thousands of homogeneous render or import items, use bounded batches within the known database pool. For a small tail, retry individual items. Once a failure mode is known, separate the heavy pages and retry them at low concurrency.
+Use bounded batches within the known database pool for thousands of homogeneous render or import items. Retry a small tail individually; once a failure mode is known, separate heavy pages and retry them at low concurrency.
 
 ## Validation cadence
 
