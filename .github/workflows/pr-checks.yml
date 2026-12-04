@@ -312,7 +312,8 @@ jobs:
             .github/tests/silo-publish-workflow.test.mjs \
             .github/tests/test-network-boundary.test.mjs \
             .github/tests/agent-text-policy.test.mjs \
-            .github/tests/formal-check-selection.test.mjs
+            .github/tests/formal-check-selection.test.mjs \
+            .github/tests/compat-check-selection.test.mjs
 
       - name: Locales formatting
         if: steps.plan.outputs.locales == '1'
