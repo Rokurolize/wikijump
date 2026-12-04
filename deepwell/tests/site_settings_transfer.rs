@@ -904,10 +904,21 @@ async fn settings_transfer_roles_round_trip_and_cross_site_import() {
     let sort_key = |v: &toml::Value| v["name"].as_str().unwrap_or("").to_string();
     a_roles.sort_by_key(sort_key);
     b_roles.sort_by_key(sort_key);
-    assert_eq!(
-        a_roles, b_roles,
-        "roles and permissions should be equal after cross-site import"
-    );
+
+    // REPLACE-by-name: roles present in the import must match exactly on the
+    // target site; roles not in the import are left unchanged.
+    let b_by_name: std::collections::BTreeMap<String, toml::Value> =
+        b_roles.iter().map(|r| (sort_key(r), r.clone())).collect();
+    for a_role in &a_roles {
+        let name = sort_key(a_role);
+        let b_role = b_by_name
+            .get(&name)
+            .unwrap_or_else(|| panic!("imported role '{name}' missing on target site"));
+        assert_eq!(
+            a_role, b_role,
+            "role '{name}' should be equal after cross-site import"
+        );
+    }
 }
 
 #[tokio::test]

@@ -901,16 +901,6 @@ impl SettingsTransferService {
                         )
                         .await
                     } else {
-                        // Custom role must have a parent
-                        let Some(pid) = parent_id else {
-                            return Err(ImportFailure::new(
-                                CATEGORY_ROLES,
-                                Some("parent_role"),
-                                format!(
-                                    "role '{name}': custom role must have a parent_role"
-                                ),
-                            ));
-                        };
                         RoleService::create(
                             ctx,
                             InternalCreateRoleInput {
@@ -918,7 +908,7 @@ impl SettingsTransferService {
                                 name: name.clone(),
                                 description: Some(role_doc.description.clone()),
                                 is_virtual: role_doc.is_virtual,
-                                parent_role_id: Some(pid),
+                                parent_role_id: parent_id,
                                 creating_user_id: actor_user_id,
                                 ip_address,
                             },
