@@ -22,14 +22,6 @@ The frozen 40-page comparison at `/home/roku/wjlab/evidence/unknowns-surge-20260
 
 Accept this scanner as new, bounded Wikijump-side syntax debt until FTML exposes a preserved delayed Redirect node. The FTML backlog item is to add that node with the raw module boundary and structured destination while leaving response, site, permission, routing, and destination-policy decisions to the caller.
 
-## Migration condition
-
-Remove `wikidot_redirect_location`, `REDIRECT_MODULE_PREFIX_REGEX`, `REDIRECT_MODULE_REGEX`, and `REDIRECT_ARGUMENT_REGEX` when the pinned FTML version exposes a preserved Redirect node that Deepwell can consume without reparsing source and the 40-page redirect contract plus malformed-input tests prove equivalent fail-closed behavior.
-
 ## Owner
 
 Rokurolize/Wikijump maintainers own this temporary scanner and the matching FTML backlog item.
-
-## Review trigger
-
-Re-evaluate on every FTML pin bump, when FTML adds or changes Redirect module parsing, or before extending any accepted Redirect syntax shape in Deepwell.

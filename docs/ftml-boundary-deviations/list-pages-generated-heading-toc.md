@@ -43,19 +43,6 @@ therefore required until that interface exists.
   supported heading level, idempotence, and literal code, HTML, and comment
   ownership.
 
-## Migration condition
-
-Remove this source marker when FTML exposes a typed ListPages-generated
-fragment or equivalent provenance-aware parse API that can render heading
-syntax without registering page heading IDs or TOC entries. Migration must
-retain literal ownership, output-budget accounting, inline heading contents,
-and authored heading numbering before and after generated fragments.
-
 ## Owner
 
 Rokurolize.
-
-## Review trigger
-
-Re-evaluate on every FTML pin affecting delayed ListPages structures, heading
-syntax, TOC collection, or generated-fragment parsing.
