@@ -94,6 +94,10 @@
     // ListPages pagination is content-driven. Keep the installer so any
     // rendered module content on a native surface still behaves.
     const uninstallListPagesPagination = installListPagesPagination(window)
+    let uninstallArticlePreload: (() => void) | undefined
+    void import("$lib/wikidot/wikidot-article-preload").then((module) => {
+      if (!disposed) uninstallArticlePreload = module.installArticleDataPreload(document)
+    })
     void import("$lib/wikidot/wikidot-code-highlighting").then((module) => {
       if (!disposed) stop = module.observeWikidotCodeBlocks(document)
     })
@@ -103,6 +107,7 @@
     return () => {
       disposed = true
       stop?.()
+      uninstallArticlePreload?.()
       uninstallJavascriptAnchorGuard()
       uninstallOdates()
       uninstallListPagesPagination()
@@ -157,49 +162,51 @@
 
 <div hidden aria-hidden="true">{@html uiSpriteMarkup}</div>
 
-<SigmaEsque {userColorScheme} {userFontPreference}>
-  {#snippet header()}
-    <h1 class="header-wordmark">Wikijump</h1>
-  {/snippet}
+<div data-sveltekit-preload-code="hover" style="display: contents">
+  <SigmaEsque {userColorScheme} {userFontPreference}>
+    {#snippet header()}
+      <h1 class="header-wordmark">Wikijump</h1>
+    {/snippet}
 
-  {#snippet topBar()}
-    {#if viewData?.user_session}
-      <ChromeLocaleSwitcher
-        userLocales={chromeLocaleUserLocales}
-        resolvedLocales={chromeLocaleResolvedLocales}
-        returnTo={chromeLocaleReturnTo}
-        catalogue={chromeLocaleCatalogue}
-      />
-    {/if}
-    {@html viewData?.compiled_top_bar_html ?? ""}
-  {/snippet}
+    {#snippet topBar()}
+      {#if viewData?.user_session}
+        <ChromeLocaleSwitcher
+          userLocales={chromeLocaleUserLocales}
+          resolvedLocales={chromeLocaleResolvedLocales}
+          returnTo={chromeLocaleReturnTo}
+          catalogue={chromeLocaleCatalogue}
+        />
+      {/if}
+      {@html viewData?.compiled_top_bar_html ?? ""}
+    {/snippet}
 
-  {#snippet content()}
-    {@render children?.()}
-  {/snippet}
+    {#snippet content()}
+      {@render children?.()}
+    {/snippet}
 
-  {#snippet footer()}
-    <div class="footer-inner">
-      <ul class="footer-items">
-        {#each nativeFooterLinks as link (link.key)}
-          <li class="footer-item">
-            <!--
+    {#snippet footer()}
+      <div class="footer-inner">
+        <ul class="footer-items">
+          {#each nativeFooterLinks as link (link.key)}
+            <li class="footer-item">
+              <!--
               Platform/legal destinations are absolute instance-level URLs.
               They never resolve against the viewed wiki and never inherit a
               site origin.
             -->
-            <a href={link.href} rel="external">
-              {viewData?.internationalization?.[link.key]}
-            </a>
-          </li>
-        {/each}
-      </ul>
-      <div class="footer-powered-by">
-        {viewData?.internationalization?.["footer-powered-by"]}
+              <a href={link.href} rel="external">
+                {viewData?.internationalization?.[link.key]}
+              </a>
+            </li>
+          {/each}
+        </ul>
+        <div class="footer-powered-by">
+          {viewData?.internationalization?.["footer-powered-by"]}
+        </div>
       </div>
-    </div>
-  {/snippet}
-</SigmaEsque>
+    {/snippet}
+  </SigmaEsque>
+</div>
 
 <style global lang="scss">
   @use "../../lib/css/abstracts/variables" as *;
