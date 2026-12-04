@@ -1,17 +1,6 @@
-Current source SHA-256: 679a88f60fb72ac72743a09380e121bfbb03207800e41b1ad74e59b1f66bc9ac; CSS SHA-256: fd7e2ae9c01c3d31160b1e7017e441b3abcd8d5eab309c631ef2ebf139fc3406. Full port acceptance remains a separate combined result.
+# Inkblot port warning disposition
 
-# SCP-EN → SCP-JP port: `theme:inkblot`
-
-State: **verified local candidate; not published**. Current upstream source is frozen in `upstream-en.wikidot.txt`; the SHA-256 and update date are in `manifest.json`.
-
-## Starting point
-
-- Existing SCP-JP counterpart: confirmed absent by targeted XML-RPC refresh.
-- Initial candidate source: `upstream-en.wikidot.txt`. Candidate CSS extracts its inline CSS modules; external and included dependencies remain in `manifest.json`.
-- Dependency family: `independent`.
-
-## Technical decisions
-
+The package manifest, maintenance source set, preview fixture, assets, and acceptance artifacts are the machine-readable evidence. This note retains only the human evaluation of the superseded historical evidence.
 
 ## Historical evidence (superseded; no current acceptance authority)
 
@@ -34,8 +23,3 @@ State: **verified local candidate; not published**. Current upstream source is f
 - `1` unconfirmed SCP-EN site-local author identity links were localized to visible credit text; upstream EN and the original human-port source retain their link markup. The local SCP-JP account namespace is not assumed to contain foreign identities.
 - Local preview fixture expanded current JP `theme-squares` markup and `0` component CSS modules where used; `preview-fixture.json` binds its source hashes.
 - When present, named Wikidot page attachments and their hashes are in `page-assets.json` and `page-assets/`; publish the named files with the candidate source.
-
-## Current authoritative correction
-
-- The correction is limited to that submenu below 360px; its source rule is retained in `authority-overrides.css`.
-- Fresh full offline local acceptance was run locally; its JSON output (`artifacts/current-acceptance/current-local-check.json` on the machine that ran it) is not committed to the repository: port verdict `pass` with zero unresolved findings; target acceptance `fail` because local torture cannot render the TOC module and the mobile-navigation surface has a local-only measured overflow. Link-color observations are also local-only. These findings cannot authorize candidate CSS. The static rating fixture comes from the retained current SCP-JP rating DOM and is used only for local selector coverage.

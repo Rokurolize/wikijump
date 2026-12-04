@@ -1,38 +1,6 @@
-Current source SHA-256: 7167897315929a07f31f9008682a529351686d51ddab7a8569f6e6d06ca021d5; CSS SHA-256: 059a0e4ff9dc0071e1c13e0bb17578722f46c783ff9227edaa9b0215649afba0. Full port acceptance remains a separate combined result.
+# Basalt port warning disposition
 
-# SCP-EN → SCP-JP port: `theme:basalt`
-
-State: **verified local candidate; not published**. Current upstream source is frozen in `upstream-en.wikidot.txt`; the SHA-256 and update date are in `manifest.json`.
-
-## Starting point
-
-- Existing SCP-JP counterpart: confirmed absent by targeted XML-RPC refresh.
-- Initial candidate source: `upstream-en.wikidot.txt`. Candidate CSS extracts its inline CSS modules; external and included dependencies remain in `manifest.json`.
-- Dependency family: `basalt`.
-
-## Technical decisions
-
-
-## Bound final evidence
-
-- EN source identity: `df4b78d344536f5b7c363ac86b2ddc6f3c31b3647693f473169550e03fca17c5`; updated `2026-07-22T01:52:12+00:00`.
-- JP baseline: No public JP counterpart existed after the targeted XML-RPC absence check.
-- Final candidate source/CSS SHA-256: `709badff7dcb9d0a384a7a7cf557df8e1c16c9b9860deef2ace04932f120fa28` / `a11d628beb2c0d6694b2bb178a192e1c367b26e7b758e93742dbc9c6012d7961`.
-- Offline Theme Lab verdict: `warn`, zero errors/actions, torture `pass`, candidate missing assets `0`, external requests `0`.
-- Candidate page images: `1` rendered, `0` broken; `1` of `1` declared page attachments replayed from verified local bytes.
-- Geometry: desktop, laptop, tablet, and mobile all report zero document overflow.
-- Japanese font specimen: requested `InterVariable, メイリオ, meiryo, tahoma, verdana, "ヒラギノ角ゴ Pro W3", "Hiragino Kaku Gothic Pro", osaka, "ＭＳ Ｐゴシック", "MS PGothic", sans-serif`; actual platform font(s): IPAPGothic (29 Japanese glyphs).
-- Documented non-defect Theme Lab warnings (selector counts and/or localized-showcase visual diagnostics):
-- `.scp-image-block`: 7 EN showcase occurrences vs 1 JP occurrences; EN reference and JP candidate are different localized theme-showcase documents; the JP runtime fixture adds canonical article modules. A repeated selector count difference alone is not a missing theme rule.
-- `.yui-navset`: 1 EN showcase occurrences vs 2 JP occurrences; EN reference and JP candidate are different localized theme-showcase documents; the JP runtime fixture adds canonical article modules. A repeated selector count difference alone is not a missing theme rule.
-- visual-rmse-localized-showcase-difference at desktop: RMSE 0.143925; This full-page RMSE compares different localized theme-showcase text/images and EN versus JP-native header/sidebar/account/rating runtime surfaces, so it is retained as a non-gating diagnostic and not mislabeled as a visual pass. The paired viewport screenshots were reviewed for theme identity, logo/palette, major composition, and responsive structure.
-- visual-rmse-localized-showcase-difference at laptop: RMSE 0.161924; This full-page RMSE compares different localized theme-showcase text/images and EN versus JP-native header/sidebar/account/rating runtime surfaces, so it is retained as a non-gating diagnostic and not mislabeled as a visual pass. The paired viewport screenshots were reviewed for theme identity, logo/palette, major composition, and responsive structure.
-- visual-rmse-localized-showcase-difference at tablet: RMSE 0.179578; This full-page RMSE compares different localized theme-showcase text/images and EN versus JP-native header/sidebar/account/rating runtime surfaces, so it is retained as a non-gating diagnostic and not mislabeled as a visual pass. The paired viewport screenshots were reviewed for theme identity, logo/palette, major composition, and responsive structure.
-- visual-rmse-localized-showcase-difference at mobile: RMSE 0.232772; This full-page RMSE compares different localized theme-showcase text/images and EN versus JP-native header/sidebar/account/rating runtime surfaces, so it is retained as a non-gating diagnostic and not mislabeled as a visual pass. The paired viewport screenshots were reviewed for theme identity, logo/palette, major composition, and responsive structure.
-- Runtime fixture rendered Rate, tabs, collapsible, table, blockquote, image block, footnote, code, and the Japanese glyph sample. Tabs, collapsible, pointer/focus, and any fixed/sticky scroll behavior report `pass`.
-- `6` unconfirmed SCP-EN site-local author identity links were localized to visible credit text; upstream EN and the original human-port source retain their link markup. The local SCP-JP account namespace is not assumed to contain foreign identities.
-- Local preview fixture expanded current JP `theme-squares` markup and `0` component CSS modules where used; `preview-fixture.json` binds its source hashes.
-- When present, named Wikidot page attachments and their hashes are in `page-assets.json` and `page-assets/`; publish the named files with the candidate source.
+The package manifest, maintenance source set, preview fixture, surface contract, assets, and acceptance artifacts are the machine-readable evidence. This note retains only the human disposition of the full-check warnings.
 
 ## Full-check warnings (basalt-final-20261022-full3)
 

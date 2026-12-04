@@ -53,10 +53,6 @@ At a 390px Chromium mobile viewport, `page.history.historical-source` measures 4
 - `THEMELAB-SIM-003`: WebKit image replay previously misreported locally fulfilled or blocked images as missing. Replay now respects the local route; the frozen nav-side pixel asset is verified and all 36 candidates have zero page-normal asset failures.
 - `THEMELAB-FIXTURE-002`: fixture-to-surface mapping is documented and bound to the manifest; navigation/shell states use the run-owned Sigma-10 shell, while acceptance content/admin states retain their appropriate fixture.
 
-## Bounded external contract
-
-`EXT-INTERWIKI-001` is owned by `external-runtime-contract`. The local wrapper/iframe attachment and measured placement are verified; frame height remains zero when external Crom data is blocked. Empty local Interwiki data keeps the run deterministic and all external requests were blocked. This evidence does **not** claim remote frame content, links, style propagation, resize messaging, or live Crom behavior. The frozen nav references `interwiki.scp-jp.org` and the local runtime's Crom integration; enabling arbitrary network access was not part of verification.
-
 ## Intentional differences
 
 - Sigma-9 control screenshots contain the Sigma-10 credit markup without Sigma-10 styling; comparison is limited to geometry and attribution.
@@ -75,7 +71,3 @@ At a 390px Chromium mobile viewport, `page.history.historical-source` measures 4
 ## Final readiness statement
 
 The archived local simulator evidence has: actionable simulator gaps 0; required matrix holes 0; all retained evidence bound to historical candidate identities; unexplained `UNCONFIRMED` records 0; ownerless blockers 0; fixture-owned defects 0. The Sigma-10 migration result is reviewable and owner-assigned. No migration prerequisite is established by the unverified preview hypothesis. Current cleaned candidates require their own combined full acceptance before a future migration promotion. Search remains outside this migration review's parity authority.
-
-## Validation
-
-Source closure, dependency snapshot, deterministic fixture materialization, maintainable source check (34/34), real-port verification (35/35), Theme Lab Node tests (167/167), Python tests (7/7), final evidence checker, and the local Wikidot-identifier leak scan (40 constructs) pass. `pnpm --dir install/local/wikidot-verification offline` was also attempted; compatibility tests that require the pinned FTML commit stop before their assertions because this checkout has no FTML submodule/object for `bf49d32fe980611fed368661396a3d6c1f02c51f`. The migration branch does not modify FTML. `corpus-pinned-literals` was not applicable: no captured live-reference JSONL inputs are present in the checkout, and this work does not add source-matching logic.
