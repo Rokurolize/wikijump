@@ -1093,16 +1093,29 @@ def render_delta_pages(
     render_ahead.require_idempotent_migration(migration)
     render_ahead.psql(database, migration)
     cap = default_render_ahead_concurrency() if concurrency is None else concurrency
-    summary = render_ahead.render_pass(
-        image, deepwell,
-        render_ahead.config_mount(inspected),
-        render_ahead.runtime_environment(inspected),
-        render_ahead.render_ahead_settings(
-            min(len(page_ids), cap) if page_ids else cap,
-            200, render_ahead.utc_now(), page_ids, dry_run
-        ),
-        log_path,
-    )
+
+    def invoke() -> dict[str, object]:
+        return render_ahead.render_pass(
+            image, deepwell,
+            render_ahead.config_mount(inspected),
+            render_ahead.runtime_environment(inspected),
+            render_ahead.render_ahead_settings(
+                min(len(page_ids), cap) if page_ids else cap,
+                200, render_ahead.utc_now(), page_ids, dry_run
+            ),
+            log_path,
+        )
+
+    if dry_run:
+        summary = invoke()
+    else:
+        # The certificate is the only witness that earlier rows are part of
+        # a converged whole-corpus campaign. Hold the same lock across this
+        # page-limited render so a continuous worker cannot reuse that
+        # witness while rows it does not account for are being written.
+        with render_ahead.campaign_lock(render_ahead.default_campaign_state_dir()):
+            render_ahead.invalidate_campaign_certificates(render_ahead.default_campaign_state_dir())
+            summary = invoke()
     # A page that failed its render (e.g. the serving deadline under load)
     # is reported, not raised: it stays stale and the caller's next bounded
     # round retries it, as render_ahead's own tail retries do. Only a
@@ -1248,6 +1261,7 @@ def _converge_stale_pages(
                 f"{render_ahead.MAX_READER_ROUNDS} link-reader rounds during activation catch-up"
             )
     result["stale_pages_remaining"] = stale
+    result["link_reader_page_ids"] = sorted(readers)
     return result
 
 

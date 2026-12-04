@@ -1548,6 +1548,71 @@ class CatchUpFreezeTest(unittest.TestCase):
         self.assert_resume_checked(docker)
 
 
+class CampaignCertificateTest(unittest.TestCase):
+    def test_certificate_round_trip_and_invalidation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            certificate = {
+                "schema": RENDER_AHEAD.CAMPAIGN_SCHEMA,
+                "status": "pass",
+                "compiled_generator": "ftml v1; ftml-git/" + "0" * 40 + "; deepwell-render/v55",
+                "stale_without_valid_ahead": 0,
+                "render_image_id": "sha256:" + "1" * 64,
+                "started_at": "2026-12-04T00:00:00+00:00",
+                "completed_at": "2026-12-04T00:10:00+00:00",
+                "link_reader_page_ids": [7, 9],
+            }
+            path = RENDER_AHEAD.write_campaign_certificate(state, certificate)
+            self.assertEqual(RENDER_AHEAD.read_campaign_certificate(state, certificate["compiled_generator"]), certificate)
+            self.assertIsNone(RENDER_AHEAD.read_campaign_certificate(state, "other-generator"))
+            RENDER_AHEAD.invalidate_campaign_certificate(state, certificate["compiled_generator"])
+            self.assertFalse(path.exists())
+
+    def test_malformed_or_incomplete_certificates_are_not_trusted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            generator = "generator"
+            path = RENDER_AHEAD.campaign_certificate_path(state, generator)
+            path.write_text(json.dumps({"schema": RENDER_AHEAD.CAMPAIGN_SCHEMA, "status": "pass"}), encoding="utf-8")
+            self.assertIsNone(RENDER_AHEAD.read_campaign_certificate(state, generator))
+            path.write_text("not json", encoding="utf-8")
+            self.assertIsNone(RENDER_AHEAD.read_campaign_certificate(state, generator))
+
+    def test_unaccounted_page_limited_renders_invalidate_all_certificates(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            for generator in ("one", "two"):
+                RENDER_AHEAD.write_campaign_certificate(
+                    state,
+                    {
+                        "schema": RENDER_AHEAD.CAMPAIGN_SCHEMA,
+                        "status": "pass",
+                        "compiled_generator": generator,
+                        "stale_without_valid_ahead": 0,
+                        "link_reader_page_ids": [],
+                    },
+                )
+            self.assertEqual(RENDER_AHEAD.invalidate_campaign_certificates(state), 2)
+            self.assertEqual(list(state.glob("*.json")), [])
+
+    def test_certified_reader_provenance_is_carried_into_a_delta_campaign(self) -> None:
+        links = {"1": "stable"}
+
+        def render(name, cutoff, pages=None, *, serial=False, extended=False, dry_run=False):
+            return image_summary(candidates=0, rendered=0, link_reader_page_ids=[])
+
+        readers, nondeterministic = RENDER_AHEAD.render_until_links_settle(
+            render, lambda: dict(links), None, known_readers=[9, 7]
+        )
+        self.assertEqual((readers, nondeterministic), ([7, 9], []))
+
+    def test_verify_reports_cumulative_reader_provenance(self) -> None:
+        trace = []
+        render = fake_verifies([0], trace)
+        final = RENDER_AHEAD.verify_with_catch_up(render, "cutoff", readers=[8])
+        self.assertEqual(final["cumulative_link_reader_page_ids"], [8])
+
+
 class RenderAheadConfigTest(unittest.TestCase):
     def test_config_for_render_ahead_aligns_render_concurrency_and_timeout(self) -> None:
         base = "[ftml]\nrender-timeout-ms = 2000\nrender-concurrency = 8\n"

@@ -73,6 +73,7 @@ import argparse
 import concurrent.futures
 import contextlib
 from datetime import UTC, datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -131,6 +132,7 @@ IDEMPOTENT_STATEMENT = re.compile(
     r"^(CREATE TABLE IF NOT EXISTS|CREATE INDEX IF NOT EXISTS)\s", re.IGNORECASE
 )
 SUMMARY_SCHEMA = "wikijump.render_ahead_summary.v1"
+CAMPAIGN_SCHEMA = "wikijump.render_ahead_campaign.v1"
 RENDER_TIMEOUT = re.compile(r"^render-timeout-ms\s*=\s*[0-9]+\s*$", re.MULTILINE)
 RENDER_CONCURRENCY = re.compile(r"^render-concurrency\s*=\s*[0-9]+\s*$", re.MULTILINE)
 DEADLINE_MARKERS = ("deadline has elapsed", "due to timeout")
@@ -162,6 +164,94 @@ def run(*args: str, input_text: str | None = None) -> str:
         args, check=True, text=True, capture_output=True, input=input_text
     )
     return result.stdout
+
+
+def default_campaign_state_dir() -> Path:
+    state_home = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
+    return state_home / "wikijump" / "render-ahead-campaigns"
+
+
+def campaign_certificate_path(state_dir: Path, compiled_generator: str) -> Path:
+    digest = hashlib.sha256(compiled_generator.encode("utf-8")).hexdigest()
+    return state_dir / f"{digest}.json"
+
+
+def read_campaign_certificate(
+    state_dir: Path, compiled_generator: str
+) -> dict[str, object] | None:
+    path = campaign_certificate_path(state_dir, compiled_generator)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    readers = data.get("link_reader_page_ids")
+    if (
+        data.get("schema") != CAMPAIGN_SCHEMA
+        or data.get("status") != "pass"
+        or data.get("compiled_generator") != compiled_generator
+        or data.get("stale_without_valid_ahead") != 0
+        or not isinstance(readers, list)
+        or not all(isinstance(page_id, int) for page_id in readers)
+    ):
+        return None
+    return data
+
+
+def write_campaign_certificate(
+    state_dir: Path, certificate: dict[str, object]
+) -> Path:
+    state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = campaign_certificate_path(state_dir, str(certificate["compiled_generator"]))
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=state_dir, prefix=f".{path.name}.", delete=False
+    ) as output:
+        json.dump(certificate, output, indent=2, sort_keys=True)
+        output.write("\n")
+        temporary = output.name
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+    return path
+
+
+def invalidate_campaign_certificate(state_dir: Path, compiled_generator: str) -> None:
+    try:
+        campaign_certificate_path(state_dir, compiled_generator).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def invalidate_campaign_certificates(state_dir: Path) -> int:
+    """Invalidate every converged-campaign certificate before unaccounted renders.
+
+    Page-limited promotion catch-up renders use the image directly rather than
+    this module's whole-campaign conclusion. Dropping the certificates is the
+    conservative fence: a later campaign falls back to a cold full render
+    instead of mistaking those rows for link-settled output.
+    """
+    removed = 0
+    try:
+        paths = list(state_dir.glob("*.json"))
+    except OSError:
+        return 0
+    for path in paths:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        else:
+            removed += 1
+    return removed
+
+
+@contextlib.contextmanager
+def campaign_lock(state_dir: Path):
+    state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (state_dir / "campaign.lock").open("a", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def sql_statements(sql: str) -> list[str]:
@@ -740,12 +830,17 @@ def _settle_link_readers(render, snapshot, readers, changed, *, pass_prefix, sta
     return sorted(readers), []
 
 
-def render_until_links_settle(render, digests, cutoff, timings=None):
+def render_until_links_settle(render, digests, cutoff, timings=None, known_readers=()):
     """Render every stale page once, then the link readers until their links
     settle. Every successful run ends with an unchanged graph: a reader may
     have observed links before another concurrent reader rewrote them. A
     continually moving reader cannot be declared safe without dependency
     provenance proving that its output is independent of those changes.
+
+    `known_readers` carries forward the readers of a certified earlier
+    campaign. When this run renders only the rows invalidated since that
+    campaign, those readers still have to participate in any settle round:
+    the delta can move the same graph their saved output read.
 
     When `timings` is a list, each link-digest snapshot appends its stage
     and wall-clock there.
@@ -754,6 +849,7 @@ def render_until_links_settle(render, digests, cutoff, timings=None):
 
     links_before = snapshot("links-before-full")
     _, readers = render_with_deadline_tail(render, "full", cutoff)
+    readers = set(known_readers) | readers
     changed = set(changed_pages(links_before, snapshot("links-after-full")))
     return _settle_link_readers(
         render, snapshot, readers, changed, pass_prefix="", stage_prefix=""
@@ -797,6 +893,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="pause the serving Deepwell across the final catch-up and link settle "
         "when the first verify is stale",
+    )
+    parser.add_argument(
+        "--campaign-state-dir",
+        type=Path,
+        default=default_campaign_state_dir(),
+        help="state directory for converged render-ahead campaign certificates",
     )
     parser.add_argument("--output-dir", type=Path, required=True)
     return parser.parse_args()
@@ -1164,6 +1266,10 @@ def verify_with_catch_up(
         final = live_render("verify-after-lock-mop-up", cutoff, dry_run=True)
     final = dict(final)
     final["mop_up"] = mop_up
+    cumulative_readers = set(catch_up.get("readers") or ()) | set(
+        mop_up.get("link_reader_page_ids") or []
+    )
+    final["cumulative_link_reader_page_ids"] = sorted(cumulative_readers)
     return final
 
 
@@ -1243,26 +1349,70 @@ def main() -> int:
             return render_full_sharded(render, name, cutoff, chunks)
         return render(name, cutoff, pages, serial=serial, extended=extended, dry_run=dry_run)
 
-    # Rows rendered before this run started are not accepted: only this
-    # run's passes know which pages read links.
-    cutoff = utc_now()
     digest_timings: list[dict[str, float]] = []
     try:
-        readers, nondeterministic = render_until_links_settle(
-            settle_render, lambda: link_digests(args.database_container), cutoff, digest_timings
-        )
-        # Verify the whole site, not just the last pass's pages, after
-        # catching up on pages written while the run was in progress.
-        final = verify_with_catch_up(
-            render,
-            cutoff,
-            digests=lambda: link_digests(args.database_container),
-            timings=digest_timings,
-            readers=readers,
-            freeze_writer=args.freeze_writer_during_catch_up,
-            deepwell_container=args.deepwell_container,
-            database_container=args.database_container,
-        )
+        with campaign_lock(args.campaign_state_dir):
+            # The probe names the image's generator and the rows visible without
+            # a run-local cutoff. It renders nothing, so it cannot make a failed
+            # or interrupted campaign look converged.
+            probe = render("precheck", None, dry_run=True)
+            compiled_generator = str(probe["compiled_generator"])
+            certificate = read_campaign_certificate(
+                args.campaign_state_dir, compiled_generator
+            )
+            certified_readers = (
+                [int(page_id) for page_id in certificate["link_reader_page_ids"]]
+                if certificate is not None
+                else []
+            )
+            # From this point any uncertified row this run leaves behind is
+            # unreachable: either the run proves a new converged campaign and
+            # replaces the certificate, or the next run starts cold.
+            invalidate_campaign_certificate(args.campaign_state_dir, compiled_generator)
+            # Without a certificate keep the historical run-local cutoff. With
+            # one, the database's per-revision validity predicate selects only
+            # the delta; the certificate contributes the link-reader provenance
+            # the database does not store.
+            cutoff = None if certificate is not None else utc_now()
+            readers, nondeterministic = render_until_links_settle(
+                settle_render,
+                lambda: link_digests(args.database_container),
+                cutoff,
+                digest_timings,
+                known_readers=certified_readers,
+            )
+            # Verify the whole site, not just the last pass's pages, after
+            # catching up on pages written while the run was in progress.
+            final = verify_with_catch_up(
+                render,
+                cutoff,
+                digests=lambda: link_digests(args.database_container),
+                timings=digest_timings,
+                readers=readers,
+                freeze_writer=args.freeze_writer_during_catch_up,
+                deepwell_container=args.deepwell_container,
+                database_container=args.database_container,
+            )
+            cumulative_readers = [
+                int(page_id) for page_id in final["cumulative_link_reader_page_ids"]
+            ]
+            certificate_path = None
+            if final["stale_without_valid_ahead"] == 0:
+                certificate_path = str(
+                    write_campaign_certificate(
+                        args.campaign_state_dir,
+                        {
+                            "schema": CAMPAIGN_SCHEMA,
+                            "status": "pass",
+                            "compiled_generator": compiled_generator,
+                            "stale_without_valid_ahead": 0,
+                            "render_image_id": image_id,
+                            "started_at": started_at.isoformat(),
+                            "completed_at": datetime.now(UTC).isoformat(),
+                            "link_reader_page_ids": cumulative_readers,
+                        },
+                    )
+                )
     finally:
         for path in (serving_config, extended_config):
             if os.path.exists(path):
@@ -1284,10 +1434,13 @@ def main() -> int:
         "passes": passes,
         "link_digest_timings": digest_timings,
         "unrendered_page_ids": [],
-        "link_reader_page_ids": readers,
+        "link_reader_page_ids": cumulative_readers,
         "nondeterministic_link_page_ids": nondeterministic,
         "stale_without_valid_ahead": final["stale_without_valid_ahead"],
         "mop_up": final["mop_up"],
+        "reused_certified_campaign": certificate is not None,
+        "precheck_stale_without_valid_ahead": probe["stale_without_valid_ahead"],
+        "campaign_certificate": certificate_path,
     }
     summary_path = args.output_dir / "render-ahead-summary.json"
     with summary_path.open("x", encoding="utf-8") as output:
