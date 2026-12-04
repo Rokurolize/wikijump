@@ -224,6 +224,7 @@ test("PR checks wire formal selection into the targeted gate", () => {
   assert.match(source, /install\/local\/formal\/run-selected\.mjs --paths-file \/tmp\/pr-changed-files\.txt/u)
   assert.match(source, /install\/local\/formal\/\*\) policy=1 ;;/u)
   assert.match(source, /bubblewrap/u)
+  assert.match(source, /apparmor_restrict_unprivileged_userns=0/u)
   assert.ok(source.indexOf("name: Set up Node") < source.indexOf("name: Plan targeted checks"), "formal selection needs the pinned Node runtime")
 })
 
