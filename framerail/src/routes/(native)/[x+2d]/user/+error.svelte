@@ -12,7 +12,7 @@ Use svelte-switch-case package with {#switch data.view}
 as soon as we can figure out prettier support for it.
 -->
 {#if errorData.view === "user_missing"}
-  {#if page.route.id === "/(app)/[x+2d]/user"}
+  {#if page.route.id === "/(native)/[x+2d]/user"}
     {errorData.internationalization?.["user-not-logged-in"]}
   {:else}
     {errorData.internationalization?.["user-not-exist"]}

@@ -35,16 +35,16 @@ before(async () => {
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   originalClientRequest = client.request
   inboxRoute = await vite.ssrLoadModule(
-    "/src/routes/(app)/[x+2d]/messages/+page.server.ts"
+    "/src/routes/(native)/[x+2d]/messages/+page.server.ts"
   )
   recordRoute = await vite.ssrLoadModule(
-    "/src/routes/(app)/[x+2d]/messages/[recordId]/+page.server.ts"
+    "/src/routes/(native)/[x+2d]/messages/[recordId]/+page.server.ts"
   )
   composeRoute = await vite.ssrLoadModule(
-    "/src/routes/(app)/[x+2d]/messages/compose/+page.server.ts"
+    "/src/routes/(native)/[x+2d]/messages/compose/+page.server.ts"
   )
   draftRoute = await vite.ssrLoadModule(
-    "/src/routes/(app)/[x+2d]/messages/drafts/[draftId]/+page.server.ts"
+    "/src/routes/(native)/[x+2d]/messages/drafts/[draftId]/+page.server.ts"
   )
 })
 

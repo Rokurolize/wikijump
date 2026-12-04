@@ -30,7 +30,7 @@ test("a filled or checked honeypot trips the gate", () => {
 
 test("the register template renders the evidenced off-screen honeypot", async () => {
   const source = await readFile(
-    new URL("../src/routes/(app)/[x+2d]/register/+page.svelte", import.meta.url),
+    new URL("../src/routes/(native)/[x+2d]/register/+page.svelte", import.meta.url),
     "utf8"
   )
 
