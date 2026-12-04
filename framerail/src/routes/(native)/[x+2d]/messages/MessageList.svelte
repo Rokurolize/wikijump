@@ -5,11 +5,13 @@
   let {
     messages,
     emptyLabel,
-    data
+    data,
+    showReadState = false
   }: {
     messages: MessageSummaryView[]
     emptyLabel: string
     data: Record<string, any>
+    showReadState?: boolean
   } = $props()
 </script>
 
@@ -27,15 +29,42 @@
     </thead>
     <tbody>
       {#each messages as message (message.record_id)}
-        <tr class:private-message-unread={message.flag_inbox && !message.flag_read}>
+        <tr
+          class:private-message-unread={showReadState &&
+            message.flag_inbox &&
+            !message.flag_read}
+        >
           <td>
             <a href={resolve(`-/messages/${message.record_id}`)}>{message.subject}</a>
-            {#if message.flag_inbox}
+            {#if showReadState && message.flag_inbox}
               <span class="private-message-state">
                 {message.flag_read
                   ? data.internationalization?.["private-messages.read"]
                   : data.internationalization?.["private-messages.unread"]}
               </span>
+              {#if message.flag_read}
+                <form
+                  method="POST"
+                  action="?/markUnread"
+                  class="private-message-read-state"
+                >
+                  <input type="hidden" name="recordId" value={message.record_id} />
+                  <button type="submit">
+                    {data.internationalization?.["private-messages.mark-unread"]}
+                  </button>
+                </form>
+              {:else}
+                <form
+                  method="POST"
+                  action="?/markRead"
+                  class="private-message-read-state"
+                >
+                  <input type="hidden" name="recordId" value={message.record_id} />
+                  <button type="submit">
+                    {data.internationalization?.["private-messages.mark-read"]}
+                  </button>
+                </form>
+              {/if}
             {/if}
           </td>
           <td>

@@ -43,6 +43,7 @@
     messages={data.list.messages}
     emptyLabel={data.internationalization?.["private-messages.inbox-empty"] ?? ""}
     {data}
+    showReadState
   />
   <SiteBlocks blocks={data.siteBlocks.blocks} {data} {form} />
 </div>

@@ -24,6 +24,8 @@ const expectedAttributes = [
   "back",
   "unread",
   "read",
+  "mark-unread",
+  "mark-read",
   "inbox-empty",
   "sent-empty",
   "drafts-empty",

@@ -52,6 +52,7 @@ use ftml::settings::{WikitextMode, WikitextSettings};
 use pastey::paste;
 use regex::Regex;
 use sea_orm::DatabaseTransaction;
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
@@ -625,20 +626,12 @@ impl MessageService {
             added_user_ids.push(user_id);
         }
 
-        let (flag_outbox, flag_self) = if has_self {
-            debug!("Self message, checking recipients list");
-            (!recipients.only_has(sender_id), true)
-        } else {
-            debug!("Regular message, marking outbox only");
-            (true, false)
-        };
-
         let model = message::ActiveModel {
             record_id: Set(record_id.clone()),
             user_id: Set(sender_id),
-            flag_inbox: Set(false),
-            flag_outbox: Set(flag_outbox),
-            flag_self: Set(flag_self),
+            flag_inbox: Set(has_self),
+            flag_outbox: Set(true),
+            flag_self: Set(has_self),
             ..Default::default()
         };
         model.insert(txn).await.or_raise(make_error)?;
@@ -963,15 +956,67 @@ impl MessageService {
         })
     }
 
+    async fn write_inbox_read_state(
+        ctx: &ServiceContext<'_>,
+        row: &MessageModel,
+        read: bool,
+    ) -> Result<()> {
+        let result = Message::update_many()
+            .col_expr(message::Column::FlagRead, Expr::value(read))
+            .filter(message::Column::InternalId.eq(row.internal_id))
+            .filter(message::Column::UserId.eq(row.user_id))
+            .filter(message::Column::FlagInbox.eq(true))
+            .exec(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "failed to update read state for message record ID {}",
+                        row.record_id,
+                    ),
+                    ErrorType::Message,
+                )
+            })?;
+
+        if result.rows_affected != 1 {
+            bail!(Self::message_not_found("requested", &row.record_id));
+        }
+
+        Ok(())
+    }
+
+    pub async fn set_message_read_state(
+        ctx: &ServiceContext<'_>,
+        record_id: &str,
+        user_id: i64,
+        read: bool,
+    ) -> Result<()> {
+        let row = Self::get_message_optional(ctx, record_id, user_id)
+            .await
+            .or_raise(|| Self::message_not_found("requested", record_id))?
+            .ok_or_else(|| Self::message_not_found("requested", record_id))?;
+
+        if !row.flag_inbox {
+            error!("User ID {user_id} cannot change read state for a non-inbox message");
+            bail!(Self::message_not_found("requested", record_id));
+        }
+
+        Self::write_inbox_read_state(ctx, &row, read).await
+    }
+
     pub async fn get_message_view(
         ctx: &ServiceContext<'_>,
         record_id: &str,
         user_id: i64,
     ) -> Result<MessageView> {
-        let row = Self::get_message_optional(ctx, record_id, user_id)
+        let mut row = Self::get_message_optional(ctx, record_id, user_id)
             .await
             .or_raise(|| Self::message_not_found("requested", record_id))?
             .ok_or_else(|| Self::message_not_found("requested", record_id))?;
+        if row.flag_inbox && !row.flag_read {
+            Self::write_inbox_read_state(ctx, &row, true).await?;
+            row.flag_read = true;
+        }
         let record = Self::get_record_optional(ctx, record_id)
             .await
             .or_raise(|| Self::message_not_found("requested", record_id))?

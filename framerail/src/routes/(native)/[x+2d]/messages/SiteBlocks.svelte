@@ -7,6 +7,7 @@
   }
 
   interface SiteBlockForm {
+    [key: string]: unknown
     siteBlockErrorKey?: string
     siteBlockSuccessKey?: string
     siteBlockSite?: string

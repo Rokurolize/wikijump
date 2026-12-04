@@ -30,6 +30,7 @@ let draftRoute: any
 let sentRoute: any
 let render: any
 let recordPage: any
+let messageListComponent: any
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -55,6 +56,9 @@ before(async () => {
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ default: recordPage } = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/messages/[recordId]/+page.svelte"
+  ))
+  ;({ default: messageListComponent } = await vite.ssrLoadModule(
+    "/src/routes/(native)/[x+2d]/messages/MessageList.svelte"
   ))
 })
 
@@ -314,6 +318,9 @@ test("compose prefill send reaches recipient inbox and sender sent state exactly
     if (method === "message_get") {
       const message = mailboxRows.get(`${params.record_id}:${actorUserId}`)
       if (!message) throw new Error("Unknown message record fixture")
+      if (message.flag_inbox && !message.flag_read) {
+        message.flag_read = true
+      }
       return {
         ...message,
         body_html: `<p>Round-trip <strong>body</strong></p>`
@@ -364,7 +371,7 @@ test("compose prefill send reaches recipient inbox and sender sent state exactly
   })
   assert.equal(recipientRead.message.record_id, recordId)
   assert.equal(recipientRead.message.flag_inbox, true)
-  assert.equal(recipientRead.message.flag_read, false)
+  assert.equal(recipientRead.message.flag_read, true)
   assert.equal(recipientRead.message.body_html, "<p>Round-trip <strong>body</strong></p>")
 
   const sent = await sentRoute.load({ parent: async () => parentData, locals })
@@ -576,4 +583,136 @@ test("saving an owned draft edits the existing draft before sending", async () =
   const edit = calls.find(({ method }) => method === "message_draft_edit")
   assert.equal(edit.params.message_draft_id, "owned-draft")
   assert.deepEqual(edit.params.recipients, [42])
+})
+
+test("inbox mark-read and mark-unread actions call the matching per-record methods", async () => {
+  const calls: any[] = []
+  client.request = async (method: string, params: any, context: any) => {
+    calls.push({ method, params, context })
+    if (method === "session_get") {
+      return { user_id: 41, session_token: "message-session" }
+    }
+    if (method === "message_mark_read" || method === "message_mark_unread") {
+      return null
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  await assert.rejects(
+    inboxRoute.actions.markRead(actionEvent({ recordId: "record-read-state" })),
+    (error: any) => error?.status === 303 && error?.location === "/-/messages"
+  )
+  await assert.rejects(
+    inboxRoute.actions.markUnread(actionEvent({ recordId: "record-read-state" })),
+    (error: any) => error?.status === 303 && error?.location === "/-/messages"
+  )
+
+  const markRead = calls.find(({ method }) => method === "message_mark_read")
+  const markUnread = calls.find(({ method }) => method === "message_mark_unread")
+  assert.deepEqual(markRead.params, { record_id: "record-read-state" })
+  assert.deepEqual(markUnread.params, { record_id: "record-read-state" })
+  assert.equal(markRead.context.sessionToken, "message-session")
+  assert.equal(markUnread.context.sessionToken, "message-session")
+})
+
+test("inbox rows expose per-record read-state controls and sent rows do not", async () => {
+  const sender = {
+    user_id: 41,
+    user_name: "Sender Fixture",
+    user_slug: "sender-fixture"
+  }
+  const recipient = {
+    user_id: 42,
+    user_name: "Recipient Fixture",
+    user_slug: "recipient-fixture",
+    recipient_type: "regular"
+  }
+  const baseMessage = {
+    sender,
+    recipients: [recipient],
+    created_at: "2026-01-02T00:00:00Z",
+    drafted_at: "2026-01-02T00:00:00Z",
+    flag_trash: false,
+    flag_star: false,
+    tags: [],
+    reply_to: null,
+    forwarded_from: null
+  }
+  const messages = [
+    {
+      ...baseMessage,
+      record_id: "inbox-unread",
+      subject: "Unread inbox row",
+      flag_read: false,
+      flag_inbox: true,
+      flag_outbox: false,
+      flag_self: false
+    },
+    {
+      ...baseMessage,
+      record_id: "inbox-read",
+      subject: "Read inbox row",
+      flag_read: true,
+      flag_inbox: true,
+      flag_outbox: false,
+      flag_self: false
+    },
+    {
+      ...baseMessage,
+      record_id: "sent-row",
+      subject: "Sent row",
+      flag_read: false,
+      flag_inbox: false,
+      flag_outbox: true,
+      flag_self: false
+    },
+    {
+      ...baseMessage,
+      record_id: "self-sent-row",
+      subject: "Self sent row",
+      flag_read: false,
+      flag_inbox: true,
+      flag_outbox: true,
+      flag_self: true
+    }
+  ]
+  const body = render(messageListComponent, {
+    props: {
+      messages,
+      emptyLabel: "",
+      data: {
+        internationalization: {
+          "private-messages.read": "Read",
+          "private-messages.unread": "Unread",
+          "private-messages.mark-read": "Mark as read",
+          "private-messages.mark-unread": "Mark as unread"
+        }
+      },
+      showReadState: true
+    }
+  }).body
+
+  assert.equal((body.match(/action="\?\/markRead"/gu) ?? []).length, 2, body)
+  assert.equal((body.match(/action="\?\/markUnread"/gu) ?? []).length, 1, body)
+  assert.ok(body.includes('value="inbox-unread"'), body)
+  assert.ok(body.includes('value="inbox-read"'), body)
+  assert.ok(!body.includes('value="sent-row"'), body)
+
+  const sentBody = render(messageListComponent, {
+    props: {
+      messages,
+      emptyLabel: "",
+      data: {
+        internationalization: {
+          "private-messages.read": "Read",
+          "private-messages.unread": "Unread",
+          "private-messages.mark-read": "Mark as read",
+          "private-messages.mark-unread": "Mark as unread"
+        }
+      }
+    }
+  }).body
+  assert.equal((sentBody.match(/action="\?\/markRead"/gu) ?? []).length, 0, sentBody)
+  assert.equal((sentBody.match(/action="\?\/markUnread"/gu) ?? []).length, 0, sentBody)
+  assert.ok(!sentBody.includes("private-message-unread"), sentBody)
 })

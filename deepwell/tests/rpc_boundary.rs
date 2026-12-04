@@ -445,6 +445,14 @@ async fn production_rpc_stack_registers_message_read_methods() {
             "message_get",
             json!({"record_id": "c00000000000000000000000"}),
         ),
+        (
+            "message_mark_read",
+            json!({"record_id": "c00000000000000000000000"}),
+        ),
+        (
+            "message_mark_unread",
+            json!({"record_id": "c00000000000000000000000"}),
+        ),
         ("message_draft_list", json!({"offset": 0, "limit": 1})),
         (
             "message_draft_get",

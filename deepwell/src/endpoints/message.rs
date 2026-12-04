@@ -158,6 +158,30 @@ pub async fn message_get(
         .or_raise(|| Error::new("failed to read message", ErrorType::Message))
 }
 
+pub async fn message_mark_read(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let GetUserMessage { record_id } = parse!(params, Message);
+    let user_id =
+        MutationAuthorization::require_authenticated(ctx, "mark a message read")?;
+    MessageService::set_message_read_state(ctx, &record_id, user_id, true)
+        .await
+        .or_raise(|| Error::new("failed to mark message read", ErrorType::Message))
+}
+
+pub async fn message_mark_unread(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let GetUserMessage { record_id } = parse!(params, Message);
+    let user_id =
+        MutationAuthorization::require_authenticated(ctx, "mark a message unread")?;
+    MessageService::set_message_read_state(ctx, &record_id, user_id, false)
+        .await
+        .or_raise(|| Error::new("failed to mark message unread", ErrorType::Message))
+}
+
 pub async fn message_draft_get(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
