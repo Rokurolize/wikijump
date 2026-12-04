@@ -30,8 +30,4 @@ Malformed descriptors, route mismatches, stale revisions, failed permission chec
 
 ## Isolation rules
 
-A slug created in `scpaiueouiuiuiui` must not appear in `scp-wiki` or `scp-jp` unless a separate explicit import step creates that page in a mirror site.
-
-Cross-site include-source rows (snapshots whose source names a foreign origin, held so `[[include :site:page]]` resolves) are storage, not pages of the holding mirror (issue #2690). They must not be served as ordinary pages, listed by site queries, or linked as local pages; include resolution keeps finding them by (`source_site`, `source_fullname`). The corpus importer stores them at `_foreign:<source_site>:<fullname>`, so one fullname can be held from several source sites, and the `_foreign:` prefix is reserved for that storage.
-
-Mirror QA should treat a missing page in `scp-wiki` as an import/data coverage gap first. Visual parity bugs should be filed only after the mirror page exists and a browser comparison can inspect real rendered content.
+A slug created in `scpaiueouiuiuiui` must not appear in `scp-wiki` or `scp-jp` unless explicit mirror import creates it there. Cross-site include-source rows are storage, never ordinary mirror pages; the `_foreign:` prefix is reserved for that storage, and Deepwell/query tests enforce the exclusion and resolution behavior. Treat a missing mirror page as an import coverage gap before filing visual parity.
