@@ -4,7 +4,7 @@ Where this repository keeps domain knowledge and how to change it.
 
 ## Where domain knowledge lives
 
-Wikidot behavior is specified in `docs/wikidot-specifications/`. `catalog.json` is the authoritative feature index, `CATALOG.md` is its human-readable form, and `specifications/` holds one specification per catalog item. `live-observations.json` records reproducible live Wikidot corrections that override conflicting or incomplete corpus claims. Read `docs/wikidot-specifications/README.md` for the interpretation rules before relying on a specification. Direct Wikidot observations and corpus evidence with recorded provenance take precedence over local Wikijump output.
+Wikidot behavior is specified in `docs/wikidot-specifications/`. `catalog.json` is the authoritative feature index, `CATALOG.md` is its human-readable form, `conformance/` holds converted machine-readable evidence, and `specifications/` holds the specifications not yet converted. `live-observations.json` records reproducible live Wikidot corrections that override conflicting or incomplete corpus claims. Read `docs/wikidot-specifications/README.md` for the interpretation rules before relying on a specification. Direct Wikidot observations and corpus evidence with recorded provenance take precedence over local Wikijump output.
 
 `docs/glossary.md` is the canonical vocabulary. Use its Wikijump API terms for domain concepts in code, tests, issues, and documentation, keeping the Wikidot names and aliases it lists where those are what the reader needs.
 

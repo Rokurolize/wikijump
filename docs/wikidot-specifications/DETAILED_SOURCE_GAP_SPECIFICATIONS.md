@@ -8,18 +8,18 @@ This is the human-readable table of contents for the 57 features hardened in the
 
 ## data-forms
 
-- [CSS Styling](specifications/data-forms/data-forms-css-styling.md) (`data-forms-css-styling`, `documented`)
-- [The 'date' field type](specifications/data-forms/data-forms-date-field.md) (`data-forms-date-field`, `documented`)
-- [Deleting a form](specifications/data-forms/data-forms-deleting-form.md) (`data-forms-deleting-form`, `documented`)
-- [The 'file' field type](specifications/data-forms/data-forms-file-field.md) (`data-forms-file-field`, `documented`)
-- [How to create a new data form](specifications/data-forms/data-forms-howto.md) (`data-forms-howto`, `documented`)
-- [Images in Data Forms](specifications/data-forms/data-forms-images.md) (`data-forms-images`, `documented`)
-- [Links](specifications/data-forms/data-forms-links.md) (`data-forms-links`, `documented`)
-- [Styling the output of a field](specifications/data-forms/data-forms-output-style.md) (`data-forms-output-style`, `documented`)
-- [Data Forms](specifications/data-forms/data-forms-overview.md) (`data-forms-overview`, `documented`)
-- [The Pagepath concept](specifications/data-forms/data-forms-pagepath.md) (`data-forms-pagepath`, `documented`)
-- [The 'pagepath' field type](specifications/data-forms/data-forms-pagepath-field.md) (`data-forms-pagepath-field`, `documented`)
-- [YouTube and other external content](specifications/data-forms/data-forms-youtube.md) (`data-forms-youtube`, `documented`)
+- [CSS Styling](conformance/syntax-data-forms.json) (`data-forms-css-styling`, `documented`)
+- [The 'date' field type](conformance/syntax-data-forms.json) (`data-forms-date-field`, `documented`)
+- [Deleting a form](conformance/syntax-data-forms.json) (`data-forms-deleting-form`, `documented`)
+- [The 'file' field type](conformance/syntax-data-forms.json) (`data-forms-file-field`, `documented`)
+- [How to create a new data form](conformance/syntax-data-forms.json) (`data-forms-howto`, `documented`)
+- [Images in Data Forms](conformance/syntax-data-forms.json) (`data-forms-images`, `documented`)
+- [Links](conformance/syntax-data-forms.json) (`data-forms-links`, `documented`)
+- [Styling the output of a field](conformance/syntax-data-forms.json) (`data-forms-output-style`, `documented`)
+- [Data Forms](conformance/syntax-data-forms.json) (`data-forms-overview`, `documented`)
+- [The Pagepath concept](conformance/syntax-data-forms.json) (`data-forms-pagepath`, `documented`)
+- [The 'pagepath' field type](conformance/syntax-data-forms.json) (`data-forms-pagepath-field`, `documented`)
+- [YouTube and other external content](conformance/syntax-data-forms.json) (`data-forms-youtube`, `documented`)
 
 ## module
 
@@ -69,8 +69,8 @@ This is the human-readable table of contents for the 57 features hardened in the
 
 ## wiki-syntax
 
-- [Embedding media syntax](specifications/wiki-syntax/syntax-embedding.md) (`syntax-embedding`, `documented`)
-- [Embedding code from other sites syntax](specifications/wiki-syntax/syntax-embedding-code.md) (`syntax-embedding-code`, `documented`)
-- [Foldable List syntax](specifications/wiki-syntax/syntax-foldable-list.md) (`syntax-foldable-list`, `documented`)
-- [Links syntax](specifications/wiki-syntax/syntax-links.md) (`syntax-links`, `documented`)
-- [Social Bookmarking syntax](specifications/wiki-syntax/syntax-social-bookmarking.md) (`syntax-social-bookmarking`, `documented`)
+- [Embedding media syntax](conformance/syntax-data-forms.json) (`syntax-embedding`, `documented`)
+- [Embedding code from other sites syntax](conformance/syntax-data-forms.json) (`syntax-embedding-code`, `documented`)
+- [Foldable List syntax](conformance/syntax-data-forms.json) (`syntax-foldable-list`, `documented`)
+- [Links syntax](conformance/syntax-data-forms.json) (`syntax-links`, `documented`)
+- [Social Bookmarking syntax](conformance/syntax-data-forms.json) (`syntax-social-bookmarking`, `documented`)

@@ -410,7 +410,7 @@
       "title": "The 'checkbox' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-checkbox-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-checkbox-field",
       "summary": "Implement the documented data-form capability “The 'checkbox' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -436,7 +436,7 @@
       "title": "Creating a new page",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-creating-new-page.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-creating-new-page",
       "summary": "Implement the documented data-form capability “Creating a new page”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -468,7 +468,7 @@
       "title": "CSS Styling",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-css-styling.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-css-styling",
       "summary": "Implement the documented data-form capability “CSS Styling”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -492,7 +492,7 @@
       "title": "Using the data in ListPages modules",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-dataforms-and-listpages.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-dataforms-and-listpages",
       "summary": "Implement the documented data-form capability “Using the data in ListPages modules”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -521,7 +521,7 @@
       "title": "The 'date' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-date-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-date-field",
       "summary": "Implement the documented data-form capability “The 'date' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -545,7 +545,7 @@
       "title": "Deleting a form",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-deleting-form.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-deleting-form",
       "summary": "Implement the documented data-form capability “Deleting a form”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -571,7 +571,7 @@
       "title": "Displaying the results",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-displaying.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-displaying",
       "summary": "Implement the documented data-form capability “Displaying the results”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -599,7 +599,7 @@
       "title": "Field Properties",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-field-properties.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-field-properties",
       "summary": "Implement the documented data-form capability “Field Properties”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -628,7 +628,7 @@
       "title": "The 'file' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-file-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-file-field",
       "summary": "Implement the documented data-form capability “The 'file' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -652,7 +652,7 @@
       "title": "The 'hidden' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-hidden-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-hidden-field",
       "summary": "Implement the documented data-form capability “The 'hidden' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -678,7 +678,7 @@
       "title": "Hints & Tips",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-hints.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-hints",
       "summary": "Implement the documented data-form capability “Hints & Tips”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -707,7 +707,7 @@
       "title": "How to create a new data form",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-howto.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-howto",
       "summary": "Implement the documented data-form capability “How to create a new data form”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -734,7 +734,7 @@
       "title": "Images in Data Forms",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-images.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-images",
       "summary": "Implement the documented data-form capability “Images in Data Forms”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -758,7 +758,7 @@
       "title": "Links",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-links.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-links",
       "summary": "Implement the documented data-form capability “Links”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -782,7 +782,7 @@
       "title": "Styling the output of a field",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-output-style.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-output-style",
       "summary": "Implement the documented data-form capability “Styling the output of a field”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -806,7 +806,7 @@
       "title": "Data Forms",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-overview.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-overview",
       "summary": "Support structured page data defined by category templates and exposed through Wikidot create, edit, display, and query flows.",
       "source_count": 3,
       "sources": [
@@ -846,7 +846,7 @@
       "title": "The Pagepath concept",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-pagepath.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-pagepath",
       "summary": "Implement the documented data-form capability “The Pagepath concept”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -870,7 +870,7 @@
       "title": "The 'pagepath' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-pagepath-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-pagepath-field",
       "summary": "Implement the documented data-form capability “The 'pagepath' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -894,7 +894,7 @@
       "title": "The 'password' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-password-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-password-field",
       "summary": "Implement the documented data-form capability “The 'password' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -918,7 +918,7 @@
       "title": "The 'select' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-select-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-select-field",
       "summary": "Implement the documented data-form capability “The 'select' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -945,7 +945,7 @@
       "title": "Selecting & Sorting by Data Form fields",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-selecting-and-sorting.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-selecting-and-sorting",
       "summary": "Implement the documented data-form capability “Selecting & Sorting by Data Form fields”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -971,7 +971,7 @@
       "title": "The 'static' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-static-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-static-field",
       "summary": "Implement the documented data-form capability “The 'static' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -995,7 +995,7 @@
       "title": "Tags",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-tags.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-tags",
       "summary": "Implement the documented data-form capability “Tags”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -1021,7 +1021,7 @@
       "title": "The 'text' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-text-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-text-field",
       "summary": "Implement the documented data-form capability “The 'text' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -1048,7 +1048,7 @@
       "title": "The 'url' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-url-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-url-field",
       "summary": "Implement the documented data-form capability “The 'url' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -1072,7 +1072,7 @@
       "title": "The 'wiki' field type",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-wiki-field.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-wiki-field",
       "summary": "Implement the documented data-form capability “The 'wiki' field type”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -1098,7 +1098,7 @@
       "title": "YouTube and other external content",
       "category": "data-forms",
       "documentation_status": "documented",
-      "specification": "specifications/data-forms/data-forms-youtube.md",
+      "specification": "conformance/syntax-data-forms.json#data-forms-youtube",
       "summary": "Implement the documented data-form capability “YouTube and other external content”, including its template syntax, storage meaning, editing behavior, display variables, validation, and integrations.",
       "source_count": 1,
       "sources": [
@@ -4755,7 +4755,7 @@
       "title": "Attached files syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-attachment.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-attachment",
       "summary": "Parse and render Wikidot's documented attached files syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -4779,7 +4779,7 @@
       "title": "Bibliography syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-bibliography.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-bibliography",
       "summary": "Parse and render Wikidot's documented bibliography syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -4803,7 +4803,7 @@
       "title": "Block Formatting Elements syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-block-formatting-elements.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-block-formatting-elements",
       "summary": "Parse and render Wikidot's documented block formatting elements syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -4827,7 +4827,7 @@
       "title": "Block Quotes syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-block-quotes.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-block-quotes",
       "summary": "Parse and render Wikidot's documented block quotes syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -4851,7 +4851,7 @@
       "title": "Standalone buttons for page options syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-buttons.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-buttons",
       "summary": "Parse and render Wikidot's documented standalone buttons for page options syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -4875,7 +4875,7 @@
       "title": "Code Blocks syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-code-blocks.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-code-blocks",
       "summary": "Parse and render Wikidot's documented code blocks syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -4899,7 +4899,7 @@
       "title": "Collapsible Blocks syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-collapsible-blocks.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-collapsible-blocks",
       "summary": "Parse and render Wikidot's documented collapsible blocks syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -4923,7 +4923,7 @@
       "title": "Comments syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-comments.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-comments",
       "summary": "Parse and render Wikidot's documented comments syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -4949,7 +4949,7 @@
       "title": "Date syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-date.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-date",
       "summary": "Parse and render Wikidot's documented date syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -4973,7 +4973,7 @@
       "title": "Definition Lists syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-definition-lists.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-definition-lists",
       "summary": "Parse and render Wikidot's documented definition lists syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -4997,7 +4997,7 @@
       "title": "Embedding media syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-embedding.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-embedding",
       "summary": "Parse and render Wikidot's documented embedding media syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 2,
       "sources": [
@@ -5028,7 +5028,7 @@
       "title": "Embedding code from other sites syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-embedding-code.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-embedding-code",
       "summary": "Parse and render Wikidot's documented embedding code from other sites syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 2,
       "sources": [
@@ -5059,7 +5059,7 @@
       "title": "Foldable List syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-foldable-list.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-foldable-list",
       "summary": "Parse and render Wikidot's documented foldable list syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5083,7 +5083,7 @@
       "title": "Footnotes syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-footnotes.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-footnotes",
       "summary": "Parse and render Wikidot's documented footnotes syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5107,7 +5107,7 @@
       "title": "Headings syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-headings.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-headings",
       "summary": "Parse and render Wikidot's documented headings syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5133,7 +5133,7 @@
       "title": "Horizontal Rules syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-horizontal-rules.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-horizontal-rules",
       "summary": "Parse and render Wikidot's documented horizontal rules syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 2,
       "sources": [
@@ -5166,7 +5166,7 @@
       "title": "Html Blocks syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-html-blocks.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-html-blocks",
       "summary": "Parse and render Wikidot's documented html blocks syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5194,7 +5194,7 @@
       "title": "Iftags syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-iftags.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-iftags",
       "summary": "Parse and render Wikidot's documented iftags syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5218,7 +5218,7 @@
       "title": "Images syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-images.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-images",
       "summary": "Parse and render Wikidot's documented images syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5245,7 +5245,7 @@
       "title": "Include syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-include.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-include",
       "summary": "Parse and render Wikidot's documented include syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5269,7 +5269,7 @@
       "title": "Inline Formatting syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-inline-formatting.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-inline-formatting",
       "summary": "Parse and render Wikidot's documented inline formatting syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5295,7 +5295,7 @@
       "title": "Layout elements syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-layout.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-layout",
       "summary": "Parse and render Wikidot's documented layout elements syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5319,7 +5319,7 @@
       "title": "Links syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-links.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-links",
       "summary": "Parse and render Wikidot's documented links syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5345,7 +5345,7 @@
       "title": "Lists syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-lists.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-lists",
       "summary": "Parse and render Wikidot's documented lists syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5369,7 +5369,7 @@
       "title": "Literal Text syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-literal-text.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-literal-text",
       "summary": "Parse and render Wikidot's documented literal text syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5395,7 +5395,7 @@
       "title": "Math syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-math.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-math",
       "summary": "Parse and render Wikidot's documented math syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5419,7 +5419,7 @@
       "title": "Notes syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-notes.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-notes",
       "summary": "Parse and render Wikidot's documented notes syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5443,7 +5443,7 @@
       "title": "Paragraphs and newlines syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-paragraphs-and-newline.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-paragraphs-and-newline",
       "summary": "Parse and render Wikidot's documented paragraphs and newlines syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5467,7 +5467,7 @@
       "title": "Social Bookmarking syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-social-bookmarking.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-social-bookmarking",
       "summary": "Parse and render Wikidot's documented social bookmarking syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5491,7 +5491,7 @@
       "title": "Table Of Contents syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-table-of-contents.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-table-of-contents",
       "summary": "Parse and render Wikidot's documented table of contents syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5515,7 +5515,7 @@
       "title": "Tables syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-tables.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-tables",
       "summary": "Parse and render Wikidot's documented tables syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5539,7 +5539,7 @@
       "title": "Button for tag update syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-tag-buttons.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-tag-buttons",
       "summary": "Parse and render Wikidot's documented button for tag update syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5563,7 +5563,7 @@
       "title": "Text Size syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-text-size.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-text-size",
       "summary": "Parse and render Wikidot's documented text size syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5587,7 +5587,7 @@
       "title": "Typography syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-typography.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-typography",
       "summary": "Parse and render Wikidot's documented typography syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5615,7 +5615,7 @@
       "title": "Universal Escaping syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-universal-escaping.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-universal-escaping",
       "summary": "Parse and render Wikidot's documented universal escaping syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
@@ -5639,7 +5639,7 @@
       "title": "Users syntax",
       "category": "wiki-syntax",
       "documentation_status": "documented",
-      "specification": "specifications/wiki-syntax/syntax-users.md",
+      "specification": "conformance/syntax-data-forms.json#syntax-users",
       "summary": "Parse and render Wikidot's documented users syntax, including every documented form, option, output rule, and limitation.",
       "source_count": 1,
       "sources": [
