@@ -90,6 +90,25 @@ const importedTargets = [
   }
 ]
 
+const seekGullImportedTarget = {
+  user_id: 9762095,
+  user_type: "wikidot",
+  created_at: "2025-07-07T18:13:00Z",
+  fetched_at: "2026-10-07T00:00:00Z",
+  is_deleted: false,
+  name: "SeekGull",
+  slug: "seekgull",
+  avatar_s3_hash: null,
+  real_name: "Martin",
+  gender: "male",
+  birthday: "1980-01-02",
+  location: "Unrendered location marker",
+  biography: "Unrendered biography marker",
+  website: "scp-wiki.wikidot.com/seekgull",
+  karma: 4,
+  is_pro: false
+}
+
 test("UserInfo SSR presents evidenced regular accounts as Wikidot free accounts and omits the field for missing targets", async () => {
   for (const user of foundTargets) {
     const data = await loadWikidotUserInfo({
@@ -138,6 +157,94 @@ test("UserInfo projects imported free accounts and the observed none/high karma 
   }
 })
 
+test("UserInfo presents evidence-backed imported public profile fields and very high karma", async () => {
+  const data = (await loadWikidotUserInfo({
+    siteId: 7,
+    locales: ["en"],
+    target: seekGullImportedTarget.slug,
+    userView: async () =>
+      ({ type: "user_found", data: { user: seekGullImportedTarget } }) as any
+  })) as UserInfoFound
+  const body = render(userInfoPage, { props: { data } }).body
+
+  assert.equal(data.user.realName, "Martin")
+  assert.equal(data.user.gender, "male")
+  assert.equal(data.user.website, "scp-wiki.wikidot.com/seekgull")
+  assert.equal(data.user.websiteHref, "https://scp-wiki.wikidot.com/seekgull")
+  assert.equal(data.user.karmaLevel, "very high")
+  assert.match(body, /<dt>Real name:<\/dt>\s*<dd>Martin<\/dd>/u)
+  assert.match(body, /<dt>Gender:<\/dt>\s*<dd>male<\/dd>/u)
+  assert.match(
+    body,
+    /<dt>Website:<\/dt>\s*<dd><a href="https:\/\/scp-wiki\.wikidot\.com\/seekgull">scp-wiki\.wikidot\.com\/seekgull<\/a><\/dd>/u
+  )
+  assert.match(body, /<dt>Karma level:<\/dt>\s*<dd>very high<\/dd>/u)
+  assert.match(body, /<dt>Account type:<\/dt>\s*<dd>free<\/dd>/u)
+
+  const labelOrder = [
+    "Real name:",
+    "Gender:",
+    "Website:",
+    "Wikidot user since:",
+    "Account type:",
+    "Karma level:"
+  ].map((label) => body.indexOf(label))
+  assert.ok(labelOrder.every((index) => index >= 0))
+  assert.deepEqual(
+    labelOrder,
+    [...labelOrder].sort((first, second) => first - second)
+  )
+
+  assert.equal(JSON.stringify(data).includes("Unrendered"), false)
+  assert.equal(JSON.stringify(data).includes("1980-01-02"), false)
+  assert.doesNotMatch(body, /Unrendered|1980-01-02|Birthday:|Location:|Biography:/u)
+})
+
+test("UserInfo preserves an evidenced explicit-http imported website link", async () => {
+  const user = {
+    ...seekGullImportedTarget,
+    website: "http://sz-wiki.wikidot.com"
+  }
+  const data = (await loadWikidotUserInfo({
+    siteId: 7,
+    locales: ["en"],
+    target: user.slug,
+    userView: async () => ({ type: "user_found", data: { user } }) as any
+  })) as UserInfoFound
+  const body = render(userInfoPage, { props: { data } }).body
+
+  assert.equal(data.user.websiteHref, "http://sz-wiki.wikidot.com")
+  assert.match(
+    body,
+    /<dd><a href="http:\/\/sz-wiki\.wikidot\.com">http:\/\/sz-wiki\.wikidot\.com<\/a><\/dd>/u
+  )
+})
+
+test("UserInfo omits empty and tombstone imported profile fields", async () => {
+  for (const user of [
+    {
+      ...seekGullImportedTarget,
+      real_name: "",
+      gender: "  ",
+      website: ""
+    },
+    { ...seekGullImportedTarget, is_deleted: true }
+  ]) {
+    const data = (await loadWikidotUserInfo({
+      siteId: 7,
+      locales: ["en"],
+      target: user.slug,
+      userView: async () => ({ type: "user_found", data: { user } }) as any
+    })) as UserInfoFound
+    const body = render(userInfoPage, { props: { data } }).body
+
+    assert.equal("realName" in data.user, false)
+    assert.equal("gender" in data.user, false)
+    assert.equal("website" in data.user, false)
+    assert.doesNotMatch(body, /Real name:|Gender:|Website:|Martin|male|seekgull<\/dd>/u)
+  }
+})
+
 test("UserInfo keeps an imported Pro profile without inventing an account-type label", async () => {
   const user = { ...importedTargets[1], is_pro: true }
   const data = (await loadWikidotUserInfo({
@@ -156,7 +263,7 @@ test("UserInfo keeps an imported Pro profile without inventing an account-type l
 })
 
 test("UserInfo omits unobserved imported karma labels", async () => {
-  for (const karma of [1, 2, 4, 5]) {
+  for (const karma of [1, 2, 5]) {
     const user = { ...importedTargets[0], karma }
     const data = (await loadWikidotUserInfo({
       siteId: 7,

@@ -146,6 +146,21 @@
       <div id="user-info-area">
         <div class="profile-box">
           <dl class="dl-horizontal">
+            {#if data.user.realName}
+              <dt>Real name:</dt>
+              <dd>{data.user.realName}</dd>
+            {/if}
+
+            {#if data.user.gender}
+              <dt>Gender:</dt>
+              <dd>{data.user.gender}</dd>
+            {/if}
+
+            {#if data.user.website && data.user.websiteHref}
+              <dt>Website:</dt>
+              <dd><a href={data.user.websiteHref}>{data.user.website}</a></dd>
+            {/if}
+
             <dt>Wikidot user since:</dt>
             <dd><span class="odate">{data.user.createdAt}</span></dd>
 
