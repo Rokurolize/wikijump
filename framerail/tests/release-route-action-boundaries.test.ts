@@ -21,10 +21,10 @@ before(async () => {
     raty: await vite.ssrLoadModule(
       "/src/routes/(app)/common--images/jquery-raty/[asset]/+server.ts"
     ),
-    admin: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/admin/+page.server.ts"),
-    login: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/login/+page.server.ts"),
+    admin: await vite.ssrLoadModule("/src/routes/(native)/[x+2d]/admin/+page.server.ts"),
+    login: await vite.ssrLoadModule("/src/routes/(native)/[x+2d]/login/+page.server.ts"),
     register: await vite.ssrLoadModule(
-      "/src/routes/(app)/[x+2d]/register/+page.server.ts"
+      "/src/routes/(native)/[x+2d]/register/+page.server.ts"
     ),
     rootPage: await vite.ssrLoadModule("/src/routes/(app)/+page.server.ts"),
     slugPage: await vite.ssrLoadModule(

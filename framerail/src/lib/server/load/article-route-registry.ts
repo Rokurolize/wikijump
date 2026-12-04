@@ -7,7 +7,7 @@ export interface ArticleRouteEntry {
 export const ARTICLE_ROUTE_REGISTRY: readonly ArticleRouteEntry[] = [
   { id: "/(app)", preload: true, anonymousCache: true },
   { id: "/(app)/[slug]/[...extra]", preload: true, anonymousCache: true },
-  { id: "/(app)/[x+2d]/user/[slug]", preload: true, anonymousCache: false }
+  { id: "/(native)/[x+2d]/user/[slug]", preload: true, anonymousCache: false }
 ]
 
 export const PAGE_ROUTES_WITH_ARTICLE_PRELOAD = new Set(

@@ -31,10 +31,10 @@ before(async () => {
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   registerRoute = await vite.ssrLoadModule(
-    "/src/routes/(app)/[x+2d]/register/+page.server.ts"
+    "/src/routes/(native)/[x+2d]/register/+page.server.ts"
   )
   ;({ default: registerPage } = await vite.ssrLoadModule(
-    "/src/routes/(app)/[x+2d]/register/+page.svelte"
+    "/src/routes/(native)/[x+2d]/register/+page.svelte"
   ))
   originalClientRequest = client.request
 })

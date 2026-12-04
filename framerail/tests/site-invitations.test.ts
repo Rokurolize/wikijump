@@ -71,13 +71,13 @@ before(async () => {
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   originalClientRequest = client.request
   ;({ actions, load } = await vite.ssrLoadModule(
-    "/src/routes/(app)/[x+2d]/admin/invitations/+page.server.ts"
+    "/src/routes/(native)/[x+2d]/admin/invitations/+page.server.ts"
   ))
   ;({ default: invitationsPage } = await vite.ssrLoadModule(
-    "/src/routes/(app)/[x+2d]/admin/invitations/+page.svelte"
+    "/src/routes/(native)/[x+2d]/admin/invitations/+page.svelte"
   ))
   ;({ default: invitationsSettings } = await vite.ssrLoadModule(
-    "/src/routes/(app)/[x+2d]/admin/InvitationsSettings.svelte"
+    "/src/routes/(native)/[x+2d]/admin/InvitationsSettings.svelte"
   ))
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
 })

@@ -119,10 +119,6 @@
   }
 
   function resolveCurrentLayout() {
-    if (page.route.id?.startsWith("/(app)/[x+2d]/")) {
-      return Layout.WIKIJUMP
-    }
-
     return resolveShellLayout(resolveCanonicalViewData(page.error, page.data)) as Layout
   }
 

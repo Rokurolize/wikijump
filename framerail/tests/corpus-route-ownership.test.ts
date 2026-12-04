@@ -26,6 +26,6 @@ test("corpus page slugs own the root about and forum routes", async () => {
 })
 
 test("platform information remains available under the reserved application prefix", async () => {
-  assert.equal(await exists("(app)/[x+2d]/about/+page.svelte"), true)
-  assert.equal(await exists("(app)/[x+2d]/about/+page.server.ts"), true)
+  assert.equal(await exists("(native)/[x+2d]/about/+page.svelte"), true)
+  assert.equal(await exists("(native)/[x+2d]/about/+page.server.ts"), true)
 })

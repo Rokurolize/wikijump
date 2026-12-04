@@ -12,13 +12,13 @@ const siteHeaders = {
 }
 
 const accountTemplates = [
-  "src/routes/(app)/[x+2d]/register/+page.svelte",
-  "src/routes/(app)/[x+2d]/login/+page.svelte",
-  "src/routes/(app)/[x+2d]/settings/+page.svelte",
-  "src/routes/(app)/[x+2d]/user/+page.svelte",
-  "src/routes/(app)/[x+2d]/user/[slug]/PageView.svelte",
-  "src/routes/(app)/[x+2d]/user/+error.svelte",
-  "src/routes/(app)/[x+2d]/admin/+error.svelte"
+  "src/routes/(native)/[x+2d]/register/+page.svelte",
+  "src/routes/(native)/[x+2d]/login/+page.svelte",
+  "src/routes/(native)/[x+2d]/settings/+page.svelte",
+  "src/routes/(native)/[x+2d]/user/+page.svelte",
+  "src/routes/(native)/[x+2d]/user/[slug]/PageView.svelte",
+  "src/routes/(native)/[x+2d]/user/+error.svelte",
+  "src/routes/(native)/[x+2d]/admin/+error.svelte"
 ]
 
 let previousWorkingDirectory: any
@@ -36,10 +36,10 @@ before(async () => {
   originalClientRequest = client.request
   routes = {
     register: await vite.ssrLoadModule(
-      "/src/routes/(app)/[x+2d]/register/+page.server.ts"
+      "/src/routes/(native)/[x+2d]/register/+page.server.ts"
     ),
-    user: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/user/+page.server.ts"),
-    admin: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/admin/+page.server.ts")
+    user: await vite.ssrLoadModule("/src/routes/(native)/[x+2d]/user/+page.server.ts"),
+    admin: await vite.ssrLoadModule("/src/routes/(native)/[x+2d]/admin/+page.server.ts")
   }
 })
 

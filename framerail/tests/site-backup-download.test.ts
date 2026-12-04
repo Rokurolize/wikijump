@@ -110,7 +110,7 @@ before(async () => {
 
   vite = await createTestViteServer()
   ;({ default: backupComponent } = await vite.ssrLoadModule(
-    "/src/routes/(app)/[x+2d]/admin/BackupSettings.svelte"
+    "/src/routes/(native)/[x+2d]/admin/BackupSettings.svelte"
   ))
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
 
