@@ -191,10 +191,6 @@ impl DraftRecipients {
             && self.carbon_copy.is_empty()
             && self.blind_carbon_copy.is_empty()
     }
-
-    pub fn only_has(&self, user_id: i64) -> bool {
-        self.iter().filter(|id| *id != user_id).count() == 0
-    }
 }
 
 #[test]
@@ -216,7 +212,6 @@ fn recipients() {
         "Recipient length does not match expected",
     );
     assert!(!recipients.is_empty(), "Recipient is_empty reports true");
-    assert!(!recipients.only_has(10), "Recipient only_has reports true");
 }
 
 #[test]
@@ -238,26 +233,4 @@ fn recipients_empty() {
         "Recipient length does not match expected",
     );
     assert!(recipients.is_empty(), "Recipient is_empty reports false");
-}
-
-#[test]
-fn recipients_only() {
-    let recipients = DraftRecipients {
-        regular: vec![],
-        carbon_copy: vec![1],
-        blind_carbon_copy: vec![1],
-    };
-
-    assert_eq!(
-        recipients.iter().collect::<Vec<_>>(),
-        vec![1, 1],
-        "Recipient iterator does not match expected",
-    );
-    assert_eq!(
-        recipients.len(),
-        2,
-        "Recipient length does not match expected",
-    );
-    assert!(!recipients.is_empty(), "Recipient is_empty reports true");
-    assert!(recipients.only_has(1), "Recipient only_has reports false");
 }

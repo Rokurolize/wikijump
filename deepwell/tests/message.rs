@@ -52,7 +52,7 @@ fn draft_params(subject: &str, wikitext: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn self_only_message_marks_its_sender_row_as_self_without_outbox() {
+async fn self_only_message_has_unread_inbox_and_sent_state() {
     let mut runner = TestRunner::setup().await;
     runner.set_request_context(RequestContext {
         user_id: Some(ADMIN_USER_ID),
@@ -88,9 +88,33 @@ async fn self_only_message_marks_its_sender_row_as_self_without_outbox() {
     assert_eq!(messages.len(), 1);
     let sender_message = &messages[0];
     assert_eq!(sender_message.user_id, ADMIN_USER_ID);
-    assert!(!sender_message.flag_inbox);
-    assert!(!sender_message.flag_outbox);
+    assert!(sender_message.flag_inbox);
+    assert!(sender_message.flag_outbox);
     assert!(sender_message.flag_self);
+    assert!(!sender_message.flag_read);
+
+    let inbox = run_endpoint!(
+        runner,
+        message_inbox_list,
+        json!({"offset": 0, "limit": 10}),
+    );
+    let inbox_message = inbox
+        .messages
+        .iter()
+        .find(|message| message.record_id == record.external_id)
+        .expect("self recipient should see the record in the inbox");
+    assert!(inbox_message.flag_inbox);
+    assert!(!inbox_message.flag_read);
+
+    let sent =
+        run_endpoint!(runner, message_sent_list, json!({"offset": 0, "limit": 10}),);
+    let sent_message = sent
+        .messages
+        .iter()
+        .find(|message| message.record_id == record.external_id)
+        .expect("self sender should see the record in the sent list");
+    assert!(sent_message.flag_outbox);
+    assert!(sent_message.flag_self);
 
     let recipients = MessageRecipientTable::find()
         .filter(message_recipient::Column::RecordId.eq(&record.external_id))
@@ -142,7 +166,7 @@ async fn self_and_other_message_marks_sender_as_self_and_outbox() {
         .iter()
         .find(|message| message.user_id == ADMIN_USER_ID)
         .unwrap();
-    assert!(!sender_message.flag_inbox);
+    assert!(sender_message.flag_inbox);
     assert!(sender_message.flag_outbox);
     assert!(sender_message.flag_self);
 
@@ -240,7 +264,7 @@ async fn message_draft_mutations_do_not_reveal_foreign_drafts() {
     assert_indistinguishable!(
         message_draft_send,
         json!({"message_draft_id": sendable.external_id, "ip_address": "127.0.0.10"}),
-        json!({"message_draft_id": ABSENT_DRAFT_ID}),
+        json!({"message_draft_id": ABSENT_DRAFT_ID, "ip_address": "127.0.0.10"}),
         deepwell::error::ErrorType::MessageDraftNotFound,
     );
 
@@ -260,7 +284,7 @@ async fn message_draft_mutations_do_not_reveal_foreign_drafts() {
     assert_indistinguishable!(
         message_draft_send,
         json!({"message_draft_id": sendable.external_id, "ip_address": "127.0.0.10"}),
-        json!({"message_draft_id": ABSENT_DRAFT_ID}),
+        json!({"message_draft_id": ABSENT_DRAFT_ID, "ip_address": "127.0.0.10"}),
         deepwell::error::ErrorType::NotAuthenticated,
     );
 
@@ -647,6 +671,7 @@ async fn message_read_views_list_owned_messages_and_hide_foreign_records() {
     );
     assert!(sender_view.body_html.contains("<strong>body</strong>"));
     assert_eq!(sender_view.summary.subject, "Readable subject");
+    assert!(!sender_view.summary.flag_read);
 
     runner.set_request_context(RequestContext {
         user_id: Some(SAMPLE_USER_ID),
@@ -671,7 +696,16 @@ async fn message_read_views_list_owned_messages_and_hide_foreign_records() {
         json!({"record_id": record.external_id}),
     );
     assert_eq!(recipient_view.summary.record_id, record.external_id);
-    assert!(!recipient_view.summary.flag_read);
+    assert!(recipient_view.summary.flag_read);
+
+    let recipient_row = MessageService::get_message(
+        runner.context(),
+        &record.external_id,
+        SAMPLE_USER_ID,
+    )
+    .await
+    .unwrap();
+    assert!(recipient_row.flag_read);
 
     runner.set_request_context(RequestContext {
         user_id: Some(UNRELATED_USER_ID),
@@ -756,4 +790,222 @@ async fn message_draft_read_views_do_not_reveal_foreign_drafts() {
             .iter()
             .all(|listed| listed.message_draft_id != draft.external_id),
     );
+}
+
+#[tokio::test]
+async fn inbox_open_marks_only_that_recipient_row_read() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let mut records = Vec::new();
+    for subject in ["Read state first", "Read state second"] {
+        let draft = run_endpoint!(
+            runner,
+            message_draft_create,
+            draft_params(subject, "Read-state body"),
+        );
+        let record = run_endpoint!(
+            runner,
+            message_draft_send,
+            json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+        );
+        records.push(record);
+    }
+    let first_id = records[0].external_id.clone();
+    let second_id = records[1].external_id.clone();
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(SAMPLE_USER_ID),
+        ..Default::default()
+    });
+    for _ in 0..2 {
+        let inbox = run_endpoint!(
+            runner,
+            message_inbox_list,
+            json!({"offset": 0, "limit": 10}),
+        );
+        for record_id in [&first_id, &second_id] {
+            let message = inbox
+                .messages
+                .iter()
+                .find(|message| message.record_id == *record_id)
+                .expect("recipient should see both records in the inbox");
+            assert!(!message.flag_read);
+        }
+    }
+
+    let opened =
+        run_endpoint!(runner, message_get, json!({"record_id": first_id.as_str()}),);
+    assert!(opened.summary.flag_read);
+    let reopened =
+        run_endpoint!(runner, message_get, json!({"record_id": first_id.as_str()}),);
+    assert!(reopened.summary.flag_read);
+
+    let inbox = run_endpoint!(
+        runner,
+        message_inbox_list,
+        json!({"offset": 0, "limit": 10}),
+    );
+    let first = inbox
+        .messages
+        .iter()
+        .find(|message| message.record_id == first_id)
+        .unwrap();
+    let second = inbox
+        .messages
+        .iter()
+        .find(|message| message.record_id == second_id)
+        .unwrap();
+    assert!(first.flag_read);
+    assert!(!second.flag_read);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let sender_view =
+        run_endpoint!(runner, message_get, json!({"record_id": first_id.as_str()}),);
+    assert!(sender_view.summary.flag_outbox);
+    assert!(!sender_view.summary.flag_read);
+
+    let sender_row =
+        MessageService::get_message(runner.context(), &first_id, ADMIN_USER_ID)
+            .await
+            .unwrap();
+    assert!(!sender_row.flag_read);
+    let second_recipient_row =
+        MessageService::get_message(runner.context(), &second_id, SAMPLE_USER_ID)
+            .await
+            .unwrap();
+    assert!(!second_recipient_row.flag_read);
+}
+
+#[tokio::test]
+async fn message_read_state_mutations_are_owner_inbox_scoped_and_idempotent() {
+    const UNRELATED_USER_ID: i64 = -6;
+    const ABSENT_MESSAGE_ID: &str = "c00000000000000000000000";
+
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params("Mutable read state", "Mutable read-state body"),
+    );
+    let record = run_endpoint!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+    let record_id = record.external_id.clone();
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(SAMPLE_USER_ID),
+        ..Default::default()
+    });
+    for _ in 0..2 {
+        run_endpoint!(
+            runner,
+            message_mark_read,
+            json!({"record_id": record_id.as_str()}),
+        );
+    }
+    let recipient_row =
+        MessageService::get_message(runner.context(), &record_id, SAMPLE_USER_ID)
+            .await
+            .unwrap();
+    assert!(recipient_row.flag_read);
+
+    for _ in 0..2 {
+        run_endpoint!(
+            runner,
+            message_mark_unread,
+            json!({"record_id": record_id.as_str()}),
+        );
+    }
+    let recipient_row =
+        MessageService::get_message(runner.context(), &record_id, SAMPLE_USER_ID)
+            .await
+            .unwrap();
+    assert!(!recipient_row.flag_read);
+
+    let expected_not_found = (
+        deepwell::error::ErrorType::MessageNotFound.code(),
+        deepwell::error::ErrorType::MessageNotFound
+            .summary()
+            .to_owned(),
+    );
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    for endpoint in ["read", "unread"] {
+        let error = if endpoint == "read" {
+            run_endpoint_err!(
+                runner,
+                message_mark_read,
+                json!({"record_id": record_id.as_str()}),
+            )
+        } else {
+            run_endpoint_err!(
+                runner,
+                message_mark_unread,
+                json!({"record_id": record_id.as_str()}),
+            )
+        };
+        assert_eq!(public_error(error), expected_not_found.clone());
+    }
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(UNRELATED_USER_ID),
+        ..Default::default()
+    });
+    for endpoint in ["read", "unread"] {
+        let foreign_error = if endpoint == "read" {
+            run_endpoint_err!(
+                runner,
+                message_mark_read,
+                json!({"record_id": record_id.as_str()}),
+            )
+        } else {
+            run_endpoint_err!(
+                runner,
+                message_mark_unread,
+                json!({"record_id": record_id.as_str()}),
+            )
+        };
+        let absent_error = if endpoint == "read" {
+            run_endpoint_err!(
+                runner,
+                message_mark_read,
+                json!({"record_id": ABSENT_MESSAGE_ID}),
+            )
+        } else {
+            run_endpoint_err!(
+                runner,
+                message_mark_unread,
+                json!({"record_id": ABSENT_MESSAGE_ID}),
+            )
+        };
+        let foreign_public_error = public_error(foreign_error);
+        assert_eq!(foreign_public_error, expected_not_found.clone());
+        assert_eq!(foreign_public_error, public_error(absent_error));
+    }
+
+    let recipient_row =
+        MessageService::get_message(runner.context(), &record_id, SAMPLE_USER_ID)
+            .await
+            .unwrap();
+    assert!(!recipient_row.flag_read);
+    let sender_row =
+        MessageService::get_message(runner.context(), &record_id, ADMIN_USER_ID)
+            .await
+            .unwrap();
+    assert!(!sender_row.flag_read);
 }

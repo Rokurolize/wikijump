@@ -1,5 +1,7 @@
 import {
   loadMessageList,
+  messageMarkReadAction,
+  messageMarkUnreadAction,
   siteBlockCreateAction,
   siteBlockRemoveAction
 } from "$lib/server/load/messages"
@@ -12,6 +14,8 @@ export async function load({ parent, locals }) {
 }
 
 export const actions = {
+  markRead: messageMarkReadAction,
+  markUnread: messageMarkUnreadAction,
   blockSite: siteBlockCreateAction,
   unblockSite: siteBlockRemoveAction
 }

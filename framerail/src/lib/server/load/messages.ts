@@ -6,6 +6,8 @@ import {
   messageDraftGet,
   messageDraftSend,
   messageGet,
+  messageMarkRead,
+  messageMarkUnread,
   messageDraftList,
   messageInboxList,
   messageSentList
@@ -59,6 +61,8 @@ export const privateMessageKeys = {
   "private-messages.back": {},
   "private-messages.unread": {},
   "private-messages.read": {},
+  "private-messages.mark-unread": {},
+  "private-messages.mark-read": {},
   "private-messages.inbox-empty": {},
   "private-messages.sent-empty": {},
   "private-messages.drafts-empty": {},
@@ -332,6 +336,39 @@ export async function messageSendDraftAction(event: RequestEvent) {
     return failForActionError(error, prepared.values, 400)
   }
   redirect(303, `/-/messages/${record.external_id}`)
+}
+
+async function messageSetReadStateAction(
+  { request, cookies, locals }: RequestEvent,
+  read: boolean
+) {
+  const formData = await request.formData()
+  const recordId = String(formData.get("recordId") ?? "")
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) return failForMissingSession()
+
+  try {
+    requireActionSession(await authGetSession(sessionToken))
+    if (read) {
+      await messageMarkRead(recordId, getRequestContext(locals))
+    } else {
+      await messageMarkUnread(recordId, getRequestContext(locals))
+    }
+  } catch (error) {
+    if (isMessageNotFoundError(error)) {
+      return fail(404, { errorKey: "private-messages.missing" })
+    }
+    return failForActionError(error)
+  }
+  redirect(303, "/-/messages")
+}
+
+export async function messageMarkReadAction(event: RequestEvent) {
+  return messageSetReadStateAction(event, true)
+}
+
+export async function messageMarkUnreadAction(event: RequestEvent) {
+  return messageSetReadStateAction(event, false)
 }
 
 export async function messageDeleteDraftAction({

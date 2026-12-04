@@ -344,6 +344,8 @@ export interface Locales {
   "private-messages.back": string
   "private-messages.unread": string
   "private-messages.read": string
+  "private-messages.mark-unread": string
+  "private-messages.mark-read": string
   "private-messages.inbox-empty": string
   "private-messages.sent-empty": string
   "private-messages.drafts-empty": string

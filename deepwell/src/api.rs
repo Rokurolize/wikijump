@@ -886,6 +886,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("message_inbox_list", message_inbox_list);
     register!("message_sent_list", message_sent_list);
     register!("message_get", message_get);
+    register!("message_mark_read", message_mark_read);
+    register!("message_mark_unread", message_mark_unread);
     register!("message_draft_list", message_draft_list);
     register!("message_draft_get", message_draft_get);
     register!("message_draft_create", message_draft_create);

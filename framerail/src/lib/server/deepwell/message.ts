@@ -107,6 +107,20 @@ export async function messageDraftGet(
   return client.request("message_draft_get", { message_draft_id: draftId }, context)
 }
 
+export async function messageMarkRead(
+  recordId: string,
+  context: RequestContext
+): Promise<void> {
+  return client.request("message_mark_read", { record_id: recordId }, context)
+}
+
+export async function messageMarkUnread(
+  recordId: string,
+  context: RequestContext
+): Promise<void> {
+  return client.request("message_mark_unread", { record_id: recordId }, context)
+}
+
 export async function messageDraftCreate(
   input: {
     userId: number
