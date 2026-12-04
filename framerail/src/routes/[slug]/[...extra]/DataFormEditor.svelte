@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from "$app/navigation"
-  import { resolve } from "$app/paths"
+  import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { pageMutationDestinationSlug } from "$lib/page-mutation-destination"
   import {
@@ -458,7 +458,7 @@
             return
           }
           goto(
-            resolve(
+            resolveWikidotPageRoute(
               savedPageRoute(destinationSlug, result.data.redirectEffective === true)
             ),
             { reset: false }
@@ -515,7 +515,7 @@
 
   function cancelEdit() {
     goto(
-      resolve(
+      resolveWikidotPageRoute(
         canceledPageRoute(slug, {
           noRender,
           noRedirect

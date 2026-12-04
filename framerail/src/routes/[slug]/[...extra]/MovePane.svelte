@@ -3,7 +3,7 @@
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { Layout, PagePane } from "$lib/types"
-  import { resolve } from "$app/paths"
+  import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
 
@@ -30,7 +30,7 @@
       onResult: async ({ result, cancel }) => {
         if (result.type === "success" && result.data) {
           cancel()
-          goto(resolve(`${result.data.res.new_slug}`), {
+          goto(resolveWikidotPageRoute(result.data.res.new_slug), {
             reset: false
           })
           pagePaneState = PagePane.None
