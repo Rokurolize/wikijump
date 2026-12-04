@@ -22,10 +22,10 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ default: pageComponent } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/PageView.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/PageView.svelte"
   ))
   ;({ default: pageTagsComponent } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/WikidotFoundPageTags.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/WikidotFoundPageTags.svelte"
   ))
   ;({ PAGE_LAYOUT_CONTEXT_KEY } = await vite.ssrLoadModule(
     "/src/lib/layout/page-layout-context.ts"

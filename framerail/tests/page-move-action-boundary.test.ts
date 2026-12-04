@@ -20,7 +20,7 @@ before(async () => {
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   originalClientRequest = client.request
   ;({ actions: slugActions } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/+page.server.ts"
+    "/src/routes/(app)/[slug]/[...extra]/+page.server.ts"
   ))
 })
 

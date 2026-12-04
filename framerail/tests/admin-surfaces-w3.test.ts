@@ -284,18 +284,20 @@ before(async () => {
   actions = await vite.ssrLoadModule("/src/lib/server/load/admin.ts")
   ;({ loadAdminPage } = actions)
   ;({ default: domainComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/CustomDomainSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/CustomDomainSettings.svelte"
   ))
   ;({ default: rolesComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/PermissionsSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/PermissionsSettings.svelte"
   ))
   ;({ default: blocksComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/BlocksSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/BlocksSettings.svelte"
   ))
   ;({ default: memberComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/MemberManagementSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/MemberManagementSettings.svelte"
   ))
-  serverModule = await vite.ssrLoadModule("/src/routes/[x+2d]/admin/+page.server.ts")
+  serverModule = await vite.ssrLoadModule(
+    "/src/routes/(app)/[x+2d]/admin/+page.server.ts"
+  )
 })
 
 after(async () => {

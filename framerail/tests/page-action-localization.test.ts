@@ -436,7 +436,7 @@ test("explicit user locale preferences outrank the site language", () => {
 
 test("visible page action text remains the anchor accessible name", async () => {
   const pageView = await readFile(
-    new URL("../src/routes/[slug]/[...extra]/PageView.svelte", import.meta.url),
+    new URL("../src/routes/(app)/[slug]/[...extra]/PageView.svelte", import.meta.url),
     "utf8"
   )
   const actionKeys = {

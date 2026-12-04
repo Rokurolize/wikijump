@@ -39,7 +39,7 @@ test("the served icon bytes are the pinned 14x14 PNG render", () => {
 test("the icon route sets an explicit cache policy and image type without a proxy", async () => {
   const route = await fs.readFile(
     new URL(
-      "../src/routes/common--theme/base/images/feed/feed-icon-14x14.png/+server.ts",
+      "../src/routes/(app)/common--theme/base/images/feed/feed-icon-14x14.png/+server.ts",
       import.meta.url
     ),
     "utf8"

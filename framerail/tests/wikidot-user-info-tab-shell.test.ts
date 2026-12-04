@@ -26,7 +26,7 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ default: userInfoPage } = await vite.ssrLoadModule(
-    "/src/routes/user[x+3a]info/[target]/+page.svelte"
+    "/src/routes/(app)/user[x+3a]info/[target]/+page.svelte"
   ))
 })
 

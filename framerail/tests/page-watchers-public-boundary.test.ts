@@ -26,7 +26,7 @@ before(async () => {
     "/src/lib/server/load/page/page-relation-actions.ts"
   ))
   ;({ default: watchersList } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/WatchersList.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/WatchersList.svelte"
   ))
 })
 

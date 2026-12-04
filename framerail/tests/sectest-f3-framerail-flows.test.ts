@@ -34,13 +34,13 @@ before(async () => {
   getSession = await vite.ssrLoadModule("/src/lib/server/auth/get-session.ts")
   loginLoad = await vite.ssrLoadModule("/src/lib/server/load/login.ts")
   resetRoute = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/reset/[token]/+page.server.ts"
+    "/src/routes/(app)/[x+2d]/reset/[token]/+page.server.ts"
   )
   deleteRoute = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/delete-account/[token]/+page.server.ts"
+    "/src/routes/(app)/[x+2d]/delete-account/[token]/+page.server.ts"
   )
   verifyRoute = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/verify-email/[token]/+page.server.ts"
+    "/src/routes/(app)/[x+2d]/verify-email/[token]/+page.server.ts"
   )
 })
 

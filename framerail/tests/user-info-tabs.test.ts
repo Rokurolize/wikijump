@@ -120,7 +120,7 @@ test("an unknown tab id is rejected", () => {
 
 test("the route renders the tab strip through the tested model", async () => {
   const source = await readFile(
-    new URL("../src/routes/user[x+3a]info/[target]/+page.svelte", import.meta.url),
+    new URL("../src/routes/(app)/user[x+3a]info/[target]/+page.svelte", import.meta.url),
     "utf8"
   )
 

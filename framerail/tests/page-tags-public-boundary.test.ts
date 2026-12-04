@@ -26,7 +26,7 @@ before(async () => {
     "/src/lib/server/load/page/page-edit-actions.ts"
   ))
   ;({ default: tagsPane } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/TagsPane.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/TagsPane.svelte"
   ))
 })
 

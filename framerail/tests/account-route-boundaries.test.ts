@@ -32,17 +32,23 @@ before(async () => {
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ default: userProfilePage } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/user/[slug]/PageView.svelte"
+    "/src/routes/(app)/[x+2d]/user/[slug]/PageView.svelte"
   ))
   originalClientRequest = client.request
   routes = {
-    login: await vite.ssrLoadModule("/src/routes/[x+2d]/login/+page.server.ts"),
-    logout: await vite.ssrLoadModule("/src/routes/[x+2d]/logout/+page.server.ts"),
-    register: await vite.ssrLoadModule("/src/routes/[x+2d]/register/+page.server.ts"),
-    settings: await vite.ssrLoadModule("/src/routes/[x+2d]/settings/+page.server.ts"),
+    login: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/login/+page.server.ts"),
+    logout: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/logout/+page.server.ts"),
+    register: await vite.ssrLoadModule(
+      "/src/routes/(app)/[x+2d]/register/+page.server.ts"
+    ),
+    settings: await vite.ssrLoadModule(
+      "/src/routes/(app)/[x+2d]/settings/+page.server.ts"
+    ),
     preload: await vite.ssrLoadModule("/src/lib/server/load/preload.ts"),
-    user: await vite.ssrLoadModule("/src/routes/[x+2d]/user/+page.server.ts"),
-    userSlug: await vite.ssrLoadModule("/src/routes/[x+2d]/user/[slug]/+page.server.ts")
+    user: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/user/+page.server.ts"),
+    userSlug: await vite.ssrLoadModule(
+      "/src/routes/(app)/[x+2d]/user/[slug]/+page.server.ts"
+    )
   }
 })
 
@@ -56,7 +62,7 @@ const pageRequest = (path: any) =>
   new Request(`https://wikijump.test${path}`, { headers: siteHeaders })
 
 test("account route loads expose their public SvelteKit page data", async () => {
-  assert.equal(routes.preload.pageRouteProvidesPreload("/[x+2d]/user/[slug]"), true)
+  assert.equal(routes.preload.pageRouteProvidesPreload("/(app)/[x+2d]/user/[slug]"), true)
   const userViewNames: any[] = []
   const translateCalls: any[] = []
   client.request = async (method: any, params: any) => {

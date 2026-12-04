@@ -174,39 +174,39 @@ before(async () => {
   }
 
   ;({ default: siteSettingsComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/SiteSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/SiteSettings.svelte"
   ))
   ;({ default: layoutSettingsComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/LayoutSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/LayoutSettings.svelte"
   ))
   ;({ default: analyticsSettingsComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/AnalyticsSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/AnalyticsSettings.svelte"
   ))
   ;({ default: membershipSettingsComponent } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/MembershipSettings.svelte"
+    "/src/routes/(app)/[x+2d]/admin/MembershipSettings.svelte"
   ))
   ;({ default: rootLayoutComponent } = await vite.ssrLoadModule(
-    "/src/routes/+layout.svelte"
+    "/src/routes/(app)/+layout.svelte"
   ))
   ;({ default: canonicalAdminPage } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/+page.svelte"
+    "/src/routes/(app)/[x+2d]/admin/+page.svelte"
   ))
   ;({ default: legacyAdminPage } = await vite.ssrLoadModule(
-    "/src/routes/_admin/+page.svelte"
+    "/src/routes/(app)/_admin/+page.svelte"
   ))
   ;({ default: canonicalAdminError } = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/+error.svelte"
+    "/src/routes/(app)/[x+2d]/admin/+error.svelte"
   ))
   ;({ default: legacyAdminError } = await vite.ssrLoadModule(
-    "/src/routes/_admin/+error.svelte"
+    "/src/routes/(app)/_admin/+error.svelte"
   ))
   ;({ wikidotCollapsibles } = await vite.ssrLoadModule(
     "/src/lib/wikidot/wikidot-collapsibles.ts"
   ))
   canonicalAdminServer = await vite.ssrLoadModule(
-    "/src/routes/[x+2d]/admin/+page.server.ts"
+    "/src/routes/(app)/[x+2d]/admin/+page.server.ts"
   )
-  legacyAdminServer = await vite.ssrLoadModule("/src/routes/_admin/+page.server.ts")
+  legacyAdminServer = await vite.ssrLoadModule("/src/routes/(app)/_admin/+page.server.ts")
 })
 
 after(async () => {
@@ -420,7 +420,7 @@ describe("Wikidot site settings public boundaries", () => {
     const enabled = renderComponent(
       rootLayoutComponent,
       {},
-      requestContext(enabledData, { routeId: "/[slug]/[...extra]" })
+      requestContext(enabledData, { routeId: "/(app)/[slug]/[...extra]" })
     )
     assert.match(
       enabled.head,
@@ -453,7 +453,7 @@ describe("Wikidot site settings public boundaries", () => {
       requestContext(
         { ...previewData, theme_previewer_blank: true },
         {
-          routeId: "/[slug]/[...extra]"
+          routeId: "/(app)/[slug]/[...extra]"
         }
       )
     )
@@ -465,7 +465,7 @@ describe("Wikidot site settings public boundaries", () => {
       rootLayoutComponent,
       {},
       requestContext(previewData, {
-        routeId: "/[slug]/[...extra]",
+        routeId: "/(app)/[slug]/[...extra]",
         url: "https://wikijump.test/start?theme_url=https%3A%2F%2Fcdn.scpwiki.com%2Ftheme%2Fpreview.css"
       })
     )
@@ -478,7 +478,7 @@ describe("Wikidot site settings public boundaries", () => {
       rootLayoutComponent,
       {},
       requestContext(previewData, {
-        routeId: "/[slug]/[...extra]",
+        routeId: "/(app)/[slug]/[...extra]",
         url: "https://wikijump.test/start?theme_url=https%3A%2F%2Fevil.example%2Ftheme.css"
       })
     )
@@ -488,7 +488,7 @@ describe("Wikidot site settings public boundaries", () => {
       rootLayoutComponent,
       {},
       requestContext(enabledData, {
-        routeId: "/[slug]/[...extra]",
+        routeId: "/(app)/[slug]/[...extra]",
         url: "https://wikijump.test/start?theme_url=https%3A%2F%2Fcdn.scpwiki.com%2Ftheme%2Fpreview.css"
       })
     )
@@ -502,7 +502,7 @@ describe("Wikidot site settings public boundaries", () => {
     const disabled = renderComponent(
       rootLayoutComponent,
       {},
-      requestContext(disabledData, { routeId: "/[slug]/[...extra]" })
+      requestContext(disabledData, { routeId: "/(app)/[slug]/[...extra]" })
     )
     assert.doesNotMatch(disabled.head, /wikidot-site-analytics-profile/u)
     assert.doesNotMatch(disabled.head, /data-wikidot-site-theme/u)
@@ -515,7 +515,7 @@ describe("Wikidot site settings public boundaries", () => {
     const variant = renderComponent(
       rootLayoutComponent,
       {},
-      requestContext(variantData, { routeId: "/[slug]/[...extra]" })
+      requestContext(variantData, { routeId: "/(app)/[slug]/[...extra]" })
     )
     assert.match(
       variant.head,
@@ -571,7 +571,7 @@ describe("Wikidot site settings public boundaries", () => {
       const rendered = renderComponent(
         rootLayoutComponent,
         {},
-        requestContext(data, { routeId: "/[slug]/[...extra]" })
+        requestContext(data, { routeId: "/(app)/[slug]/[...extra]" })
       )
 
       assert.doesNotMatch(rendered.head, /wikidot-site-analytics-profile/u, name)

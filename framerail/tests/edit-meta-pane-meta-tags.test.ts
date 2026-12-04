@@ -9,7 +9,7 @@ import { render } from "svelte/server"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const paneUrl = new URL(
-  "../src/routes/[slug]/[...extra]/EditMetaPane.svelte",
+  "../src/routes/(app)/[slug]/[...extra]/EditMetaPane.svelte",
   import.meta.url
 )
 

@@ -17,15 +17,19 @@ before(async () => {
   process.chdir(root)
   vite = await createTestViteServer()
   routes = {
-    wellKnown: await vite.ssrLoadModule("/src/routes/[x+2e]well-known/+server.ts"),
+    wellKnown: await vite.ssrLoadModule("/src/routes/(app)/[x+2e]well-known/+server.ts"),
     raty: await vite.ssrLoadModule(
-      "/src/routes/common--images/jquery-raty/[asset]/+server.ts"
+      "/src/routes/(app)/common--images/jquery-raty/[asset]/+server.ts"
     ),
-    admin: await vite.ssrLoadModule("/src/routes/[x+2d]/admin/+page.server.ts"),
-    login: await vite.ssrLoadModule("/src/routes/[x+2d]/login/+page.server.ts"),
-    register: await vite.ssrLoadModule("/src/routes/[x+2d]/register/+page.server.ts"),
-    rootPage: await vite.ssrLoadModule("/src/routes/+page.server.ts"),
-    slugPage: await vite.ssrLoadModule("/src/routes/[slug]/[...extra]/+page.server.ts")
+    admin: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/admin/+page.server.ts"),
+    login: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/login/+page.server.ts"),
+    register: await vite.ssrLoadModule(
+      "/src/routes/(app)/[x+2d]/register/+page.server.ts"
+    ),
+    rootPage: await vite.ssrLoadModule("/src/routes/(app)/+page.server.ts"),
+    slugPage: await vite.ssrLoadModule(
+      "/src/routes/(app)/[slug]/[...extra]/+page.server.ts"
+    )
   }
   owners = {
     admin: await vite.ssrLoadModule("/src/lib/server/load/admin.ts"),
@@ -63,7 +67,7 @@ test("reserved compatibility routes expose their public fail-closed responses", 
   assert.equal(missing.status, 404)
 
   const fallbackSource = await readFile(
-    new URL("../src/routes/[...fallback]/+page.svelte", import.meta.url),
+    new URL("../src/routes/(app)/[...fallback]/+page.svelte", import.meta.url),
     "utf8"
   )
   assert.match(fallbackSource, /page\.params\.fallback/u)

@@ -25,10 +25,10 @@ before(async () => {
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   originalClientRequest = client.request
   ;({ default: pageAttributionsComponent } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/PageAttributions.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/PageAttributions.svelte"
   ))
   ;({ default: currentPageMetadataComponent } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/CurrentPageMetadata.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/CurrentPageMetadata.svelte"
   ))
   ;({ pageAttributionUserInfo, resolvePageAttributionDisplays } =
     await vite.ssrLoadModule("/src/lib/server/load/page/page-attributions.ts"))

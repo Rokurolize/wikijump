@@ -32,10 +32,10 @@ before(async () => {
     "/src/lib/server/load/page/page-relation-actions.ts"
   ))
   ;({ default: appendPane } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/AppendPane.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/AppendPane.svelte"
   ))
   ;({ default: backlinksPane } = await vite.ssrLoadModule(
-    "/src/routes/[slug]/[...extra]/BacklinksPane.svelte"
+    "/src/routes/(app)/[slug]/[...extra]/BacklinksPane.svelte"
   ))
 })
 
@@ -153,7 +153,7 @@ test("Append submission preserves metadata and commits only the appended source 
 
 test("saved Wikidot options expose Append and Backlinks in captured relative order", async () => {
   const source = await readFile(
-    new URL("../src/routes/[slug]/[...extra]/PageView.svelte", import.meta.url),
+    new URL("../src/routes/(app)/[slug]/[...extra]/PageView.svelte", import.meta.url),
     "utf8"
   )
   const appendIndex = source.indexOf('id="edit-append-button"')
@@ -169,7 +169,7 @@ test("saved Wikidot options expose Append and Backlinks in captured relative ord
 
 test("saved Wikidot options expose More Options and View Source controls", async () => {
   const source = await readFile(
-    new URL("../src/routes/[slug]/[...extra]/PageView.svelte", import.meta.url),
+    new URL("../src/routes/(app)/[slug]/[...extra]/PageView.svelte", import.meta.url),
     "utf8"
   )
   const moreOptionsIndex = source.indexOf('id="more-options-button"')

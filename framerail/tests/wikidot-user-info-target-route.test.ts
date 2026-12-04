@@ -35,8 +35,8 @@ type FoundUserView = (
 ) => Promise<{ type: "user_found"; data: { user: UserViewUser } }>
 
 const routeFiles = [
-  "../src/routes/user[x+3a]info/[target]/+page.server.ts",
-  "../src/routes/user[x+3a]info/[target]/+page.svelte"
+  "../src/routes/(app)/user[x+3a]info/[target]/+page.server.ts",
+  "../src/routes/(app)/user[x+3a]info/[target]/+page.svelte"
 ]
 
 test("GET /user:info/<target> has an encoded public route", async () => {
@@ -159,7 +159,10 @@ test("UserInfo route data is actor invariant", async () => {
 
 test("UserInfo route does not read cookies or forward a session", async () => {
   const source = await readFile(
-    new URL("../src/routes/user[x+3a]info/[target]/+page.server.ts", import.meta.url),
+    new URL(
+      "../src/routes/(app)/user[x+3a]info/[target]/+page.server.ts",
+      import.meta.url
+    ),
     "utf8"
   )
 
@@ -191,7 +194,7 @@ for (const target of ["0", "-1"]) {
 
 test("UserInfo view renders the evidenced action row for anonymous viewers only", async () => {
   const source = await readFile(
-    new URL("../src/routes/user[x+3a]info/[target]/+page.svelte", import.meta.url),
+    new URL("../src/routes/(app)/user[x+3a]info/[target]/+page.svelte", import.meta.url),
     "utf8"
   )
 

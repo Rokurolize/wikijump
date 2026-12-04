@@ -4,7 +4,7 @@ import test from "node:test"
 import { fileURLToPath } from "node:url"
 
 const profileEditorPath = fileURLToPath(
-  new URL("../src/routes/[x+2d]/user/+page.svelte", import.meta.url)
+  new URL("../src/routes/(app)/[x+2d]/user/+page.svelte", import.meta.url)
 )
 const profileEditor = readFileSync(profileEditorPath, "utf8")
 
