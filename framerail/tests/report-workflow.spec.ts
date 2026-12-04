@@ -16,7 +16,7 @@ async function useSession(page: any, token: string) {
   await page.setExtraHTTPHeaders(SITE_HEADERS)
 }
 
-test("a profile report submits in a browser and is visible and resolvable in the reviewer queue", async ({
+test("a profile abuse flag toggles through the Wikidot AJAX dialog and enters the reviewer queue", async ({
   page,
   request
 }) => {
@@ -26,36 +26,61 @@ test("a profile report submits in a browser and is visible and resolvable in the
 
   await waitForSvelteDelegatedHandler(page, flagAction)
   await page.locator(flagAction).click()
-  const dialog = page.locator(".report-dialog")
+  const dialog = page.locator("#owindow-1")
   await expect(dialog).toBeVisible()
   await expect(dialog.locator(".title.modal-header")).toHaveText("Flag user")
   await expect(dialog).toContainText("Is Profile Action Probe an abusive user?")
   await expect(dialog).toContainText("No user will be automatically blocked")
-  await expect(dialog.locator("input, textarea, select")).toHaveCount(1)
-  await dialog.locator('button:has-text("Close this window")').click()
+  await expect(dialog).toContainText("Click below to toggle the flag.")
+  await expect(dialog.locator("#flag-user-options-flag")).toBeVisible()
+  await expect(dialog.locator("#flag-user-options-unflag")).toBeHidden()
+  await dialog.locator('a:has-text("Close this window")').click()
   await expect(dialog).toHaveCount(0)
 
   await page.locator(flagAction).click()
-  await dialog.locator('button:has-text("This user is abusive")').click()
-  await expect(page.locator(".report-success")).toContainText("Report submitted", {
-    timeout: 15000
-  })
+  await page.locator("#owindow-1 a.flag-user-abusive").click()
+  await expect(page.locator("#flag-user-options-flag")).toBeHidden()
+  await expect(page.locator("#flag-user-options-unflag")).toBeVisible()
 
-  await useSession(page, "fixture-platform-session-token")
-  const response = await page.goto(`${APP_URL}/-/admin`)
-  expect(response?.status()).toBe(200)
-  const reviewPanel = page.locator("#moderation-review")
-  await expect(reviewPanel).toBeVisible()
-  await expect(reviewPanel).toContainText("report")
-  await expect(reviewPanel).toContainText("user:987658")
-  await expect(reviewPanel).toContainText("6000008")
-  await expect(reviewPanel).toContainText("abusive")
+  await expect
+    .poll(async () => {
+      const response = await request.get(`${FIXTURE_URL}/report-items`)
+      const items = await response.json()
+      return items.some(
+        (item: any) =>
+          item.status === "open" &&
+          item.object_type === "user" &&
+          item.object_id === "987658" &&
+          item.reporter_user_id === 6000008 &&
+          item.report_reason === "abusive"
+      )
+    })
+    .toBe(true)
 
-  await reviewPanel.locator('select[name="outcome"]').selectOption("action_taken")
-  await reviewPanel
-    .locator('input[name="resolutionNote"]')
-    .fill("Browser evidence resolution")
-  await reviewPanel.locator('button:has-text("Resolve")').click()
-  await expect(reviewPanel).toContainText("No open review items.", { timeout: 15000 })
+  await useSession(page, "fixture-authenticated-session-token")
+  await page.goto(`${APP_URL}${PROFILE_PATH}`)
+  await waitForSvelteDelegatedHandler(page, flagAction)
+  await page.locator(flagAction).click()
+  await expect(page.locator("#flag-user-options-flag")).toBeHidden()
+  await expect(page.locator("#flag-user-options-unflag")).toBeVisible()
+  await page.locator("#owindow-1 a.unflag-user-ok").click()
+  await expect(page.locator("#flag-user-options-flag")).toBeVisible()
+  await expect(page.locator("#flag-user-options-unflag")).toBeHidden()
+
+  await expect
+    .poll(async () => {
+      const response = await request.get(`${FIXTURE_URL}/report-items`)
+      const items = await response.json()
+      return items.some(
+        (item: any) =>
+          item.status === "resolved" &&
+          item.object_type === "user" &&
+          item.object_id === "987658" &&
+          item.reporter_user_id === 6000008 &&
+          item.resolution_outcome === "reporter_retracted"
+      )
+    })
+    .toBe(true)
+
   await request.post(`${FIXTURE_URL}/reset-reports`)
 })

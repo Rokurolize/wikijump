@@ -396,6 +396,61 @@ export const handleSiteRpc = ({
       fixtureState.moderationReviewItems.push(item)
       result = { report_id: item.review_item_id, created: true }
     }
+  } else if (rpcRequest.method === "report_user_flag_get") {
+    const token = request?.headers?.["x-deepwell-session-token"]
+    const actor =
+      token === "fixture-authenticated-session-token"
+        ? 6000008
+        : token === "fixture-session-token" || token === "fixture-platform-session-token"
+          ? 123
+          : undefined
+    if (actor === undefined) {
+      sendRpcError(response, rpcRequest.id, 4001, "not authenticated")
+      return { responded: true }
+    }
+    result = {
+      flagged: fixtureState.moderationReviewItems.some(
+        (entry) =>
+          entry.item_type === "report" &&
+          entry.object_type === "user" &&
+          entry.object_id === String(rpcRequest.params?.target_user_id) &&
+          entry.reporter_user_id === actor &&
+          entry.status === "open"
+      )
+    }
+  } else if (rpcRequest.method === "report_user_flag_retract") {
+    const token = request?.headers?.["x-deepwell-session-token"]
+    const actor =
+      token === "fixture-authenticated-session-token"
+        ? 6000008
+        : token === "fixture-session-token" || token === "fixture-platform-session-token"
+          ? 123
+          : undefined
+    if (actor === undefined) {
+      sendRpcError(response, rpcRequest.id, 4001, "not authenticated")
+      return { responded: true }
+    }
+    const item = fixtureState.moderationReviewItems.find(
+      (entry) =>
+        entry.item_type === "report" &&
+        entry.object_type === "user" &&
+        entry.object_id === String(rpcRequest.params?.target_user_id) &&
+        entry.reporter_user_id === actor &&
+        entry.status === "open"
+    )
+    if (item) {
+      item.status = "resolved"
+      item.resolution_outcome = "reporter_retracted"
+      item.resolved_by = actor
+      item.resolved_at = "2026-01-05T00:00:30Z"
+      item.updated_at = "2026-01-05T00:00:30Z"
+    }
+    result = { retracted: item !== undefined }
+  } else if (
+    rpcRequest.method === "forum_structure_get" &&
+    rpcRequest.params?.site_id === 6000005
+  ) {
+    result = []
   } else if (rpcRequest.method === "moderation_review_list") {
     let items = fixtureState.moderationReviewItems.filter(
       (item) =>

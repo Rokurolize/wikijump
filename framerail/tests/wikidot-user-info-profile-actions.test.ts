@@ -167,7 +167,7 @@ test("no profile action URL encodes the numeric target identity", async () => {
   }
 })
 
-test("both same-page controls wire activation to the guard", async () => {
+test("the same-page contact control and AJAX report activation use the guard", async () => {
   const source = await readFile(
     new URL("../src/routes/(app)/user[x+3a]info/[target]/+page.svelte", import.meta.url),
     "utf8"
@@ -183,9 +183,10 @@ test("both same-page controls wire activation to the guard", async () => {
     /showUserProfileActionAuthenticationGuard\(errorPopupState\)/gu
   )
   assert.ok(
-    activations && activations.length >= 2,
-    "contact and report controls both invoke the guard"
+    activations && activations.length >= 1,
+    "same-page guard wiring invokes the guard"
   )
+  assert.match(source, /activateWikidotFlagUser/u)
 })
 
 test("the profile action guard only opens the frozen dialog", () => {

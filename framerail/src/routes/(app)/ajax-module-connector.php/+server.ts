@@ -17,6 +17,12 @@ import { siteEducationalUpgrade } from "$lib/server/deepwell/admin"
 import { forumPostCreate, wikidotForumModule } from "$lib/server/deepwell/forum"
 import { mailFormSubmit } from "$lib/server/deepwell/mail-form"
 import {
+  reportCreate,
+  reportUserFlagGet,
+  reportUserFlagRetract
+} from "$lib/server/deepwell/report"
+import { userGet } from "$lib/server/deepwell/user"
+import {
   pageEditLockAcquire,
   pageEditLockForceAcquire,
   pageEditLockRelease,
@@ -75,6 +81,10 @@ import {
 import { loadSiteInfo } from "$lib/server/load/site-info"
 import { renderWikidotManageSiteGeneral } from "$lib/server/wikidot-manage-site-general"
 import { renderWikidotManageSiteEducational } from "$lib/server/wikidot-manage-site-educational"
+import {
+  FLAG_USER_MODULE_JS_INCLUDE,
+  renderWikidotFlagUserModule
+} from "$lib/server/wikidot-flag-user"
 
 import type { RequestHandler } from "./$types"
 
@@ -116,8 +126,20 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
   let userIdPromise: Promise<number | undefined> | undefined
   const resolveNewPageUserId = () => {
     userIdPromise ??= (async () => {
-      const session = sessionToken ? await authGetSession(sessionToken) : undefined
-      return session?.user_id
+      if (!sessionToken) return undefined
+      try {
+        const session = await authGetSession(sessionToken)
+        return session?.user_id
+      } catch (error) {
+        if (
+          isNotAuthenticatedError(error) ||
+          isInvalidSessionTokenError(error) ||
+          isInvalidAuthenticationError(error)
+        ) {
+          return undefined
+        }
+        throw error
+      }
     })()
     return userIdPromise
   }
@@ -700,6 +722,67 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
         }
         throw error
       })
+    },
+    renderFlagUserModule: async ({
+      targetUserId
+    }: {
+      siteId: number
+      targetUserId: number
+    }) => {
+      const actorUserId = await resolveNewPageUserId()
+      if (actorUserId === undefined) {
+        return {
+          status: "no_permission",
+          message: "Please create a Wikidot account and/or sign in first"
+        }
+      }
+      const target = await userGet(targetUserId, requestContext)
+      if (
+        !target ||
+        target.deleted_at ||
+        target.is_deleted === true ||
+        typeof target.name !== "string" ||
+        target.name.length === 0
+      ) {
+        return { status: "not_ok" }
+      }
+      const flag = await reportUserFlagGet(targetUserId, requestContext)
+      return {
+        status: "ok",
+        body: renderWikidotFlagUserModule({
+          targetUserId,
+          targetUserName: target.name,
+          flagged: flag.flagged
+        }),
+        js_include: [FLAG_USER_MODULE_JS_INCLUDE]
+      }
+    },
+    setAbuseFlag: async ({
+      targetUserId,
+      flagged
+    }: {
+      siteId: number
+      targetUserId: number
+      flagged: boolean
+      path: string
+      host?: string
+    }) => {
+      const actorUserId = await resolveNewPageUserId()
+      if (actorUserId === undefined) {
+        throw new Error("Abuse flag action requires an authenticated actor")
+      }
+      if (flagged) {
+        await reportCreate(
+          "user",
+          String(targetUserId),
+          "abusive",
+          null,
+          getClientAddress(),
+          requestContext
+        )
+      } else {
+        await reportUserFlagRetract(targetUserId, getClientAddress(), requestContext)
+      }
     },
     renderMembersList: ({
       siteId,

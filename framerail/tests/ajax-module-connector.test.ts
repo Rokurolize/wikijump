@@ -3137,3 +3137,124 @@ test("fails closed for unobserved MailForm shapes before Deepwell", async () => 
   }
   assert.equal(calls, 0)
 })
+
+test("dispatches the evidenced FlagUserModule read envelope", async () => {
+  let received
+  const response = await handleAjaxModuleConnectorRequest(
+    request({
+      moduleName: "report/FlagUserModule",
+      targetUserId: "987658",
+      callbackIndex: "7",
+      wikidot_token7: "client-token"
+    }),
+    {
+      siteId: 6000006,
+      renderListPages: async () => assert.fail("must not render ListPages"),
+      renderFlagUserModule: async (input) => {
+        received = input
+        return {
+          status: "ok",
+          body: '<div class="title modal-header">Flag user</div>',
+          js_include: ["https://example.test/FlagUserModule.js"]
+        }
+      }
+    }
+  )
+
+  assert.deepEqual(received, { siteId: 6000006, targetUserId: 987658 })
+  const body = await response.json()
+  assert.equal(body.status, "ok")
+  assert.equal(body.body, '<div class="title modal-header">Flag user</div>')
+  assert.equal(body.callbackIndex, "7")
+  assert.equal(Number.isInteger(body.CURRENT_TIMESTAMP), true)
+  assert.deepEqual(body.cssInclude, [])
+  assert.deepEqual(body.jsInclude, ["https://example.test/FlagUserModule.js"])
+})
+
+test("returns the frozen anonymous FlagUserModule permission response", async () => {
+  const response = await handleAjaxModuleConnectorRequest(
+    request({
+      moduleName: "report/FlagUserModule",
+      targetUserId: "987658",
+      callbackIndex: "3"
+    }),
+    {
+      siteId: 6000006,
+      renderListPages: async () => assert.fail("must not render ListPages"),
+      renderFlagUserModule: async () => ({
+        status: "no_permission",
+        message: "Please create a Wikidot account and/or sign in first"
+      })
+    }
+  )
+
+  const body = await response.json()
+  assert.equal(body.status, "no_permission")
+  assert.equal(body.message, "Please create a Wikidot account and/or sign in first")
+  assert.equal(body.callbackIndex, "3")
+  assert.equal(Number.isInteger(body.CURRENT_TIMESTAMP), true)
+})
+
+test("dispatches the evidenced AbuseFlagAction flag and unflag shapes", async () => {
+  const received: unknown[] = []
+  for (const flagged of [true, false]) {
+    const form: Record<string, string> = {
+      moduleName: "Empty",
+      action: "AbuseFlagAction",
+      event: "flagUser",
+      targetUserId: "987658",
+      path: "/user:info/profile-action-probe",
+      callbackIndex: flagged ? "8" : "9"
+    }
+    if (flagged) form.flag = "yes"
+    const response = await handleAjaxModuleConnectorRequest(request(form), {
+      siteId: 6000006,
+      renderListPages: async () => assert.fail("must not render ListPages"),
+      setAbuseFlag: async (input) => {
+        received.push(input)
+      }
+    })
+    const body = await response.json()
+    assert.equal(body.status, "ok")
+    assert.equal(body.callbackIndex, flagged ? "8" : "9")
+  }
+
+  assert.deepEqual(received, [
+    {
+      siteId: 6000006,
+      targetUserId: 987658,
+      flagged: true,
+      path: "/user:info/profile-action-probe"
+    },
+    {
+      siteId: 6000006,
+      targetUserId: 987658,
+      flagged: false,
+      path: "/user:info/profile-action-probe"
+    }
+  ])
+})
+
+test("fails closed before mutation for malformed abuse flag shapes", async () => {
+  const canonical: Record<string, string> = {
+    moduleName: "Empty",
+    action: "AbuseFlagAction",
+    event: "flagUser",
+    targetUserId: "987658",
+    path: "/user:info/profile-action-probe",
+    flag: "yes"
+  }
+  for (const form of [
+    { ...canonical, targetUserId: "0" },
+    { ...canonical, flag: "no" },
+    { ...canonical, extra: "unsupported" },
+    { ...canonical, path: "user:info/profile-action-probe" }
+  ]) {
+    const response = await handleAjaxModuleConnectorRequest(request(form), {
+      siteId: 6000006,
+      renderListPages: async () => assert.fail("must not render ListPages"),
+      setAbuseFlag: async () => assert.fail("malformed shape reached mutation")
+    })
+    assert.equal((await response.json()).status, "not_ok")
+  }
+})

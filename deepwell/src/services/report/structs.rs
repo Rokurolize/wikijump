@@ -41,6 +41,27 @@ pub struct ResolveReport {
     pub ip_address: IpAddr,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetUserReportFlag {
+    pub target_user_id: i64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct UserReportFlagView {
+    pub flagged: bool,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct RetractUserReportFlag {
+    pub target_user_id: i64,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct UserReportFlagRetractView {
+    pub retracted: bool,
+}
+
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct ReportUserIdentityView {
     pub user_id: i64,

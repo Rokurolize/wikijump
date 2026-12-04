@@ -241,3 +241,97 @@ async fn report_review_authorization_is_platform_scoped() {
             .any(|item| item.review_item_id == report.report_id)
     );
 }
+
+#[tokio::test]
+async fn user_report_flag_state_toggles_only_the_reporters_open_report() {
+    let mut runner = TestRunner::setup().await;
+    let reporter = user(&runner, "report-flag-reporter").await;
+    let other_reporter = user(&runner, "report-flag-other").await;
+    let target = user(&runner, "report-flag-target").await;
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(reporter),
+        ..Default::default()
+    });
+    let initial = run_endpoint!(
+        runner,
+        report_user_flag_get,
+        json!({"target_user_id":target})
+    );
+    assert!(!initial.flagged);
+
+    let report = run_endpoint!(
+        runner,
+        report_create,
+        json!({
+            "object_type":"user","object_id":target.to_string(),"reason":"abusive","body":null,"ip_address":"127.0.0.10"
+        })
+    );
+    assert!(report.created);
+    let flagged = run_endpoint!(
+        runner,
+        report_user_flag_get,
+        json!({"target_user_id":target})
+    );
+    assert!(flagged.flagged);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(other_reporter),
+        ..Default::default()
+    });
+    let other_state = run_endpoint!(
+        runner,
+        report_user_flag_get,
+        json!({"target_user_id":target})
+    );
+    assert!(!other_state.flagged);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(reporter),
+        ..Default::default()
+    });
+    let retracted = run_endpoint!(
+        runner,
+        report_user_flag_retract,
+        json!({"target_user_id":target,"ip_address":"127.0.0.10"})
+    );
+    assert!(retracted.retracted);
+    let unflagged = run_endpoint!(
+        runner,
+        report_user_flag_get,
+        json!({"target_user_id":target})
+    );
+    assert!(!unflagged.flagged);
+    let repeated_retract = run_endpoint!(
+        runner,
+        report_user_flag_retract,
+        json!({"target_user_id":target,"ip_address":"127.0.0.10"})
+    );
+    assert!(!repeated_retract.retracted);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let detail = run_endpoint!(runner, report_get, json!({"report_id":report.report_id}));
+    assert_eq!(detail.item.status, "resolved");
+    assert_eq!(
+        detail.item.resolution_outcome.as_deref(),
+        Some("reporter_retracted")
+    );
+    assert_eq!(detail.item.resolved_by, Some(reporter));
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(reporter),
+        ..Default::default()
+    });
+    let reflagged = run_endpoint!(
+        runner,
+        report_create,
+        json!({
+            "object_type":"user","object_id":target.to_string(),"reason":"abusive","body":null,"ip_address":"127.0.0.10"
+        })
+    );
+    assert!(reflagged.created);
+    assert_ne!(reflagged.report_id, report.report_id);
+}

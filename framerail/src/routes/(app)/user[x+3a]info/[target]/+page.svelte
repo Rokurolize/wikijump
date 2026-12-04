@@ -8,14 +8,21 @@
     userInfoTabClass
   } from "$lib/user-info-tabs.js"
   import { showUserProfileActionAuthenticationGuard } from "$lib/user-profile-action-auth-guard.js"
+  import { activateWikidotFlagUser } from "$lib/wikidot/wikidot-flag-user.js"
 
   import type { PageProps } from "./$types"
 
-  let { data, form }: PageProps = $props()
+  let { data }: PageProps = $props()
 
   let tabState = $state(initialUserInfoTabState())
-  let reportDialogOpen = $state(false)
-  let reportTarget = $derived("user" in data ? data.user : undefined)
+
+  const activateFlagUser = (event: MouseEvent, targetUserId: number) => {
+    event.preventDefault()
+    void activateWikidotFlagUser(targetUserId, {
+      showAuthenticationGuard: () =>
+        showUserProfileActionAuthenticationGuard(errorPopupState)
+    }).catch(() => {})
+  }
 </script>
 
 {#if data.view === "user_missing" && "error" in data}
@@ -77,10 +84,7 @@
           role="button"
           data-action="flag-user-as-abusive"
           data-target-user-id={data.user.userId}
-          onclick={(event) => {
-            event.preventDefault()
-            showUserProfileActionAuthenticationGuard(errorPopupState)
-          }}
+          onclick={(event) => activateFlagUser(event, data.user.userId)}
         >
           {data.abuseReportControl.label}
         </a>
@@ -126,19 +130,10 @@
           role="button"
           data-action="flag-user-as-abusive"
           data-target-user-id={data.user.userId}
-          onclick={(event) => {
-            event.preventDefault()
-            reportDialogOpen = true
-          }}
+          onclick={(event) => activateFlagUser(event, data.user.userId)}
         >
           {data.abuseReportControl.label}
         </a>
-      {/if}
-
-      {#if (form as any)?.report}
-        <div class="report-success" data-report-id={(form as any).report.report_id}>
-          Report submitted.
-        </div>
       {/if}
 
       <h1 class="profile-title">
@@ -168,49 +163,6 @@
           </dl>
         </div>
       </div>
-    </div>
-  </div>
-{/if}
-
-{#if reportDialogOpen && reportTarget}
-  <div
-    class="report-dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="report-dialog-title"
-  >
-    <div class="title modal-header" id="report-dialog-title">Flag user</div>
-    <div class="content modal-body">
-      <h1>Is <em>{reportTarget.name}</em> an abusive user?</h1>
-      <p>
-        If you think this user violates wikidot.com <a
-          href="https://www.wikidot.com/legal:terms-of-service"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Terms of Service
-        </a>, posts objectionable content, may offend by his/her actions etc., you can
-        flag him/her as abusive.
-        <br /><br />
-        No user will be automatically blocked, banned nor removed but the responsible authorities
-        will be notified about the user and (if necessary) take some action.
-        <br /><br />
-        Click below to toggle the flag.
-      </p>
-      <form method="POST" action="?/report">
-        <input type="hidden" name="targetUserId" value={reportTarget.userId} />
-        <p id="flag-user-options-flag" style:text-align="center">
-          <span class="flag-user-ok btn btn-success">This user is OK</span>
-          <button class="flag-user-abusive btn btn-default" type="submit">
-            This user is abusive
-          </button>
-        </p>
-      </form>
-    </div>
-    <div class="button-bar">
-      <button type="button" onclick={() => (reportDialogOpen = false)}>
-        Close this window
-      </button>
     </div>
   </div>
 {/if}

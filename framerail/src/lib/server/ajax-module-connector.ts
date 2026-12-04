@@ -40,6 +40,26 @@ const MEMBERS_LIST_MODULE = "membership/MembersListModule"
 const BAN_SEARCH_MODULE = "moderation/BanSearchModule"
 const CATEGORIES_PAGE_LIST_MODULE = "list/WikiCategoriesPageListModule"
 const USERINFO_MODULE = "profile/UserInfoModule"
+const FLAG_USER_MODULE = "report/FlagUserModule"
+const ABUSE_FLAG_ACTION = "AbuseFlagAction"
+const ABUSE_FLAG_EVENT = "flagUser"
+const FLAG_USER_MODULE_FIELDS = new Set([
+  "moduleName",
+  "targetUserId",
+  "wikidot_token7",
+  "callbackIndex"
+])
+const ABUSE_FLAG_FIELDS = new Set([
+  "moduleName",
+  "action",
+  "event",
+  "targetUserId",
+  "path",
+  "host",
+  "flag",
+  "wikidot_token7",
+  "callbackIndex"
+])
 const USERINFO_NO_USER_BODY = '<div class="error-block">No user specified.</div>'
 const MANAGE_SITE_GENERAL_MODULE = "managesite/ManageSiteGeneralModule"
 const MANAGE_SITE_EDUCATIONAL_MODULE = "managesite/ManageSiteUpgradeEduModule"
@@ -262,6 +282,19 @@ export interface AjaxModuleConnectorOptions {
     organization: string
     purpose: string
   }) => Promise<void>
+  renderFlagUserModule?: (input: { siteId: number; targetUserId: number }) => Promise<{
+    status: string
+    body?: string
+    message?: string
+    js_include?: string[]
+  }>
+  setAbuseFlag?: (input: {
+    siteId: number
+    targetUserId: number
+    flagged: boolean
+    path: string
+    host?: string
+  }) => Promise<void>
   renderPageReadModule?: (input: ForumModuleRenderInput) => Promise<{
     status: string
     body: string
@@ -425,6 +458,8 @@ export const handleAjaxModuleConnectorRequest = async (
     renderManageSiteGeneralModule,
     renderManageSiteEducationalModule,
     upgradeEducationalSite,
+    renderFlagUserModule,
+    setAbuseFlag,
     renderPageReadModule,
     renderSiteToolsModule,
     createNewPage,
@@ -575,6 +610,47 @@ export const handleAjaxModuleConnectorRequest = async (
         cssInclude: [],
         jsInclude: []
       })
+    }
+  }
+
+  if (
+    fields.get("action") === ABUSE_FLAG_ACTION &&
+    fields.get("event") === ABUSE_FLAG_EVENT
+  ) {
+    const callbackIndex = fields.has("callbackIndex")
+      ? fieldValue(fields, "callbackIndex")
+      : null
+    const targetUserIdValue = fieldValue(fields, "targetUserId")
+    const flag = fields.get("flag")
+    const path = fieldValue(fields, "path")
+    const shapeIsSupported =
+      moduleName === "Empty" &&
+      [...fields.keys()].every((field) => ABUSE_FLAG_FIELDS.has(field)) &&
+      isPositiveSafeDecimal(targetUserIdValue) &&
+      path.startsWith("/") &&
+      !path.includes("\0") &&
+      (flag === undefined || flag === "yes") &&
+      (fields.get("host") === undefined ||
+        (fields.get("host") !== "" && !fields.get("host")?.includes("\0")))
+    if (!shapeIsSupported || !setAbuseFlag) {
+      return jsonResponse({ status: "not_ok", callbackIndex })
+    }
+    try {
+      await setAbuseFlag({
+        siteId,
+        targetUserId: Number.parseInt(targetUserIdValue, 10),
+        flagged: flag === "yes",
+        path,
+        ...(fields.has("host") ? { host: fieldValue(fields, "host") } : {})
+      })
+      return jsonResponse({
+        status: "ok",
+        callbackIndex,
+        CURRENT_TIMESTAMP: Math.floor(Date.now() / 1000)
+      })
+    } catch (error) {
+      console.error("AJAX abuse flag action failed", error)
+      return jsonResponse({ status: "not_ok", callbackIndex })
     }
   }
 
@@ -1183,6 +1259,64 @@ export const handleAjaxModuleConnectorRequest = async (
         status: "not_ok",
         body: "",
         ...responseMetadata()
+      })
+    }
+  }
+
+  if (moduleName === FLAG_USER_MODULE) {
+    const callbackIndex = fields.has("callbackIndex")
+      ? fieldValue(fields, "callbackIndex")
+      : null
+    const targetUserIdValue = fieldValue(fields, "targetUserId")
+    if (
+      !renderFlagUserModule ||
+      [...fields.keys()].some((field) => !FLAG_USER_MODULE_FIELDS.has(field)) ||
+      !isPositiveSafeDecimal(targetUserIdValue)
+    ) {
+      return jsonResponse({
+        status: "not_ok",
+        message: `Unsupported AJAX module shape: ${moduleName}`,
+        callbackIndex
+      })
+    }
+    try {
+      const output = await renderFlagUserModule({
+        siteId,
+        targetUserId: Number.parseInt(targetUserIdValue, 10)
+      })
+      if (output.status === "no_permission") {
+        return jsonResponse({
+          status: "no_permission",
+          message:
+            output.message ?? "Please create a Wikidot account and/or sign in first",
+          CURRENT_TIMESTAMP: Math.floor(Date.now() / 1000),
+          callbackIndex
+        })
+      }
+      if (output.status !== "ok" || typeof output.body !== "string") {
+        return jsonResponse({
+          status: "not_ok",
+          CURRENT_TIMESTAMP: Math.floor(Date.now() / 1000),
+          callbackIndex
+        })
+      }
+      return jsonResponse({
+        status: "ok",
+        body: output.body,
+        callbackIndex,
+        CURRENT_TIMESTAMP: Math.floor(Date.now() / 1000),
+        cssInclude: [],
+        jsInclude: output.js_include ?? []
+      })
+    } catch (error) {
+      console.error("AJAX FlagUserModule rendering failed", error)
+      return jsonResponse({
+        status: "not_ok",
+        body: "",
+        callbackIndex,
+        CURRENT_TIMESTAMP: Math.floor(Date.now() / 1000),
+        cssInclude: [],
+        jsInclude: []
       })
     }
   }

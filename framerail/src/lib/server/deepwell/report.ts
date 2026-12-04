@@ -26,3 +26,34 @@ export async function reportCreate(
     requestContext
   )
 }
+
+export interface UserReportFlagOutput {
+  flagged: boolean
+}
+
+export interface UserReportFlagRetractOutput {
+  retracted: boolean
+}
+
+export async function reportUserFlagGet(
+  targetUserId: number,
+  requestContext: RequestContext = {}
+): Promise<UserReportFlagOutput> {
+  return client.request(
+    "report_user_flag_get",
+    { target_user_id: targetUserId },
+    requestContext
+  )
+}
+
+export async function reportUserFlagRetract(
+  targetUserId: number,
+  ipAddress: string,
+  requestContext: RequestContext = {}
+): Promise<UserReportFlagRetractOutput> {
+  return client.request(
+    "report_user_flag_retract",
+    { target_user_id: targetUserId, ip_address: ipAddress },
+    requestContext
+  )
+}
