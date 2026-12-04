@@ -8,26 +8,35 @@
   let { data, form: actionData }: PageProps = $props()
 
   let sent = $derived(actionData?.sent === true)
+  let recoverySent = $derived(actionData?.recoverySent === true)
+
+  const onResult = async ({ result }: { result: { type: string; data?: any } }) => {
+    if (result.type === "failure" && result.data) {
+      errorPopupState.current = {
+        state: true,
+        message: result.data?.message,
+        data: result.data?.data
+      }
+    }
+  }
 
   const { form, enhance } = superForm(
     untrack(() => data.verifyForm),
-    {
-      onResult: async ({ result }) => {
-        if (result.type === "failure" && result.data) {
-          errorPopupState.current = {
-            state: true,
-            message: result.data?.message,
-            data: result.data?.data
-          }
-        }
-      }
-    }
+    { onResult }
+  )
+  const { form: recoveryForm, enhance: recoveryEnhance } = superForm(
+    untrack(() => data.recoveryForm),
+    { onResult }
   )
 </script>
 
 <h1>{data.internationalization?.["wiki-auth-verify-email"]}</h1>
 <p class="auth-notice">{data.internationalization?.["wiki-auth-verify-email.intro"]}</p>
-{#if sent}
+{#if recoverySent}
+  <p role="status" class="auth-notice">
+    {data.internationalization?.["wiki-auth-verify-email.recovery-sent"]}
+  </p>
+{:else if sent}
   <p role="status" class="auth-notice">
     {data.internationalization?.["wiki-auth-verify-email.email-sent"]}
   </p>
@@ -48,6 +57,61 @@
     <div class="action-row auth-actions">
       <button class="action-button auth-button button-login clickable" type="submit">
         {data.internationalization?.["wiki-auth-verify-email.resend-email"] ??
+          data.internationalization?.send}
+      </button>
+    </div>
+  </form>
+
+  <h2>{data.internationalization?.["wiki-auth-verify-email.recovery"]}</h2>
+  <p class="auth-notice">
+    {data.internationalization?.["wiki-auth-verify-email.recovery-intro"]}
+  </p>
+  <form
+    id="recover-email"
+    class="login-form"
+    method="POST"
+    action="?/recover"
+    use:recoveryEnhance
+  >
+    <label class="visually-hidden" for="recover-email-username">
+      {data.internationalization?.username}
+    </label>
+    <input
+      id="recover-email-username"
+      name="username"
+      class="auth-name-or-email"
+      autocomplete="username"
+      placeholder={data.internationalization?.username}
+      type="text"
+      bind:value={$recoveryForm.username}
+    />
+    <label class="visually-hidden" for="recover-email-password">
+      {data.internationalization?.password}
+    </label>
+    <input
+      id="recover-email-password"
+      name="password"
+      class="auth-password"
+      autocomplete="current-password"
+      placeholder={data.internationalization?.password}
+      type="password"
+      bind:value={$recoveryForm.password}
+    />
+    <label class="visually-hidden" for="recover-email-address">
+      {data.internationalization?.email}
+    </label>
+    <input
+      id="recover-email-address"
+      name="email"
+      class="auth-name-or-email"
+      autocomplete="email"
+      placeholder={data.internationalization?.email}
+      type="email"
+      bind:value={$recoveryForm.email}
+    />
+    <div class="action-row auth-actions">
+      <button class="action-button auth-button button-login clickable" type="submit">
+        {data.internationalization?.["wiki-auth-verify-email.correct-email"] ??
           data.internationalization?.send}
       </button>
     </div>

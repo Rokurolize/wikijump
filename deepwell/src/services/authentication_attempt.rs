@@ -140,6 +140,13 @@ RETURNING attempts
         format!("email_issue:user:{user_id}")
     }
 
+    pub fn email_recovery_ip_bucket(ip_address: &str) -> String {
+        format!(
+            "email_recovery:ip:{}",
+            hex::encode(Sha256::digest(ip_address.as_bytes()))
+        )
+    }
+
     pub fn login_user_ip_bucket(user_id: i64, ip_address: &str) -> String {
         format!(
             "login:user:{user_id}:ip:{}",

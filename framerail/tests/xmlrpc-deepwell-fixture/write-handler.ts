@@ -91,8 +91,12 @@ const handleEmailVerifyIssue = ({
   const params = rpcRequest.params
   if (
     rpcRequest.method !== "email_verify_issue" ||
-    !hasExactKeys(params, ["email", "ip_address"]) ||
+    !(
+      hasExactKeys(params, ["email", "ip_address"]) ||
+      hasExactKeys(params, ["email", "username", "ip_address"])
+    ) ||
     typeof params.email !== "string" ||
+    (params.username !== undefined && typeof params.username !== "string") ||
     typeof params.ip_address !== "string"
   ) {
     return undefined
@@ -100,6 +104,7 @@ const handleEmailVerifyIssue = ({
 
   fixtureState.emailVerifyIssueRequests.push({
     email: params.email,
+    ...(params.username === undefined ? {} : { username: params.username }),
     ip_address: params.ip_address
   })
   return { result: null }

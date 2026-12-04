@@ -68,6 +68,7 @@ test("registration confirmation is only shown after one successful create", asyn
   expect(await emailVerifyIssueRequests(request)).toEqual([
     {
       email: "fixture-registration@example.invalid",
+      username: "fixture-registration",
       ip_address: "127.0.0.1"
     }
   ])

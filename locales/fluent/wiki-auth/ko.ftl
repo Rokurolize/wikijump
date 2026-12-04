@@ -7,6 +7,14 @@ wiki-auth-verify-email = 이메일 인증하기
     계정을 인증하려면 발송된 이메일 속 링크를 눌러주세요.
   .email-sent = 새 이메일이 발송되었습니다.
   .resend-email = 인증 이메일 다시 발송하기
+  .recovery = 가입 이메일 주소 정정
+  .recovery-intro =
+    사용자 이름과 비밀번호가 이메일 인증을 기다리는 계정과 일치하는 경우에만
+    정정한 주소로 인증 메일을 보냅니다. 결과 표시는 어느 경우에도 같습니다.
+  .recovery-sent =
+    사용자 이름과 비밀번호가 이메일 인증을 기다리는 계정과 일치하는 경우,
+    정정한 주소로 인증 메일을 보냈습니다.
+  .correct-email = 이메일 주소 정정
 
 wiki-auth-verify-email-link =
   .waiting = 이메일 주소를 인증하는 중...

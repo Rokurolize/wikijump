@@ -26,15 +26,15 @@ Init ==
 SlugTaken(u, s) ==
     \E v \in Users: v # u /\ slot[v] = "live" /\ slug[v] = s
 
-EmailTaken(u, e) ==
-    \E v \in Users: v # u /\ slot[v] = "live" /\ email[v] = e
+VerifiedEmailTaken(u, e) ==
+    \E v \in Users: v # u /\ slot[v] = "live" /\ verified[v] /\ email[v] = e
 
 Create(u) ==
     /\ slot[u] = "empty"
     /\ \E s \in {"a", "b"}:
          \E e \in {"e", "f"}:
            /\ SlugUnique => ~SlugTaken(u, s)
-           /\ EmailUnique => ~EmailTaken(u, e)
+           /\ EmailUnique => ~VerifiedEmailTaken(u, e)
            /\ slot' = [slot EXCEPT ![u] = "live"]
            /\ slug' = [slug EXCEPT ![u] = s]
            /\ email' = [email EXCEPT ![u] = e]
@@ -60,7 +60,7 @@ Reregister(u) ==
     /\ \E s \in {"a", "b"}:
          \E e \in {"e", "f"}:
            /\ SlugUnique => ~SlugTaken(u, s)
-           /\ EmailUnique => ~EmailTaken(u, e)
+           /\ EmailUnique => ~VerifiedEmailTaken(u, e)
            /\ slot' = [slot EXCEPT ![u] = "live"]
            /\ slug' = [slug EXCEPT ![u] = s]
            /\ email' = [email EXCEPT ![u] = e]
@@ -70,10 +70,12 @@ Reregister(u) ==
 
 Verify(u) ==
     /\ slot[u] = "live"
+    /\ email[u] # ""
     /\ ~verified[u]
+    /\ EmailUnique => ~VerifiedEmailTaken(u, email[u])
     /\ verified' = [verified EXCEPT ![u] = TRUE]
     /\ email' = [v \in Users |->
-         IF v # u /\ slot[v] = "live" /\ email[v] = email[u] THEN "" ELSE email[v]]
+         IF v # u /\ slot[v] = "live" /\ ~verified[v] /\ email[v] = email[u] THEN "" ELSE email[v]]
     /\ UNCHANGED <<slot, slug, deletedOnce, rereg>>
 
 Next ==
@@ -84,7 +86,8 @@ Spec == Init /\ [][Next]_vars
 LiveUnique ==
     \A u, v \in Users:
         u = v \/ slot[u] # "live" \/ slot[v] # "live"
-        \/ (slug[u] # slug[v] /\ (email[u] = "" \/ email[u] # email[v]))
+        \/ (slug[u] # slug[v]
+            /\ (email[u] = "" \/ email[u] # email[v] \/ (~verified[u] /\ ~verified[v])))
 
 DeleteFrees ==
     \A u \in Users: ~deletedOnce[u] \/ slot[u] = "deleted" \/ rereg[u]

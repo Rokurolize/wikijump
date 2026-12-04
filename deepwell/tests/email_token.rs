@@ -6,6 +6,7 @@ use deepwell::api::ServerState;
 use deepwell::error::ErrorType;
 use deepwell::error::prelude::Result as ExnResult;
 use deepwell::models::email_token::{self, Entity as EmailTokenTable};
+use deepwell::models::session::Entity as SessionTable;
 use deepwell::models::user::Column as UserColumn;
 use deepwell::models::user::Entity as UserTable;
 use deepwell::services::RequestContext;
@@ -426,7 +427,7 @@ async fn password_reset_revokes_all_outstanding_email_tokens() {
     let user = UserService::get_real(runner.context(), Reference::Id(created.user_id))
         .await
         .expect("user should load after recovery");
-    assert!(user.email_verified_at.is_none());
+    assert!(user.email_verified_at.is_some());
     runner.teardown().await;
 }
 
@@ -557,6 +558,280 @@ async fn resend_cooldown_suppresses_without_signaling() {
         }))
     );
     assert_eq!(live_token_count(&runner, created.user_id).await, 1);
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn password_reset_issue_without_username_reaches_verified_owner() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let email = format!("email-token-reset-verified-{n}@example.invalid");
+    let mut input = token_user(n, UserType::Regular, email.clone());
+    input.name = format!("Email Token Reset Verified {n}");
+    let user = UserService::create(runner.context(), input)
+        .await
+        .expect("verified reset owner should be created");
+    UserService::update(
+        runner.context(),
+        Reference::Id(user.user_id),
+        common::IP_ADDRESS,
+        UpdateUserBody {
+            email_verified: Maybe::Set(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("reset owner fixture should become verified");
+
+    run_endpoint!(
+        runner => password_reset_issue,
+        common::make_params(json!({
+            "email": email,
+            "ip_address": common::IP_ADDRESS,
+        }))
+    );
+    assert_eq!(live_token_count(&runner, user.user_id).await, 1);
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn recovery_corrects_unverified_email_and_issues_fresh_verify_token() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let original_email = format!("email-token-typo-{n}@example.invalid");
+    let corrected_email = format!("email-token-corrected-{n}@example.invalid");
+    let password = "email-token-fixture-password";
+    let created = UserService::create(
+        runner.context(),
+        token_user(n, UserType::Regular, original_email),
+    )
+    .await
+    .expect("regular user should be created");
+
+    run_endpoint!(
+        runner => email_verify_recover,
+        common::make_params(json!({
+            "username": format!("Email Token {n}"),
+            "password": password,
+            "email": corrected_email,
+            "ip_address": common::IP_ADDRESS,
+        }))
+    );
+
+    let user = UserService::get_real(runner.context(), Reference::Id(created.user_id))
+        .await
+        .expect("recovered user should load");
+    assert_eq!(
+        user.email,
+        format!("email-token-corrected-{n}@example.invalid")
+    );
+    assert!(user.email_verified_at.is_none());
+    assert_eq!(
+        SessionTable::find()
+            .filter(deepwell::models::session::Column::UserId.eq(created.user_id))
+            .count(runner.context().transaction())
+            .await
+            .expect("session count should succeed"),
+        0,
+        "recovery must not create a session",
+    );
+
+    let token_row = EmailTokenTable::find()
+        .filter(email_token::Column::UserId.eq(created.user_id))
+        .filter(email_token::Column::ConsumedAt.is_null())
+        .one(runner.context().transaction())
+        .await
+        .expect("token lookup should succeed")
+        .expect("recovery should issue a verification token");
+    assert_eq!(token_row.email, corrected_email);
+    assert_eq!(token_row.purpose, "verify_email");
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn recovery_is_quiet_and_inert_for_bad_or_ineligible_credentials() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let original_email = format!("email-token-inert-{n}@example.invalid");
+    let replacement_email = format!("email-token-inert-new-{n}@example.invalid");
+    let password = "email-token-fixture-password";
+    let created = UserService::create(
+        runner.context(),
+        token_user(n, UserType::Regular, original_email.clone()),
+    )
+    .await
+    .expect("regular user should be created");
+
+    for username in [format!("Email Token {n}"), format!("missing-user-{n}")] {
+        let wrong_password = if username.starts_with("missing") {
+            password
+        } else {
+            "email-token-wrong-password"
+        };
+        run_endpoint!(
+            runner => email_verify_recover,
+            common::make_params(json!({
+                "username": username,
+                "password": wrong_password,
+                "email": replacement_email,
+                "ip_address": common::IP_ADDRESS,
+            }))
+        );
+    }
+
+    let verify_token = issue_for(
+        &runner,
+        created.user_id,
+        &original_email,
+        EmailTokenPurpose::VerifyEmail,
+    )
+    .await;
+    run_endpoint!(
+        runner => email_verify_redeem,
+        common::make_params(json!({
+            "token": verify_token,
+            "ip_address": common::IP_ADDRESS,
+        }))
+    );
+    run_endpoint!(
+        runner => email_verify_recover,
+        common::make_params(json!({
+            "username": format!("Email Token {n}"),
+            "password": password,
+            "email": replacement_email,
+            "ip_address": common::IP_ADDRESS,
+        }))
+    );
+
+    let user = UserService::get_real(runner.context(), Reference::Id(created.user_id))
+        .await
+        .expect("user should load");
+    assert_eq!(user.email, original_email);
+    assert!(user.email_verified_at.is_some());
+    assert_eq!(live_token_count(&runner, created.user_id).await, 0);
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn recovery_never_claims_another_accounts_verified_email() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let original_email = format!("email-token-owner-original-{n}@example.invalid");
+    let verified_email = format!("email-token-owner-verified-{n}@example.invalid");
+    let password = "email-token-fixture-password";
+    let mut owner_input = token_user(n, UserType::Regular, verified_email.clone());
+    owner_input.name = format!("Email Token Verified Owner {n}");
+    let owner = UserService::create(runner.context(), owner_input)
+        .await
+        .expect("verified owner fixture should be created");
+    UserService::update(
+        runner.context(),
+        Reference::Id(owner.user_id),
+        common::IP_ADDRESS,
+        UpdateUserBody {
+            email_verified: Maybe::Set(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("owner fixture should become verified");
+
+    let mut claimant_input =
+        token_user(n + 100_000, UserType::Regular, original_email.clone());
+    claimant_input.name = format!("Email Token Recovery Claimant {n}");
+    let claimant = UserService::create(runner.context(), claimant_input)
+        .await
+        .expect("recovery claimant should be created");
+
+    run_endpoint!(
+        runner => email_verify_recover,
+        common::make_params(json!({
+            "username": format!("Email Token Recovery Claimant {n}"),
+            "password": password,
+            "email": verified_email,
+            "ip_address": common::IP_ADDRESS,
+        }))
+    );
+
+    let user = UserService::get_real(runner.context(), Reference::Id(claimant.user_id))
+        .await
+        .expect("claimant should load");
+    assert_eq!(user.email, original_email);
+    assert!(user.email_verified_at.is_none());
+    assert_eq!(live_token_count(&runner, claimant.user_id).await, 0);
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn duplicate_unverified_claims_are_ambiguous_until_username_selects_one() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let email = format!("email-token-duplicate-{n}@example.invalid");
+    let mut first_input = token_user(n, UserType::Regular, email.clone());
+    first_input.name = format!("Email Token First {n}");
+    let first = UserService::create(runner.context(), first_input)
+        .await
+        .expect("first unverified claimant should be created");
+    let mut second_input = token_user(n + 100_000, UserType::Regular, email.clone());
+    second_input.name = format!("Email Token Second {n}");
+    let second = UserService::create(runner.context(), second_input)
+        .await
+        .expect("second unverified claimant should be allowed");
+
+    run_endpoint!(
+        runner => email_verify_issue,
+        common::make_params(json!({
+            "email": email,
+            "ip_address": common::IP_ADDRESS,
+        }))
+    );
+    assert_eq!(live_token_count(&runner, first.user_id).await, 0);
+    assert_eq!(live_token_count(&runner, second.user_id).await, 0);
+
+    run_endpoint!(
+        runner => email_verify_issue,
+        common::make_params(json!({
+            "email": email,
+            "username": format!("Email Token First {n}"),
+            "ip_address": common::IP_ADDRESS,
+        }))
+    );
+    assert_eq!(live_token_count(&runner, first.user_id).await, 1);
+    assert_eq!(live_token_count(&runner, second.user_id).await, 0);
+    issue_for(
+        &runner,
+        second.user_id,
+        &email,
+        EmailTokenPurpose::VerifyEmail,
+    )
+    .await;
+    assert_eq!(live_token_count(&runner, second.user_id).await, 1);
+
+    UserService::update(
+        runner.context(),
+        Reference::Id(first.user_id),
+        common::IP_ADDRESS,
+        UpdateUserBody {
+            email_verified: Maybe::Set(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("first claimant should become verified");
+
+    let first_user =
+        UserService::get_real(runner.context(), Reference::Id(first.user_id))
+            .await
+            .expect("first claimant should load");
+    let second_user =
+        UserService::get_real(runner.context(), Reference::Id(second.user_id))
+            .await
+            .expect("second claimant should load");
+    assert!(first_user.email_verified_at.is_some());
+    assert_eq!(first_user.email, email);
+    assert_eq!(second_user.email, "");
+    assert!(second_user.email_verified_at.is_none());
+    assert_eq!(live_token_count(&runner, second.user_id).await, 0);
     runner.teardown().await;
 }
 

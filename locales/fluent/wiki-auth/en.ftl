@@ -7,6 +7,14 @@ wiki-auth-verify-email = Verify Email
     Click the link inside of it to verify your account.
   .email-sent = A new email has been sent.
   .resend-email = Resend Verification Email
+  .recovery = Correct Registration Email
+  .recovery-intro =
+    If the username and password match an account that is still waiting for email verification,
+    a verification message will be sent to the corrected address. The response is the same either way.
+  .recovery-sent =
+    If the username and password match an account that is still waiting for email verification,
+    a verification message has been sent to the corrected address.
+  .correct-email = Correct Email
 
 wiki-auth-verify-email-link =
   .waiting = Verifying your email address...

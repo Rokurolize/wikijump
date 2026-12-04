@@ -477,6 +477,7 @@ test("register binds account creation to the request address and redacts submitt
       method: "email_verify_issue",
       params: {
         email: "registration-fixture@example.invalid",
+        username: "registration-fixture",
         ip_address: "192.0.2.42"
       }
     }

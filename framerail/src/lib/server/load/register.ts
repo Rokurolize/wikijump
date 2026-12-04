@@ -274,7 +274,11 @@ export async function registerAction({ request, getClientAddress }: RequestEvent
       ...(registrationProof ? { registrationProof } : {})
     })
 
-    await emailVerifyIssue({ email: data.email, ipAddress }).catch(() => undefined)
+    await emailVerifyIssue({
+      email: data.email,
+      username: data.username,
+      ipAddress
+    }).catch(() => undefined)
 
     return redactAuthActionPayload(
       { form: clearRegisterPasswords(form), res, isRegistered: true },
