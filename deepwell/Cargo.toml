@@ -15,7 +15,7 @@ edition = "2024"
 rust-version = "1.95.0"
 
 [workspace]
-exclude = ["relation-impl-derive"]
+members = [".", "relation-impl-derive"]
 
 [features]
 watch = ["notify"]
