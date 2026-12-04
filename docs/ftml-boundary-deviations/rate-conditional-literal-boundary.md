@@ -24,14 +24,6 @@ The closer-free form is recorded in `docs/wikidot-specifications/specifications/
 
 Keep this as a bounded correction within the existing BND-10 textual `iftags` debt. Do not widen it into general module parsing or use it to infer Rate runtime behavior.
 
-## Migration condition
-
-Remove the exception when delayed conditional and Rate ownership preserves `iftags` plus closer-free and paired Rate boundaries through FTML parsing, allowing Deepwell to supply caller-page tags and Rate runtime output without rescanning conditional ownership from source.
-
 ## Owner
 
 Rokurolize.
-
-## Review trigger
-
-Re-evaluate on any FTML pin that changes conditional or runtime-module parsing, when FTML adds delayed `iftags` selection, or before widening this exception beyond the complete Rate head.

@@ -20,14 +20,6 @@ The four saved caller-tag states, tagged preview confirmations, authenticated sa
 
 This remains part of the existing BND-10 textual iftags debt. The correction adds no new conditional language; it replaces recursive evaluation with the evidenced root-level pairing rule and protects nested tokens across existing repeated passes.
 
-## Migration condition
-
-Shrink this shim when FTML preserves iftags as a delayed structured node, including nested token bytes and malformed boundaries, and Deepwell can select only root-level nodes using caller-page tags.
-
 ## Owner
 
 Rokurolize.
-
-## Review trigger
-
-Re-evaluate on the next FTML pin that changes conditional parsing, or when a delayed iftags node becomes available.

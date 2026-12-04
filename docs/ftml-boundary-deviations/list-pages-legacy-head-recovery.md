@@ -49,19 +49,6 @@ Accept as Wikijump-side debt until FTML exposes delayed ListPages source spans
 and malformed-head recovery ownership. No new general syntax grammar is added
 here; unsupported shapes remain literal or fail closed.
 
-## Migration condition
-
-Shrink or remove this shim when FTML supplies the typed delayed-module
-boundary and literal-owner information above. Migration must retain the
-anonymous live behavior, fail-closed handling outside the evidenced forms,
-runtime output budgets, and literal/nonexecuting ownership.
-
 ## Owner
 
 Rokurolize.
-
-## Review trigger
-
-Re-evaluate on every FTML pin affecting delayed ListPages parsing, source
-spans, comments, or literal-owner decisions, and before widening the recovery
-grammar.

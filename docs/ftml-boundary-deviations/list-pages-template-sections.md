@@ -50,19 +50,6 @@ template plan until the renderer represents that stateful recovery explicitly.
 The preserved matrix also remains authoritative for extra-close and complex
 nested recovery; this scanner must not grow from isolated examples.
 
-## Migration condition
-
-Remove the scanner when FTML exposes a delayed ListPages template API with
-ordered source spans, literal ownership, local malformed-marker recovery, and
-row-count-dependent repeated-body behavior. Migration must preserve runtime
-budgets and keep once-only variables literal.
-
 ## Owner
 
 Rokurolize.
-
-## Review trigger
-
-Re-evaluate on every FTML pin affecting delayed ListPages structures, literal
-owners, or block-pair recovery, and before widening repeated or nested body
-support.

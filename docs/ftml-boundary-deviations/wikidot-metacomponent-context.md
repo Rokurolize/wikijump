@@ -20,14 +20,6 @@ The imported `component:croqstyle` source explains all three Wikidot states in i
 
 This is new, bounded BND-10 debt. The eventual FTML work must preserve comment and conditional nodes through include composition and expose source identity plus nesting context to the runtime evaluator. Until then, Deepwell treats all included metacomponent regions as hidden. This matches ordinary article inclusion and component inclusion inside the documented outer-`iftags` usage, but intentionally does not emulate the unsupported component-page include outside that wrapper.
 
-## Migration condition
-
-Remove the textual pass when FTML can compose delayed comment, conditional, and include nodes without losing source identity, and Deepwell can select root-level `iftags` using caller tags while preserving Wikidot's nested-conditional behavior.
-
 ## Owner
 
 Rokurolize.
-
-## Review trigger
-
-Re-evaluate on the next FTML pin that changes comment, include, or conditional parsing, or when delayed conditional nodes become available.

@@ -24,14 +24,6 @@ The focused tests in `deepwell/src/services/render/compat/fallback_code.rs` cove
 
 This remains existing BND-01 debt and does not establish a second supported Wikidot grammar in Deepwell. Add a delayed FTML code structure that preserves raw source span, body, language, name, validity, and source order without requiring the surrounding document to render successfully. The Wikijump runtime should consume that structure to persist hosted code resources while FTML remains independent of page storage and routing.
 
-## Migration condition
-
-Remove `scan_compat_code_blocks` and the fallback-owned `CodeBlock` reconstruction when the pinned FTML version exposes the delayed structure above, malformed-input tests prove equivalent literal preservation, and the corpus plus browser gates prove that component-hosted CSS and JavaScript continue to resolve through `/local--code/`.
-
 ## Owner
 
 Rokurolize.
-
-## Review trigger
-
-Re-evaluate on every FTML pin that changes code-block parsing or delayed syntax representation, and before removing or materially changing the BND-01 compatibility fallback.

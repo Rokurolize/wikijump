@@ -2,7 +2,7 @@
 
 ## Shim
 
-`NativeListSourceContext` in `deepwell/src/services/render/native_list_context.rs` and its call from `RenderService::render_long_native_list_runs_with_registry` in `deepwell/src/services/render/service.rs` temporarily decide whether an existing BND-09 long native-list compatibility pass may substitute a trusted block `<ul>` fragment. It permits only literal-free source positions outside scopes that can emit an unsafe restoration parent.
+`collect_unproven_scope_ranges` and `matching_source_scope_close` in `deepwell/src/services/render/native_list_context.rs` temporarily decide whether existing native-list and runtime-fragment compatibility passes may substitute trusted block fragments. They permit only literal-free source positions outside scopes that can emit an unsafe restoration parent.
 
 ## Reason it lives in Wikijump
 
@@ -22,10 +22,6 @@ The pinned FTML interface (`1ed821a4e5cd1624310daf1bc911b0f986103c92`) does not 
 ## FTML backlog decision
 
 This is existing BND-09 debt, not a new supported Wikijump grammar. No current FTML backlog item exposes a delayed, source-span-aware block-list node or final-parent query for this fallback path, so the guard is accepted as narrowly bounded Wikijump-side debt. The pinned FTML catalog contains no third cross-tree inline scope kind, but its ordinary inline containers remain relevant to trusted-fragment placement. The proven-safe source-container allowlist contains only FTML `div`, `blockquote`/`quote`, and the symbolic alignment heads (`<`, `>`, `=`, `==`), and must not grow without an FTML design/issue decision plus a focused browser or corpus case. `[[align ...]]` is deliberately not on that list because the pinned FTML alignment rules do not have an `align` block rule.
-
-## Migration condition
-
-Remove `NativeListSourceContext` and the trusted block-fragment pre-rendering when FTML exposes a Wikidot-layout list representation with source spans and final-parent information sufficient for Deepwell to render the list normally, with corpus and browser parity evidence proving the top-bar, inline-scope, and inline-delimiter cases.
 
 ## Protection restoration repair (#2435, 2026-10-18)
 
@@ -98,7 +94,3 @@ Standing verification remains the acceptance gate for #2435.
 ## Owner
 
 Rokurolize.
-
-## Review trigger
-
-Re-evaluate on every FTML pin affecting list, block-body, or inline-format parsing, and before extending the proven-safe source-container allowlist.
