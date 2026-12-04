@@ -17,7 +17,11 @@ export interface PublicUser {
   name: string
   slug: string
   accountType?: UserType | "free"
-  karmaLevel?: "none" | "high"
+  karmaLevel?: "none" | "high" | "very high"
+  realName?: string
+  gender?: string
+  website?: string
+  websiteHref?: string
   createdAt: string
   avatar?: string
 }
@@ -74,6 +78,32 @@ const ABUSE_REPORT_CONTROL: ProfileActionControl = Object.freeze({
   label: "flag user as abusive"
 })
 
+const importedKarmaLevel = (karma: number): PublicUser["karmaLevel"] => {
+  switch (karma) {
+    case 0:
+      return "none"
+    case 3:
+      return "high"
+    case 4:
+      return "very high"
+    default:
+      return undefined
+  }
+}
+
+const nonemptyPublicField = (value: string | null): string | undefined =>
+  value !== null && value.trim() !== "" ? value : undefined
+
+const importedWebsiteHref = (website: string): string | undefined => {
+  if (website.startsWith("http://") || website.startsWith("https://")) {
+    return website
+  }
+  if (website.startsWith("//") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(website)) {
+    return undefined
+  }
+  return `https://${website}`
+}
+
 const projectPublicUser = async (
   user: UserViewUser,
   loadAvatar: LoadAvatar | undefined
@@ -88,13 +118,18 @@ const projectPublicUser = async (
       : undefined
 
   const imported = user.user_type === "wikidot"
-  const karmaLevel = imported
-    ? user.karma === 0
-      ? "none"
-      : user.karma === 3
-        ? "high"
-        : undefined
+  const karmaLevel = imported ? importedKarmaLevel(user.karma) : undefined
+  const includeImportedProfile = imported && !user.is_deleted
+  const realName = includeImportedProfile
+    ? nonemptyPublicField(user.real_name)
     : undefined
+  const gender = includeImportedProfile ? nonemptyPublicField(user.gender) : undefined
+  const importedWebsite = includeImportedProfile
+    ? nonemptyPublicField(user.website)
+    : undefined
+  const websiteHref =
+    importedWebsite === undefined ? undefined : importedWebsiteHref(importedWebsite)
+  const website = websiteHref === undefined ? undefined : importedWebsite
 
   return {
     userId: user.user_id,
@@ -106,6 +141,9 @@ const projectPublicUser = async (
         : { accountType: "free" }
       : { accountType: user.user_type }),
     ...(karmaLevel === undefined ? {} : { karmaLevel }),
+    ...(realName === undefined ? {} : { realName }),
+    ...(gender === undefined ? {} : { gender }),
+    ...(website === undefined ? {} : { website, websiteHref }),
     createdAt: user.created_at,
     ...(avatar === undefined ? {} : { avatar })
   }
