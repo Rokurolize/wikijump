@@ -203,7 +203,7 @@ jobs:
             done
           fi
           run_groups=()
-          for g in deepwell wws framerail locales workflow theme_lab verification formal; do
+          for g in deepwell wws framerail locales workflow theme_lab verification formal compat; do
             if [ "${sel[$g]:-false}" = "true" ]; then run_groups+=("$g"); fi
           done
           joined="$(IFS=,; echo "${run_groups[*]}")"

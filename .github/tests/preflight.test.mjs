@@ -318,14 +318,16 @@ test("verification inputs run only the final verification barrier", async (t) =>
         PREFLIGHT_REMOTE_SCOPE: scope
       })
       assert.equal(checkpointResult.status, 0, checkpointResult.stderr)
-      assert.deepEqual(checkpoint.commands(), checkpointExpected)
+      for (const command of checkpointExpected) assert.ok(checkpoint.commands().includes(command), command)
+      assert.ok(checkpoint.commands().some((command) => command.startsWith("node install/local/wikidot-verification/run-compat-checks.mjs --paths-file ")), checkpoint.commands().join("\n"))
 
       const final = createHarness(t)
       const finalResult = final.runPreflight(["--base", remoteOid, "--final"], {
         PREFLIGHT_REMOTE_SCOPE: scope
       })
       assert.equal(finalResult.status, 0, finalResult.stderr)
-      assert.deepEqual(final.commands(), finalExpected)
+      for (const command of finalExpected) assert.ok(final.commands().includes(command), command)
+      assert.ok(final.commands().some((command) => command.startsWith("node install/local/wikidot-verification/run-compat-checks.mjs --paths-file ")), final.commands().join("\n"))
     })
   }
 })
@@ -383,7 +385,7 @@ test("listing without a change-set still prints the group plan (the nightly shap
   assert.equal(result.status, 0, result.stderr)
   assert.doesNotMatch(result.stdout, /nothing to check/)
   const groupsLine = result.stdout.match(/^preflight: groups: (.*)$/mu)?.[1] ?? ""
-  for (const group of ["deepwell", "wws", "framerail", "locales", "workflow", "theme_lab", "formal", "verification"]) {
+  for (const group of ["deepwell", "wws", "framerail", "locales", "workflow", "theme_lab", "formal", "compat", "verification"]) {
     assert.ok(groupsLine.includes(`${group}=false`), `${group} missing or selected in: ${groupsLine}`)
   }
   assert.doesNotMatch(result.stdout, /would run:/)

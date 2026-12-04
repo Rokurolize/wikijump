@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 
-export const GROUPS = ["deepwell", "wws", "framerail", "locales", "workflow", "theme_lab", "formal"]
+export const GROUPS = ["deepwell", "wws", "framerail", "locales", "workflow", "theme_lab", "formal", "compat"]
 
 /// Files outside `.github/` that `.github/tests/ci-gate-workflow.test.mjs`
 /// makes assertions about. Keep in step with the `read(...)` calls there.
@@ -12,6 +12,9 @@ const WORKFLOW_POLICY_SUBJECTS = new Set([
   "install/local/formal/checks.json",
   "install/local/formal/select-checks.mjs",
   "install/local/formal/run-selected.mjs",
+  "install/local/wikidot-verification/compat-checks.json",
+  "install/local/wikidot-verification/select-compat-checks.mjs",
+  "install/local/wikidot-verification/run-compat-checks.mjs",
 ])
 
 // All services in these reviewed local Compose manifests are supplied by the
@@ -62,6 +65,9 @@ for (const check of formalManifest.checks) {
   if (check.skill) formalSkillPaths.add(check.skill)
 }
 
+const compatManifest = JSON.parse(readFileSync(new URL("../../install/local/wikidot-verification/compat-checks.json", import.meta.url), "utf8"))
+const compatPrefixes = compatManifest.checks.flatMap((check) => check.prefixes)
+
 const verificationInput = (file) =>
   file.startsWith("install/local/wikidot-verification/") ||
   file.startsWith("install/standing/") ||
@@ -86,6 +92,11 @@ export function classifyChanges(paths, all = false) {
 
     if (verificationInput(file)) selected.verification = true
     if (formalProductPaths.has(file)) selected.formal = true
+    if (compatPrefixes.some((prefix) => file.startsWith(prefix)) || [
+      "install/local/wikidot-verification/compat-checks.json",
+      "install/local/wikidot-verification/select-compat-checks.mjs",
+      "install/local/wikidot-verification/run-compat-checks.mjs",
+    ].includes(file)) selected.compat = true
 
     if (file.startsWith("install/local/formal/") || formalSkillPaths.has(file)) {
       selected.formal = true
@@ -102,6 +113,12 @@ export function classifyChanges(paths, all = false) {
       selectWorkflow(selected)
       continue
     }
+
+    if ([
+      "install/local/wikidot-verification/compat-checks.json",
+      "install/local/wikidot-verification/select-compat-checks.mjs",
+      "install/local/wikidot-verification/run-compat-checks.mjs",
+    ].includes(file)) selected.workflow = true
 
     if (metadataOnly(file) || verificationOnly(file)) continue
 

@@ -1,0 +1,81 @@
+{
+  "schema": "wikijump.compat-checks.v1",
+  "checks": [
+    {
+      "id": "corpus-pinned-literals",
+      "command": ["node", "install/local/wikidot-verification/scripts/check-corpus-pinned-literals.mjs", "--corpus", "install/local/wikidot-verification/fixtures/syntax-differential/preview-references.jsonl", "--strict"],
+      "modes": ["checkpoint", "final"],
+      "prefixes": [
+        "deepwell/src/services/render/",
+        "install/local/wikidot-verification/fixtures/corpus-pinned-literals/",
+        "install/local/wikidot-verification/fixtures/syntax-differential/",
+        "install/local/wikidot-verification/src/corpus-pinned-literals.mjs",
+        "install/local/wikidot-verification/scripts/check-corpus-pinned-literals.mjs"
+      ]
+    },
+    {
+      "id": "network-replay",
+      "command": ["pnpm", "--dir", "install/local/wikidot-verification", "test:ci"],
+      "modes": ["checkpoint", "final"],
+      "prefixes": [
+        "install/local/wikidot-verification/src/",
+        "install/local/wikidot-verification/scripts/",
+        "install/local/wikidot-verification/tests/",
+        "install/local/wikidot-verification/fixtures/",
+        "install/local/wikidot-verification/package.json",
+        "scripts/run-test-no-external-network.sh"
+      ]
+    },
+    {
+      "id": "offline-syntax",
+      "command": ["pnpm", "--dir", "install/local/wikidot-verification", "offline:syntax"],
+      "modes": ["final"],
+      "prefixes": [
+        "deepwell/src/services/render/",
+        "install/local/wikidot-verification/fixtures/syntax-differential/",
+        "install/local/wikidot-verification/scripts/run-syntax-differential.mjs",
+        "scripts/run-offline-syntax-compatibility.sh"
+      ]
+    },
+    {
+      "id": "offline-products",
+      "command": ["pnpm", "--dir", "install/local/wikidot-verification", "offline:products"],
+      "modes": ["final"],
+      "prefixes": [
+        "deepwell/src/services/render/",
+        "framerail/src/lib/dom/",
+        "framerail/src/lib/component/",
+        "framerail/src/lib/css/components/",
+        "framerail/src/lib/wikidot/",
+        "wws/src/handler/",
+        "scripts/run-offline-product-compatibility.sh"
+      ]
+    },
+    {
+      "id": "offline-browser",
+      "command": ["pnpm", "--dir", "install/local/wikidot-verification", "offline:browser"],
+      "modes": ["final"],
+      "prefixes": [
+        "framerail/src/lib/dom/",
+        "framerail/src/lib/component/",
+        "framerail/src/lib/css/",
+        "install/local/wikidot-verification/fixtures/offline-compatibility/",
+        "install/local/wikidot-verification/src/browser-",
+        "install/local/wikidot-verification/scripts/run-offline-browser-oracle.mjs",
+        "install/local/wikidot-verification/scripts/capture-browser-rendering.mjs",
+        "scripts/run-offline-standing-browser-test.sh"
+      ]
+    },
+    {
+      "id": "wikijump-identifier-leaks",
+      "command": ["pnpm", "--dir", "install/local/wikidot-verification", "wikijump-identifier-leaks", "--", "--site", "scp-wiki", "--rpc-url", "http://127.0.0.1:2747/jsonrpc"],
+      "modes": ["final"],
+      "prefixes": [
+        "deepwell/src/services/render/",
+        "install/local/wikidot-verification/src/wikijump-identifier-leak.mjs",
+        "install/local/wikidot-verification/scripts/check-wikijump-identifier-leaks.mjs",
+        "install/local/wikidot-verification/tests/wikijump-identifier-leak.test.mjs"
+      ]
+    }
+  ]
+}

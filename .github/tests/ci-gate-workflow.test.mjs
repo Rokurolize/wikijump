@@ -213,7 +213,7 @@ test("formal ownership is path-selected without losing component validation", ()
 test("consolidated validation carries the formal group through its plan", () => {
   const source = workflow("consolidated-validation.yml")
   assert.match(source, /deepwell,wws,framerail,locales,workflow,verification,formal/u)
-  assert.match(source, /for g in deepwell wws framerail locales workflow theme_lab verification formal; do/u)
+  assert.match(source, /for g in deepwell wws framerail locales workflow theme_lab verification formal compat; do/u)
 })
 
 test("PR checks wire formal selection into the targeted gate", () => {
@@ -226,6 +226,29 @@ test("PR checks wire formal selection into the targeted gate", () => {
   assert.match(source, /bubblewrap/u)
   assert.match(source, /apparmor_restrict_unprivileged_userns=0/u)
   assert.ok(source.indexOf("name: Set up Node") < source.indexOf("name: Plan targeted checks"), "formal selection needs the pinned Node runtime")
+})
+
+
+test("compatibility ownership is path-selected without losing component validation", () => {
+  const render = classifyChanges(["deepwell/src/services/render/html_text.rs"])
+  assert.equal(render.deepwell, true)
+  assert.equal(render.compat, true)
+
+  const infrastructure = classifyChanges(["install/local/wikidot-verification/compat-checks.json"])
+  assert.equal(infrastructure.compat, true)
+  assert.equal(infrastructure.workflow, true)
+
+  const browser = classifyChanges(["framerail/src/lib/css/components/page.css"])
+  assert.equal(browser.framerail, true)
+  assert.equal(browser.compat, true)
+})
+
+test("PR checks wire compatibility selection into the targeted gate", () => {
+  const source = workflow("pr-checks.yml")
+  assert.match(source, /install\/local\/wikidot-verification\/select-compat-checks\.mjs --paths-file \/tmp\/pr-changed-files\.txt/u)
+  assert.match(source, /echo "compat=\$compat"/u)
+  assert.match(source, /name: Compatibility checks/u)
+  assert.match(source, /install\/local\/wikidot-verification\/run-compat-checks\.mjs --paths-file \/tmp\/pr-changed-files\.txt --mode checkpoint/u)
 })
 
 test("local classifier keeps workflow and verification ownership", () => {
@@ -284,7 +307,10 @@ test("verification inputs remain selected by the local preflight classifier", ()
     "install/standing/tests/test_promote.py"
   ]) {
     const selected = classifyChanges([file])
-    for (const group of GROUPS) assert.equal(selected[group], false, `${file}: ${group}`)
+    for (const group of GROUPS) {
+      const expected = group === "compat" && /install\/local\/wikidot-verification\/(?:src|tests)\//u.test(file)
+      assert.equal(selected[group], expected, `${file}: ${group}`)
+    }
     assert.equal(selected.verification, true, `${file}: verification`)
   }
 })
