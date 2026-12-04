@@ -39,21 +39,21 @@ Features by category:
 
 | Feature ID | Title | Documentation status | Specification |
 |---|---|---|---|
-| `api-categories-select` | Wikidot API: categories.select | `documented` | [specification](specifications/api/api-categories-select.md) |
-| `api-deleted-methods` | Removed Wikidot API methods | `documented-negative` | [specification](specifications/api/api-deleted-methods.md) |
-| `api-files-get-meta` | Wikidot API: files.get_meta | `documented` | [specification](specifications/api/api-files-get-meta.md) |
-| `api-files-get-one` | Wikidot API: files.get_one | `documented` | [specification](specifications/api/api-files-get-one.md) |
-| `api-files-save-one` | Wikidot API: files.save_one | `documented` | [specification](specifications/api/api-files-save-one.md) |
-| `api-files-select` | Wikidot API: files.select | `documented` | [specification](specifications/api/api-files-select.md) |
-| `api-overview` | Wikidot API overview | `documented` | [specification](specifications/api/api-overview.md) |
-| `api-pages-get-meta` | Wikidot API: pages.get_meta | `documented` | [specification](specifications/api/api-pages-get-meta.md) |
-| `api-pages-get-one` | Wikidot API: pages.get_one | `documented` | [specification](specifications/api/api-pages-get-one.md) |
-| `api-pages-save-one` | Wikidot API: pages.save_one | `documented` | [specification](specifications/api/api-pages-save-one.md) |
-| `api-pages-select` | Wikidot API: pages.select | `documented` | [specification](specifications/api/api-pages-select.md) |
-| `api-posts-get` | Wikidot API: posts.get | `documented` | [specification](specifications/api/api-posts-get.md) |
-| `api-posts-select` | Wikidot API: posts.select | `documented` | [specification](specifications/api/api-posts-select.md) |
-| `api-tags-select` | Wikidot API: tags.select | `documented` | [specification](specifications/api/api-tags-select.md) |
-| `api-users-get-me` | Wikidot API: users.get_me | `documented` | [specification](specifications/api/api-users-get-me.md) |
+| `api-categories-select` | Wikidot API: categories.select | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-deleted-methods` | Removed Wikidot API methods | `documented-negative` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-files-get-meta` | Wikidot API: files.get_meta | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-files-get-one` | Wikidot API: files.get_one | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-files-save-one` | Wikidot API: files.save_one | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-files-select` | Wikidot API: files.select | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-overview` | Wikidot API overview | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-pages-get-meta` | Wikidot API: pages.get_meta | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-pages-get-one` | Wikidot API: pages.get_one | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-pages-save-one` | Wikidot API: pages.save_one | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-pages-select` | Wikidot API: pages.select | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-posts-get` | Wikidot API: posts.get | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-posts-select` | Wikidot API: posts.select | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-tags-select` | Wikidot API: tags.select | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `api-users-get-me` | Wikidot API: users.get_me | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
 | `data-forms-checkbox-field` | The 'checkbox' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
 | `data-forms-creating-new-page` | Creating a new page | `documented` | [specification](conformance/syntax-data-forms.json) |
 | `data-forms-css-styling` | CSS Styling | `documented` | [specification](conformance/syntax-data-forms.json) |
@@ -81,9 +81,9 @@ Features by category:
 | `data-forms-url-field` | The 'url' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
 | `data-forms-wiki-field` | The 'wiki' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
 | `data-forms-youtube` | YouTube and other external content | `documented` | [specification](conformance/syntax-data-forms.json) |
-| `layout-custom` | Custom page layouts | `documented` | [specification](specifications/layout/layout-custom.md) |
-| `layout-forum` | Forum layout structure | `documented` | [specification](specifications/layout/layout-forum.md) |
-| `layout-page` | Default page layout | `documented` | [specification](specifications/layout/layout-page.md) |
+| `layout-custom` | Custom page layouts | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `layout-forum` | Forum layout structure | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `layout-page` | Default page layout | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
 | `module-ad` | Ad Module | `invocation-only` | [specification](conformance/modules.json) |
 | `module-admoduleabovecontent` | Ad Module Above Content Module | `invocation-only` | [specification](conformance/modules.json) |
 | `module-admoduleabovesidebar` | Ad Module Above Sidebar Module | `invocation-only` | [specification](conformance/modules.json) |
@@ -165,61 +165,61 @@ Features by category:
 | `module-wantedpages` | WantedPages Module | `documented` | [specification](conformance/modules.json) |
 | `module-watchers` | Watchers Module | `documented` | [specification](conformance/modules.json) |
 | `module-whoinvited` | WhoInvited Module | `documented` | [specification](conformance/modules.json) |
-| `account-lifecycle` | User account lifecycle and authentication recovery | `documented` | [specification](specifications/platform/account-lifecycle.md) |
-| `advertising` | Site advertising | `documented` | [specification](specifications/platform/advertising.md) |
-| `avatars` | User avatars | `high-level-documentation` | [specification](specifications/platform/avatars.md) |
-| `browser-support` | Supported browsers | `documented` | [specification](specifications/platform/browser-support.md) |
-| `collaborative-editing` | Collaborative page and file editing | `high-level-documentation` | [specification](specifications/platform/collaborative-editing.md) |
-| `community-site-directory` | Community Site directory and application | `documented` | [specification](specifications/platform/community-site-directory.md) |
-| `content-licensing` | Content licensing | `high-level-documentation` | [specification](specifications/platform/content-licensing.md) |
-| `custom-domains` | Custom site domains | `high-level-documentation` | [specification](specifications/platform/custom-domains.md) |
-| `educational-site-status` | Educational site status | `documented-plan-capability` | [specification](specifications/platform/educational-site-status.md) |
-| `expressions` | Expressions | `documented` | [specification](specifications/platform/expressions.md) |
-| `favicons` | Site favicons | `high-level-documentation` | [specification](specifications/platform/favicons.md) |
-| `forum-signatures` | Forum signatures | `high-level-documentation` | [specification](specifications/platform/forum-signatures.md) |
-| `gravatar` | Gravatar integration | `high-level-documentation` | [specification](specifications/platform/gravatar.md) |
-| `hosted-wiki-platform` | Hosted wiki platform | `high-level-documentation` | [specification](specifications/platform/hosted-wiki-platform.md) |
-| `karma` | User karma | `documented` | [specification](specifications/platform/karma.md) |
-| `managed-hosting` | Managed site hosting | `high-level-documentation` | [specification](specifications/platform/managed-hosting.md) |
-| `meta-tags` | Site and page metadata tags | `high-level-documentation` | [specification](specifications/platform/meta-tags.md) |
-| `outgoing-pingbacks` | Outgoing pingbacks | `high-level-documentation` | [specification](specifications/platform/outgoing-pingbacks.md) |
-| `page-editing-history` | Page editing modes and revision history | `documented` | [specification](specifications/platform/page-editing-history.md) |
-| `page-templates` | Category page templates | `documented` | [specification](specifications/platform/page-templates.md) |
-| `private-messages` | Private messages and contacts | `high-level-documentation` | [specification](specifications/platform/private-messages.md) |
-| `private-sites` | Private sites | `documented` | [specification](specifications/platform/private-sites.md) |
-| `roles-and-permissions` | Roles and permissions | `high-level-documentation` | [specification](specifications/platform/roles-and-permissions.md) |
-| `search-language` | Search query language | `documented` | [specification](specifications/platform/search-language.md) |
-| `secure-login` | Secure login | `high-level-documentation` | [specification](specifications/platform/secure-login.md) |
-| `service-resilience` | Service resilience and data safety | `high-level-documentation` | [specification](specifications/platform/service-resilience.md) |
-| `site-backups` | Site backups | `high-level-documentation` | [specification](specifications/platform/site-backups.md) |
-| `site-cloning` | Site cloning | `high-level-documentation` | [specification](specifications/platform/site-cloning.md) |
-| `site-https` | HTTPS site access | `high-level-documentation` | [specification](specifications/platform/site-https.md) |
-| `site-lifecycle-limits` | Site limits, backup, anti-abuse, deletion, and restoration | `documented` | [specification](specifications/platform/site-lifecycle-limits.md) |
-| `site-membership` | Site membership | `high-level-documentation` | [specification](specifications/platform/site-membership.md) |
-| `site-navigation` | Site navigation | `high-level-documentation` | [specification](specifications/platform/site-navigation.md) |
-| `site-storage` | Site file storage | `high-level-documentation` | [specification](specifications/platform/site-storage.md) |
-| `site-themes` | Site themes | `high-level-documentation` | [specification](specifications/platform/site-themes.md) |
-| `subscription-plan-matrix` | Subscription plan comparison | `documented` | [specification](specifications/platform/subscription-plan-matrix.md) |
-| `subscriptions-plans` | Subscriptions and account/site plans | `documented` | [specification](specifications/platform/subscriptions-plans.md) |
-| `syntax-engine` | Wiki syntax engine | `high-level-documentation` | [specification](specifications/platform/syntax-engine.md) |
-| `thumbnails` | Page and site thumbnails | `documented` | [specification](specifications/platform/thumbnails.md) |
-| `unlimited-pages` | Unlimited site pages | `high-level-documentation` | [specification](specifications/platform/unlimited-pages.md) |
-| `user-roles` | Wikidot users and site roles | `documented` | [specification](specifications/platform/user-roles.md) |
-| `watching-notifications` | Watching and email notifications | `documented` | [specification](specifications/platform/watching-notifications.md) |
-| `web-statistics` | Web statistics | `high-level-documentation` | [specification](specifications/platform/web-statistics.md) |
-| `content-pages` | Content pages | `documented` | [specification](specifications/site-structure/content-pages.md) |
-| `forum-categories` | Forum categories | `documented` | [specification](specifications/site-structure/forum-categories.md) |
-| `forum-category-groups` | Forum category groups | `documented` | [specification](specifications/site-structure/forum-category-groups.md) |
-| `forum-posts` | Forum posts and post layout | `documented` | [specification](specifications/site-structure/forum-posts.md) |
-| `forum-threads` | Forum threads | `documented` | [specification](specifications/site-structure/forum-threads.md) |
-| `forums-overview` | Site forums | `documented` | [specification](specifications/site-structure/forums-overview.md) |
-| `page-categories` | Page categories and namespaces | `documented` | [specification](specifications/site-structure/page-categories.md) |
-| `page-forum-integration` | Page and forum integration | `documented` | [specification](specifications/site-structure/page-forum-integration.md) |
-| `page-inclusions` | Page inclusion relationships | `documented` | [specification](specifications/site-structure/page-inclusions.md) |
-| `page-links` | Direct page links | `documented` | [specification](specifications/site-structure/page-links.md) |
-| `page-parent-relations` | Parent-page relations | `documented` | [specification](specifications/site-structure/page-parent-relations.md) |
-| `page-tags` | Page tags | `documented` | [specification](specifications/site-structure/page-tags.md) |
-| `site-identity` | Sites and site identity | `documented` | [specification](specifications/site-structure/site-identity.md) |
+| `account-lifecycle` | User account lifecycle and authentication recovery | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `advertising` | Site advertising | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `avatars` | User avatars | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `browser-support` | Supported browsers | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `collaborative-editing` | Collaborative page and file editing | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `community-site-directory` | Community Site directory and application | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `content-licensing` | Content licensing | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `custom-domains` | Custom site domains | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `educational-site-status` | Educational site status | `documented-plan-capability` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `expressions` | Expressions | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `favicons` | Site favicons | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `forum-signatures` | Forum signatures | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `gravatar` | Gravatar integration | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `hosted-wiki-platform` | Hosted wiki platform | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `karma` | User karma | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `managed-hosting` | Managed site hosting | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `meta-tags` | Site and page metadata tags | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `outgoing-pingbacks` | Outgoing pingbacks | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `page-editing-history` | Page editing modes and revision history | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `page-templates` | Category page templates | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `private-messages` | Private messages and contacts | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `private-sites` | Private sites | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `roles-and-permissions` | Roles and permissions | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `search-language` | Search query language | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `secure-login` | Secure login | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `service-resilience` | Service resilience and data safety | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `site-backups` | Site backups | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `site-cloning` | Site cloning | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `site-https` | HTTPS site access | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `site-lifecycle-limits` | Site limits, backup, anti-abuse, deletion, and restoration | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `site-membership` | Site membership | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `site-navigation` | Site navigation | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `site-storage` | Site file storage | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `site-themes` | Site themes | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `subscription-plan-matrix` | Subscription plan comparison | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `subscriptions-plans` | Subscriptions and account/site plans | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `syntax-engine` | Wiki syntax engine | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `thumbnails` | Page and site thumbnails | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `unlimited-pages` | Unlimited site pages | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `user-roles` | Wikidot users and site roles | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `watching-notifications` | Watching and email notifications | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `web-statistics` | Web statistics | `high-level-documentation` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `content-pages` | Content pages | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `forum-categories` | Forum categories | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `forum-category-groups` | Forum category groups | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `forum-posts` | Forum posts and post layout | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `forum-threads` | Forum threads | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `forums-overview` | Site forums | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `page-categories` | Page categories and namespaces | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `page-forum-integration` | Page and forum integration | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `page-inclusions` | Page inclusion relationships | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `page-links` | Direct page links | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `page-parent-relations` | Parent-page relations | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `page-tags` | Page tags | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
+| `site-identity` | Sites and site identity | `documented` | [specification](conformance/platform-api-site-structure-layout.json) |
 | `syntax-attachment` | Attached files syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
 | `syntax-bibliography` | Bibliography syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
 | `syntax-block-formatting-elements` | Block Formatting Elements syntax | `documented` | [specification](conformance/syntax-data-forms.json) |

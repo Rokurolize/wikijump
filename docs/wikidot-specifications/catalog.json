@@ -50,7 +50,7 @@
       "title": "Wikidot API: categories.select",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-categories-select.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-categories-select",
       "summary": "Implement the `categories.select` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -74,7 +74,7 @@
       "title": "Removed Wikidot API methods",
       "category": "api",
       "documentation_status": "documented-negative",
-      "specification": "specifications/api/api-deleted-methods.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-deleted-methods",
       "summary": "Reject or omit API methods that the documentation explicitly records as deleted.",
       "source_count": 1,
       "sources": [
@@ -98,7 +98,7 @@
       "title": "Wikidot API: files.get_meta",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-files-get-meta.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-files-get-meta",
       "summary": "Implement the `files.get_meta` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -122,7 +122,7 @@
       "title": "Wikidot API: files.get_one",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-files-get-one.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-files-get-one",
       "summary": "Implement the `files.get_one` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -146,7 +146,7 @@
       "title": "Wikidot API: files.save_one",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-files-save-one.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-files-save-one",
       "summary": "Implement the `files.save_one` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -170,7 +170,7 @@
       "title": "Wikidot API: files.select",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-files-select.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-files-select",
       "summary": "Implement the `files.select` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -194,7 +194,7 @@
       "title": "Wikidot API overview",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-overview.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-overview",
       "summary": "Expose the documented Wikidot API authentication model, endpoint conventions, request rules, response conventions, and method namespace.",
       "source_count": 1,
       "sources": [
@@ -218,7 +218,7 @@
       "title": "Wikidot API: pages.get_meta",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-pages-get-meta.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-pages-get-meta",
       "summary": "Implement the `pages.get_meta` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -242,7 +242,7 @@
       "title": "Wikidot API: pages.get_one",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-pages-get-one.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-pages-get-one",
       "summary": "Implement the `pages.get_one` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -266,7 +266,7 @@
       "title": "Wikidot API: pages.save_one",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-pages-save-one.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-pages-save-one",
       "summary": "Implement the `pages.save_one` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -290,7 +290,7 @@
       "title": "Wikidot API: pages.select",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-pages-select.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-pages-select",
       "summary": "Implement the `pages.select` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -314,7 +314,7 @@
       "title": "Wikidot API: posts.get",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-posts-get.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-posts-get",
       "summary": "Implement the `posts.get` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -338,7 +338,7 @@
       "title": "Wikidot API: posts.select",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-posts-select.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-posts-select",
       "summary": "Implement the `posts.select` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -362,7 +362,7 @@
       "title": "Wikidot API: tags.select",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-tags-select.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-tags-select",
       "summary": "Implement the `tags.select` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -386,7 +386,7 @@
       "title": "Wikidot API: users.get_me",
       "category": "api",
       "documentation_status": "documented",
-      "specification": "specifications/api/api-users-get-me.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#api-users-get-me",
       "summary": "Implement the `users.get_me` API method with its documented arguments, authentication and permission requirements, limits, return values, and failure behavior.",
       "source_count": 1,
       "sources": [
@@ -1122,7 +1122,7 @@
       "title": "Custom page layouts",
       "category": "layout",
       "documentation_status": "documented",
-      "specification": "specifications/layout/layout-custom.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#layout-custom",
       "summary": "Render custom page layouts with the documented placeholders, conditional sections, element order, identifiers, and nesting.",
       "source_count": 1,
       "sources": [
@@ -1151,7 +1151,7 @@
       "title": "Forum layout structure",
       "category": "layout",
       "documentation_status": "documented",
-      "specification": "specifications/layout/layout-forum.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#layout-forum",
       "summary": "Render forum layout structure with the documented placeholders, conditional sections, element order, identifiers, and nesting.",
       "source_count": 1,
       "sources": [
@@ -1177,7 +1177,7 @@
       "title": "Default page layout",
       "category": "layout",
       "documentation_status": "documented",
-      "specification": "specifications/layout/layout-page.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#layout-page",
       "summary": "Render default page layout with the documented placeholders, conditional sections, element order, identifiers, and nesting.",
       "source_count": 1,
       "sources": [
@@ -3331,7 +3331,7 @@
       "title": "User account lifecycle and authentication recovery",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/account-lifecycle.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#account-lifecycle",
       "summary": "Support account eligibility, deletion, and documented recovery from authentication state problems.",
       "source_count": 1,
       "sources": [
@@ -3355,7 +3355,7 @@
       "title": "Site advertising",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/advertising.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#advertising",
       "summary": "Apply Wikidot's documented advertising placement and account/site eligibility behavior.",
       "source_count": 2,
       "sources": [
@@ -3386,7 +3386,7 @@
       "title": "User avatars",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/avatars.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#avatars",
       "summary": "Implement the documented Wikidot capability “User avatars” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3410,7 +3410,7 @@
       "title": "Supported browsers",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/browser-support.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#browser-support",
       "summary": "Apply the documented browser-support policy to browser-visible Wikidot behavior.",
       "source_count": 1,
       "sources": [
@@ -3434,7 +3434,7 @@
       "title": "Collaborative page and file editing",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/collaborative-editing.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#collaborative-editing",
       "summary": "Allow authorized users to create and edit shared pages, publish changes, collaborate on documents, and share files through a site.",
       "source_count": 3,
       "sources": [
@@ -3472,7 +3472,7 @@
       "title": "Community Site directory and application",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/community-site-directory.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#community-site-directory",
       "summary": "Represent Community Sites, their application and ownership rules, advertising rules, deletion constraints, and directory records stored as structured page data.",
       "source_count": 2,
       "sources": [
@@ -3505,7 +3505,7 @@
       "title": "Content licensing",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/content-licensing.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#content-licensing",
       "summary": "Implement the documented Wikidot capability “Content licensing” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3529,7 +3529,7 @@
       "title": "Custom site domains",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/custom-domains.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#custom-domains",
       "summary": "Implement the documented Wikidot capability “Custom site domains” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3553,7 +3553,7 @@
       "title": "Educational site status",
       "category": "platform",
       "documentation_status": "documented-plan-capability",
-      "specification": "specifications/platform/educational-site-status.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#educational-site-status",
       "summary": "Support the documented educational-site eligibility, application authority, storage, file-size, membership, revision, HTTPS, analytics, cost, and upgrade interaction rules.",
       "source_count": 1,
       "sources": [
@@ -3579,7 +3579,7 @@
       "title": "Expressions",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/expressions.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#expressions",
       "summary": "Evaluate Wikidot expressions with the documented grammar, operators, variables, coercions, and error behavior.",
       "source_count": 1,
       "sources": [
@@ -3605,7 +3605,7 @@
       "title": "Site favicons",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/favicons.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#favicons",
       "summary": "Implement the documented Wikidot capability “Site favicons” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3631,7 +3631,7 @@
       "title": "Forum signatures",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/forum-signatures.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#forum-signatures",
       "summary": "Implement the documented Wikidot capability “Forum signatures” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3655,7 +3655,7 @@
       "title": "Gravatar integration",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/gravatar.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#gravatar",
       "summary": "Implement the documented Wikidot capability “Gravatar integration” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3681,7 +3681,7 @@
       "title": "Hosted wiki platform",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/hosted-wiki-platform.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#hosted-wiki-platform",
       "summary": "Implement the documented Wikidot capability “Hosted wiki platform” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3705,7 +3705,7 @@
       "title": "User karma",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/karma.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#karma",
       "summary": "Represent and display Wikidot user karma according to the documented visibility, progression, benefits, and anti-abuse behavior.",
       "source_count": 2,
       "sources": [
@@ -3736,7 +3736,7 @@
       "title": "Managed site hosting",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/managed-hosting.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#managed-hosting",
       "summary": "Implement the documented Wikidot capability “Managed site hosting” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3760,7 +3760,7 @@
       "title": "Site and page metadata tags",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/meta-tags.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#meta-tags",
       "summary": "Implement the documented Wikidot capability “Site and page metadata tags” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3784,7 +3784,7 @@
       "title": "Outgoing pingbacks",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/outgoing-pingbacks.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#outgoing-pingbacks",
       "summary": "Implement the documented Wikidot capability “Outgoing pingbacks” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3808,7 +3808,7 @@
       "title": "Page editing modes and revision history",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/page-editing-history.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#page-editing-history",
       "summary": "Provide Wikidot page editing modes, publishing behavior, source syntax workflow, and recoverable revision history.",
       "source_count": 1,
       "sources": [
@@ -3832,7 +3832,7 @@
       "title": "Category page templates",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/page-templates.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#page-templates",
       "summary": "Apply category `_template` pages, content splitting, variables, default content, hidden pages, and missing-page templates exactly as documented.",
       "source_count": 2,
       "sources": [
@@ -3870,7 +3870,7 @@
       "title": "Private messages and contacts",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/private-messages.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#private-messages",
       "summary": "Implement the documented Wikidot capability “Private messages and contacts” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3894,7 +3894,7 @@
       "title": "Private sites",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/private-sites.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#private-sites",
       "summary": "Enforce private-site visibility, membership access, unauthorized landing behavior, navigation exposure rules, and authenticated feed access.",
       "source_count": 1,
       "sources": [
@@ -3918,7 +3918,7 @@
       "title": "Roles and permissions",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/roles-and-permissions.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#roles-and-permissions",
       "summary": "Implement the documented Wikidot capability “Roles and permissions” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3942,7 +3942,7 @@
       "title": "Search query language",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/search-language.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#search-language",
       "summary": "Implement Wikidot's basic, filtered, global, and tag-oriented search behavior and query syntax.",
       "source_count": 1,
       "sources": [
@@ -3966,7 +3966,7 @@
       "title": "Secure login",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/secure-login.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#secure-login",
       "summary": "Implement the documented Wikidot capability “Secure login” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -3990,7 +3990,7 @@
       "title": "Service resilience and data safety",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/service-resilience.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#service-resilience",
       "summary": "Implement the documented Wikidot capability “Service resilience and data safety” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -4014,7 +4014,7 @@
       "title": "Site backups",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/site-backups.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#site-backups",
       "summary": "Implement the documented Wikidot capability “Site backups” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -4038,7 +4038,7 @@
       "title": "Site cloning",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/site-cloning.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#site-cloning",
       "summary": "Implement the documented Wikidot capability “Site cloning” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -4062,7 +4062,7 @@
       "title": "HTTPS site access",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/site-https.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#site-https",
       "summary": "Implement the documented Wikidot capability “HTTPS site access” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -4086,7 +4086,7 @@
       "title": "Site limits, backup, anti-abuse, deletion, and restoration",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/site-lifecycle-limits.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#site-lifecycle-limits",
       "summary": "Implement the documented site ownership limits, storage/page limits, backup behavior, vandalism controls, founder-only deletion, and deletion undo.",
       "source_count": 1,
       "sources": [
@@ -4110,7 +4110,7 @@
       "title": "Site membership",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/site-membership.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#site-membership",
       "summary": "Implement the documented Wikidot capability “Site membership” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -4134,7 +4134,7 @@
       "title": "Site navigation",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/site-navigation.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#site-navigation",
       "summary": "Implement the documented Wikidot capability “Site navigation” and its user-visible configuration, state, permissions, and output.",
       "source_count": 3,
       "sources": [
@@ -4172,7 +4172,7 @@
       "title": "Site file storage",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/site-storage.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#site-storage",
       "summary": "Implement the documented Wikidot capability “Site file storage” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -4196,7 +4196,7 @@
       "title": "Site themes",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/site-themes.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#site-themes",
       "summary": "Implement the documented Wikidot capability “Site themes” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -4222,7 +4222,7 @@
       "title": "Subscription plan comparison",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/subscription-plan-matrix.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#subscription-plan-matrix",
       "summary": "Display the documented plan capabilities, prices, limits, and comparison matrix.",
       "source_count": 1,
       "sources": [
@@ -4246,7 +4246,7 @@
       "title": "Subscriptions and account/site plans",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/subscriptions-plans.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#subscriptions-plans",
       "summary": "Represent Wikidot account and site upgrades, slots, storage limits, expiration, billing periods, administrator access, refunds, and payment rules.",
       "source_count": 1,
       "sources": [
@@ -4270,7 +4270,7 @@
       "title": "Wiki syntax engine",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/syntax-engine.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#syntax-engine",
       "summary": "Implement the documented Wikidot capability “Wiki syntax engine” and its user-visible configuration, state, permissions, and output.",
       "source_count": 2,
       "sources": [
@@ -4301,7 +4301,7 @@
       "title": "Page and site thumbnails",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/thumbnails.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#thumbnails",
       "summary": "Generate and serve the documented thumbnail URL forms and size variants.",
       "source_count": 1,
       "sources": [
@@ -4325,7 +4325,7 @@
       "title": "Unlimited site pages",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/unlimited-pages.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#unlimited-pages",
       "summary": "Implement the documented Wikidot capability “Unlimited site pages” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -4349,7 +4349,7 @@
       "title": "Wikidot users and site roles",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/user-roles.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#user-roles",
       "summary": "Distinguish anonymous users, registered users, site members, moderators, administrators, and superusers with the documented status relationships.",
       "source_count": 1,
       "sources": [
@@ -4373,7 +4373,7 @@
       "title": "Watching and email notifications",
       "category": "platform",
       "documentation_status": "documented",
-      "specification": "specifications/platform/watching-notifications.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#watching-notifications",
       "summary": "Allow users to watch and unwatch sites, categories, pages, and forum topics, with the documented inheritance and email notification behavior.",
       "source_count": 1,
       "sources": [
@@ -4397,7 +4397,7 @@
       "title": "Web statistics",
       "category": "platform",
       "documentation_status": "high-level-documentation",
-      "specification": "specifications/platform/web-statistics.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#web-statistics",
       "summary": "Implement the documented Wikidot capability “Web statistics” and its user-visible configuration, state, permissions, and output.",
       "source_count": 1,
       "sources": [
@@ -4421,7 +4421,7 @@
       "title": "Content pages",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/content-pages.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#content-pages",
       "summary": "Implement the documented Wikidot site-structure capability “Content pages”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 1,
       "sources": [
@@ -4447,7 +4447,7 @@
       "title": "Forum categories",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/forum-categories.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#forum-categories",
       "summary": "Implement the documented Wikidot site-structure capability “Forum categories”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 1,
       "sources": [
@@ -4471,7 +4471,7 @@
       "title": "Forum category groups",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/forum-category-groups.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#forum-category-groups",
       "summary": "Implement the documented Wikidot site-structure capability “Forum category groups”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 1,
       "sources": [
@@ -4495,7 +4495,7 @@
       "title": "Forum posts and post layout",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/forum-posts.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#forum-posts",
       "summary": "Implement the documented Wikidot site-structure capability “Forum posts and post layout”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 1,
       "sources": [
@@ -4519,7 +4519,7 @@
       "title": "Forum threads",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/forum-threads.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#forum-threads",
       "summary": "Implement the documented Wikidot site-structure capability “Forum threads”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 1,
       "sources": [
@@ -4543,7 +4543,7 @@
       "title": "Site forums",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/forums-overview.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#forums-overview",
       "summary": "Implement the documented Wikidot site-structure capability “Site forums”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 2,
       "sources": [
@@ -4574,7 +4574,7 @@
       "title": "Page categories and namespaces",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/page-categories.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#page-categories",
       "summary": "Implement the documented Wikidot site-structure capability “Page categories and namespaces”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 2,
       "sources": [
@@ -4605,7 +4605,7 @@
       "title": "Page and forum integration",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/page-forum-integration.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#page-forum-integration",
       "summary": "Implement the documented Wikidot site-structure capability “Page and forum integration”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 1,
       "sources": [
@@ -4629,7 +4629,7 @@
       "title": "Page inclusion relationships",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/page-inclusions.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#page-inclusions",
       "summary": "Implement the documented Wikidot site-structure capability “Page inclusion relationships”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 1,
       "sources": [
@@ -4653,7 +4653,7 @@
       "title": "Direct page links",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/page-links.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#page-links",
       "summary": "Implement the documented Wikidot site-structure capability “Direct page links”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 1,
       "sources": [
@@ -4677,7 +4677,7 @@
       "title": "Parent-page relations",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/page-parent-relations.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#page-parent-relations",
       "summary": "Implement the documented Wikidot site-structure capability “Parent-page relations”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 1,
       "sources": [
@@ -4703,7 +4703,7 @@
       "title": "Page tags",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/page-tags.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#page-tags",
       "summary": "Implement the documented Wikidot site-structure capability “Page tags”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 2,
       "sources": [
@@ -4736,7 +4736,7 @@
       "title": "Sites and site identity",
       "category": "site-structure",
       "documentation_status": "documented",
-      "specification": "specifications/site-structure/site-identity.md",
+      "specification": "conformance/platform-api-site-structure-layout.json#site-identity",
       "summary": "Implement the documented Wikidot site-structure capability “Sites and site identity”, including its identity, relationships, routes, and rendering implications.",
       "source_count": 1,
       "sources": [

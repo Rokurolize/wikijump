@@ -70,7 +70,6 @@
         {
           "path": "install/local/wikidot-verification/artifacts/listpages-campaign-live-fixtures.json",
           "sha256": "9494777d18face903fa6b8c48444f4c3aa687fae6175156977700fa8476559ea",
-          "format": "jsonl",
           "case_ids": [
             "lp-live-tag-selectors",
             "lp-live-range-selectors",
@@ -103,7 +102,9 @@
         "For each captured stored locale, the raw Wikidot article response starts with an html element whose attributes are exactly xmlns=\"http://www.w3.org/1999/xhtml\", xml:lang=\"LOCALE\", and lang=\"LOCALE\" in that order.",
         "Each captured raw response contains exactly one <meta http-equiv=\"content-language\" content=\"LOCALE\"/> element using the same stored locale.",
         "The captured ja-corrections value is propagated verbatim in the root attributes and content-language metadata; the en capture is the before-mutation control.",
-        "The evidence establishes only exact stored-locale propagation on the captured Wikidot article document shell. It makes no claim about native Japanese sites, other language effects, error shells, special routes, API responses, or Wikijump-layout documents."
+        "The evidence establishes only exact stored-locale propagation on the captured Wikidot article document shell. It makes no claim about native Japanese sites, other language effects, error shells, special routes, API responses, or Wikijump-layout documents.",
+        "before stored locale `en`: `/mnt/oracle-store/wjlab/sandbox-oracle-20260722/site-settings-scope-v1/mutations/locale/before.http.html` (SHA-256 `6861d8b772e6585475ab13c078fd7d9aaf53af5a4ee2f4ec17afc233bcad572b`)",
+        "after stored locale `ja-corrections`: `/mnt/oracle-store/wjlab/sandbox-oracle-20260722/site-settings-scope-v1/mutations/locale/after.http.html` (SHA-256 `0641a8b445541eb39ffec2304dc5d8acac6b331ab26befecee016b60ed31c292`)"
       ],
       "raw_captures": [
         {

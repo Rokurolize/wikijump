@@ -16,9 +16,12 @@ test("the converted syntax and data-form specification corpus is schema-valid an
   const modules = JSON.parse(readFileSync(path.join(root, "docs/wikidot-specifications/conformance/modules.json"), "utf8"))
   assert.equal(syntax.features.length, 63)
   assert.equal(syntax.features.reduce((count, feature) => count + feature.evidence.length, 0), 68)
+  const finalSpecs = JSON.parse(readFileSync(path.join(root, "docs/wikidot-specifications/conformance/platform-api-site-structure-layout.json"), "utf8"))
   assert.equal(modules.features.length, 81)
   assert.equal(modules.features.reduce((count, feature) => count + feature.evidence.length, 0), 80)
-  assert.ok([...syntax.features, ...modules.features].every((feature) => feature.evidence.every((evidence) => evidence.lines.length > 0)))
+  assert.equal(finalSpecs.features.length, 73)
+  assert.equal(finalSpecs.features.reduce((count, feature) => count + feature.evidence.length, 0), 85)
+  assert.ok([...syntax.features, ...modules.features, ...finalSpecs.features].every((feature) => feature.evidence.every((evidence) => evidence.lines.length > 0)))
 })
 
 test("the specification corpus validator rejects conversion drift", () => {
