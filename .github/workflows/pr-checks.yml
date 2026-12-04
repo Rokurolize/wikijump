@@ -40,6 +40,10 @@ permissions:
   pull-requests: read
 
 concurrency:
+  # Measured in the 2026-12-04 Actions ingestion stall: this PR-scoped
+  # group is the cleanup mechanism for superseded and duplicate same-head
+  # runs. Do not cancel superseded runs by hand; use
+  # scripts/retrigger-pr-checks.mjs once when no Actions check suite appears.
   group: pr-checks-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
@@ -315,6 +319,7 @@ jobs:
             .github/tests/agent-shell-command.test.mjs \
             .github/tests/environment-truth.test.mjs \
             .github/tests/issue-policy.test.mjs \
+            .github/tests/pr-check-retrigger.test.mjs \
             .github/tests/formal-check-selection.test.mjs \
             .github/tests/compat-check-selection.test.mjs \
             .github/tests/wikidot-spec-corpus.test.mjs
