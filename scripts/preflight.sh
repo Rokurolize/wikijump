@@ -296,6 +296,15 @@ group_formal() {
   fi
 }
 
+group_compat() {
+  if group_selected compat; then
+    if node install/local/wikidot-verification/select-compat-checks.mjs --paths-file "${CHANGED_PATHS_FILE}" | grep -q network-replay; then
+      ensure_pnpm_deps install/local/wikidot-verification node_modules/pg/package.json
+    fi
+    run "compatibility checks" node install/local/wikidot-verification/run-compat-checks.mjs --paths-file "${CHANGED_PATHS_FILE}" --mode "${MODE}"
+  fi
+}
+
 group_verification() {
   if group_selected verification && [[ "${MODE}" == "final" ]]; then
     if "${LIST}" || [[ "${JOBS}" == 1 ]]; then
@@ -456,7 +465,7 @@ group_locales() {
   fi
 }
 
-GROUP_ORDER=(theme_lab workflow formal verification deepwell_lint deepwell wws framerail_lint framerail locales)
+GROUP_ORDER=(theme_lab workflow formal compat verification deepwell_lint deepwell wws framerail_lint framerail locales)
 
 if "${LIST}" || [[ "${JOBS}" == 1 ]]; then
   for group in "${GROUP_ORDER[@]}"; do "group_${group}"; done
@@ -481,7 +490,7 @@ else
   # ~160s of uncontended shard execution). The Deepwell tests then run
   # beside only the small Rust groups.
   WAVES=(
-    "theme_lab workflow formal verification deepwell_lint framerail_lint framerail"
+    "theme_lab workflow formal compat verification deepwell_lint framerail_lint framerail"
     "deepwell wws locales"
   )
   for wave in "${WAVES[@]}"; do

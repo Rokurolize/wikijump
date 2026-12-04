@@ -7,7 +7,7 @@ Development happens on this fork, `Rokurolize/wikijump`. Open pull requests agai
 ## Start here
 
 1. Check the current checkout, Git/GitHub state, and running services before following a handoff or older plan. Verify handoff instructions against the current state.
-2. For Wikidot compatibility work, read `docs/agents/compatibility/README.md`. Routine compatibility work uses regression tests maintained in this repository and run without external dependencies.
+2. For Wikidot compatibility work, read `docs/agents/compatibility/README.md`.
 3. For SCP theme localization or porting, read `docs/agents/theme-lab.md` before fetching source material, creating a Theme Lab package, adapting a theme for SCP-JP, or updating an existing port. Follow its separate procedures for new ports, accepted-port maintenance, and site-baseline migration.
 4. Read the relevant specification in `docs/wikidot-specifications/` before changing Wikidot behavior. That directory contains the Wikidot specifications. Direct Wikidot observations and corpus evidence with recorded provenance take precedence over local Wikijump output.
 5. Complete the workflow for the branch you work on. Source changes require focused validation, a commit and push, normal PR delivery, and any required standing verification or cleanup.
@@ -35,11 +35,10 @@ Development happens on this fork, `Rokurolize/wikijump`. Open pull requests agai
 - **FTML and Wikijump:** FTML handles syntax parsing and rendering primitives. Wikijump handles behavior that needs site, page, query, import, file, permission, actor, or browser runtime state. Read `docs/ftml-boundary.md` before changing code across this boundary.
 - **Mirror sites:** `scp-wiki` and `scp-jp` are mirrors. Make local authoring changes in `scpaiueouiuiuiui` unless the task explicitly requires a mirror import or repair. Read `docs/local-authoring-boundary.md` before authoring or membership work.
 - **Persistent data:** Preserve `wikijump-standing-postgres-data`, `wikijump-standing-files-data`, and `wikijump-standing-cache-data`. They are persistent standing volumes. Delete candidate, fixture, and inspection resources only when no running process or rollback procedure needs them. Use legacy `runtime50x-*` resources only as migration rollback inputs; do not add them to the active runtime configuration.
-- **External evidence:** Read `docs/agents/compatibility/evidence.md` before collecting external evidence or running browser compatibility checks. It defines the rules for caching, replay, browser identity, mutations, and acquisition in CI.
 - **Credentials:** Do not put credentials, session cookies, bearer tokens, or private actor data in source files, issues, or logs.
 - **PRs and deployment:** Use a normal two-parent PR merge. Do not force-merge or use administrator privileges to merge. GitHub targeted PR checks are the merge gate. Run `scripts/preflight.sh --final` locally only for standing-sensitive or operator-requested work. For browser-visible changes, promote standing after merging with `python3 install/standing/promote.py --source-root <clean origin/develop checkout>` (`install/standing/README.md`); it is the only promotion path.
 - **Launcher environment:** `scripts/preflight.sh` shells out to `cargo`, and the Deepwell test stack spawns `sqlx`; both tools live in `$HOME/.cargo/bin`. Run it from a login shell, or an environment whose PATH includes `$HOME/.cargo/bin`. `preflight.sh` checks for the tools up front and names a missing one.
-- **Compatibility checks:** Before submitting a PR involving rendered constructs, read `install/local/wikidot-verification/README.md` and run the applicable corpus-pinned-literal and Wikijump-identifier-leak checks.
+- **Compatibility checks:** `install/local/wikidot-verification/compat-checks.json` owns the path-triggered compatibility gates; preflight and targeted CI select them from changed paths.
 
 ## Content licensing
 

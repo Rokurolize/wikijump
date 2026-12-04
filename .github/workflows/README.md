@@ -4,7 +4,7 @@ Every workflow here costs wall-clock time on a pull request, so each one needs a
 
 ## Pull-request validation
 
-Pull requests are checked by `pr-checks.yml`: fast, path-scoped targeted checks plus the cheap agent-text policy that applies to every diff. It maps each changed path to the targeted checks for the area it touches (Deepwell formatting, library tests and Clippy for `deepwell/**`, WWS tests and formatting for `wws/**`, Framerail lint and unit tests for `framerail/**`, the verification package suite for `install/local/wikidot-verification/**`, the standing tooling tests for `install/standing/**`, the workflow policy tests for `.github/**` and `scripts/**`, a formatting check for `locales/**`, and the formal model checks selected by `install/local/formal/checks.json`) and runs only those. A change inside a formal model also runs that model's mutation proof. That targeted evidence is the merge signal; development runs the same targeted checks locally first and never waits on the full suite.
+Pull requests are checked by `pr-checks.yml`: fast, path-scoped targeted checks plus the cheap agent-text policy that applies to every diff. It maps each changed path to the targeted checks for the area it touches (Deepwell formatting, library tests and Clippy for `deepwell/**`, WWS tests and formatting for `wws/**`, Framerail lint and unit tests for `framerail/**`, the verification package suite for `install/local/wikidot-verification/**`, the standing tooling tests for `install/standing/**`, the workflow policy tests for `.github/**` and `scripts/**`, a formatting check for `locales/**`, the formal model checks selected by `install/local/formal/checks.json`, and the checkpoint compatibility gates selected by `install/local/wikidot-verification/compat-checks.json`) and runs only those. A change inside a formal model also runs that model's mutation proof. That targeted evidence is the merge signal; development runs the same targeted checks locally first and never waits on the full suite.
 
 The full preflight barrier is informational only.
 `consolidated-validation.yml` runs `scripts/preflight.sh --final` nightly on
@@ -20,11 +20,7 @@ checks. Pushes do not invoke local
 validation implicitly; automatic Git hooks were removed because they can
 accidentally mix unrelated uncommitted work into branch delivery.
 
-The final form adds dependency hygiene, every selected Clippy pass, the full
-test suites, the validator, and the Framerail production build. The Deepwell
-suite runs as nextest partitions side by side, each on its own task-owned
-stack (`WIKIJUMP_DEEPWELL_TEST_SHARDS`; a hosted runner takes fewer stacks at
-once than the local box).
+The final form adds dependency hygiene, every selected Clippy pass, the full test suites, the validator, the Framerail production build, and the selected final-mode compatibility gates. The Deepwell suite runs as nextest partitions side by side, each on its own task-owned stack (`WIKIJUMP_DEEPWELL_TEST_SHARDS`; a hosted runner takes fewer stacks at once than the local box).
 
 `full-ci.yaml` is retained only as a manual policy notice. It never runs
 Playwright in GitHub Actions. Browser validation is local WSL work.
