@@ -27,6 +27,9 @@ let inboxRoute: any
 let recordRoute: any
 let composeRoute: any
 let draftRoute: any
+let sentRoute: any
+let render: any
+let recordPage: any
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -46,6 +49,13 @@ before(async () => {
   draftRoute = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/messages/drafts/[draftId]/+page.server.ts"
   )
+  sentRoute = await vite.ssrLoadModule(
+    "/src/routes/(native)/[x+2d]/messages/sent/+page.server.ts"
+  )
+  ;({ render } = await vite.ssrLoadModule("svelte/server"))
+  ;({ default: recordPage } = await vite.ssrLoadModule(
+    "/src/routes/(native)/[x+2d]/messages/[recordId]/+page.svelte"
+  ))
 })
 
 after(async () => {
@@ -185,6 +195,254 @@ test("compose send resolves recipient names, creates a draft as the session user
     message_draft_id: "draft-fixture",
     ip_address: "192.0.2.80"
   })
+})
+
+test("compose prefill send reaches recipient inbox and sender sent state exactly once", async () => {
+  const recordId = "record-roundtrip"
+  const draftId = "draft-roundtrip"
+  const sender = {
+    user_id: 41,
+    user_name: "Sender Fixture",
+    user_slug: "sender-fixture"
+  }
+  const recipient = {
+    user_id: 42,
+    user_name: "Recipient Fixture",
+    user_slug: "recipient-fixture"
+  }
+  const recipientParentData = {
+    ...parentData,
+    user_session: {
+      user: {
+        user_id: recipient.user_id,
+        name: recipient.user_name,
+        slug: recipient.user_slug,
+        locales: ["en"]
+      }
+    }
+  }
+  const recipientLocals = {
+    requestContext: { sessionToken: "recipient-message-session", siteId: 17 }
+  }
+  const sessionUsers: Record<string, number> = {
+    "message-session": sender.user_id,
+    "recipient-message-session": recipient.user_id
+  }
+  const drafts = new Map<string, any>()
+  const mailboxRows = new Map<string, any>()
+
+  client.request = async (method: string, params: any, context: any) => {
+    const actorUserId = sessionUsers[context?.sessionToken]
+    if (method === "translate") {
+      return Object.fromEntries(Object.keys(params.messages).map((key) => [key, key]))
+    }
+    if (method === "session_get") {
+      const user_id = sessionUsers[params[0]]
+      if (!user_id) throw new Error("Unknown session fixture")
+      return { user_id, session_token: params[0] }
+    }
+    if (method === "user_get") {
+      if (params.user === recipient.user_name || params.user === recipient.user_slug) {
+        return {
+          user_id: recipient.user_id,
+          user_type: "regular",
+          name: recipient.user_name,
+          slug: recipient.user_slug
+        }
+      }
+      return null
+    }
+    if (method === "message_draft_create") {
+      drafts.set(draftId, params)
+      return {
+        external_id: draftId,
+        user_id: params.user_id,
+        subject: params.subject,
+        reply_to: params.reply_to,
+        forwarded_from: null
+      }
+    }
+    if (method === "message_draft_send") {
+      const draft = drafts.get(params.message_draft_id)
+      if (!draft) throw new Error("Unknown message draft fixture")
+      const recipientView = { ...recipient, recipient_type: "regular" }
+      const baseMessage = {
+        record_id: recordId,
+        sender,
+        recipients: [recipientView],
+        subject: draft.subject,
+        created_at: "2026-01-02T00:00:00Z",
+        drafted_at: "2026-01-02T00:00:00Z",
+        flag_read: false,
+        flag_inbox: false,
+        flag_outbox: false,
+        flag_self: false,
+        flag_trash: false,
+        flag_star: false,
+        tags: [],
+        reply_to: draft.reply_to,
+        forwarded_from: null
+      }
+      mailboxRows.set(`${recordId}:${recipient.user_id}`, {
+        ...baseMessage,
+        owner: recipient.user_id,
+        flag_inbox: true
+      })
+      mailboxRows.set(`${recordId}:${sender.user_id}`, {
+        ...baseMessage,
+        owner: sender.user_id,
+        flag_outbox: true
+      })
+      return {
+        external_id: recordId,
+        sender_id: sender.user_id,
+        subject: draft.subject
+      }
+    }
+    if (method === "message_inbox_list") {
+      const messages = [...mailboxRows.values()].filter(
+        (message) => message.owner === actorUserId && message.flag_inbox
+      )
+      return { messages, total: messages.length, offset: 0, limit: 100 }
+    }
+    if (method === "message_sent_list") {
+      const messages = [...mailboxRows.values()].filter(
+        (message) => message.owner === actorUserId && message.flag_outbox
+      )
+      return { messages, total: messages.length, offset: 0, limit: 100 }
+    }
+    if (method === "message_get") {
+      const message = mailboxRows.get(`${params.record_id}:${actorUserId}`)
+      if (!message) throw new Error("Unknown message record fixture")
+      return {
+        ...message,
+        body_html: `<p>Round-trip <strong>body</strong></p>`
+      }
+    }
+    if (method === "site_block_list") return { blocks: [] }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const compose = await composeRoute.load({
+    parent: async () => parentData,
+    locals,
+    url: new URL("https://wikijump.test/-/messages/compose?to=recipient-fixture")
+  })
+  assert.equal(compose.compose.recipient, "recipient-fixture")
+
+  await assert.rejects(
+    composeRoute.actions.send(
+      actionEvent({
+        recipients: "recipient-fixture",
+        subject: "Round trip",
+        wikitext: "Round-trip **body**",
+        replyTo: "",
+        locale: "en",
+        draftId: ""
+      })
+    ),
+    (error: any) => error?.status === 303 && error?.location === `/-/messages/${recordId}`
+  )
+
+  const inbox = await inboxRoute.load({
+    parent: async () => recipientParentData,
+    locals: recipientLocals
+  })
+  const inboxCopies = inbox.list.messages.filter(
+    (message: any) => message.record_id === recordId
+  )
+  assert.equal(inboxCopies.length, 1)
+  assert.equal(inbox.list.total, 1)
+  assert.equal(inboxCopies[0].flag_inbox, true)
+  assert.equal(inboxCopies[0].flag_read, false)
+  assert.equal(inboxCopies[0].flag_outbox, false)
+
+  const recipientRead = await recordRoute.load({
+    parent: async () => recipientParentData,
+    locals: recipientLocals,
+    params: { recordId }
+  })
+  assert.equal(recipientRead.message.record_id, recordId)
+  assert.equal(recipientRead.message.flag_inbox, true)
+  assert.equal(recipientRead.message.flag_read, false)
+  assert.equal(recipientRead.message.body_html, "<p>Round-trip <strong>body</strong></p>")
+
+  const sent = await sentRoute.load({ parent: async () => parentData, locals })
+  const sentCopies = sent.list.messages.filter(
+    (message: any) => message.record_id === recordId
+  )
+  assert.equal(sentCopies.length, 1)
+  assert.equal(sent.list.total, 1)
+  assert.equal(sentCopies[0].flag_outbox, true)
+  assert.equal(sentCopies[0].flag_inbox, false)
+  assert.equal(sentCopies[0].sender.user_id, sender.user_id)
+  assert.deepEqual(
+    sentCopies[0].recipients.map((recipientView: any) => recipientView.user_id),
+    [recipient.user_id]
+  )
+})
+
+test("the read surface renders server-supplied compiled body html instead of raw wikitext", async () => {
+  const recordId = "record-compiled-boundary"
+  const rawWikitext = `<script>alert("message-xss")</script><img src=x onerror=alert(2)>`
+  const compiledBodyHtml =
+    "<p>&lt;script&gt;alert(&quot;message-xss&quot;)&lt;/script&gt;&lt;img src=x onerror=alert(2)&gt;</p>"
+  const message = {
+    record_id: recordId,
+    sender: {
+      user_id: 41,
+      user_name: "Sender Fixture",
+      user_slug: "sender-fixture"
+    },
+    recipients: [
+      {
+        user_id: 42,
+        user_name: "Recipient Fixture",
+        user_slug: "recipient-fixture",
+        recipient_type: "regular"
+      }
+    ],
+    subject: "Compiled boundary",
+    created_at: "2026-01-02T00:00:00Z",
+    drafted_at: "2026-01-02T00:00:00Z",
+    flag_read: false,
+    flag_inbox: true,
+    flag_outbox: false,
+    flag_self: false,
+    flag_trash: false,
+    flag_star: false,
+    tags: [],
+    reply_to: null,
+    forwarded_from: null,
+    wikitext: rawWikitext,
+    body_html: compiledBodyHtml
+  }
+
+  client.request = async (method: string, params: any) => {
+    if (method === "translate") {
+      return Object.fromEntries(Object.keys(params.messages).map((key) => [key, key]))
+    }
+    if (method === "message_get") {
+      assert.equal(params.record_id, recordId)
+      return message
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const data = await recordRoute.load({
+    parent: async () => parentData,
+    locals,
+    params: { recordId }
+  })
+  assert.equal(data.message.wikitext, rawWikitext)
+  assert.equal(data.message.body_html, compiledBodyHtml)
+
+  const body = render(recordPage, { props: { data } }).body
+  assert.ok(body.includes(compiledBodyHtml), body)
+  assert.match(body, /<article class="private-message-body">/u)
+  assert.doesNotMatch(body, /<script\b/iu)
+  assert.doesNotMatch(body, /<img\b[^>]*\bonerror=/iu)
+  assert.equal(body.includes(rawWikitext), false)
 })
 
 test("compose rejects an imported Wikidot identity before creating a draft", async () => {
