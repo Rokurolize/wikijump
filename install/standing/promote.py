@@ -510,7 +510,7 @@ def require_physical_fallback_capacity(evidence: Path, min_free_gib: float, meth
     return preflight.check_disk_space_floor(
         evidence,
         rehearse=True,
-        db_size_bytes=db_size,
+        db_volume_bytes=db_size,
         min_free_gib=min_free_gib,
         database_copy=method,
     )

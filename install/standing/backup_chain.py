@@ -1114,6 +1114,7 @@ def clone_rehearsal_database(
     log.write_text("", encoding="utf-8")
     try:
         with chain_lock() as lock:
+            sweep = sweep_stale_work(run_id)
             validation = validate_chain()
             allocation = capacity_projection(validation, min_free_bytes)
             incremental = take_incremental(validation, run_id, log, cwd, run_logged)
@@ -1130,6 +1131,7 @@ def clone_rehearsal_database(
                 "synthetic_host_path": combine["host_path"],
                 "lock": lock,
                 "validation": validation,
+                "stale_work_sweep": sweep,
                 "allocation_projection": allocation,
                 "incremental": incremental,
                 "combine": combine,
@@ -1214,6 +1216,41 @@ def reclaim_work(work_path: str, *, volume: str | None = None, check_consumers: 
         "measurement_after": after,
         "measurement_delta": measurement_delta(after, before),
     }
+
+
+PROMOTION_WORK_ID_RE = re.compile(r"^[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z$")
+
+
+def list_work_run_ids() -> list[str]:
+    result = store_exec("ls -1 " + shlex.quote(store_abspath(WORK_ROOT)), check=False)
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def sweep_stale_work(current_run_id: str) -> dict[str, object]:
+    """Reclaim other promotions' leftover rehearsal outputs before this
+    run's combine writes its own. A rehearsal preserved for forensics keeps
+    its database volume bound into its work directory, so reclaim_work's
+    consumer check decides what is safe to remove; anything still consumed
+    is skipped, and a sweep failure never fails the clone that hosts it."""
+    reclaimed: list[object] = []
+    skipped: list[object] = []
+    failed: list[object] = []
+    for run_id in list_work_run_ids():
+        if run_id == current_run_id or not PROMOTION_WORK_ID_RE.fullmatch(run_id):
+            skipped.append({"run_id": run_id, "reason": "not a stale promotion output"})
+            continue
+        try:
+            result = reclaim_work(f"{WORK_ROOT}/{run_id}")
+        except ChainOperationError as error:
+            skipped.append({"run_id": run_id, "reason": str(error)})
+            continue
+        except BaseException as error:
+            failed.append({"run_id": run_id, "error": repr(error)})
+            continue
+        reclaimed.append({"run_id": run_id, "measurement_delta": result["measurement_delta"]})
+    return {"status": "pass", "reclaimed": reclaimed, "skipped": skipped, "failed": failed}
 
 
 def select_database_copy_method(

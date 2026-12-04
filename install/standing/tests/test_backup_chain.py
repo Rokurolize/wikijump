@@ -270,6 +270,37 @@ class PathAndCleanupTest(unittest.TestCase):
                 backup_chain.reclaim_work("work/run")
         remove.assert_not_called()
 
+    def test_sweep_reclaims_stale_outputs_and_skips_the_rest(self) -> None:
+        current = "1643126d9304-20261204T002828Z"
+        stale = "8fa2c6ef8c84-20261203T083529Z"
+        consumed = "bca8060bb642-20261204T000459Z"
+        calls = []
+
+        def fake_reclaim(path):
+            calls.append(path)
+            if path == f"work/{consumed}":
+                raise backup_chain.ChainOperationError("refusing to reclaim a rehearsal output still mounted by containers")
+            return {"measurement_delta": {"xfs_allocated_bytes_delta": -7}}
+
+        with mock.patch.object(backup_chain, "list_work_run_ids", return_value=[stale, current, "rebase-20261203T074534Z", consumed]), \
+                mock.patch.object(backup_chain, "reclaim_work", side_effect=fake_reclaim):
+            result = backup_chain.sweep_stale_work(current)
+        self.assertEqual(calls, [f"work/{stale}", f"work/{consumed}"])
+        self.assertEqual([entry["run_id"] for entry in result["reclaimed"]], [stale])
+        skipped = {entry["run_id"]: entry["reason"] for entry in result["skipped"]}
+        self.assertEqual(set(skipped), {current, "rebase-20261203T074534Z", consumed})
+        self.assertIn("still mounted", skipped[consumed])
+        self.assertEqual(result["failed"], [])
+
+    def test_sweep_records_failures_without_raising(self) -> None:
+        stale = "8fa2c6ef8c84-20261203T083529Z"
+        with mock.patch.object(backup_chain, "list_work_run_ids", return_value=[stale]), \
+                mock.patch.object(backup_chain, "reclaim_work", side_effect=RuntimeError("store gone")):
+            result = backup_chain.sweep_stale_work("1643126d9304-20261204T002828Z")
+        self.assertEqual(result["reclaimed"], [])
+        self.assertEqual(len(result["failed"]), 1)
+        self.assertIn("store gone", result["failed"][0]["error"])
+
     def test_unreferenced_generation_removal_never_touches_state_inputs(self) -> None:
         with mock.patch.object(backup_chain, "chain_state_references", return_value=True), \
                 mock.patch.object(backup_chain, "store_exec") as store_exec:

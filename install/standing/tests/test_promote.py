@@ -1138,6 +1138,14 @@ class RehearsalEvidenceTest(unittest.TestCase):
             capacity.assert_called_once_with(root, 10.0, "online-parallel")
             physical.assert_not_called()
 
+    def test_the_fallback_capacity_check_calls_the_real_disk_floor(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with mock.patch.object(promote, "_psql_scalar", return_value="1073741824"):
+                result = promote.require_physical_fallback_capacity(root, 0.0, "online-parallel")
+        self.assertEqual(result["required_gib"], 0.0)
+        self.assertIn("free_gib", result)
+
     def test_a_valid_chain_clone_does_not_invoke_the_physical_copier(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
