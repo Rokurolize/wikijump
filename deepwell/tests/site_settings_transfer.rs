@@ -764,3 +764,384 @@ async fn settings_transfer_bans_duplicate_replaces_existing() {
     assert!(!reexport_text.contains("old-public"));
     assert!(!reexport_text.contains("old-private"));
 }
+
+#[tokio::test]
+async fn settings_transfer_roles_round_trip_and_cross_site_import() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    set_actor(&mut runner, actor);
+
+    let site_a = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("roles-xfer-a-{n}"),
+            "name": format!("Roles Transfer A {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_a_id = site_a.site_id;
+    grant_site_edit(&runner, site_a_id, actor, n).await;
+
+    // Create a custom role on site A.
+    let custom_role = RoleService::create(
+        runner.context(),
+        InternalCreateRoleInput {
+            site_id: site_a_id,
+            name: format!("custom-role-{n}"),
+            description: Some(String::from("Custom role for transfer")),
+            is_virtual: false,
+            parent_role_id: Some(
+                RoleService::get(
+                    runner.context(),
+                    site_a_id,
+                    Reference::Slug(std::borrow::Cow::Borrowed("admin")),
+                )
+                .await
+                .expect("admin role")
+                .role_id,
+            ),
+            creating_user_id: SYSTEM_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("create custom role");
+
+    PermissionService::update_permissions_for_role(
+        runner.context(),
+        UpdateRolePermissionsInput {
+            site_id: site_a_id,
+            role_reference: Reference::Id(custom_role.role_id),
+            expected_role_revision: custom_role.revision,
+            new_permissions: vec![Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            }],
+            cascade_removals: false,
+            updating_user_id: SYSTEM_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("set custom role permissions");
+
+    let export = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_a_id,
+            "categories": ["roles"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let export_bytes: Vec<u8> = export.document.clone().into();
+    let export_text = String::from_utf8(export_bytes.clone()).expect("utf8 toml");
+    assert!(export_text.contains("[[roles]]"));
+    assert!(export_text.contains(&format!("custom-role-{n}")));
+    assert!(export_text.contains("page:view"));
+
+    let site_b = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("roles-xfer-b-{n}"),
+            "name": format!("Roles Transfer B {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_b_id = site_b.site_id;
+    grant_site_edit(&runner, site_b_id, actor, n + 1000).await;
+
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_b_id,
+            "document": encode_hex_bytes(&export_bytes),
+            "categories": ["roles"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import.error.is_none(),
+        "roles import should succeed: {:?}",
+        import.error
+    );
+    assert_eq!(import.applied_categories, vec![String::from("roles")]);
+
+    // Compare roles by exporting from site B.
+    let reexport = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_b_id,
+            "categories": ["roles"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let reexport_text =
+        String::from_utf8(reexport.document.clone().into()).expect("utf8 toml");
+
+    let a_doc: toml::Value = toml::from_str(&export_text).expect("parse a");
+    let b_doc: toml::Value = toml::from_str(&reexport_text).expect("parse b");
+    let mut a_roles = a_doc["roles"].as_array().expect("roles array").clone();
+    let mut b_roles = b_doc["roles"].as_array().expect("roles array").clone();
+    let sort_key = |v: &toml::Value| v["name"].as_str().unwrap_or("").to_string();
+    a_roles.sort_by_key(sort_key);
+    b_roles.sort_by_key(sort_key);
+
+    // REPLACE-by-name: roles present in the import must match exactly on the
+    // target site; roles not in the import are left unchanged.
+    let b_by_name: std::collections::BTreeMap<String, toml::Value> =
+        b_roles.iter().map(|r| (sort_key(r), r.clone())).collect();
+    for a_role in &a_roles {
+        let name = sort_key(a_role);
+        let b_role = b_by_name
+            .get(&name)
+            .unwrap_or_else(|| panic!("imported role '{name}' missing on target site"));
+        assert_eq!(
+            a_role, b_role,
+            "role '{name}' should be equal after cross-site import"
+        );
+    }
+}
+
+#[tokio::test]
+async fn settings_transfer_roles_builtin_match_without_duplication() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    set_actor(&mut runner, actor);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("roles-xfer-nodup-{n}"),
+            "name": format!("Roles NoDup {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_id = site.site_id;
+    grant_site_edit(&runner, site_id, actor, n).await;
+
+    let roles_before = RoleService::get_all_roles_for_site(runner.context(), site_id)
+        .await
+        .expect("roles before");
+    let count_before = roles_before.len();
+
+    let export = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_id,
+            "categories": ["roles"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let export_bytes: Vec<u8> = export.document.clone().into();
+
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(&export_bytes),
+            "categories": ["roles"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import.error.is_none(),
+        "import should succeed: {:?}",
+        import.error
+    );
+
+    let roles_after = RoleService::get_all_roles_for_site(runner.context(), site_id)
+        .await
+        .expect("roles after");
+    assert_eq!(
+        roles_after.len(),
+        count_before,
+        "built-in roles must not be duplicated"
+    );
+
+    let mut names: Vec<String> = roles_after.iter().map(|r| r.name.clone()).collect();
+    names.sort();
+    let mut dedup = names.clone();
+    dedup.dedup();
+    assert_eq!(names, dedup, "role names must be unique");
+}
+
+#[tokio::test]
+async fn settings_transfer_roles_unknown_permission_refused_atomically() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    set_actor(&mut runner, actor);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("roles-xfer-badperm-{n}"),
+            "name": format!("Roles BadPerm {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_id = site.site_id;
+    grant_site_edit(&runner, site_id, actor, n).await;
+
+    let roles_before = RoleService::get_all_roles_for_site(runner.context(), site_id)
+        .await
+        .expect("roles before");
+
+    let bad_doc = r#"format = "wikijump-site-settings"
+version = 1
+
+[[roles]]
+name = "member"
+description = "Regular site member"
+is_virtual = true
+parent_role = "root"
+permissions = ["page:view", "page:not-a-real-action"]
+"#
+    .to_string();
+
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(bad_doc.as_bytes()),
+            "categories": ["roles"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    assert!(
+        import.error.is_some(),
+        "import should fail on unknown permission"
+    );
+    assert_eq!(import.applied_categories.len(), 0);
+    assert_eq!(import.failed_category.as_deref(), Some("roles"));
+    assert_eq!(import.failed_field.as_deref(), Some("permissions"));
+    let snapshot: Vec<u8> = import.snapshot.clone().into();
+    assert!(
+        !snapshot.is_empty(),
+        "snapshot should be present on failure"
+    );
+
+    let roles_after = RoleService::get_all_roles_for_site(runner.context(), site_id)
+        .await
+        .expect("roles after");
+    assert_eq!(
+        roles_before.len(),
+        roles_after.len(),
+        "no partial role changes should be applied"
+    );
+}
+
+#[tokio::test]
+async fn settings_transfer_roles_staff_marker_has_no_permissions() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "owner").await;
+    set_actor(&mut runner, actor);
+
+    let site = run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("roles-xfer-staff-{n}"),
+            "name": format!("Roles Staff {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let site_id = site.site_id;
+    grant_site_edit(&runner, site_id, actor, n).await;
+
+    let export = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_id,
+            "categories": ["roles"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let export_text =
+        String::from_utf8(export.document.clone().into()).expect("utf8 toml");
+    let doc: toml::Value = toml::from_str(&export_text).expect("parse");
+    let roles = doc["roles"].as_array().expect("roles");
+    let staff = roles
+        .iter()
+        .find(|r| r["name"].as_str() == Some("staff"))
+        .expect("staff role present");
+    let perms = staff["permissions"].as_array().expect("permissions array");
+    assert!(
+        perms.is_empty(),
+        "staff marker role must export with no permissions"
+    );
+
+    // Importing a staff role with permissions must be refused atomically.
+    let bad_doc = r#"format = "wikijump-site-settings"
+version = 1
+
+[[roles]]
+name = "staff"
+description = "Staff designation marker without inherent permissions"
+is_virtual = false
+parent_role = "member"
+permissions = ["page:view"]
+"#;
+    let import = run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(bad_doc.as_bytes()),
+            "categories": ["roles"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(
+        import.error.is_some(),
+        "staff with permissions must be refused"
+    );
+    assert_eq!(import.applied_categories.len(), 0);
+    assert_eq!(import.failed_category.as_deref(), Some("roles"));
+}
