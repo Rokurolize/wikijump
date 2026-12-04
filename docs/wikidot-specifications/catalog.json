@@ -1206,7 +1206,7 @@
       "title": "Ad Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-ad.md",
+      "specification": "conformance/modules.json#module-ad",
       "summary": "Recognize and implement the `Ad` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1232,7 +1232,7 @@
       "title": "Ad Module Above Content Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-admoduleabovecontent.md",
+      "specification": "conformance/modules.json#module-admoduleabovecontent",
       "summary": "Recognize and implement the `AdModuleAboveContent` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1258,7 +1258,7 @@
       "title": "Ad Module Above Sidebar Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-admoduleabovesidebar.md",
+      "specification": "conformance/modules.json#module-admoduleabovesidebar",
       "summary": "Recognize and implement the `AdModuleAboveSidebar` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1284,7 +1284,7 @@
       "title": "Ad Module Below Content Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-admodulebelowcontent.md",
+      "specification": "conformance/modules.json#module-admodulebelowcontent",
       "summary": "Recognize and implement the `AdModuleBelowContent` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1310,7 +1310,7 @@
       "title": "Ad Module Below Footer Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-admodulebelowfooter.md",
+      "specification": "conformance/modules.json#module-admodulebelowfooter",
       "summary": "Recognize and implement the `AdModuleBelowFooter` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1336,7 +1336,7 @@
       "title": "Ad Module Below Sidebar Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-admodulebelowsidebar.md",
+      "specification": "conformance/modules.json#module-admodulebelowsidebar",
       "summary": "Recognize and implement the `AdModuleBelowSidebar` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1362,7 +1362,7 @@
       "title": "AdSenseUnit Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-adsenseunit.md",
+      "specification": "conformance/modules.json#module-adsenseunit",
       "summary": "Implement the `AdSenseUnit` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1388,7 +1388,7 @@
       "title": "Anonymous Notifications Unsubscribe Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-anonymousnotificationsunsubscribe.md",
+      "specification": "conformance/modules.json#module-anonymousnotificationsunsubscribe",
       "summary": "Recognize and implement the `AnonymousNotificationsUnsubscribe` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1414,7 +1414,7 @@
       "title": "Backlinks Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-backlinks.md",
+      "specification": "conformance/modules.json#module-backlinks",
       "summary": "Implement the `Backlinks` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1440,15 +1440,18 @@
       "title": "BanSearch Module",
       "category": "module",
       "documentation_status": "native-no-live-contract",
-      "specification": "specifications/module/module-bansearch.md",
-      "summary": "Implement the Wikijump-native `BanSearch` single-user transparency module, public/private ban reasons, authenticated lookup continuation, anti-enumeration throttle, disable switch, and typed redacted audit behavior.",
+      "specification": "conformance/modules.json#module-bansearch",
+      "summary": "Implement the `BanSearch` transparency module. It lets an authenticated viewer check one named user at a time and reports whether that user is a member of the current site, a guest, or currently banned. It never lists bans and never accepts a set of users.",
       "source_count": 0,
       "sources": [],
       "suggested_tdd_seams": [
-        "Reason-split creation, staff visibility, module output, cache, and audit projection tests",
-        "Single-user member, guest, banned, disabled, malformed-input, and rate-limit tests",
-        "Saved-page or preview rendering through Deepwell's public page-view interface",
-        "Framerail connector verification for one member, one guest, and one banned user"
+        "Reason-split creation, staff detail, module response, cache, and audit-projection tests.",
+        "Single-user member, guest, banned, unknown-user, duplicate-input, and no-listing tests.",
+        "Server-enforced rate-limit tests proving tripped responses reveal no user state.",
+        "Site-disabled tests proving no user resolution while staff ban detail remains available.",
+        "Audit-read tests proving every valid authenticated lookup has exactly the typed redacted projection.",
+        "Saved-page rendering and syntax-only preview tests proving the initial shell is static and lookup-free.",
+        "Framerail connector tests for anonymous, malformed, disabled, rate-limited, member, guest, and banned submissions."
       ],
       "related_features": [
         "site-membership"
@@ -1460,13 +1463,14 @@
       "title": "BrokenRedirects Module",
       "category": "module",
       "documentation_status": "native-no-live-contract",
-      "specification": "specifications/module/module-brokenredirects.md",
-      "summary": "Implement the Wikijump-native `BrokenRedirects` module report, redirect connection extraction, viewer permission filtering, and bounded output behavior.",
+      "specification": "conformance/modules.json#module-brokenredirects",
+      "summary": "Implement the `BrokenRedirects` module as a member-facing report of effective Redirect-module destinations that do not resolve to existing pages on the current site.",
       "source_count": 0,
       "sources": [],
       "suggested_tdd_seams": [
         "Redirect connection extraction tests through page creation, edit, removal, move, deletion, target creation, and rerendering",
-        "Saved-page or preview rendering through Deepwell's public page-view interface",
+        "Saved-page rendering through Deepwell's public page-view interface",
+        "Permission tests for restricted redirect sources and restricted target categories",
         "Framerail browser verification with one broken redirect and one healthy redirect"
       ],
       "related_features": [
@@ -1480,7 +1484,7 @@
       "title": "Categories Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-categories.md",
+      "specification": "conformance/modules.json#module-categories",
       "summary": "Implement the `Categories` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1506,7 +1510,7 @@
       "title": "ChildPages Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-childpages.md",
+      "specification": "conformance/modules.json#module-childpages",
       "summary": "Implement the `ChildPages` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1532,7 +1536,7 @@
       "title": "Clone Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-clone.md",
+      "specification": "conformance/modules.json#module-clone",
       "summary": "Implement the `Clone` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1556,7 +1560,7 @@
       "title": "Comments Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-comments.md",
+      "specification": "conformance/modules.json#module-comments",
       "summary": "Implement the `Comments` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1584,7 +1588,7 @@
       "title": "CountPages Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-countpages.md",
+      "specification": "conformance/modules.json#module-countpages",
       "summary": "Implement the `CountPages` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 2,
       "sources": [
@@ -1618,7 +1622,7 @@
       "title": "Create Account Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-createaccount.md",
+      "specification": "conformance/modules.json#module-createaccount",
       "summary": "Recognize and implement the `CreateAccount` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 2,
       "sources": [
@@ -1649,7 +1653,7 @@
       "title": "CSS Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-css.md",
+      "specification": "conformance/modules.json#module-css",
       "summary": "Implement the `CSS` module interface, attributes, defaults, exact legacy boolean behavior, Wikijump-native conditional show evaluation, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1675,7 +1679,7 @@
       "title": "Currency Convert Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-currencyconvert.md",
+      "specification": "conformance/modules.json#module-currencyconvert",
       "summary": "Recognize and implement the `CurrencyConvert` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 2,
       "sources": [
@@ -1706,7 +1710,7 @@
       "title": "Dashboard Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-dashboard.md",
+      "specification": "conformance/modules.json#module-dashboard",
       "summary": "Recognize and implement the `Dashboard` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1730,7 +1734,7 @@
       "title": "Delete Account Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-deleteaccount.md",
+      "specification": "conformance/modules.json#module-deleteaccount",
       "summary": "Recognize and implement the `DeleteAccount` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1754,7 +1758,7 @@
       "title": "FeaturedSite Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-featuredsite.md",
+      "specification": "conformance/modules.json#module-featuredsite",
       "summary": "Implement the `FeaturedSite` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1778,7 +1782,7 @@
       "title": "Feed Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-feed.md",
+      "specification": "conformance/modules.json#module-feed",
       "summary": "Implement the `Feed` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1804,7 +1808,7 @@
       "title": "Files Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-files.md",
+      "specification": "conformance/modules.json#module-files",
       "summary": "Implement the `Files` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1828,7 +1832,7 @@
       "title": "FlickrGallery Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-flickrgallery.md",
+      "specification": "conformance/modules.json#module-flickrgallery",
       "summary": "Implement the `FlickrGallery` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -1854,7 +1858,7 @@
       "title": "Footer Bar Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-footerbar.md",
+      "specification": "conformance/modules.json#module-footerbar",
       "summary": "Recognize and implement the `FooterBar` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1880,7 +1884,7 @@
       "title": "Forum Category Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-forumcategory.md",
+      "specification": "conformance/modules.json#module-forumcategory",
       "summary": "Recognize and implement the `ForumCategory` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1906,7 +1910,7 @@
       "title": "Forum New Thread Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-forumnewthread.md",
+      "specification": "conformance/modules.json#module-forumnewthread",
       "summary": "Recognize and implement the `ForumNewThread` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1932,7 +1936,7 @@
       "title": "Forum Start Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-forumstart.md",
+      "specification": "conformance/modules.json#module-forumstart",
       "summary": "Recognize and implement the `ForumStart` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1959,7 +1963,7 @@
       "title": "Forum Thread Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-forumthread.md",
+      "specification": "conformance/modules.json#module-forumthread",
       "summary": "Recognize and implement the `ForumThread` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -1985,7 +1989,7 @@
       "title": "FrontForum Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-frontforum.md",
+      "specification": "conformance/modules.json#module-frontforum",
       "summary": "Implement the `FrontForum` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2014,7 +2018,7 @@
       "title": "Front Special Mini Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-frontspecialmini.md",
+      "specification": "conformance/modules.json#module-frontspecialmini",
       "summary": "Recognize and implement the `FrontSpecialMini` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -2038,7 +2042,7 @@
       "title": "Join Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-join.md",
+      "specification": "conformance/modules.json#module-join",
       "summary": "Implement the `Join` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2062,7 +2066,7 @@
       "title": "ListDrafts Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-listdrafts.md",
+      "specification": "conformance/modules.json#module-listdrafts",
       "summary": "Implement the `ListDrafts` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2088,7 +2092,7 @@
       "title": "ListPages Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-listpages.md",
+      "specification": "conformance/modules.json#module-listpages",
       "summary": "Implement the `ListPages` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 4,
       "sources": [
@@ -2166,8 +2170,8 @@
       "title": "ListRevisions Module",
       "category": "module",
       "documentation_status": "native-no-live-contract",
-      "specification": "specifications/module/module-listrevisions.md",
-      "summary": "Implement the Wikijump-native `ListRevisions` module as a bounded, permission-filtered query over stored page-revision rows with revision selectors, template variables, and saved-page pagination.",
+      "specification": "conformance/modules.json#module-listrevisions",
+      "summary": "Implement `[[module ListRevisions]]` as a bounded site-utility query over stored page-revision rows. It follows ListPages' selector, template-variable, wrapper, and pagination discipline, but its row subject is a revision rather than the latest state of an extant page.",
       "source_count": 0,
       "sources": [],
       "suggested_tdd_seams": [
@@ -2188,7 +2192,7 @@
       "title": "ListUsers Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-listusers.md",
+      "specification": "conformance/modules.json#module-listusers",
       "summary": "Implement the `ListUsers` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2214,13 +2218,13 @@
       "title": "LoggedOut Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-loggedout.md",
-      "summary": "Implement the Wikijump-native `LoggedOut` body module, including actor-dependent inclusion, malformed-use failure, nesting behavior, and viewer-safe cache handling.",
+      "specification": "conformance/modules.json#module-loggedout",
+      "summary": "Implement the Wikijump-native `LoggedOut` body module. The module renders its body only when the actual viewing actor is anonymous. It has no inverse authenticated-only form and no required arguments.",
       "source_count": 0,
       "sources": [],
       "suggested_tdd_seams": [
-        "Saved-page and preview rendering through Deepwell public page-view interfaces in both cache orders",
-        "Framerail browser evidence for logged-out and logged-in viewers"
+        "Saved-page and preview rendering through Deepwell's public page-view interfaces, with anonymous and authenticated sessions in both cache orders.",
+        "Framerail browser evidence for a logged-out and logged-in viewer."
       ],
       "related_features": [
         "module-listusers"
@@ -2232,7 +2236,7 @@
       "title": "Login Status Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-loginstatus.md",
+      "specification": "conformance/modules.json#module-loginstatus",
       "summary": "Recognize and implement the `LoginStatus` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -2258,7 +2262,7 @@
       "title": "MailForm Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-mailform.md",
+      "specification": "conformance/modules.json#module-mailform",
       "summary": "Implement the `MailForm` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2282,7 +2286,7 @@
       "title": "ManageSite Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-managesite.md",
+      "specification": "conformance/modules.json#module-managesite",
       "summary": "Implement the `ManageSite` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2306,7 +2310,7 @@
       "title": "Members Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-members.md",
+      "specification": "conformance/modules.json#module-members",
       "summary": "Implement the `Members` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2332,7 +2336,7 @@
       "title": "MembershipApply Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-membershipapply.md",
+      "specification": "conformance/modules.json#module-membershipapply",
       "summary": "Implement the `MembershipApply` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2356,7 +2360,7 @@
       "title": "MembershipByPassword Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-membershipbypassword.md",
+      "specification": "conformance/modules.json#module-membershipbypassword",
       "summary": "Implement the `MembershipByPassword` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2382,7 +2386,7 @@
       "title": "Membership Email Invitation Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-membershipemailinvitation.md",
+      "specification": "conformance/modules.json#module-membershipemailinvitation",
       "summary": "Recognize and implement the `MembershipEmailInvitation` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -2408,7 +2412,7 @@
       "title": "MiniActiveThreads Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-miniactivethreads.md",
+      "specification": "conformance/modules.json#module-miniactivethreads",
       "summary": "Implement the `MiniActiveThreads` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2435,7 +2439,7 @@
       "title": "MiniRecentPosts Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-minirecentposts.md",
+      "specification": "conformance/modules.json#module-minirecentposts",
       "summary": "Implement the `MiniRecentPosts` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2462,7 +2466,7 @@
       "title": "MiniRecentThreads Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-minirecentthreads.md",
+      "specification": "conformance/modules.json#module-minirecentthreads",
       "summary": "Implement the `MiniRecentThreads` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2489,7 +2493,7 @@
       "title": "Navi Bar Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-navibar.md",
+      "specification": "conformance/modules.json#module-navibar",
       "summary": "Recognize and implement the `NaviBar` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -2515,7 +2519,7 @@
       "title": "NewPage Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-newpage.md",
+      "specification": "conformance/modules.json#module-newpage",
       "summary": "Implement the `NewPage` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2545,7 +2549,7 @@
       "title": "New Site Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-newsite.md",
+      "specification": "conformance/modules.json#module-newsite",
       "summary": "Recognize and implement the `NewSite` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -2569,7 +2573,7 @@
       "title": "NextPreviousPage Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-nextpreviouspage.md",
+      "specification": "conformance/modules.json#module-nextpreviouspage",
       "summary": "Implement the `NextPage` and `PreviousPage` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2595,7 +2599,7 @@
       "title": "OrphanedPages Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-orphanedpages.md",
+      "specification": "conformance/modules.json#module-orphanedpages",
       "summary": "Implement the `OrphanedPages` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2621,8 +2625,8 @@
       "title": "Overrides Module",
       "category": "module",
       "documentation_status": "native-no-live-contract",
-      "specification": "specifications/module/module-overrides.md",
-      "summary": "Implement Wikijump-native revision-owned title and description presentation metadata overrides consumed by ListPages and HTML description metadata.",
+      "specification": "conformance/modules.json#module-overrides",
+      "summary": "Implement page-authored, revision-owned presentation metadata overrides for a page's display title and description. The metadata is authored in wikitext, validated and stored with the revision that owns it, hidden from normal page output, and consumed only by the surfaces named here.",
       "source_count": 0,
       "sources": [],
       "suggested_tdd_seams": [
@@ -2641,7 +2645,7 @@
       "title": "PageCalendar Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-pagecalendar.md",
+      "specification": "conformance/modules.json#module-pagecalendar",
       "summary": "Implement the `PageCalendar` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2667,7 +2671,7 @@
       "title": "Page Options Bottom Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-pageoptionsbottom.md",
+      "specification": "conformance/modules.json#module-pageoptionsbottom",
       "summary": "Recognize and implement the `PageOptionsBottom` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -2693,7 +2697,7 @@
       "title": "Pages Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-pages.md",
+      "specification": "conformance/modules.json#module-pages",
       "summary": "Implement the `Pages` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2719,7 +2723,7 @@
       "title": "PagesByTag Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-pagesbytag.md",
+      "specification": "conformance/modules.json#module-pagesbytag",
       "summary": "Implement the `PagesByTag` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2745,7 +2749,7 @@
       "title": "PageTree Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-pagetree.md",
+      "specification": "conformance/modules.json#module-pagetree",
       "summary": "Implement the `PageTree` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2771,7 +2775,7 @@
       "title": "PetitionAdmin Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-petitionadmin.md",
+      "specification": "conformance/modules.json#module-petitionadmin",
       "summary": "Implement the `PetitionAdmin` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2795,14 +2799,15 @@
       "title": "Preview Module",
       "category": "module",
       "documentation_status": "native-no-live-contract",
-      "specification": "specifications/module/module-preview.md",
-      "summary": "Implement the Wikijump-native `Preview` body module as revision-owned plaintext page metadata consumed by ListPages.",
+      "specification": "conformance/modules.json#module-preview",
+      "summary": "Implement `[[module Preview]]` as page-authored, revision-owned metadata whose body supplies a plain-text preview to listings without appearing in the normal page view.",
       "source_count": 0,
       "sources": [],
       "suggested_tdd_seams": [
-        "Revision extraction and rollback tests through public page mutation interfaces",
-        "ListPages stored-preview and fallback substitution tests",
-        "Framerail browser evidence for listing changes after editing the module body"
+        "Revision extraction for create, edit, removal, no-module absence, rollback, deletion, and resurrection",
+        "Restricted-body acceptance and rejection for modules, includes, malformed invocations, literals, and repeated invocations",
+        "ListPages stored-preview preference, truncation, fallback, and cache-order behavior",
+        "Framerail browser evidence that editing and saving a Preview body changes the visible listing preview"
       ],
       "related_features": [
         "module-listpages"
@@ -2814,15 +2819,15 @@
       "title": "PreviousPages Module",
       "category": "module",
       "documentation_status": "native-no-live-contract",
-      "specification": "specifications/module/module-previouspages.md",
-      "summary": "Implement the Wikijump-native `PreviousPages` module report, durable move-history read model, slug reuse behavior, viewer permission filtering, and bounded output behavior.",
+      "specification": "conformance/modules.json#module-previouspages",
+      "summary": "Implement the `PreviousPages` module as a member-facing report of pages that previously occupied a location on the current site before they were moved away.",
       "source_count": 0,
       "sources": [],
       "suggested_tdd_seams": [
         "Move-history write tests through the public page move operation",
-        "Saved-page and missing-page rendering through Deepwell's public page-view interface",
-        "Permission tests for restricted current locations and deleted moved pages",
-        "Framerail browser verification with one visible and one hidden move-history target"
+        "Read tests for ordering, slug reuse, explicit and default locations, malformed input, live-page permission filtering, deleted-page visibility, and scan-cap behavior",
+        "Missing-page and saved-page rendering through Deepwell's public page-view interface",
+        "Framerail browser verification that a visible row appears and then disappears when the current viewer loses access"
       ],
       "related_features": [
         "module-brokenredirects",
@@ -2835,7 +2840,7 @@
       "title": "Rate Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-rate.md",
+      "specification": "conformance/modules.json#module-rate",
       "summary": "Implement the `Rate` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2862,7 +2867,7 @@
       "title": "RatedPages Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-ratedpages.md",
+      "specification": "conformance/modules.json#module-ratedpages",
       "summary": "Implement the `RatedPages` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2889,7 +2894,7 @@
       "title": "RecentPosts Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-recentposts.md",
+      "specification": "conformance/modules.json#module-recentposts",
       "summary": "Implement the `RecentPosts` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2915,7 +2920,7 @@
       "title": "Recent Threads Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-recentthreads.md",
+      "specification": "conformance/modules.json#module-recentthreads",
       "summary": "Recognize and implement the `RecentThreads` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -2941,7 +2946,7 @@
       "title": "Redirect Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-redirect.md",
+      "specification": "conformance/modules.json#module-redirect",
       "summary": "Implement the `Redirect` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2967,7 +2972,7 @@
       "title": "Search Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-search.md",
+      "specification": "conformance/modules.json#module-search",
       "summary": "Implement the `Search` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -2993,7 +2998,7 @@
       "title": "SearchAll Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-searchall.md",
+      "specification": "conformance/modules.json#module-searchall",
       "summary": "Implement the `SearchAll` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -3019,7 +3024,7 @@
       "title": "SearchUsers Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-searchusers.md",
+      "specification": "conformance/modules.json#module-searchusers",
       "summary": "Implement the `SearchUsers` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -3045,7 +3050,7 @@
       "title": "SendInvitations Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-sendinvitations.md",
+      "specification": "conformance/modules.json#module-sendinvitations",
       "summary": "Implement the `SendInvitations` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -3071,7 +3076,7 @@
       "title": "SimpleToDo Module",
       "category": "module",
       "documentation_status": "documented-deprecated",
-      "specification": "specifications/module/module-simpletodo.md",
+      "specification": "conformance/modules.json#module-simpletodo",
       "summary": "Implement Wikidot's deprecated SimpleToDo list module, including task mutation, attributes, permissions, and rendered controls.",
       "source_count": 1,
       "sources": [
@@ -3097,7 +3102,7 @@
       "title": "SiteChanges Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-sitechanges.md",
+      "specification": "conformance/modules.json#module-sitechanges",
       "summary": "Implement the `SiteChanges` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -3124,7 +3129,7 @@
       "title": "SiteGrid Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-sitegrid.md",
+      "specification": "conformance/modules.json#module-sitegrid",
       "summary": "Implement the `SiteGrid` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -3148,7 +3153,7 @@
       "title": "Sites Tag Cloud Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-sitestagcloud.md",
+      "specification": "conformance/modules.json#module-sitestagcloud",
       "summary": "Recognize and implement the `SitesTagCloud` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -3172,7 +3177,7 @@
       "title": "TagCloud Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-tagcloud.md",
+      "specification": "conformance/modules.json#module-tagcloud",
       "summary": "Implement the `TagCloud` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -3198,7 +3203,7 @@
       "title": "ThemePreviewer Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-themepreviewer.md",
+      "specification": "conformance/modules.json#module-themepreviewer",
       "summary": "Implement the `ThemePreviewer` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -3224,7 +3229,7 @@
       "title": "User Info Module",
       "category": "module",
       "documentation_status": "invocation-only",
-      "specification": "specifications/module/module-userinfo.md",
+      "specification": "conformance/modules.json#module-userinfo",
       "summary": "Recognize and implement the `UserInfo` module at the documented invocation sites. The corpus does not provide a dedicated module reference page.",
       "source_count": 1,
       "sources": [
@@ -3250,7 +3255,7 @@
       "title": "WantedPages Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-wantedpages.md",
+      "specification": "conformance/modules.json#module-wantedpages",
       "summary": "Implement the `WantedPages` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -3276,7 +3281,7 @@
       "title": "Watchers Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-watchers.md",
+      "specification": "conformance/modules.json#module-watchers",
       "summary": "Implement the `Watchers` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [
@@ -3300,7 +3305,7 @@
       "title": "WhoInvited Module",
       "category": "module",
       "documentation_status": "documented",
-      "specification": "specifications/module/module-whoinvited.md",
+      "specification": "conformance/modules.json#module-whoinvited",
       "summary": "Implement the `WhoInvited` module interface, attributes, defaults, selection or side-effect behavior, templates, output, and documented limitations.",
       "source_count": 1,
       "sources": [

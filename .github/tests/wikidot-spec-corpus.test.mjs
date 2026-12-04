@@ -12,10 +12,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
 test("the converted syntax and data-form specification corpus is schema-valid and catalog-complete", () => {
   assert.deepEqual(validateSpecificationCorpus(), [])
-  const artifact = JSON.parse(readFileSync(path.join(root, "docs/wikidot-specifications/conformance/syntax-data-forms.json"), "utf8"))
-  assert.equal(artifact.features.length, 63)
-  assert.equal(artifact.features.reduce((count, feature) => count + feature.evidence.length, 0), 68)
-  assert.ok(artifact.features.every((feature) => feature.evidence.every((evidence) => evidence.lines.length > 0)))
+  const syntax = JSON.parse(readFileSync(path.join(root, "docs/wikidot-specifications/conformance/syntax-data-forms.json"), "utf8"))
+  const modules = JSON.parse(readFileSync(path.join(root, "docs/wikidot-specifications/conformance/modules.json"), "utf8"))
+  assert.equal(syntax.features.length, 63)
+  assert.equal(syntax.features.reduce((count, feature) => count + feature.evidence.length, 0), 68)
+  assert.equal(modules.features.length, 81)
+  assert.equal(modules.features.reduce((count, feature) => count + feature.evidence.length, 0), 80)
+  assert.ok([...syntax.features, ...modules.features].every((feature) => feature.evidence.every((evidence) => evidence.lines.length > 0)))
 })
 
 test("the specification corpus validator rejects conversion drift", () => {
