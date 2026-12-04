@@ -79,9 +79,9 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.doesNotMatch(warmer, /SCCACHE_GHA_RW_MODE/u)
 })
 
-test("Deepwell validation selects the workspace while the no-op layout excludes the derive package", () => {
+test("Deepwell validation selects the workspace including the derive package", () => {
   const manifest = read("deepwell/Cargo.toml")
-  assert.match(manifest, /\[workspace\]\nexclude = \["relation-impl-derive"\]/u)
+  assert.match(manifest, /\[workspace\]\nmembers = \["\.", "relation-impl-derive"\]/u)
 
   const prChecks = workflow("pr-checks.yml")
   assert.match(prChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
