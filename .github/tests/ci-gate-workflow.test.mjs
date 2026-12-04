@@ -73,10 +73,23 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.match(trigger, /deepwell\/Cargo\.toml/u)
   assert.match(trigger, /deepwell\/Cargo\.lock/u)
   assert.match(trigger, /rust-toolchain\.toml/u)
-  assert.match(warmer, /cargo test --manifest-path deepwell\/Cargo\.toml --lib --locked --profile ci --no-run/u)
-  assert.match(warmer, /cargo clippy --manifest-path deepwell\/Cargo\.toml --tests --locked --profile ci -- -D warnings/u)
+  assert.match(warmer, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci --no-run/u)
+  assert.match(warmer, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci -- -D warnings/u)
   assert.doesNotMatch(warmer, /path: wikijump/u)
   assert.doesNotMatch(warmer, /SCCACHE_GHA_RW_MODE/u)
+})
+
+test("Deepwell validation selects the workspace while the no-op layout excludes the derive package", () => {
+  const manifest = read("deepwell/Cargo.toml")
+  assert.match(manifest, /\[workspace\]\nexclude = \["relation-impl-derive"\]/u)
+
+  const prChecks = workflow("pr-checks.yml")
+  assert.match(prChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
+  assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci/u)
+  assert.match(prChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci -- -D warnings/u)
+
+  const warmer = workflow("pr-check-compile-cache.yml")
+  assert.match(warmer, /"deepwell\/\*\*\/Cargo\.toml"/u)
 })
 
 test("Browser CI is manual-only and runs no browser validation", () => {

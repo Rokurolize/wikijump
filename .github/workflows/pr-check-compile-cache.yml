@@ -11,6 +11,7 @@ on:
       - deepwell/Cargo.toml
       - deepwell/Cargo.lock
       - deepwell/relation-impl-derive/Cargo.toml
+      - "deepwell/**/Cargo.toml"
       - rust-toolchain.toml
       - .github/workflows/pr-checks.yml
       - .github/workflows/pr-check-compile-cache.yml
@@ -65,5 +66,5 @@ jobs:
           RUSTC_WRAPPER: sccache
         run: |
           set -euo pipefail
-          cargo test --manifest-path deepwell/Cargo.toml --lib --locked --profile ci --no-run
-          cargo clippy --manifest-path deepwell/Cargo.toml --tests --locked --profile ci -- -D warnings
+          cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci --no-run
+          cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --locked --profile ci -- -D warnings

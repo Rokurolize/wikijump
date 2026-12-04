@@ -11,7 +11,8 @@ const source = readFileSync(
 );
 
 test("sharded Deepwell validation compiles test artifacts once before fan-out", () => {
-  assert.match(source, /"test", "--offline", "--locked",[\s\S]*--manifest-path", "deepwell\/Cargo.toml",[\s\S]*deepwellTestCompileArgs\(cargoTestArgs\)/u);
+  assert.match(source, /"test", "--offline", "--locked",[\s\S]*--manifest-path", "deepwell\/Cargo.toml", "--workspace",[\s\S]*deepwellTestCompileArgs\(cargoTestArgs\)/u);
+  assert.equal((source.match(/"--workspace"/gu) ?? []).length, 3);
   const compileIndex = source.indexOf("deepwellTestCompileArgs(cargoTestArgs)");
   const fanoutIndex = source.indexOf("await runShards(shards");
   assert.ok(compileIndex >= 0, "single compile step is present");

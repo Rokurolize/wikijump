@@ -8,7 +8,7 @@ name: PR checks
 # a PR gate - so this workflow maps each changed path to the targeted
 # checks for the area it touches and runs nothing else:
 #
-#   deepwell/**                            cargo test --lib + clippy (deepwell crate)
+#   deepwell/**                            workspace cargo test --lib + clippy
 #   wws/**                                 cargo test --all-features + fmt check + clippy
 #   framerail/**                           pnpm test:unit
 #   install/local/wikidot-verification/**  pnpm test (the package suite)
@@ -213,13 +213,13 @@ jobs:
           RUSTC_WRAPPER: sccache
         run: |
           set -euo pipefail
-          cargo fmt --manifest-path deepwell/Cargo.toml --check
+          cargo fmt --manifest-path deepwell/Cargo.toml --all --check
           # The `ci` profile builds the dependencies without the optimisation
           # level that the integration suite's run time depends on. This step
           # runs the library tests and Clippy, never the integration suite, so
           # that optimisation buys it nothing and costs it minutes.
-          cargo test --manifest-path deepwell/Cargo.toml --lib --locked --profile ci
-          cargo clippy --manifest-path deepwell/Cargo.toml --tests --locked --profile ci -- -D warnings
+          cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci
+          cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --locked --profile ci -- -D warnings
 
       - name: Prepay the production Deepwell leaf artifact
         if: steps.plan.outputs.deepwell == '1'

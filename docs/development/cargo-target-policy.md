@@ -1,9 +1,6 @@
 # Cargo target policy
 
-This repository contains three independent Rust packages rather than one Cargo
-workspace: `deepwell`, `wws`, and `locales/validator`. They keep separate lock
-files and package boundaries, but they share one repository-level Cargo target
-directory through `.cargo/config.toml`:
+This repository contains three independently locked Rust build roots rather than one repository-wide Cargo workspace: `deepwell`, `wws`, and `locales/validator`. Deepwell is itself a Cargo workspace rooted at `deepwell/Cargo.toml` and owning `deepwell/Cargo.lock`; its validation commands select that workspace (`--workspace` for Cargo test, Clippy, and nextest, and `--all` for cargo fmt). The compile-time `deepwell-relation-impl-derive` path dependency is explicitly excluded from workspace membership so workspace test selection remains exactly equivalent to the legacy package selection; cargo fmt's `--all` still formats local path dependencies, including that crate. The three build roots keep separate lock files and package boundaries, but they share one repository-level Cargo target directory through `.cargo/config.toml`:
 
 ```text
 wikijump/target/
@@ -17,7 +14,7 @@ debug information for dependencies. Use the explicit `debugging` profile when
 full symbols are needed:
 
 ```sh
-cargo test --manifest-path deepwell/Cargo.toml --profile debugging
+cargo test --manifest-path deepwell/Cargo.toml --workspace --profile debugging
 ```
 
 The `debugging` profile is for diagnosis, not the default development loop.

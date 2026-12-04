@@ -328,10 +328,10 @@ group_deepwell_lint() {
   # test build reuses the lint build's artifacts instead of duplicating the
   # whole Deepwell graph in a second target directory.
   if group_selected deepwell; then
-    run "deepwell fmt" cargo fmt --manifest-path deepwell/Cargo.toml --check
+    run "deepwell fmt" cargo fmt --manifest-path deepwell/Cargo.toml --all --check
     if [[ "${MODE}" == "final" ]]; then
       run "deepwell dependencies" cargo machete deepwell
-      run "deepwell clippy" cargo clippy --manifest-path deepwell/Cargo.toml --tests --no-deps -- -D warnings
+      run "deepwell clippy" cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --no-deps -- -D warnings
     fi
   fi
 }
