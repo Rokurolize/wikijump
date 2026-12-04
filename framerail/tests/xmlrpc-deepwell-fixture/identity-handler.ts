@@ -140,6 +140,20 @@ export const handleIdentityRpc = ({
   } else if (
     rpcRequest.method === "user_get" &&
     hasExactKeys(rpcRequest.params, ["user"]) &&
+    rpcRequest.params.user === 987658 &&
+    typeof request.headers["x-deepwell-session-token"] === "string"
+  ) {
+    result = {
+      user_id: 987658,
+      user_type: "regular",
+      name: "Profile Action Probe",
+      slug: "profile-action-probe",
+      deleted_at: null,
+      is_deleted: false
+    }
+  } else if (
+    rpcRequest.method === "user_get" &&
+    hasExactKeys(rpcRequest.params, ["user"]) &&
     ((rpcRequest.params.user === 6000008 &&
       request.headers["x-deepwell-session-token"] ===
         "fixture-authenticated-session-token") ||

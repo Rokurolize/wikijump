@@ -1,8 +1,9 @@
 use super::prelude::*;
 use crate::services::MutationAuthorization;
 use crate::services::report::{
-    CreateReport, GetReport, ListReports, ReportCreateView, ReportDetailView,
-    ReportListView, ReportService, ReportView, ResolveReport,
+    CreateReport, GetReport, GetUserReportFlag, ListReports, ReportCreateView,
+    ReportDetailView, ReportListView, ReportService, ReportView, ResolveReport,
+    RetractUserReportFlag, UserReportFlagRetractView, UserReportFlagView,
 };
 
 pub async fn report_create(
@@ -12,6 +13,24 @@ pub async fn report_create(
     let input: CreateReport = parse!(params, ModerationReview);
     MutationAuthorization::require_authenticated(ctx, "create a report")?;
     ReportService::create(ctx, input).await
+}
+
+pub async fn report_user_flag_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<UserReportFlagView> {
+    let input: GetUserReportFlag = parse!(params, ModerationReview);
+    MutationAuthorization::require_authenticated(ctx, "get a user report flag")?;
+    ReportService::user_flag(ctx, input).await
+}
+
+pub async fn report_user_flag_retract(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<UserReportFlagRetractView> {
+    let input: RetractUserReportFlag = parse!(params, ModerationReview);
+    MutationAuthorization::require_authenticated(ctx, "retract a user report flag")?;
+    ReportService::retract_user_flag(ctx, input).await
 }
 
 pub async fn report_list(

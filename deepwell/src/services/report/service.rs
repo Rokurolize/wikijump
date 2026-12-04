@@ -1,7 +1,8 @@
 use super::structs::{
-    CreateReport, GetReport, ListReports, ReportAuditEventView, ReportCreateView,
-    ReportDetailView, ReportListView, ReportMessageContextView, ReportSubjectView,
-    ReportUserIdentityView, ReportView, ResolveReport,
+    CreateReport, GetReport, GetUserReportFlag, ListReports, ReportAuditEventView,
+    ReportCreateView, ReportDetailView, ReportListView, ReportMessageContextView,
+    ReportSubjectView, ReportUserIdentityView, ReportView, ResolveReport,
+    RetractUserReportFlag, UserReportFlagRetractView, UserReportFlagView,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::audit_log::{self, Entity as AuditLog};
@@ -18,6 +19,7 @@ use crate::services::moderation_review::{
 use crate::services::text::TextService;
 use crate::services::user::{User, UserService};
 use crate::types::Reference;
+use crate::utils::now;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement, Value,
@@ -177,6 +179,121 @@ impl ReportService {
             report_id: item.review_item_id,
             created: true,
         })
+    }
+
+    pub async fn user_flag(
+        ctx: &ServiceContext<'_>,
+        input: GetUserReportFlag,
+    ) -> Result<UserReportFlagView> {
+        let reporter_user_id = ctx.request().user_id.ok_or_else(|| {
+            Error::new("not authenticated", ErrorType::NotAuthenticated)
+        })?;
+        if input.target_user_id <= 0 {
+            return Err(Error::new(
+                "user report target does not exist",
+                ErrorType::UserNotFound,
+            )
+            .into());
+        }
+        let object_id = input.target_user_id.to_string();
+        Self::validate_subject(ctx, "user", &object_id, reporter_user_id).await?;
+        let flagged = Self::open_user_report(ctx, input.target_user_id, reporter_user_id)
+            .await?
+            .is_some();
+        Ok(UserReportFlagView { flagged })
+    }
+
+    pub async fn retract_user_flag(
+        ctx: &ServiceContext<'_>,
+        input: RetractUserReportFlag,
+    ) -> Result<UserReportFlagRetractView> {
+        let reporter_user_id = ctx.request().user_id.ok_or_else(|| {
+            Error::new("not authenticated", ErrorType::NotAuthenticated)
+        })?;
+        if input.target_user_id <= 0 {
+            return Err(Error::new(
+                "user report target does not exist",
+                ErrorType::UserNotFound,
+            )
+            .into());
+        }
+        let object_id = input.target_user_id.to_string();
+        Self::validate_subject(ctx, "user", &object_id, reporter_user_id).await?;
+
+        let dedupe_key = Self::dedupe_key("user", &object_id, reporter_user_id);
+        ctx.transaction()
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT pg_advisory_xact_lock(hashtextextended('report:' || $1::TEXT, 0))",
+                [Value::from(dedupe_key.clone())],
+            ))
+            .await
+            .or_raise(|| Error::new("failed to lock report", ErrorType::ModerationReview))?;
+
+        let Some(item) =
+            Self::open_user_report(ctx, input.target_user_id, reporter_user_id).await?
+        else {
+            return Ok(UserReportFlagRetractView { retracted: false });
+        };
+
+        let resolved_at = now();
+        ItemActiveModel {
+            review_item_id: Set(item.review_item_id),
+            status: Set(str!("resolved")),
+            resolution_outcome: Set(Some(str!("reporter_retracted"))),
+            resolved_by: Set(Some(reporter_user_id)),
+            resolution_note: Set(None),
+            resolved_at: Set(Some(resolved_at)),
+            updated_at: Set(resolved_at),
+            ..Default::default()
+        }
+        .update(ctx.transaction())
+        .await
+        .or_raise(|| {
+            Error::new("failed to retract report", ErrorType::ModerationReview)
+        })?;
+
+        AuditService::log(
+            ctx,
+            input.ip_address,
+            AuditEvent::ModerationReviewResolve {
+                user_id: reporter_user_id,
+                site_id: item.site_id,
+                review_item_id: item.review_item_id,
+                outcome: "reporter_retracted",
+                note: None,
+            },
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to audit report retraction",
+                ErrorType::ModerationReview,
+            )
+        })?;
+
+        Ok(UserReportFlagRetractView { retracted: true })
+    }
+
+    async fn open_user_report(
+        ctx: &ServiceContext<'_>,
+        target_user_id: i64,
+        reporter_user_id: i64,
+    ) -> Result<Option<moderation_review_item::Model>> {
+        let object_id = target_user_id.to_string();
+        let dedupe_key = Self::dedupe_key("user", &object_id, reporter_user_id);
+        ModerationReviewItem::find()
+            .filter(
+                Condition::all()
+                    .add(moderation_review_item::Column::ItemType.eq("report"))
+                    .add(moderation_review_item::Column::ObjectType.eq("user"))
+                    .add(moderation_review_item::Column::ObjectId.eq(object_id))
+                    .add(moderation_review_item::Column::DedupeKey.eq(dedupe_key))
+                    .add(moderation_review_item::Column::Status.eq("open")),
+            )
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| Error::new("failed to load report", ErrorType::ModerationReview))
     }
 
     pub async fn list(

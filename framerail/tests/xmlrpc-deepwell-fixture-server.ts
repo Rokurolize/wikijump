@@ -48,6 +48,13 @@ const handleUpload = (request: IncomingMessage, response: ServerResponse) => {
 const handleDiagnosticRequest = (request: IncomingMessage, response: ServerResponse) => {
   const url = new URL(request.url ?? "/", `http://127.0.0.1:${PORT}`)
 
+  if (request.method === "GET" && url.pathname === "/report-items") {
+    sendJson(
+      response,
+      fixtureState.moderationReviewItems.filter((item) => item.item_type === "report")
+    )
+    return true
+  }
   if (request.method === "POST" && url.pathname === "/reset-reports") {
     fixtureState.moderationReviewItems = fixtureState.moderationReviewItems.filter(
       (item) => item.item_type !== "report"

@@ -812,6 +812,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
 
     // Reports
     register!("report_create", report_create);
+    register!("report_user_flag_get", report_user_flag_get);
+    register!("report_user_flag_retract", report_user_flag_retract);
     register!("report_list", report_list);
     register!("report_get", report_get);
     register!("report_resolve", report_resolve);
