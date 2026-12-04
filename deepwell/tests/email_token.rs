@@ -17,6 +17,7 @@ use deepwell::services::email::{
     LinkTokenPurpose, RedeemedLinkToken,
 };
 use deepwell::services::import::{ImportService, ImportUser, ImportedUserType};
+use deepwell::services::password::PasswordService;
 use deepwell::services::session::{CreateSession, SessionService};
 use deepwell::services::user::{
     CreateUser, CreateUserOutput, UpdateUserBody, UserService,
@@ -709,6 +710,70 @@ async fn recovery_is_quiet_and_inert_for_bad_or_ineligible_credentials() {
     assert_eq!(user.email, original_email);
     assert!(user.email_verified_at.is_some());
     assert_eq!(live_token_count(&runner, created.user_id).await, 0);
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn recovery_is_quiet_and_inert_for_mfa_enabled_account() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let original_email = format!("email-token-mfa-original-{n}@example.invalid");
+    let replacement_email = format!("email-token-mfa-new-{n}@example.invalid");
+    let password = "email-token-fixture-password";
+    let created = UserService::create(
+        runner.context(),
+        token_user(n, UserType::Regular, original_email.clone()),
+    )
+    .await
+    .expect("regular user should be created");
+    let recovery_hash = PasswordService::new_hash("email-token-mfa-recovery-code")
+        .expect("recovery code fixture should hash");
+    UserService::set_mfa_secrets(
+        runner.context(),
+        created.user_id,
+        Set(Some("ABCDEFGHIJKLMNOP".to_owned())),
+        Set(Some(vec![recovery_hash])),
+    )
+    .await
+    .expect("MFA fixture should be enabled");
+
+    let authentication = AuthenticationService::auth_password(
+        runner.context(),
+        AuthenticateUser {
+            name_or_email: format!("Email Token {n}"),
+            password: password.to_owned(),
+        },
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("correct password should authenticate");
+    assert!(authentication.needs_mfa);
+
+    run_endpoint!(
+        runner => email_verify_recover,
+        common::make_params(json!({
+            "username": format!("Email Token {n}"),
+            "password": password,
+            "email": replacement_email,
+            "ip_address": common::IP_ADDRESS,
+        }))
+    );
+
+    let user = UserService::get_real(runner.context(), Reference::Id(created.user_id))
+        .await
+        .expect("MFA user should load");
+    assert_eq!(user.email, original_email);
+    assert!(user.email_verified_at.is_none());
+    assert_eq!(live_token_count(&runner, created.user_id).await, 0);
+    assert_eq!(
+        SessionTable::find()
+            .filter(deepwell::models::session::Column::UserId.eq(created.user_id))
+            .count(runner.context().transaction())
+            .await
+            .expect("session count should succeed"),
+        0,
+        "password-only recovery must not create a session",
+    );
     runner.teardown().await;
 }
 

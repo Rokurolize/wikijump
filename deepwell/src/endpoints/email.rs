@@ -413,6 +413,9 @@ pub async fn email_verify_recover(
         LoginOutcome::InvalidAuthentication(_) => return Ok(()),
         LoginOutcome::Failed(error) => bail!(error),
     };
+    if authentication.needs_mfa {
+        return Ok(());
+    }
 
     let updated = match UserService::update_unverified_email(
         ctx,

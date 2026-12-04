@@ -231,10 +231,15 @@ def account_constants(facts: list[str]) -> dict[str, bool]:
 
     recovery_start, recovery = rust(EMAIL_EP, "pub async fn email_verify_recover(")
     require(EMAIL_EP, recovery_start, recovery, "AuthenticationService::auth_password(")
+    require(EMAIL_EP, recovery_start, recovery, "if authentication.needs_mfa")
     require(EMAIL_EP, recovery_start, recovery, "UserService::update_unverified_email(")
+    mfa_at = recovery.find("if authentication.needs_mfa")
+    update_at = recovery.find("UserService::update_unverified_email(")
+    if mfa_at < 0 or update_at < 0 or mfa_at > update_at:
+        raise ModelDrift(f"{EMAIL_EP}:{recovery_start}: MFA-required authentication is not rejected before recovery mutation")
     if "SessionService::create" in recovery or "CreateSession" in recovery:
         raise ModelDrift(f"{EMAIL_EP}:{recovery_start}: recovery endpoint creates a session")
-    facts.append(f"recovery endpoint {EMAIL_EP}:{recovery_start} no_session=True")
+    facts.append(f"recovery endpoint {EMAIL_EP}:{recovery_start} no_session=True mfa_noop=True")
     return {
         "SlugUnique": slug_unique,
         "EmailUnique": email_unique,
