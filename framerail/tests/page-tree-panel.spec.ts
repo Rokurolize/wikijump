@@ -32,9 +32,15 @@ test.describe("always-visible page tree panel", () => {
     await expect(childSlugs(page)).toHaveText([
       "SCP-173",
       "Ambiguous Parent Child",
-      "Public Tree Child"
+      "Public Tree Child",
+      "Fragment Tree Child"
     ])
     await expect(childSlugs(page).nth(0)).toHaveAttribute("href", "/scp-173")
+    await expect(childSlugs(page).nth(3)).toHaveAttribute(
+      "href",
+      "/fragment:page-tree-child"
+    )
+    await expect(page.locator("body")).not.toContainText("Internal Error")
     await capture(page, "panel-with-children")
 
     const requests = (await (
@@ -54,7 +60,8 @@ test.describe("always-visible page tree panel", () => {
     await expect(childSlugs(page)).toHaveText([
       "SCP-173",
       "Ambiguous Parent Child",
-      "Public Tree Child"
+      "Public Tree Child",
+      "Fragment Tree Child"
     ])
     await expect(page.locator("#page-tree-panel")).not.toContainText("Private Tree Child")
     await expect(page.locator("#page-tree-panel")).not.toContainText("hidden")

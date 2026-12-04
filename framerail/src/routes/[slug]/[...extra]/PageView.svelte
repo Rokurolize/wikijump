@@ -12,7 +12,7 @@
     editPermissionDeniedMessage,
     movePermissionDeniedMessage
   } from "$lib/wikidot/wikidot-locale"
-  import { resolve } from "$app/paths"
+  import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import {
     buildGeneratedPageStylesHead,
     getPageFontPreloadHrefs
@@ -266,7 +266,7 @@
       .filter(([, enabled]) => enabled)
       .map(([key]) => `/${key}`)
 
-    goto(resolve(`${data.page!.slug}${options.join("")}/edit`), {
+    goto(resolveWikidotPageRoute(`${data.page!.slug}${options.join("")}/edit`), {
       reset: false
     })
   }

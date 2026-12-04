@@ -3,7 +3,7 @@
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { DeleteOptions, Layout, PagePane } from "$lib/types"
-  import { resolve } from "$app/paths"
+  import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
 
@@ -31,7 +31,7 @@
         if (result.type === "success" && result.data) {
           if (result.data.option === DeleteOptions.Move) {
             cancel()
-            goto(resolve(`${result.data.res.new_slug}`), {
+            goto(resolveWikidotPageRoute(result.data.res.new_slug), {
               reset: false
             })
             pagePaneState = PagePane.None

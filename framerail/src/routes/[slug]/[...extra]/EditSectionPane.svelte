@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation"
   import { deserialize } from "$app/forms"
-  import { resolve } from "$app/paths"
+  import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { currentEditorLabels } from "$lib/wikidot/editor-labels-client"
   import { buildWikidotSectionEditSubmission } from "$lib/wikidot/wikidot-edit-sections"
@@ -209,7 +209,9 @@
           leaseSession.noteSaveSucceeded(result.data.res)
           syncLease()
           goto(
-            resolve(savedPageRoute(params.slug, result.data.redirectEffective === true)),
+            resolveWikidotPageRoute(
+              savedPageRoute(params.slug, result.data.redirectEffective === true)
+            ),
             {
               reset: false
             }

@@ -259,6 +259,22 @@ export const pages: Record<string, FixturePage> = {
     wikitext: "Public tree child body marker.",
     compiled_body_html: "<p>Public tree child body marker.</p>"
   },
+  "fragment:page-tree-child": {
+    page_id: 3000702,
+    revision_id: 9000702,
+    page_created_at: "2026-11-03T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-11-03T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Fragment Tree Child",
+    slug: "fragment:page-tree-child",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: "Fragment tree child body marker.",
+    compiled_body_html: "<p>Fragment tree child body marker.</p>"
+  },
   "page-tree-private-child": {
     page_id: 3000701,
     revision_id: 9000701,
@@ -1317,7 +1333,8 @@ export const parentBySlug: Record<string, string | string[]> = {
   "public-child-private-parent": "private-page",
   "ambiguous-parent-child": ["main", "scp-173-parent"],
   "page-tree-public-child": "scp-173-parent",
-  "page-tree-private-child": "scp-173-parent"
+  "page-tree-private-child": "scp-173-parent",
+  "fragment:page-tree-child": "scp-173-parent"
 }
 
 export const privateChildSlugs = new Set(["page-tree-private-child"])

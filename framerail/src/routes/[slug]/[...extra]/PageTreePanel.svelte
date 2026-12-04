@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { resolve } from "$app/paths"
+  import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { Layout } from "$lib/types"
 
@@ -51,7 +51,7 @@
     <ul class="page-children">
       {#each children as child (child.slug)}
         <li class="page-child">
-          <a href={resolve(`${child.slug}`)}>{child.title || child.slug}</a>
+          <a href={resolveWikidotPageRoute(child.slug)}>{child.title || child.slug}</a>
         </li>
       {/each}
     </ul>
