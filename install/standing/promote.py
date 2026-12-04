@@ -565,13 +565,20 @@ def clone_database_with_fallback(
     }
 
 
-def reclaim_backup_chain_output(rehearsal_state: dict[str, object], evidence: Path) -> None:
+def reclaim_backup_chain_output(
+    rehearsal_state: dict[str, object],
+    evidence: Path,
+    *,
+    adopt_chain: bool = False,
+) -> None:
     database_copy = rehearsal_state.get("database_copy")
     if not isinstance(database_copy, dict) or database_copy.get("method") != "backup-chain" or database_copy.get("reclaimed"):
         return
+    candidate = database_copy.get("chain_collapse") if adopt_chain else None
     result = backup_chain.reclaim_work(
         str(database_copy["work_path"]),
         volume=str(database_copy.get("volume") or "") or None,
+        adopt_chain=candidate if isinstance(candidate, dict) else None,
     )
     database_copy["reclaimed"] = True
     database_copy["reclaim"] = result
@@ -1992,7 +1999,7 @@ def rehearse(
                     env={**os.environ, "DEEPWELL_RPC_TOKEN": "0" * 64},
                 )
             remove_volumes(volumes["files"], volumes["files_upper"], volumes["database"])
-            reclaim_backup_chain_output(rehearsal_state, evidence)
+            reclaim_backup_chain_output(rehearsal_state, evidence, adopt_chain=True)
 
 
 def previous_image_identity(container: dict[str, object], runtime_home: Path) -> dict[str, object]:

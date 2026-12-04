@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import contextlib
 import json
 from pathlib import Path
 import sys
@@ -112,6 +113,12 @@ class ChainMetadataValidationTest(unittest.TestCase):
         result = self.validate()
         self.assertEqual(result["reference"]["path"], backup_chain.expected_incremental_path(1, 1))
         self.assertEqual(result["reference"]["incremental_from_lsn"], "10/10000028")
+
+    def test_the_physical_refresh_timestamp_survives_chain_metadata_validation(self) -> None:
+        chain_state = state()
+        chain_state["full"]["physical_refresh_completed_at"] = "2026-11-20T01:00:00Z"
+        result = self.validate(chain_state)
+        self.assertEqual(result["full"]["physical_refresh_completed_at"], "2026-11-20T01:00:00Z")
 
     def test_an_incremental_parent_mismatch_is_chain_damage(self) -> None:
         chain_state = state()
@@ -229,6 +236,14 @@ class SelectionAndPolicyTest(unittest.TestCase):
         aged["full"] = dict(base["full"], completed_at=(datetime.now(UTC) - timedelta(days=8)).isoformat().replace("+00:00", "Z"))
         self.assertIn("age", " ".join(backup_chain.rebase_recommendation(aged)["reasons"]))
 
+        collapsed = dict(base)
+        collapsed["full"] = dict(
+            base["full"],
+            completed_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            physical_refresh_completed_at=(datetime.now(UTC) - timedelta(days=8)).isoformat().replace("+00:00", "Z"),
+        )
+        self.assertIn("age", " ".join(backup_chain.rebase_recommendation(collapsed)["reasons"]))
+
         costly = dict(base)
         costly["last_reconstruction"] = {
             "backing_allocated_bytes_delta": backup_chain.REBASE_RECONSTRUCTION_BYTES,
@@ -332,6 +347,116 @@ class PathAndCleanupTest(unittest.TestCase):
                 "chain/generations/000001/incr-000002",
             ],
         )
+
+    def test_reconstruction_uses_copy_file_range_on_the_reflink_store(self) -> None:
+        validated = {
+            "full": {"path": "chain/generations/000001/full"},
+            "incrementals": [{"path": "chain/generations/000001/incr-000001"}],
+            "state": {"full": {}, "incrementals": []},
+        }
+        commands = []
+
+        def run_logged(args, log, cwd, label=None, append=False):
+            commands.append((args, label))
+
+        with tempfile.TemporaryDirectory() as directory,                 mock.patch.object(backup_chain, "measurement", return_value={}),                 mock.patch.object(backup_chain, "store_exists", return_value=False),                 mock.patch.object(backup_chain, "store_abspath", side_effect=lambda path: "/store/xfsmnt/" + path),                 mock.patch.object(backup_chain, "xfs_host_path", return_value="/xfs-host"),                 mock.patch.object(backup_chain, "database_image", return_value="image"),                 mock.patch.object(backup_chain, "store_rename"),                 mock.patch.object(backup_chain, "store_exec"),                 mock.patch.object(backup_chain, "tree_stats", return_value={"apparent_bytes": 1}),                 mock.patch.object(backup_chain, "write_chain_state"):
+            backup_chain.reconstruct_synthetic(validated, "run", Path(directory) / "log", Path(directory), run_logged)
+        args, label = commands[0]
+        self.assertIn("--copy-file-range", args)
+        self.assertNotIn("--clone", args)
+        self.assertEqual(label, "pg_combinebackup --copy-file-range")
+
+    def test_clone_boots_a_mutable_reflink_copy_and_keeps_the_synthetic_pristine(self) -> None:
+        validation = {"generation": 1, "reference": {"path": "chain/generations/000001/incr-000001"}}
+        validated = {"generation": 1, "reference": {"path": "chain/generations/000001/incr-000001"}}
+        combine = {"path": "work/run/synthetic", "host_path": "/xfs-host/work/run/synthetic"}
+        reflink = {"path": "work/run/rehearsal", "host_path": "/xfs-host/work/run/rehearsal"}
+        volume_hosts = []
+        with tempfile.TemporaryDirectory() as directory,                 mock.patch.object(backup_chain, "chain_lock", return_value=contextlib.nullcontext({})),                 mock.patch.object(backup_chain, "sweep_stale_work", return_value={}),                 mock.patch.object(backup_chain, "validate_chain", side_effect=[validation, validated]),                 mock.patch.object(backup_chain, "capacity_projection", return_value={}),                 mock.patch.object(backup_chain, "take_incremental", return_value={}),                 mock.patch.object(backup_chain, "reconstruct_synthetic", return_value=combine),                 mock.patch.object(backup_chain, "reflink_copy_tree", return_value=reflink) as copy_tree,                 mock.patch.object(backup_chain, "create_bind_volume", side_effect=lambda volume, host: volume_hosts.append(host)):
+            result = backup_chain.clone_rehearsal_database(
+                "volume", "run", Path(directory) / "log", Path(directory), min_free_bytes=0, run_logged=lambda *args, **kwargs: None,
+            )
+        copy_tree.assert_called_once_with("work/run/synthetic", "work/run/rehearsal")
+        self.assertEqual(volume_hosts, ["/xfs-host/work/run/rehearsal"])
+        self.assertEqual(result["rehearsal_path"], "work/run/rehearsal")
+        self.assertEqual(
+            result["chain_collapse"],
+            {
+                "source_generation": 1,
+                "source_reference_path": "chain/generations/000001/incr-000001",
+                "synthetic_path": "work/run/synthetic",
+            },
+        )
+
+
+class SyntheticAdoptionTest(unittest.TestCase):
+    def validation(self) -> dict[str, object]:
+        chain_state = state(generation=1, increments=1)
+        reference = dict(chain_state["incrementals"][0])
+        reference.update({"system_identifier": 123, "incremental_from_lsn": "10/10000028", "incremental_from_tli": 1})
+        chain_state["full"]["physical_refresh_completed_at"] = "2026-11-20T01:00:00Z"
+        full = dict(chain_state["full"])
+        return {
+            "generation": 1,
+            "state": chain_state,
+            "full": full,
+            "reference": reference,
+        }
+
+    def inspect(self, path: str) -> dict[str, object]:
+        reference = self.validation()["reference"]
+        return {
+            "path": path,
+            "system_identifier": 123,
+            "backup_start_lsn": reference["backup_start_lsn"],
+            "backup_end_lsn": reference["backup_end_lsn"],
+            "timeline": 1,
+            "incremental_from_lsn": None,
+            "incremental_from_tli": None,
+            "manifest_file_count": 1,
+            "tree_stats": {"apparent_bytes": 1},
+        }
+
+    def test_a_proven_synthetic_full_replaces_the_chain_after_validation(self) -> None:
+        writes = []
+        renames = []
+        store_commands = []
+        with mock.patch.object(backup_chain, "measurement", return_value={}),                 mock.patch.object(backup_chain, "chain_lock", return_value=contextlib.nullcontext({})),                 mock.patch.object(backup_chain, "validate_chain", return_value=self.validation()),                 mock.patch.object(backup_chain, "store_exists", side_effect=lambda path: path == "work/run/synthetic"),                 mock.patch.object(backup_chain, "inspect_backup", side_effect=self.inspect),                 mock.patch.object(backup_chain, "store_mkdir"),                 mock.patch.object(backup_chain, "store_rename", side_effect=lambda source, destination: renames.append((source, destination))),                 mock.patch.object(backup_chain, "write_chain_state", side_effect=lambda new_state: writes.append(new_state)),                 mock.patch.object(backup_chain, "chain_state_references", return_value=False),                 mock.patch.object(backup_chain, "store_exec", side_effect=lambda script, **kwargs: store_commands.append(script)),                 mock.patch.object(backup_chain, "store_trim"):
+            result = backup_chain.adopt_synthetic_full(
+                {
+                    "source_generation": 1,
+                    "source_reference_path": "chain/generations/000001/incr-000001",
+                    "synthetic_path": "work/run/synthetic",
+                }
+            )
+        self.assertEqual(renames, [("work/run/synthetic", "chain/generations/000002/full")])
+        self.assertEqual(writes[0]["generation"], 2)
+        self.assertEqual(writes[0]["incrementals"], [])
+        self.assertEqual(writes[0]["full"]["path"], "chain/generations/000002/full")
+        self.assertEqual(writes[0]["full"]["physical_refresh_completed_at"], "2026-11-20T01:00:00Z")
+        self.assertTrue(any("chain/generations/000001" in command for command in store_commands))
+        self.assertEqual(result["new_generation"], 2)
+
+    def test_adoption_refuses_a_chain_that_changed_after_the_clone(self) -> None:
+        with mock.patch.object(backup_chain, "measurement", return_value={}),                 mock.patch.object(backup_chain, "chain_lock", return_value=contextlib.nullcontext({})),                 mock.patch.object(backup_chain, "validate_chain", return_value=self.validation()),                 mock.patch.object(backup_chain, "store_rename") as rename,                 mock.patch.object(backup_chain, "write_chain_state") as write:
+            with self.assertRaisesRegex(backup_chain.ChainOperationError, "changed after"):
+                backup_chain.adopt_synthetic_full(
+                    {
+                        "source_generation": 1,
+                        "source_reference_path": "chain/generations/000001/incr-000002",
+                        "synthetic_path": "work/run/synthetic",
+                    }
+                )
+        rename.assert_not_called()
+        write.assert_not_called()
+
+    def test_reclaim_reports_an_adoption_error_but_still_removes_the_work_output(self) -> None:
+        calls = []
+        with mock.patch.object(backup_chain, "measurement", side_effect=[{"host_free_bytes": 1}, {"host_free_bytes": 2}]),                 mock.patch.object(backup_chain, "xfs_host_path", return_value="/xfs-host"),                 mock.patch.object(backup_chain, "container_consumers", return_value=[]),                 mock.patch.object(backup_chain, "adopt_synthetic_full", side_effect=backup_chain.ChainOperationError("chain changed")),                 mock.patch.object(backup_chain, "store_exists", return_value=True),                 mock.patch.object(backup_chain, "store_remove_work_path", side_effect=lambda path: calls.append(("remove", path))),                 mock.patch.object(backup_chain, "store_trim", side_effect=lambda: calls.append(("trim",))):
+            result = backup_chain.reclaim_work("work/run", adopt_chain={"synthetic_path": "work/run/synthetic"})
+        self.assertEqual(calls, [("remove", "work/run"), ("trim",)])
+        self.assertEqual(result["chain_adoption"]["status"], "error")
+        self.assertIn("chain changed", result["chain_adoption"]["error"])
 
 
 if __name__ == "__main__":

@@ -1171,6 +1171,36 @@ class RehearsalEvidenceTest(unittest.TestCase):
             physical.assert_not_called()
 
 
+    def test_successful_rehearsal_reclaim_passes_the_chain_adoption_candidate(self) -> None:
+        candidate = {"source_generation": 1, "source_reference_path": "chain/ref", "synthetic_path": "work/run/synthetic"}
+        rehearsal_state = {
+            "database_copy": {
+                "method": "backup-chain",
+                "work_path": "work/run",
+                "volume": "volume",
+                "reclaimed": False,
+                "chain_collapse": candidate,
+            }
+        }
+        with tempfile.TemporaryDirectory() as directory,                 mock.patch.object(promote.backup_chain, "reclaim_work", return_value={"status": "pass"}) as reclaim:
+            promote.reclaim_backup_chain_output(rehearsal_state, Path(directory), adopt_chain=True)
+        self.assertEqual(reclaim.call_args.kwargs["adopt_chain"], candidate)
+
+    def test_failure_reclaim_does_not_adopt_the_unproven_synthetic_output(self) -> None:
+        rehearsal_state = {
+            "database_copy": {
+                "method": "backup-chain",
+                "work_path": "work/run",
+                "volume": "volume",
+                "reclaimed": False,
+                "chain_collapse": {"synthetic_path": "work/run/synthetic"},
+            }
+        }
+        with tempfile.TemporaryDirectory() as directory,                 mock.patch.object(promote.backup_chain, "reclaim_work", return_value={"status": "pass"}) as reclaim:
+            promote.reclaim_backup_chain_output(rehearsal_state, Path(directory))
+        self.assertIsNone(reclaim.call_args.kwargs["adopt_chain"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -50,6 +50,55 @@ PROMOTION_PROCESS_RE = re.compile(
     r"(?:^|/)python(?:\d(?:\.\d+)?)?\s+(?:\S*/)?install/standing/promote\.py(?:\s|$)"
 )
 
+REFLINK_COPY_SCRIPT = r"""
+import fcntl
+import os
+import stat
+import sys
+
+FICLONE = 0x40049409
+source_root, destination_root = sys.argv[1:3]
+if os.path.lexists(destination_root):
+    raise SystemExit("destination already exists: " + destination_root)
+
+
+def metadata(st, destination, symlink=False):
+    os.chown(destination, st.st_uid, st.st_gid, follow_symlinks=False)
+    if not symlink:
+        os.chmod(destination, stat.S_IMODE(st.st_mode), follow_symlinks=False)
+    os.utime(destination, ns=(st.st_atime_ns, st.st_mtime_ns), follow_symlinks=False)
+
+
+def clone_tree(source, destination):
+    st = os.lstat(source)
+    if stat.S_ISDIR(st.st_mode):
+        os.mkdir(destination, stat.S_IMODE(st.st_mode))
+        with os.scandir(source) as entries:
+            children = sorted(entry.name for entry in entries)
+        for name in children:
+            clone_tree(os.path.join(source, name), os.path.join(destination, name))
+        metadata(st, destination)
+        return
+    if stat.S_ISREG(st.st_mode):
+        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IMODE(st.st_mode))
+        try:
+            if st.st_size:
+                with open(source, "rb", buffering=0) as source_file:
+                    fcntl.ioctl(fd, FICLONE, source_file.fileno())
+        finally:
+            os.close(fd)
+        metadata(st, destination)
+        return
+    if stat.S_ISLNK(st.st_mode):
+        os.symlink(os.readlink(source), destination)
+        metadata(st, destination, symlink=True)
+        return
+    raise SystemExit("unsupported file type: " + source)
+
+
+clone_tree(source_root, destination_root)
+"""
+
 
 class ChainUnavailable(RuntimeError):
     def __init__(self, reason: str, details: object | None = None):
@@ -648,7 +697,7 @@ def validate_chain_metadata(
         return {
             "kind": kind,
             "path": path,
-            **{key: state_record.get(key) for key in ("completed_at", "tree_stats") if key in state_record},
+            **{key: state_record.get(key) for key in ("completed_at", "tree_stats", "physical_refresh_completed_at") if key in state_record},
             "system_identifier": int(manifest["system_identifier"]),
             "backup_start_lsn": str(label["backup_start_lsn"]),
             "backup_end_lsn": str(manifest["backup_end_lsn"]),
@@ -804,15 +853,18 @@ def rebase_recommendation(state: dict[str, object], now: datetime | None = None)
         reasons.append("measured reconstruction time reached the rebase threshold")
     age_seconds = None
     full = state.get("full")
-    if isinstance(full, dict) and isinstance(full.get("completed_at"), str):
+    refresh_completed_at = None
+    if isinstance(full, dict):
+        refresh_completed_at = full.get("physical_refresh_completed_at") or full.get("completed_at")
+    if isinstance(refresh_completed_at, str):
         try:
-            age_seconds = (now - parse_time(str(full["completed_at"]))).total_seconds()
+            age_seconds = (now - parse_time(refresh_completed_at)).total_seconds()
             if age_seconds >= REBASE_FULL_AGE.total_seconds():
-                reasons.append("the active full backup reached the rebase age")
+                reasons.append("the physically refreshed full backup reached the rebase age")
         except (TypeError, ValueError):
-            reasons.append("the active full backup completion time is invalid")
+            reasons.append("the physically refreshed full backup completion time is invalid")
     else:
-        reasons.append("the active full backup completion time is absent")
+        reasons.append("the physically refreshed full backup completion time is absent")
     return {
         "due": bool(reasons),
         "reasons": reasons,
@@ -1044,11 +1096,11 @@ def reconstruct_synthetic(
             "--mount", f"type=bind,source={xfs_host_path()},target=/xfs",
             "--entrypoint", "pg_combinebackup",
             database_image(),
-            "--clone",
+            "--copy-file-range",
             "--output", output,
             *inputs,
         ]
-        logged_run(run_logged, args, log, cwd, "pg_combinebackup --clone")
+        logged_run(run_logged, args, log, cwd, "pg_combinebackup --copy-file-range")
         store_rename(staging_path, final_path)
         store_exec("sync -f /store/xfsmnt 2>/dev/null || sync")
         after = measurement()
@@ -1083,6 +1135,34 @@ def reconstruct_synthetic(
         if isinstance(error, ChainUnavailable):
             raise
         raise ChainUnavailable("the backup-chain reconstruction failed", {"error": repr(error)}) from None
+
+
+def reflink_copy_tree(source: str, destination: str) -> dict[str, object]:
+    validate_work_path(source)
+    validate_work_path(destination)
+    if store_exists(destination):
+        raise ChainOperationError("the reflink rehearsal copy target already exists: " + destination)
+    before = measurement()
+    started = time.monotonic()
+    store_exec(
+        "python3 - "
+        + shlex.quote(store_abspath(source))
+        + " "
+        + shlex.quote(store_abspath(destination))
+        + "; sync -f /store/xfsmnt 2>/dev/null || sync",
+        input_text=REFLINK_COPY_SCRIPT,
+    )
+    after = measurement()
+    return {
+        "status": "pass",
+        "source_path": source,
+        "path": destination,
+        "host_path": str(Path(xfs_host_path()) / destination),
+        "elapsed_seconds": round(time.monotonic() - started, 3),
+        "measurement_before": before,
+        "measurement_after": after,
+        "measurement_delta": measurement_delta(after, before),
+    }
 
 
 def create_bind_volume(volume: str, host_path: str) -> None:
@@ -1120,7 +1200,14 @@ def clone_rehearsal_database(
             incremental = take_incremental(validation, run_id, log, cwd, run_logged)
             validated = validate_chain(project=False)
             combine = reconstruct_synthetic(validated, run_id, log, cwd, run_logged)
-            create_bind_volume(volume, str(combine["host_path"]))
+            rehearsal_path = f"{WORK_ROOT}/{run_id}/rehearsal"
+            reflink_copy = reflink_copy_tree(str(combine["path"]), rehearsal_path)
+            collapse = {
+                "source_generation": int(validated["generation"]),
+                "source_reference_path": str(validated["reference"]["path"]),
+                "synthetic_path": str(combine["path"]),
+            }
+            create_bind_volume(volume, str(reflink_copy["host_path"]))
             return {
                 "method": "backup-chain",
                 "status": "pass",
@@ -1129,12 +1216,16 @@ def clone_rehearsal_database(
                 "work_path": f"{WORK_ROOT}/{run_id}",
                 "synthetic_path": combine["path"],
                 "synthetic_host_path": combine["host_path"],
+                "rehearsal_path": reflink_copy["path"],
+                "rehearsal_host_path": reflink_copy["host_path"],
+                "chain_collapse": collapse,
                 "lock": lock,
                 "validation": validation,
                 "stale_work_sweep": sweep,
                 "allocation_projection": allocation,
                 "incremental": incremental,
                 "combine": combine,
+                "reflink_copy": reflink_copy,
                 "reclaimed": False,
             }
     except ChainUnavailable as error:
@@ -1192,7 +1283,108 @@ def remove_volume_reference(volume: str) -> None:
         )
 
 
-def reclaim_work(work_path: str, *, volume: str | None = None, check_consumers: bool = True) -> dict[str, object]:
+def adopt_synthetic_full(candidate: dict[str, object]) -> dict[str, object]:
+    """Replace the retained chain with a synthetic full that already proved
+    bootable as a rehearsal. The mutable rehearsal copy remains in work; only
+    the pristine combine output moves. The old generation is retired after
+    the replacement state validates, so a mismatch or validation failure
+    leaves the prior chain active."""
+    required = ("source_generation", "source_reference_path", "synthetic_path")
+    missing = [key for key in required if key not in candidate]
+    if missing:
+        raise ChainOperationError("the synthetic-chain adoption record lacks " + ",".join(missing))
+    before = measurement()
+    started = time.monotonic()
+    with chain_lock():
+        validation = validate_chain(project=False)
+        state = copy.deepcopy(validation["state"])
+        old_generation = int(validation["generation"])
+        reference = validation["reference"]
+        mismatches = {}
+        if int(candidate["source_generation"]) != old_generation:
+            mismatches["generation"] = {"candidate": candidate["source_generation"], "active": old_generation}
+        if str(candidate["source_reference_path"]) != str(reference["path"]):
+            mismatches["reference_path"] = {"candidate": candidate["source_reference_path"], "active": reference["path"]}
+        if mismatches:
+            raise ChainOperationError("the backup chain changed after the synthetic full was built: " + json.dumps(mismatches, sort_keys=True))
+        synthetic_path = validate_work_path(str(candidate["synthetic_path"]))
+        if not store_exists(synthetic_path):
+            raise ChainOperationError("the proven synthetic full no longer exists: " + synthetic_path)
+        synthetic = inspect_backup(synthetic_path)
+        comparisons = {
+            "backup_start_lsn": (synthetic["backup_start_lsn"], reference["backup_start_lsn"]),
+            "backup_end_lsn": (synthetic["backup_end_lsn"], reference["backup_end_lsn"]),
+            "timeline": (synthetic["timeline"], reference["timeline"]),
+            "system_identifier": (synthetic["system_identifier"], reference["system_identifier"]),
+        }
+        wrong = {key: {"synthetic": pair[0], "reference": pair[1]} for key, pair in comparisons.items() if pair[0] != pair[1]}
+        if synthetic["incremental_from_lsn"] is not None or synthetic["incremental_from_tli"] is not None:
+            wrong["incremental_parent"] = {
+                "lsn": synthetic["incremental_from_lsn"],
+                "timeline": synthetic["incremental_from_tli"],
+            }
+        if wrong:
+            raise ChainOperationError("the synthetic full does not exactly represent the active chain tip: " + json.dumps(wrong, sort_keys=True))
+
+        new_generation = old_generation + 1
+        final_path = expected_full_path(new_generation)
+        new_root = generation_root(new_generation)
+        if store_exists(final_path):
+            raise ChainOperationError("the synthetic full activation target already exists: " + final_path)
+        moved = False
+        state_written = False
+        try:
+            store_mkdir(new_root)
+            store_rename(synthetic_path, final_path)
+            moved = True
+            record = inspect_backup(final_path)
+            completed_at = str(reference.get("completed_at") or utc_now())
+            full = validation["full"]
+            physical_refresh = str(full.get("physical_refresh_completed_at") or full.get("completed_at") or completed_at)
+            new_state = {
+                "schema": SCHEMA,
+                "status": "active",
+                "generation": new_generation,
+                "created_at": utc_now(),
+                "full": {
+                    "path": final_path,
+                    "completed_at": completed_at,
+                    **record,
+                    "physical_refresh_completed_at": physical_refresh,
+                },
+                "incrementals": [],
+            }
+            write_chain_state(new_state)
+            state_written = True
+            try:
+                validate_chain(project=False)
+            except BaseException as validation_error:
+                write_chain_state(state)
+                state_written = False
+                raise ChainOperationError("the adopted synthetic full did not validate; the previous chain state was restored: " + repr(validation_error)) from None
+        except BaseException:
+            if moved and not state_written and not chain_state_references(final_path):
+                store_exec("rm -rf -- " + shlex.quote(store_abspath(new_root)), check=False)
+            raise
+
+        old_root = generation_root(old_generation)
+        validate_generation_path(old_root)
+        store_exec("rm -rf -- " + shlex.quote(store_abspath(old_root)))
+        store_trim()
+        after = measurement()
+        return {
+            "status": "pass",
+            "old_generation": old_generation,
+            "new_generation": new_generation,
+            "path": final_path,
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+            "measurement_before": before,
+            "measurement_after": after,
+            "measurement_delta": measurement_delta(after, before),
+        }
+
+
+def reclaim_work(work_path: str, *, volume: str | None = None, check_consumers: bool = True, adopt_chain: dict[str, object] | None = None) -> dict[str, object]:
     validate_work_path(work_path)
     before = measurement()
     host_path = str(Path(xfs_host_path()) / work_path)
@@ -1201,12 +1393,18 @@ def reclaim_work(work_path: str, *, volume: str | None = None, check_consumers: 
         raise ChainOperationError("refusing to reclaim a rehearsal output still mounted by containers: " + json.dumps(consumers, sort_keys=True))
     if volume:
         remove_volume_reference(volume)
+    adoption = None
+    if adopt_chain is not None:
+        try:
+            adoption = adopt_synthetic_full(adopt_chain)
+        except BaseException as error:
+            adoption = {"status": "error", "error": str(error)}
     existed = store_exists(work_path)
     if existed:
         store_remove_work_path(work_path)
     store_trim()
     after = measurement()
-    return {
+    result = {
         "status": "pass",
         "work_path": work_path,
         "volume": volume,
@@ -1216,6 +1414,9 @@ def reclaim_work(work_path: str, *, volume: str | None = None, check_consumers: 
         "measurement_after": after,
         "measurement_delta": measurement_delta(after, before),
     }
+    if adoption is not None:
+        result["chain_adoption"] = adoption
+    return result
 
 
 PROMOTION_WORK_ID_RE = re.compile(r"^[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z$")
@@ -1340,6 +1541,7 @@ def rebase_chain(log: Path, cwd: Path, *, min_free_bytes: int, run_logged) -> di
                     "path": final_path,
                     "completed_at": utc_now(),
                     **record,
+                    "physical_refresh_completed_at": utc_now(),
                 },
                 "incrementals": [],
             }
