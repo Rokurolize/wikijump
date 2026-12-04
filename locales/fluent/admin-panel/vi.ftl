@@ -209,6 +209,7 @@ admin-settings-transfer =
   .category-page-categories = Danh mục trang
   .category-bans = Cấm người dùng
   .category-roles = Vai trò
+  .category-forum-structure = Cấu trúc diễn đàn
   .category-not-in-file = không có trong tệp
   .error-no-categories = Chọn ít nhất một danh mục có trong tệp.
   .error-import-failed = Không thể hoàn tất việc nhập cài đặt.

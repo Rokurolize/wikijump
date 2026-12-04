@@ -351,6 +351,7 @@ export async function loadAdminPage(
       "admin-settings-transfer.category-page-categories": {},
       "admin-settings-transfer.category-bans": {},
       "admin-settings-transfer.category-roles": {},
+      "admin-settings-transfer.category-forum-structure": {},
       "admin-settings-transfer.category-not-in-file": {},
       "admin-settings-transfer.error-no-categories": {},
       "admin-settings-transfer.error-import-failed": {},
