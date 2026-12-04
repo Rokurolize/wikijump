@@ -166,7 +166,7 @@ test("checkpoint preflight avoids compiled checks for every selected group", (t)
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(harness.commands(), [
     agentTextCommand,
-    "cargo fmt --manifest-path deepwell/Cargo.toml --check",
+    "cargo fmt --manifest-path deepwell/Cargo.toml --all --check",
     "cargo fmt --manifest-path wws/Cargo.toml --check",
     "pnpm --dir framerail lint",
     "pnpm --dir framerail check",
@@ -185,8 +185,8 @@ test("covered formal product paths run the formal model check in checkpoint pref
   const commands = harness.commands()
   assert.equal(commands[0], agentTextCommand)
   assert.ok(commands.some((command) => command.startsWith("node install/local/formal/run-selected.mjs --paths-file ")), commands.join("\n"))
-  assert.ok(commands.includes("cargo fmt --manifest-path deepwell/Cargo.toml --check"), commands.join("\n"))
-  assert.ok(commands.indexOf("cargo fmt --manifest-path deepwell/Cargo.toml --check") > commands.findIndex((command) => command.startsWith("node install/local/formal/run-selected.mjs")), commands.join("\n"))
+  assert.ok(commands.includes("cargo fmt --manifest-path deepwell/Cargo.toml --all --check"), commands.join("\n"))
+  assert.ok(commands.indexOf("cargo fmt --manifest-path deepwell/Cargo.toml --all --check") > commands.findIndex((command) => command.startsWith("node install/local/formal/run-selected.mjs")), commands.join("\n"))
 })
 
 test("preflight preserves changed path boundaries", (t) => {
@@ -199,7 +199,7 @@ test("preflight preserves changed path boundaries", (t) => {
   assert.deepEqual(harness.receivedPaths(), ["deepwell/src/file with space.rs"])
   assert.deepEqual(harness.commands(), [
     agentTextCommand,
-    "cargo fmt --manifest-path deepwell/Cargo.toml --check"
+    "cargo fmt --manifest-path deepwell/Cargo.toml --all --check"
   ])
 })
 
@@ -232,9 +232,9 @@ test("final preflight is the single explicit full-check barrier", (t) => {
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(harness.commands(), [
     agentTextCommand,
-    "cargo fmt --manifest-path deepwell/Cargo.toml --check",
+    "cargo fmt --manifest-path deepwell/Cargo.toml --all --check",
     "cargo machete deepwell",
-    "cargo clippy --manifest-path deepwell/Cargo.toml --tests --no-deps -- -D warnings",
+    "cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --no-deps -- -D warnings",
     "cargo fetch --manifest-path deepwell/Cargo.toml --locked",
     "node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs",
     "cargo fmt --manifest-path wws/Cargo.toml --check",

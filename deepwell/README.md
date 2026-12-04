@@ -81,7 +81,7 @@ share the seeded local database and some renderer regressions exercise deep
 debug-build call stacks:
 
 ```sh
-$ RUST_MIN_STACK=8388608 cargo test -- --test-threads 1
+$ RUST_MIN_STACK=8388608 cargo test --workspace -- --test-threads 1
 ```
 
 Add `-- --nocapture` to the end if you want to see test output.
@@ -97,8 +97,8 @@ The integration tests are found in `tests/`. For more information on them, see t
 ### Linting
 
 ```sh
-$ cargo fmt     # Ensure code is formatted
-$ cargo clippy  # Check code for lints
+$ cargo fmt --all          # Ensure code is formatted
+$ cargo clippy --workspace  # Check code for lints
 ```
 
 ### Running requests

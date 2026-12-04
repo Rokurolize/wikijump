@@ -33,7 +33,7 @@ Full symbols are opt-in:
 docker compose -f install/local/docker-compose.yaml \
   -f install/local/docker-compose.dev.yaml \
   run --rm -e DEEPWELL_BUILD_PROFILE=debugging deepwell
-cargo test --manifest-path deepwell/Cargo.toml --profile debugging
+cargo test --manifest-path deepwell/Cargo.toml --workspace --profile debugging
 ```
 
 `DEEPWELL_BUILD_PROFILE` and `WWS_BUILD_PROFILE` accept only `debug`,
@@ -104,9 +104,9 @@ docker compose -f install/local/docker-compose.yaml \
   -f install/local/docker-compose.dev.yaml up deepwell wws framerail
 docker compose -f install/local/docker-compose.yaml \
   -f install/local/docker-compose.dev.yaml run --rm deepwell \
-  cargo check --manifest-path /src/deepwell/Cargo.toml
+  cargo check --manifest-path /src/deepwell/Cargo.toml --workspace
 docker compose -f install/local/docker-compose.yaml \
   -f install/local/docker-compose.dev.yaml run --rm deepwell \
-  cargo test --manifest-path /src/deepwell/Cargo.toml services::render::list_pages
+  cargo test --manifest-path /src/deepwell/Cargo.toml --workspace services::render::list_pages
 ```
 

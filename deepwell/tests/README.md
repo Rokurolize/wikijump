@@ -19,7 +19,7 @@ Run the full integration suite with one Rust test thread and an 8 MiB test-threa
 stack:
 
 ```sh
-RUST_MIN_STACK=8388608 cargo test -- --test-threads 1
+RUST_MIN_STACK=8388608 cargo test --workspace -- --test-threads 1
 ```
 
 The tests deliberately share the seeded database and exercise row-locking paths,

@@ -139,7 +139,7 @@ async function run() {
     const cargo = process.env.WIKIJUMP_OFFLINE_CARGO?.trim() || "cargo";
     await runValidationCommand(cargo, [
       "test", "--offline", "--locked",
-      "--manifest-path", "deepwell/Cargo.toml",
+      "--manifest-path", "deepwell/Cargo.toml", "--workspace",
       ...deepwellTestCompileArgs(cargoTestArgs),
     ], {env: {...process.env, CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS?.trim() || "1"}});
     await runShards(shards, process.argv.slice(2));
@@ -157,7 +157,7 @@ async function run() {
       if (partition || filterset) {
         await runValidationCommand(cargo, [
           "nextest", "run", "--offline", "--locked",
-          "--manifest-path", "deepwell/Cargo.toml",
+          "--manifest-path", "deepwell/Cargo.toml", "--workspace",
           ...withPreflightProfile(cargoTestArgs),
           ...(partition ? ["--partition", partition] : []),
           ...(filterset ? ["--no-tests", "fail", "-E", filterset] : []),
@@ -167,7 +167,7 @@ async function run() {
       } else {
         await runValidationCommand(cargo, [
           "test", "--offline", "--locked",
-          "--manifest-path", "deepwell/Cargo.toml", ...cargoTestArgs,
+          "--manifest-path", "deepwell/Cargo.toml", "--workspace", ...cargoTestArgs,
           "--", "--test-threads", deepwellTestThreads(env), ...harnessArgs,
         ], {env});
       }
