@@ -189,11 +189,17 @@ test("saved Wikidot Site tools action lazily activates the compatibility pane", 
     "utf8"
   )
   const paneSource = await readFile(
-    new URL("../src/routes/(app)/[slug]/[...extra]/PagePaneContent.svelte", import.meta.url),
+    new URL(
+      "../src/routes/(app)/[slug]/[...extra]/PagePaneContent.svelte",
+      import.meta.url
+    ),
     "utf8"
   )
   const siteToolsSource = await readFile(
-    new URL("../src/routes/(app)/[slug]/[...extra]/SiteToolsPane.svelte", import.meta.url),
+    new URL(
+      "../src/routes/(app)/[slug]/[...extra]/SiteToolsPane.svelte",
+      import.meta.url
+    ),
     "utf8"
   )
 

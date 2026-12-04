@@ -104,11 +104,15 @@ describe("email-token routes", () => {
 
     routes = {
       forgot: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/forgot/+page.server.ts"),
-      verify: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/verify-email/+page.server.ts"),
+      verify: await vite.ssrLoadModule(
+        "/src/routes/(app)/[x+2d]/verify-email/+page.server.ts"
+      ),
       verifyToken: await vite.ssrLoadModule(
         "/src/routes/(app)/[x+2d]/verify-email/[token]/+page.server.ts"
       ),
-      reset: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/reset/[token]/+page.server.ts"),
+      reset: await vite.ssrLoadModule(
+        "/src/routes/(app)/[x+2d]/reset/[token]/+page.server.ts"
+      ),
       deleteAccount: await vite.ssrLoadModule(
         "/src/routes/(app)/[x+2d]/delete-account/+page.server.ts"
       ),

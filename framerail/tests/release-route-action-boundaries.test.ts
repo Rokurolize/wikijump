@@ -23,9 +23,13 @@ before(async () => {
     ),
     admin: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/admin/+page.server.ts"),
     login: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/login/+page.server.ts"),
-    register: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/register/+page.server.ts"),
+    register: await vite.ssrLoadModule(
+      "/src/routes/(app)/[x+2d]/register/+page.server.ts"
+    ),
     rootPage: await vite.ssrLoadModule("/src/routes/(app)/+page.server.ts"),
-    slugPage: await vite.ssrLoadModule("/src/routes/(app)/[slug]/[...extra]/+page.server.ts")
+    slugPage: await vite.ssrLoadModule(
+      "/src/routes/(app)/[slug]/[...extra]/+page.server.ts"
+    )
   }
   owners = {
     admin: await vite.ssrLoadModule("/src/lib/server/load/admin.ts"),

@@ -35,7 +35,9 @@ before(async () => {
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   originalClientRequest = client.request
   routes = {
-    register: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/register/+page.server.ts"),
+    register: await vite.ssrLoadModule(
+      "/src/routes/(app)/[x+2d]/register/+page.server.ts"
+    ),
     user: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/user/+page.server.ts"),
     admin: await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/admin/+page.server.ts")
   }

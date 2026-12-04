@@ -159,7 +159,10 @@ test("UserInfo route data is actor invariant", async () => {
 
 test("UserInfo route does not read cookies or forward a session", async () => {
   const source = await readFile(
-    new URL("../src/routes/(app)/user[x+3a]info/[target]/+page.server.ts", import.meta.url),
+    new URL(
+      "../src/routes/(app)/user[x+3a]info/[target]/+page.server.ts",
+      import.meta.url
+    ),
     "utf8"
   )
 

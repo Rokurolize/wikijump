@@ -27,7 +27,9 @@ before(async () => {
   process.chdir(root)
   vite = await createTestViteServer()
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  registerRoute = await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/register/+page.server.ts")
+  registerRoute = await vite.ssrLoadModule(
+    "/src/routes/(app)/[x+2d]/register/+page.server.ts"
+  )
   originalClientRequest = client.request
 })
 

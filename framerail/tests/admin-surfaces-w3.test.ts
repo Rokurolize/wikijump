@@ -295,7 +295,9 @@ before(async () => {
   ;({ default: memberComponent } = await vite.ssrLoadModule(
     "/src/routes/(app)/[x+2d]/admin/MemberManagementSettings.svelte"
   ))
-  serverModule = await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/admin/+page.server.ts")
+  serverModule = await vite.ssrLoadModule(
+    "/src/routes/(app)/[x+2d]/admin/+page.server.ts"
+  )
 })
 
 after(async () => {

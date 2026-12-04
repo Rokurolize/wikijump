@@ -53,7 +53,10 @@ describe("authoring workflows", () => {
       "utf8"
     )
     const pane = await readFile(
-      new URL("../src/routes/(app)/[slug]/[...extra]/HistoryPane.svelte", import.meta.url),
+      new URL(
+        "../src/routes/(app)/[slug]/[...extra]/HistoryPane.svelte",
+        import.meta.url
+      ),
       "utf8"
     )
 

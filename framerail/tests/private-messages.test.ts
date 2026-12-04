@@ -34,7 +34,9 @@ before(async () => {
   vite = await createTestViteServer()
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   originalClientRequest = client.request
-  inboxRoute = await vite.ssrLoadModule("/src/routes/(app)/[x+2d]/messages/+page.server.ts")
+  inboxRoute = await vite.ssrLoadModule(
+    "/src/routes/(app)/[x+2d]/messages/+page.server.ts"
+  )
   recordRoute = await vite.ssrLoadModule(
     "/src/routes/(app)/[x+2d]/messages/[recordId]/+page.server.ts"
   )
