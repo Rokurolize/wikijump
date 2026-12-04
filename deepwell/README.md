@@ -97,8 +97,7 @@ The integration tests are found in `tests/`. For more information on them, see t
 ### Linting
 
 ```sh
-$ cargo fmt --all          # Ensure code is formatted
-$ cargo clippy --workspace  # Check code for lints
+$ cargo fmt --all && cargo clippy --workspace
 ```
 
 ### Running requests
