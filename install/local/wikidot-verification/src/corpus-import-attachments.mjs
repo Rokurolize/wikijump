@@ -208,6 +208,69 @@ export async function commitDirectCorpusAttachmentStaging(args, sqlExecutor, dir
   return parseAttachmentStagingResults(await sqlExecutor.runSql(sql, { capture: true }));
 }
 
+export async function verifyDirectCorpusAttachmentPages({
+  attachments,
+  stagingRows,
+  siteId,
+  getPage,
+  verifyPageFiles,
+}) {
+  if (attachments.length === 0) {
+    return { attachment_direct_pages_verified: 0, attachment_direct_files_verified: 0 };
+  }
+
+  const expectedByFullname = new Map();
+  for (const attachment of attachments) {
+    const expected = expectedByFullname.get(attachment.fullname) ?? [];
+    expected.push({
+      name: attachment.filename,
+      size: attachment.size,
+      s3_hash: attachment.s3_key_hex,
+    });
+    expectedByFullname.set(attachment.fullname, expected);
+  }
+
+  const pageIdByFullname = new Map();
+  for (const row of stagingRows) {
+    if (row?.page_id === null || row?.page_id === undefined) continue;
+    const existing = pageIdByFullname.get(row.fullname);
+    if (existing !== undefined && existing !== row.page_id) {
+      throw new Error(`${row.fullname}: direct attachment staging returned inconsistent page identity before verification`);
+    }
+    pageIdByFullname.set(row.fullname, row.page_id);
+  }
+
+  let pagesVerified = 0;
+  let filesVerified = 0;
+  for (const [fullname, expected] of expectedByFullname) {
+    let pageId = pageIdByFullname.get(fullname);
+    if (pageId === undefined) {
+      const page = await getPage(fullname);
+      if (page === null) {
+        throw new Error(`${fullname}: cannot verify imported file inventory because the page record is missing`);
+      }
+      pageId = page.page_id;
+    }
+    const result = await verifyPageFiles({
+      site_id: siteId,
+      page_id: pageId,
+      expected,
+    });
+    const verifiedFiles = result?.verified_files;
+    if (!Number.isInteger(verifiedFiles) || verifiedFiles !== expected.length) {
+      const reported = typeof verifiedFiles === 'number' ? verifiedFiles : JSON.stringify(verifiedFiles);
+      throw new Error(`${fullname}: import_page_files_verify reported ${reported} verified file(s) for ${expected.length} expected attachment(s)`);
+    }
+    pagesVerified += 1;
+    filesVerified += verifiedFiles;
+  }
+
+  return {
+    attachment_direct_pages_verified: pagesVerified,
+    attachment_direct_files_verified: filesVerified,
+  };
+}
+
 export async function rerenderDirectCorpusAttachmentPages({
   skipRerender,
   stagingRows,

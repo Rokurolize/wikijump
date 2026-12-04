@@ -22,6 +22,7 @@ import {
   rerenderDirectCorpusAttachmentPages,
   summarizeCorpusAttachmentUpload,
   uploadDirectCorpusAttachmentBlobs,
+  verifyDirectCorpusAttachmentPages,
 } from '../src/corpus-import-attachments.mjs';
 import {
   buildParentLinkParentPagesSql,
@@ -1702,6 +1703,22 @@ export async function main(argv) {
         }));
         if (directAttachmentUpload.failed > 0 || attachmentStaging.summary.fail_closed > 0) summary.failed += 1;
         if (directAttachmentUpload.failed === 0 && attachmentStaging.summary.fail_closed === 0) {
+          Object.assign(summary, await timePhase(
+            phaseTimingsMs,
+            'verify_direct_attachment_pages',
+            () => verifyDirectCorpusAttachmentPages({
+              attachments: directAttachmentPlan.attachments,
+              stagingRows: attachmentStaging.rows,
+              siteId: args.siteId,
+              getPage: (fullname) => getPage(args, fullname),
+              verifyPageFiles: (params) => rpc(args, 'import_wikidot_page_files_verify', params),
+            }),
+          ));
+          console.log(JSON.stringify({
+            action: 'direct_attachment_verification',
+            attachment_direct_pages_verified: summary.attachment_direct_pages_verified ?? 0,
+            attachment_direct_files_verified: summary.attachment_direct_files_verified ?? 0,
+          }));
           Object.assign(summary, await timePhase(
             phaseTimingsMs,
             'rerender_direct_attachment_pages',
