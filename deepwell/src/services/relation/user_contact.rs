@@ -24,12 +24,18 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::relation::Model as RelationModel;
 use crate::models::user::{self, Entity as WikijumpUser, Model as UserModel};
 use crate::models::wikidot_user::{self, Entity as WikidotUser};
-use crate::services::{MutationAuthorization, ServiceContext};
+use crate::services::{
+    AuthenticationAttemptService, MutationAuthorization, ServiceContext,
+};
 use crate::types::{RelationObjectType, RelationType};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use time::OffsetDateTime;
+
+const CONTACT_REQUEST_REQUESTER_RATE_LIMIT: i64 = 20;
+const CONTACT_REQUEST_TARGET_RATE_LIMIT: i64 = 50;
+const CONTACT_REQUEST_RATE_WINDOW_SECONDS: i64 = 3600;
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct UserContactUserView {
@@ -123,6 +129,40 @@ impl RelationService {
             ));
         }
 
+        Self::check_user_block(
+            ctx,
+            actor_user_id,
+            recipient_user_id,
+            "send a contact request to",
+        )
+        .await?;
+
+        let requester_bucket =
+            AuthenticationAttemptService::contact_request_user_bucket(actor_user_id);
+        let target_bucket = AuthenticationAttemptService::contact_request_target_bucket(
+            recipient_user_id,
+        );
+        if !AuthenticationAttemptService::reserve(
+            ctx,
+            &requester_bucket,
+            CONTACT_REQUEST_REQUESTER_RATE_LIMIT,
+            CONTACT_REQUEST_RATE_WINDOW_SECONDS,
+        )
+        .await?
+            || !AuthenticationAttemptService::reserve(
+                ctx,
+                &target_bucket,
+                CONTACT_REQUEST_TARGET_RATE_LIMIT,
+                CONTACT_REQUEST_RATE_WINDOW_SECONDS,
+            )
+            .await?
+        {
+            bail!(Error::new(
+                "too many contact requests",
+                ErrorType::RateLimited,
+            ));
+        }
+
         let relation = Self::create(
             ctx,
             RelationType::UserContactRequest,
@@ -162,6 +202,14 @@ impl RelationService {
 
         let recipient_user_id = request.dest_id;
         let requester_user_id = request.from_id;
+        Self::check_user_block(
+            ctx,
+            recipient_user_id,
+            requester_user_id,
+            "accept a contact request from",
+        )
+        .await?;
+
         if Self::user_contact_exists_between(ctx, requester_user_id, recipient_user_id)
             .await?
         {

@@ -151,6 +151,14 @@ RETURNING attempts
         format!("mfa:user:{user_id}")
     }
 
+    pub fn contact_request_user_bucket(user_id: i64) -> String {
+        format!("contact_request:user:{user_id}")
+    }
+
+    pub fn contact_request_target_bucket(user_id: i64) -> String {
+        format!("contact_request:target:{user_id}")
+    }
+
     pub async fn is_saturated(
         ctx: &ServiceContext<'_>,
         bucket_key: &str,

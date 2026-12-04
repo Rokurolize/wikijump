@@ -26,7 +26,9 @@ use cuid2::cuid;
 use deepwell::constants::ADMIN_USER_ID;
 use deepwell::error::ErrorType;
 use deepwell::models::{known_user, wikidot_user};
-use deepwell::services::RequestContext;
+use deepwell::services::relation::{RelationObject, RelationService, UserBlockData};
+use deepwell::services::{AuthenticationAttemptService, RequestContext};
+use deepwell::types::RelationType;
 use sea_orm::{ActiveModelTrait, Set};
 use serde_json::json;
 use time::macros::datetime;
@@ -83,6 +85,41 @@ async fn insert_imported_user(runner: &TestRunner, user_id: i32, fixture_id: &st
     .insert(runner.context().transaction())
     .await
     .expect("wikidot_user fixture should insert");
+}
+
+async fn create_user_block(
+    runner: &TestRunner,
+    blocked_user_id: i64,
+    blocking_user_id: i64,
+) {
+    RelationService::create(
+        runner.context(),
+        RelationType::UserBlock,
+        RelationObject::User(blocked_user_id),
+        RelationObject::User(blocking_user_id),
+        blocking_user_id,
+        &UserBlockData {
+            reason: "contact hardening test".to_owned(),
+        },
+    )
+    .await
+    .expect("user block fixture should be created");
+}
+
+async fn saturate_contact_bucket(runner: &TestRunner, bucket_key: &str, limit: i64) {
+    for _ in 0..limit {
+        assert!(
+            AuthenticationAttemptService::reserve(
+                runner.context(),
+                bucket_key,
+                limit,
+                3600
+            )
+            .await
+            .expect("contact bucket reservation should succeed"),
+            "contact bucket should not be saturated before its limit",
+        );
+    }
 }
 
 #[tokio::test]
@@ -258,4 +295,163 @@ async fn user_contact_rejects_invalid_targets_and_wrong_relation_roles() {
         json!({ "relation_id": sent.relation_id }),
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
+}
+
+#[tokio::test]
+async fn user_contact_request_creation_rejects_blocks_in_both_directions() {
+    let mut runner = TestRunner::setup().await;
+    set_actor(&mut runner, Some(ADMIN_USER_ID));
+    let fixture_id = cuid();
+    let requester =
+        create_user(&runner, "contact-create-block-requester", &fixture_id).await;
+    let target = create_user(&runner, "contact-create-block-target", &fixture_id).await;
+    let reverse_requester =
+        create_user(&runner, "contact-create-reverse-requester", &fixture_id).await;
+    let reverse_target =
+        create_user(&runner, "contact-create-reverse-target", &fixture_id).await;
+
+    create_user_block(&runner, target, requester).await;
+    set_actor(&mut runner, Some(requester));
+    let error =
+        run_endpoint_err!(runner, contact_request_send, json!({ "user_id": target }),);
+    assert_contains_error!(error, ErrorType::UserBlockedUser);
+    assert!(
+        run_endpoint!(runner, contact_list)
+            .outgoing_requests
+            .is_empty()
+    );
+
+    create_user_block(&runner, reverse_requester, reverse_target).await;
+    set_actor(&mut runner, Some(reverse_requester));
+    let error = run_endpoint_err!(
+        runner,
+        contact_request_send,
+        json!({ "user_id": reverse_target }),
+    );
+    assert_contains_error!(error, ErrorType::UserBlockedUser);
+    assert!(
+        run_endpoint!(runner, contact_list)
+            .outgoing_requests
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn user_contact_request_acceptance_rejects_blocks_in_both_directions() {
+    let mut runner = TestRunner::setup().await;
+    set_actor(&mut runner, Some(ADMIN_USER_ID));
+    let fixture_id = cuid();
+    let requester =
+        create_user(&runner, "contact-accept-block-requester", &fixture_id).await;
+    let recipient =
+        create_user(&runner, "contact-accept-block-recipient", &fixture_id).await;
+    let reverse_requester =
+        create_user(&runner, "contact-accept-reverse-requester", &fixture_id).await;
+    let reverse_recipient =
+        create_user(&runner, "contact-accept-reverse-recipient", &fixture_id).await;
+
+    set_actor(&mut runner, Some(requester));
+    let requester_blocked_request = run_endpoint!(
+        runner,
+        contact_request_send,
+        json!({ "user_id": recipient }),
+    );
+    set_actor(&mut runner, Some(reverse_requester));
+    let recipient_blocked_request = run_endpoint!(
+        runner,
+        contact_request_send,
+        json!({ "user_id": reverse_recipient }),
+    );
+
+    create_user_block(&runner, recipient, requester).await;
+    set_actor(&mut runner, Some(recipient));
+    let error = run_endpoint_err!(
+        runner,
+        contact_request_accept,
+        json!({ "relation_id": requester_blocked_request.relation_id }),
+    );
+    assert_contains_error!(error, ErrorType::UserBlockedUser);
+    assert_eq!(
+        run_endpoint!(runner, contact_list).incoming_requests.len(),
+        1,
+    );
+
+    create_user_block(&runner, reverse_requester, reverse_recipient).await;
+    set_actor(&mut runner, Some(reverse_recipient));
+    let error = run_endpoint_err!(
+        runner,
+        contact_request_accept,
+        json!({ "relation_id": recipient_blocked_request.relation_id }),
+    );
+    assert_contains_error!(error, ErrorType::UserBlockedUser);
+    assert_eq!(
+        run_endpoint!(runner, contact_list).incoming_requests.len(),
+        1,
+    );
+}
+
+#[tokio::test]
+async fn user_contact_request_rate_limit_covers_requester_and_target_exhaustion() {
+    let mut runner = TestRunner::setup().await;
+    set_actor(&mut runner, Some(ADMIN_USER_ID));
+    let fixture_id = cuid();
+    let requester = create_user(&runner, "contact-rate-requester", &fixture_id).await;
+    let target = create_user(&runner, "contact-rate-target", &fixture_id).await;
+    let other_requester =
+        create_user(&runner, "contact-rate-other-requester", &fixture_id).await;
+    let other_target =
+        create_user(&runner, "contact-rate-other-target", &fixture_id).await;
+
+    saturate_contact_bucket(
+        &runner,
+        &AuthenticationAttemptService::contact_request_user_bucket(requester),
+        20,
+    )
+    .await;
+    set_actor(&mut runner, Some(requester));
+    let error =
+        run_endpoint_err!(runner, contact_request_send, json!({ "user_id": target }),);
+    assert_contains_error!(error, ErrorType::RateLimited);
+
+    saturate_contact_bucket(
+        &runner,
+        &AuthenticationAttemptService::contact_request_target_bucket(other_target),
+        50,
+    )
+    .await;
+    set_actor(&mut runner, Some(other_requester));
+    let error = run_endpoint_err!(
+        runner,
+        contact_request_send,
+        json!({ "user_id": other_target }),
+    );
+    assert_contains_error!(error, ErrorType::RateLimited);
+}
+
+#[tokio::test]
+async fn user_contact_rejects_deleted_target() {
+    let mut runner = TestRunner::setup().await;
+    set_actor(&mut runner, Some(ADMIN_USER_ID));
+    let fixture_id = cuid();
+    let requester = create_user(&runner, "contact-deleted-requester", &fixture_id).await;
+    let deleted_target =
+        create_user(&runner, "contact-deleted-target", &fixture_id).await;
+
+    let deleted = run_endpoint!(
+        runner,
+        user_delete,
+        json!({
+            "user": deleted_target,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(deleted.deleted_at.is_some());
+
+    set_actor(&mut runner, Some(requester));
+    let error = run_endpoint_err!(
+        runner,
+        contact_request_send,
+        json!({ "user_id": deleted_target }),
+    );
+    assert_contains_error!(error, ErrorType::UserNotFound);
 }
