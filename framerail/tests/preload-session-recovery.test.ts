@@ -35,7 +35,7 @@ before(async () => {
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
   originalClientRequest = client.request
-  layout = await vite.ssrLoadModule("/src/routes/(app)/+layout.server.ts")
+  layout = await vite.ssrLoadModule("/src/routes/+layout.server.ts")
 })
 
 after(async () => {

@@ -21,11 +21,11 @@ test("corpus page slugs own the root about and forum routes", async () => {
   assert.equal(await exists("about/+page.server.ts"), false)
   assert.equal(await exists("forum/+page.svelte"), false)
   assert.equal(await exists("forum/[...fallback]/+page.svelte"), false)
-  assert.equal(await exists("forum/[fallback]/[...extra]/+page.svelte"), true)
-  assert.equal(await exists("[slug]/[...extra]/+page.svelte"), true)
+  assert.equal(await exists("(app)/forum/[fallback]/[...extra]/+page.svelte"), true)
+  assert.equal(await exists("(app)/[slug]/[...extra]/+page.svelte"), true)
 })
 
 test("platform information remains available under the reserved application prefix", async () => {
-  assert.equal(await exists("[x+2d]/about/+page.svelte"), true)
-  assert.equal(await exists("[x+2d]/about/+page.server.ts"), true)
+  assert.equal(await exists("(app)/[x+2d]/about/+page.svelte"), true)
+  assert.equal(await exists("(app)/[x+2d]/about/+page.server.ts"), true)
 })
