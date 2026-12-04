@@ -20,12 +20,7 @@ checks. Pushes do not invoke local
 validation implicitly; automatic Git hooks were removed because they can
 accidentally mix unrelated uncommitted work into branch delivery.
 
-The final form adds dependency hygiene, every selected Clippy pass, the full
-test suites, the validator, the Framerail production build, and the selected
-final-mode compatibility gates. The Deepwell
-suite runs as nextest partitions side by side, each on its own task-owned
-stack (`WIKIJUMP_DEEPWELL_TEST_SHARDS`; a hosted runner takes fewer stacks at
-once than the local box).
+The final form adds dependency hygiene, every selected Clippy pass, the full test suites, the validator, the Framerail production build, and the selected final-mode compatibility gates. The Deepwell suite runs as nextest partitions side by side, each on its own task-owned stack (`WIKIJUMP_DEEPWELL_TEST_SHARDS`; a hosted runner takes fewer stacks at once than the local box).
 
 `full-ci.yaml` is retained only as a manual policy notice. It never runs
 Playwright in GitHub Actions. Browser validation is local WSL work.
