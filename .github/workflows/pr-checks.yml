@@ -314,6 +314,7 @@ jobs:
             .github/tests/agent-text-policy.test.mjs \
             .github/tests/agent-shell-command.test.mjs \
             .github/tests/environment-truth.test.mjs \
+            .github/tests/issue-policy.test.mjs \
             .github/tests/formal-check-selection.test.mjs \
             .github/tests/compat-check-selection.test.mjs
 

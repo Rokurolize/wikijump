@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "repository": {
+    "fork": "Rokurolize/wikijump",
+    "upstreamReference": "scpwiki/wikijump"
+  },
+  "pullRequests": {
+    "externalTriage": false
+  },
+  "shellPolicy": {
+    "requireExplicitRepository": true,
+    "forbidViewLoops": true,
+    "maximumUnbatchedViews": 1
+  },
+  "triageRoles": [
+    {
+      "role": "needs-triage",
+      "label": "needs-triage",
+      "meaning": "Maintainer needs to evaluate this issue"
+    },
+    {
+      "role": "needs-info",
+      "label": "needs-info",
+      "meaning": "Waiting on reporter for more information"
+    },
+    {
+      "role": "ready-for-agent",
+      "label": "ready-for-agent",
+      "meaning": "Fully specified, ready for an AFK agent"
+    },
+    {
+      "role": "ready-for-human",
+      "label": "ready-for-human",
+      "meaning": "Requires human implementation"
+    },
+    {
+      "role": "wontfix",
+      "label": "wontfix",
+      "meaning": "Will not be actioned"
+    }
+  ],
+  "wayfinding": {
+    "mapLabel": "wayfinder:map",
+    "ticketLabels": [
+      "wayfinder:research",
+      "wayfinder:prototype",
+      "wayfinder:grilling",
+      "wayfinder:task"
+    ],
+    "dependency": "github-blocked-by",
+    "claim": "assign:@me",
+    "mapBodySections": [
+      "Notes",
+      "Decisions-so-far",
+      "Fog"
+    ],
+    "subIssueFallback": "task list in the map body plus Part of #<map> at the top of the child body",
+    "dependencyAdd": "gh api --method POST repos/{fork}/issues/{childNumber}/dependencies/blocked_by -F issue_id={blockerDatabaseId}",
+    "blockerDatabaseId": "gh api repos/{fork}/issues/{number} --jq .id",
+    "dependencyFallback": "Blocked by: #<n>, #<n> at the top of the child body",
+    "frontier": "open children without open blockers or assignees; first in map order wins",
+    "resolve": [
+      "comment the answer",
+      "close the ticket",
+      "append a context pointer to the map Decisions-so-far"
+    ]
+  },
+  "operations": {
+    "issueCommands": {
+      "create": "gh issue create --repo {fork} --title {title} --body {body}",
+      "read": "gh issue view {number} --comments --repo {fork}",
+      "listBatched": "gh issue list --state open --repo {fork} --json number,title,body,labels,comments",
+      "comment": "gh issue comment {number} --repo {fork} --body {body}",
+      "addLabel": "gh issue edit {number} --repo {fork} --add-label {label}",
+      "removeLabel": "gh issue edit {number} --repo {fork} --remove-label {label}",
+      "close": "gh issue close {number} --repo {fork} --comment {comment}"
+    },
+    "pullRequestCommands": {
+      "read": "gh pr view {number} --comments --repo {fork}",
+      "diff": "gh pr diff {number} --repo {fork}",
+      "listExternal": "gh pr list --state open --repo {fork} --json number,title,body,labels,author,authorAssociation,comments",
+      "comment": "gh pr comment {number} --repo {fork} --body {body}",
+      "addLabel": "gh pr edit {number} --repo {fork} --add-label {label}",
+      "removeLabel": "gh pr edit {number} --repo {fork} --remove-label {label}",
+      "close": "gh pr close {number} --repo {fork}"
+    },
+    "batchedReads": {
+      "preferred": "one gh issue list --json request or one GraphQL request with aliases",
+      "freezeAcceptanceInputs": true
+    }
+  }
+}

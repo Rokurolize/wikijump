@@ -1,5 +1,7 @@
 import os from "node:os"
 
+import {loadIssuePolicy} from "./check-issue-policy.mjs"
+
 export function shellTokens(command) {
   const tokens = []
   const pattern = /"([^"]*)"|'([^']*)'|([^\s;|&]+)|([;|&]+)/gu
@@ -130,6 +132,42 @@ function secretCommandLine(command) {
   return null
 }
 
+function githubRepositoryOption(segment) {
+  for (const [index, token] of segment.entries()) {
+    if (token === "--repo" || token === "-R") return segment[index + 1] ?? null
+    if (token.startsWith("--repo=")) return token.slice("--repo=".length)
+  }
+  return null
+}
+
+function githubIssueWorkflow(command) {
+  let unscoped = false
+  let wrongRepository = false
+  let viewCount = 0
+  let policy = null
+  for (const segment of commandSegments(shellTokens(command))) {
+    const commandIndex = firstCommandIndex(segment)
+    if (executableName(segment[commandIndex]) !== "gh") continue
+    const args = segment.slice(commandIndex + 1)
+    const nounIndex = args.findIndex((token) => token === "issue" || token === "pr")
+    if (nounIndex < 0) continue
+    const verb = args[nounIndex + 1]
+    policy ??= loadIssuePolicy()
+    const repository = githubRepositoryOption(args)
+    if (repository === null) unscoped = true
+    else if (repository !== policy.repository.fork && !["checks", "diff", "list", "status", "view"].includes(verb)) wrongRepository = true
+    if (verb === "view") viewCount += 1
+  }
+  const looped = /\b(?:for|while)\b[\s\S]*\bgh\s+(?:issue|pr)\s+view\b/u.test(command)
+  if (!policy && !looped) return null
+  policy ??= loadIssuePolicy()
+  const findings = []
+  if (unscoped) findings.push(`gh issue/pr command does not explicitly target ${policy.repository.fork}`)
+  if (wrongRepository) findings.push(`gh issue/pr command targets a repository other than ${policy.repository.fork}`)
+  if (looped || viewCount > policy.shellPolicy.maximumUnbatchedViews) findings.push("looped or repeated gh issue/pr view bypasses batched issue reads")
+  return findings
+}
+
 function cargoTarget(command, repoRoot) {
   const tokens = shellTokens(command)
   for (const token of tokens) {
@@ -155,8 +193,9 @@ export function evaluateShellCommand(command, {home = os.homedir(), repoRoot = p
     exactHomeSearch(command, home),
     windowsGit(command),
     secretCommandLine(command),
+    githubIssueWorkflow(command),
     cargoTarget(command, repoRoot)
-  ].filter(Boolean)
+  ].flat().filter(Boolean)
   return {allowed: findings.length === 0, findings}
 }
 

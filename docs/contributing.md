@@ -8,7 +8,7 @@ This file covers two separate processes. Read only the one that applies to where
 
 Wikijump has a broad Wikidot compatibility surface and many areas for people to contribute. Contributions should close an observed compatibility gap, improve live-oracle evidence or regression coverage, correct a defect, or improve security and maintainability without changing evidenced behavior. Independent product features and compatibility-breaking UX, route, or DOM redesigns are outside this fork's compatibility work.
 
-Work is tracked in this fork's GitHub issues. See [issue-tracker.md](agents/issue-tracker.md).
+Work is tracked in this fork's GitHub issues. Fork routing, triage labels, batched-read rules, command templates, and wayfinding constraints are machine-owned by [`.github/issue-policy.json`](../.github/issue-policy.json).
 
 Fork changes are merged with a normal two-parent PR merge into this fork's `develop`, as described in [CLAUDE.md](../CLAUDE.md). Promotion to the standing runtime follows [runtime-drift-policy.md](deployment/runtime-drift-policy.md).
 
