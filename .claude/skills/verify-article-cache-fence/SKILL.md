@@ -70,25 +70,6 @@ The fix reads the fence first in `article` and passes it to `ArticlePageCache::m
 - **Isolation assumption:** the database default isolation is READ COMMITTED. The repo does not set `default_transaction_isolation`.
 - **Dependent rerenders (out of scope):** this includes whether `OutdateService` queues rerenders for dependent pages.
 
-## Did my change touch the verified code?
-
-It did if the diff touches any of these:
-
-- `deepwell/src/services/view/service.rs`: `article`, `preload`, `get_viewer`, `apply_article_category_license`, `page`
-- `deepwell/src/services/view/article_cache.rs`: `metadata`, `get`, `set`
-- `deepwell/src/services/public_cache.rs`
-- `deepwell/src/services/context.rs`: `defer_public_content_cache_invalidate_site`, `run_post_commit_actions_with_rerender_trust`
-- `deepwell/src/api.rs`: the `register!` macro and `rpc_transaction_isolation`
-- `framerail/src/lib/server/load/page/page.ts`, `framerail/src/hooks.server.ts`, `framerail/src/lib/server/cache/article-response/`, `framerail/article-response-fast-path.ts`
-
-To list the covered files changed since the last sync:
-
-```bash
-git diff --stat "$(git log -1 --format=%h -- .claude/skills/verify-article-cache-fence/SKILL.md)" -- deepwell/src/services/view/service.rs deepwell/src/services/view/article_cache.rs deepwell/src/services/public_cache.rs deepwell/src/services/context.rs deepwell/src/api.rs framerail/src/lib/server/load/page/page.ts framerail/src/hooks.server.ts framerail/src/lib/server/cache/article-response framerail/article-response-fast-path.ts
-```
-
-If this lists anything, run the check.
-
 ## Reading a result
 
 - **A new FAIL, or the Deepwell property failing:** compare the `model` line with the code. If `ReaderOrder`, `IncrAfterCommit`, or `PerStatementSnapshot` changed because of your edit, the code broke the promise. That is a real bug: fix the code, not the model.
@@ -97,12 +78,9 @@ If this lists anything, run the check.
 
 ## Updating the verification on an intended change
 
-1. Change the model or extractor so it matches the new code. Keep the properties as they are.
-2. Prove that it can still fail. Temporarily break the real code with each of the following and check that the runner fails:
-   - In `api.rs`, move `txn.commit()` after `run_post_commit_actions_for_state`. Both properties should fail.
-   - In `ViewService::article`, move the `let public_content_cache_fence = PublicContentCache::cache_fence(...)` statement to just below `Self::preload(...)`. `FramerailCacheFresh` should fail.
-3. Revert the scratch edits (`git checkout -- <file>`) and confirm the expected result above.
-4. Move the sync commit below forward, but only after you have confirmed that the model describes the code at the new commit.
+- Change the model, extractor, or harness so it matches the intended code. Keep the properties unless the behavior change intentionally changes the promise.
+- `install/local/formal/checks.json` owns the covered-path trigger list; preflight and PR checks run this check when a covered path changes, and they run `install/local/formal/article-cache-fence/check.sh mutations` when this skill or its formal harness changes.
+- If a mutation or scratch break does not fail, treat the verification as broken and strengthen it before relying on a pass.
 
 ## Coverage record
 

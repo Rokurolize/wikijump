@@ -102,47 +102,6 @@ Five specs, one promise each. `extract.py` reads the anchors on every run and wr
 - **Votes:** one page, one user, values `-1` and `1`, at most three tombstones. Category rating switches, the partial unique index as a second backstop, and the page `FOR UPDATE` lock are out of this model. The score is the single enabled value, or 0.
 - **Parents:** three pages. Add and remove require both endpoints live, matching `PageService::get`. Delete and restore keep the edge rows. Self-edges and longer cycles are both cycles. Permission checks and the 64-update budget are out of this model.
 
-## Did my change touch the verified code?
-
-It did if the diff touches any of these:
-
-- `deepwell/src/services/alias/service.rs`: `create`, `create_for_pending_target_rename`, `swap`, `remove_all`, `verify`
-- `deepwell/src/services/user/service.rs`: `update_name`
-- `deepwell/src/services/site/service.rs`: `update`, `update_slug`
-- `deepwell/migrations/20261105010000_user_slug_active_unique.sql`
-- `deepwell/src/services/forum_thread/service.rs`: `get_or_create_page_discussion`
-- `deepwell/src/services/forum_post/service.rs`: `update`
-- `deepwell/src/services/forum_post_revision/service.rs`: `create`, `next_revision_number`
-- `deepwell/src/services/vote/service.rs`: `add`, `get_optional`, `action`, `remove`
-- `deepwell/src/services/score/service.rs`: `build_condition`
-- `deepwell/migrations/20260809040000_page_vote_current_unique.sql`
-- `deepwell/src/services/parent/service.rs`: `create`, `remove`, `get_parents_multi`, `outdate_parents`, `check_cycle`, `get_parent_child`
-- `deepwell/src/services/page/service.rs`: `restore`
-- `deepwell/src/services/page_revision/service.rs`: `create_tombstone`, `create_resurrection`
-- `deepwell/migrations/20220906103252_deepwell.sql`: `alias`, `forum_thread.page_id`, `forum_post_revision`
-
-To list the covered files changed since the last sync:
-
-```bash
-git diff --stat "$(git log -1 --format=%h -- .claude/skills/verify-content-graph/SKILL.md)" -- \
-  deepwell/src/services/alias/service.rs \
-  deepwell/src/services/user/service.rs \
-  deepwell/src/services/site/service.rs \
-  deepwell/src/services/forum_thread/service.rs \
-  deepwell/src/services/forum_post/service.rs \
-  deepwell/src/services/forum_post_revision/service.rs \
-  deepwell/src/services/vote/service.rs \
-  deepwell/src/services/score/service.rs \
-  deepwell/src/services/parent/service.rs \
-  deepwell/src/services/page/service.rs \
-  deepwell/src/services/page_revision/service.rs \
-  deepwell/migrations/20220906103252_deepwell.sql \
-  deepwell/migrations/20260809040000_page_vote_current_unique.sql \
-  deepwell/migrations/20261105010000_user_slug_active_unique.sql
-```
-
-If this lists anything, run the check.
-
 ## Reading a result
 
 - **A new FAIL on `alias-user`:** `DirectUnique` or `RenameMovesDirect` changed for users. Two live users share a slug, or a rename left the old slug as both the direct row and an alias. Fix the code, not the model.
@@ -168,12 +127,9 @@ Counterexamples in the code's words:
 
 ## Updating the verification on an intended change
 
-1. Change the model or extractor so it matches the new code. Keep the properties as they are.
-2. Prove that it can still fail. `check.sh mutations` flips `DirectUnique`, `RenameMovesDirect`, `UniquePageId`, `CrossPageRejected`, `UniqueRevision`, `ScoreIgnoresDisabled`, and `CheckLiveCycle` without editing Rust. Each matching invariant must fail.
-3. A source scratch must fail the same way. Removing `.add(page_vote::Column::DisabledAt.is_null())` from `build_condition` makes `ScoreFollows` fail and the run exit 1. Revert with `git checkout -- deepwell/src/services/score/service.rs` and confirm the expected result above.
-4. Move the sync commit below forward, but only after you have confirmed that the model describes the code at the new commit.
-
-Bring the verification back in line with `/maintain-formal-verification-skill` when the covered code changed and this check was not rerun.
+- Change the model, extractor, or harness so it matches the intended code. Keep the properties unless the behavior change intentionally changes the promise.
+- `install/local/formal/checks.json` owns the covered-path trigger list; preflight and PR checks run this check when a covered path changes, and they run `install/local/formal/content-graph/check.sh mutations` when this skill or its formal harness changes.
+- If a mutation or scratch break does not fail, treat the verification as broken and strengthen it before relying on a pass.
 
 ## Coverage record
 

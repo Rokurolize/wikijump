@@ -122,40 +122,6 @@ The save's revision id moves at commit. Clone, restore, and promotion actions ar
 - **Fan-out.** Three pages. Depths 1, 2, and the configured first skip depth. The depth-10 and depth-50 rules are outside the bound. The compiled `rerender_skip` default in `config/object.rs` is not the list the config files load.
 - **Text blocks.** The lifecycle bounds are unchanged. One page pair, jobs `a` and `b` and `f`, at most one crash, at most two reads. The replace spec is two writers and one overlap while the other writer is still inside `replace_block_rows`. A third consecutive unique violation is outside that spec. The code stops at 3.
 
-## Did my change touch the verified code?
-
-It did if the diff touches any of these:
-
-- `deepwell/src/services/job/worker.rs`: `settle_job_execution`, `is_final_attempt`, `process_job`
-- `install/prod/deepwell/config.toml`: `[job] max-attempts`
-- `deepwell/src/services/render/corpus/finalizer.rs`: `claim_candidates`, `candidate_filter`, `complete_observations_batch`, `mark_item_failed`
-- `deepwell/src/services/outdate.rs`: `outdate`
-- `deepwell/src/services/context.rs`: `defer_rerender`
-- `deepwell/src/services/page_revision/service.rs`: `rerender_inner`, `check_render_freshness`, `updated_recently`
-- `install/local/deepwell/config.toml`, `install/dev/deepwell/config.toml`, `install/prod/deepwell/config.toml`: `rerender-skip`
-- `deepwell/src/services/text_block/service.rs`: `add_blocks`, `replace_block_rows`, `delete_blocks`
-- `deepwell/src/services/render/service.rs`: the `add_blocks` call inside render
-- `wws/src/handler/text_block.rs`: the S3 fetch after the lookup
-
-To list covered files changed since the last sync:
-
-```bash
-git diff --stat "$(git log -1 --format=%h -- .claude/skills/verify-jobs-import-rerender/SKILL.md)" -- \
-  deepwell/src/services/job/worker.rs \
-  deepwell/src/services/render/corpus/finalizer.rs \
-  deepwell/src/services/outdate.rs \
-  deepwell/src/services/context.rs \
-  deepwell/src/services/page_revision/service.rs \
-  deepwell/src/services/text_block/service.rs \
-  deepwell/src/services/render/service.rs \
-  wws/src/handler/text_block.rs \
-  install/prod/deepwell/config.toml \
-  install/local/deepwell/config.toml \
-  install/dev/deepwell/config.toml
-```
-
-If this lists anything, run the check.
-
 ## Reading a result
 
 - **A new FAIL on `job-recur` or `job-fail`.** `SuccessorFirst` or `FinalOnEqual` changed. The successor is queued after the delete, or a failure is deleted on a different attempt than the bound. Fix the code, not the model.
@@ -179,11 +145,9 @@ Counterexamples in the code's words:
 
 ## Updating the verification on an intended change
 
-1. Change the model or the extractor so it matches the new code. Keep the properties.
-2. Prove that it can still fail. `check.sh mutations` is that proof without editing Rust. It covers successor order, the final-attempt comparison, the pass split, the attempt bound, the skip comparison, dedupe, the freshness guard, and the retry flag.
-3. Move the sync commit below forward only after the model describes the code at the new commit.
-
-Bring the verification back in line with `/maintain-formal-verification-skill` when the covered code changed and this check was not rerun.
+- Change the model, extractor, or harness so it matches the intended code. Keep the properties unless the behavior change intentionally changes the promise.
+- `install/local/formal/checks.json` owns the covered-path trigger list; preflight and PR checks run this check when a covered path changes, and they run `install/local/formal/jobs-import-rerender/check.sh mutations` when this skill or its formal harness changes.
+- If a mutation or scratch break does not fail, treat the verification as broken and strengthen it before relying on a pass.
 
 ## Coverage record
 

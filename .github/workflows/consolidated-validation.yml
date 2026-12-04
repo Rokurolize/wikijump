@@ -187,7 +187,7 @@ jobs:
           base='${{ steps.pins.outputs.base }}'
           requested='${{ inputs.groups }}'
           if [ -z "$requested" ] && [ '${{ github.event_name }}' = 'schedule' ]; then
-            requested='deepwell,wws,framerail,locales,workflow,verification'
+            requested='deepwell,wws,framerail,locales,workflow,verification,formal'
           fi
           list="$(scripts/preflight.sh --base "$base" --final --list)"
           echo "$list"
@@ -203,7 +203,7 @@ jobs:
             done
           fi
           run_groups=()
-          for g in deepwell wws framerail locales workflow theme_lab verification; do
+          for g in deepwell wws framerail locales workflow theme_lab verification formal; do
             if [ "${sel[$g]:-false}" = "true" ]; then run_groups+=("$g"); fi
           done
           joined="$(IFS=,; echo "${run_groups[*]}")"

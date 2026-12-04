@@ -1,0 +1,181 @@
+{
+  "schema": "wikijump.formal-checks.v1",
+  "checks": [
+    {
+      "id": "article-cache-fence",
+      "script": "install/local/formal/article-cache-fence/check.sh",
+      "paths": [
+        "deepwell/src/services/view/service.rs",
+        "deepwell/src/services/view/article_cache.rs",
+        "deepwell/src/services/context.rs",
+        "deepwell/src/api.rs",
+        "framerail/src/lib/server/load/page/page.ts",
+        "framerail/src/hooks.server.ts"
+      ],
+      "formalDirs": [
+        "install/local/formal/article-cache-fence/"
+      ],
+      "skill": ".claude/skills/verify-article-cache-fence/SKILL.md"
+    },
+    {
+      "id": "content-graph",
+      "script": "install/local/formal/content-graph/check.sh",
+      "paths": [
+        "deepwell/src/services/alias/service.rs",
+        "deepwell/src/services/user/service.rs",
+        "deepwell/src/services/site/service.rs",
+        "deepwell/src/services/forum_thread/service.rs",
+        "deepwell/src/services/forum_post/service.rs",
+        "deepwell/src/services/forum_post_revision/service.rs",
+        "deepwell/src/services/vote/service.rs",
+        "deepwell/src/services/score/service.rs",
+        "deepwell/src/services/parent/service.rs",
+        "deepwell/src/services/page/service.rs",
+        "deepwell/src/services/page_revision/service.rs",
+        "deepwell/migrations/20220906103252_deepwell.sql",
+        "deepwell/migrations/20261105010000_user_slug_active_unique.sql",
+        "deepwell/migrations/20260809040000_page_vote_current_unique.sql"
+      ],
+      "formalDirs": [
+        "install/local/formal/content-graph/"
+      ],
+      "skill": ".claude/skills/verify-content-graph/SKILL.md"
+    },
+    {
+      "id": "edit-lock",
+      "script": "install/local/formal/edit-lock/check.sh",
+      "paths": [
+        "deepwell/src/services/page/service.rs",
+        "deepwell/src/error/error_type.rs",
+        "deepwell/src/services/legacy_action.rs",
+        "deepwell/src/services/import/service.rs",
+        "deepwell/src/services/page_lock/service.rs",
+        "deepwell/src/services/page_draft/service.rs",
+        "framerail/src/lib/server/ajax-module-connector-edit-lease.ts",
+        "deepwell/src/models/page_edit_lock.rs"
+      ],
+      "formalDirs": [
+        "install/local/formal/edit-lock/"
+      ]
+    },
+    {
+      "id": "identity-session",
+      "script": "install/local/formal/identity-session/check.sh",
+      "paths": [
+        "deepwell/src/services/session/service.rs",
+        "deepwell/src/endpoints/auth.rs",
+        "deepwell/src/api.rs",
+        "deepwell/src/services/mfa/service.rs",
+        "deepwell/src/services/user/service.rs",
+        "deepwell/src/services/email/email_token.rs",
+        "deepwell/src/endpoints/email.rs",
+        "deepwell/src/services/permission/cache.rs",
+        "deepwell/src/services/permission/service.rs",
+        "framerail/src/lib/server/load/login.ts",
+        "framerail/src/lib/server/auth/get-session.ts",
+        "framerail/src/lib/server/load/email-token.ts",
+        "deepwell/migrations/20261105010000_user_slug_active_unique.sql",
+        "deepwell/migrations/20261105020000_user_email_active_unique.sql",
+        "deepwell/migrations/20261128010000_user_email_nfkc_active_unique.sql"
+      ],
+      "formalDirs": [
+        "install/local/formal/identity-session/"
+      ],
+      "skill": ".claude/skills/verify-identity-session/SKILL.md"
+    },
+    {
+      "id": "jobs-import-rerender",
+      "script": "install/local/formal/jobs-import-rerender/check.sh",
+      "paths": [
+        "deepwell/src/services/job/worker.rs",
+        "deepwell/src/config/object.rs",
+        "install/prod/deepwell/config.toml",
+        "deepwell/src/services/render/corpus/finalizer.rs",
+        "deepwell/src/services/outdate.rs",
+        "deepwell/src/services/context.rs",
+        "deepwell/src/services/page_revision/service.rs",
+        "install/local/deepwell/config.toml",
+        "install/dev/deepwell/config.toml",
+        "deepwell/src/models/text_block.rs",
+        "deepwell/src/services/text_block/service.rs",
+        "deepwell/src/services/render/service.rs",
+        "deepwell/src/services/job/service.rs",
+        "wws/src/handler/text_block.rs",
+        "deepwell/src/services/page_revision/render_ahead.rs",
+        "deepwell/src/services/text.rs",
+        "install/standing/promote.py"
+      ],
+      "formalDirs": [
+        "install/local/formal/jobs-import-rerender/",
+        "install/local/formal/rerender-lifecycle/"
+      ],
+      "skill": ".claude/skills/verify-jobs-import-rerender/SKILL.md"
+    },
+    {
+      "id": "membership-moderation",
+      "script": "install/local/formal/membership-moderation/check.sh",
+      "paths": [
+        "deepwell/src/services/relation/site_member.rs",
+        "deepwell/src/services/relation/site_ban.rs",
+        "deepwell/src/services/membership/service.rs",
+        "deepwell/src/services/role/service.rs",
+        "deepwell/src/services/permission/service.rs"
+      ],
+      "formalDirs": [
+        "install/local/formal/membership-moderation/"
+      ],
+      "skill": ".claude/skills/verify-membership-moderation/SKILL.md"
+    },
+    {
+      "id": "page-lifecycle",
+      "script": "install/local/formal/page-lifecycle/check.sh",
+      "paths": [
+        "deepwell/src/services/page/service.rs",
+        "deepwell/src/services/page_revision/service.rs",
+        "deepwell/src/types/enums/page_revision.rs",
+        "deepwell/src/services/view/service.rs",
+        "deepwell/src/services/render/generator.rs",
+        "deepwell/src/services/context.rs",
+        "deepwell/src/api.rs",
+        "deepwell/src/endpoints/auth.rs"
+      ],
+      "formalDirs": [
+        "install/local/formal/page-lifecycle/"
+      ],
+      "skill": ".claude/skills/verify-page-lifecycle/SKILL.md"
+    },
+    {
+      "id": "promotion-activation",
+      "script": "install/local/formal/promotion-activation/check.sh",
+      "paths": [
+        "install/standing/promote.py",
+        "install/standing/render_ahead.py",
+        "deepwell/src/services/render/ahead.rs",
+        "deepwell/src/start.rs",
+        "deepwell/src/services/view/service.rs",
+        "deepwell/src/services/page_revision/service.rs",
+        "deepwell/src/services/context.rs",
+        "deepwell/src/services/job/service.rs",
+        "install/local/wikidot-verification/scripts/apply-corpus-import-manifest.mjs"
+      ],
+      "formalDirs": [
+        "install/local/formal/promotion-activation/"
+      ]
+    },
+    {
+      "id": "standing-operations",
+      "script": "install/local/formal/standing-operations/check.sh",
+      "paths": [
+        "install/standing/refresh.py",
+        "install/standing/volume_transfer.py",
+        "install/standing/volume_contract.py",
+        "install/common/postgres/upgrade/upgrade-cluster.sh",
+        "install/common/postgres/locked-entrypoint.sh"
+      ],
+      "formalDirs": [
+        "install/local/formal/standing-operations/"
+      ],
+      "skill": ".claude/skills/verify-standing-operations/SKILL.md"
+    }
+  ]
+}

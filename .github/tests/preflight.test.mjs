@@ -53,6 +53,7 @@ emit_scope() {
     none) ;;
     docs) printf '%s\\0' docs/contributing.md ;;
     verification) printf '%s\\0' install/local/wikidot-verification/src/example.mjs ;;
+    formal_product) printf '%s\\0' deepwell/src/services/page/service.rs ;;
     *) echo "unexpected fake scope: $1" >&2; exit 4 ;;
   esac
 }
@@ -172,6 +173,20 @@ test("checkpoint preflight avoids compiled checks for every selected group", (t)
     "pnpm --dir framerail test:unit",
     "cargo fmt --manifest-path locales/validator/Cargo.toml --all -- --check"
   ])
+})
+
+test("covered formal product paths run the formal model check in checkpoint preflight", (t) => {
+  const harness = createHarness(t)
+  const result = harness.runPreflight(["--base", remoteOid], {
+    PREFLIGHT_REMOTE_SCOPE: "formal_product"
+  })
+
+  assert.equal(result.status, 0, result.stderr)
+  const commands = harness.commands()
+  assert.equal(commands[0], agentTextCommand)
+  assert.ok(commands.some((command) => command.startsWith("node install/local/formal/run-selected.mjs --paths-file ")), commands.join("\n"))
+  assert.ok(commands.includes("cargo fmt --manifest-path deepwell/Cargo.toml --check"), commands.join("\n"))
+  assert.ok(commands.indexOf("cargo fmt --manifest-path deepwell/Cargo.toml --check") > commands.findIndex((command) => command.startsWith("node install/local/formal/run-selected.mjs")), commands.join("\n"))
 })
 
 test("preflight preserves changed path boundaries", (t) => {
@@ -368,7 +383,7 @@ test("listing without a change-set still prints the group plan (the nightly shap
   assert.equal(result.status, 0, result.stderr)
   assert.doesNotMatch(result.stdout, /nothing to check/)
   const groupsLine = result.stdout.match(/^preflight: groups: (.*)$/mu)?.[1] ?? ""
-  for (const group of ["deepwell", "wws", "framerail", "locales", "workflow", "theme_lab", "verification"]) {
+  for (const group of ["deepwell", "wws", "framerail", "locales", "workflow", "theme_lab", "formal", "verification"]) {
     assert.ok(groupsLine.includes(`${group}=false`), `${group} missing or selected in: ${groupsLine}`)
   }
   assert.doesNotMatch(result.stdout, /would run:/)

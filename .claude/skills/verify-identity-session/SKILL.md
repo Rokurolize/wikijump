@@ -100,49 +100,6 @@ Four specs, one promise each. `extract.py` reads the anchors on every run and wr
 - **Permission fence:** one reader, one revoker, one stale writer, fence values 0, 1, and 2. Site and user versions are one counter. TTL, the pub/sub payload, and a second concurrent reader are outside this spec.
 - **Article cache:** `ArticleCacheFence.tla` still owns the public-content fence. This check does not run that spec.
 
-## Did my change touch the verified code?
-
-It did if the diff touches any of these:
-
-- `deepwell/src/services/session/service.rs`
-- `deepwell/src/endpoints/auth.rs`
-- `deepwell/src/api.rs`
-- `deepwell/src/services/mfa/service.rs`
-- `deepwell/src/services/user/service.rs`
-- `deepwell/migrations/20261105010000_user_slug_active_unique.sql`
-- `deepwell/migrations/20261105020000_user_email_active_unique.sql`
-- `deepwell/migrations/20261128010000_user_email_nfkc_active_unique.sql`
-- `deepwell/src/services/email/email_token.rs`
-- `deepwell/src/endpoints/email.rs`
-- `deepwell/src/services/permission/cache.rs`
-- `deepwell/src/services/permission/service.rs`
-- `framerail/src/lib/server/load/login.ts`
-- `framerail/src/lib/server/auth/get-session.ts`
-- `framerail/src/lib/server/load/email-token.ts`
-
-To list the covered files changed since the last sync:
-
-```bash
-git diff --stat "$(git log -1 --format=%h -- .claude/skills/verify-identity-session/SKILL.md)" -- \
-  deepwell/src/services/session/service.rs \
-  deepwell/src/endpoints/auth.rs \
-  deepwell/src/api.rs \
-  deepwell/src/services/mfa/service.rs \
-  deepwell/src/services/user/service.rs \
-  deepwell/migrations/20261105010000_user_slug_active_unique.sql \
-  deepwell/migrations/20261105020000_user_email_active_unique.sql \
-  deepwell/migrations/20261128010000_user_email_nfkc_active_unique.sql \
-  deepwell/src/services/email/email_token.rs \
-  deepwell/src/endpoints/email.rs \
-  deepwell/src/services/permission/cache.rs \
-  deepwell/src/services/permission/service.rs \
-  framerail/src/lib/server/load/login.ts \
-  framerail/src/lib/server/auth/get-session.ts \
-  framerail/src/lib/server/load/email-token.ts
-```
-
-If this lists anything, run the check.
-
 ## Reading a result
 
 - **A new FAIL on `session`:** compare `RestrictedInvisible`, `CookieOnlyAfterFactors`, `ClearDeadCookie`, `RetainFaultCookie`, and `StepAdvances` with the code. A restricted token now resolves as a normal session, the login cookie is written while MFA is pending, a dead session keeps the cookie, a fault clears it, or a repeated TOTP step is accepted. Fix the code, not the model.
@@ -172,17 +129,9 @@ Counterexamples in the code's words:
 
 ## Updating the verification on an intended change
 
-1. Change the model or extractor so it matches the new code. Keep the properties as they are.
-2. Prove that it can still fail. Temporarily break the real code with each of the following and check that the runner exits 1:
-   - In `get_optional`, pass `true` instead of `false`. `AuthorityIsPhase` fails.
-   - In `20261105010000_user_slug_active_unique.sql`, change `CREATE UNIQUE INDEX user_slug_active_unique_idx` to `CREATE INDEX`. `LiveUnique` fails.
-   - In `redeem_as`, remove the `ConsumedAt.is_null()` filter. `OneGrant` fails.
-   - In `set_user_permission_if_fence_current`, drop the `site_version == ARGV[1] and user_version == ARGV[2]` test. `NoLateStaleWrite` fails.
-3. Revert the scratch edits (`git checkout -- <file>`) and confirm the expected result above.
-4. `check.sh mutations` repeats those breaks, plus the pending-cookie, dead-cookie, fault, TOTP, email-index, delete, completion, and permission-key guards, without editing Rust or SQL. Use it when you cannot edit the source tree.
-5. Move the sync commit below forward, but only after you have confirmed that the model describes the code at the new commit.
-
-Bring the verification back in line with `/maintain-formal-verification-skill` when the covered code changed and this check was not rerun.
+- Change the model, extractor, or harness so it matches the intended code. Keep the properties unless the behavior change intentionally changes the promise.
+- `install/local/formal/checks.json` owns the covered-path trigger list; preflight and PR checks run this check when a covered path changes, and they run `install/local/formal/identity-session/check.sh mutations` when this skill or its formal harness changes.
+- If a mutation or scratch break does not fail, treat the verification as broken and strengthen it before relying on a pass.
 
 ## Coverage record
 

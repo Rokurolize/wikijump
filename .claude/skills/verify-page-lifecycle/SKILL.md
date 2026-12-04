@@ -93,35 +93,6 @@ Three specs, one promise each. `extract.py` reads the anchors on every run and w
 - **Outbox:** one request, queue length at most 3, three action kinds (`inv`, `page`, `imm`). Dedup is one slot per kind. Permission-cache invalidations append and are not reordered here. A post-commit failure that drops the rest of the queue is not modeled. The inner transaction of an immediate rerender, and the follow-ups it appends, are not modeled beyond the queue order of the outer action.
 - **Article cache fence:** `ArticleCacheFence.tla` owns anonymous cache reads. This spec stops at queue order.
 
-## Did my change touch the verified code?
-
-It did if the diff touches any of these:
-
-- `deepwell/src/services/page/service.rs`: `create`, `edit`, `r#move`, `delete`, `restore`, `rollback`, `check_last_revision`, `raise_if_revision_insert_conflict`
-- `deepwell/src/services/page_revision/service.rs`: `create`, `create_tombstone`, `create_resurrection`, `check_render_freshness`, `render_revision`, `rerender_inner`, `next_revision_number`
-- `deepwell/src/types/enums/page_revision.rs`
-- `deepwell/src/services/view/service.rs`: `page`
-- `deepwell/src/services/render/generator.rs`: `compiled_generator_is_current`, `COMPILED_GENERATOR`
-- `deepwell/src/services/context.rs`: `defer_public_content_cache_invalidate_site`, `defer_rerender_page`, `defer_rerender_page_immediate`, `run_post_commit_actions_with_rerender_trust`
-- `deepwell/src/api.rs`: the `register!` macro and `commit_authentication_rejection`
-- `deepwell/src/endpoints/auth.rs`: `commit_expected_authentication_rejection`
-
-To list the covered files changed since the last sync:
-
-```bash
-git diff --stat "$(git log -1 --format=%h -- .claude/skills/verify-page-lifecycle/SKILL.md)" -- \
-  deepwell/src/services/page/service.rs \
-  deepwell/src/services/page_revision/service.rs \
-  deepwell/src/types/enums/page_revision.rs \
-  deepwell/src/services/view/service.rs \
-  deepwell/src/services/render/generator.rs \
-  deepwell/src/services/context.rs \
-  deepwell/src/api.rs \
-  deepwell/src/endpoints/auth.rs
-```
-
-If this lists anything, run the check.
-
 ## Reading a result
 
 - **A new FAIL on `page`:** compare `CommitGuarded`, `DeleteSetsDeleted`, and `RestoreKeepsIdentity` with the code. If your edit flipped the predecessor comparison, stopped setting `deleted_at` on delete, or stopped clearing it on the same `page_id`, the code broke the promise. Fix the code, not the model.
@@ -141,16 +112,9 @@ Counterexamples in the code's words:
 
 ## Updating the verification on an intended change
 
-1. Change the model or extractor so it matches the new code. Keep the properties as they are.
-2. Prove that it can still fail. Temporarily break the real code with each of the following and check that the runner exits 1:
-   - In `check_last_revision`, change `latest_revision_id != arg_last_revision_id` to `==`. `OneWriterPerPredecessor` fails.
-   - In `check_render_freshness`, change `latest.revision_id != revision.revision_id` to `==`. `StaleNeverOverwrites` fails.
-   - Move `run_post_commit_actions_for_state` above the success-path `txn.commit()`. `ActionsIffCommit` fails.
-3. Revert the scratch edits (`git checkout -- <file>`) and confirm the expected result above.
-4. `check.sh mutations` is the same three breaks, plus the deleted-at, page-id, serve, invalidation-order, and auth-counter guards, without editing Rust. Use it when you cannot edit the source tree.
-5. Move the sync commit below forward, but only after you have confirmed that the model describes the code at the new commit.
-
-Bring the verification back in line with `/maintain-formal-verification-skill` when the covered code changed and this check was not rerun.
+- Change the model, extractor, or harness so it matches the intended code. Keep the properties unless the behavior change intentionally changes the promise.
+- `install/local/formal/checks.json` owns the covered-path trigger list; preflight and PR checks run this check when a covered path changes, and they run `install/local/formal/page-lifecycle/check.sh mutations` when this skill or its formal harness changes.
+- If a mutation or scratch break does not fail, treat the verification as broken and strengthen it before relying on a pass.
 
 ## Coverage record
 

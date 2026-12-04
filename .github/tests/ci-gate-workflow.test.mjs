@@ -186,12 +186,57 @@ test("known local Compose runtime definitions trigger runtime, workflow and veri
   assert.equal(promotion.theme_lab, false, "unrelated Theme Lab inputs are not part of this promotion")
 })
 
+test("formal ownership is path-selected without losing component validation", () => {
+  const page = classifyChanges(["deepwell/src/services/page/service.rs"])
+  assert.equal(page.deepwell, true)
+  assert.equal(page.formal, true)
+
+  const formalOnly = classifyChanges(["install/local/formal/page-lifecycle/extract.py"])
+  assert.equal(formalOnly.formal, true)
+  assert.equal(formalOnly.workflow, true)
+  for (const group of ["deepwell", "wws", "framerail", "locales", "theme_lab"]) {
+    assert.equal(formalOnly[group], false, group)
+  }
+
+  const infrastructure = classifyChanges(["install/local/formal/checks.json"])
+  assert.equal(infrastructure.formal, true)
+  assert.equal(infrastructure.workflow, true)
+
+  const skill = classifyChanges([".claude/skills/verify-page-lifecycle/SKILL.md"])
+  assert.equal(skill.formal, true)
+  assert.equal(skill.workflow, true)
+  for (const group of ["deepwell", "wws", "framerail", "locales", "theme_lab"]) {
+    assert.equal(skill[group], false, `skill ${group}`)
+  }
+})
+
+test("consolidated validation carries the formal group through its plan", () => {
+  const source = workflow("consolidated-validation.yml")
+  assert.match(source, /deepwell,wws,framerail,locales,workflow,verification,formal/u)
+  assert.match(source, /for g in deepwell wws framerail locales workflow theme_lab verification formal; do/u)
+})
+
+test("PR checks wire formal selection into the targeted gate", () => {
+  const source = workflow("pr-checks.yml")
+  assert.match(source, /install\/local\/formal\/select-checks\.mjs --paths-file \/tmp\/pr-changed-files\.txt/u)
+  assert.match(source, /echo "formal=\$formal"/u)
+  assert.match(source, /name: Formal model checks/u)
+  assert.match(source, /install\/local\/formal\/run-selected\.mjs --paths-file \/tmp\/pr-changed-files\.txt/u)
+  assert.match(source, /install\/local\/formal\/\*\) policy=1 ;;/u)
+  assert.match(source, /bubblewrap/u)
+  assert.match(source, /apparmor_restrict_unprivileged_userns=0/u)
+  assert.ok(source.indexOf("name: Set up Node") < source.indexOf("name: Plan targeted checks"), "formal selection needs the pinned Node runtime")
+})
+
 test("local classifier keeps workflow and verification ownership", () => {
   for (const file of [
     ".github/workflows/README.md",
     ".github/scripts/classify-changes.mjs",
     ".github/tests/ci-gate-workflow.test.mjs",
-    "scripts/check-agent-text.mjs"
+    "scripts/check-agent-text.mjs",
+    "install/local/formal/checks.json",
+    "install/local/formal/select-checks.mjs",
+    "install/local/formal/run-selected.mjs"
   ]) {
     const selected = classifyChanges([file])
     assert.equal(selected.workflow, true, `${file}: workflow`)
