@@ -16,7 +16,7 @@
   `install/local/wikidot-verification/artifacts/data-form-create-edit-live.json`,
   `install/local/wikidot-verification/artifacts/data-form-checkbox-wiki-live.json`,
   and
-  `docs/wikidot-specifications/specifications/data-forms/data-forms-creating-new-page.md`
+  `docs/wikidot-specifications/conformance/syntax-data-forms.json` (`data-forms-creating-new-page`)
 - FTML backlog decision: This PR accepts narrowly bounded Wikijump-side debt
   so the existing ListPages data-form definition parser can be shared with the
   live-observed category-template create/edit flow. The public flow activates

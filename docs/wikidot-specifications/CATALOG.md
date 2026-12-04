@@ -54,33 +54,33 @@ Features by category:
 | `api-posts-select` | Wikidot API: posts.select | `documented` | [specification](specifications/api/api-posts-select.md) |
 | `api-tags-select` | Wikidot API: tags.select | `documented` | [specification](specifications/api/api-tags-select.md) |
 | `api-users-get-me` | Wikidot API: users.get_me | `documented` | [specification](specifications/api/api-users-get-me.md) |
-| `data-forms-checkbox-field` | The 'checkbox' field type | `documented` | [specification](specifications/data-forms/data-forms-checkbox-field.md) |
-| `data-forms-creating-new-page` | Creating a new page | `documented` | [specification](specifications/data-forms/data-forms-creating-new-page.md) |
-| `data-forms-css-styling` | CSS Styling | `documented` | [specification](specifications/data-forms/data-forms-css-styling.md) |
-| `data-forms-dataforms-and-listpages` | Using the data in ListPages modules | `documented` | [specification](specifications/data-forms/data-forms-dataforms-and-listpages.md) |
-| `data-forms-date-field` | The 'date' field type | `documented` | [specification](specifications/data-forms/data-forms-date-field.md) |
-| `data-forms-deleting-form` | Deleting a form | `documented` | [specification](specifications/data-forms/data-forms-deleting-form.md) |
-| `data-forms-displaying` | Displaying the results | `documented` | [specification](specifications/data-forms/data-forms-displaying.md) |
-| `data-forms-field-properties` | Field Properties | `documented` | [specification](specifications/data-forms/data-forms-field-properties.md) |
-| `data-forms-file-field` | The 'file' field type | `documented` | [specification](specifications/data-forms/data-forms-file-field.md) |
-| `data-forms-hidden-field` | The 'hidden' field type | `documented` | [specification](specifications/data-forms/data-forms-hidden-field.md) |
-| `data-forms-hints` | Hints & Tips | `documented` | [specification](specifications/data-forms/data-forms-hints.md) |
-| `data-forms-howto` | How to create a new data form | `documented` | [specification](specifications/data-forms/data-forms-howto.md) |
-| `data-forms-images` | Images in Data Forms | `documented` | [specification](specifications/data-forms/data-forms-images.md) |
-| `data-forms-links` | Links | `documented` | [specification](specifications/data-forms/data-forms-links.md) |
-| `data-forms-output-style` | Styling the output of a field | `documented` | [specification](specifications/data-forms/data-forms-output-style.md) |
-| `data-forms-overview` | Data Forms | `documented` | [specification](specifications/data-forms/data-forms-overview.md) |
-| `data-forms-pagepath` | The Pagepath concept | `documented` | [specification](specifications/data-forms/data-forms-pagepath.md) |
-| `data-forms-pagepath-field` | The 'pagepath' field type | `documented` | [specification](specifications/data-forms/data-forms-pagepath-field.md) |
-| `data-forms-password-field` | The 'password' field type | `documented` | [specification](specifications/data-forms/data-forms-password-field.md) |
-| `data-forms-select-field` | The 'select' field type | `documented` | [specification](specifications/data-forms/data-forms-select-field.md) |
-| `data-forms-selecting-and-sorting` | Selecting & Sorting by Data Form fields | `documented` | [specification](specifications/data-forms/data-forms-selecting-and-sorting.md) |
-| `data-forms-static-field` | The 'static' field type | `documented` | [specification](specifications/data-forms/data-forms-static-field.md) |
-| `data-forms-tags` | Tags | `documented` | [specification](specifications/data-forms/data-forms-tags.md) |
-| `data-forms-text-field` | The 'text' field type | `documented` | [specification](specifications/data-forms/data-forms-text-field.md) |
-| `data-forms-url-field` | The 'url' field type | `documented` | [specification](specifications/data-forms/data-forms-url-field.md) |
-| `data-forms-wiki-field` | The 'wiki' field type | `documented` | [specification](specifications/data-forms/data-forms-wiki-field.md) |
-| `data-forms-youtube` | YouTube and other external content | `documented` | [specification](specifications/data-forms/data-forms-youtube.md) |
+| `data-forms-checkbox-field` | The 'checkbox' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-creating-new-page` | Creating a new page | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-css-styling` | CSS Styling | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-dataforms-and-listpages` | Using the data in ListPages modules | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-date-field` | The 'date' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-deleting-form` | Deleting a form | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-displaying` | Displaying the results | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-field-properties` | Field Properties | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-file-field` | The 'file' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-hidden-field` | The 'hidden' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-hints` | Hints & Tips | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-howto` | How to create a new data form | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-images` | Images in Data Forms | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-links` | Links | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-output-style` | Styling the output of a field | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-overview` | Data Forms | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-pagepath` | The Pagepath concept | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-pagepath-field` | The 'pagepath' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-password-field` | The 'password' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-select-field` | The 'select' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-selecting-and-sorting` | Selecting & Sorting by Data Form fields | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-static-field` | The 'static' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-tags` | Tags | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-text-field` | The 'text' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-url-field` | The 'url' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-wiki-field` | The 'wiki' field type | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `data-forms-youtube` | YouTube and other external content | `documented` | [specification](conformance/syntax-data-forms.json) |
 | `layout-custom` | Custom page layouts | `documented` | [specification](specifications/layout/layout-custom.md) |
 | `layout-forum` | Forum layout structure | `documented` | [specification](specifications/layout/layout-forum.md) |
 | `layout-page` | Default page layout | `documented` | [specification](specifications/layout/layout-page.md) |
@@ -220,39 +220,39 @@ Features by category:
 | `page-parent-relations` | Parent-page relations | `documented` | [specification](specifications/site-structure/page-parent-relations.md) |
 | `page-tags` | Page tags | `documented` | [specification](specifications/site-structure/page-tags.md) |
 | `site-identity` | Sites and site identity | `documented` | [specification](specifications/site-structure/site-identity.md) |
-| `syntax-attachment` | Attached files syntax | `documented` | [specification](specifications/wiki-syntax/syntax-attachment.md) |
-| `syntax-bibliography` | Bibliography syntax | `documented` | [specification](specifications/wiki-syntax/syntax-bibliography.md) |
-| `syntax-block-formatting-elements` | Block Formatting Elements syntax | `documented` | [specification](specifications/wiki-syntax/syntax-block-formatting-elements.md) |
-| `syntax-block-quotes` | Block Quotes syntax | `documented` | [specification](specifications/wiki-syntax/syntax-block-quotes.md) |
-| `syntax-buttons` | Standalone buttons for page options syntax | `documented` | [specification](specifications/wiki-syntax/syntax-buttons.md) |
-| `syntax-code-blocks` | Code Blocks syntax | `documented` | [specification](specifications/wiki-syntax/syntax-code-blocks.md) |
-| `syntax-collapsible-blocks` | Collapsible Blocks syntax | `documented` | [specification](specifications/wiki-syntax/syntax-collapsible-blocks.md) |
-| `syntax-comments` | Comments syntax | `documented` | [specification](specifications/wiki-syntax/syntax-comments.md) |
-| `syntax-date` | Date syntax | `documented` | [specification](specifications/wiki-syntax/syntax-date.md) |
-| `syntax-definition-lists` | Definition Lists syntax | `documented` | [specification](specifications/wiki-syntax/syntax-definition-lists.md) |
-| `syntax-embedding` | Embedding media syntax | `documented` | [specification](specifications/wiki-syntax/syntax-embedding.md) |
-| `syntax-embedding-code` | Embedding code from other sites syntax | `documented` | [specification](specifications/wiki-syntax/syntax-embedding-code.md) |
-| `syntax-foldable-list` | Foldable List syntax | `documented` | [specification](specifications/wiki-syntax/syntax-foldable-list.md) |
-| `syntax-footnotes` | Footnotes syntax | `documented` | [specification](specifications/wiki-syntax/syntax-footnotes.md) |
-| `syntax-headings` | Headings syntax | `documented` | [specification](specifications/wiki-syntax/syntax-headings.md) |
-| `syntax-horizontal-rules` | Horizontal Rules syntax | `documented` | [specification](specifications/wiki-syntax/syntax-horizontal-rules.md) |
-| `syntax-html-blocks` | Html Blocks syntax | `documented` | [specification](specifications/wiki-syntax/syntax-html-blocks.md) |
-| `syntax-iftags` | Iftags syntax | `documented` | [specification](specifications/wiki-syntax/syntax-iftags.md) |
-| `syntax-images` | Images syntax | `documented` | [specification](specifications/wiki-syntax/syntax-images.md) |
-| `syntax-include` | Include syntax | `documented` | [specification](specifications/wiki-syntax/syntax-include.md) |
-| `syntax-inline-formatting` | Inline Formatting syntax | `documented` | [specification](specifications/wiki-syntax/syntax-inline-formatting.md) |
-| `syntax-layout` | Layout elements syntax | `documented` | [specification](specifications/wiki-syntax/syntax-layout.md) |
-| `syntax-links` | Links syntax | `documented` | [specification](specifications/wiki-syntax/syntax-links.md) |
-| `syntax-lists` | Lists syntax | `documented` | [specification](specifications/wiki-syntax/syntax-lists.md) |
-| `syntax-literal-text` | Literal Text syntax | `documented` | [specification](specifications/wiki-syntax/syntax-literal-text.md) |
-| `syntax-math` | Math syntax | `documented` | [specification](specifications/wiki-syntax/syntax-math.md) |
-| `syntax-notes` | Notes syntax | `documented` | [specification](specifications/wiki-syntax/syntax-notes.md) |
-| `syntax-paragraphs-and-newline` | Paragraphs and newlines syntax | `documented` | [specification](specifications/wiki-syntax/syntax-paragraphs-and-newline.md) |
-| `syntax-social-bookmarking` | Social Bookmarking syntax | `documented` | [specification](specifications/wiki-syntax/syntax-social-bookmarking.md) |
-| `syntax-table-of-contents` | Table Of Contents syntax | `documented` | [specification](specifications/wiki-syntax/syntax-table-of-contents.md) |
-| `syntax-tables` | Tables syntax | `documented` | [specification](specifications/wiki-syntax/syntax-tables.md) |
-| `syntax-tag-buttons` | Button for tag update syntax | `documented` | [specification](specifications/wiki-syntax/syntax-tag-buttons.md) |
-| `syntax-text-size` | Text Size syntax | `documented` | [specification](specifications/wiki-syntax/syntax-text-size.md) |
-| `syntax-typography` | Typography syntax | `documented` | [specification](specifications/wiki-syntax/syntax-typography.md) |
-| `syntax-universal-escaping` | Universal Escaping syntax | `documented` | [specification](specifications/wiki-syntax/syntax-universal-escaping.md) |
-| `syntax-users` | Users syntax | `documented` | [specification](specifications/wiki-syntax/syntax-users.md) |
+| `syntax-attachment` | Attached files syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-bibliography` | Bibliography syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-block-formatting-elements` | Block Formatting Elements syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-block-quotes` | Block Quotes syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-buttons` | Standalone buttons for page options syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-code-blocks` | Code Blocks syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-collapsible-blocks` | Collapsible Blocks syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-comments` | Comments syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-date` | Date syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-definition-lists` | Definition Lists syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-embedding` | Embedding media syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-embedding-code` | Embedding code from other sites syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-foldable-list` | Foldable List syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-footnotes` | Footnotes syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-headings` | Headings syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-horizontal-rules` | Horizontal Rules syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-html-blocks` | Html Blocks syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-iftags` | Iftags syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-images` | Images syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-include` | Include syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-inline-formatting` | Inline Formatting syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-layout` | Layout elements syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-links` | Links syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-lists` | Lists syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-literal-text` | Literal Text syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-math` | Math syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-notes` | Notes syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-paragraphs-and-newline` | Paragraphs and newlines syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-social-bookmarking` | Social Bookmarking syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-table-of-contents` | Table Of Contents syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-tables` | Tables syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-tag-buttons` | Button for tag update syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-text-size` | Text Size syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-typography` | Typography syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-universal-escaping` | Universal Escaping syntax | `documented` | [specification](conformance/syntax-data-forms.json) |
+| `syntax-users` | Users syntax | `documented` | [specification](conformance/syntax-data-forms.json) |

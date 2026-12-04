@@ -120,6 +120,8 @@ export function classifyChanges(paths, all = false) {
       "install/local/wikidot-verification/run-compat-checks.mjs",
     ].includes(file)) selected.workflow = true
 
+    if (file.startsWith("docs/wikidot-specifications/")) selected.workflow = true
+
     if (metadataOnly(file) || verificationOnly(file)) continue
 
     if (LOCAL_COMPOSE_RUNTIME_FILES.has(file) || file.startsWith(LOCAL_CADDY_RUNTIME_PREFIX)) {

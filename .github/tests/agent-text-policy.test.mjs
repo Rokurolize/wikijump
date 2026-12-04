@@ -80,6 +80,16 @@ test("bulk Wikidot-shaped additions are rejected", () => {
   assert.ok(violations.some((violation) => violation.message.includes("bulk Wikidot")))
 })
 
+test("attributed specification conformance extracts may carry bulk documentation evidence", () => {
+  const lines = ["{\"features\":[]}"]
+  for (let index = 0; index < 900; index += 1) lines.push(`[[module Rate]] [[include component:x]] [[div]] ${"x".repeat(40)}`)
+  const rows = [
+    { status: "A", path: "docs/wikidot-specifications/conformance/example.json" },
+    { status: "A", path: "docs/wikidot-specifications/ATTRIBUTION.md" },
+  ]
+  assert.equal(lint({ rows, files: [addedFile("docs/wikidot-specifications/conformance/example.json", lines)] }).length, 0)
+})
+
 test("new wiki-derived material requires the owning attribution file", () => {
   const rows = [{ status: "A", path: "install/local/wikidot-verification/artifacts/example.json" }]
   assert.equal(lint({ rows }).length, 1)

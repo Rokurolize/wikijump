@@ -20,6 +20,7 @@ const attributionZones = [
   { prefix: "install/local/wikidot-verification/artifacts/", attribution: "install/local/wikidot-verification/ATTRIBUTION.md", content: () => true },
   { prefix: "install/local/wikidot-verification/fixtures/", attribution: "install/local/wikidot-verification/ATTRIBUTION.md", content: () => true },
   { prefix: "framerail/static/wikidot/styles/", attribution: "framerail/static/wikidot/ATTRIBUTION.md", content: () => true },
+  { prefix: "docs/wikidot-specifications/conformance/", attribution: "docs/wikidot-specifications/ATTRIBUTION.md", content: () => true },
 ]
 
 export function parseNameStatus(output) {
@@ -162,12 +163,15 @@ function commentViolations(file) {
   return violations
 }
 
-function bulkWikiViolation(file) {
+function bulkWikiViolation(file, rows) {
   const added = file.hunks.flat().filter((row) => row.kind === "added").map((row) => row.line)
   const bytes = added.reduce((total, line) => total + line.length + 1, 0)
   const markers = added.join("\n").match(/\[\[(?:module|include|div|span|table|tabview|collapsible|html|iftags|ifcategory)\b/giu)?.length ?? 0
   if (bytes > 20_000 && markers >= 8) {
-    return [{ path: file.path, line: 1, message: "adds bulk Wikidot page-source-shaped content; use the shared corpus or cover the derived material in attribution instead" }]
+    const zone = attributionZones.find((candidate) => file.path.startsWith(candidate.prefix) && candidate.content(file.path))
+    if (!zone || !rows.some((row) => row.path === zone.attribution)) {
+      return [{ path: file.path, line: 1, message: "adds bulk Wikidot page-source-shaped content; use the shared corpus or cover the derived material in attribution instead" }]
+    }
   }
   return []
 }
@@ -204,7 +208,7 @@ export function lintChangeSet(rows, files, proseInputs = []) {
   for (const file of files) {
     if (markdownExtensions.has(extname(file.path))) violations.push(...markdownViolations(file))
     violations.push(...commentViolations(file))
-    violations.push(...bulkWikiViolation(file))
+    violations.push(...bulkWikiViolation(file, rows))
   }
   for (const input of proseInputs) violations.push(...proseWrapViolations(input.text, input.label))
   return violations

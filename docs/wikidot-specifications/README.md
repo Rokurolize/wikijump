@@ -9,7 +9,7 @@ This directory is an exhaustive, documentation-derived implementation inventory 
 - `live-observations.json` records reproducible live-Wikidot corrections that override conflicting or incomplete corpus claims.
 - `detailed-feature-contracts.json` is the machine-readable P1-P8 contract set for the 57 features hardened in that snapshot against current Wikidot evidence.
 - `detailed-spec-evidence-20260816.json` seals the documentation, live Wikidot, and retained evidence used by those detailed contracts without storing credentials or private message content.
-- `specifications/` contains exactly one English Markdown specification for every catalog item.
+- `specifications/` contains the English Markdown specifications not yet converted; `conformance/` contains schema-validated machine-readable evidence extracts for converted catalog items, and each converted catalog row points at its exact artifact row.
 
 ## Interpretation rules
 

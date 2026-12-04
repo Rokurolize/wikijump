@@ -77,7 +77,7 @@ jobs:
               install/local/wikidot-verification/*) verification=1 ;;
               install/standing/*) standing=1 ;;
               install/local/formal/*) policy=1 ;;
-              .github/*|scripts/*) policy=1 ;;
+              .github/*|scripts/*|docs/wikidot-specifications/*) policy=1 ;;
               locales/*) locales=1 ;;
             esac
           done <<< "$files"
@@ -316,7 +316,8 @@ jobs:
             .github/tests/environment-truth.test.mjs \
             .github/tests/issue-policy.test.mjs \
             .github/tests/formal-check-selection.test.mjs \
-            .github/tests/compat-check-selection.test.mjs
+            .github/tests/compat-check-selection.test.mjs \
+            .github/tests/wikidot-spec-corpus.test.mjs
 
       - name: Locales formatting
         if: steps.plan.outputs.locales == '1'
