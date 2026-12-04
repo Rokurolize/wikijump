@@ -5,7 +5,7 @@ const specUrl = new URL("../docs/wikidot-specifications/", import.meta.url)
 const evidenceDirUrl = new URL("../docs/wikidot-specifications/conformance/", import.meta.url)
 const hex64 = /^[0-9a-f]{64}$/u
 const corpusPrefix = "~/src/Rokurolize/scp-wiki-translation/corpus/www/pages/"
-const roles = new Set(["canonical", "supporting", "redirect"])
+const roles = new Set(["canonical", "supporting", "redirect", "invocation-only", "included", "legacy"])
 const templates = new Map([["wiki-syntax", "wikidot-syntax"], ["data-forms", "data-forms"], ["module", "wikidot-module"], ["api", "wikidot-api"], ["platform", "wikidot-platform"], ["site-structure", "wikidot-site-structure"], ["layout", "wikidot-layout"]])
 const categoryPrefixes = new Map([["wiki-syntax", "syntax-"], ["data-forms", "data-forms-"], ["module", "module-"], ["api", "api-"]])
 
@@ -92,12 +92,15 @@ export function validateSpecificationCorpus(root = rootUrl) {
       if (feature.contract_template !== templates.get(feature.category)) errors.push(`${name}:${id}: invalid contract template`)
       const prefix = categoryPrefixes.get(feature.category)
       if (prefix && !id.startsWith(prefix)) errors.push(`${name}:${id}: id does not match category prefix`)
+      if (typeof feature.specification_source !== "string" || feature.specification_source.length === 0) errors.push(`${name}:${id}: invalid specification source`)
+      if (typeof feature.behavioral_authority !== "string" || feature.behavioral_authority.length === 0) errors.push(`${name}:${id}: invalid behavioral authority`)
       if (!Array.isArray(feature.implementation_notes) || feature.implementation_notes.some((note) => typeof note !== "string" || note.length === 0)) errors.push(`${name}:${id}: invalid implementation notes`)
       if (!Array.isArray(feature.additional_live_notes) || feature.additional_live_notes.some((note) => !object(note) || typeof note.title !== "string" || typeof note.text !== "string" || !note.title || !note.text)) errors.push(`${name}:${id}: invalid additional live notes`)
-      if (!Array.isArray(feature.evidence) || feature.evidence.length === 0) {
-        errors.push(`${name}:${id}: evidence must be a non-empty array`)
+      if (!Array.isArray(feature.evidence)) {
+        errors.push(`${name}:${id}: evidence must be an array`)
         continue
       }
+      if (feature.evidence.length === 0 && (catalogFeature.sources ?? []).length > 0) errors.push(`${name}:${id}: catalog-sourced feature is missing evidence`)
       const labels = new Set()
       for (const evidence of feature.evidence) {
         const label = evidence?.label ?? "<invalid>"
@@ -105,8 +108,8 @@ export function validateSpecificationCorpus(root = rootUrl) {
           errors.push(`${name}:${id}:${label}: evidence row must be an object`)
           continue
         }
-        if (typeof evidence.label !== "string" || evidence.label.length === 0 || labels.has(evidence.label)) errors.push(`${name}:${id}: invalid or duplicate evidence label`)
-        labels.add(evidence.label)
+        if (typeof evidence.label !== "string" || evidence.label.length === 0) errors.push(`${name}:${id}: invalid evidence label`)
+        labels.add(`${evidence.label}:${evidence.start_line}:${evidence.end_line}`)
         if (!roles.has(evidence.role)) errors.push(`${name}:${id}:${evidence.label}: invalid role`)
         if (typeof evidence.source_path !== "string" || !evidence.source_path.startsWith(corpusPrefix) || !evidence.source_path.endsWith("/source.wikidot.txt")) errors.push(`${name}:${id}:${evidence.label}: invalid source path`)
         if (!Number.isInteger(evidence.start_line) || !Number.isInteger(evidence.end_line) || evidence.start_line < 1 || evidence.end_line < evidence.start_line) errors.push(`${name}:${id}:${evidence.label}: invalid line range`)

@@ -18,7 +18,7 @@ The documented closer-free `[[module Rate]]` form is complete without `[[/module
 
 ## Evidence
 
-The closer-free form is recorded in `docs/wikidot-specifications/specifications/module/module-rate.md` and appears inside the root theme gate in `deepwell/seeder/theme-basalt.ftml`. The public Basalt render regression is `deepwell/tests/page.rs::page_render_basalt_rate_does_not_claim_active_iftags_through_eof`; it renders that repository source with and without the established `theme` tag and includes code-literal and paired-Rate controls. The production change originated in `270cd95b5` and was transplanted onto canonical base `f83af3dff`; this remediation narrows that provenance-backed change so paired Rate bodies keep their prior ownership. This note makes no new live-Wikidot claim.
+The closer-free form is recorded in `docs/wikidot-specifications/conformance/modules.json` (`module-rate`) and appears inside the root theme gate in `deepwell/seeder/theme-basalt.ftml`. The public Basalt render regression is `deepwell/tests/page.rs::page_render_basalt_rate_does_not_claim_active_iftags_through_eof`; it renders that repository source with and without the established `theme` tag and includes code-literal and paired-Rate controls. The production change originated in `270cd95b5` and was transplanted onto canonical base `f83af3dff`; this remediation narrows that provenance-backed change so paired Rate bodies keep their prior ownership. This note makes no new live-Wikidot claim.
 
 ## FTML backlog decision
 

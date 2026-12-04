@@ -23,12 +23,12 @@ This is the human-readable table of contents for the 57 features hardened in the
 
 ## module
 
-- [Create Account Module](specifications/module/module-createaccount.md) (`module-createaccount`, `invocation-only`)
-- [Currency Convert Module](specifications/module/module-currencyconvert.md) (`module-currencyconvert`, `invocation-only`)
-- [Delete Account Module](specifications/module/module-deleteaccount.md) (`module-deleteaccount`, `invocation-only`)
-- [Front Special Mini Module](specifications/module/module-frontspecialmini.md) (`module-frontspecialmini`, `invocation-only`)
-- [New Site Module](specifications/module/module-newsite.md) (`module-newsite`, `invocation-only`)
-- [Sites Tag Cloud Module](specifications/module/module-sitestagcloud.md) (`module-sitestagcloud`, `invocation-only`)
+- [Create Account Module](conformance/modules.json) (`module-createaccount`, `invocation-only`)
+- [Currency Convert Module](conformance/modules.json) (`module-currencyconvert`, `invocation-only`)
+- [Delete Account Module](conformance/modules.json) (`module-deleteaccount`, `invocation-only`)
+- [Front Special Mini Module](conformance/modules.json) (`module-frontspecialmini`, `invocation-only`)
+- [New Site Module](conformance/modules.json) (`module-newsite`, `invocation-only`)
+- [Sites Tag Cloud Module](conformance/modules.json) (`module-sitestagcloud`, `invocation-only`)
 
 ## platform
 

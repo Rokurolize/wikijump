@@ -84,87 +84,87 @@ Features by category:
 | `layout-custom` | Custom page layouts | `documented` | [specification](specifications/layout/layout-custom.md) |
 | `layout-forum` | Forum layout structure | `documented` | [specification](specifications/layout/layout-forum.md) |
 | `layout-page` | Default page layout | `documented` | [specification](specifications/layout/layout-page.md) |
-| `module-ad` | Ad Module | `invocation-only` | [specification](specifications/module/module-ad.md) |
-| `module-admoduleabovecontent` | Ad Module Above Content Module | `invocation-only` | [specification](specifications/module/module-admoduleabovecontent.md) |
-| `module-admoduleabovesidebar` | Ad Module Above Sidebar Module | `invocation-only` | [specification](specifications/module/module-admoduleabovesidebar.md) |
-| `module-admodulebelowcontent` | Ad Module Below Content Module | `invocation-only` | [specification](specifications/module/module-admodulebelowcontent.md) |
-| `module-admodulebelowfooter` | Ad Module Below Footer Module | `invocation-only` | [specification](specifications/module/module-admodulebelowfooter.md) |
-| `module-admodulebelowsidebar` | Ad Module Below Sidebar Module | `invocation-only` | [specification](specifications/module/module-admodulebelowsidebar.md) |
-| `module-adsenseunit` | AdSenseUnit Module | `documented` | [specification](specifications/module/module-adsenseunit.md) |
-| `module-anonymousnotificationsunsubscribe` | Anonymous Notifications Unsubscribe Module | `invocation-only` | [specification](specifications/module/module-anonymousnotificationsunsubscribe.md) |
-| `module-backlinks` | Backlinks Module | `documented` | [specification](specifications/module/module-backlinks.md) |
-| `module-bansearch` | BanSearch Module | `native-no-live-contract` | [specification](specifications/module/module-bansearch.md) |
-| `module-brokenredirects` | BrokenRedirects Module | `native-no-live-contract` | [specification](specifications/module/module-brokenredirects.md) |
-| `module-categories` | Categories Module | `documented` | [specification](specifications/module/module-categories.md) |
-| `module-childpages` | ChildPages Module | `documented` | [specification](specifications/module/module-childpages.md) |
-| `module-clone` | Clone Module | `documented` | [specification](specifications/module/module-clone.md) |
-| `module-comments` | Comments Module | `documented` | [specification](specifications/module/module-comments.md) |
-| `module-countpages` | CountPages Module | `documented` | [specification](specifications/module/module-countpages.md) |
-| `module-createaccount` | Create Account Module | `invocation-only` | [specification](specifications/module/module-createaccount.md) |
-| `module-css` | CSS Module | `documented` | [specification](specifications/module/module-css.md) |
-| `module-currencyconvert` | Currency Convert Module | `invocation-only` | [specification](specifications/module/module-currencyconvert.md) |
-| `module-dashboard` | Dashboard Module | `invocation-only` | [specification](specifications/module/module-dashboard.md) |
-| `module-deleteaccount` | Delete Account Module | `invocation-only` | [specification](specifications/module/module-deleteaccount.md) |
-| `module-featuredsite` | FeaturedSite Module | `documented` | [specification](specifications/module/module-featuredsite.md) |
-| `module-feed` | Feed Module | `documented` | [specification](specifications/module/module-feed.md) |
-| `module-files` | Files Module | `documented` | [specification](specifications/module/module-files.md) |
-| `module-flickrgallery` | FlickrGallery Module | `documented` | [specification](specifications/module/module-flickrgallery.md) |
-| `module-footerbar` | Footer Bar Module | `invocation-only` | [specification](specifications/module/module-footerbar.md) |
-| `module-forumcategory` | Forum Category Module | `invocation-only` | [specification](specifications/module/module-forumcategory.md) |
-| `module-forumnewthread` | Forum New Thread Module | `invocation-only` | [specification](specifications/module/module-forumnewthread.md) |
-| `module-forumstart` | Forum Start Module | `invocation-only` | [specification](specifications/module/module-forumstart.md) |
-| `module-forumthread` | Forum Thread Module | `invocation-only` | [specification](specifications/module/module-forumthread.md) |
-| `module-frontforum` | FrontForum Module | `documented` | [specification](specifications/module/module-frontforum.md) |
-| `module-frontspecialmini` | Front Special Mini Module | `invocation-only` | [specification](specifications/module/module-frontspecialmini.md) |
-| `module-join` | Join Module | `documented` | [specification](specifications/module/module-join.md) |
-| `module-listdrafts` | ListDrafts Module | `documented` | [specification](specifications/module/module-listdrafts.md) |
-| `module-listpages` | ListPages Module | `documented` | [specification](specifications/module/module-listpages.md) |
-| `module-listrevisions` | ListRevisions Module | `native-no-live-contract` | [specification](specifications/module/module-listrevisions.md) |
-| `module-listusers` | ListUsers Module | `documented` | [specification](specifications/module/module-listusers.md) |
-| `module-loggedout` | LoggedOut Module | `documented` | [specification](specifications/module/module-loggedout.md) |
-| `module-loginstatus` | Login Status Module | `invocation-only` | [specification](specifications/module/module-loginstatus.md) |
-| `module-mailform` | MailForm Module | `documented` | [specification](specifications/module/module-mailform.md) |
-| `module-managesite` | ManageSite Module | `documented` | [specification](specifications/module/module-managesite.md) |
-| `module-members` | Members Module | `documented` | [specification](specifications/module/module-members.md) |
-| `module-membershipapply` | MembershipApply Module | `documented` | [specification](specifications/module/module-membershipapply.md) |
-| `module-membershipbypassword` | MembershipByPassword Module | `documented` | [specification](specifications/module/module-membershipbypassword.md) |
-| `module-membershipemailinvitation` | Membership Email Invitation Module | `invocation-only` | [specification](specifications/module/module-membershipemailinvitation.md) |
-| `module-miniactivethreads` | MiniActiveThreads Module | `documented` | [specification](specifications/module/module-miniactivethreads.md) |
-| `module-minirecentposts` | MiniRecentPosts Module | `documented` | [specification](specifications/module/module-minirecentposts.md) |
-| `module-minirecentthreads` | MiniRecentThreads Module | `documented` | [specification](specifications/module/module-minirecentthreads.md) |
-| `module-navibar` | Navi Bar Module | `invocation-only` | [specification](specifications/module/module-navibar.md) |
-| `module-newpage` | NewPage Module | `documented` | [specification](specifications/module/module-newpage.md) |
-| `module-newsite` | New Site Module | `invocation-only` | [specification](specifications/module/module-newsite.md) |
-| `module-nextpreviouspage` | NextPreviousPage Module | `documented` | [specification](specifications/module/module-nextpreviouspage.md) |
-| `module-orphanedpages` | OrphanedPages Module | `documented` | [specification](specifications/module/module-orphanedpages.md) |
-| `module-overrides` | Overrides Module | `native-no-live-contract` | [specification](specifications/module/module-overrides.md) |
-| `module-pagecalendar` | PageCalendar Module | `documented` | [specification](specifications/module/module-pagecalendar.md) |
-| `module-pageoptionsbottom` | Page Options Bottom Module | `invocation-only` | [specification](specifications/module/module-pageoptionsbottom.md) |
-| `module-pages` | Pages Module | `documented` | [specification](specifications/module/module-pages.md) |
-| `module-pagesbytag` | PagesByTag Module | `documented` | [specification](specifications/module/module-pagesbytag.md) |
-| `module-pagetree` | PageTree Module | `documented` | [specification](specifications/module/module-pagetree.md) |
-| `module-petitionadmin` | PetitionAdmin Module | `documented` | [specification](specifications/module/module-petitionadmin.md) |
-| `module-preview` | Preview Module | `native-no-live-contract` | [specification](specifications/module/module-preview.md) |
-| `module-previouspages` | PreviousPages Module | `native-no-live-contract` | [specification](specifications/module/module-previouspages.md) |
-| `module-rate` | Rate Module | `documented` | [specification](specifications/module/module-rate.md) |
-| `module-ratedpages` | RatedPages Module | `documented` | [specification](specifications/module/module-ratedpages.md) |
-| `module-recentposts` | RecentPosts Module | `documented` | [specification](specifications/module/module-recentposts.md) |
-| `module-recentthreads` | Recent Threads Module | `invocation-only` | [specification](specifications/module/module-recentthreads.md) |
-| `module-redirect` | Redirect Module | `documented` | [specification](specifications/module/module-redirect.md) |
-| `module-search` | Search Module | `documented` | [specification](specifications/module/module-search.md) |
-| `module-searchall` | SearchAll Module | `documented` | [specification](specifications/module/module-searchall.md) |
-| `module-searchusers` | SearchUsers Module | `documented` | [specification](specifications/module/module-searchusers.md) |
-| `module-sendinvitations` | SendInvitations Module | `documented` | [specification](specifications/module/module-sendinvitations.md) |
-| `module-simpletodo` | SimpleToDo Module | `documented-deprecated` | [specification](specifications/module/module-simpletodo.md) |
-| `module-sitechanges` | SiteChanges Module | `documented` | [specification](specifications/module/module-sitechanges.md) |
-| `module-sitegrid` | SiteGrid Module | `documented` | [specification](specifications/module/module-sitegrid.md) |
-| `module-sitestagcloud` | Sites Tag Cloud Module | `invocation-only` | [specification](specifications/module/module-sitestagcloud.md) |
-| `module-tagcloud` | TagCloud Module | `documented` | [specification](specifications/module/module-tagcloud.md) |
-| `module-themepreviewer` | ThemePreviewer Module | `documented` | [specification](specifications/module/module-themepreviewer.md) |
-| `module-userinfo` | User Info Module | `invocation-only` | [specification](specifications/module/module-userinfo.md) |
-| `module-wantedpages` | WantedPages Module | `documented` | [specification](specifications/module/module-wantedpages.md) |
-| `module-watchers` | Watchers Module | `documented` | [specification](specifications/module/module-watchers.md) |
-| `module-whoinvited` | WhoInvited Module | `documented` | [specification](specifications/module/module-whoinvited.md) |
+| `module-ad` | Ad Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-admoduleabovecontent` | Ad Module Above Content Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-admoduleabovesidebar` | Ad Module Above Sidebar Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-admodulebelowcontent` | Ad Module Below Content Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-admodulebelowfooter` | Ad Module Below Footer Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-admodulebelowsidebar` | Ad Module Below Sidebar Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-adsenseunit` | AdSenseUnit Module | `documented` | [specification](conformance/modules.json) |
+| `module-anonymousnotificationsunsubscribe` | Anonymous Notifications Unsubscribe Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-backlinks` | Backlinks Module | `documented` | [specification](conformance/modules.json) |
+| `module-bansearch` | BanSearch Module | `native-no-live-contract` | [specification](conformance/modules.json) |
+| `module-brokenredirects` | BrokenRedirects Module | `native-no-live-contract` | [specification](conformance/modules.json) |
+| `module-categories` | Categories Module | `documented` | [specification](conformance/modules.json) |
+| `module-childpages` | ChildPages Module | `documented` | [specification](conformance/modules.json) |
+| `module-clone` | Clone Module | `documented` | [specification](conformance/modules.json) |
+| `module-comments` | Comments Module | `documented` | [specification](conformance/modules.json) |
+| `module-countpages` | CountPages Module | `documented` | [specification](conformance/modules.json) |
+| `module-createaccount` | Create Account Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-css` | CSS Module | `documented` | [specification](conformance/modules.json) |
+| `module-currencyconvert` | Currency Convert Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-dashboard` | Dashboard Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-deleteaccount` | Delete Account Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-featuredsite` | FeaturedSite Module | `documented` | [specification](conformance/modules.json) |
+| `module-feed` | Feed Module | `documented` | [specification](conformance/modules.json) |
+| `module-files` | Files Module | `documented` | [specification](conformance/modules.json) |
+| `module-flickrgallery` | FlickrGallery Module | `documented` | [specification](conformance/modules.json) |
+| `module-footerbar` | Footer Bar Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-forumcategory` | Forum Category Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-forumnewthread` | Forum New Thread Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-forumstart` | Forum Start Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-forumthread` | Forum Thread Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-frontforum` | FrontForum Module | `documented` | [specification](conformance/modules.json) |
+| `module-frontspecialmini` | Front Special Mini Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-join` | Join Module | `documented` | [specification](conformance/modules.json) |
+| `module-listdrafts` | ListDrafts Module | `documented` | [specification](conformance/modules.json) |
+| `module-listpages` | ListPages Module | `documented` | [specification](conformance/modules.json) |
+| `module-listrevisions` | ListRevisions Module | `native-no-live-contract` | [specification](conformance/modules.json) |
+| `module-listusers` | ListUsers Module | `documented` | [specification](conformance/modules.json) |
+| `module-loggedout` | LoggedOut Module | `documented` | [specification](conformance/modules.json) |
+| `module-loginstatus` | Login Status Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-mailform` | MailForm Module | `documented` | [specification](conformance/modules.json) |
+| `module-managesite` | ManageSite Module | `documented` | [specification](conformance/modules.json) |
+| `module-members` | Members Module | `documented` | [specification](conformance/modules.json) |
+| `module-membershipapply` | MembershipApply Module | `documented` | [specification](conformance/modules.json) |
+| `module-membershipbypassword` | MembershipByPassword Module | `documented` | [specification](conformance/modules.json) |
+| `module-membershipemailinvitation` | Membership Email Invitation Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-miniactivethreads` | MiniActiveThreads Module | `documented` | [specification](conformance/modules.json) |
+| `module-minirecentposts` | MiniRecentPosts Module | `documented` | [specification](conformance/modules.json) |
+| `module-minirecentthreads` | MiniRecentThreads Module | `documented` | [specification](conformance/modules.json) |
+| `module-navibar` | Navi Bar Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-newpage` | NewPage Module | `documented` | [specification](conformance/modules.json) |
+| `module-newsite` | New Site Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-nextpreviouspage` | NextPreviousPage Module | `documented` | [specification](conformance/modules.json) |
+| `module-orphanedpages` | OrphanedPages Module | `documented` | [specification](conformance/modules.json) |
+| `module-overrides` | Overrides Module | `native-no-live-contract` | [specification](conformance/modules.json) |
+| `module-pagecalendar` | PageCalendar Module | `documented` | [specification](conformance/modules.json) |
+| `module-pageoptionsbottom` | Page Options Bottom Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-pages` | Pages Module | `documented` | [specification](conformance/modules.json) |
+| `module-pagesbytag` | PagesByTag Module | `documented` | [specification](conformance/modules.json) |
+| `module-pagetree` | PageTree Module | `documented` | [specification](conformance/modules.json) |
+| `module-petitionadmin` | PetitionAdmin Module | `documented` | [specification](conformance/modules.json) |
+| `module-preview` | Preview Module | `native-no-live-contract` | [specification](conformance/modules.json) |
+| `module-previouspages` | PreviousPages Module | `native-no-live-contract` | [specification](conformance/modules.json) |
+| `module-rate` | Rate Module | `documented` | [specification](conformance/modules.json) |
+| `module-ratedpages` | RatedPages Module | `documented` | [specification](conformance/modules.json) |
+| `module-recentposts` | RecentPosts Module | `documented` | [specification](conformance/modules.json) |
+| `module-recentthreads` | Recent Threads Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-redirect` | Redirect Module | `documented` | [specification](conformance/modules.json) |
+| `module-search` | Search Module | `documented` | [specification](conformance/modules.json) |
+| `module-searchall` | SearchAll Module | `documented` | [specification](conformance/modules.json) |
+| `module-searchusers` | SearchUsers Module | `documented` | [specification](conformance/modules.json) |
+| `module-sendinvitations` | SendInvitations Module | `documented` | [specification](conformance/modules.json) |
+| `module-simpletodo` | SimpleToDo Module | `documented-deprecated` | [specification](conformance/modules.json) |
+| `module-sitechanges` | SiteChanges Module | `documented` | [specification](conformance/modules.json) |
+| `module-sitegrid` | SiteGrid Module | `documented` | [specification](conformance/modules.json) |
+| `module-sitestagcloud` | Sites Tag Cloud Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-tagcloud` | TagCloud Module | `documented` | [specification](conformance/modules.json) |
+| `module-themepreviewer` | ThemePreviewer Module | `documented` | [specification](conformance/modules.json) |
+| `module-userinfo` | User Info Module | `invocation-only` | [specification](conformance/modules.json) |
+| `module-wantedpages` | WantedPages Module | `documented` | [specification](conformance/modules.json) |
+| `module-watchers` | Watchers Module | `documented` | [specification](conformance/modules.json) |
+| `module-whoinvited` | WhoInvited Module | `documented` | [specification](conformance/modules.json) |
 | `account-lifecycle` | User account lifecycle and authentication recovery | `documented` | [specification](specifications/platform/account-lifecycle.md) |
 | `advertising` | Site advertising | `documented` | [specification](specifications/platform/advertising.md) |
 | `avatars` | User avatars | `high-level-documentation` | [specification](specifications/platform/avatars.md) |
