@@ -49,7 +49,9 @@ before(async () => {
   ;({ default: aboutPage } = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/about/+page.svelte"
   ))
-  aboutRoute = await vite.ssrLoadModule("/src/routes/(native)/[x+2d]/about/+page.server.ts")
+  aboutRoute = await vite.ssrLoadModule(
+    "/src/routes/(native)/[x+2d]/about/+page.server.ts"
+  )
 })
 
 after(async () => {

@@ -103,7 +103,9 @@ describe("email-token routes", () => {
     }
 
     routes = {
-      forgot: await vite.ssrLoadModule("/src/routes/(native)/[x+2d]/forgot/+page.server.ts"),
+      forgot: await vite.ssrLoadModule(
+        "/src/routes/(native)/[x+2d]/forgot/+page.server.ts"
+      ),
       verify: await vite.ssrLoadModule(
         "/src/routes/(native)/[x+2d]/verify-email/+page.server.ts"
       ),

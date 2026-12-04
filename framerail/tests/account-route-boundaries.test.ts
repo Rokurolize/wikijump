@@ -37,7 +37,9 @@ before(async () => {
   originalClientRequest = client.request
   routes = {
     login: await vite.ssrLoadModule("/src/routes/(native)/[x+2d]/login/+page.server.ts"),
-    logout: await vite.ssrLoadModule("/src/routes/(native)/[x+2d]/logout/+page.server.ts"),
+    logout: await vite.ssrLoadModule(
+      "/src/routes/(native)/[x+2d]/logout/+page.server.ts"
+    ),
     register: await vite.ssrLoadModule(
       "/src/routes/(native)/[x+2d]/register/+page.server.ts"
     ),
@@ -62,7 +64,10 @@ const pageRequest = (path: any) =>
   new Request(`https://wikijump.test${path}`, { headers: siteHeaders })
 
 test("account route loads expose their public SvelteKit page data", async () => {
-  assert.equal(routes.preload.pageRouteProvidesPreload("/(native)/[x+2d]/user/[slug]"), true)
+  assert.equal(
+    routes.preload.pageRouteProvidesPreload("/(native)/[x+2d]/user/[slug]"),
+    true
+  )
   const userViewNames: any[] = []
   const translateCalls: any[] = []
   client.request = async (method: any, params: any) => {
