@@ -147,6 +147,7 @@ export interface Locales {
   "admin-settings-transfer.category-bans": string
   "admin-settings-transfer.category-roles": string
   "admin-settings-transfer.category-forum-structure": string
+  "admin-settings-transfer.category-membership": string
   "admin-settings-transfer.category-not-in-file": string
   "admin-settings-transfer.error-no-categories": string
   "admin-settings-transfer.error-import-failed": string

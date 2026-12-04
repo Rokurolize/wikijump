@@ -28,12 +28,17 @@ use deepwell::services::RequestContext;
 use deepwell::services::forum::{
     CreateForumCategory, CreateForumGroup, ForumService, GetForumStructure,
 };
+use deepwell::services::membership::{
+    CreateMembershipEmailInvitation, MembershipService,
+};
 use deepwell::services::permission::PermissionService;
 use deepwell::services::role::{
     GrantUserRoleInput, InternalCreateRoleInput, RoleService, UpdateRolePermissionsInput,
 };
+use deepwell::services::settings_transfer::SiteSettingsImportOutput;
 use deepwell::services::user::{CreateUser, UserService};
 use deepwell::types::{Action, Permission, Reference, Resource, UserType};
+use sea_orm::{ConnectionTrait, FromQueryResult, Statement, Value};
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -130,6 +135,143 @@ fn set_actor(runner: &mut TestRunner, user_id: i64) {
 
 fn encode_hex_bytes(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+async fn transfer_user_slug(runner: &TestRunner, user_id: i64) -> String {
+    run_endpoint!(runner, user_get, json!({"user": user_id}))
+        .expect("user")
+        .user
+        .unwrap_wikijump()
+        .expect("wikijump user")
+        .slug
+        .clone()
+}
+
+async fn create_transfer_site(runner: &TestRunner, n: u64, label: &str) -> i64 {
+    run_endpoint!(
+        runner,
+        site_create,
+        json!({
+            "slug": format!("{label}-{n}"),
+            "name": format!("Settings Transfer {label} {n}"),
+            "tagline": "",
+            "description": "",
+            "default_page": null,
+            "layout": "wikidot",
+            "license": "cc-by-sa-4.0",
+            "locale": "en",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    )
+    .site_id
+}
+
+async fn export_membership_text(runner: &TestRunner, site_id: i64) -> String {
+    let export = run_endpoint!(
+        runner,
+        site_settings_export,
+        json!({
+            "site": site_id,
+            "categories": ["membership"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    String::from_utf8(export.document.clone().into()).expect("utf8 toml")
+}
+
+async fn import_membership_document(
+    runner: &TestRunner,
+    site_id: i64,
+    document: &str,
+) -> SiteSettingsImportOutput {
+    run_endpoint!(
+        runner,
+        site_settings_import,
+        json!({
+            "site": site_id,
+            "document": encode_hex_bytes(document.as_bytes()),
+            "categories": ["membership"],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    )
+}
+
+async fn add_transfer_member(
+    runner: &TestRunner,
+    site_id: i64,
+    user_id: i64,
+    accepted: serde_json::Value,
+) {
+    run_endpoint!(
+        runner,
+        membership_set,
+        json!({
+            "site_id": site_id,
+            "user_id": user_id,
+            "metadata": {
+                "accepted": accepted,
+            },
+            "created_by": 0,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+}
+
+async fn create_transfer_invitation(
+    runner: &TestRunner,
+    site_id: i64,
+    sender_user_id: i64,
+    email: &str,
+    recipient_name: &str,
+    message: &str,
+) -> (i64, String) {
+    MembershipService::create_email_invitation(
+        runner.context(),
+        CreateMembershipEmailInvitation {
+            site_id,
+            sender_user_id,
+            email,
+            recipient_name,
+            message,
+            to_contacts: false,
+        },
+    )
+    .await
+    .expect("invitation should be created")
+}
+
+#[derive(Debug, FromQueryResult)]
+struct MembershipInvitationTestRow {
+    token_digest: String,
+    email: String,
+    recipient_name: String,
+    message: String,
+    to_contacts: bool,
+    delivered: bool,
+    attempts: i16,
+    accepted: bool,
+    created_at: time::OffsetDateTime,
+    accepted_at: Option<time::OffsetDateTime>,
+}
+
+async fn invitation_test_rows(
+    runner: &TestRunner,
+    site_id: i64,
+) -> Vec<MembershipInvitationTestRow> {
+    MembershipInvitationTestRow::find_by_statement(Statement::from_sql_and_values(
+        runner.context().transaction().get_database_backend(),
+        r#"
+SELECT token_digest, email, recipient_name, message,
+       to_contacts, delivered, attempts, accepted, created_at, accepted_at
+FROM membership_email_invitation
+WHERE site_id = $1
+ORDER BY email ASC, invitation_id ASC
+        "#,
+        [Value::from(site_id)],
+    ))
+    .all(runner.context().transaction())
+    .await
+    .expect("invitation rows should load")
 }
 
 #[tokio::test]
@@ -1622,4 +1764,334 @@ sort_index = 1
     .await
     .expect("structure after");
     assert!(after.is_empty(), "no partial changes applied");
+}
+
+#[tokio::test]
+async fn settings_transfer_membership_round_trip_and_cross_site_import() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "membership-owner").await;
+    let member_user = create_actor(&runner, n, "member").await;
+    let invited_user = create_actor(&runner, n, "invited").await;
+    set_actor(&mut runner, actor);
+
+    let source_site_id = create_transfer_site(&runner, n, "membership-xfer-a").await;
+    grant_site_edit(&runner, source_site_id, actor, n).await;
+    add_transfer_member(
+        &runner,
+        source_site_id,
+        member_user,
+        json!({"cause": "accepted", "user_id": actor}),
+    )
+    .await;
+    add_transfer_member(
+        &runner,
+        source_site_id,
+        invited_user,
+        json!({"cause": "invitation", "user_id": actor}),
+    )
+    .await;
+
+    let export_text = export_membership_text(&runner, source_site_id).await;
+    assert!(export_text.contains("[membership]"));
+    assert!(export_text.contains("[[membership.members]]"));
+    assert!(export_text.contains("accepted_cause = \"accepted\""));
+    assert!(export_text.contains("accepted_cause = \"invitation\""));
+    let actor_slug = transfer_user_slug(&runner, actor).await;
+    assert!(export_text.contains(&format!("accepted_user_slug = \"{actor_slug}\"")));
+
+    let source_doc: toml::Value = toml::from_str(&export_text).expect("parse source");
+    let source_members = source_doc["membership"]["members"]
+        .as_array()
+        .expect("members array")
+        .clone();
+    assert!(
+        source_members
+            .iter()
+            .all(|member| member.get("roles").is_none()),
+        "role assignments belong to the roles category and must not travel in membership records",
+    );
+
+    let target_site_id = create_transfer_site(&runner, n, "membership-xfer-b").await;
+    grant_site_edit(&runner, target_site_id, actor, n + 1000).await;
+    let import = import_membership_document(&runner, target_site_id, &export_text).await;
+    assert!(
+        import.error.is_none(),
+        "membership import should succeed: {:?}",
+        import.error
+    );
+    assert_eq!(import.applied_categories, vec![String::from("membership")]);
+
+    let reexport_text = export_membership_text(&runner, target_site_id).await;
+    let target_doc: toml::Value = toml::from_str(&reexport_text).expect("parse target");
+    let target_members = target_doc["membership"]["members"]
+        .as_array()
+        .expect("members array")
+        .clone();
+    assert_eq!(
+        source_members, target_members,
+        "membership records, causes, actor slugs, and joined timestamps should survive cross-site import",
+    );
+}
+
+#[tokio::test]
+async fn settings_transfer_invitations_round_trip_with_state_without_secret() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "invitation-owner").await;
+    set_actor(&mut runner, actor);
+
+    let source_site_id = create_transfer_site(&runner, n, "invitation-xfer-a").await;
+    grant_site_edit(&runner, source_site_id, actor, n).await;
+    let email = format!("invited-transfer-{n}@example.com");
+    let (invitation_id, token) = create_transfer_invitation(
+        &runner,
+        source_site_id,
+        actor,
+        &email,
+        "Transfer Recipient",
+        "Please join the transferred site",
+    )
+    .await;
+    runner
+        .context()
+        .transaction()
+        .execute_raw(Statement::from_sql_and_values(
+            runner.context().transaction().get_database_backend(),
+            "UPDATE membership_email_invitation SET delivered = TRUE, attempts = 3 WHERE invitation_id = $1",
+            [Value::from(invitation_id)],
+        ))
+        .await
+        .expect("invitation delivery-state fixture should update");
+
+    let source_rows = invitation_test_rows(&runner, source_site_id).await;
+    assert_eq!(source_rows.len(), 1);
+    let source_row = &source_rows[0];
+
+    let export_text = export_membership_text(&runner, source_site_id).await;
+    assert!(export_text.contains("[[membership.invitations]]"));
+    assert!(export_text.contains(&format!("email = \"{email}\"")));
+    assert!(export_text.contains("recipient_name = \"Transfer Recipient\""));
+    assert!(export_text.contains("delivered = true"));
+    assert!(export_text.contains("attempts = 3"));
+    assert!(export_text.contains("accepted = false"));
+    assert!(
+        !export_text.contains(&token),
+        "the live invitation token must never be exported",
+    );
+    assert!(
+        !export_text.contains(&source_row.token_digest),
+        "the invitation token digest must never be exported",
+    );
+
+    let source_doc: toml::Value = toml::from_str(&export_text).expect("parse source");
+    let source_invitations = source_doc["membership"]["invitations"]
+        .as_array()
+        .expect("invitations array")
+        .clone();
+
+    let target_site_id = create_transfer_site(&runner, n, "invitation-xfer-b").await;
+    grant_site_edit(&runner, target_site_id, actor, n + 1000).await;
+    let import = import_membership_document(&runner, target_site_id, &export_text).await;
+    assert!(
+        import.error.is_none(),
+        "invitation import should succeed: {:?}",
+        import.error
+    );
+
+    let reexport_text = export_membership_text(&runner, target_site_id).await;
+    let target_doc: toml::Value = toml::from_str(&reexport_text).expect("parse target");
+    let target_invitations = target_doc["membership"]["invitations"]
+        .as_array()
+        .expect("invitations array")
+        .clone();
+    assert_eq!(
+        source_invitations, target_invitations,
+        "pending invitation state and creation time should survive cross-site import",
+    );
+
+    let target_rows = invitation_test_rows(&runner, target_site_id).await;
+    assert_eq!(target_rows.len(), 1);
+    assert_eq!(target_rows[0].email, source_row.email);
+    assert_eq!(target_rows[0].created_at, source_row.created_at);
+    assert!(target_rows[0].delivered);
+    assert_eq!(target_rows[0].attempts, 3);
+    assert!(!target_rows[0].accepted);
+    assert_eq!(target_rows[0].accepted_at, None);
+    assert_ne!(
+        target_rows[0].token_digest, source_row.token_digest,
+        "import must not clone the invitation secret digest",
+    );
+}
+
+#[tokio::test]
+async fn settings_transfer_membership_unresolvable_users_fail_atomically() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "unresolvable-owner").await;
+    let member_user = create_actor(&runner, n, "existing-member").await;
+    set_actor(&mut runner, actor);
+
+    let site_id = create_transfer_site(&runner, n, "membership-unresolved").await;
+    grant_site_edit(&runner, site_id, actor, n).await;
+    add_transfer_member(
+        &runner,
+        site_id,
+        member_user,
+        json!({"cause": "self_joined"}),
+    )
+    .await;
+    let member_slug = transfer_user_slug(&runner, member_user).await;
+    let actor_slug = transfer_user_slug(&runner, actor).await;
+
+    let bad_member_doc = format!(
+        "format = \"wikijump-site-settings\"\nversion = 1\n\n[membership]\n\n[[membership.members]]\nuser_slug = \"{member_slug}\"\naccepted_cause = \"accepted\"\naccepted_user_slug = \"{actor_slug}\"\n\n[[membership.members]]\nuser_slug = \"no-such-user-{n}\"\naccepted_cause = \"self_joined\"\n"
+    );
+    let import = import_membership_document(&runner, site_id, &bad_member_doc).await;
+    assert!(import.error.is_some(), "unknown member user must fail");
+    assert_eq!(import.applied_categories.len(), 0);
+    assert_eq!(import.failed_category.as_deref(), Some("membership"));
+    assert_eq!(import.failed_field.as_deref(), Some("user_slug"));
+    let snapshot: Vec<u8> = import.snapshot.clone().into();
+    let snapshot_text = String::from_utf8(snapshot).expect("snapshot utf8");
+    assert!(snapshot_text.contains(&member_slug));
+
+    let relation = run_endpoint!(
+        runner,
+        membership_get,
+        json!({"site_id": site_id, "user_id": member_user}),
+    )
+    .expect("existing membership should remain");
+    assert_eq!(relation.metadata["accepted"]["cause"], "self_joined");
+
+    let bad_invitation_doc = format!(
+        "format = \"wikijump-site-settings\"\nversion = 1\n\n[membership]\n\n[[membership.invitations]]\nemail = \"valid-{n}@example.com\"\nsender_user_slug = \"{actor_slug}\"\nrecipient_name = \"Valid Recipient\"\nmessage = \"valid\"\nto_contacts = false\ndelivered = false\nattempts = 0\naccepted = false\ncreated_at = \"2025-01-02T03:04:05Z\"\n\n[[membership.invitations]]\nemail = \"invalid-{n}@example.com\"\nsender_user_slug = \"no-such-user-{n}\"\nrecipient_name = \"Invalid Sender\"\nmessage = \"invalid\"\nto_contacts = false\ndelivered = false\nattempts = 0\naccepted = false\ncreated_at = \"2025-01-02T03:04:05Z\"\n"
+    );
+    let import = import_membership_document(&runner, site_id, &bad_invitation_doc).await;
+    assert!(
+        import.error.is_some(),
+        "unknown invitation sender must fail"
+    );
+    assert_eq!(import.applied_categories.len(), 0);
+    assert_eq!(import.failed_category.as_deref(), Some("membership"));
+    assert_eq!(import.failed_field.as_deref(), Some("sender_user_slug"));
+    assert!(
+        invitation_test_rows(&runner, site_id).await.is_empty(),
+        "no partial invitation should be applied",
+    );
+}
+
+#[tokio::test]
+async fn settings_transfer_membership_replaces_keys_and_refuses_document_duplicates() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let actor = create_actor(&runner, n, "duplicate-owner").await;
+    let member_user = create_actor(&runner, n, "replace-member").await;
+    let other_member = create_actor(&runner, n, "other-member").await;
+    set_actor(&mut runner, actor);
+
+    let site_id = create_transfer_site(&runner, n, "membership-duplicates").await;
+    grant_site_edit(&runner, site_id, actor, n).await;
+    add_transfer_member(
+        &runner,
+        site_id,
+        member_user,
+        json!({"cause": "self_joined"}),
+    )
+    .await;
+    add_transfer_member(
+        &runner,
+        site_id,
+        other_member,
+        json!({"cause": "self_joined"}),
+    )
+    .await;
+    let replaced_email = format!("replace-{n}@example.com");
+    let other_email = format!("other-{n}@example.com");
+    create_transfer_invitation(
+        &runner,
+        site_id,
+        actor,
+        &replaced_email,
+        "Old Recipient",
+        "old message",
+    )
+    .await;
+    create_transfer_invitation(
+        &runner,
+        site_id,
+        actor,
+        &other_email,
+        "Other Recipient",
+        "other message",
+    )
+    .await;
+
+    let member_slug = transfer_user_slug(&runner, member_user).await;
+    let actor_slug = transfer_user_slug(&runner, actor).await;
+    let replace_doc = format!(
+        "format = \"wikijump-site-settings\"\nversion = 1\n\n[membership]\n\n[[membership.members]]\nuser_slug = \"{member_slug}\"\naccepted_cause = \"imported\"\njoined_at = \"2024-01-02T03:04:05Z\"\n\n[[membership.invitations]]\nemail = \"{replaced_email}\"\nsender_user_slug = \"{actor_slug}\"\nrecipient_name = \"New Recipient\"\nmessage = \"new message\"\nto_contacts = true\ndelivered = true\nattempts = 4\naccepted = false\ncreated_at = \"2024-02-03T04:05:06Z\"\n"
+    );
+    let import = import_membership_document(&runner, site_id, &replace_doc).await;
+    assert!(
+        import.error.is_none(),
+        "REPLACE-by-key import should succeed: {:?}",
+        import.error
+    );
+
+    let relation = run_endpoint!(
+        runner,
+        membership_get,
+        json!({"site_id": site_id, "user_id": member_user}),
+    )
+    .expect("replaced membership should exist");
+    assert_eq!(relation.metadata["accepted"]["cause"], "imported");
+    let expected_joined_at = time::OffsetDateTime::parse(
+        "2024-01-02T03:04:05Z",
+        &time::format_description::well_known::Rfc3339,
+    )
+    .expect("fixture timestamp");
+    assert_eq!(relation.created_at, expected_joined_at);
+    run_endpoint!(
+        runner,
+        membership_get,
+        json!({"site_id": site_id, "user_id": other_member}),
+    )
+    .expect("membership absent from the document must not be deleted");
+
+    let rows = invitation_test_rows(&runner, site_id).await;
+    assert_eq!(rows.len(), 2, "unlisted invitations must not be deleted");
+    let replaced = rows
+        .iter()
+        .find(|row| row.email == replaced_email)
+        .expect("replaced invitation");
+    assert_eq!(replaced.recipient_name, "New Recipient");
+    assert_eq!(replaced.message, "new message");
+    assert!(replaced.to_contacts);
+    assert!(replaced.delivered);
+    assert_eq!(replaced.attempts, 4);
+    assert!(!replaced.accepted);
+    assert_eq!(replaced.accepted_at, None);
+    assert!(
+        rows.iter().any(|row| row.email == other_email),
+        "invitation absent from the document must remain",
+    );
+
+    let duplicate_members_doc = format!(
+        "format = \"wikijump-site-settings\"\nversion = 1\n\n[membership]\n\n[[membership.members]]\nuser_slug = \"{member_slug}\"\naccepted_cause = \"imported\"\n\n[[membership.members]]\nuser_slug = \"{member_slug}\"\naccepted_cause = \"self_joined\"\n"
+    );
+    let import =
+        import_membership_document(&runner, site_id, &duplicate_members_doc).await;
+    assert!(import.error.is_some(), "duplicate member key must fail");
+    assert_eq!(import.applied_categories.len(), 0);
+    assert_eq!(import.failed_field.as_deref(), Some("user_slug"));
+
+    let duplicate_invitations_doc = format!(
+        "format = \"wikijump-site-settings\"\nversion = 1\n\n[membership]\n\n[[membership.invitations]]\nemail = \"{replaced_email}\"\nsender_user_slug = \"{actor_slug}\"\nrecipient_name = \"One\"\n\n[[membership.invitations]]\nemail = \"{replaced_email}\"\nsender_user_slug = \"{actor_slug}\"\nrecipient_name = \"Two\"\n"
+    );
+    let import =
+        import_membership_document(&runner, site_id, &duplicate_invitations_doc).await;
+    assert!(import.error.is_some(), "duplicate invitation key must fail");
+    assert_eq!(import.applied_categories.len(), 0);
+    assert_eq!(import.failed_field.as_deref(), Some("email"));
 }

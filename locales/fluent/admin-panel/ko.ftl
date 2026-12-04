@@ -210,6 +210,7 @@ admin-settings-transfer =
   .category-bans = 차단
   .category-roles = 역할
   .category-forum-structure = 포럼 구조
+  .category-membership = 멤버십 및 초대
   .category-not-in-file = 파일에 없음
   .error-no-categories = 파일에 있는 범주를 하나 이상 선택하세요.
   .error-import-failed = 설정 가져오기를 완료할 수 없습니다.

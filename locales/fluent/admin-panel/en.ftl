@@ -210,6 +210,7 @@ admin-settings-transfer =
   .category-bans = Bans
   .category-roles = Roles
   .category-forum-structure = Forum structure
+  .category-membership = Membership and invitations
   .category-not-in-file = not in file
   .error-no-categories = Select at least one category present in the file.
   .error-import-failed = The settings import could not be completed.
