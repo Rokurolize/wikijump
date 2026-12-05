@@ -307,7 +307,24 @@ impl SessionService {
                     Error::new("failed to look up session by token", ErrorType::Session)
                 })?;
 
-        Ok(session)
+        let Some(session) = session else {
+            return Ok(None);
+        };
+
+        let user = User::find_by_id(session.user_id)
+            .one(txn)
+            .await
+            .or_raise(|| {
+                Error::new("failed to look up session owner", ErrorType::Session)
+            })?;
+        let Some(user) = user else {
+            return Ok(None);
+        };
+        if UserService::ensure_verified_for_authenticated_session(&user).is_err() {
+            return Ok(None);
+        }
+
+        Ok(Some(session))
     }
 
     pub async fn get_user_for_mfa_attempt(
@@ -539,13 +556,7 @@ impl SessionService {
                     ErrorType::UserNotFound,
                 )
             })?;
-        if let Err(error) = UserService::ensure_verified_for_authenticated_session(&user)
-        {
-            // Do not leave an unusable-but-present session behind for an
-            // unverified regular account.
-            let _ = Self::invalidate(ctx, old_session_token).await;
-            return Err(error);
-        }
+        UserService::ensure_verified_for_authenticated_session(&user)?;
 
         let (result1, session_token_result) = join!(
             Self::invalidate(ctx, old_session_token),

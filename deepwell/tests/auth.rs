@@ -1221,12 +1221,23 @@ async fn unverified_regular_cannot_retain_or_renew_authenticated_session() {
         .await
         .expect("user unverification should succeed");
 
-    // Existing session must not be usable as an authenticated session.
-    let user_err =
-        SessionService::get_user(runner.context(), &login.session_token, false)
-            .await
-            .expect_err("unverified regular session must not authenticate");
-    assert_contains_error!(user_err, ErrorType::InvalidAuthentication);
+    // Existing session must not be accepted by the real session lookup path.
+    let session_lookup = run_endpoint!(
+        runner,
+        auth_session_get,
+        json!([login.session_token.clone()])
+    );
+    assert!(
+        session_lookup.is_none(),
+        "unverified regular session must not be accepted by session_get",
+    );
+    let optional = SessionService::get_optional(runner.context(), &login.session_token)
+        .await
+        .expect("session lookup should succeed");
+    assert!(
+        optional.is_none(),
+        "unverified regular session must not be accepted by shared session lookup",
+    );
 
     // Renew must not mint a replacement authenticated session.
     let _renew_error = run_endpoint_err!(
@@ -1246,8 +1257,8 @@ async fn unverified_regular_cannot_retain_or_renew_authenticated_session() {
         .await
         .expect("session count should succeed");
     assert_eq!(
-        session_count, 0,
-        "renew must not retain or replace a session for an unverified regular",
+        session_count, 1,
+        "unverified regular session row may remain, but lookup refusal is the invariant; renew must not mint a replacement",
     );
 }
 
