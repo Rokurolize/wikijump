@@ -729,10 +729,8 @@
       <textarea class="debug">{JSON.stringify(page, null, 2)}</textarea>
     </div>
   {:else if data.options?.no_render}
-    <div id="page-content" class:hidden={dataFormEditing} use:wikidotTabviews>
-      {data.internationalization?.["wiki-page-no-render"]}
-      <PageSourceView source={data.wikitext ?? ""} />
-    </div>
+    <!-- prettier-ignore -->
+    <div id="page-content" class:hidden={dataFormEditing} use:wikidotTabviews>[[content]]</div>
   {:else}
     <div
       id="page-content"

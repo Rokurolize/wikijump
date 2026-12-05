@@ -6,7 +6,7 @@ const SITE_HEADERS = {
 }
 const PAGE = "scp-173"
 const RENDERED_TEXT = "SCP-173"
-const NO_RENDER_MARKER = "wiki-page-no-render"
+const CONTENT_TOKEN = "[[content]]"
 
 async function openPage(page: import("@playwright/test").Page, path: string) {
   await page.setExtraHTTPHeaders(SITE_HEADERS)
@@ -16,10 +16,12 @@ async function openPage(page: import("@playwright/test").Page, path: string) {
 
 async function expectNoRenderContent(page: import("@playwright/test").Page) {
   const content = page.locator("#page-content")
-  await expect(content).toContainText(NO_RENDER_MARKER)
-  await expect(content.locator("textarea.page-source")).toHaveValue("**Item #:** SCP-173")
-  await expect(content.locator("p")).toHaveCount(0)
-  await expect(content.locator("strong")).toHaveCount(0)
+  await expect(content).toHaveText(CONTENT_TOKEN)
+  expect(await content.evaluate((node) => node.textContent)).toBe(CONTENT_TOKEN)
+  await expect(content.locator("*")).toHaveCount(0)
+  await expect(page.locator("#page-title")).toHaveText("SCP-173")
+  await expect(page.locator("#page-options-bottom")).toBeVisible()
+  await expect(page.locator("#edit-button")).toBeVisible()
 }
 
 async function expectRenderedContent(page: import("@playwright/test").Page) {
