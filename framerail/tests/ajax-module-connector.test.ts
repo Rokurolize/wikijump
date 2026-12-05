@@ -838,7 +838,8 @@ test("dispatches the sealed read-only forum modules with Wikidot metadata", asyn
         "http://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--modules/js/forum/ForumViewThreadPostsModule.js"
       ]
     ],
-    ["forum/ForumRecentPostsListModule", { page: "1", categoryId: "8503559" }]
+    ["forum/ForumRecentPostsListModule", { page: "1", categoryId: "8503559" }],
+    ["forum/ForumPostSourceModule", { postId: "7000002" }]
   ]
 
   for (const [moduleName, parameters, jsInclude = []] of cases) {
@@ -887,6 +888,7 @@ test("rejects noncanonical forum numeric scalars before Deepwell", async () => {
     ["forum/ForumViewThreadPostsModule", "t", threadId, { t: threadId, pageNo: "1" }],
     ["forum/ForumViewThreadPostsModule", "pageNo", "1", { t: threadId, pageNo: "1" }],
     ["forum/ForumRecentPostsListModule", "page", "1", { page: "1", categoryId }],
+    ["forum/ForumPostSourceModule", "postId", "7000002", { postId: "7000002" }],
     [
       "forum/ForumRecentPostsListModule",
       "categoryId",

@@ -33,6 +33,7 @@ const FORUM_READ_MODULE_PARAMETERS = new Map([
   ["forum/ForumViewCategoryModule", [new Set(["c", "p"])]],
   ["forum/ForumViewThreadModule", [new Set(["t"])]],
   ["forum/ForumViewThreadPostsModule", [new Set(["t", "pageNo"])]],
+  ["forum/ForumPostSourceModule", [new Set(["postId"])]],
   ["forum/ForumRecentPostsListModule", [new Set(["page", "categoryId"])]]
 ])
 const SITE_CHANGES_MODULE = "changes/SiteChangesListModule"

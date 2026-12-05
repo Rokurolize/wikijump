@@ -548,6 +548,7 @@ fn render_forum_thread(thread: &ForumThreadView, posts: &str) -> String {
             "<div id=\"thread-container-posts\" style=\"display: none\">{posts}</div>",
             "</div><div class=\"new-post\"><a href=\"javascript:;\" id=\"new-post-button\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.newPost(event,null)\" class=\"btn btn-default\">New Post</a></div>",
             "<div style=\"display:none\" id=\"post-options-template\"><a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPermalink(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Permanent Link</a> ",
+            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPostSource(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">View source</a> ",
             "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.editPost(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Edit</a> ",
             "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.deletePost(event,'%POST_ID%')\" class=\"btn btn-danger btn-small btn-sm\">Delete</a></div>",
             "<div style=\"display:none\" id=\"post-options-permalink-template\">/forum/t-{thread_id}/{thread_slug}#post-</div>",

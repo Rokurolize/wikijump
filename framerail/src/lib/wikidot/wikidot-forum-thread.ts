@@ -6,6 +6,7 @@ const THREAD_LISTENERS = "WIKIDOT.modules.ForumViewThreadModule.listeners"
 const POST_FOLD = /^togglePostFold\(event,([1-9][0-9]*)\)$/u
 const POST_OPTIONS = /^togglePostOptions\(event,([1-9][0-9]*)\)$/u
 const POST_PERMALINK = /showPermalink\(event,'([1-9][0-9]*)'\)$/u
+const POST_SOURCE = /showPostSource\(event,'([1-9][0-9]*)'\)$/u
 const UPDATE_LIST =
   /^WIKIDOT\.modules\.ForumViewThreadPostsModule\.listeners\.updateList\(([1-9][0-9]*)\)$/u
 
@@ -52,6 +53,54 @@ export const wikidotForumThread = (
       toast("success", copiedMessage)
     } catch {
       revealPermalinkFallback(options, url)
+    }
+  }
+
+  const togglePostSource = async (postId: string) => {
+    const options = root.querySelector(`#post-options-${postId}`)
+    const window = root.ownerDocument.defaultView
+    if (!(options instanceof HTMLElement) || !window) return
+
+    const existing = options.querySelector<HTMLElement>(".wj-forum-post-source-container")
+    if (existing) {
+      existing.style.display = existing.style.display === "none" ? "block" : "none"
+      return
+    }
+    if (options.querySelector(".wj-forum-post-source-loading")) return
+
+    const loading = options.ownerDocument.createElement("span")
+    loading.className = "wj-forum-post-source-loading"
+    loading.textContent = "Loading source..."
+    options.append(loading)
+
+    const finish = (body?: string) => {
+      loading.remove()
+      const container = options.ownerDocument.createElement("div")
+      container.className = "wj-forum-post-source-container"
+      container.innerHTML =
+        body ?? '<div class="wj-forum-post-source-unavailable">Source unavailable.</div>'
+      options.append(container)
+    }
+
+    try {
+      const form = new URLSearchParams({
+        moduleName: "forum/ForumPostSourceModule",
+        postId
+      })
+      const response = await window.fetch("/ajax-module-connector.php", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: form.toString()
+      })
+      const payload = response.ok ? await response.json() : null
+      finish(
+        payload?.status === "ok" && typeof payload.body === "string"
+          ? payload.body
+          : undefined
+      )
+    } catch {
+      finish()
     }
   }
 
@@ -153,6 +202,13 @@ export const wikidotForumThread = (
       event.stopPropagation()
       event.stopImmediatePropagation?.()
       void copyPermalink(control, postId)
+      return
+    } else if ((match = POST_SOURCE.exec(onclick))) {
+      const postId = match[1]
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation?.()
+      void togglePostSource(postId)
       return
     } else if ((match = UPDATE_LIST.exec(onclick))) {
       const pageNo = match[1]
