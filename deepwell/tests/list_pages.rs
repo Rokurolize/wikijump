@@ -2135,6 +2135,336 @@ async fn imported_wikidot_size_controls_size_order_and_substitution() {
 }
 
 #[tokio::test]
+async fn updated_by_linked_falls_back_to_the_relational_printuser() {
+    const CATEGORY: &str = "listpages-updated-by-linked";
+    const LINKED_SLUG: &str = "listpages-updated-by-linked:jango9555";
+    const PLAIN_SLUG: &str = "listpages-updated-by-linked:name-only";
+    const IDENTIFIED_SLUG: &str = "listpages-updated-by-linked:identified";
+    const IMPORT_RUN_ID: i64 = 7_701_955;
+    const JANGO_USER_ID: i64 = 19_102_955;
+    const NAME_ONLY_USER_ID: i64 = 19_102_956;
+    const CREATED_BY_USER_ID: i64 = 169_306;
+    const IDENTIFIED_EDITOR_ID: i64 = 10_382_659;
+
+    let mut runner = TestRunner::setup().await;
+    ensure_wikidot_import_snapshot_tables(&runner).await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+
+    execute_sql(
+        &runner,
+        &format!(
+            r#"
+            INSERT INTO known_user (user_id)
+            VALUES ({JANGO_USER_ID}), ({NAME_ONLY_USER_ID})
+            ON CONFLICT (user_id) DO NOTHING
+            "#,
+        ),
+    )
+    .await;
+    execute_sql(
+        &runner,
+        &format!(
+            r#"
+            INSERT INTO wikidot_user (
+                user_id,
+                created_at,
+                fetched_at,
+                is_deleted,
+                name,
+                slug,
+                karma,
+                is_pro
+            ) VALUES (
+                {JANGO_USER_ID},
+                TIMESTAMPTZ '2020-01-01T00:00:00Z',
+                TIMESTAMPTZ '2026-12-05T00:00:00Z',
+                FALSE,
+                'jango9555',
+                'jango9555',
+                0,
+                FALSE
+            )
+            "#,
+        ),
+    )
+    .await;
+
+    let mut created_pages = Vec::new();
+    for (slug, title) in [
+        (LINKED_SLUG, "Updated By Linked Jango"),
+        (PLAIN_SLUG, "Updated By Name Only"),
+        (IDENTIFIED_SLUG, "Updated By Identified Editor"),
+    ] {
+        runner.set_request_context(RequestContext {
+            session: None,
+            user_id: Some(ADMIN_USER_ID),
+            site_id: Some(site_id),
+            page_reference: Some(Reference::Slug(slug.into())),
+        });
+        created_pages.push(run_endpoint!(
+            runner,
+            page_create,
+            json!({
+                "site_id": site_id,
+                "wikitext": "updated-by linked fixture",
+                "title": title,
+                "alt_title": null,
+                "slug": slug,
+                "layout": "wikidot",
+                "revision_comments": "updated-by linked printuser fixture",
+                "user_id": ADMIN_USER_ID,
+                "bypass_filter": true,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        ));
+    }
+    let linked = &created_pages[0];
+    let plain = &created_pages[1];
+    let identified = &created_pages[2];
+
+    execute_sql(
+        &runner,
+        &format!(
+            "UPDATE page_revision SET user_id = {JANGO_USER_ID} WHERE page_id = {}",
+            linked.page_id,
+        ),
+    )
+    .await;
+    execute_sql(
+        &runner,
+        &format!(
+            "UPDATE page_revision SET user_id = {NAME_ONLY_USER_ID} WHERE page_id = {}",
+            plain.page_id,
+        ),
+    )
+    .await;
+    execute_sql(
+        &runner,
+        &format!(
+            r#"
+            INSERT INTO wikidot_corpus_import_run (
+                import_run_id,
+                site_id,
+                source_branch,
+                source_site,
+                manifest_sha256,
+                manifest_row_count,
+                complete_inventory,
+                state,
+                summary
+            ) VALUES (
+                {IMPORT_RUN_ID},
+                {site_id},
+                'updated-by-linked-fixture',
+                'scp-wiki',
+                decode(repeat('31', 32), 'hex'),
+                3,
+                false,
+                'metadata_done',
+                '{{}}'::jsonb
+            )
+            "#,
+        ),
+    )
+    .await;
+    execute_sql(
+        &runner,
+        &format!(
+            r#"
+            INSERT INTO wikidot_page_snapshot (
+                page_id,
+                source_branch,
+                source_site,
+                source_entity_id,
+                source_fullname,
+                source_created_at,
+                source_updated_at,
+                source_revision_count,
+                imported_rating,
+                created_by_name,
+                updated_by_name,
+                title_shown,
+                parent_fullname,
+                comments,
+                commented_at,
+                commented_by_name,
+                source_sha256,
+                meta_sha256,
+                meta_json,
+                last_import_run_id
+            ) VALUES
+            (
+                {linked_page_id},
+                'updated-by-linked-fixture',
+                'scp-wiki',
+                '44444444-4444-4444-8444-444444444441',
+                '{LINKED_SLUG}',
+                TIMESTAMPTZ '2008-07-25T20:49:00Z',
+                TIMESTAMPTZ '2026-12-05T19:11:00Z',
+                1,
+                0,
+                'The Administrator',
+                'jango9555',
+                'Updated By Linked Jango',
+                NULL,
+                0,
+                NULL,
+                NULL,
+                decode(repeat('41', 32), 'hex'),
+                decode(repeat('42', 32), 'hex'),
+                jsonb_build_object(
+                    'created_by_id', {CREATED_BY_USER_ID},
+                    'created_by_unix', 'the-administrator'
+                ),
+                {IMPORT_RUN_ID}
+            ),
+            (
+                {plain_page_id},
+                'updated-by-linked-fixture',
+                'scp-wiki',
+                '44444444-4444-4444-8444-444444444442',
+                '{PLAIN_SLUG}',
+                TIMESTAMPTZ '2008-07-25T20:49:00Z',
+                TIMESTAMPTZ '2026-12-05T19:11:00Z',
+                1,
+                0,
+                NULL,
+                'Name Only Editor',
+                'Updated By Name Only',
+                NULL,
+                0,
+                NULL,
+                NULL,
+                decode(repeat('43', 32), 'hex'),
+                decode(repeat('44', 32), 'hex'),
+                '{{}}'::jsonb,
+                {IMPORT_RUN_ID}
+            ),
+            (
+                {identified_page_id},
+                'updated-by-linked-fixture',
+                'scp-wiki',
+                '44444444-4444-4444-8444-444444444443',
+                '{IDENTIFIED_SLUG}',
+                TIMESTAMPTZ '2008-07-25T20:49:00Z',
+                TIMESTAMPTZ '2026-12-05T19:11:00Z',
+                1,
+                0,
+                NULL,
+                'voted-fated-smuggler',
+                'Updated By Identified Editor',
+                NULL,
+                0,
+                NULL,
+                NULL,
+                decode(repeat('45', 32), 'hex'),
+                decode(repeat('46', 32), 'hex'),
+                jsonb_build_object(
+                    'updated_by_id', {IDENTIFIED_EDITOR_ID},
+                    'updated_by_unix', 'voted-fated-smuggler'
+                ),
+                {IMPORT_RUN_ID}
+            )
+            "#,
+            linked_page_id = linked.page_id,
+            plain_page_id = plain.page_id,
+            identified_page_id = identified.page_id,
+        ),
+    )
+    .await;
+
+    let html = RenderService::render_wikidot_page_preview(
+        runner.context(),
+        site_id,
+        "Updated by linked preview",
+        format!(
+            "[[module ListPages category=\"{CATEGORY}\" name=\"jango9555\" separate=\"no\" wrapper=\"no\"]]\n\
+             LINKED_CREATED %%created_by_linked%%\n\
+             LINKED_UPDATED %%updated_by_linked%%\n\
+             LINKED_NAME %%updated_by%%\n\
+             [[/module]]\n\
+             [[module ListPages category=\"{CATEGORY}\" name=\"name-only\" separate=\"no\" wrapper=\"no\"]]\n\
+             PLAIN_UPDATED %%updated_by_linked%%\n\
+             [[/module]]\n\
+             [[module ListPages category=\"{CATEGORY}\" name=\"identified\" separate=\"no\" wrapper=\"no\"]]\n\
+             IDENTIFIED_UPDATED %%updated_by_linked%%\n\
+             [[/module]]\n\
+             [[module ListPages category=\"*\" name=\"scp-002\" separate=\"no\" wrapper=\"no\"]]\n\
+             SCP002_CREATED %%created_by_linked%%\n\
+             [[/module]]",
+        ),
+    )
+    .await
+    .expect("updated-by linked ListPages preview should render")
+    .html_output
+    .body;
+
+    let linked_created = between(&html, "LINKED_CREATED ", "LINKED_UPDATED ");
+    let linked_updated = between(&html, "LINKED_UPDATED ", "LINKED_NAME ");
+    let linked_name = between(&html, "LINKED_NAME ", "PLAIN_UPDATED ");
+    let plain_updated = between(&html, "PLAIN_UPDATED ", "IDENTIFIED_UPDATED ");
+    let identified_updated = between(&html, "IDENTIFIED_UPDATED ", "SCP002_CREATED ");
+    let scp002_created = html
+        .split_once("SCP002_CREATED ")
+        .unwrap_or_else(|| panic!("missing SCP-002 created-by row:\n{html}"))
+        .1;
+
+    assert!(
+        linked_created.contains(r#"class="printuser avatarhover""#)
+            && linked_created
+                .contains("https://www.wikidot.com/user:info/the-administrator")
+            && linked_created.contains("WIKIDOT.page.listeners.userInfo(169306)")
+            && linked_created.contains("The Administrator")
+            && !linked_created.contains("jango9555"),
+        "the created-by chip must stay the snapshot user when that id is present:\n{linked_created}\n{html}",
+    );
+    assert!(
+        linked_updated.contains(r#"class="printuser avatarhover""#)
+            && linked_updated.contains("https://www.wikidot.com/user:info/jango9555")
+            && linked_updated.contains("WIKIDOT.page.listeners.userInfo(19102955)")
+            && linked_updated.contains("&amp;amp;size=small"),
+        "a named update snapshot with no user id must use the relational printuser:\n{linked_updated}\n{html}",
+    );
+    assert!(
+        linked_name.contains("jango9555") && !linked_name.contains("printuser"),
+        "the plain updated_by variable must stay the snapshot name:\n{linked_name}\n{html}",
+    );
+    assert!(
+        plain_updated.contains("Name Only Editor")
+            && !plain_updated.contains("printuser")
+            && !plain_updated.contains("user:info"),
+        "a name with no snapshot id and no relational user must stay plain text:\n{plain_updated}\n{html}",
+    );
+    assert!(
+        identified_updated.contains(r#"class="printuser avatarhover""#)
+            && identified_updated
+                .contains("https://www.wikidot.com/user:info/voted-fated-smuggler")
+            && identified_updated.contains("WIKIDOT.page.listeners.userInfo(10382659)")
+            && !identified_updated.contains("user:info/administrator"),
+        "an update snapshot that already has a user id must keep that printuser:\n{identified_updated}\n{html}",
+    );
+    assert!(
+        scp002_created.contains(r#"class="printuser avatarhover""#)
+            && scp002_created.contains("/user:info/system"),
+        "the seeded SCP-002 created-by chip must stay intact:\n{scp002_created}\n{html}",
+    );
+
+    runner.teardown().await;
+}
+
+fn between<'a>(html: &'a str, start: &str, end: &str) -> &'a str {
+    let rest = html
+        .split_once(start)
+        .unwrap_or_else(|| panic!("missing {start}:\n{html}"))
+        .1;
+    rest.split_once(end)
+        .unwrap_or_else(|| panic!("missing {end} after {start}:\n{html}"))
+        .0
+}
+
+#[tokio::test]
 async fn imported_wikidot_revision_count_controls_revisions_order_and_substitution() {
     const CATEGORY: &str = "listpages-imported-revisions";
     const LARGE_SLUG: &str = "listpages-imported-revisions:z-live-large";

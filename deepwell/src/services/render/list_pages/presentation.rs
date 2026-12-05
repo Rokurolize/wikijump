@@ -352,6 +352,33 @@ pub(in crate::services::render) fn render_list_pages_snapshot_wikidot_user(
     render_list_pages_wikidot_user(user_id, Some(&display))
 }
 
+pub(in crate::services::render) fn render_list_pages_updated_by_linked(
+    snapshot_name: Option<&str>,
+    snapshot_user_id: Option<i64>,
+    snapshot_slug: Option<&str>,
+    relational_user_id: Option<i64>,
+    relational_user: Option<&WikidotUserDisplay>,
+) -> String {
+    if let Some(name) = snapshot_name {
+        if name.is_empty() || snapshot_user_id.is_some() {
+            return render_list_pages_snapshot_wikidot_user(
+                name,
+                snapshot_user_id,
+                snapshot_slug,
+            );
+        }
+        if let Some(user_id) = relational_user_id
+            && relational_user.is_some()
+        {
+            return render_list_pages_wikidot_user(user_id, relational_user);
+        }
+        return render_list_pages_snapshot_user(name);
+    }
+    relational_user_id
+        .map(|user_id| render_list_pages_wikidot_user(user_id, relational_user))
+        .unwrap_or_default()
+}
+
 pub(in crate::services::render) fn list_pages_parent_fullname<'a>(
     page: &FoundPageRow,
     snapshot_displays: &'a BTreeMap<i64, ListPagesSnapshotDisplay>,
@@ -453,7 +480,8 @@ mod tests {
         percent_encode_list_pages_href_prefix, percent_encode_list_pages_path_segment,
         protect_list_pages_generated_html, render_list_pages_tags,
         render_list_pages_tags_legacy_attribute_source,
-        render_list_pages_wikidot_feed_user, render_list_pages_wikidot_user,
+        render_list_pages_updated_by_linked, render_list_pages_wikidot_feed_user,
+        render_list_pages_wikidot_user,
     };
     use crate::services::render::compat::CompatHtmlFragments;
     use std::collections::BTreeMap;
@@ -787,5 +815,57 @@ mod tests {
                 "[/system:page-tags/tag/bracketed bracketed]",
             ),
         );
+    }
+
+    #[test]
+    fn updated_by_linked_uses_relational_printuser_without_a_snapshot_user_id() {
+        let jango = WikidotUserDisplay {
+            user_id: 19_102_955,
+            name: "jango9555".to_owned(),
+            slug: Some("jango9555".to_owned()),
+            wikidot_profile: true,
+            avatar_data: None,
+        };
+        let linked = render_list_pages_updated_by_linked(
+            Some("jango9555"),
+            None,
+            None,
+            Some(jango.user_id),
+            Some(&jango),
+        );
+        assert!(
+            linked.contains(r#"class="printuser avatarhover""#),
+            "{linked}"
+        );
+        assert!(
+            linked.contains("https://www.wikidot.com/user:info/jango9555"),
+            "{linked}"
+        );
+        assert!(
+            linked.contains("WIKIDOT.page.listeners.userInfo(19102955)"),
+            "{linked}"
+        );
+
+        let plain = render_list_pages_updated_by_linked(
+            Some("Name Only Editor"),
+            None,
+            None,
+            Some(19_102_956),
+            None,
+        );
+        assert_eq!(plain, "Name Only Editor");
+
+        let identified = render_list_pages_updated_by_linked(
+            Some("voted-fated-smuggler"),
+            Some(10_382_659),
+            Some("voted-fated-smuggler"),
+            Some(jango.user_id),
+            Some(&jango),
+        );
+        assert!(
+            identified.contains("WIKIDOT.page.listeners.userInfo(10382659)"),
+            "{identified}"
+        );
+        assert!(!identified.contains("userInfo(19102955)"), "{identified}");
     }
 }
