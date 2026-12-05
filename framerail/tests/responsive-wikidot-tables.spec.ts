@@ -31,6 +31,14 @@ test("narrow Wikidot transcript tables wrap without widening the document", asyn
         <p>Subject: Margherita Villar (civilian)</p>
         <p>https://example.test/${"unbroken".repeat(30)}</p>
       </blockquote></td></tr></tbody></table>
+      <table id="anomaly"><tbody>
+        <tr><th>Item</th><th>Action taken by the Foundation</th></tr>
+        <tr><td>SCP-096</td><td>Images of SCP-096's face circulated on social media platforms. Death toll had already reached the hundreds before the images were taken down.</td></tr>
+      </tbody></table>
+      <table id="percent-cell"><tbody><tr>
+        <td style="width: 100%; padding: 8px;">Short</td>
+        <td>A longer action column that should keep the larger share of an ordinary article table.</td>
+      </tr></tbody></table>
     </div>
     <table id="authored-width" style="width: 480px" hidden><tbody><tr><td>desktop table</td></tr></tbody></table>
   `)
@@ -44,6 +52,9 @@ test("narrow Wikidot transcript tables wrap without widening the document", asyn
       const cell = table.querySelector<HTMLElement>("td")!
       const fixed = document.querySelector<HTMLElement>("#transcript-fixed")!
       const fixedCell = fixed.querySelector<HTMLElement>("td")!
+      const anomaly = document.querySelector<HTMLElement>("#anomaly")!
+      const anomalyCells = [...anomaly.querySelectorAll<HTMLElement>("th")]
+      const percentCell = document.querySelector<HTMLElement>("#percent-cell")!
       return {
         viewport: document.documentElement.clientWidth,
         document: document.documentElement.scrollWidth,
@@ -52,10 +63,16 @@ test("narrow Wikidot transcript tables wrap without widening the document", asyn
         cell: cell.getBoundingClientRect().width,
         cellScroll: cell.scrollWidth,
         text: cell.textContent,
+        transcriptLayout: getComputedStyle(table).tableLayout,
         fixedTable: fixed.getBoundingClientRect().width,
         fixedCell: fixedCell.getBoundingClientRect().width,
         fixedCellScroll: fixedCell.scrollWidth,
-        fixedText: fixedCell.textContent
+        fixedText: fixedCell.textContent,
+        fixedLayout: getComputedStyle(fixed).tableLayout,
+        anomalyLayout: getComputedStyle(anomaly).tableLayout,
+        anomalyWrap: getComputedStyle(anomalyCells[0]).overflowWrap,
+        anomalyCols: anomalyCells.map((header) => header.getBoundingClientRect().width),
+        percentLayout: getComputedStyle(percentCell).tableLayout
       }
     })
 
@@ -70,6 +87,12 @@ test("narrow Wikidot transcript tables wrap without widening the document", asyn
     expect(geometry.fixedCellScroll).toBeLessThanOrEqual(geometry.fixedCell)
     expect(geometry.fixedText).toContain("Subject: Margherita Villar")
     expect(geometry.fixedText).toContain("unbrokenunbroken")
+    expect(geometry.transcriptLayout).toBe("auto")
+    expect(geometry.fixedLayout).toBe("fixed")
+    expect(geometry.anomalyLayout).toBe("auto")
+    expect(geometry.anomalyWrap).toBe("normal")
+    expect(geometry.anomalyCols[0]).toBeLessThan(geometry.anomalyCols[1])
+    expect(geometry.percentLayout).toBe("auto")
   }
 
   await page.setViewportSize({ width: 1280, height: 900 })
@@ -77,4 +100,6 @@ test("narrow Wikidot transcript tables wrap without widening the document", asyn
     .locator("#authored-width")
     .evaluate((table) => table.removeAttribute("hidden"))
   await expect(page.locator("#authored-width")).toHaveCSS("width", "480px")
+  await expect(page.locator("#anomaly")).toHaveCSS("table-layout", "auto")
+  await expect(page.locator("#transcript-fixed")).toHaveCSS("table-layout", "auto")
 })

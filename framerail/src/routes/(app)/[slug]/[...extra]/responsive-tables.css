@@ -1,24 +1,27 @@
 @media (max-width: 767px) {
+  /*
+   * Issue #2166: an auto table's min-content width ignores a percentage
+   * max-width, so a descendant with an explicit pixel width widens the
+   * document. Fixed layout is limited to that table, which makes the cell
+   * width definite so the rules below can keep the descendant inside the
+   * article column. Other article tables stay automatic, matching live
+   * Wikidot column sizing. Unbreakable strings wrap only in single-column
+   * tables, where that wrap does not collapse a narrow column. Text wraps
+   * and media scales; there is no local scroll region.
+   */
   #page-content table {
     width: 100%;
+  }
+
+  #page-content table:has([style*="width"][style*="px"]:not([style*="%"])) {
     table-layout: fixed;
   }
 
-  #page-content th,
-  #page-content td {
+  #page-content table:not(:has(tr > :nth-child(2))) :is(th, td),
+  #page-content table:has([style*="width"][style*="px"]:not([style*="%"])) :is(th, td) {
     overflow-wrap: anywhere;
   }
 
-  /*
-   * An auto-layout table's minimum content width wins over max-width, so a
-   * fixed-width descendant (for example a transcript dialogue block with an
-   * explicit pixel width) forces the whole table past the article column and
-   * widens the document on phones (issue #2166). Fixed layout pins the table
-   * to the article column; the rules below keep fixed-width descendants and
-   * media inside their cell so wrapping, not document overflow, absorbs them.
-   * Content is never removed: text wraps and media scales, so every cell
-   * stays reachable by touch and keyboard with no local scroll region.
-   */
   #page-content table :is(blockquote, div, pre, figure, ul, ol, aside) {
     max-width: 100%;
   }
