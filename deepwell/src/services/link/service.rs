@@ -425,7 +425,7 @@ async fn update_connections(
             DatabaseBackend::Postgres,
             r"
             WITH input(to_page_id, connection_type, count) AS (
-                SELECT * FROM unnest($2::BIGINT[], $3::TEXT[], $4::INTEGER[])
+                SELECT * FROM unnest($2::BIGINT[], $3::connection_type[], $4::INTEGER[])
             ), diff AS (
                 (SELECT to_page_id, connection_type, count FROM page_connection
                  WHERE from_page_id = $1
@@ -459,7 +459,7 @@ async fn update_connections(
             from_page_id, to_page_id, connection_type, updated_at, count
         )
         SELECT $1, input.to_page_id, input.connection_type, $5, input.count
-        FROM unnest($2::BIGINT[], $3::TEXT[], $4::INTEGER[])
+        FROM unnest($2::BIGINT[], $3::connection_type[], $4::INTEGER[])
             AS input(to_page_id, connection_type, count)
         ON CONFLICT (from_page_id, to_page_id, connection_type)
         DO UPDATE SET count = EXCLUDED.count, updated_at = EXCLUDED.updated_at
@@ -476,7 +476,7 @@ async fn update_connections(
         WHERE existing.from_page_id = $1
           AND NOT EXISTS (
               SELECT 1
-              FROM unnest($2::BIGINT[], $3::TEXT[], $4::INTEGER[])
+              FROM unnest($2::BIGINT[], $3::connection_type[], $4::INTEGER[])
                   AS input(to_page_id, connection_type, count)
               WHERE input.to_page_id = existing.to_page_id
                 AND input.connection_type = existing.connection_type
@@ -529,7 +529,7 @@ async fn update_connections_missing(
             DatabaseBackend::Postgres,
             r"
             WITH input(to_site_id, to_page_slug, connection_type, count) AS (
-                SELECT * FROM unnest($2::BIGINT[], $3::TEXT[], $4::TEXT[], $5::INTEGER[])
+                SELECT * FROM unnest($2::BIGINT[], $3::TEXT[], $4::connection_type[], $5::INTEGER[])
             ), diff AS (
                 (SELECT to_site_id, to_page_slug, connection_type, count
                  FROM page_connection_missing WHERE from_page_id = $1
@@ -564,7 +564,7 @@ async fn update_connections_missing(
         )
         SELECT $1, input.to_site_id, input.to_page_slug, input.connection_type,
                $6, input.count
-        FROM unnest($2::BIGINT[], $3::TEXT[], $4::TEXT[], $5::INTEGER[])
+        FROM unnest($2::BIGINT[], $3::TEXT[], $4::connection_type[], $5::INTEGER[])
             AS input(to_site_id, to_page_slug, connection_type, count)
         ON CONFLICT (from_page_id, to_site_id, to_page_slug, connection_type)
         DO UPDATE SET count = EXCLUDED.count, updated_at = EXCLUDED.updated_at
@@ -581,7 +581,7 @@ async fn update_connections_missing(
         WHERE existing.from_page_id = $1
           AND NOT EXISTS (
               SELECT 1
-              FROM unnest($2::BIGINT[], $3::TEXT[], $4::TEXT[], $5::INTEGER[])
+              FROM unnest($2::BIGINT[], $3::TEXT[], $4::connection_type[], $5::INTEGER[])
                   AS input(to_site_id, to_page_slug, connection_type, count)
               WHERE input.to_site_id = existing.to_site_id
                 AND input.to_page_slug = existing.to_page_slug
