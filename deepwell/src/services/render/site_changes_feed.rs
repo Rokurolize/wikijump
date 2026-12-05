@@ -30,7 +30,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
 
-pub const SITE_CHANGES_FEED_ITEM_LIMIT: usize = 20;
+pub const SITE_CHANGES_FEED_ITEM_LIMIT: usize = 30;
 const SITE_CHANGES_FEED_QUERY_BATCH: usize = 250;
 const SITE_CHANGES_FEED_MAX_RAW_SCAN: usize = 5_000;
 
@@ -386,6 +386,11 @@ mod tests {
             wikidot_site_changes_change_type(false, false, &changes(&["parent", "tags"])),
             "tags"
         );
+    }
+
+    #[test]
+    fn site_changes_feed_item_limit_matches_the_live_wikidot_feed() {
+        assert_eq!(super::SITE_CHANGES_FEED_ITEM_LIMIT, 30);
     }
 
     #[test]
