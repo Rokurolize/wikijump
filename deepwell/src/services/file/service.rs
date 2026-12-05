@@ -964,6 +964,59 @@ impl FileService {
         find_or_error!(Self::get_optional(ctx, input), "file", File)
     }
 
+    /// Active `(page slug, file name)` pairs from `keys` that `file_get` can
+    /// resolve: the page and file rows both exist and are not deleted.
+    pub async fn active_attachment_keys(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        keys: &[(String, String)],
+    ) -> Result<Vec<(String, String)>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let txn = ctx.transaction();
+        let make_error = || {
+            Error::new(
+                format!("failed to resolve active attachments on site ID {site_id}"),
+                ErrorType::File,
+            )
+        };
+        let mut slugs = Vec::with_capacity(keys.len());
+        let mut names = Vec::with_capacity(keys.len());
+        for (slug, name) in keys {
+            slugs.push(slug.clone());
+            names.push(name.clone());
+        }
+
+        #[derive(Debug, FromQueryResult)]
+        struct ActiveAttachmentKey {
+            slug: String,
+            name: String,
+        }
+
+        let statement = Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            "SELECT p.slug AS slug, f.name AS name \
+             FROM unnest($2::text[], $3::text[]) AS wanted(slug, name) \
+             JOIN page p \
+               ON p.site_id = $1 \
+              AND p.deleted_at IS NULL \
+              AND p.slug = wanted.slug \
+             JOIN file f \
+               ON f.site_id = p.site_id \
+              AND f.page_id = p.page_id \
+              AND f.deleted_at IS NULL \
+              AND f.name = wanted.name",
+            [Value::from(site_id), Value::from(slugs), Value::from(names)],
+        );
+        ActiveAttachmentKey::find_by_statement(statement)
+            .all(txn)
+            .await
+            .or_raise(make_error)
+            .map(|rows| rows.into_iter().map(|row| (row.slug, row.name)).collect())
+    }
+
     async fn deleted_file_access(
         ctx: &ServiceContext<'_>,
         site_id: i64,

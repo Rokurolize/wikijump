@@ -1,3 +1,4 @@
+use super::super::super::cross_site_files::{CrossSiteFileGate, CrossSiteImportedFiles};
 use super::*;
 
 #[test]
@@ -1351,6 +1352,10 @@ fn localizes_cross_site_wdfiles_local_file_urls_for_imported_corpus_files() {
         r#"<style>.logo{background:url("http://scp-sandbox-3.wdfiles.com/local--files/harry-blank-4/deicidium-logo.svg")}</style>"#,
         r#"<style>@import "https://scp-sandbox-3.wdfiles.com/local--code/theme%3Aforeign/1";</style>"#,
     );
+    let mut imported = CrossSiteImportedFiles::default();
+    imported.insert("harry-blank-9", "Lillihammer_Preview.png");
+    imported.insert("harry-blank-4", "deicidium-logo.svg");
+    let _gate = CrossSiteFileGate::install(imported);
 
     assert_eq!(
         RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config,),
@@ -1358,6 +1363,36 @@ fn localizes_cross_site_wdfiles_local_file_urls_for_imported_corpus_files() {
             r#"<img src="https://scp-wiki.wjfiles.localhost/local--files/harry-blank-9/Lillihammer_Preview.png">"#,
             r#"<style>.logo{background:url("https://scp-wiki.wjfiles.localhost/local--files/harry-blank-4/deicidium-logo.svg")}</style>"#,
             r#"<style>@import "https://scp-sandbox-3.wdfiles.com/local--code/theme%3Aforeign/1";</style>"#,
+        ),
+    );
+}
+
+#[test]
+fn keeps_unimported_sister_site_wdfiles_images_on_their_file_host() {
+    let mut site = wikidot_site("scp-wiki", Some("scp-wiki.wikidot.com"));
+    site.from_wikidot = true;
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = concat!(
+        r#"<style>.library{background:url("https://wanderers-library.wdfiles.com/local--files/component%3Atheme/wlheader_bg.png");"#,
+        r#"-webkit-border-image:url("https://wanderers-library.wdfiles.com/local--files/component%3Adustjacket-theme/wl_border.png")}"#,
+        r#"</style>"#,
+        r#"<img src="https://wanderers-library.wdfiles.com/local--files/component%3Atheme/wl_logo.png">"#,
+        r#"<img src="https://o5command-int.wdfiles.com/local--files/tech-team:graphic-templates/scp-logo-int-full-400.png">"#,
+    );
+    let mut imported = CrossSiteImportedFiles::default();
+    imported.insert("component:theme", "wl_logo.png");
+    let _gate = CrossSiteFileGate::install(imported);
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        concat!(
+            r#"<style>.library{background:url("https://wanderers-library.wdfiles.com/local--files/component%3Atheme/wlheader_bg.png");"#,
+            r#"-webkit-border-image:url("https://wanderers-library.wdfiles.com/local--files/component%3Adustjacket-theme/wl_border.png")}"#,
+            r#"</style>"#,
+            r#"<img src="https://scp-wiki.wjfiles.localhost/local--files/component%3Atheme/wl_logo.png">"#,
+            r#"<img src="https://o5command-int.wdfiles.com/local--files/tech-team:graphic-templates/scp-logo-int-full-400.png">"#,
         ),
     );
 }
@@ -1417,6 +1452,9 @@ fn keeps_wikidot_www_site_attachments_on_their_own_host_in_final_output() {
     let mut styles = vec![
         r#".logo{background:url(https://www.wikidot.com/local--files/files/wikidot_logo_100x30.png)}"#.to_owned(),
     ];
+    let mut imported = CrossSiteImportedFiles::default();
+    imported.insert("harry-blank-9", "Lillihammer_Preview.png");
+    let _gate = CrossSiteFileGate::install(imported);
 
     RenderService::localize_wikidot_render_output_file_urls(
         &mut body,
