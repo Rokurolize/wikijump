@@ -76,12 +76,97 @@ const renderWikidotPage = (data: any) =>
     context: new Map([[PAGE_LAYOUT_CONTEXT_KEY, { current: Layout.WIKIDOT }]])
   }).body
 
-test("standard Wikidot page SSR does not invent breadcrumbs from parent metadata", () => {
-  const body = renderWikidotPage(foundPageData)
+const renderLayout = (data: any, layout: any) =>
+  render(pageComponent, {
+    props: { data },
+    context: new Map([[PAGE_LAYOUT_CONTEXT_KEY, { current: layout }]])
+  }).body
+
+test("imported Wikidot page SSR emits the parent breadcrumb trail", () => {
+  const body = renderWikidotPage({
+    ...foundPageData,
+    page: { ...foundPageData.page, slug: "djkaktus-s-proposal" },
+    page_revision: {
+      ...foundPageData.page_revision,
+      title: "Different revision title"
+    },
+    wikidot_breadcrumbs: [
+      { slug: "scp-001", title: "SCP-001" },
+      { slug: "ouroboros", title: "Ouroboros" },
+      { slug: "djkaktus-s-proposal", title: "djkaktus's Proposal I" }
+    ]
+  })
+
+  assert.equal((body.match(/id="breadcrumbs"/gu) ?? []).length, 1)
+  assert.match(
+    body,
+    /<div id="page-title"[^>]*>[\s\S]*?<\/div>[\s\S]*?<div id="breadcrumbs"> <a href="\/scp-001">SCP-001<\/a> » <a href="\/ouroboros">Ouroboros<\/a> » djkaktus's Proposal I <\/div>[\s\S]*?<div id="page-content"/u
+  )
+  assert.doesNotMatch(body, /<a[^>]*href="\/djkaktus-s-proposal"/u)
+  assert.doesNotMatch(body, /class="breadcrumbs/u)
+})
+
+test("imported fragment SSR emits one parent breadcrumb", () => {
+  const body = renderWikidotPage({
+    ...foundPageData,
+    page: { ...foundPageData.page, slug: "fragment:2117-1" },
+    page_revision: { ...foundPageData.page_revision, title: "SCP-2117-1" },
+    wikidot_breadcrumbs: [
+      { slug: "scp-2117", title: "SCP-2117" },
+      { slug: "fragment:2117-1", title: "SCP-2117-1" }
+    ]
+  })
+
+  assert.match(
+    body,
+    /<div id="breadcrumbs"> <a href="\/scp-2117">SCP-2117<\/a> » SCP-2117-1 <\/div>/u
+  )
+  assert.doesNotMatch(body, /<a[^>]*href="\/fragment:2117-1"/u)
+})
+
+test("breadcrumb titles and slugs are escaped and category slugs stay literal", () => {
+  const body = renderWikidotPage({
+    ...foundPageData,
+    wikidot_breadcrumbs: [
+      { slug: 'component:theme&"x"', title: "Tom & <Jerry>" },
+      { slug: "breadcrumb-child", title: "Child & Co" }
+    ]
+  })
+
+  assert.match(
+    body,
+    /<div id="breadcrumbs"> <a href="\/component:theme&amp;&quot;x&quot;">Tom &amp; &lt;Jerry&gt;<\/a> » Child &amp; Co <\/div>/u
+  )
+})
+
+test("imported pages without parents omit the breadcrumb element", () => {
+  const body = renderWikidotPage({ ...foundPageData, wikidot_breadcrumbs: [] })
 
   assert.match(body, /<div id="page-title"/u)
-  assert.match(body, /<div id="page-content"/u)
+  assert.doesNotMatch(body, /id="breadcrumbs"/u)
+})
+
+test("a single breadcrumb is not a parent trail", () => {
+  const body = renderWikidotPage({
+    ...foundPageData,
+    wikidot_breadcrumbs: [{ slug: "breadcrumb-child", title: "Breadcrumb child" }]
+  })
+
+  assert.doesNotMatch(body, /id="breadcrumbs"/u)
+})
+
+test("locally authored pages do not emit Wikidot breadcrumbs from parent metadata", () => {
+  const body = renderWikidotPage({
+    ...foundPageData,
+    page: { ...foundPageData.page, from_wikidot: false }
+  })
+
   assert.doesNotMatch(body, /id="breadcrumbs"/u)
   assert.doesNotMatch(body, /breadcrumb-root/u)
-  assert.doesNotMatch(body, /breadcrumb-parent/u)
+})
+
+test("Wikijump layout does not emit the Wikidot breadcrumb element", () => {
+  const body = renderLayout(foundPageData, Layout.WIKIJUMP)
+
+  assert.doesNotMatch(body, /id="breadcrumbs"/u)
 })

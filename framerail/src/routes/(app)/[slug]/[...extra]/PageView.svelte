@@ -624,6 +624,61 @@
 
     queueMicrotask(removeWikidotHtmlHydrationMarkers)
   })
+
+  const wikidotBreadcrumbHtml = $derived.by(() =>
+    buildImportedWikidotBreadcrumbHtml(data)
+  )
+
+  function buildImportedWikidotBreadcrumbHtml(source: unknown): string | null {
+    if (!source || typeof source !== "object") return null
+    const record = source as {
+      page?: { from_wikidot?: boolean | null } | null
+      wikidot_breadcrumbs?: unknown
+    }
+    if (record.page?.from_wikidot !== true) return null
+    if (
+      !Array.isArray(record.wikidot_breadcrumbs) ||
+      record.wikidot_breadcrumbs.length < 2
+    ) {
+      return null
+    }
+    const crumbs: { slug: string; title: string }[] = []
+    for (const crumb of record.wikidot_breadcrumbs) {
+      if (!crumb || typeof crumb !== "object") return null
+      const slug = (crumb as { slug?: unknown }).slug
+      const title = (crumb as { title?: unknown }).title
+      if (typeof slug !== "string" || slug.length === 0 || typeof title !== "string")
+        return null
+      crumbs.push({ slug, title })
+    }
+    const current = crumbs[crumbs.length - 1]
+    if (!current) return null
+    const links = crumbs
+      .slice(0, -1)
+      .map(
+        (crumb) =>
+          `<a href="/${escapeWikidotBreadcrumbHtml(crumb.slug)}">${escapeWikidotBreadcrumbHtml(crumb.title)}</a>`
+      )
+      .join(" » ")
+    return `<div id="breadcrumbs"> ${links} » ${escapeWikidotBreadcrumbHtml(current.title)} </div>`
+  }
+
+  function escapeWikidotBreadcrumbHtml(value: string): string {
+    return value.replace(/[&<>"]/g, (character) => {
+      switch (character) {
+        case "&":
+          return "&amp;"
+        case "<":
+          return "&lt;"
+        case ">":
+          return "&gt;"
+        case '"':
+          return "&quot;"
+        default:
+          return character
+      }
+    })
+  }
 </script>
 
 <PageHead
@@ -649,6 +704,10 @@
     <div id="page-title" class:hidden={dataFormEditing}>
       {data.page_revision?.title}
     </div>
+  {/if}
+
+  {#if wikidotBreadcrumbHtml && !data.options?.debug}
+    {@html wikidotBreadcrumbHtml}
   {/if}
 
   {#if !showRevision && !contentWarningDismissed && data.content_warning_matches?.warned_tags?.length}
