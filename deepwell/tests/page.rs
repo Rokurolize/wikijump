@@ -5123,6 +5123,215 @@ async fn anonymous_article_view_cache_entries_expire() {
 }
 
 #[tokio::test]
+async fn anonymous_listpages_article_view_cache_separates_pagination_and_auth() {
+    const HOLDER_SLUG: &str = "fixture-lp-article-cache-holder";
+    const CATEGORY: &str = "fixture-lp-article-cache";
+    const ALPHA_SLUG: &str = "fixture-lp-article-cache:alpha";
+    const BETA_SLUG: &str = "fixture-lp-article-cache:beta";
+    const ZERO_SLUG: &str = "fixture-lp-article-cache:0zero";
+    const POISON: &str = "ANONYMOUS_LISTPAGES_CACHE_POISON";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist");
+    let site_id = site.site.site_id;
+    for (slug, title) in [
+        (ALPHA_SLUG, "LPCACHE ALPHA ROW"),
+        (BETA_SLUG, "LPCACHE BETA ROW"),
+    ] {
+        create_listpages_test_page(&mut runner, site_id, slug, title, "cache row").await;
+    }
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        HOLDER_SLUG,
+        "ListPages anonymous cache holder",
+        &format!(
+            "[[module ListPages category=\"{CATEGORY}\" order=\"name asc\" perPage=\"1\" separate=\"no\"]]\nROW:%%title%%|\n[[/module]]"
+        ),
+    )
+    .await;
+    let holder = PageTable::find()
+        .filter(
+            sea_orm::Condition::all()
+                .add(page::Column::SiteId.eq(site_id))
+                .add(page::Column::Slug.eq(HOLDER_SLUG)),
+        )
+        .one(runner.context().transaction())
+        .await
+        .expect("ListPages cache holder lookup should succeed")
+        .expect("ListPages cache holder should exist");
+    let mut holder = holder.into_active_model();
+    holder.from_wikidot = Set(true);
+    holder
+        .update(runner.context().transaction())
+        .await
+        .expect("ListPages cache holder should be marked imported");
+
+    runner.set_request_context(RequestContext {
+        site_id: Some(site_id),
+        ..Default::default()
+    });
+    let input = |extra: &str, session_token: Option<&str>| {
+        json!({
+            "site_id": site_id,
+            "session_token": session_token,
+            "route": {"slug": HOLDER_SLUG, "extra": extra},
+            "locales": ["en-US", "en"],
+        })
+    };
+
+    let first = run_endpoint!(runner, article_view, input("", None));
+    let GetArticleViewOutput {
+        page: mut first_page,
+        article_page_cache_key: Some(base_cache_key),
+        ..
+    } = first
+    else {
+        panic!("anonymous ListPages article view should return a cache key");
+    };
+    let GetPageViewOutput::Found {
+        compiled_body_html: first_html,
+        ..
+    } = &first_page
+    else {
+        panic!("anonymous ListPages article view should find the holder");
+    };
+    assert!(first_html.contains("LPCACHE ALPHA ROW"), "{first_html}");
+    assert!(!first_html.contains("LPCACHE BETA ROW"), "{first_html}");
+
+    let mut redis = runner.context().redis();
+    let ttl: i64 = redis
+        .ttl(&base_cache_key)
+        .await
+        .expect("ListPages article cache TTL should be readable");
+    assert!(
+        (1..=60).contains(&ttl),
+        "anonymous ListPages cache entries must use the short TTL, got {ttl}",
+    );
+    if let GetPageViewOutput::Found {
+        compiled_body_html, ..
+    } = &mut first_page
+    {
+        *compiled_body_html = POISON.to_owned();
+    }
+    let poisoned = serde_json::to_string(&first_page)
+        .expect("poisoned ListPages cache page should serialize");
+    redis
+        .set_ex::<_, _, ()>(&base_cache_key, poisoned, 60)
+        .await
+        .expect("poisoned ListPages cache entry should be written");
+    drop(redis);
+
+    let cached = run_endpoint!(runner, article_view, input("", None));
+    let GetArticleViewOutput {
+        page:
+            GetPageViewOutput::Found {
+                compiled_body_html: cached_html,
+                ..
+            },
+        article_page_cache_key: Some(cached_key),
+        ..
+    } = cached
+    else {
+        panic!("repeated anonymous ListPages article view should use the cache");
+    };
+    assert_eq!(cached_key, base_cache_key);
+    assert_eq!(cached_html, POISON);
+
+    let second = run_endpoint!(runner, article_view, input("/p/2", None));
+    let GetArticleViewOutput {
+        page:
+            GetPageViewOutput::Found {
+                compiled_body_html: second_html,
+                ..
+            },
+        article_page_cache_key: Some(second_cache_key),
+        ..
+    } = second
+    else {
+        panic!("anonymous /p/2 ListPages article view should return a cache key");
+    };
+    assert_ne!(
+        second_cache_key, base_cache_key,
+        "pagination must be part of the anonymous ListPages cache identity",
+    );
+    assert!(second_html.contains("LPCACHE BETA ROW"), "{second_html}");
+    assert!(!second_html.contains("LPCACHE ALPHA ROW"), "{second_html}");
+    assert!(!second_html.contains(POISON), "{second_html}");
+
+    let session_token = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "ListPages article cache auth separation test".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("authenticated cache separation session should be created");
+    let authenticated = run_endpoint!(
+        runner,
+        article_view,
+        input("", Some(session_token.as_str())),
+    );
+    let GetArticleViewOutput {
+        page:
+            GetPageViewOutput::Found {
+                compiled_body_html: authenticated_html,
+                ..
+            },
+        article_page_cache_key: None,
+        ..
+    } = authenticated
+    else {
+        panic!("authenticated ListPages article view must not use the anonymous cache");
+    };
+    assert!(
+        authenticated_html.contains("LPCACHE ALPHA ROW"),
+        "{authenticated_html}"
+    );
+    assert!(!authenticated_html.contains(POISON), "{authenticated_html}");
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        ZERO_SLUG,
+        "LPCACHE ZERO FIRST ROW",
+        "cache row added after the anonymous entry",
+    )
+    .await;
+    let mut redis = runner.context().redis();
+    let _: bool = redis
+        .pexpire(&base_cache_key, 1)
+        .await
+        .expect("the test should force controlled ListPages cache expiry");
+    drop(redis);
+    tokio::time::sleep(StdDuration::from_millis(10)).await;
+
+    let fresh = run_endpoint!(runner, article_view, input("", None));
+    let GetArticleViewOutput {
+        page:
+            GetPageViewOutput::Found {
+                compiled_body_html: fresh_html,
+                ..
+            },
+        article_page_cache_key: Some(fresh_cache_key),
+        ..
+    } = fresh
+    else {
+        panic!("expired anonymous ListPages article view should render fresh rows");
+    };
+    assert_eq!(fresh_cache_key, base_cache_key);
+    assert!(
+        fresh_html.contains("LPCACHE ZERO FIRST ROW"),
+        "{fresh_html}"
+    );
+    assert!(!fresh_html.contains(POISON), "{fresh_html}");
+}
+
+#[tokio::test]
 async fn page_theme_resolution_uses_page_category_default_then_platform_order() {
     const PAGE_SLUG: &str = "theme-test:page-theme-target";
     const SIBLING_SLUG: &str = "theme-test:page-theme-sibling";

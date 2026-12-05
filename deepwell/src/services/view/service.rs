@@ -466,23 +466,28 @@ impl ViewService {
         let locales = input.locales.clone();
         let mut page_view = Self::page(ctx, input).await?;
         if let (
-            Some(cache_key),
+            Some(cache_metadata),
             GetPageViewOutput::Found {
                 page,
                 redirect_kind,
                 ..
             },
-        ) = (
-            cache_metadata.as_ref().map(|metadata| &metadata.cache_key),
-            &page_view,
-        ) && page.from_wikidot
+        ) = (cache_metadata.as_ref(), &page_view)
+            && page.from_wikidot
             && !matches!(redirect_kind, Some(PageRedirectKind::RandomHelper))
         {
             // A cache write is an optimization: when it fails, serve the
             // view we already generated instead of failing the request. This
             // also makes a full cache (Valkey `noeviction` at `maxmemory`)
             // degrade to a cache miss rather than an error.
-            if let Err(error) = ArticlePageCache::set(ctx, cache_key, &page_view).await {
+            if let Err(error) = ArticlePageCache::set(
+                ctx,
+                &cache_metadata.cache_key,
+                &page_view,
+                cache_metadata.ttl_seconds,
+            )
+            .await
+            {
                 warn!("Failed to cache anonymous article view: {error}");
             }
         }
