@@ -58,7 +58,7 @@ test("forum RSS uses local identifiers, public channel metadata, and safe CDATA"
   )
   assert.match(
     xml,
-    /<title\/>\n\t\t\t<link>https:\/\/scp-wiki\.wikijump\.localhost\/forum\/t-42\/thread-title#post-91<\/link>\n\t\t\t<description\/>/
+    /<title>Post &amp; &lt;title&gt;<\/title>\n\t\t\t<link>https:\/\/scp-wiki\.wikijump\.localhost\/forum\/t-42\/thread-title#post-91<\/link>\n\t\t\t<description\/>/
   )
   assert.match(
     xml,
@@ -186,7 +186,7 @@ test("scoped category post RSS uses the posts channel spelling", () => {
   )
   assert.match(
     xml,
-    /<title\/>\n\t\t\t<link>https:\/\/scp-wiki\.wikijump\.localhost\/forum\/t-42\/thread-title#post-91<\/link>/
+    /<title>Post &amp; &lt;title&gt;<\/title>\n\t\t\t<link>https:\/\/scp-wiki\.wikijump\.localhost\/forum\/t-42\/thread-title#post-91<\/link>/
   )
 })
 
@@ -211,6 +211,88 @@ test("thread RSS uses the observed page discussion channel title", () => {
     /<description>Posts in forum thread &quot;National Fog Safety Initiative&quot; of the site/
   )
   assert.match(xml, /#post-91<\/link>/)
+  assert.match(xml, /<title>Post &amp; &lt;title&gt;<\/title>/)
+})
+
+test("post RSS uses the forum permalink and the thread-feed empty title", () => {
+  const pageDiscussion = {
+    ...output.items[0],
+    forum_post_id: 9275943,
+    forum_thread_id: 17768232,
+    title: "",
+    thread_slug: "national-fog-safety-initiative",
+    page_slug: "scp-9506"
+  }
+  const threadFeed = {
+    ...output,
+    scope: "thread" as const,
+    forum_thread_id: 17768232,
+    forum_thread_title: "National Fog Safety Initiative",
+    items: [pageDiscussion]
+  }
+  const untitled = buildWikidotForumFeedXml(
+    "https://scp-wiki.wikijump.localhost/feed/forum/t-17768232.xml",
+    "posts",
+    threadFeed,
+    new Date("2026-10-07T16:54:02Z")
+  )
+
+  assert.match(
+    untitled,
+    /<title>\(no title\)<\/title>\n\t\t\t<link>https:\/\/scp-wiki\.wikijump\.localhost\/forum\/t-17768232\/national-fog-safety-initiative#post-9275943<\/link>/
+  )
+  assert.equal(untitled.includes("/scp-9506/comments/show"), false)
+
+  const titled = buildWikidotForumFeedXml(
+    "https://scp-wiki.wikijump.localhost/feed/forum/t-17768232.xml",
+    "posts",
+    {
+      ...threadFeed,
+      items: [{ ...pageDiscussion, title: "Kept title" }]
+    },
+    new Date("2026-10-07T16:54:02Z")
+  )
+  assert.match(
+    titled,
+    /<title>Kept title<\/title>\n\t\t\t<link>https:\/\/scp-wiki\.wikijump\.localhost\/forum\/t-17768232\/national-fog-safety-initiative#post-9275943<\/link>/
+  )
+  assert.equal(titled.includes("(no title)"), false)
+
+  const siteUntitled = buildWikidotForumFeedXml(
+    "https://scp-wiki.wikijump.localhost/feed/forum/posts.xml",
+    "posts",
+    { ...output, items: [pageDiscussion] },
+    new Date("2026-10-07T16:54:02Z")
+  )
+  assert.match(
+    siteUntitled,
+    /<title\/>\n\t\t\t<link>https:\/\/scp-wiki\.wikijump\.localhost\/forum\/t-17768232\/national-fog-safety-initiative#post-9275943<\/link>/
+  )
+  assert.equal(siteUntitled.includes("(no title)"), false)
+  assert.equal(siteUntitled.includes("/scp-9506/comments/show"), false)
+
+  const siteTitled = buildWikidotForumFeedXml(
+    "https://scp-wiki.wikijump.localhost/feed/forum/posts.xml",
+    "posts",
+    {
+      ...output,
+      items: [
+        {
+          ...output.items[0],
+          forum_post_id: 9277324,
+          forum_thread_id: 18551094,
+          title: "It's a +1 from me",
+          thread_slug: "scp-l098",
+          page_slug: "scp-l098"
+        }
+      ]
+    },
+    new Date("2026-10-07T16:54:02Z")
+  )
+  assert.match(
+    siteTitled,
+    /<title>It&#039;s a \+1 from me<\/title>\n\t\t\t<link>https:\/\/scp-wiki\.wikijump\.localhost\/forum\/t-18551094\/scp-l098#post-9277324<\/link>/
+  )
 })
 
 test("site RSS channel stays the observed site-wide pair", () => {

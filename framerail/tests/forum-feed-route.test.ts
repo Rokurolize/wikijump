@@ -105,6 +105,9 @@ test("forum posts feed serves RSS with the forum-posts channel", async () => {
   assert.match(body, /<title>Route test site - new forum posts<\/title>/u)
   assert.match(body, /<link>https?:\/\/[^<]+\/forum\/start<\/link>/u)
   assert.match(body, /<guid>http:\/\/[^<]+\/forum\/t-42#post-91<\/guid>/u)
+  assert.match(body, /<title>Post title<\/title>/u)
+  assert.match(body, /\/forum\/t-42\/thread-title#post-91<\/link>/u)
+  assert.equal(body.includes("comments/show"), false)
 })
 
 test("forum feed reports a typed 403 when the site forums are disabled", async () => {
@@ -180,6 +183,24 @@ test("category and thread feed scopes resolve the legacy Wikidot feed names", as
     assert.deepEqual(feedCalls, [scopedCase.call])
     assert.match(body, scopedCase.channel, scopedCase.path)
   }
+})
+
+test("a thread post feed keeps the forum permalink and the untitled literal", async () => {
+  feedOutput.items = [{ ...feedItem, title: "", page_slug: "scp-9506" }]
+  requestedScopeOutput = {
+    scope: "thread",
+    forum_thread_id: 42,
+    forum_thread_title: "Thread title"
+  }
+
+  const response = await fetch(`${baseUrl}/feed/forum/t-42.xml`, { headers: siteHeaders })
+  const body = await response.text()
+
+  assert.equal(response.status, 200)
+  assert.match(body, /<title>\(no title\)<\/title>/u)
+  assert.match(body, /\/forum\/t-42\/thread-title#post-91<\/link>/u)
+  assert.equal(body.includes("comments/show"), false)
+  assert.equal(body.includes("/scp-9506/"), false)
 })
 
 test("a hidden category or thread feed scope answers 404 like an unknown one", async () => {
