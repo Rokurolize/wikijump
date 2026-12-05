@@ -302,10 +302,16 @@ pub(in crate::services::render) fn parse_list_pages_order(
     let parts = value.split_whitespace().collect::<Vec<_>>();
     let (value, ascending) = match parts.as_slice() {
         [] => return Some(OrderBySelector::default()),
-        [value] => match value.strip_prefix('-') {
-            Some(value) => (value, false),
-            None => parse_wikidot_camel_case_order(value).unwrap_or((value, true)),
-        },
+        [value] => {
+            if let Some(value) = value.strip_prefix('-') {
+                (value, false)
+            } else if let Some(parsed) = parse_wikidot_camel_case_order(value) {
+                parsed
+            } else {
+                // Live Wikidot lists a bare `date` token newest-first.
+                (*value, !value.eq_ignore_ascii_case("date"))
+            }
+        }
         [value, direction] if direction.eq_ignore_ascii_case("asc") => (*value, true),
         [value, direction] if direction.eq_ignore_ascii_case("desc") => (*value, false),
         [value, first, second]

@@ -77,8 +77,17 @@ fn order_selector_matches_the_documented_forms() {
 
     let order = |value: &str| parse_list_pages_order(value).unwrap();
     for (value, property, ascending) in [
+        ("date", OrderProperty::CreatedAt, false),
+        ("Date", OrderProperty::CreatedAt, false),
+        ("date asc", OrderProperty::CreatedAt, true),
+        ("date desc", OrderProperty::CreatedAt, false),
+        ("-date", OrderProperty::CreatedAt, false),
+        ("dateCreated", OrderProperty::CreatedAt, true),
         ("dateCreatedDesc", OrderProperty::CreatedAt, false),
         ("dateCreatedAsc", OrderProperty::CreatedAt, true),
+        ("created_at", OrderProperty::CreatedAt, true),
+        ("created_at asc", OrderProperty::CreatedAt, true),
+        ("title", OrderProperty::Title, true),
         ("dateEditedDesc", OrderProperty::UpdatedAt, false),
         ("titleDesc", OrderProperty::Title, false),
         ("ratingDesc", OrderProperty::Score, false),
