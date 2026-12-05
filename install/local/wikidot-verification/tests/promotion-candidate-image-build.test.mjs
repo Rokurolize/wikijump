@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,6 +21,7 @@ import {
   deepwellTestOnlyModulePaths,
   deepwellDependencyImageTag,
   deepwellDependencyStageSource,
+  deepwellLeafArtifact,
   deepwellLeafArtifactKey,
   deepwellLeafStageSource,
   candidateImageTag,
@@ -502,6 +504,25 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   const finalCargoCleanIndex = dockerfile.indexOf("cargo clean --profile", sourceIndex);
   const finalCargoBuildIndex = dockerfile.indexOf("cargo build --profile", sourceIndex);
   assert.ok(finalCargoCleanIndex !== -1 && finalCargoCleanIndex < finalCargoBuildIndex);
+});
+
+test("deepwell leaf artifact resolves its binary input identity through the builder binding", async (t) => {
+  const root = await createDeepwellBinaryInputFixture(t);
+  const dockerfile = "FROM rust-base AS deepwell-deps\nFROM ${DEEPWELL_DEPS_IMAGE} AS rust\nRUN true\nFROM debian:trixie-slim\n";
+  await writeFixtureFile(root, "install/prod/deepwell/Dockerfile", dockerfile);
+  const dependencyImageId = `sha256:${"a".repeat(64)}`;
+  const cargoProfile = "standing";
+  const identity = await deepwellBinaryInputIdentity(root);
+  const artifact = await deepwellLeafArtifact(root, cargoProfile, dependencyImageId);
+  const leafStageHash = crypto.createHash("sha256").update(deepwellLeafStageSource(dockerfile)).digest("hex");
+  assert.equal(artifact.key, deepwellLeafArtifactKey({
+    binaryInputHash: identity,
+    dependencyImageId,
+    leafStageHash,
+    cargoProfile,
+  }));
+  assert.equal(artifact.binaryPath, path.join(artifact.cacheDir, artifact.key));
+  assert.equal(typeof artifact.hit, "boolean");
 });
 
 test("deepwell leaf artifact identity covers binary inputs dependency image leaf stage and profile", () => {
