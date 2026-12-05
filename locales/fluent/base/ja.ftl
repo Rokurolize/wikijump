@@ -14,6 +14,9 @@ message-loading = 読み込み中…
 # Shown when JavaScript is disabled in the browser.
 noscript-notice = 完全な機能を利用するには JavaScript が必要で、折りたたみなどの一部のコンテンツは JavaScript なしでは動作しません。
 
+# Shown after copying a forum post permalink.
+forum-post-permalink-copied = フォーラム投稿のリンクをクリップボードにコピーしました。
+
 goto-home = ホームページに移動
 
 goto-service = { -service-name }に移動

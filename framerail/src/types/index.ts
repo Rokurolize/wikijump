@@ -202,6 +202,7 @@ export interface Locales {
   "admin-audit.monitors-empty": string
   "message-loading": string
   "noscript-notice": string
+  "forum-post-permalink-copied": string
   "goto-home": string
   "goto-service": string
   "base-title": string

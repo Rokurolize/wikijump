@@ -14,6 +14,9 @@ message-loading = Loading...
 # Shown when JavaScript is disabled in the browser.
 noscript-notice = JavaScript is required for full functionality, and some content such as collapsibles will not work without it.
 
+# Shown after copying a forum post permalink.
+forum-post-permalink-copied = Copied post link to clipboard.
+
 goto-home = Go to home page
 
 goto-service = Go to { -service-name }

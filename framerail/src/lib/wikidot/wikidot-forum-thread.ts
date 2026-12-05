@@ -1,22 +1,58 @@
+import { toast } from "$lib/component/scripts/toasts.svelte"
+
 const THREAD_POSTS_MODULE = "forum/ForumViewThreadPostsModule"
 const THREAD_LISTENERS = "WIKIDOT.modules.ForumViewThreadModule.listeners"
 
 const POST_FOLD = /^togglePostFold\(event,([1-9][0-9]*)\)$/u
 const POST_OPTIONS = /^togglePostOptions\(event,([1-9][0-9]*)\)$/u
+const POST_PERMALINK = /showPermalink\(event,'([1-9][0-9]*)'\)$/u
 const UPDATE_LIST =
   /^WIKIDOT\.modules\.ForumViewThreadPostsModule\.listeners\.updateList\(([1-9][0-9]*)\)$/u
 
-export type ForumThreadParameters = { threadId: number | null | undefined }
+export type ForumThreadParameters = {
+  threadId: number | null | undefined
+  copiedMessage?: string
+}
 
 export const wikidotForumThread = (
   root: HTMLElement,
   parameters: ForumThreadParameters
 ) => {
   let threadId = parameters.threadId
+  let copiedMessage = parameters.copiedMessage ?? ""
 
   const showPosts = () => {
     const posts = root.querySelector("#thread-container-posts")
     if (posts instanceof HTMLElement) posts.style.display = "block"
+  }
+
+  const revealPermalinkFallback = (options: HTMLElement, url: string) => {
+    let input = options.querySelector<HTMLInputElement>("input.wj-forum-permalink-copy")
+    if (!input) {
+      input = options.ownerDocument.createElement("input")
+      input.type = "text"
+      input.readOnly = true
+      input.className = "wj-forum-permalink-copy"
+      options.append(input)
+    }
+    input.value = url
+    input.focus()
+    input.select()
+  }
+
+  const copyPermalink = async (link: Element, postId: string) => {
+    const options = root.querySelector(`#post-options-${postId}`)
+    const window = root.ownerDocument.defaultView
+    const href = link.getAttribute("href")
+    if (!(options instanceof HTMLElement) || !window || !href) return
+    const url = new URL(href, window.location.origin).href
+    try {
+      if (!window.navigator.clipboard?.writeText) throw new Error("clipboard unavailable")
+      await window.navigator.clipboard.writeText(url)
+      toast("success", copiedMessage)
+    } catch {
+      revealPermalinkFallback(options, url)
+    }
   }
 
   const togglePostOptions = (postId: string) => {
@@ -26,9 +62,10 @@ export const wikidotForumThread = (
     if (options.style.display !== "block") {
       options.innerHTML = template.innerHTML.replaceAll("%POST_ID%", postId)
       const permalink = root.querySelector("#post-options-permalink-template")
+      const permalinkHref = permalink?.textContent ?? ""
       for (const link of options.querySelectorAll("a")) {
-        if (link.innerHTML === "permalink" && permalink) {
-          link.setAttribute("href", `${permalink.innerHTML}${postId}`)
+        if (permalinkHref && POST_PERMALINK.test(link.getAttribute("onclick") ?? "")) {
+          link.setAttribute("href", `${permalinkHref}${postId}`)
         }
       }
       options.style.display = "block"
@@ -110,6 +147,13 @@ export const wikidotForumThread = (
     } else if ((match = POST_OPTIONS.exec(onclick))) {
       const postId = match[1]
       action = () => togglePostOptions(postId)
+    } else if ((match = POST_PERMALINK.exec(onclick))) {
+      const postId = match[1]
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation?.()
+      void copyPermalink(control, postId)
+      return
     } else if ((match = UPDATE_LIST.exec(onclick))) {
       const pageNo = match[1]
       action = () => updateList(pageNo)
@@ -127,6 +171,7 @@ export const wikidotForumThread = (
   return {
     update(nextParameters: ForumThreadParameters) {
       threadId = nextParameters.threadId
+      copiedMessage = nextParameters.copiedMessage ?? ""
       showPosts()
     },
     destroy() {

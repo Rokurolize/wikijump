@@ -1039,7 +1039,9 @@ export const handleSiteRpc = ({
           layout: "レイアウト",
           options: "オプション",
           parents: "親ページ",
-          vote: "評価"
+          vote: "評価",
+          "forum-post-permalink-copied":
+            "フォーラム投稿のリンクをクリップボードにコピーしました。"
         }
       : {
           delete: "Delete",
@@ -1049,7 +1051,8 @@ export const handleSiteRpc = ({
           layout: "Layout",
           options: "Options",
           parents: "Parents",
-          vote: "Vote"
+          vote: "Vote",
+          "forum-post-permalink-copied": "Copied post link to clipboard."
         }
     const pageActionLabels: Record<string, string> = isJapanese
       ? {
