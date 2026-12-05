@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { readFile } from "node:fs/promises"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
@@ -173,25 +172,59 @@ test("WatchersPane SSR keeps authenticated imported loading state free of roster
   assert.doesNotMatch(body, /Could not load watchers/u)
 })
 
-test("WatchersPane source keeps anonymous imported empty source-matched and authenticated imported-empty distinct", async () => {
-  const source = await readFile(
-    new URL("../src/routes/(app)/[slug]/[...extra]/WatchersPane.svelte", import.meta.url),
-    "utf8"
-  )
+test("WatchersPane anonymous imported-empty renders no watcher roster (matches whitespace-only module body)", () => {
+  const body = render(watchersPane, {
+    props: {
+      initialState: { status: "success", items: [] },
+      data: {
+        site: { site_id: 17 },
+        page: { page_id: 42, slug: "scp-3352", from_wikidot: true },
+        user_session: null,
+        wikidot_page_actions: { watchers: "Watchers" }
+      }
+    }
+  }).body
 
-  // Anonymous public imported pages with no visible watcher rows must match the
-  // observed WhoWatchesModule whitespace-only output (no identities/roster).
-  assert.match(
-    source,
-    /data\.page\?\.from_wikidot && !data\.user_session && state\.items\.length === 0/u
-  )
-  assert.match(source, /<WatchersList watchers=\{\[\]\} \/>/u)
+  assert.match(body, /<h1[^>]*class="page-watchers-header"[^>]*>Watchers<\/h1>/u)
+  assert.doesNotMatch(body, /page-watchers-list/u)
+  assert.doesNotMatch(body, /<li/u)
+  assert.doesNotMatch(body, /subscriptions were not imported/u)
+  assert.doesNotMatch(body, /printuser/u)
+})
 
-  // Authenticated/internal handling keeps the honest unavailable state for
-  // imported-empty (graph not imported) so the distinction is not collapsed.
-  assert.match(source, /state\.items\.length === 0 && data\.page\?\.from_wikidot/u)
-  assert.match(source, /wiki-page-watchers-unimported/u)
+test("WatchersPane authenticated imported-empty keeps unavailable state (not-imported/empty distinction preserved)", () => {
+  const body = render(watchersPane, {
+    props: {
+      initialState: { status: "success", items: [] },
+      data: {
+        site: { site_id: 17 },
+        page: { page_id: 42, slug: "scp-3352", from_wikidot: true },
+        user_session: { user: { user_id: 99 } },
+        wikidot_page_actions: { watchers: "Watchers" }
+      }
+    }
+  }).body
 
-  // Local-page genuine-empty still renders the real list.
-  assert.match(source, /<WatchersList watchers=\{state\.items\} \/>/u)
+  assert.match(body, /<h1[^>]*class="page-watchers-header"[^>]*>Watchers<\/h1>/u)
+  assert.match(body, /subscriptions were not imported/u)
+  assert.doesNotMatch(body, /page-watchers-list/u)
+})
+
+test("WatchersPane local-page genuine-empty renders an empty roster", () => {
+  const body = render(watchersPane, {
+    props: {
+      initialState: { status: "success", items: [] },
+      data: {
+        site: { site_id: 17 },
+        page: { page_id: 42, slug: "local-page", from_wikidot: false },
+        user_session: null,
+        wikidot_page_actions: { watchers: "Watchers" }
+      }
+    }
+  }).body
+
+  assert.match(body, /<h1[^>]*class="page-watchers-header"[^>]*>Watchers<\/h1>/u)
+  assert.match(body, /<ul[^>]*class="page-watchers-list"/u)
+  assert.doesNotMatch(body, /<li/u)
+  assert.doesNotMatch(body, /subscriptions were not imported/u)
 })

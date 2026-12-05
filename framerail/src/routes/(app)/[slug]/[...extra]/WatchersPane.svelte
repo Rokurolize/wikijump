@@ -15,13 +15,16 @@
 
   let {
     data,
-    onPaneReadStateChange
+    onPaneReadStateChange,
+    initialState
   }: PageProps & {
     onPaneReadStateChange?: (state: "loading" | "success" | "failure") => void
+    initialState?: WatchersState
   } = $props()
   const pageLayoutContext = getPageLayoutContext()
   let wikidot = $derived(pageLayoutContext.current === Layout.WIKIDOT)
-  let state = $state<WatchersState>({ status: "loading" })
+  // svelte-ignore state_referenced_locally
+  let state = $state<WatchersState>(initialState ?? { status: "loading" })
   let requestId = 0
   let requestController: AbortController | undefined
 
@@ -103,25 +106,8 @@
       </button>
     </p>
   {:else if data.page?.from_wikidot && !data.user_session && state.items.length === 0}
-    <!--
-      Anonymous public source evidence (WJ2172, scp-3352/scp-9506): the
-      watch/WhoWatchesModule response body was whitespace-only with no
-      watcher identity, count, scope label, privacy marker, pagination, or
-      "And even more" control. Match that observed output for imported
-      pages with no visible watcher rows by showing an empty roster (no
-      identities). The imported/not-imported distinction remains in data
-      (from_wikidot) and in the authenticated branch below; no provenance
-      or privacy state is invented.
-    -->
-    <WatchersList watchers={[]} />
+    <!-- WJ2172 live evidence (scp-3352/scp-9506): anonymous WhoWatchesModule body was whitespace-only. -->
   {:else if state.items.length === 0 && data.page?.from_wikidot}
-    <!--
-      Imported pages carry no subscription graph: their watch relations
-      were never imported, so an empty roster would falsely assert zero
-      subscriptions. For authenticated/internal handling keep the honest
-      unavailable state (issue #2172). Anonymous imported-empty is handled
-      above to match the captured source output.
-    -->
     <p>
       {data.internationalization?.["wiki-page-watchers-unimported"] ??
         "The watcher list for this imported page is unavailable because its subscriptions were not imported."}
