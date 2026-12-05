@@ -32,6 +32,7 @@ let render: any
 let recordPage: any
 let messageListComponent: any
 let composeFormComponent: any
+let messagesModule: any
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -64,6 +65,7 @@ before(async () => {
   ;({ default: composeFormComponent } = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/messages/ComposeForm.svelte"
   ))
+  messagesModule = await vite.ssrLoadModule("/src/lib/server/load/messages.ts")
 })
 
 after(async () => {
@@ -201,7 +203,8 @@ test("compose send resolves recipient names, creates a draft as the session user
   const send = calls.find(({ method }) => method === "message_draft_send")
   assert.deepEqual(send.params, {
     message_draft_id: "draft-fixture",
-    ip_address: "192.0.2.80"
+    ip_address: "192.0.2.80",
+    compose_key: null
   })
 })
 
@@ -432,6 +435,86 @@ test("repeated submits serialize send completion before a concurrent edit can lo
   assert.equal(createCalls.length, 1)
   assert.equal(editCalls.length, 0)
   assert.equal(sendCalls.length, 1)
+})
+
+test("restart replay with the same compose key converges on the durable sent record", async () => {
+  const draftId = "draft-restart-replay-fixture"
+  const recordId = "record-restart-replay-fixture"
+  const createCalls: any[] = []
+  const sendCalls: any[] = []
+  let draftExists = false
+  let sent = false
+
+  client.request = async (method: string, params: any) => {
+    if (method === "session_get") {
+      return { user_id: 41, session_token: "message-session" }
+    }
+    if (method === "user_get") {
+      return {
+        user_id: 42,
+        user_type: "regular",
+        name: "Recipient Fixture",
+        slug: "recipient-fixture"
+      }
+    }
+    if (method === "message_draft_create") {
+      createCalls.push(params)
+      if (sent) {
+        const error = Object.assign(new Error("Message draft was already sent"), {
+          code: 2030,
+          data: { extra: [{ record_id: recordId }] }
+        })
+        throw error
+      }
+      draftExists = true
+      return {
+        external_id: draftId,
+        user_id: params.user_id,
+        subject: params.subject,
+        reply_to: params.reply_to,
+        forwarded_from: null
+      }
+    }
+    if (method === "message_draft_send") {
+      sendCalls.push(params)
+      if (sent) {
+        return { external_id: recordId, sender_id: 41, subject: params.subject }
+      }
+      draftExists = false
+      sent = true
+      return { external_id: recordId, sender_id: 41, subject: "Hello" }
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const fields = {
+    recipients: "recipient-fixture",
+    subject: "Hello",
+    wikitext: "A private message",
+    replyTo: "",
+    locale: "en",
+    draftId: "",
+    composeKey: "restart-replay-compose-key"
+  }
+
+  await assert.rejects(
+    composeRoute.actions.send(actionEvent(fields)),
+    (error: any) => error?.status === 303 && error?.location === `/-/messages/${recordId}`
+  )
+
+  // Simulate Framerail process restart: in-memory compose session state is lost,
+  // but Deepwell durable state (record already sent for this compose key) remains.
+  messagesModule.resetComposeDraftSessionsForTest()
+
+  await assert.rejects(
+    composeRoute.actions.send(actionEvent(fields)),
+    (error: any) => error?.status === 303 && error?.location === `/-/messages/${recordId}`
+  )
+
+  assert.equal(sendCalls.length, 1)
+  assert.equal(createCalls.length, 2)
+  assert.equal(createCalls[0].compose_key, "restart-replay-compose-key")
+  assert.equal(createCalls[1].compose_key, "restart-replay-compose-key")
 })
 
 test("compose send surfaces a blocked recipient as a deterministic permission error", async () => {

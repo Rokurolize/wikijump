@@ -169,6 +169,7 @@ impl MessageService {
             wikitext,
             reply_to,
             forwarded_from,
+            compose_key,
         }: CreateMessageDraft,
     ) -> Result<MessageDraftModel> {
         info!("Creating message draft for user ID {user_id}");
@@ -188,6 +189,8 @@ impl MessageService {
         };
 
         validate_locale(&locale).or_raise(make_error)?;
+        let compose_key =
+            Self::normalize_compose_key(compose_key).or_raise(make_error)?;
 
         if let Some(record_id) = &reply_to {
             Self::check_message_access(ctx, record_id, user_id, "reply")
@@ -201,8 +204,29 @@ impl MessageService {
                 .or_raise(make_error)?;
         }
 
+        if let Some(compose_key) = compose_key.as_deref() {
+            if let Some(record) =
+                Self::get_sent_record_by_compose_key(ctx, user_id, compose_key)
+                    .await
+                    .or_raise(make_error)?
+            {
+                bail!(Error::new(
+                    "message draft was already sent",
+                    ErrorType::MessageDraftAlreadySent {
+                        record_id: record.external_id.clone(),
+                    },
+                ));
+            }
+            if let Some(draft) = Self::get_draft_by_compose_key(ctx, user_id, compose_key)
+                .await
+                .or_raise(make_error)?
+            {
+                return Ok(draft);
+            }
+        }
+
         let txn = ctx.transaction();
-        let draft = Self::draft_process(
+        let draft_model = Self::draft_process(
             ctx,
             DraftProcess {
                 is_update: false,
@@ -216,15 +240,55 @@ impl MessageService {
                 wikitext,
                 reply_to: Maybe::Set(reply_to),
                 forwarded_from: Maybe::Set(forwarded_from),
+                compose_key: Maybe::Set(compose_key.clone()),
             },
         )
         .await
-        .or_raise(make_error)?
-        .insert(txn)
-        .await
         .or_raise(make_error)?;
 
-        Ok(draft)
+        if compose_key.is_some() {
+            use sea_orm::TransactionTrait;
+            let save = txn.begin().await.or_raise(make_error)?;
+            match draft_model.insert(&save).await {
+                Ok(draft) => {
+                    save.commit().await.or_raise(make_error)?;
+                    Ok(draft)
+                }
+                Err(_) => {
+                    drop(save);
+                    if let Some(compose_key) = compose_key.as_deref() {
+                        if let Some(record) = Self::get_sent_record_by_compose_key(
+                            ctx,
+                            user_id,
+                            compose_key,
+                        )
+                        .await?
+                        {
+                            bail!(Error::new(
+                                "message draft was already sent",
+                                ErrorType::MessageDraftAlreadySent {
+                                    record_id: record.external_id.clone(),
+                                },
+                            ));
+                        }
+                        if let Some(existing) =
+                            Self::get_draft_by_compose_key(ctx, user_id, compose_key)
+                                .await?
+                        {
+                            return Ok(existing);
+                        }
+                    }
+                    Err(Error::new(
+                        format!("failed to create message draft for user ID {user_id}"),
+                        ErrorType::MessageDraft,
+                    )
+                    .into())
+                }
+            }
+        } else {
+            let draft = draft_model.insert(txn).await.or_raise(make_error)?;
+            Ok(draft)
+        }
     }
 
     pub async fn update_draft(
@@ -273,6 +337,7 @@ impl MessageService {
                 wikitext,
                 reply_to: Maybe::Unset,
                 forwarded_from: Maybe::Unset,
+                compose_key: Maybe::Unset,
             },
         )
         .await
@@ -298,6 +363,7 @@ impl MessageService {
             wikitext,
             reply_to,
             forwarded_from,
+            compose_key,
         }: DraftProcess,
     ) -> Result<message_draft::ActiveModel> {
         let make_error = || {
@@ -351,6 +417,7 @@ impl MessageService {
             compiled_generator: Set(compiled_generator),
             reply_to: reply_to.into_active_value(),
             forwarded_from: forwarded_from.into_active_value(),
+            compose_key: compose_key.into_active_value(),
             ..Default::default()
         })
     }
@@ -581,6 +648,18 @@ impl MessageService {
 
         let config = ctx.config();
         let draft = Self::get_draft(ctx, draft_id).await.or_raise(make_error)?;
+        if let Some(compose_key) = draft.compose_key.as_deref() {
+            if let Some(record) =
+                Self::get_sent_record_by_compose_key(ctx, draft.user_id, compose_key)
+                    .await
+                    .or_raise(make_error)?
+            {
+                return Ok(SendMessageOutput {
+                    message: record,
+                    content_flags: Vec::new(),
+                });
+            }
+        }
         let wikitext = TextService::get(ctx, &draft.wikitext_hash)
             .await
             .or_raise(make_error)?;
@@ -766,19 +845,52 @@ impl MessageService {
         };
 
         let model = message_record::ActiveModel {
-            external_id: Set(draft.external_id),
+            external_id: Set(draft.external_id.clone()),
             drafted_at: Set(draft.created_at),
             sender_id: Set(sender_id),
-            subject: Set(draft.subject),
-            wikitext_hash: Set(draft.wikitext_hash),
-            compiled_hash: Set(draft.compiled_hash),
+            subject: Set(draft.subject.clone()),
+            wikitext_hash: Set(draft.wikitext_hash.clone()),
+            compiled_hash: Set(draft.compiled_hash.clone()),
             compiled_at: Set(draft.compiled_at),
-            compiled_generator: Set(draft.compiled_generator),
-            reply_to: Set(draft.reply_to),
-            forwarded_from: Set(draft.forwarded_from),
+            compiled_generator: Set(draft.compiled_generator.clone()),
+            reply_to: Set(draft.reply_to.clone()),
+            forwarded_from: Set(draft.forwarded_from.clone()),
+            compose_key: Set(draft.compose_key.clone()),
             ..Default::default()
         };
-        let record_model = model.insert(txn).await.or_raise(make_error)?;
+        let record_model = if draft.compose_key.is_some() {
+            use sea_orm::TransactionTrait;
+            let save = txn.begin().await.or_raise(make_error)?;
+            match model.insert(&save).await {
+                Ok(record) => {
+                    save.commit().await.or_raise(make_error)?;
+                    record
+                }
+                Err(_) => {
+                    drop(save);
+                    if let Some(compose_key) = draft.compose_key.as_deref() {
+                        if let Some(record) = Self::get_sent_record_by_compose_key(
+                            ctx,
+                            sender_id,
+                            compose_key,
+                        )
+                        .await?
+                        {
+                            return Ok(SendMessageOutput {
+                                message: record,
+                                content_flags: Vec::new(),
+                            });
+                        }
+                    }
+                    bail!(Error::new(
+                        format!("failed to send message draft ID {draft_id}"),
+                        ErrorType::MessageDraft,
+                    ));
+                }
+            }
+        } else {
+            model.insert(txn).await.or_raise(make_error)?
+        };
 
         Self::delete_draft(ctx, record_id.clone())
             .await
@@ -916,6 +1028,81 @@ impl MessageService {
         let txn = ctx.transaction();
         let record = MessageRecord::find()
             .filter(message_record::Column::ExternalId.eq(record_id))
+            .one(txn)
+            .await
+            .or_raise(make_error)?;
+
+        Ok(record)
+    }
+
+    fn normalize_compose_key(compose_key: Option<String>) -> Result<Option<String>> {
+        let Some(compose_key) = compose_key else {
+            return Ok(None);
+        };
+        let is_valid = (8..=128).contains(&compose_key.len())
+            && compose_key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+        if !is_valid {
+            bail!(Error::new(
+                "message compose key is invalid",
+                ErrorType::BadRequest,
+            ));
+        }
+        Ok(Some(compose_key))
+    }
+
+    pub async fn get_draft_by_compose_key(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        compose_key: &str,
+    ) -> Result<Option<MessageDraftModel>> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to get message draft for user ID {} and compose key",
+                    user_id
+                ),
+                ErrorType::MessageDraft,
+            )
+        };
+
+        let txn = ctx.transaction();
+        let draft = MessageDraft::find()
+            .filter(
+                Condition::all()
+                    .add(message_draft::Column::UserId.eq(user_id))
+                    .add(message_draft::Column::ComposeKey.eq(compose_key)),
+            )
+            .one(txn)
+            .await
+            .or_raise(make_error)?;
+
+        Ok(draft)
+    }
+
+    pub async fn get_sent_record_by_compose_key(
+        ctx: &ServiceContext<'_>,
+        sender_id: i64,
+        compose_key: &str,
+    ) -> Result<Option<MessageRecordModel>> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to get sent message record for user ID {} and compose key",
+                    sender_id
+                ),
+                ErrorType::MessageRecord,
+            )
+        };
+
+        let txn = ctx.transaction();
+        let record = MessageRecord::find()
+            .filter(
+                Condition::all()
+                    .add(message_record::Column::SenderId.eq(sender_id))
+                    .add(message_record::Column::ComposeKey.eq(compose_key)),
+            )
             .one(txn)
             .await
             .or_raise(make_error)?;
@@ -1511,6 +1698,7 @@ struct DraftProcess {
     wikitext: String,
     reply_to: Maybe<Option<String>>,
     forwarded_from: Maybe<Option<String>>,
+    compose_key: Maybe<Option<String>>,
 }
 
 #[cfg(test)]

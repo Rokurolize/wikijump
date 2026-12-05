@@ -117,6 +117,9 @@ pub enum ErrorType {
     CustomDomainNotFound,
     MessageNotFound,
     MessageDraftNotFound,
+    MessageDraftAlreadySent {
+        record_id: String,
+    },
     BlobNotFound,
     TextNotFound,
     ForumGroupNotFound,
@@ -425,6 +428,7 @@ impl ErrorType {
             ErrorType::CustomDomainNotFound => 2013,
             ErrorType::MessageNotFound => 2014,
             ErrorType::MessageDraftNotFound => 2015,
+            ErrorType::MessageDraftAlreadySent { .. } => 2030,
             ErrorType::BlobNotFound => 2016,
             ErrorType::TextNotFound => 2017,
             ErrorType::ForumGroupNotFound => 2018,
@@ -653,6 +657,7 @@ impl ErrorType {
             ErrorType::CustomDomainNotFound => "Custom domain does not exist",
             ErrorType::MessageNotFound => "Message does not exist",
             ErrorType::MessageDraftNotFound => "Message draft does not exist",
+            ErrorType::MessageDraftAlreadySent { .. } => "Message draft was already sent",
             ErrorType::BlobNotFound => "Blob item does not exist",
             ErrorType::TextNotFound => "Text item does not exist",
             ErrorType::ForumGroupNotFound => "Forum group does not exist",
@@ -970,6 +975,9 @@ impl ErrorType {
                 "role_id": role_id,
                 "parent_role_id": parent_role_id,
             }),
+            ErrorType::MessageDraftAlreadySent { record_id } => json!({
+                "record_id": record_id,
+            }),
             _ => json!(null),
         }
     }
@@ -1069,6 +1077,12 @@ mod tests {
             (ErrorType::CustomDomainNotFound, 2013),
             (ErrorType::MessageNotFound, 2014),
             (ErrorType::MessageDraftNotFound, 2015),
+            (
+                ErrorType::MessageDraftAlreadySent {
+                    record_id: String::from("record-id"),
+                },
+                2030,
+            ),
             (ErrorType::BlobNotFound, 2016),
             (ErrorType::TextNotFound, 2017),
             (ErrorType::ForumGroupNotFound, 2018),

@@ -31,7 +31,8 @@ import {
   DEEPWELL_SITE_NOT_FOUND,
   isMessageNotFoundError,
   isRateLimitedError,
-  isUserBlockedUserError
+  isUserBlockedUserError,
+  messageDraftAlreadySentRecordId
 } from "$lib/server/deepwell/public-error"
 import { translate } from "$lib/server/deepwell/translate"
 import { fail, redirect } from "@sveltejs/kit"
@@ -260,6 +261,12 @@ const composeDraftSessionKey = (sessionToken: string, composeKey: string) =>
     ? createHash("sha256").update(`${sessionToken}\0${composeKey}`).digest("hex")
     : null
 
+export function resetComposeDraftSessionsForTest() {
+  composeDraftSessions.clear()
+}
+
+const alreadySentRecordId = (error: unknown) => messageDraftAlreadySentRecordId(error)
+
 function composeDraftSession(key: string) {
   const existing = composeDraftSessions.get(key)
   if (existing) return existing
@@ -426,19 +433,40 @@ async function prepareDraft(
     const createInput = {
       userId: session.user_id,
       replyTo: input.replyTo,
+      composeKey: input.composeKey || null,
       ...draftInput
     }
     if (!composeSession) {
-      const draft = await messageDraftCreate(createInput, context)
-      return { draft, values }
+      try {
+        const draft = await messageDraftCreate(createInput, context)
+        return { draft, values }
+      } catch (error) {
+        const recordId = alreadySentRecordId(error)
+        if (recordId) {
+          return { sentRecordId: recordId, values }
+        }
+        throw error
+      }
     }
 
-    const draft = composeSession.draftId
-      ? await messageDraftEdit(
-          { draftId: composeSession.draftId, ...draftInput },
-          context
-        )
-      : await messageDraftCreate(createInput, context)
+    let draft
+    if (composeSession.draftId) {
+      draft = await messageDraftEdit(
+        { draftId: composeSession.draftId, ...draftInput },
+        context
+      )
+    } else {
+      try {
+        draft = await messageDraftCreate(createInput, context)
+      } catch (error) {
+        const recordId = alreadySentRecordId(error)
+        if (recordId) {
+          composeSession.sentRecordId = recordId
+          return { sentRecordId: recordId, values }
+        }
+        throw error
+      }
+    }
     composeSession.draftId = draft.external_id
     return { draft, values }
   } catch (error) {
@@ -480,7 +508,8 @@ export async function messageSendDraftAction(event: RequestEvent) {
       record = await messageDraftSend(
         prepared.draft.external_id,
         event.getClientAddress(),
-        getRequestContext(event.locals)
+        getRequestContext(event.locals),
+        input.composeKey || null
       )
       if (composeSession) composeSession.sentRecordId = record.external_id
     } catch (error) {

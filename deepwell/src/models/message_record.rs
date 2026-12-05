@@ -27,6 +27,8 @@ pub struct Model {
     pub reply_to: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub forwarded_from: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub compose_key: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
