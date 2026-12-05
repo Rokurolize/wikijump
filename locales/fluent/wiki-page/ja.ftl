@@ -154,6 +154,9 @@ wiki-page-revision-diff = バージョンを比較
   .loading = 比較を読み込み中…
   .no-changes = 差分がありません。
   .unavailable = 比較できるページリビジョンが2つありません
+  .show-unchanged = 未変更の { $count } 行を表示
+  .show-full = 全体の差分を表示
+  .show-changes-only = 変更のみ表示
 
 wiki-page-revision-number = リビジョン番号
 

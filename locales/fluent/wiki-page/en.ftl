@@ -63,6 +63,9 @@ wiki-page-revision-diff = Compare revisions
   .loading = Loading comparison…
   .no-changes = No differences.
   .unavailable = There are not two page revisions available to compare
+  .show-unchanged = Show { $count } unchanged lines
+  .show-full = Show full diff
+  .show-changes-only = Show changes only
 
 wiki-page-revision-view-unavailable = Historical page snapshot unavailable
 

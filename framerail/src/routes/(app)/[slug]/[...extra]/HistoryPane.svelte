@@ -8,6 +8,13 @@
     defaultHistoryComparePair,
     isComparableHistoryRevision
   } from "$lib/history-compare-defaults"
+  import {
+    buildRevisionDiffView,
+    formatRevisionDiffGapLabel,
+    INITIAL_REVISION_DIFF_MODE,
+    revisionDiffHasGaps,
+    type RevisionDiffMode
+  } from "$lib/revision-diff-hunks"
 
   import { Layout } from "$lib/types"
   import {
@@ -21,7 +28,7 @@
     wikidotRevisionSourceHtml
   } from "$lib/wikidot-history-contract"
   import { onDestroy, tick } from "svelte"
-  import { SvelteMap } from "svelte/reactivity"
+  import { SvelteMap, SvelteSet } from "svelte/reactivity"
 
   import type { PageProps } from "./$types"
   import type {
@@ -97,6 +104,8 @@
   )
   let revisionDiff = $state<Optional<PageRevisionDiffOutput>>(undefined)
   let revisionDiffLoading = $state(false)
+  let revisionDiffMode = $state<RevisionDiffMode>(INITIAL_REVISION_DIFF_MODE)
+  const revisionDiffExpandedGaps = new SvelteSet<number>()
   let revisionDiffCompareButton = $state<HTMLButtonElement | undefined>(undefined)
   let revisionDiffRequestId = 0
   let revisionRequestId = 0
@@ -251,6 +260,8 @@
         }
       } else if (result.type === "success") {
         revisionDiff = result.data?.res
+        revisionDiffMode = INITIAL_REVISION_DIFF_MODE
+        revisionDiffExpandedGaps.clear()
       }
     } finally {
       if (requestId === revisionDiffRequestId) {
@@ -267,7 +278,41 @@
     revisionDiffRequestId += 1
     revisionDiff = undefined
     revisionDiffLoading = false
+    revisionDiffMode = INITIAL_REVISION_DIFF_MODE
+    revisionDiffExpandedGaps.clear()
   }
+
+  function toggleRevisionDiffMode() {
+    revisionDiffMode = revisionDiffMode === "full" ? "changes" : "full"
+    revisionDiffExpandedGaps.clear()
+  }
+
+  function expandRevisionDiffGap(start: number) {
+    revisionDiffExpandedGaps.add(start)
+  }
+
+  function revisionDiffGapLabel(count: number) {
+    return formatRevisionDiffGapLabel(
+      historyInternationalization(
+        "wiki-page-revision-diff.show-unchanged",
+        "Show {count} unchanged lines"
+      ),
+      count
+    )
+  }
+
+  let revisionDiffHasCollapsibleGaps = $derived(
+    revisionDiff ? revisionDiffHasGaps(revisionDiff.lines) : false
+  )
+  let revisionDiffView = $derived(
+    revisionDiff
+      ? buildRevisionDiffView(
+          revisionDiff.lines,
+          revisionDiffMode,
+          revisionDiffExpandedGaps
+        )
+      : []
+  )
 
   function swapRevisionDiff() {
     const previousFrom = fromRevisionNumber
@@ -877,6 +922,17 @@
           ? data.internationalization?.["wiki-page-revision-diff.loading"]
           : data.internationalization?.["wiki-page-revision-diff.compare"]}
       </button>
+      {#if revisionDiffHasCollapsibleGaps}
+        <button
+          class="action-button clickable revision-diff-mode"
+          onclick={toggleRevisionDiffMode}
+          type="button"
+        >
+          {revisionDiffMode === "full"
+            ? data.internationalization?.["wiki-page-revision-diff.show-changes-only"]
+            : data.internationalization?.["wiki-page-revision-diff.show-full"]}
+        </button>
+      {/if}
     </div>
     {#if !comparePairValid}
       <p class="revision-diff-unavailable">{compareUnavailableLabel()}</p>
@@ -887,17 +943,25 @@
       {:else}
         <pre
           class="revision-diff"
-          aria-live="polite">{#each revisionDiff.lines as line, lineIndex (lineIndex)}<span
-              class="revision-diff-line"
-              class:added={line.kind === "added"}
-              class:removed={line.kind === "removed"}
-              class:unchanged={line.kind === "unchanged"}
-              >{line.kind === "added"
-                ? "+"
-                : line.kind === "removed"
-                  ? "-"
-                  : " "}{line.text}&#10;</span
-            >{/each}</pre>
+          aria-live="polite">{#each revisionDiffView as segment (segment.type === "gap" ? `gap-${segment.start}` : `line-${segment.index}`)}{#if segment.type === "gap"}<span
+                class="revision-diff-gap"
+                ><button
+                  class="revision-diff-gap-expand clickable"
+                  onclick={() => expandRevisionDiffGap(segment.start)}
+                  type="button"
+                  >{revisionDiffGapLabel(segment.end - segment.start)}</button
+                >&#10;</span
+              >{:else}{@const line = revisionDiff.lines[segment.index]}<span
+                class="revision-diff-line"
+                class:added={line.kind === "added"}
+                class:removed={line.kind === "removed"}
+                class:unchanged={line.kind === "unchanged"}
+                >{line.kind === "added"
+                  ? "+"
+                  : line.kind === "removed"
+                    ? "-"
+                    : " "}{line.text}&#10;</span
+              >{/if}{/each}</pre>
       {/if}
     {/if}
   </section>
@@ -946,6 +1010,20 @@
 
     .revision-diff-line {
       display: block;
+    }
+
+    .revision-diff-gap {
+      display: block;
+    }
+
+    .revision-diff-gap-expand {
+      padding: 0 0.5em;
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      background: rgb(240 240 240);
+      border: 1px solid rgb(190 190 190);
+      border-radius: 0.25em;
     }
 
     .added {
