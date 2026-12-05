@@ -319,7 +319,7 @@ export function buildMirrorReconciliationPlan(input) {
 
   const nonCorpusStandingRows = Object.values(buckets).reduce((sum, rows) => sum + rows.length, 0);
 
-  const measuredExactInventoryMatch = computeMeasuredScpWikiInventoryMatch({
+  const measuredScpWiki6000006InventoryMatch = matchesMeasuredScpWiki6000006InventoryInvariants({
     site_id: siteId,
     source_site: sourceSite,
     standing_pages: standingRows,
@@ -329,7 +329,7 @@ export function buildMirrorReconciliationPlan(input) {
   return {
     label: NO_MUTATION_LABEL,
     mutation_performed: false,
-    measured_exact_inventory_match: measuredExactInventoryMatch,
+    matches_measured_scp_wiki_6000006_inventory_invariants: measuredScpWiki6000006InventoryMatch,
     inputs: {
       site_id: siteId,
       source_site: sourceSite,
@@ -360,26 +360,54 @@ export function buildMirrorReconciliationPlan(input) {
   };
 }
 
-export function computeMeasuredScpWikiInventoryMatch(input) {
+const MEASURED_SCP_WIKI_INVENTORY_INVARIANTS = Object.freeze({
+  standing_live_row_count: 25255,
+  corpus_inventory_count: 25534,
+  corpus_active_count: 25435,
+  corpus_deleted_count: 10,
+  corpus_missing_current_count: 89,
+  non_corpus_standing_row_count: 374,
+  corpus_active_missing_from_standing_count: 653,
+  corpus_deleted_still_live_on_standing_count: 10,
+});
+
+export function matchesMeasuredScpWiki6000006InventoryInvariants(input) {
   const siteId = input.site_id;
   const sourceSite = typeof input.source_site === 'string' ? input.source_site.normalize('NFC').trim().toLowerCase() : input.source_site;
   if (siteId !== MEASURED_SCP_WIKI_SITE_ID) return false;
   if (sourceSite !== MEASURED_SCP_WIKI_SOURCE_SITE) return false;
   const standingRows = readStandingRows(input.standing_pages);
   const corpusRows = readCorpusRows(input.corpus_pages);
+  if (standingRows.length !== MEASURED_SCP_WIKI_INVENTORY_INVARIANTS.standing_live_row_count) return false;
+  if (corpusRows.length !== MEASURED_SCP_WIKI_INVENTORY_INVARIANTS.corpus_inventory_count) return false;
+
+  const corpusActiveCount = corpusRows.filter((row) => row.status === 'active').length;
+  const corpusDeletedCount = corpusRows.filter((row) => row.status === 'deleted').length;
+  const corpusMissingCurrentCount = corpusRows.filter((row) => row.status === 'missing_current').length;
+  if (corpusActiveCount !== MEASURED_SCP_WIKI_INVENTORY_INVARIANTS.corpus_active_count) return false;
+  if (corpusDeletedCount !== MEASURED_SCP_WIKI_INVENTORY_INVARIANTS.corpus_deleted_count) return false;
+  if (corpusMissingCurrentCount !== MEASURED_SCP_WIKI_INVENTORY_INVARIANTS.corpus_missing_current_count) return false;
+
   const corpus = indexCorpusRows(corpusRows);
-  const candidates = standingRows
-    .filter((row) => !corpus.bySlug.has(row.slug))
+  const standingSlugs = new Set(standingRows.map((row) => row.slug));
+
+  const nonCorpusStandingRows = standingRows.filter((row) => !corpus.bySlug.has(row.slug));
+  if (nonCorpusStandingRows.length !== MEASURED_SCP_WIKI_INVENTORY_INVARIANTS.non_corpus_standing_row_count) return false;
+
+  const corpusActiveMissing = corpusRows.filter((row) => row.status === 'active' && !standingSlugs.has(row.slug));
+  if (corpusActiveMissing.length !== MEASURED_SCP_WIKI_INVENTORY_INVARIANTS.corpus_active_missing_from_standing_count) return false;
+
+  const corpusDeletedStillLive = corpusRows.filter((row) => row.status === 'deleted' && standingSlugs.has(row.slug));
+  if (corpusDeletedStillLive.length !== MEASURED_SCP_WIKI_INVENTORY_INVARIANTS.corpus_deleted_still_live_on_standing_count) return false;
+
+  const nativeNoSnapshotCandidates = nonCorpusStandingRows
     .filter((row) => !row.from_wikidot && !row.source_entity_id && !row.source_site)
     .map((row) => row.slug)
     .sort((a, b) => a.localeCompare(b));
   const measured = [...MEASURED_SCP_WIKI_DECLARED_EXTRA_CANDIDATES];
-  return sameStringArray(candidates, measured);
+  return sameStringArray(nativeNoSnapshotCandidates, measured);
 }
 
-export function isExactMeasuredScpWikiInventory(plan) {
-  return plan.measured_exact_inventory_match === true;
-}
 
 function normalizeOptionalPin(value) {
   if (value === undefined || value === null || value === '') return null;
@@ -414,11 +442,11 @@ export function buildMirrorScopeSetDraft(plan, options = {}) {
   let declaredExtras = explicitDeclaredExtras;
   let declaredExtrasSource = 'explicit-operator-input';
   if (declaredExtras === null) {
-    if (isExactMeasuredScpWikiInventory(plan)) {
+    if (plan.matches_measured_scp_wiki_6000006_inventory_invariants === true) {
       declaredExtras = [...MEASURED_SCP_WIKI_DECLARED_EXTRA_CANDIDATES];
-      declaredExtrasSource = 'measured-scp-wiki-6000006-native-no-snapshot-candidates';
+      declaredExtrasSource = 'measured-scp-wiki-6000006-inventory-invariants';
     } else {
-      fail('declared_extras require explicit operator input unless the input represents the exact measured scp-wiki/site-6000006 inventory');
+      fail('declared_extras require explicit operator input unless the input matches the measured scp-wiki/site-6000006 inventory invariants');
     }
   }
 
@@ -436,6 +464,6 @@ export function buildMirrorScopeSetDraft(plan, options = {}) {
     },
     declared_extras_source: declaredExtrasSource,
     consumed_slugs_source: consumedSlugsSource,
-    measured_exact_inventory_match: isExactMeasuredScpWikiInventory(plan),
+    matches_measured_scp_wiki_6000006_inventory_invariants: plan.matches_measured_scp_wiki_6000006_inventory_invariants === true,
   };
 }

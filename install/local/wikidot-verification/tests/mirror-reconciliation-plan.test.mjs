@@ -11,6 +11,7 @@ import {
   NO_MUTATION_LABEL,
   buildMirrorReconciliationPlan,
   buildMirrorScopeSetDraft,
+  matchesMeasuredScpWiki6000006InventoryInvariants,
 } from '../src/mirror-reconciliation-plan.mjs';
 import { main, parseArgs } from '../scripts/plan-mirror-reconciliation.mjs';
 
@@ -46,7 +47,7 @@ test('classifies every measured bucket deterministically and labels no mutation'
 
   assert.equal(plan.label, NO_MUTATION_LABEL);
   assert.equal(plan.mutation_performed, false);
-  assert.equal(plan.measured_exact_inventory_match, false);
+  assert.equal(plan.matches_measured_scp_wiki_6000006_inventory_invariants, false);
 
   assert.deepEqual(plan.buckets.declared_extra_candidates, [
     {
@@ -191,7 +192,101 @@ test('malformed input fails closed', () => {
   }), /deleted; provide only live standing rows/);
 });
 
-test('draft auto-fills 25 declared extras only for the exact measured scp-wiki/site-6000006 inventory', () => {
+function buildMeasuredScpWiki6000006Inventory() {
+  const standing_pages = [];
+  const corpus_pages = [];
+
+  const makeCorpus = (index, status) => ({
+    slug: `corpus-${status}-${String(index).padStart(5, '0')}`,
+    entity_id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    status,
+  });
+
+  // 10 deleted corpus rows, all still live on Standing.
+  for (let i = 0; i < 10; i += 1) {
+    const row = makeCorpus(i, 'deleted');
+    corpus_pages.push(row);
+    standing_pages.push({
+      slug: row.slug,
+      from_wikidot: true,
+      deleted: false,
+      source_site: MEASURED_SCP_WIKI_SOURCE_SITE,
+      source_entity_id: row.entity_id,
+      source_fullname: row.slug,
+    });
+  }
+
+  // 89 missing_current corpus rows, all present on Standing.
+  for (let i = 10; i < 99; i += 1) {
+    const row = makeCorpus(i, 'missing_current');
+    corpus_pages.push(row);
+    standing_pages.push({
+      slug: row.slug,
+      from_wikidot: true,
+      deleted: false,
+      source_site: MEASURED_SCP_WIKI_SOURCE_SITE,
+      source_entity_id: row.entity_id,
+      source_fullname: row.slug,
+    });
+  }
+
+  // 25435 active corpus rows: 653 missing from Standing, 24782 present.
+  for (let i = 99; i < 25534; i += 1) {
+    const row = makeCorpus(i, 'active');
+    corpus_pages.push(row);
+    const activeIndex = i - 99;
+    if (activeIndex >= 653) {
+      standing_pages.push({
+        slug: row.slug,
+        from_wikidot: true,
+        deleted: false,
+        source_site: MEASURED_SCP_WIKI_SOURCE_SITE,
+        source_entity_id: row.entity_id,
+        source_fullname: row.slug,
+      });
+    }
+  }
+
+  // 25 measured native no-snapshot non-corpus rows.
+  for (const slug of MEASURED_SCP_WIKI_DECLARED_EXTRA_CANDIDATES) {
+    standing_pages.push({
+      slug,
+      from_wikidot: false,
+      deleted: false,
+      source_site: null,
+      source_entity_id: null,
+      source_fullname: null,
+    });
+  }
+
+  // 349 additional non-corpus standing rows to reach the measured 374 non-corpus total.
+  for (let i = 0; i < 349; i += 1) {
+    standing_pages.push({
+      slug: `non-corpus-foreign-${String(i).padStart(4, '0')}`,
+      from_wikidot: true,
+      deleted: false,
+      source_site: `foreign-source-${i % 3}`,
+      source_entity_id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+      source_fullname: `non-corpus-foreign-${String(i).padStart(4, '0')}`,
+    });
+  }
+
+  // Sanity guards for the synthetic fixture shape.
+  assert.equal(standing_pages.length, 25255);
+  assert.equal(corpus_pages.length, 25534);
+  assert.equal(corpus_pages.filter((row) => row.status === 'active').length, 25435);
+  assert.equal(corpus_pages.filter((row) => row.status === 'deleted').length, 10);
+  assert.equal(corpus_pages.filter((row) => row.status === 'missing_current').length, 89);
+
+  return {
+    site_id: MEASURED_SCP_WIKI_SITE_ID,
+    source_site: MEASURED_SCP_WIKI_SOURCE_SITE,
+    standing_pages,
+    corpus_pages,
+  };
+}
+
+test('25 native rows plus empty corpus does not match measured scp-wiki/site-6000006 inventory invariants', () => {
   const standing_pages = MEASURED_SCP_WIKI_DECLARED_EXTRA_CANDIDATES.map((slug) => ({
     slug,
     from_wikidot: false,
@@ -200,30 +295,50 @@ test('draft auto-fills 25 declared extras only for the exact measured scp-wiki/s
     source_entity_id: null,
     source_fullname: null,
   }));
-  const plan = buildMirrorReconciliationPlan({
+  const input = {
     site_id: MEASURED_SCP_WIKI_SITE_ID,
     source_site: MEASURED_SCP_WIKI_SOURCE_SITE,
     standing_pages,
     corpus_pages: [],
-  });
+  };
 
-  assert.equal(plan.measured_exact_inventory_match, true);
+  assert.equal(matchesMeasuredScpWiki6000006InventoryInvariants(input), false);
+  const plan = buildMirrorReconciliationPlan(input);
+  assert.equal(plan.matches_measured_scp_wiki_6000006_inventory_invariants, false);
+  assert.throws(
+    () => buildMirrorScopeSetDraft(plan, { scope: 'full', source_pin: null, inventoried_source_count: 25534 }),
+    /declared_extras require explicit operator input unless the input matches the measured scp-wiki\/site-6000006 inventory invariants/,
+  );
+});
+
+test('draft auto-fills 25 declared extras only when measured scp-wiki/site-6000006 inventory invariants match', () => {
+  const input = buildMeasuredScpWiki6000006Inventory();
+  assert.equal(matchesMeasuredScpWiki6000006InventoryInvariants(input), true);
+
+  const plan = buildMirrorReconciliationPlan(input);
+  assert.equal(plan.matches_measured_scp_wiki_6000006_inventory_invariants, true);
+  assert.equal(plan.summary.non_corpus_standing_row_count, 374);
+  assert.equal(plan.summary.corpus_active_missing_from_standing_count, 653);
+  assert.equal(plan.summary.corpus_deleted_still_live_on_standing_count, 10);
+
   const draft = buildMirrorScopeSetDraft(plan, {
     scope: 'full',
     source_pin: null,
     inventoried_source_count: 25534,
   });
   assert.deepEqual(draft.payload.declared_extras, [...MEASURED_SCP_WIKI_DECLARED_EXTRA_CANDIDATES]);
-  assert.equal(draft.declared_extras_source, 'measured-scp-wiki-6000006-native-no-snapshot-candidates');
+  assert.equal(draft.declared_extras_source, 'measured-scp-wiki-6000006-inventory-invariants');
   assert.deepEqual(draft.payload.consumed_slugs, []);
   assert.equal(draft.payload.site_id, MEASURED_SCP_WIKI_SITE_ID);
+  assert.equal(draft.matches_measured_scp_wiki_6000006_inventory_invariants, true);
 });
 
 test('draft requires explicit declared extras when inventory is not the exact measured scp-wiki/site-6000006 set', () => {
   const plan = buildMirrorReconciliationPlan(baseInput());
+  assert.equal(plan.matches_measured_scp_wiki_6000006_inventory_invariants, false);
   assert.throws(
     () => buildMirrorScopeSetDraft(plan, { scope: 'full', source_pin: null, inventoried_source_count: 1 }),
-    /declared_extras require explicit operator input/,
+    /declared_extras require explicit operator input unless the input matches the measured scp-wiki\/site-6000006 inventory invariants/,
   );
 
   const explicit = buildMirrorScopeSetDraft(plan, {
@@ -236,6 +351,7 @@ test('draft requires explicit declared extras when inventory is not the exact me
   assert.deepEqual(explicit.payload.declared_extras, ['native-extra']);
   assert.equal(explicit.declared_extras_source, 'explicit-operator-input');
   assert.equal(explicit.payload.scope, 'partial');
+  assert.equal(explicit.matches_measured_scp_wiki_6000006_inventory_invariants, false);
 });
 
 test('CLI emits deterministic no-mutation JSON plan with proposed draft', async () => {
