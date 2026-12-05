@@ -1375,6 +1375,8 @@ fn parses_wikidot_camel_case_list_pages_order_argument() {
         ("votes desc", OrderProperty::Votes, false),
         ("revisions desc", OrderProperty::Revisions, false),
         ("comments desc", OrderProperty::Comments, false),
+        ("date", OrderProperty::CreatedAt, false),
+        ("created_at", OrderProperty::CreatedAt, true),
         ("created_at desc desc", OrderProperty::CreatedAt, true),
         ("created_at asc", OrderProperty::CreatedAt, true),
         ("unknown", OrderProperty::CreatedAt, false),

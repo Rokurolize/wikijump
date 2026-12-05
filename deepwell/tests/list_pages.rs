@@ -849,6 +849,90 @@ async fn listpages_title_order_is_case_insensitive() {
 }
 
 #[tokio::test]
+async fn bare_date_order_listpages_lists_newest_page_first() {
+    const CATEGORY: &str = "date-order-bare";
+    const OLDER_SLUG: &str = "date-order-bare:alpha";
+    const NEWER_SLUG: &str = "date-order-bare:zulu";
+    const OLDER_TITLE: &str = "Date Order Alpha";
+    const NEWER_TITLE: &str = "Date Order Zulu";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+
+    for (slug, title, created_at) in [
+        (OLDER_SLUG, OLDER_TITLE, "2008-07-19T22:37:00Z"),
+        (NEWER_SLUG, NEWER_TITLE, "2026-12-05T18:26:00Z"),
+    ] {
+        runner.set_request_context(RequestContext {
+            session: None,
+            user_id: Some(ADMIN_USER_ID),
+            site_id: Some(site_id),
+            page_reference: Some(Reference::Slug(slug.into())),
+        });
+        let page = run_endpoint!(
+            runner,
+            page_create,
+            json!({
+                "site_id": site_id,
+                "wikitext": "Bare date order fixture.",
+                "title": title,
+                "alt_title": null,
+                "slug": slug,
+                "layout": "wikidot",
+                "revision_comments": "bare date ListPages order fixture",
+                "user_id": ADMIN_USER_ID,
+                "bypass_filter": true,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        set_page_created_at(&runner, page.page_id, created_at).await;
+    }
+
+    let html = RenderService::render_wikidot_page_preview(
+        runner.context(),
+        site_id,
+        "Bare date order",
+        format!(
+            "[[module ListPages category=\"{CATEGORY}\" order=\"date\" \
+             separate=\"no\"]]\nDATE %%title%%\n[[/module]]\n\
+             [[module ListPages category=\"{CATEGORY}\" order=\"created_at asc\" \
+             separate=\"no\"]]\nASC %%title%%\n[[/module]]\n\
+             [[module ListPages category=\"{CATEGORY}\" order=\"title\" \
+             separate=\"no\"]]\nTITLE %%title%%\n[[/module]]",
+        ),
+    )
+    .await
+    .expect("bare date ListPages preview should render")
+    .html_output
+    .body;
+
+    let row = |marker: &str| {
+        html.find(marker)
+            .unwrap_or_else(|| panic!("{marker} row should render:\n{html}"))
+    };
+    assert!(
+        row(&format!("DATE {NEWER_TITLE}")) < row(&format!("DATE {OLDER_TITLE}")),
+        "live Wikidot lists a bare order=\"date\" module newest-first:\n{html}",
+    );
+    assert!(
+        row(&format!("ASC {OLDER_TITLE}")) < row(&format!("ASC {NEWER_TITLE}")),
+        "explicit created_at asc stays oldest-first:\n{html}",
+    );
+    assert!(
+        row(&format!("TITLE {OLDER_TITLE}")) < row(&format!("TITLE {NEWER_TITLE}")),
+        "title order stays alphabetical:\n{html}",
+    );
+    assert!(
+        !html.contains("[[module ListPages"),
+        "the date, created_at, and title modules should render:\n{html}",
+    );
+
+    runner.teardown().await;
+}
+
+#[tokio::test]
 async fn linked_listpages_values_keep_authored_row_block_syntax() {
     const TARGET_SLUG: &str = "listpages-linked-block-row-target";
 
