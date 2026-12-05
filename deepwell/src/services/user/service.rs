@@ -804,15 +804,24 @@ impl UserService {
             }
 
             if let Reference::Slug(slug) = &reference {
-                let wikidot_user = WikidotUser::find()
+                let mut wikidot_users = WikidotUser::find()
                     .filter(
                         Condition::all()
                             .add(wikidot_user::Column::Slug.eq(slug.as_ref()))
                             .add(wikidot_user::Column::IsDeleted.eq(false)),
                     )
-                    .one(txn)
+                    .limit(2)
+                    .all(txn)
                     .await
                     .or_raise(make_error)?;
+                let wikidot_user = match wikidot_users.len() {
+                    0 => None,
+                    1 => wikidot_users.pop(),
+                    _ => {
+                        error!("Multiple non-deleted Wikidot users share a slug, refusing ambiguous resolution");
+                        return Err(make_error().into());
+                    }
+                };
                 if wikidot_user.is_some() {
                     return Ok(wikidot_user.map(|user| User::Wikidot(Box::new(user))));
                 }
@@ -837,15 +846,26 @@ impl UserService {
                     .or_raise(make_error)?,
             },
 
-            Reference::Slug(slug) => WikidotUser::find()
-                .filter(
-                    Condition::all()
-                        .add(wikidot_user::Column::Slug.eq(slug.as_ref()))
-                        .add(wikidot_user::Column::IsDeleted.eq(false)),
-                )
-                .one(txn)
-                .await
-                .or_raise(make_error)?,
+            Reference::Slug(slug) => {
+                let mut wikidot_users = WikidotUser::find()
+                    .filter(
+                        Condition::all()
+                            .add(wikidot_user::Column::Slug.eq(slug.as_ref()))
+                            .add(wikidot_user::Column::IsDeleted.eq(false)),
+                    )
+                    .limit(2)
+                    .all(txn)
+                    .await
+                    .or_raise(make_error)?;
+                match wikidot_users.len() {
+                    0 => None,
+                    1 => wikidot_users.pop(),
+                    _ => {
+                        error!("Multiple non-deleted Wikidot users share a slug, refusing ambiguous resolution");
+                        return Err(make_error().into());
+                    }
+                }
+            }
         };
 
         Ok(wikidot_user.map(|user| User::Wikidot(Box::new(user))))
