@@ -43,7 +43,7 @@ use crate::services::role::{
 };
 use crate::services::site::{CreateSite, CreateSiteOutput, SiteService, UpdateSiteBody};
 use crate::services::user::{CreateUser, CreateUserOutput, UpdateUserBody, UserService};
-use crate::services::{ParentService, ServiceContext};
+use crate::services::{ParentService, PostCommitActions, ServiceContext};
 use crate::types::{
     Action, AliasType, Maybe, PageId, Permission, Reference, RerenderDepth, Resource,
 };
@@ -688,14 +688,17 @@ pub async fn seed(state: &ServerState) -> Result<()> {
     }
 
     let actions = ctx
-        .drain_post_commit_actions()
+        .drain_post_commit_actions_vec()
         .or_raise(make_error)?
         .into_iter()
         .filter(|action| !action.is_page_rerender())
         .collect();
-    ServiceContext::run_post_commit_actions_for_state(&ctx.state(), actions)
-        .await
-        .or_raise(make_error)?;
+    ServiceContext::run_post_commit_actions_for_state(
+        &ctx.state(),
+        PostCommitActions(actions),
+    )
+    .await
+    .or_raise(make_error)?;
 
     for page_id in seeded_page_ids {
         PageRevisionService::rerender(

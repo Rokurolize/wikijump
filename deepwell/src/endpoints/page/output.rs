@@ -1,5 +1,4 @@
 use super::*;
-use crate::services::view::viewer_safe_compiled_body;
 
 pub(super) async fn build_page_output(
     ctx: &ServiceContext<'_>,
@@ -48,7 +47,7 @@ pub(super) async fn build_page_output(
         raise_multiple!(wikitext, compiled_body_html, compiled_body_styles; make_error);
     let compiled_body_html = if details.compiled_html {
         Some(
-            viewer_safe_compiled_body(
+            ViewService::viewer_safe_compiled_body(
                 ctx,
                 page.site_id,
                 page.page_id,
@@ -66,10 +65,7 @@ pub(super) async fn build_page_output(
     let compiled_body_styles = if details.compiled_html {
         Some(
             compiled_body_styles
-                .map(|styles| {
-                    crate::services::render::compiled_styles::decode(&styles)
-                        .map(|compiled| compiled.styles)
-                })
+                .map(|styles| crate::services::render::decode_compiled_styles(&styles))
                 .transpose()
                 .or_raise(make_error)?
                 .unwrap_or_default(),

@@ -72,7 +72,7 @@ async fn issue_token_quietly(
     ip_address: IpAddr,
 ) -> Result<()> {
     let email = normalize_lookup_email(email);
-    if !crate::services::email::is_well_formed_email(&email) {
+    if !EmailService::is_well_formed_address(&email) {
         return Err(
             Error::new("email address is malformed", ErrorType::InvalidEmail).into(),
         );
@@ -373,7 +373,7 @@ pub async fn email_verify_recover(
         ip_address,
     } = parse!(params, Request);
     let email = normalize_lookup_email(&email);
-    if !crate::services::email::is_well_formed_email(&email) {
+    if !EmailService::is_well_formed_address(&email) {
         return Err(
             Error::new("email address is malformed", ErrorType::InvalidEmail).into(),
         );

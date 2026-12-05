@@ -122,8 +122,8 @@ pub async fn message_draft_send(
             .into());
         }
         None => {
-            if let Some(compose_key) = input.compose_key.as_deref() {
-                if let Some(record) = MessageService::get_sent_record_by_compose_key(
+            if let Some(compose_key) = input.compose_key.as_deref()
+                && let Some(record) = MessageService::get_sent_record_by_compose_key(
                     ctx,
                     actor_user_id,
                     compose_key,
@@ -134,12 +134,12 @@ pub async fn message_draft_send(
                         "failed to resolve sent message by compose key",
                         ErrorType::Message,
                     )
-                })? {
-                    return Ok(SendMessageOutput {
-                        message: record,
-                        content_flags: Vec::new(),
-                    });
-                }
+                })?
+            {
+                return Ok(SendMessageOutput {
+                    message: record,
+                    content_flags: Vec::new(),
+                });
             }
             return Err(Error::new(
                 "message draft is unavailable to the request actor",

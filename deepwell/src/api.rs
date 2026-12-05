@@ -36,8 +36,8 @@ use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
 use crate::services::job::JobWorker;
 use crate::services::render::{
-    CorpusRenderFinalizerService, RenderAheadPromotion, RenderAheadService,
-    RenderAheadSettings, RenderFinalizerSettings,
+    CorpusRenderFinalizerRuntimeAction, RenderAheadPromotion, RenderAheadRuntimeAction,
+    promote_render_ahead_output,
 };
 use crate::services::{
     PasswordService, RequestContext, ServiceContext, SessionService, SiteService,
@@ -98,14 +98,10 @@ pub async fn run_render_ahead(
     state: &ServerState,
     get_setting: impl FnMut(&str) -> Option<String>,
 ) -> Result<serde_json::Value> {
-    let settings = RenderAheadSettings::from_getter(get_setting)?;
-    let summary = RenderAheadService::run(state, settings).await?;
-    serde_json::to_value(summary).or_raise(|| {
-        Error::new(
-            "failed to serialize render-ahead summary",
-            ErrorType::Render,
-        )
-    })
+    RenderAheadRuntimeAction::from_getter(get_setting)?
+        .run(state)
+        .await
+        .map(|output| output.body)
 }
 
 /// Promote render-ahead output as Deepwell startup does, optionally limited
@@ -115,7 +111,7 @@ pub async fn promote_render_ahead(
     state: &ServerState,
     page_ids: Option<&[i64]>,
 ) -> Result<RenderAheadPromotion> {
-    RenderAheadService::promote(state, page_ids).await
+    promote_render_ahead_output(state, page_ids).await
 }
 
 /// Run one corpus render-finalizer invocation from runtime-action settings.
@@ -127,14 +123,10 @@ pub async fn run_corpus_render_finalizer(
     state: &ServerState,
     get_setting: impl FnMut(&str) -> Option<String>,
 ) -> Result<serde_json::Value> {
-    let settings = RenderFinalizerSettings::from_getter(get_setting)?;
-    let summary = CorpusRenderFinalizerService::run(state, settings).await?;
-    serde_json::to_value(summary).or_raise(|| {
-        Error::new(
-            "failed to serialize render-finalize summary",
-            ErrorType::Render,
-        )
-    })
+    CorpusRenderFinalizerRuntimeAction::from_getter(get_setting)?
+        .run(state)
+        .await
+        .map(|output| output.body)
 }
 
 async fn build_server_state_inner(
@@ -278,10 +270,7 @@ async fn build_server_state_inner(
 
     // Start workers listening to the job queue (requires ServerState)
     if start_workers {
-        TextBlockService::backfill_wikidot_sha1(&state)
-            .await
-            .or_raise(make_error)?;
-        TextBlockService::validate_wikidot_sha1_constraint(&state)
+        TextBlockService::prepare_wikidot_sha1_storage(&state)
             .await
             .or_raise(make_error)?;
         JobWorker::spawn_all(&state);

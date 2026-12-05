@@ -31,7 +31,7 @@ use crate::services::settings::{
 use crate::services::vote::{
     CountVoteHistory, CreateVote, GetVote, GetVoteHistory, VoteAction, VoteValue,
 };
-use crate::types::{Action, PageId, Permission, Reference, RerenderDepth, Resource};
+use crate::types::{Action, Permission, Reference, Resource};
 
 #[derive(Deserialize)]
 struct SetVoteInput {
@@ -185,8 +185,7 @@ fn rating_value_is_valid(rating_type: PageRatingType, value: i16) -> bool {
 }
 
 fn defer_vote_page_refresh(ctx: &ServiceContext<'_>, page: &PageModel) -> Result<()> {
-    ctx.defer_public_content_cache_invalidate_site(page.site_id)?;
-    ctx.defer_rerender_page(PageId::from_page_model(page), RerenderDepth::default())
+    VoteService::defer_page_refresh(ctx, page)
 }
 
 fn user_history_is_authorized(
@@ -332,7 +331,7 @@ pub async fn wikidot_legacy_rate(
     let source = TextService::get(ctx, &revision.wikitext_hash)
         .await
         .or_raise(|| Error::new("failed to load Rate source", ErrorType::PageVote))?;
-    let registry = RenderService::rate_action_registry_from_wikidot_source(
+    let registry = RenderService::legacy_rate_action_registry_from_wikidot_source(
         &source,
         settings.rating_type,
     );

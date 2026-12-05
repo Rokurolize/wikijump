@@ -169,7 +169,7 @@ pub async fn parent_set(
     })?;
 
     if relationship.is_some() {
-        PageService::record_parent_metadata_revision(
+        ParentService::record_parent_metadata_revision(
             ctx,
             revision_input.site_id,
             revision_input.child,

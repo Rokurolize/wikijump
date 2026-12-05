@@ -219,6 +219,13 @@ fn adjacent_rate_modules_in_cross_tree_scope<'a>(
 }
 
 impl RenderService {
+    pub fn legacy_rate_action_registry_from_wikidot_source(
+        source: &str,
+        rating_type: PageRatingType,
+    ) -> RateActionRegistry {
+        Self::rate_action_registry_from_wikidot_source(source, rating_type)
+    }
+
     pub(crate) fn rate_action_registry_from_wikidot_source(
         source: &str,
         rating_type: PageRatingType,

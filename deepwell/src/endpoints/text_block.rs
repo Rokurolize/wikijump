@@ -93,15 +93,12 @@ pub async fn text_block_get_index(
         (None, None, None, Some(sha1)) if block_type == TextBlockType::Html => {
             let digest = parse_wikidot_sha1(&sha1)?;
             let user_id = session_user_id(ctx, session_token.as_deref()).await?;
-            let candidate = TextBlockService::get_visible_block_by_wikidot_sha1(
+            let index = TextBlockService::get_visible_index_by_wikidot_sha1(
                 ctx, site_id, &digest, user_id,
             )
             .await?;
 
-            Ok(candidate.map(|candidate| TextBlockIndex {
-                index: candidate.index,
-                s3_filename: candidate.s3_filename,
-            }))
+            Ok(index)
         }
         _ => Err(Error::new(
             "text block lookup must provide exactly one index, name, or HTML SHA-1",

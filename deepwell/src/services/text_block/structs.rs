@@ -46,9 +46,3 @@ pub struct TextBlockContents {
     pub text_type: Option<String>,
     pub text: String,
 }
-
-#[derive(Debug, Clone)]
-pub(crate) struct TextBlockCandidate {
-    pub(crate) index: i16,
-    pub(crate) s3_filename: String,
-}

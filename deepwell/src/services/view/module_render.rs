@@ -19,6 +19,7 @@
  */
 
 use super::module_arguments::PageModuleArguments;
+use super::service::ViewService;
 use crate::error::exn_any_error;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page::Model as PageModel;
@@ -177,6 +178,30 @@ pub(super) async fn render_body_for_module_arguments(
             ))
         }
         Err(error) => Err(error),
+    }
+}
+
+impl ViewService {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn viewer_safe_compiled_body(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+        page_revision: &PageRevisionModel,
+        wikitext: Option<&str>,
+        viewer_user_id: Option<i64>,
+        stored_body: String,
+    ) -> Result<String> {
+        viewer_safe_compiled_body(
+            ctx,
+            site_id,
+            page_id,
+            page_revision,
+            wikitext,
+            viewer_user_id,
+            stored_body,
+        )
+        .await
     }
 }
 

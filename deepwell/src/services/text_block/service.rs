@@ -112,6 +112,11 @@ pub(crate) async fn cleanup_uploaded_text_blocks(bucket: &Bucket, filenames: &[S
 pub struct TextBlockService;
 
 impl TextBlockService {
+    pub async fn prepare_wikidot_sha1_storage(state: &ServerState) -> Result<()> {
+        Self::backfill_wikidot_sha1(state).await?;
+        Self::validate_wikidot_sha1_constraint(state).await
+    }
+
     pub(crate) fn validate_page_block_counts(
         html_count: usize,
         code_count: usize,
@@ -605,12 +610,12 @@ impl TextBlockService {
         }
     }
 
-    pub(crate) async fn get_visible_block_by_wikidot_sha1(
+    pub async fn get_visible_index_by_wikidot_sha1(
         ctx: &ServiceContext<'_>,
         site_id: i64,
         digest: &[u8],
         user_id: Option<i64>,
-    ) -> Result<Option<super::structs::TextBlockCandidate>> {
+    ) -> Result<Option<TextBlockIndex>> {
         let make_error = || {
             Error::new(
                 format!(
@@ -683,8 +688,7 @@ impl TextBlockService {
             if visible_candidate.is_some() {
                 return Ok(None);
             }
-            visible_candidate =
-                Some(super::structs::TextBlockCandidate { index, s3_filename });
+            visible_candidate = Some(TextBlockIndex { index, s3_filename });
         }
 
         Ok(visible_candidate)

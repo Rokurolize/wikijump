@@ -28,7 +28,6 @@ use crate::services::page_revision::{
     UpdatePageRevisionDetails,
 };
 use crate::services::permission::PermissionService;
-use crate::services::view::viewer_safe_compiled_body;
 use crate::services::{MutationAuthorization, TextService};
 use crate::types::{Action, PageDetails, Permission, Reference, Resource};
 use ftml::data::UserInfo;
@@ -413,7 +412,7 @@ async fn filter_and_populate_revision(
     let compiled_body_html = compiled_body_html.or_raise(make_error)?;
     let compiled_body_html = if details.compiled_html {
         Some(
-            viewer_safe_compiled_body(
+            ViewService::viewer_safe_compiled_body(
                 ctx,
                 site_id,
                 page_id,
@@ -432,10 +431,7 @@ async fn filter_and_populate_revision(
     let compiled_body_styles = if details.compiled_html {
         Some(
             compiled_body_styles
-                .map(|styles| {
-                    crate::services::render::compiled_styles::decode(&styles)
-                        .map(|compiled| compiled.styles)
-                })
+                .map(|styles| crate::services::render::decode_compiled_styles(&styles))
                 .transpose()
                 .or_raise(make_error)?
                 .unwrap_or_default(),

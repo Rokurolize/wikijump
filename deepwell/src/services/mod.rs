@@ -106,7 +106,7 @@ pub use self::blueprint::BlueprintPageService;
 pub use self::caddy::CaddyService;
 pub use self::category::CategoryService;
 pub use self::content_warning::ContentWarningPreferenceService;
-pub use self::context::{RequestContext, ServiceContext};
+pub use self::context::{PostCommitActions, RequestContext, ServiceContext};
 pub use self::data_form::{
     DataFormDefinition, DataFormEditor, DataFormFieldDefinition, DataFormPagepathNode,
     DataFormValueDefinition,

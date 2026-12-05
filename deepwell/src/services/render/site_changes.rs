@@ -155,10 +155,12 @@ pub struct WikidotSiteChangesModuleResponse {
     pub body: String,
 }
 
-pub(crate) fn wikidot_site_changes_empty_response() -> WikidotSiteChangesModuleResponse {
-    WikidotSiteChangesModuleResponse {
-        status: "ok".to_owned(),
-        body: SITE_CHANGES_EMPTY.to_owned(),
+impl WikidotSiteChangesModuleResponse {
+    pub fn empty() -> Self {
+        Self {
+            status: "ok".to_owned(),
+            body: SITE_CHANGES_EMPTY.to_owned(),
+        }
     }
 }
 
@@ -642,11 +644,11 @@ async fn load_site_changes_categories(
 }
 
 impl RenderService {
-    pub(crate) async fn render_wikidot_site_changes_module(
+    pub async fn render_wikidot_site_changes_module(
         ctx: &ServiceContext<'_>,
         site_id: i64,
         request: WikidotSiteChangesModuleRequest,
-    ) -> Result<SiteChangesLoad<WikidotSiteChangesModuleResponse>> {
+    ) -> Result<Option<WikidotSiteChangesModuleResponse>> {
         let mut category_permissions = BTreeMap::new();
         let list = match load_site_changes_list(
             ctx,
@@ -658,14 +660,12 @@ impl RenderService {
         .await?
         {
             SiteChangesLoad::Complete(list) => list,
-            SiteChangesLoad::Saturated => return Ok(SiteChangesLoad::Saturated),
+            SiteChangesLoad::Saturated => return Ok(None),
         };
-        Ok(SiteChangesLoad::Complete(
-            WikidotSiteChangesModuleResponse {
-                status: "ok".to_owned(),
-                body: render_site_changes_list(&list),
-            },
-        ))
+        Ok(Some(WikidotSiteChangesModuleResponse {
+            status: "ok".to_owned(),
+            body: render_site_changes_list(&list),
+        }))
     }
 }
 
