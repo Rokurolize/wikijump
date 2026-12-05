@@ -32,6 +32,8 @@ pub struct CreateMessageDraft {
     pub wikitext: String,
     pub reply_to: Option<String>,
     pub forwarded_from: Option<String>,
+    #[serde(default)]
+    pub compose_key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -51,6 +53,8 @@ pub struct SendMessageDraft {
     pub ip_address: IpAddr,
     #[serde(default)]
     pub bypass_filter: bool,
+    #[serde(default)]
+    pub compose_key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

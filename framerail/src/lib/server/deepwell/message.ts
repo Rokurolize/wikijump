@@ -129,6 +129,7 @@ export async function messageDraftCreate(
     subject: string
     wikitext: string
     replyTo?: string | null
+    composeKey?: string | null
   },
   context: RequestContext
 ): Promise<MessageDraftModel> {
@@ -143,7 +144,8 @@ export async function messageDraftCreate(
       subject: input.subject,
       wikitext: input.wikitext,
       reply_to: input.replyTo ?? null,
-      forwarded_from: null
+      forwarded_from: null,
+      compose_key: input.composeKey ?? null
     },
     context
   )
@@ -177,7 +179,8 @@ export async function messageDraftEdit(
 export async function messageDraftSend(
   draftId: string,
   ipAddress: string,
-  context: RequestContext
+  context: RequestContext,
+  composeKey?: string | null
 ): Promise<
   MessageRecordModel & {
     content_flags?: { public_reason: string | null }[]
@@ -185,7 +188,11 @@ export async function messageDraftSend(
 > {
   return client.request(
     "message_draft_send",
-    { message_draft_id: draftId, ip_address: ipAddress },
+    {
+      message_draft_id: draftId,
+      ip_address: ipAddress,
+      compose_key: composeKey ?? null
+    },
     context
   )
 }

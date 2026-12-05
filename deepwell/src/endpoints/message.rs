@@ -105,7 +105,49 @@ pub async fn message_draft_send(
 ) -> Result<SendMessageOutput> {
     let input: SendMessageDraft = parse!(params, Message);
     let message_draft_id = input.message_draft_id.clone();
-    require_draft_owner(ctx, &message_draft_id, "send a message draft").await?;
+    let actor_user_id =
+        MutationAuthorization::require_authenticated(ctx, "send a message draft")?;
+    let draft = MessageService::get_draft_optional(ctx, &message_draft_id)
+        .await
+        .or_raise(|| {
+            Error::new("failed to authorize message draft", ErrorType::MessageDraft)
+        })?;
+    match draft {
+        Some(draft) if draft.user_id == actor_user_id => {}
+        Some(_) => {
+            return Err(Error::new(
+                "message draft is unavailable to the request actor",
+                ErrorType::MessageDraftNotFound,
+            )
+            .into());
+        }
+        None => {
+            if let Some(compose_key) = input.compose_key.as_deref() {
+                if let Some(record) = MessageService::get_sent_record_by_compose_key(
+                    ctx,
+                    actor_user_id,
+                    compose_key,
+                )
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "failed to resolve sent message by compose key",
+                        ErrorType::Message,
+                    )
+                })? {
+                    return Ok(SendMessageOutput {
+                        message: record,
+                        content_flags: Vec::new(),
+                    });
+                }
+            }
+            return Err(Error::new(
+                "message draft is unavailable to the request actor",
+                ErrorType::MessageDraftNotFound,
+            )
+            .into());
+        }
+    }
     info!("Sending message draft with ID {message_draft_id}");
 
     match MessageService::send(ctx, &input).await {
