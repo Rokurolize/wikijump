@@ -158,6 +158,7 @@
 
             {#if data.user.website && data.user.websiteHref}
               <dt>Website:</dt>
+              <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- user-supplied external website URL -->
               <dd><a href={data.user.websiteHref}>{data.user.website}</a></dd>
             {/if}
 
