@@ -15,6 +15,9 @@ import {
   deepwellBinaryInputHash,
   deepwellBinaryInputIdentity,
   deepwellBinaryInputPath,
+  deepwellProductionSourceLines,
+  deepwellRustSourceWalksToCompletion,
+  deepwellTestOnlyModulePaths,
   deepwellDependencyImageTag,
   deepwellDependencyStageSource,
   deepwellLeafArtifactKey,
@@ -541,8 +544,14 @@ test("deepwell leaf artifact identity covers binary inputs dependency image leaf
   }));
 });
 
-test("deepwell binary input hash ignores nonbinary paths and tracks input content", () => {
-  const entry = (filePath, digit) => ({mode: "100644", type: "blob", objectId: digit.repeat(40), path: filePath});
+test("deepwell binary input hash ignores nonbinary paths and cfg(test) text", () => {
+  const entry = (filePath, digit, contents = "fn main() {}\n") => ({
+    mode: "100644",
+    type: "blob",
+    objectId: digit.repeat(40),
+    path: filePath,
+    ...(filePath.endsWith(".rs") ? {contents} : {}),
+  });
   const entries = [
     entry("deepwell/src/main.rs", "1"),
     entry("deepwell/Cargo.toml", "2"),
@@ -561,14 +570,50 @@ test("deepwell binary input hash ignores nonbinary paths and tracks input conten
     entry("deepwell/importer/import_missing_wikidot_users.py", "9"),
     entry("deepwell/seeder/scp-main.ftml", "a"),
   ]));
-  assert.notEqual(base, deepwellBinaryInputHash([
-    ...entries,
-    entry("deepwell/new-unclassified-input.rs", "b"),
-  ]));
-  assert.notEqual(base, deepwellBinaryInputHash([
+  assert.equal(base, deepwellBinaryInputHash([
     entry("deepwell/src/main.rs", "c"),
     ...entries.slice(1),
   ]));
+  assert.equal(base, deepwellBinaryInputHash([
+    entry("deepwell/src/main.rs", "1", "fn main() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n"),
+    ...entries.slice(1),
+  ]));
+  assert.notEqual(base, deepwellBinaryInputHash([
+    entry("deepwell/src/main.rs", "1", "#[cfg(test)]\nmod tests {\n    fn t() {}\n}\nfn main() {}\n"),
+    ...entries.slice(1),
+  ]));
+  assert.notEqual(base, deepwellBinaryInputHash([
+    entry("deepwell/src/main.rs", "1", "fn main() { println!(\"changed\"); }\n"),
+    ...entries.slice(1),
+  ]));
+  assert.notEqual(base, deepwellBinaryInputHash([
+    ...entries,
+    entry("deepwell/new-unclassified-input.rs", "b", "fn extra() {}\n"),
+  ]));
+  assert.notEqual(base, deepwellBinaryInputHash([
+    ...entries.slice(0, 3),
+    entry("deepwell/seeder/roles.json", "d"),
+    entries[4],
+  ]));
+});
+
+test("deepwell production source lines omit cfg(test) items and keep later line numbers", () => {
+  const source = "fn before() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\nfn after() {}\n";
+  const lines = deepwellProductionSourceLines(source);
+  assert.deepEqual(lines, [
+    {line: 1, text: "fn before() {}"},
+    {line: 6, text: "fn after() {}"},
+  ]);
+  assert.deepEqual(
+    deepwellProductionSourceLines(source.replace("fn t() {}", "fn t() { let _ = 1; }")),
+    lines,
+  );
+  const shifted = deepwellProductionSourceLines(source.replace("    fn t() {}", "    fn t() {}\n    fn u() {}"));
+  assert.equal(shifted.find((line) => line.text === "fn after() {}").line, 7);
+  const statement = "fn prod() {\n    #[cfg(test)]\n    record();\n    #[cfg(not(test))]\n    let _ = 1;\n}\n";
+  const kept = deepwellProductionSourceLines(statement).map((line) => line.text).join("\n");
+  assert.match(kept, /#\[cfg\(not\(test\)\)\]/u);
+  assert.match(kept, /record\(\)/u);
 });
 
 test("deepwell binary input path classification is narrow and conservative", () => {
@@ -602,14 +647,18 @@ test("deepwell binary input path classification is narrow and conservative", () 
 });
 
 test("embedded seeder artifact inputs match production include_str uses", async () => {
-  const sourceRoot = path.join(repositoryRoot, "deepwell", "src");
-  const productionIncludes = new Set();
+  const sourceRoot = path.join(repositoryRoot, "deepwell");
+  const sources = [];
   for (const absolutePath of await rustSourceFiles(sourceRoot)) {
     const filePath = path.relative(repositoryRoot, absolutePath).split(path.sep).join("/");
-    if (/\/tests?(\.|\/)/u.test(filePath)) continue;
-    const source = await fs.readFile(absolutePath, "utf8");
-    const testStart = source.search(/^\s*#\[cfg\(test\)\]/mu);
-    const productionSource = testStart === -1 ? source : source.slice(0, testStart);
+    if (!deepwellBinaryInputPath(filePath)) continue;
+    sources.push({path: filePath, contents: await fs.readFile(absolutePath, "utf8")});
+  }
+  const testOnly = new Set(deepwellTestOnlyModulePaths(sources));
+  const productionIncludes = new Set();
+  for (const {path: filePath, contents} of sources) {
+    if (testOnly.has(filePath)) continue;
+    const productionSource = deepwellProductionSourceLines(contents).map((line) => line.text).join("\n");
     for (const match of productionSource.matchAll(/include_(?:str|bytes)!\(\s*"([^"]+)"/gu)) {
       const includePath = path.posix.normalize(path.posix.join(path.posix.dirname(filePath), match[1]));
       if (includePath.startsWith("deepwell/seeder/")) productionIncludes.add(includePath);
@@ -619,6 +668,54 @@ test("embedded seeder artifact inputs match production include_str uses", async 
   assert.deepEqual([...productionIncludes].sort(), [...DEEPWELL_EMBEDDED_SEEDER_FILES].sort());
 });
 
+test("deepwell artifact inputs omit cfg(test) modules from the promotion binary", async () => {
+  const files = await rustSourceFiles(path.join(repositoryRoot, "deepwell"));
+  const entries = [];
+  for (const absolutePath of files) {
+    const filePath = path.relative(repositoryRoot, absolutePath).split(path.sep).join("/");
+    if (!deepwellBinaryInputPath(filePath)) continue;
+    const contents = await fs.readFile(absolutePath, "utf8");
+    assert.equal(deepwellRustSourceWalksToCompletion(contents), true, filePath);
+    const production = deepwellProductionSourceLines(contents).map((line) => line.text).join("\n");
+    assert.equal(
+      production.split("#[cfg(not(test))]").length,
+      contents.split("#[cfg(not(test))]").length,
+      filePath,
+    );
+    entries.push({path: filePath, contents, mode: "100644", type: "blob", objectId: "a".repeat(40)});
+  }
+  const testOnly = deepwellTestOnlyModulePaths(entries);
+  assert.deepEqual(testOnly.filter((filePath) => [
+    "deepwell/src/services/caddy/test.rs",
+    "deepwell/relation-impl-derive/src/test.rs",
+    "deepwell/src/services/render/service/tests.rs",
+    "deepwell/src/services/render/list_pages/scanner/oracle_tests.rs",
+  ].includes(filePath)), [
+    "deepwell/relation-impl-derive/src/test.rs",
+    "deepwell/src/services/caddy/test.rs",
+    "deepwell/src/services/render/list_pages/scanner/oracle_tests.rs",
+    "deepwell/src/services/render/service/tests.rs",
+  ]);
+  for (const filePath of [
+    "deepwell/src/lib.rs",
+    "deepwell/src/main.rs",
+    "deepwell/src/services/caddy/service.rs",
+    "deepwell/src/services/score/impls/test.rs",
+  ]) assert.equal(testOnly.includes(filePath), false, filePath);
+  const base = deepwellBinaryInputHash(entries);
+  const caddyTest = entries.find((entry) => entry.path === "deepwell/src/services/caddy/test.rs");
+  const caddyService = entries.find((entry) => entry.path === "deepwell/src/services/caddy/service.rs");
+  assert.equal(base, deepwellBinaryInputHash(entries.map((entry) => (
+    entry === caddyTest ? {...entry, contents: `${entry.contents}\nfn extra_test() {}\n`} : entry
+  ))));
+  assert.notEqual(base, deepwellBinaryInputHash(entries.map((entry) => (
+    entry === caddyService ? {...entry, contents: `${entry.contents}\nfn extra_prod() {}\n`} : entry
+  ))));
+  const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
+  assert.match(dockerfile, /cargo build --profile "\$\{CARGO_PROFILE\}" --locked --bin deepwell/u);
+  assert.doesNotMatch(dockerfile, /--all-targets|--tests/u);
+});
+
 test("deepwell binary input identity hits for Framerail and other nonbinary changes", async (t) => {
   const root = await createDeepwellBinaryInputFixture(t);
   const base = await deepwellBinaryInputIdentity(root);
@@ -626,6 +723,7 @@ test("deepwell binary input identity hits for Framerail and other nonbinary chan
     ["framerail/src/routes/[slug]/+page.svelte", "<h1>framerail-only</h1>\n"],
     ["deepwell/migrations/20261204000000_runtime.sql", "SELECT 1;\n"],
     ["deepwell/tests/binary_input_fixture.rs", "#[test] fn only_tests() {}\n"],
+    ["deepwell/src/main.rs", "fn main() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn only_tests() {}\n}\n"],
     ["deepwell/importer/import_missing_wikidot_users.py", "# importer-only\n"],
     ["deepwell/scripts/request.py", "# script-only\n"],
     ["deepwell/seeder/scp-main.ftml", "runtime seeder data\n"],
@@ -670,7 +768,9 @@ test("the promotion builder supplies and records keyed deepwell artifacts", asyn
   const script = await fs.readFile(path.join(repositoryRoot, "install/local/wikidot-verification/scripts/build-promotion-candidate-images.mjs"), "utf8");
   assert.match(script, /deepwellLeafArtifactKey/u);
   assert.match(script, /deepwellBinaryInputIdentity/u);
-  assert.match(script, /ls-tree", "-r", "-z", "HEAD", "--", "deepwell", "rust-toolchain\.toml/u);
+  const inputs = await fs.readFile(path.join(repositoryRoot, "install/local/wikidot-verification/scripts/deepwell-binary-inputs.mjs"), "utf8");
+  assert.match(inputs, /wikijump-deepwell-binary-inputs-v2/u);
+  assert.match(inputs, /ls-tree", "-r", "-z", "HEAD", "--", "deepwell", "rust-toolchain\.toml/u);
   assert.match(script, /deepwellLeafStageSource/u);
   assert.match(script, /prepareDeepwellArtifactContext/u);
   assert.match(script, /--build-context", `deepwell-artifact=/u);
