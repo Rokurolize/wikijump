@@ -724,6 +724,9 @@ export interface Locales {
   "wiki-page-revision-diff.loading": string
   "wiki-page-revision-diff.no-changes": string
   "wiki-page-revision-diff.unavailable": string
+  "wiki-page-revision-diff.show-unchanged": string
+  "wiki-page-revision-diff.show-full": string
+  "wiki-page-revision-diff.show-changes-only": string
   "wiki-page-revision-view-unavailable": string
   "wiki-page-revision-banner": string
   "wiki-page-revision-banner.title": string
