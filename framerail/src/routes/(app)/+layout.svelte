@@ -160,7 +160,7 @@
       manageSiteTakeover,
       forumCategoryTitle: viewData?.forumCategoryTitle,
       forumThreadTitle: viewData?.forumThreadTitle,
-      pageError: page.error != null
+      pageError: Boolean(page.error)
     })
   )
   const noscriptNotice = $derived(viewData?.internationalization?.["noscript-notice"])
