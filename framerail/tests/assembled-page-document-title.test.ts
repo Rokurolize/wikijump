@@ -55,7 +55,7 @@ test("a missing title or a non-page route stays the site name", () => {
   assert.equal(
     assembledPageDocumentTitle({
       ...imported,
-      routeId: "/(app)/forum/start/[...extra]"
+      routeId: "/(app)/forum/[fallback]/[...extra]"
     }),
     "SCP Foundation"
   )
@@ -85,6 +85,72 @@ test("a manage-site takeover uses the site name even on the root", () => {
     assembledPageDocumentTitle({
       ...imported,
       routeId: "/(app)",
+      manageSiteTakeover: true
+    }),
+    "SCP Foundation"
+  )
+})
+
+test("forum routes use the measured document titles and stored names", () => {
+  const start = "/(app)/forum/start/[...extra]"
+  const category = "/(app)/forum/c-[category=id]/[...name]"
+  const thread = "/(app)/forum/t-[thread=id]/[...name]"
+  assert.equal(
+    assembledPageDocumentTitle({ ...imported, routeId: start }),
+    "Forum Categories - SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({ ...imported, routeId: category }),
+    "Forum Category - SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: category,
+      forumCategoryTitle: "Per page discussions"
+    }),
+    "Forum Category - SCP Foundation Per page discussions"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: category,
+      forumCategoryTitle: "per-page-discussions"
+    }),
+    "Forum Category - SCP Foundation per-page-discussions"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({ ...imported, routeId: thread }),
+    "Thread - SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: thread,
+      forumThreadTitle: "National Fog Safety Initiative"
+    }),
+    "National Fog Safety Initiative - SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: thread,
+      forumThreadTitle: "National Fog & Safety"
+    }),
+    "National Fog & Safety - SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: start,
+      pageError: true
+    }),
+    "SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: start,
       manageSiteTakeover: true
     }),
     "SCP Foundation"

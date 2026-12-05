@@ -157,7 +157,10 @@
       pageTitle: viewData?.page_revision?.title,
       siteName: viewData?.site?.name ?? "",
       importedWikidot: isImportedWikidotLayout,
-      manageSiteTakeover
+      manageSiteTakeover,
+      forumCategoryTitle: viewData?.forumCategoryTitle,
+      forumThreadTitle: viewData?.forumThreadTitle,
+      pageError: page.error != null
     })
   )
   const noscriptNotice = $derived(viewData?.internationalization?.["noscript-notice"])
