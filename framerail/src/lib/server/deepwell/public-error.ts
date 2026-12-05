@@ -16,6 +16,7 @@ export const DEEPWELL_FILTER_VIOLATION = 5100
 export const DEEPWELL_LOCALE_MESSAGE_MISSING = 5002
 export const DEEPWELL_MESSAGE_NOT_FOUND = 2014
 export const DEEPWELL_MESSAGE_DRAFT_NOT_FOUND = 2015
+export const DEEPWELL_MESSAGE_DRAFT_ALREADY_SENT = 2030
 export const DEEPWELL_SITE_NOT_FOUND = 2004
 export const DEEPWELL_SITE_BLOCK_MEMBER = 6102
 export const DEEPWELL_FORUM_DISABLED = 1328
@@ -123,7 +124,10 @@ export const isPageHoldActiveError = (error: unknown): boolean =>
   "code" in error &&
   error.code === DEEPWELL_PAGE_HOLD_ACTIVE
 
-const PUBLIC_STRUCTURED_ERROR_CODES = new Set<number>([DEEPWELL_PAGE_HOLD_ACTIVE])
+const PUBLIC_STRUCTURED_ERROR_CODES = new Set<number>([
+  DEEPWELL_PAGE_HOLD_ACTIVE,
+  DEEPWELL_MESSAGE_DRAFT_ALREADY_SENT
+])
 
 export const stripPrivateDeepwellErrorData = <T>(response: T): T => {
   if (Array.isArray(response)) {
@@ -160,3 +164,24 @@ export const isMessageNotFoundError = (error: unknown): boolean =>
   "code" in error &&
   (error.code === DEEPWELL_MESSAGE_NOT_FOUND ||
     error.code === DEEPWELL_MESSAGE_DRAFT_NOT_FOUND)
+
+export const isMessageDraftAlreadySentError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  (error as { code?: unknown }).code === DEEPWELL_MESSAGE_DRAFT_ALREADY_SENT
+
+export const messageDraftAlreadySentRecordId = (error: unknown): string | null => {
+  if (!isMessageDraftAlreadySentError(error)) return null
+  const data = (error as { data?: unknown }).data
+  if (data === null || typeof data !== "object") return null
+  const extra = (data as { extra?: unknown }).extra
+  const items = Array.isArray(extra) ? extra : [extra]
+  for (const item of items) {
+    if (item !== null && typeof item === "object") {
+      const recordId = (item as { record_id?: unknown }).record_id
+      if (typeof recordId === "string" && recordId.length > 0) return recordId
+    }
+  }
+  return null
+}

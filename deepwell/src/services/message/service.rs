@@ -211,8 +211,10 @@ impl MessageService {
                     .or_raise(make_error)?
             {
                 bail!(Error::new(
-                    record.external_id,
-                    ErrorType::MessageDraftAlreadySent,
+                    "message draft was already sent",
+                    ErrorType::MessageDraftAlreadySent {
+                        record_id: record.external_id.clone(),
+                    },
                 ));
             }
             if let Some(draft) = Self::get_draft_by_compose_key(ctx, user_id, compose_key)
@@ -224,7 +226,7 @@ impl MessageService {
         }
 
         let txn = ctx.transaction();
-        let draft = Self::draft_process(
+        let draft_model = Self::draft_process(
             ctx,
             DraftProcess {
                 is_update: false,
@@ -242,31 +244,50 @@ impl MessageService {
             },
         )
         .await
-        .or_raise(make_error)?
-        .insert(txn)
-        .await;
+        .or_raise(make_error)?;
 
-        match draft {
-            Ok(draft) => Ok(draft),
-            Err(error) => {
-                if let Some(compose_key) = compose_key.as_deref() {
-                    if let Some(record) =
-                        Self::get_sent_record_by_compose_key(ctx, user_id, compose_key)
-                            .await?
-                    {
-                        bail!(Error::new(
-                            record.external_id,
-                            ErrorType::MessageDraftAlreadySent,
-                        ));
-                    }
-                    if let Some(existing) =
-                        Self::get_draft_by_compose_key(ctx, user_id, compose_key).await?
-                    {
-                        return Ok(existing);
-                    }
+        if compose_key.is_some() {
+            use sea_orm::TransactionTrait;
+            let save = txn.begin().await.or_raise(make_error)?;
+            match draft_model.insert(&save).await {
+                Ok(draft) => {
+                    save.commit().await.or_raise(make_error)?;
+                    Ok(draft)
                 }
-                Err(error).or_raise(make_error)
+                Err(_) => {
+                    drop(save);
+                    if let Some(compose_key) = compose_key.as_deref() {
+                        if let Some(record) = Self::get_sent_record_by_compose_key(
+                            ctx,
+                            user_id,
+                            compose_key,
+                        )
+                        .await?
+                        {
+                            bail!(Error::new(
+                                "message draft was already sent",
+                                ErrorType::MessageDraftAlreadySent {
+                                    record_id: record.external_id.clone(),
+                                },
+                            ));
+                        }
+                        if let Some(existing) =
+                            Self::get_draft_by_compose_key(ctx, user_id, compose_key)
+                                .await?
+                        {
+                            return Ok(existing);
+                        }
+                    }
+                    Err(Error::new(
+                        format!("failed to create message draft for user ID {user_id}"),
+                        ErrorType::MessageDraft,
+                    )
+                    .into())
+                }
             }
+        } else {
+            let draft = draft_model.insert(txn).await.or_raise(make_error)?;
+            Ok(draft)
         }
     }
 
@@ -824,20 +845,52 @@ impl MessageService {
         };
 
         let model = message_record::ActiveModel {
-            external_id: Set(draft.external_id),
+            external_id: Set(draft.external_id.clone()),
             drafted_at: Set(draft.created_at),
             sender_id: Set(sender_id),
-            subject: Set(draft.subject),
-            wikitext_hash: Set(draft.wikitext_hash),
-            compiled_hash: Set(draft.compiled_hash),
+            subject: Set(draft.subject.clone()),
+            wikitext_hash: Set(draft.wikitext_hash.clone()),
+            compiled_hash: Set(draft.compiled_hash.clone()),
             compiled_at: Set(draft.compiled_at),
-            compiled_generator: Set(draft.compiled_generator),
-            reply_to: Set(draft.reply_to),
-            forwarded_from: Set(draft.forwarded_from),
+            compiled_generator: Set(draft.compiled_generator.clone()),
+            reply_to: Set(draft.reply_to.clone()),
+            forwarded_from: Set(draft.forwarded_from.clone()),
             compose_key: Set(draft.compose_key.clone()),
             ..Default::default()
         };
-        let record_model = model.insert(txn).await.or_raise(make_error)?;
+        let record_model = if draft.compose_key.is_some() {
+            use sea_orm::TransactionTrait;
+            let save = txn.begin().await.or_raise(make_error)?;
+            match model.insert(&save).await {
+                Ok(record) => {
+                    save.commit().await.or_raise(make_error)?;
+                    record
+                }
+                Err(_) => {
+                    drop(save);
+                    if let Some(compose_key) = draft.compose_key.as_deref() {
+                        if let Some(record) = Self::get_sent_record_by_compose_key(
+                            ctx,
+                            sender_id,
+                            compose_key,
+                        )
+                        .await?
+                        {
+                            return Ok(SendMessageOutput {
+                                message: record,
+                                content_flags: Vec::new(),
+                            });
+                        }
+                    }
+                    bail!(Error::new(
+                        format!("failed to send message draft ID {draft_id}"),
+                        ErrorType::MessageDraft,
+                    ));
+                }
+            }
+        } else {
+            model.insert(txn).await.or_raise(make_error)?
+        };
 
         Self::delete_draft(ctx, record_id.clone())
             .await

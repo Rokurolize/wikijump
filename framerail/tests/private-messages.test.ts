@@ -460,8 +460,10 @@ test("restart replay with the same compose key converges on the durable sent rec
     if (method === "message_draft_create") {
       createCalls.push(params)
       if (sent) {
-        const error = new Error(recordId) as Error & { code: number }
-        error.code = 2030
+        const error = Object.assign(new Error("Message draft was already sent"), {
+          code: 2030,
+          data: { extra: [{ record_id: recordId }] }
+        })
         throw error
       }
       draftExists = true

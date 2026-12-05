@@ -31,7 +31,8 @@ import {
   DEEPWELL_SITE_NOT_FOUND,
   isMessageNotFoundError,
   isRateLimitedError,
-  isUserBlockedUserError
+  isUserBlockedUserError,
+  messageDraftAlreadySentRecordId
 } from "$lib/server/deepwell/public-error"
 import { translate } from "$lib/server/deepwell/translate"
 import { fail, redirect } from "@sveltejs/kit"
@@ -264,17 +265,7 @@ export function resetComposeDraftSessionsForTest() {
   composeDraftSessions.clear()
 }
 
-const isMessageDraftAlreadySentError = (error: unknown) =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  (error as { code?: unknown }).code === 2030
-
-const alreadySentRecordId = (error: unknown) => {
-  if (!isMessageDraftAlreadySentError(error)) return null
-  const message = (error as { message?: unknown }).message
-  return typeof message === "string" && message.length > 0 ? message : null
-}
+const alreadySentRecordId = (error: unknown) => messageDraftAlreadySentRecordId(error)
 
 function composeDraftSession(key: string) {
   const existing = composeDraftSessions.get(key)
