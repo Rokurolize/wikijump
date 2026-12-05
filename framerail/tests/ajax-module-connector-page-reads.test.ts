@@ -199,7 +199,7 @@ test("renders typed Deepwell revisions in the wikidot.py history parser boundary
   ])
 
   assert.match(body, /^<table class="page-history">/u)
-  assert.match(body, /<tr id="revision-row-1000003"><td>3\.<\/td>/u)
+  assert.match(body, /<tr id="revision-row-1000003"><td>2\.<\/td>/u)
   assert.match(body, /name="to" value="1000003" checked="checked"/u)
   assert.match(body, /name="from" value="1000002" checked="checked"/u)
   assert.match(body, /<td style="width: 5em" class="optionstd">/u)
@@ -222,6 +222,40 @@ test("renders typed Deepwell revisions in the wikidot.py history parser boundary
   assert.match(
     body,
     /<td>rev\.<\/td><td>&nbsp;<\/td><td>flags<\/td><td>actions<\/td><td>by<\/td><td>date<\/td><td>comments<\/td>/u
+  )
+})
+
+test("renders the zero-based live revision sequence and English create title", () => {
+  const revision = (revisionNumber: number, revisionType: "regular" | "create") => ({
+    revision_id: 2000000 + revisionNumber,
+    revision_type: revisionType,
+    revision_number: revisionNumber,
+    timeline_number: revisionNumber,
+    created_at: "2022-09-14T20:06:08Z",
+    user_id: 7,
+    author: null,
+    changes: revisionType === "create" ? [] : ["tags"],
+    comments: null,
+    wikitext: null,
+    compiled_body_html: null
+  })
+  const body = renderWikidotPageRevisionList([
+    revision(3, "regular"),
+    revision(2, "regular"),
+    revision(1, "regular"),
+    revision(0, "create")
+  ])
+
+  assert.match(body, /<tr id="revision-row-2000003"><td>3\.<\/td>/u)
+  assert.match(body, /<tr id="revision-row-2000002"><td>2\.<\/td>/u)
+  assert.match(body, /<tr id="revision-row-2000001"><td>1\.<\/td>/u)
+  assert.match(body, /<tr id="revision-row-2000000"><td>0\.<\/td>/u)
+  assert.match(body, /<span class="spantip" title="new page created">N<\/span>/u)
+  assert.match(body, /name="to" value="2000003" checked="checked"/u)
+  assert.match(body, /name="from" value="2000002" checked="checked"/u)
+  assert.match(
+    body,
+    /<span class="odate time_1663185968 format_%25e%20%25b%20%25Y%7Cagohover">14 Sep 2022 20:06<\/span>/u
   )
 })
 

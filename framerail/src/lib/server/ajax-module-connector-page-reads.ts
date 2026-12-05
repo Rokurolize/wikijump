@@ -200,8 +200,7 @@ export const renderWikidotPageRevisionList = (
       const revisionId = revision.revision_id
       const actionRevisionId = revision.history_action_revision_id ?? revisionId
       const rowId = revision.history_row_id ?? String(revisionId)
-      const displayedRevisionNumber =
-        (revision.timeline_number ?? revision.revision_number) + 1
+      const displayedRevisionNumber = revision.timeline_number ?? revision.revision_number
       const fromChecked = index === 1 ? ' checked="checked"' : ""
       const toChecked = index === 0 ? ' checked="checked"' : ""
       const date = wikidotRevisionDate(revision.created_at)

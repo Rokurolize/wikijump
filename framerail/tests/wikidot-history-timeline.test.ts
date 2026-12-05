@@ -90,9 +90,9 @@ test("places the captured file deletion between page rows 38 and 36", () => {
     }
   ]
 
-  const history = mergeWikidotHistoryTimeline(pageRevisions, fileRevisions, 41)
+  const history = mergeWikidotHistoryTimeline(pageRevisions, fileRevisions, 42)
   assert.deepEqual(
-    history.slice(3, 6).map((entry) => [entry.history_kind, entry.timeline_number + 1]),
+    history.slice(3, 6).map((entry) => [entry.history_kind, entry.timeline_number]),
     [
       ["page", 38],
       ["file", 37],
@@ -110,7 +110,7 @@ test("renders a file event as the observed seven-cell F row without page rollbac
     {
       revision_id: 101,
       revision_number: 36,
-      timeline_number: 37,
+      timeline_number: 38,
       history_kind: "page",
       history_row_id: "101",
       created_at: "2022-04-12T05:16:00Z",
@@ -122,7 +122,7 @@ test("renders a file event as the observed seven-cell F row without page rollbac
     {
       revision_id: 100,
       revision_number: 0,
-      timeline_number: 36,
+      timeline_number: 37,
       history_kind: "file",
       history_row_id: "100",
       history_action_revision_id: 101,
