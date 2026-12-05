@@ -8090,7 +8090,7 @@ async fn saved_page_view_rewrites_exact_cn_interwiki_embed_iframes() {
     };
 
     for expected in [
-        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=cn&community=scp&type=sidebar&pagename=cn-interwiki-embed-fixture" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
+        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=cn&community=scp&type=sidebar&pagename=cn-interwiki-embed-fixture" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#,
         r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=0&type=sidebar&theme=https%3A%2F%2Finterwiki.scpwikicn.com%2Fcss%2Fstyle.css" style="display: none"></iframe>"#,
     ] {
         assert!(
@@ -8205,10 +8205,10 @@ async fn saved_page_view_rewrites_cn_interwiki_embeds_after_listpages_expansion(
     };
 
     for expected in [
-        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=cn&community=scp&type=sidebar&pagename=fixture:cn-interwiki-listpages-consumer" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
-        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=cn&community=scp&type=sidebar&pagename=cn-interwiki-listpages-consumer" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
+        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=cn&community=scp&type=sidebar&pagename=fixture:cn-interwiki-listpages-consumer" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#,
+        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=cn&community=scp&type=sidebar&pagename=cn-interwiki-listpages-consumer" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#,
         r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=0&type=sidebar&theme=https%3A%2F%2Finterwiki.scpwikicn.com%2Fcss%2Fstyle.css" style="display: none"></iframe>"#,
-        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=cn&community=wl&type=sidebar&pagename=fixture:cn-interwiki-listpages-consumer" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
+        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=cn&community=wl&type=sidebar&pagename=fixture:cn-interwiki-listpages-consumer" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#,
         r#"<iframe src="/-/wikidot-interwiki/styleFrame.html?priority=0&type=sidebar&theme=https%3A%2F%2Finterwiki.scpwikicn.com%2Fcss%2Fstyle-wl.css" style="display: none"></iframe>"#,
     ] {
         assert_eq!(
