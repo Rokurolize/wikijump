@@ -5,7 +5,7 @@
   "en_refresh_run": "theme-en34-refresh-20260923",
   "jp_existing_refresh_run": "theme-jp-existing-refresh-20260923",
   "jp_absence_check_run": "theme-jp-absence-check-20260923",
-  "technical_spec_path": "install/local/theme-lab/ports/TECHNICAL-LOCALIZATION-SPEC.md",
+  "technical_spec_path": "install/local/theme-lab/tests/theme-port-corpus-contract.test.mjs",
   "technical_spec_version": "1.4",
   "dependency_graph_path": "install/local/theme-lab/ports/en-theme-dependency-graph.json",
   "reference_acquisition": "Theme Lab SHA-256 cache; all 34 URLs captured once",

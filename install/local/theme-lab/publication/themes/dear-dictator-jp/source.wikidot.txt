@@ -1,5 +1,5 @@
 [[module CSS]]
-/* Korean SCP branch Dear Dictator theme, ported for SCP-JP; source and asset hashes are in PORT.md. */
+/* Korean SCP branch Dear Dictator theme, ported for SCP-JP; source and asset hashes are in manifest.json. */
 :root {
   --towerleft: max(calc(50% - 675px), -40px);
   --towerwidth: 280px;
