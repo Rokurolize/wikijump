@@ -988,10 +988,21 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
         }
       }
       if (moduleName === "viewsource/ViewSourceModule") {
+        const page = (await pageGet(siteId, pageId, pageRequestContext)) as {
+          revision_number?: number
+        } | null
+        const revisionNumber = page?.revision_number
+        if (
+          typeof revisionNumber !== "number" ||
+          !Number.isSafeInteger(revisionNumber) ||
+          revisionNumber < 0
+        ) {
+          throw new Error("ViewSource target page is missing")
+        }
         const revision = await pageRevision(
           siteId,
           pageId,
-          undefined,
+          revisionNumber,
           false,
           true,
           pageRequestContext

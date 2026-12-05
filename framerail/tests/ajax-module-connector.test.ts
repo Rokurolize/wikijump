@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
+import { createServer } from "node:http"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
 
+import { renderWikidotViewSource } from "../src/lib/server/ajax-module-connector-page-reads.ts"
 import {
   handleAjaxModuleConnectorRequest,
   type AjaxModuleConnectorOptions,
@@ -8,6 +11,7 @@ import {
   type ListPagesRenderInput,
   type NewPageCreateInput
 } from "../src/lib/server/ajax-module-connector.ts"
+import { createTestViteServer } from "./vite-test-server.ts"
 
 type CreateForumPostInput = {
   siteId: number
@@ -3260,3 +3264,163 @@ test("fails closed before mutation for malformed abuse flag shapes", async () =>
     assert.equal((await response.json()).status, "not_ok")
   }
 })
+
+test("About view-source POST returns the current revision Redirect source", async (t) => {
+  const aboutPageId = 3000005309
+  const siteId = 6000006
+  const currentRevisionNumber = 3
+  const redirectSource = '[[module Redirect destination="about-the-scp-foundation"]]'
+  const calls: {
+    method: string
+    raw: string
+    pageHeader: string | string[] | undefined
+    siteHeader: string | string[] | undefined
+  }[] = []
+
+  type ViewSourceRpc = {
+    id?: number | null
+    method?: string
+    params?: { page?: number; revision_number?: number }
+  }
+
+  const deepwell = createServer((request, response) => {
+    const chunks: Buffer[] = []
+    request.on("data", (chunk) => {
+      chunks.push(Buffer.from(chunk))
+    })
+    request.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8")
+      let rpc: ViewSourceRpc
+      try {
+        rpc = JSON.parse(raw)
+      } catch (error) {
+        response.writeHead(200, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: null,
+            error: {
+              code: -32700,
+              message: error instanceof Error ? error.message : String(error)
+            }
+          })
+        )
+        return
+      }
+      calls.push({
+        method: String(rpc.method),
+        raw,
+        pageHeader: request.headers["x-deepwell-page"],
+        siteHeader: request.headers["x-deepwell-site-id"]
+      })
+      let result: unknown = null
+      if (rpc.method === "page_get" && rpc.params?.page === aboutPageId) {
+        result = { revision_number: currentRevisionNumber }
+      } else if (
+        rpc.method === "page_revision_get" &&
+        rpc.params?.revision_number === currentRevisionNumber
+      ) {
+        result = { revision_number: currentRevisionNumber, wikitext: redirectSource }
+      }
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id ?? null, result }))
+    })
+  })
+
+  await new Promise<void>((resolve) => {
+    deepwell.listen(0, "127.0.0.1", resolve)
+  })
+  const address = deepwell.address()
+  if (address === null || typeof address === "string") {
+    deepwell.close()
+    throw new Error("view-source Deepwell fixture did not bind a port")
+  }
+
+  const previousHost = process.env.DEEPWELL_HOST
+  const previousPort = process.env.DEEPWELL_PORT
+  const previousToken = process.env.DEEPWELL_RPC_TOKEN
+  const previousWorkingDirectory = process.cwd()
+  const restoreEnv = (name: string, value: string | undefined) => {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+  process.env.DEEPWELL_HOST = "127.0.0.1"
+  process.env.DEEPWELL_PORT = String(address.port)
+  process.env.DEEPWELL_RPC_TOKEN = "0".repeat(64)
+  process.chdir(fileURLToPath(new URL("..", import.meta.url)))
+
+  let vite: any
+  t.after(async () => {
+    restoreEnv("DEEPWELL_HOST", previousHost)
+    restoreEnv("DEEPWELL_PORT", previousPort)
+    restoreEnv("DEEPWELL_RPC_TOKEN", previousToken)
+    process.chdir(previousWorkingDirectory)
+    if (vite) await vite.close()
+    await new Promise<void>((resolve) => {
+      deepwell.close(() => resolve())
+    })
+  })
+
+  vite = await createTestViteServer()
+  const route = await vite.ssrLoadModule(
+    "/src/routes/(app)/ajax-module-connector.php/+server.ts"
+  )
+  const response = await route.POST({
+    request: new Request("http://scp-wiki.local/ajax-module-connector.php", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "X-Wikijump-Site-Id": String(siteId),
+        "X-Wikijump-Site-Slug": "scp-wiki"
+      },
+      body: new URLSearchParams({
+        moduleName: "viewsource/ViewSourceModule",
+        page_id: String(aboutPageId)
+      })
+    }),
+    cookies: { get: () => undefined },
+    getClientAddress: () => "127.0.0.1"
+  })
+
+  assert.equal(response.status, 200)
+  const payload = await response.json()
+  assert.equal(payload.status, "ok")
+  assert.equal(payload.body, renderWikidotViewSource(redirectSource))
+  assert.match(
+    payload.body,
+    /\[\[module Redirect destination=&quot;about-the-scp-foundation&quot;\]\]/u
+  )
+
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ["page_get", "page_revision_get"]
+  )
+  const pageGet = JSON.parse(calls[0].raw)
+  const revisionGet = JSON.parse(calls[1].raw)
+  assert.equal(pageGet.jsonrpc, "2.0")
+  assert.equal(typeof pageGet.id, "number")
+  assert.deepEqual(pageGet.params, {
+    site_id: siteId,
+    page: aboutPageId,
+    details: { compiled_html: false, wikitext: false }
+  })
+  assert.equal(calls[0].siteHeader, String(siteId))
+  assert.equal(calls[0].pageHeader, String(aboutPageId))
+  assert.equal(revisionGet.jsonrpc, "2.0")
+  assert.equal(typeof revisionGet.id, "number")
+  assert.deepEqual(revisionGet.params, {
+    site_id: siteId,
+    page_id: aboutPageId,
+    revision_number: currentRevisionNumber,
+    details: { compiled_html: false, wikitext: true }
+  })
+  assert.equal(calls[1].siteHeader, String(siteId))
+  assert.equal(calls[1].pageHeader, String(aboutPageId))
+  assert.equal(rawRevisionNumber(calls[1].raw), currentRevisionNumber)
+})
+
+const rawRevisionNumber = (raw: string) => {
+  const match = raw.match(/"revision_number":(-?\d+)/u)
+  assert.ok(match)
+  return Number(match[1])
+}
