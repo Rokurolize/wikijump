@@ -352,6 +352,7 @@ export interface Locales {
   "private-messages.missing": string
   "private-messages.error-recipients": string
   "private-messages.error-recipient-missing": string
+  "private-messages.error-recipient-blocked": string
   "private-messages.error-subject": string
   "private-messages.error-body": string
   "private-messages.error-send": string

@@ -201,6 +201,57 @@ test("compose send resolves recipient names, creates a draft as the session user
   })
 })
 
+test("compose send surfaces a blocked recipient as a deterministic permission error", async () => {
+  client.request = async (method: string, params: any) => {
+    if (method === "session_get") {
+      return { user_id: 41, session_token: "message-session" }
+    }
+    if (method === "user_get") {
+      return {
+        user_id: 42,
+        user_type: "regular",
+        name: "Recipient Fixture",
+        slug: "recipient-fixture"
+      }
+    }
+    if (method === "message_draft_create") {
+      return {
+        external_id: "draft-blocked-recipient",
+        user_id: params.user_id,
+        subject: params.subject,
+        reply_to: params.reply_to,
+        forwarded_from: null
+      }
+    }
+    if (method === "message_draft_send") {
+      const error = new Error("cannot send because there is a block") as Error & {
+        code: number
+      }
+      error.code = 6100
+      throw error
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const result = await composeRoute.actions.send(
+    actionEvent({
+      recipients: "recipient-fixture",
+      subject: "Hello",
+      wikitext: "A private message",
+      replyTo: "",
+      locale: "en",
+      draftId: ""
+    })
+  )
+
+  assert.equal(result.status, 403)
+  assert.equal(result.data.errorKey, "private-messages.error-recipient-blocked")
+  assert.equal(result.data.message, undefined)
+  assert.equal(result.data.recipients, "recipient-fixture")
+  assert.equal(result.data.subject, "Hello")
+  assert.equal(result.data.wikitext, "A private message")
+})
+
 test("compose prefill send reaches recipient inbox and sender sent state exactly once", async () => {
   const recordId = "record-roundtrip"
   const draftId = "draft-roundtrip"

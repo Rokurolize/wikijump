@@ -387,6 +387,7 @@ private-messages =
     .missing = 이 메시지 또는 임시 저장을 사용할 수 없습니다.
     .error-recipients = 받는 사람을 한 명 이상 입력하세요.
     .error-recipient-missing = 하나 이상의 받는 사람을 사용할 수 없습니다.
+    .error-recipient-blocked = 이 사용자에게 차단되었습니다.
     .error-subject = 제목을 입력하세요.
     .error-body = 메시지 본문을 입력하세요.
     .error-send = 메시지를 보낼 수 없습니다.

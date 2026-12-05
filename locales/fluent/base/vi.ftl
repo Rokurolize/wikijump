@@ -387,6 +387,7 @@ private-messages =
     .missing = Tin nhắn hoặc bản nháp này không khả dụng.
     .error-recipients = Nhập ít nhất một người nhận.
     .error-recipient-missing = Một hoặc nhiều người nhận không khả dụng.
+    .error-recipient-blocked = Bạn đã bị người dùng này chặn.
     .error-subject = Nhập chủ đề.
     .error-body = Nhập nội dung tin nhắn.
     .error-send = Không thể gửi tin nhắn.

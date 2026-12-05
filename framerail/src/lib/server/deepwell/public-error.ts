@@ -9,6 +9,7 @@ export const DEEPWELL_PAGE_EDIT_LOCK_MISSING = 4305
 export const DEEPWELL_ROLE_REVISION_CONFLICT = 3110
 export const DEEPWELL_USER_REVISION_CONFLICT = 4112
 export const DEEPWELL_USER_CONTACT_TARGET_UNAVAILABLE = 4115
+export const DEEPWELL_USER_BLOCKED_USER = 6100
 export const DEEPWELL_INVALID_REGISTRATION_CHALLENGE = 4114
 export const DEEPWELL_RATE_LIMITED = 1203
 export const DEEPWELL_FILTER_VIOLATION = 5100
@@ -73,6 +74,12 @@ export const isUserContactTargetUnavailableError = (error: unknown): boolean =>
   typeof error === "object" &&
   "code" in error &&
   error.code === DEEPWELL_USER_CONTACT_TARGET_UNAVAILABLE
+
+export const isUserBlockedUserError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  error.code === DEEPWELL_USER_BLOCKED_USER
 
 export const isRoleRevisionConflictError = (error: unknown): boolean =>
   error !== null &&

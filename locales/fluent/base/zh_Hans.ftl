@@ -386,6 +386,7 @@ private-messages =
     .missing = 此消息或草稿不可用。
     .error-recipients = 请输入至少一个收件人。
     .error-recipient-missing = 一个或多个收件人不可用。
+    .error-recipient-blocked = 你已被此用户屏蔽。
     .error-subject = 请输入主题。
     .error-body = 请输入消息正文。
     .error-send = 无法发送消息。
