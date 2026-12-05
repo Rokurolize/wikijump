@@ -15,13 +15,16 @@
 
   let {
     data,
-    onPaneReadStateChange
+    onPaneReadStateChange,
+    initialState
   }: PageProps & {
     onPaneReadStateChange?: (state: "loading" | "success" | "failure") => void
+    initialState?: WatchersState
   } = $props()
   const pageLayoutContext = getPageLayoutContext()
   let wikidot = $derived(pageLayoutContext.current === Layout.WIKIDOT)
-  let state = $state<WatchersState>({ status: "loading" })
+  // svelte-ignore state_referenced_locally
+  let state = $state<WatchersState>(initialState ?? { status: "loading" })
   let requestId = 0
   let requestController: AbortController | undefined
 
@@ -102,13 +105,9 @@
         Retry
       </button>
     </p>
+  {:else if data.page?.from_wikidot && !data.user_session && state.items.length === 0}
+    <!-- WJ2172 live evidence (scp-3352/scp-9506): anonymous WhoWatchesModule body was whitespace-only. -->
   {:else if state.items.length === 0 && data.page?.from_wikidot}
-    <!--
-      Imported pages carry no subscription graph: their watch relations
-      were never imported, so an empty roster would falsely assert zero
-      subscriptions. Say so instead of showing a bare empty list
-      (issue #2172). Locally authored pages keep the genuine empty list.
-    -->
     <p>
       {data.internationalization?.["wiki-page-watchers-unimported"] ??
         "The watcher list for this imported page is unavailable because its subscriptions were not imported."}

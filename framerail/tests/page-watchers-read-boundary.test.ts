@@ -133,3 +133,98 @@ test("Watchers handler delegates the posted page id to the typed Deepwell view",
     }
   ])
 })
+
+test("WatchersPane SSR keeps anonymous imported loading state free of roster and denial", () => {
+  const body = render(watchersPane, {
+    props: {
+      data: {
+        site: { site_id: 17 },
+        page: { page_id: 42, slug: "scp-3352", from_wikidot: true },
+        user_session: null,
+        wikidot_page_actions: { watchers: "Watchers" }
+      }
+    }
+  }).body
+
+  assert.match(body, /<h1[^>]*class="page-watchers-header"[^>]*>Watchers<\/h1>/u)
+  assert.match(body, /role="status"/u)
+  assert.doesNotMatch(body, /page-watchers-list/u)
+  assert.doesNotMatch(body, /subscriptions were not imported/u)
+  assert.doesNotMatch(body, /Could not load watchers/u)
+})
+
+test("WatchersPane SSR keeps authenticated imported loading state free of roster and denial", () => {
+  const body = render(watchersPane, {
+    props: {
+      data: {
+        site: { site_id: 17 },
+        page: { page_id: 42, slug: "scp-3352", from_wikidot: true },
+        user_session: { user: { user_id: 99 } },
+        wikidot_page_actions: { watchers: "Watchers" }
+      }
+    }
+  }).body
+
+  assert.match(body, /<h1[^>]*class="page-watchers-header"[^>]*>Watchers<\/h1>/u)
+  assert.match(body, /role="status"/u)
+  assert.doesNotMatch(body, /page-watchers-list/u)
+  assert.doesNotMatch(body, /subscriptions were not imported/u)
+  assert.doesNotMatch(body, /Could not load watchers/u)
+})
+
+test("WatchersPane anonymous imported-empty renders no watcher roster (matches whitespace-only module body)", () => {
+  const body = render(watchersPane, {
+    props: {
+      initialState: { status: "success", items: [] },
+      data: {
+        site: { site_id: 17 },
+        page: { page_id: 42, slug: "scp-3352", from_wikidot: true },
+        user_session: null,
+        wikidot_page_actions: { watchers: "Watchers" }
+      }
+    }
+  }).body
+
+  assert.match(body, /<h1[^>]*class="page-watchers-header"[^>]*>Watchers<\/h1>/u)
+  assert.doesNotMatch(body, /page-watchers-list/u)
+  assert.doesNotMatch(body, /<li/u)
+  assert.doesNotMatch(body, /subscriptions were not imported/u)
+  assert.doesNotMatch(body, /printuser/u)
+})
+
+test("WatchersPane authenticated imported-empty keeps unavailable state (not-imported/empty distinction preserved)", () => {
+  const body = render(watchersPane, {
+    props: {
+      initialState: { status: "success", items: [] },
+      data: {
+        site: { site_id: 17 },
+        page: { page_id: 42, slug: "scp-3352", from_wikidot: true },
+        user_session: { user: { user_id: 99 } },
+        wikidot_page_actions: { watchers: "Watchers" }
+      }
+    }
+  }).body
+
+  assert.match(body, /<h1[^>]*class="page-watchers-header"[^>]*>Watchers<\/h1>/u)
+  assert.match(body, /subscriptions were not imported/u)
+  assert.doesNotMatch(body, /page-watchers-list/u)
+})
+
+test("WatchersPane local-page genuine-empty renders an empty roster", () => {
+  const body = render(watchersPane, {
+    props: {
+      initialState: { status: "success", items: [] },
+      data: {
+        site: { site_id: 17 },
+        page: { page_id: 42, slug: "local-page", from_wikidot: false },
+        user_session: null,
+        wikidot_page_actions: { watchers: "Watchers" }
+      }
+    }
+  }).body
+
+  assert.match(body, /<h1[^>]*class="page-watchers-header"[^>]*>Watchers<\/h1>/u)
+  assert.match(body, /<ul[^>]*class="page-watchers-list"/u)
+  assert.doesNotMatch(body, /<li/u)
+  assert.doesNotMatch(body, /subscriptions were not imported/u)
+})
