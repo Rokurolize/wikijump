@@ -1,6 +1,7 @@
 <script lang="ts">
   import { PagePane } from "$lib/types"
   import { wikidotPageSourceHtml } from "$lib/wikidot-history-contract.js"
+  import PageSourceView from "./PageSourceView.svelte"
 
   import type { PageFile } from "$lib/server/deepwell/page-file"
   import type { PageRevisionModelFiltered } from "$lib/server/deepwell/page"
@@ -230,7 +231,7 @@
     <h2 class="page-source-header">
       {data.internationalization?.["wiki-page-source"]}
     </h2>
-    <textarea class="page-source" readonly={true}>{data.wikitext ?? ""}</textarea>
+    <PageSourceView source={data.wikitext ?? ""} />
   {/if}
   {@render paneContent()}
 {/if}

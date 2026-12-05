@@ -60,6 +60,7 @@
   import PageHead from "./PageHead.svelte"
   import RevisionBanner from "./RevisionBanner.svelte"
   import PagePaneContent from "./PagePaneContent.svelte"
+  import PageSourceView from "./PageSourceView.svelte"
   import PageTreePanel from "./PageTreePanel.svelte"
   import WikidotFoundPageTags from "./WikidotFoundPageTags.svelte"
   import WikidotPageInfoBreak from "./WikidotPageInfoBreak.svelte"
@@ -659,7 +660,7 @@
   {:else if data.options?.no_render}
     <div id="page-content" class:hidden={dataFormEditing} use:wikidotTabviews>
       {data.internationalization?.["wiki-page-no-render"]}
-      <textarea class="page-source" readonly={true}>{data.wikitext}</textarea>
+      <PageSourceView source={data.wikitext ?? ""} />
     </div>
   {:else}
     <div
@@ -1109,7 +1110,7 @@
       <textarea class="debug">{JSON.stringify(page, null, 2)}</textarea>
     {:else if data.options?.no_render}
       {data.internationalization?.["wiki-page-no-render"]}
-      <textarea class="page-source" readonly={true}>{data.wikitext}</textarea>
+      <PageSourceView source={data.wikitext ?? ""} />
     {:else if showRevision}
       {@html revision?.compiled_body_html}
     {:else}

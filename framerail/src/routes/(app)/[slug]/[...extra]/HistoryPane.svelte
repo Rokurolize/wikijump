@@ -32,6 +32,7 @@
   } from "$lib/server/deepwell/page"
   import type { Optional } from "$lib/types"
   import RevisionAuthor from "./RevisionAuthor.svelte"
+  import PageSourceView from "./PageSourceView.svelte"
   import WikidotRevisionAuthor from "./WikidotRevisionAuthor.svelte"
 
   interface Props extends PageProps {
@@ -828,8 +829,7 @@
   </div>
 
   {#if showRevisionSource}
-    <textarea class="revision-source" readonly={true}>{revision?.wikitext ?? ""}</textarea
-    >
+    <PageSourceView source={revision?.wikitext ?? ""} />
   {/if}
 {/if}
 
@@ -904,11 +904,6 @@
 {/if}
 
 <style lang="scss">
-  textarea.revision-source {
-    width: 100%;
-    height: 60vh;
-  }
-
   .revision-list {
     max-width: 100%;
   }
