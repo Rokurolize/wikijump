@@ -162,6 +162,7 @@ export interface WikidotHistoryRevision {
   }
   changes: string[]
   comments: string | null
+  slug?: string | null
   wikitext: string | null
   compiled_body_html: string | null
 }
@@ -223,8 +224,73 @@ export const renderWikidotPageRevisionSource = (revision: WikidotHistoryRevision
   return `<h2>Page source for revision no. ${displayedRevisionNumber}</h2>\n${source}`
 }
 
-export const renderWikidotPageRevisionVersion = (revision: WikidotHistoryRevision) =>
-  revision.compiled_body_html ?? ""
+const VERSION_CREATED_ODATE_FORMAT =
+  "format_%25e%20%25b%20%25Y%2C%20%25H%3A%25M%7Cagohover"
+
+const renderVersionCreatedOdate = (createdAt: string) => {
+  const date = wikidotRevisionDate(createdAt)
+  if (!date) return ""
+  return `<span class="odate time_${date.timestamp} ${VERSION_CREATED_ODATE_FORMAT}">${date.text}</span>`
+}
+
+const renderVersionPrintuser = (revision: WikidotHistoryRevision) => {
+  if (!revision.author) {
+    return `<span class="printuser deleted" data-id="${revision.user_id}"></span>`
+  }
+  const userId = revision.author["user-id"]
+  const userName = escapeHtml(revision.author["user-name"])
+  const profileUrl = escapeHtmlAttribute(
+    revision.author["user-profile-url"].replace(/^http:/u, "https:")
+  )
+  const linkInner = `href="${profileUrl}" onclick="WIKIDOT.page.listeners.userInfo(${userId}); return false;" `
+  const avatarData = revision.author["user-avatar-data"]
+  const avatar = avatarData
+    ? `<a ${linkInner} ><img class="small" src="${escapeHtmlAttribute(avatarData.replace(/^http:/u, "https:"))}" alt="${escapeHtmlAttribute(revision.author["user-name"])}" style="background-image:url(https://www.wikidot.com/userkarma.php?u=${userId})"/></a>`
+    : ""
+  return `<span class="printuser avatarhover">${avatar}<a ${linkInner}>${userName}</a></span>`
+}
+
+export const renderWikidotPageRevisionVersion = (revision: WikidotHistoryRevision) => {
+  const displayedRevisionNumber = revision.timeline_number ?? revision.revision_number
+  const created = renderVersionCreatedOdate(revision.created_at)
+  const comment = revision.comments
+    ? `\t\t<div style="margin: 4px 0">\n\t\t\t<em>${escapeHtml(revision.comments)}</em>\n\t\t</div>\n`
+    : ""
+  return `<div id="page-version-info">
+\t\t<table>
+\t\t\t<tr>
+\t\t\t\t<td>
+\t\t\t\t\tRevision no.:
+\t\t\t\t</td>
+\t\t\t\t<td>\t
+\t\t\t\t\t${displayedRevisionNumber}
+\t\t\t\t</td>
+\t\t\t</tr>
+\t\t\t<tr>
+\t\t\t\t<td>Date created:</td>
+\t\t\t\t<td>
+\t\t\t\t\t${created}
+\t\t\t\t</td>
+\t\t\t</tr>
+\t\t\t<tr>
+\t\t\t\t<td>By:</td>
+\t\t\t\t<td>
+\t\t\t\t\t${renderVersionPrintuser(revision)}
+\t\t\t\t</td>
+\t\t\t</tr>
+\t\t\t<tr>
+\t\t\t\t<td>
+\t\t\t\t\tPage name:
+\t\t\t\t</td>
+\t\t\t\t<td>\t
+\t\t\t\t\t${escapeHtml(revision.slug ?? "")}
+\t\t\t\t</td>
+\t\t\t</tr>
+\t\t</table>
+${comment}\t\t\t\t<a href="javascript:void(0)" onclick="OZONE.visuals.scrollTo('action-area')">Down to versions</a>
+\t\t| <a href="javascript:void(0)" onclick="document.getElementById('page-version-info').style.display='none'">Close this box</a>
+\t</div>\n\n\n\n${revision.compiled_body_html ?? ""}`
+}
 
 export const renderWikidotPageFiles = (
   pageSlug: string,
