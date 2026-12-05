@@ -1498,10 +1498,6 @@ div#u-adult-warning > .error-block {
 	white-space: pre;
 }
 
-.creditRate > li {
-	display: none;
-}
-
 /* stylelint-enable */
 
 /* stylelint-disable selector-class-pattern */
