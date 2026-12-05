@@ -16,6 +16,14 @@ This repository is Rokurolize's fork of [scpwiki/wikijump](https://github.com/sc
 
 See [install/local/README.md](install/local/README.md) for running a local instance, the [Wikijump Glossary](docs/glossary.md) for terminology, and [contributing.md](docs/contributing.md) for contributing to the project.
 
+## Sponsors
+
+Wikijump would like to thank the following organizations for graciously permitting us to use their services for free:
+
+* [Atlassian](https://scuttle.atlassian.net/) ([info](https://www.atlassian.com/software/views/open-source-license-request))
+* [JetBrains](https://www.jetbrains.com/phpstorm/) ([info](https://www.jetbrains.com/community/opensource/#support))
+* [Datadog](https://www.datadoghq.com/) ([info](https://www.datadoghq.com/partner/open-source/))
+
 ## License
 
 Wikijump is available under the [GNU Affero General Public License 3.0](https://www.gnu.org/licenses/agpl-3.0.en.html) (AGPL 3.0).
