@@ -1,5 +1,10 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
+  import type {
+    PrivateMessageComposeForm,
+    PrivateMessageErrorKey,
+    PrivateMessageViewData
+  } from "$lib/private-message-view-data"
 
   let {
     data,
@@ -11,8 +16,8 @@
     wikitext = "",
     replyTo = ""
   }: {
-    data: Record<string, any>
-    form?: Record<string, any> | null
+    data: PrivateMessageViewData
+    form?: PrivateMessageComposeForm | null
     draftId?: string
     composeKey?: string
     recipient?: string
@@ -22,6 +27,11 @@
   } = $props()
 
   const errorKey = $derived(form?.errorKey)
+  const errorText = $derived(
+    (errorKey
+      ? data.internationalization?.[errorKey as PrivateMessageErrorKey]
+      : undefined) ?? form?.message
+  )
   const cancelHref = $derived(
     draftId ? resolve("-/messages/drafts") : resolve("-/messages")
   )
@@ -29,7 +39,7 @@
 
 {#if errorKey}
   <p class="error-block" role="alert">
-    {data.internationalization?.[errorKey] ?? form?.message}
+    {errorText}
   </p>
 {:else if form?.message}
   <p class="error-block" role="alert">{form.message}</p>

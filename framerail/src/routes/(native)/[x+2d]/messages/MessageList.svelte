@@ -1,8 +1,9 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
   import MessagePagination from "./MessagePagination.svelte"
-  import type { MessageSummaryView } from "$lib/server/deepwell/message"
   import type { MessagePagination as MessagePaginationState } from "$lib/private-message-pagination"
+  import type { PrivateMessageViewData } from "$lib/private-message-view-data"
+  import type { MessageSummaryView } from "$lib/server/deepwell/message"
 
   let {
     messages,
@@ -15,7 +16,7 @@
   }: {
     messages: MessageSummaryView[]
     emptyLabel: string
-    data: Record<string, any>
+    data: PrivateMessageViewData
     pagination: MessagePaginationState
     total: number
     baseHref: string
