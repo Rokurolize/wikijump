@@ -3,6 +3,8 @@ import { loadPage } from "$lib/server/load/page/page"
 import { isReservedAdminAliasSlug } from "$lib/server/reserved-admin-alias"
 import { redirect } from "@sveltejs/kit"
 
+export const trailingSlash = "ignore"
+
 export async function load({ params, request, cookies, locals }) {
   if (isReservedAdminAliasSlug(params.slug)) {
     redirect(303, "/_admin")
