@@ -15,6 +15,9 @@ use crate::error::prelude::Result;
 use crate::models::site::Model as SiteModel;
 use crate::services::ServiceContext;
 use crate::services::render::RenderService;
+use crate::services::render::cross_site_files::{
+    CrossSiteImportedFiles, install_cross_site_file_gate,
+};
 use crate::services::text_block::{TextBlock, TextBlockService, mime_for_language};
 use crate::types::TextBlockType;
 use ftml::tree::CodeBlock;
@@ -26,21 +29,25 @@ pub(in crate::services::render) async fn persist_hosted_code_blocks(
     hosted_code_source: Option<&[CompatCodeBlock]>,
     current_site: Option<&SiteModel>,
     include_comment_blocks: bool,
+    cross_site_files: Option<&CrossSiteImportedFiles>,
 ) -> Result<()> {
     let config = ctx.config();
-    let localize = |code: &str| {
-        RenderService::restore_wikidot_code_block_compatibility(
-            code,
-            current_site,
-            config,
+    let owned = {
+        let _cross_site_file_gate = install_cross_site_file_gate(cross_site_files);
+        let localize = |code: &str| {
+            RenderService::restore_wikidot_code_block_compatibility(
+                code,
+                current_site,
+                config,
+            )
+        };
+        select_hosted_code_blocks(
+            code_blocks,
+            hosted_code_source,
+            include_comment_blocks,
+            localize,
         )
     };
-    let owned = select_hosted_code_blocks(
-        code_blocks,
-        hosted_code_source,
-        include_comment_blocks,
-        localize,
-    );
     let blocks = owned
         .iter()
         .map(|block| TextBlock {

@@ -27,6 +27,7 @@ mod compat;
 pub(crate) mod compiled_styles;
 mod corpus;
 mod count_pages_recognition;
+mod cross_site_files;
 mod diagnostics;
 mod file_modules;
 mod forum_comments;

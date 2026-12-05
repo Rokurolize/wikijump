@@ -76,6 +76,11 @@ use super::compat::{
     CompatCodeBlock, WikidotHtmlBlockEmission, mark_comment_wrapped_code_blocks,
     scan_compat_code_blocks,
 };
+use super::cross_site_files::{
+    CrossSiteFileGate, CrossSiteImportedFiles,
+    collect_cross_site_wdfiles_attachment_keys, cross_site_local_file_is_held,
+    install_cross_site_file_gate,
+};
 use super::diagnostics::{
     CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace,
     StageGuard,
@@ -173,7 +178,8 @@ use crate::services::settings::{
 };
 use crate::services::text_block::{MIME_HTML, TextBlock, TextBlockService};
 use crate::services::{
-    DomainService, LinkService, PageQueryService, ScoreService, SiteService, TextService,
+    DomainService, FileService, LinkService, PageQueryService, ScoreService, SiteService,
+    TextService,
 };
 use crate::types::Reference;
 use crate::types::{PageId, TextBlockType};
@@ -2345,6 +2351,15 @@ impl RenderService {
         };
         let make_error =
             || Error::new("failed to perform render operation", ErrorType::Render);
+        let render_cross_site_files = match current_site.as_ref() {
+            Some(site) if site_is_wikidot_local_asset_mirror(site) => Some(
+                Self::load_cross_site_imported_files(ctx, site, &expanded.wikitext)
+                    .await
+                    .or_raise(make_error)?,
+            ),
+            _ => None,
+        };
+        let async_cross_site_files = render_cross_site_files.clone();
         let theme_previewer_blank = expanded.theme_previewer_blank && !page_preview;
         let theme_previewer_url = if page_preview {
             None
@@ -2450,72 +2465,79 @@ impl RenderService {
                     .then_some(root_page_full_slug.as_str()),
                 page_language: Some(page_info.language.as_ref()),
             };
-            let fallback_output = Self::render_oversized_wikidot_compatibility_fallback(
-                &wikitext,
-                current_site.as_ref(),
-                config,
-                settings
-                    .enable_html_blocks
-                    .then_some(page_info.page.as_ref()),
-                Some(&fallback_link_titles),
-                fallback_emission,
-            );
             let (
                 wikidot_css_modules,
                 fallback_html_block_texts,
                 fallback_code_blocks,
                 body,
                 backlinks,
-            ) = protection.restore(|protection| {
-                let mut backlinks = ftml::data::Backlinks::new();
-                backlinks.included_pages.extend(included_pages);
-                let native_list_wikipedia_links =
-                    protection.take_native_list_wikipedia_links();
-                Self::record_wikidot_wikipedia_backlinks(
-                    &mut backlinks,
-                    &native_list_wikipedia_links,
-                );
-                let mut wikidot_css_modules = protection.take_css_modules(strip_residual);
-                Self::localize_wikidot_generated_styles(
-                    &mut wikidot_css_modules,
-                    current_site.as_ref(),
-                    config,
-                );
-                let fallback_html_block_texts: Vec<String> = fallback_output
-                    .html_block_texts
-                    .iter()
-                    .map(|html| {
-                        let html = protection.compat_html().restore(html);
-                        let html = protection
-                            .compat_html()
-                            .restore_remaining_markers_as_text(&html);
-                        let html = Self::restore_protected_wikidot_inline_html(
-                            Self::restore_protected_wikidot_color_spans(
-                                html,
-                                protection.color_spans(),
-                            ),
-                            protection.inline_html(),
-                        );
-                        let html = Self::localize_wikidot_local_file_urls(
-                            &html,
-                            current_site.as_ref(),
-                            config,
-                        );
-                        protection.restore_compat_text_with_cleanup(&html, strip_residual)
-                    })
-                    .collect();
-                let fallback_code_blocks: Vec<CodeBlock<'static>> = fallback_output
-                    .code_blocks
-                    .iter()
-                    .map(
-                        |code_block @ CodeBlock {
-                             contents,
-                             language,
-                             name,
-                             wikidot_block_open_elements,
-                             wikidot_label_spans,
-                             ..
-                         }| CodeBlock {
+            ) = {
+                let _cross_site_file_gate =
+                    install_cross_site_file_gate(async_cross_site_files.as_ref());
+                let fallback_output =
+                    Self::render_oversized_wikidot_compatibility_fallback(
+                        &wikitext,
+                        current_site.as_ref(),
+                        config,
+                        settings
+                            .enable_html_blocks
+                            .then_some(page_info.page.as_ref()),
+                        Some(&fallback_link_titles),
+                        fallback_emission,
+                    );
+                protection.restore(|protection| {
+                    let mut backlinks = ftml::data::Backlinks::new();
+                    backlinks.included_pages.extend(included_pages);
+                    let native_list_wikipedia_links =
+                        protection.take_native_list_wikipedia_links();
+                    Self::record_wikidot_wikipedia_backlinks(
+                        &mut backlinks,
+                        &native_list_wikipedia_links,
+                    );
+                    let mut wikidot_css_modules =
+                        protection.take_css_modules(strip_residual);
+                    Self::localize_wikidot_generated_styles(
+                        &mut wikidot_css_modules,
+                        current_site.as_ref(),
+                        config,
+                    );
+                    let fallback_html_block_texts: Vec<String> = fallback_output
+                        .html_block_texts
+                        .iter()
+                        .map(|html| {
+                            let html = protection.compat_html().restore(html);
+                            let html = protection
+                                .compat_html()
+                                .restore_remaining_markers_as_text(&html);
+                            let html = Self::restore_protected_wikidot_inline_html(
+                                Self::restore_protected_wikidot_color_spans(
+                                    html,
+                                    protection.color_spans(),
+                                ),
+                                protection.inline_html(),
+                            );
+                            let html = Self::localize_wikidot_local_file_urls(
+                                &html,
+                                current_site.as_ref(),
+                                config,
+                            );
+                            protection
+                                .restore_compat_text_with_cleanup(&html, strip_residual)
+                        })
+                        .collect();
+                    let fallback_code_blocks: Vec<CodeBlock<'static>> = fallback_output
+                        .code_blocks
+                        .iter()
+                        .map(
+                            |code_block @ CodeBlock {
+                                 contents,
+                                 language,
+                                 name,
+                                 wikidot_block_open_elements,
+                                 wikidot_label_spans,
+                                 ..
+                             }| {
+                                CodeBlock {
                             contents: Cow::Owned(
                                 protection.restore_compat_text_with_cleanup(
                                     &Self::restore_wikidot_code_block_compatibility(
@@ -2539,35 +2561,37 @@ impl RenderService {
                                 .map(AttributeMap::to_owned)
                                 .collect(),
                             ..code_block.to_owned()
-                        },
-                    )
-                    .collect();
-                let body = protection.compat_html().restore(&fallback_output.body);
-                let body = protection
-                    .compat_html()
-                    .restore_remaining_markers_as_text(&body);
-                let body = Self::restore_protected_wikidot_inline_html(
-                    Self::restore_protected_wikidot_color_spans(
+                        }
+                            },
+                        )
+                        .collect();
+                    let body = protection.compat_html().restore(&fallback_output.body);
+                    let body = protection
+                        .compat_html()
+                        .restore_remaining_markers_as_text(&body);
+                    let body = Self::restore_protected_wikidot_inline_html(
+                        Self::restore_protected_wikidot_color_spans(
+                            body,
+                            protection.color_spans(),
+                        ),
+                        protection.inline_html(),
+                    );
+                    let body = Self::localize_wikidot_local_file_urls(
+                        &body,
+                        current_site.as_ref(),
+                        config,
+                    );
+                    let body = protection
+                        .restore_compat_text_with_cleanup(&body, strip_residual);
+                    (
+                        wikidot_css_modules,
+                        fallback_html_block_texts,
+                        fallback_code_blocks,
                         body,
-                        protection.color_spans(),
-                    ),
-                    protection.inline_html(),
-                );
-                let body = Self::localize_wikidot_local_file_urls(
-                    &body,
-                    current_site.as_ref(),
-                    config,
-                );
-                let body =
-                    protection.restore_compat_text_with_cleanup(&body, strip_residual);
-                (
-                    wikidot_css_modules,
-                    fallback_html_block_texts,
-                    fallback_code_blocks,
-                    body,
-                    backlinks,
-                )
-            });
+                        backlinks,
+                    )
+                })
+            };
             let mut html_output = HtmlOutput {
                 body,
                 meta: Vec::new(),
@@ -2659,6 +2683,7 @@ impl RenderService {
                     hosted_code_source.as_deref(),
                     current_site.as_ref(),
                     false,
+                    async_cross_site_files.as_ref(),
                 )
                 .await
                 .or_raise(make_error)?;
@@ -2781,6 +2806,8 @@ impl RenderService {
         let render_queued_at = worker_trace.as_ref().map(|_| Instant::now());
         let render_task = task::spawn_blocking(move || {
             let _permit = render_permit;
+            let _cross_site_file_gate =
+                render_cross_site_files.map(CrossSiteFileGate::install);
             let trace = worker_trace.as_ref().map(|(trace, scope)| (trace, *scope));
             if let (Some((trace, scope)), Some(queued_at)) = (trace, render_queued_at) {
                 trace.record_elapsed(scope, CorpusRenderStage::WorkerQueue, queued_at);
@@ -3047,12 +3074,16 @@ impl RenderService {
             .into());
         }
 
-        Self::localize_wikidot_render_output_file_urls(
-            &mut html_output.body,
-            &mut html_output.styles,
-            current_site.as_ref(),
-            config,
-        );
+        {
+            let _cross_site_file_gate =
+                install_cross_site_file_gate(async_cross_site_files.as_ref());
+            Self::localize_wikidot_render_output_file_urls(
+                &mut html_output.body,
+                &mut html_output.styles,
+                current_site.as_ref(),
+                config,
+            );
+        }
 
         if let Some((trace, CorpusRenderScope::Body)) = trace {
             trace.set_dimension(
@@ -3115,6 +3146,7 @@ impl RenderService {
                     hosted_code_source.as_deref(),
                     current_site.as_ref(),
                     true,
+                    async_cross_site_files.as_ref(),
                 )
                 .await
                 .or_raise(make_error)?;
@@ -3269,22 +3301,43 @@ impl RenderService {
         config: &Config,
     ) -> Option<String> {
         let site_slug = local_file_host_site_slug(host, config)?;
-        let target_site_slug =
-            if site_accepts_wikidot_local_asset_slug(current_site, &site_slug)
-                || site_accepts_cross_site_wdfiles_local_file(current_site, host, path)
-            {
-                current_site.slug.as_str()
-            } else if local_lab_has_reserved_scp_asset_mirror(config, &site_slug) {
-                site_slug.as_str()
-            } else {
-                return direct_wdfiles_local_file_url(host, path);
-            };
+        if site_accepts_wikidot_local_asset_slug(current_site, &site_slug) {
+            return Some(localized_files_url(
+                config,
+                current_site.slug.as_str(),
+                path,
+            ));
+        }
+        if site_accepts_cross_site_wdfiles_local_file(current_site, host, path) {
+            if cross_site_local_file_is_held(path) {
+                return Some(localized_files_url(
+                    config,
+                    current_site.slug.as_str(),
+                    path,
+                ));
+            }
+            return None;
+        }
+        if local_lab_has_reserved_scp_asset_mirror(config, &site_slug) {
+            return Some(localized_files_url(config, site_slug.as_str(), path));
+        }
+        direct_wdfiles_local_file_url(host, path)
+    }
 
-        Some(format!(
-            "https://{}{}",
-            DomainService::get_files_authority(config, target_site_slug),
-            path,
-        ))
+    async fn load_cross_site_imported_files(
+        ctx: &ServiceContext<'_>,
+        site: &SiteModel,
+        wikitext: &str,
+    ) -> Result<CrossSiteImportedFiles> {
+        let keys =
+            collect_cross_site_wdfiles_attachment_keys(wikitext, site.slug.as_str());
+        let present =
+            FileService::active_attachment_keys(ctx, site.site_id, &keys).await?;
+        let mut files = CrossSiteImportedFiles::default();
+        for (page, name) in present {
+            files.insert(&page, &name);
+        }
+        Ok(files)
     }
 
     pub(in crate::services::render) async fn expand_includes(
@@ -4558,6 +4611,14 @@ fn site_accepts_wikidot_local_asset_slug(site: &SiteModel, site_slug: &str) -> b
     site_matches_wikidot_slug(site, site_slug)
         || corpus_site_slug_matches_wikidot_slug(site, site_slug)
         || translated_scp_site_uses_scp_wiki_source_assets(site, site_slug)
+}
+
+fn localized_files_url(config: &Config, site_slug: &str, path: &str) -> String {
+    format!(
+        "https://{}{}",
+        DomainService::get_files_authority(config, site_slug),
+        path,
+    )
 }
 
 fn site_accepts_cross_site_wdfiles_local_file(
