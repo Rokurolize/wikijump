@@ -157,6 +157,84 @@ test("forum routes use the measured document titles and stored names", () => {
   )
 })
 
+test("user info routes use the measured profile titles and leave other routes alone", () => {
+  const userInfo = "/(app)/user[x+3a]info/[target]"
+  const nativeUser = "/(native)/[x+2d]/user/[slug]"
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: userInfo,
+      userInfoDisplayName: "The Administrator"
+    }),
+    "Wikidot.com: The Administrator"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: userInfo,
+      pageTitle: "Main",
+      userInfoDisplayName: `The <Administrator> & "owner"`
+    }),
+    `Wikidot.com: The <Administrator> & "owner"`
+  )
+  assert.equal(
+    assembledPageDocumentTitle({ ...imported, routeId: userInfo }),
+    "User Information - Wikidot - Free and Pro Wiki Hosting"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: userInfo,
+      userInfoDisplayName: ""
+    }),
+    "User Information - Wikidot - Free and Pro Wiki Hosting"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: userInfo,
+      userInfoDisplayName: "The Administrator",
+      pageError: true
+    }),
+    "SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: userInfo,
+      userInfoDisplayName: "The Administrator",
+      manageSiteTakeover: true
+    }),
+    "SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: "/(app)",
+      userInfoDisplayName: "The Administrator"
+    }),
+    "Main - SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: "/(app)/forum/t-[thread=id]/[...name]",
+      forumThreadTitle: "National Fog Safety Initiative",
+      userInfoDisplayName: "The Administrator"
+    }),
+    "National Fog Safety Initiative - SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      ...imported,
+      routeId: nativeUser,
+      pageTitle: "The Administrator",
+      userInfoDisplayName: "The Administrator"
+    }),
+    "SCP Foundation"
+  )
+})
+
 test("assembled page titles cover the article routes, including the site root", () => {
   assert.deepEqual(
     [...ASSEMBLED_PAGE_DOCUMENT_TITLE_ROUTES].sort(),
