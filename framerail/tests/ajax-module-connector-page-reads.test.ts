@@ -334,14 +334,15 @@ test("renders historical source and compiled HTML without exposing source markup
 
   const escapedSource =
     '<div class="page-source">alpha &lt; beta &amp; [[div title=&quot;x&quot;]]</div>'
+  const compiledBody = '<p class="historical">Rendered revision</p>'
   assert.equal(
     renderWikidotPageRevisionSource(revision),
     `<h2>Page source for revision no. 2</h2>\n${escapedSource}`
   )
-  assert.equal(
-    renderWikidotPageRevisionVersion(revision),
-    '<p class="historical">Rendered revision</p>'
-  )
+  const version = renderWikidotPageRevisionVersion(revision)
+  assert.equal(version.endsWith(`\n\n\n\n${compiledBody}`), true)
+  assert.match(version, /<div id="page-version-info">/u)
+  assert.doesNotMatch(version, /\[\[div|page-source/u)
 })
 
 test("revision source heading uses the history list number and keeps the escaped source", () => {
@@ -378,4 +379,93 @@ test("revision source heading uses the history list number and keeps the escaped
     renderWikidotPageRevisionSource({ ...revision(2), wikitext: null }),
     '<h2>Page source for revision no. 2</h2>\n<div class="page-source"></div>'
   )
+})
+
+test("wraps the historical compiled body in the page-version-info table", () => {
+  const compiledBody = '<div class="error-block">stored &amp; literal</div>'
+  const revision = {
+    revision_id: 1495420157,
+    revision_type: "regular" as const,
+    revision_number: 4,
+    timeline_number: 3,
+    created_at: "2023-11-14T22:46:40Z",
+    user_id: 1414765,
+    author: {
+      "user-id": 1414765,
+      "user-slug": "doctor-cimmerian",
+      "user-name": "Doctor <Cimmerian>",
+      "user-karma": 1,
+      "user-avatar-data": "http://www.wikidot.com/avatar.php?userid=1414765&size=small",
+      "user-profile-url": "http://www.wikidot.com/user:info/doctor-cimmerian"
+    },
+    changes: ["wikitext"],
+    comments: "Renamed & <kept>",
+    slug: "about & <scp>",
+    wikitext: '[[module Redirect destination="about"]]',
+    compiled_body_html: compiledBody
+  }
+  const printuser =
+    '<span class="printuser avatarhover"><a href="https://www.wikidot.com/user:info/doctor-cimmerian" onclick="WIKIDOT.page.listeners.userInfo(1414765); return false;"  ><img class="small" src="https://www.wikidot.com/avatar.php?userid=1414765&amp;size=small" alt="Doctor &lt;Cimmerian&gt;" style="background-image:url(https://www.wikidot.com/userkarma.php?u=1414765)"/></a><a href="https://www.wikidot.com/user:info/doctor-cimmerian" onclick="WIKIDOT.page.listeners.userInfo(1414765); return false;" >Doctor &lt;Cimmerian&gt;</a></span>'
+
+  assert.equal(
+    renderWikidotPageRevisionVersion(revision),
+    `<div id="page-version-info">
+\t\t<table>
+\t\t\t<tr>
+\t\t\t\t<td>
+\t\t\t\t\tRevision no.:
+\t\t\t\t</td>
+\t\t\t\t<td>\t
+\t\t\t\t\t3
+\t\t\t\t</td>
+\t\t\t</tr>
+\t\t\t<tr>
+\t\t\t\t<td>Date created:</td>
+\t\t\t\t<td>
+\t\t\t\t\t<span class="odate time_1700002000 format_%25e%20%25b%20%25Y%2C%20%25H%3A%25M%7Cagohover">14 Nov 2023 22:46</span>
+\t\t\t\t</td>
+\t\t\t</tr>
+\t\t\t<tr>
+\t\t\t\t<td>By:</td>
+\t\t\t\t<td>
+\t\t\t\t\t${printuser}
+\t\t\t\t</td>
+\t\t\t</tr>
+\t\t\t<tr>
+\t\t\t\t<td>
+\t\t\t\t\tPage name:
+\t\t\t\t</td>
+\t\t\t\t<td>\t
+\t\t\t\t\tabout &amp; &lt;scp&gt;
+\t\t\t\t</td>
+\t\t\t</tr>
+\t\t</table>
+\t\t<div style="margin: 4px 0">
+\t\t\t<em>Renamed &amp; &lt;kept&gt;</em>
+\t\t</div>
+\t\t\t\t<a href="javascript:void(0)" onclick="OZONE.visuals.scrollTo('action-area')">Down to versions</a>
+\t\t| <a href="javascript:void(0)" onclick="document.getElementById('page-version-info').style.display='none'">Close this box</a>
+\t</div>\n\n\n\n${compiledBody}`
+  )
+
+  const bare = renderWikidotPageRevisionVersion({
+    ...revision,
+    revision_number: 9,
+    timeline_number: 0,
+    author: null,
+    user_id: 45678,
+    comments: "",
+    slug: null,
+    compiled_body_html: null
+  })
+  assert.match(bare, /\n\t\t\t\t\t0\n/u)
+  assert.doesNotMatch(bare, />\s*9\s*</u)
+  assert.match(bare, /<span class="printuser deleted" data-id="45678"><\/span>/u)
+  assert.doesNotMatch(bare, /margin: 4px 0/u)
+  assert.match(
+    bare,
+    /\n\t\t\t\t\t\n\t\t\t\t<\/td>\n\t\t\t<\/tr>\n\t\t<\/table>\n\t\t\t\t<a /u
+  )
+  assert.equal(bare.endsWith("\t</div>\n\n\n\n"), true)
+  assert.doesNotMatch(bare, /error-block/u)
 })
