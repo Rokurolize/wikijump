@@ -1,15 +1,63 @@
+interface WikidotHistoryAuthor {
+  "user-id": number
+  "user-slug": string
+  "user-name": string
+  "user-karma": number
+  "user-avatar-data": string
+  "user-profile-url": string
+}
+
+interface WikidotHistoryRevisionFields {
+  revision_id: number
+  revision_number: number
+  created_at: string
+  page_id: number
+  site_id: number
+  user_id: number
+  author: WikidotHistoryAuthor | null
+  changes: string[]
+  comments: string | null
+}
+
+export type WikidotHistoryPageRevision = WikidotHistoryRevisionFields
+
+export interface WikidotHistoryFileRevision extends WikidotHistoryRevisionFields {
+  revision_type: string
+  file_id: number
+}
+
+interface WikidotHistoryTimelineRevisionBase extends WikidotHistoryRevisionFields {
+  history_kind: "page" | "file"
+  history_row_id: string
+  page_revision_number: number | null
+  revision_type?: string
+  file_id?: number
+  history_action_revision_id?: number | null
+  wikitext?: string | null
+  compiled_body_html?: string | null
+  compiled_body_styles?: string[] | null
+  compiled_top_bar_html?: string | null
+  compiled_side_bar_html?: string | null
+  compiled_at?: string | null
+  compiled_generator?: string | null
+}
+
+export interface WikidotHistoryTimelineRevision extends WikidotHistoryTimelineRevisionBase {
+  timeline_number: number
+}
+
 export const mergeWikidotHistoryTimeline = (
-  pageRevisions: Record<string, any>[],
-  fileRevisions: Record<string, any>[],
+  pageRevisions: WikidotHistoryPageRevision[],
+  fileRevisions: WikidotHistoryFileRevision[],
   totalRevisionCount: number
-): Record<string, any>[] => {
-  const pages: Record<string, any>[] = pageRevisions.map((revision) => ({
+): WikidotHistoryTimelineRevision[] => {
+  const pages: WikidotHistoryTimelineRevisionBase[] = pageRevisions.map((revision) => ({
     ...revision,
     history_kind: "page",
     history_row_id: String(revision.revision_id),
     page_revision_number: revision.revision_number
   }))
-  const files: Record<string, any>[] = fileRevisions.map((revision) => {
+  const files: WikidotHistoryTimelineRevisionBase[] = fileRevisions.map((revision) => {
     const eventTime = Date.parse(revision.created_at)
     const pageRevisionAtEvent =
       [...pageRevisions]
@@ -47,7 +95,7 @@ export const mergeWikidotHistoryTimeline = (
   })
 
   const pageIds = new Set(pages.map((revision) => revision.history_row_id))
-  const seenIds = new Set()
+  const seenIds = new Set<string>()
   return timeline.map((revision, index) => {
     let historyRowId = revision.history_row_id
     if (
