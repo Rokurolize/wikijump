@@ -1144,7 +1144,7 @@ fn protects_wikidot_interwiki_embed_iframe_before_ftml() {
     assert_eq!(
         iframes,
         vec![
-            r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#
+            r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#
                 .to_owned()
         ],
     );
@@ -1153,7 +1153,7 @@ fn protects_wikidot_interwiki_embed_iframe_before_ftml() {
             "<p>WIKIJUMPWIKIDOTEMBEDIFRAME0X</p>".to_owned(),
             &iframes,
         ),
-        r#"<p><iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe></p>"#,
+        r#"<p><iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe></p>"#,
     );
 }
 
@@ -1171,7 +1171,7 @@ fn protects_wikidot_jp_interwiki_embed_iframe_before_ftml() {
     assert_eq!(
         iframes,
         vec![
-            r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&community=scp&pagename=scp-3000-jp" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#
+            r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&community=scp&pagename=scp-3000-jp" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#
                 .to_owned()
         ],
     );
@@ -1368,7 +1368,7 @@ fn restores_wikidot_interwiki_rendered_embed_iframe() {
 
     assert_eq!(
         RenderService::restore_wikidot_rendered_embed_iframes_for_context(html, true),
-        r#"<p><iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe></p>"#,
+        r#"<p><iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe></p>"#,
     );
 }
 
@@ -1428,7 +1428,7 @@ fn renders_wikidot_interwiki_embed_in_compat_fallback() {
         rendered,
         concat!(
             r#"<div class="wikidot-compat-fallback"><div>"#,
-            r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&community=scp&pagename=scp-anthology-2024" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#,
+            r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&community=scp&pagename=scp-anthology-2024" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#,
             r#"</div></div>"#,
         ),
     );
@@ -1444,7 +1444,7 @@ fn html_block_with_intact_interwiki_frame_rewrites_to_local_frame() {
     );
 
     assert!(rewritten.contains(
-        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&community=scp&pagename=replay" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#
+        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&community=scp&pagename=replay" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#
     ));
     assert!(!rewritten.contains("/replay/html/1"));
     assert!(!rewritten.contains("%%name%%"));
@@ -1480,7 +1480,7 @@ fn html_block_with_neutralized_interwiki_frame_rebuilds_the_local_frame() {
     );
 
     assert!(rewritten.contains(
-        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&community=scp&pagename=replay" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#
+        r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=jp&community=scp&pagename=replay" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#
     ));
     assert!(!rewritten.contains("data:text/html"));
     assert!(!rewritten.contains("/replay/html/1"));

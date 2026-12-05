@@ -279,14 +279,31 @@ impl RenderService {
         }
 
         if let Some(captures) = WIKIDOT_INTERWIKI_FRAME_IFRAME_REGEX.captures(iframe) {
-            return Some(Self::rewrite_wikidot_interwiki_iframe_src(
-                iframe,
-                &captures["src"],
-                "interwikiFrame.html",
+            return Some(Self::add_wikidot_interwiki_iframe_loading_lazy(
+                &Self::rewrite_wikidot_interwiki_iframe_src(
+                    iframe,
+                    &captures["src"],
+                    "interwikiFrame.html",
+                ),
             ));
         }
 
         None
+    }
+
+    fn add_wikidot_interwiki_iframe_loading_lazy(iframe: &str) -> String {
+        let Some(open_end) = iframe.find('>') else {
+            return iframe.to_owned();
+        };
+        if iframe[..open_end].contains("loading=") {
+            return iframe.to_owned();
+        }
+
+        let mut output = String::with_capacity(iframe.len() + r#" loading="lazy""#.len());
+        output.push_str(&iframe[..open_end]);
+        output.push_str(r#" loading="lazy""#);
+        output.push_str(&iframe[open_end..]);
+        output
     }
 
     fn rewrite_wikidot_interwiki_iframe_src(
@@ -329,7 +346,12 @@ impl RenderService {
                     .unwrap_or_default();
                 format!("{WIKIDOT_LOCAL_INTERWIKI_BASE}/styleFrame.html{query}")
             };
-            return Some(parsed.iframe.replace(src, &local_src));
+            let rewritten = parsed.iframe.replace(src, &local_src);
+            return Some(if file == "interwikiFrame" {
+                Self::add_wikidot_interwiki_iframe_loading_lazy(&rewritten)
+            } else {
+                rewritten
+            });
         }
 
         if !src.to_ascii_lowercase().starts_with("data:") {
@@ -348,7 +370,9 @@ impl RenderService {
             );
             let local_src =
                 format!("{WIKIDOT_LOCAL_INTERWIKI_BASE}/interwikiFrame.html?{query}");
-            return Some(parsed.iframe.replace(src, &local_src));
+            return Some(Self::add_wikidot_interwiki_iframe_loading_lazy(
+                &parsed.iframe.replace(src, &local_src),
+            ));
         }
 
         let style = parsed.attribute_value("style")?;
@@ -781,5 +805,44 @@ mod tests {
                 "{iframe}",
             );
         }
+    }
+
+    #[test]
+    fn interwiki_embed_iframe_defers_loading_before_the_tag_end() {
+        let iframe = r#"<iframe src="//interwiki.scpwiki.com/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#;
+        let localized = RenderService::allowed_wikidot_embed_iframe(iframe).unwrap();
+
+        assert_eq!(
+            localized,
+            r#"<iframe src="/-/wikidot-interwiki/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#,
+        );
+        assert_eq!(localized.matches(r#"loading="lazy""#).count(), 1);
+    }
+
+    #[test]
+    fn interwiki_html_block_iframe_defers_loading_without_duplicating_author_loading() {
+        let iframe = r#"<iframe src="//interwiki.scpwiki.com/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" allowtransparency="true" class="html-block-iframe scpnet-interwiki-frame"></iframe>"#;
+        let localized =
+            RenderService::wikidot_html_block_interwiki_iframe(iframe, "scp-9506", "en")
+                .unwrap();
+        assert!(localized.ends_with(
+            r#"class="html-block-iframe scpnet-interwiki-frame" loading="lazy"></iframe>"#,
+        ));
+
+        let eager = r#"<iframe src="//interwiki.scpwiki.com/interwikiFrame.html?lang=en&community=scp&pagename=scp-9506" loading="eager"></iframe>"#;
+        let preserved =
+            RenderService::wikidot_html_block_interwiki_iframe(eager, "scp-9506", "en")
+                .unwrap();
+        assert!(preserved.contains(r#"loading="eager""#));
+        assert!(!preserved.contains(r#"loading="lazy""#));
+    }
+
+    #[test]
+    fn styleframe_embeds_keep_their_loading_attribute() {
+        let iframe = r#"<iframe src="//interwiki.scpwiki.com/styleFrame.html?priority=1" style="display: none"></iframe>"#;
+        let localized = RenderService::allowed_wikidot_embed_iframe(iframe).unwrap();
+
+        assert!(localized.contains("/-/wikidot-interwiki/styleFrame.html?priority=1"));
+        assert!(!localized.contains("loading="));
     }
 }
