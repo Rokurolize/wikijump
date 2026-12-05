@@ -50,6 +50,22 @@ pub struct WikidotForumModuleResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<i64>,
     pub js_include: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_title: Option<String>,
+}
+
+impl WikidotForumModuleResponse {
+    fn with_category_title(mut self, title: String) -> Self {
+        self.category_title = Some(title);
+        self
+    }
+
+    fn with_thread_title(mut self, title: String) -> Self {
+        self.thread_title = Some(title);
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -797,6 +813,8 @@ fn response(status: &str, body: String) -> WikidotForumModuleResponse {
         body,
         thread_id: None,
         js_include: Vec::new(),
+        category_title: None,
+        thread_title: None,
     }
 }
 
@@ -810,6 +828,8 @@ fn response_with_scripts(
         body,
         thread_id: None,
         js_include: scripts.iter().map(|script| (*script).to_owned()).collect(),
+        category_title: None,
+        thread_title: None,
     }
 }
 
@@ -823,6 +843,8 @@ fn comments_response(
         body,
         thread_id: Some(forum_thread_id),
         js_include: scripts.iter().map(|script| (*script).to_owned()).collect(),
+        category_title: None,
+        thread_title: None,
     }
 }
 
@@ -1283,7 +1305,8 @@ impl RenderService {
                         &threads,
                         page,
                     ),
-                ))
+                )
+                .with_category_title(category_name))
             }
             "forum/ForumViewThreadModule"
                 if parameters_are(&request.parameters, &["t"]) =>
@@ -1318,11 +1341,13 @@ impl RenderService {
                 else {
                     return Ok(response("not_ok", String::new()));
                 };
+                let thread_title = thread.title.clone();
                 Ok(response_with_scripts(
                     "ok",
                     render_forum_thread(&thread, &rendered_posts),
                     &[THREAD_POSTS_SCRIPT, THREAD_SCRIPT],
-                ))
+                )
+                .with_thread_title(thread_title))
             }
             "forum/ForumViewThreadPostsModule"
                 if parameters_are(&request.parameters, &["t", "pageNo"]) =>

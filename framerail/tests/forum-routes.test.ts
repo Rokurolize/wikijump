@@ -30,7 +30,13 @@ type ForumCall = [
 
 const dependencies = (
   calls: ForumCall[],
-  response: { status: string; body: string; js_include?: string[] } = {
+  response: {
+    status: string
+    body: string
+    js_include?: string[]
+    category_title?: string | null
+    thread_title?: string | null
+  } = {
     status: "ok",
     body: "<div>forum</div>"
   }
@@ -206,6 +212,71 @@ test("the observed category pager suffix reaches the exact AMC page", async () =
   assert.deepEqual(
     calls.map(([, moduleName, parameters]) => [moduleName, parameters]),
     [["forum/ForumViewCategoryModule", { c: "1113520", p: "12" }]]
+  )
+})
+
+test("forum routes pass stored titles and ignore rendered names", async () => {
+  const calls: ForumCall[] = []
+  const scraped =
+    '<div class="forum-breadcrumbs">Forum &raquo; Site News / per-page-discussions</div>'
+  assert.deepEqual(
+    await loadForumCategoryRoute(
+      routeEvent({ category: "50742", name: "per-page-discussions" }),
+      dependencies(calls, {
+        status: "ok",
+        body: scraped,
+        category_title: "Per page & discussions"
+      })
+    ),
+    {
+      body: scraped,
+      forumCategoryTitle: "Per page & discussions"
+    }
+  )
+  assert.deepEqual(
+    await loadForumCategoryRoute(
+      routeEvent({ category: "999999999", name: "missing" }),
+      dependencies(calls, {
+        status: "no_category",
+        body: "",
+        category_title: "Per page discussions"
+      })
+    ),
+    {
+      body: '<div class="error-block">Requested forum category does not exist.</div>'
+    }
+  )
+
+  const threadBody =
+    '<div class="title">national-fog-safety-initiative</div><script type="text/javascript">WIKIDOT.forumThreadId = 17768232;</script>'
+  assert.deepEqual(
+    await loadForumThreadRoute(
+      routeEvent({ thread: "17768232", name: "scp-9506" }),
+      dependencies(calls, {
+        status: "ok",
+        body: threadBody,
+        thread_title: "National Fog & Safety"
+      })
+    ),
+    {
+      body: '<div class="title">national-fog-safety-initiative</div>',
+      forumThreadId: 17768232,
+      forumThreadTitle: "National Fog & Safety"
+    }
+  )
+  assert.deepEqual(
+    await loadForumThreadRoute(
+      routeEvent({ thread: "999999999", name: "missing-thread" }),
+      dependencies(calls, {
+        status: "no_thread",
+        body: '<div class="title">Thread</div><script type="text/javascript">WIKIDOT.forumThreadId = 999999999;</script>',
+        thread_title: "National Fog Safety Initiative"
+      })
+    ),
+    {
+      body: '<div class="error-block">The thread you\'re trying to show seems to have been deleted</div>',
+      forumThreadId: null
+    }
   )
 })
 

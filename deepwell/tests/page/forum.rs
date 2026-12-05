@@ -5642,3 +5642,145 @@ async fn forum_comments_empty_state_does_not_create_a_thread() {
     );
     assert_eq!(thread_count(&runner, hidden_page_id).await, 0);
 }
+
+#[tokio::test]
+async fn forum_module_document_titles_serialize_stored_names() {
+    const CATEGORY_TITLE: &str = "Per page & discussions";
+    const THREAD_TITLE: &str = "National Fog & Safety";
+
+    async fn module_json(
+        runner: &TestRunner,
+        site_id: i64,
+        module_name: &str,
+        parameters: serde_json::Value,
+    ) -> serde_json::Value {
+        serde_json::to_value(run_endpoint!(
+            runner,
+            wikidot_forum_module,
+            json!({
+                "site_id": site_id,
+                "module_name": module_name,
+                "parameters": parameters,
+            }),
+        ))
+        .expect("forum module response should serialize")
+    }
+
+    let runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist");
+    let site_id = site.site.site_id;
+    let group = ForumService::create_group(
+        runner.context(),
+        CreateForumGroup {
+            site_id,
+            user_id: ADMIN_USER_ID,
+            name: "Site News".to_owned(),
+            description: "document title fixture".to_owned(),
+            visible: true,
+            sort_index: None,
+            from_wikidot: false,
+        },
+    )
+    .await
+    .expect("document title group should be created");
+    let category = ForumService::create_category(
+        runner.context(),
+        CreateForumCategory {
+            forum_group_id: group.forum_group_id,
+            user_id: ADMIN_USER_ID,
+            name: CATEGORY_TITLE.to_owned(),
+            description: "document title category".to_owned(),
+            sort_index: None,
+            max_nest_level: Some(3),
+            per_page_discussion: Some(false),
+            layout: None,
+            from_wikidot: false,
+        },
+    )
+    .await
+    .expect("document title category should be created");
+    let thread = ForumThreadService::create(
+        runner.context(),
+        CreateForumThread {
+            forum_category_id: category.forum_category_id,
+            user_id: ADMIN_USER_ID,
+            associated_page_id: None,
+            title: THREAD_TITLE.to_owned(),
+            description: String::new(),
+            sticky: false,
+            from_wikidot: false,
+        },
+    )
+    .await
+    .expect("document title thread should be created");
+
+    let start = module_json(&runner, site_id, "forum/ForumStartModule", json!({})).await;
+    assert_eq!(start["status"], "ok");
+    assert!(start.get("category_title").is_none());
+    assert!(start.get("thread_title").is_none());
+
+    let hidden = module_json(
+        &runner,
+        site_id,
+        "forum/ForumStartModule",
+        json!({"hidden": "true"}),
+    )
+    .await;
+    assert_eq!(hidden["status"], "ok");
+    assert!(hidden.get("category_title").is_none());
+    assert!(hidden.get("thread_title").is_none());
+
+    let category_json = module_json(
+        &runner,
+        site_id,
+        "forum/ForumViewCategoryModule",
+        json!({
+            "c": category.forum_category_id.to_string(),
+            "p": "1",
+        }),
+    )
+    .await;
+    assert_eq!(category_json["status"], "ok");
+    assert_eq!(category_json["category_title"], CATEGORY_TITLE);
+    assert!(category_json.get("thread_title").is_none());
+    let category_body = category_json["body"].as_str().expect("category body");
+    assert!(category_body.contains("Per page &amp; discussions"));
+    assert!(!category_body.contains(CATEGORY_TITLE));
+
+    let missing_category = module_json(
+        &runner,
+        site_id,
+        "forum/ForumViewCategoryModule",
+        json!({"c": "9223372036854775807", "p": "1"}),
+    )
+    .await;
+    assert_eq!(missing_category["status"], "no_category");
+    assert!(missing_category.get("category_title").is_none());
+    assert!(missing_category.get("thread_title").is_none());
+
+    let thread_json = module_json(
+        &runner,
+        site_id,
+        "forum/ForumViewThreadModule",
+        json!({"t": thread.forum_thread_id.to_string()}),
+    )
+    .await;
+    assert_eq!(thread_json["status"], "ok");
+    assert_eq!(thread_json["thread_title"], THREAD_TITLE);
+    assert!(thread_json.get("category_title").is_none());
+    let thread_body = thread_json["body"].as_str().expect("thread body");
+    assert!(thread_body.contains("National Fog &amp; Safety"));
+    assert!(!thread_body.contains(THREAD_TITLE));
+
+    let missing_thread = module_json(
+        &runner,
+        site_id,
+        "forum/ForumViewThreadModule",
+        json!({"t": "9223372036854775807"}),
+    )
+    .await;
+    assert_eq!(missing_thread["status"], "no_thread");
+    assert!(missing_thread.get("category_title").is_none());
+    assert!(missing_thread.get("thread_title").is_none());
+}

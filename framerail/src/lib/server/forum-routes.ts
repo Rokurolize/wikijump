@@ -26,6 +26,8 @@ export interface ForumOutput {
   status: string
   body: string
   js_include?: string[]
+  category_title?: string | null
+  thread_title?: string | null
 }
 
 export interface ForumRouteDependencies {
@@ -60,6 +62,16 @@ const bodyOr = (result: ForumOutput, fallback: string) => ({
         ? result.body
         : fallback
 })
+
+const storedForumTitle = (
+  result: ForumOutput,
+  key: "category_title" | "thread_title"
+) => {
+  const title = result[key]
+  return result.status === "ok" && typeof title === "string" && title !== ""
+    ? title
+    : null
+}
 
 const threadBody = (result: ForumOutput, fallback: string, thread: string) => {
   if (result.status === "forum_disabled") {
@@ -123,7 +135,11 @@ export const loadForumCategoryRoute = async (
     { c: category, p: page },
     context.deepwell
   )
-  return bodyOr(result, MISSING_CATEGORY)
+  const categoryTitle = storedForumTitle(result, "category_title")
+  return {
+    ...bodyOr(result, MISSING_CATEGORY),
+    ...(categoryTitle === null ? {} : { forumCategoryTitle: categoryTitle })
+  }
 }
 
 export const loadForumThreadRoute = async (
@@ -145,5 +161,9 @@ export const loadForumThreadRoute = async (
     { t: thread },
     context.deepwell
   )
-  return threadBody(result, MISSING_THREAD, thread)
+  const threadTitle = storedForumTitle(result, "thread_title")
+  return {
+    ...threadBody(result, MISSING_THREAD, thread),
+    ...(threadTitle === null ? {} : { forumThreadTitle: threadTitle })
+  }
 }
