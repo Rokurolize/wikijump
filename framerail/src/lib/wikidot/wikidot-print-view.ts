@@ -87,8 +87,9 @@ export const buildWikidotPrintSourceInfoHtml = ({
   pageUrl: string
 }): string =>
   [
-    '<div id="print-source-info">',
+    '<div id="print-head">',
     `Site: <b>${escapeHtml(siteName)}</b> at ${escapeHtml(siteUrl)}`,
+    "<br/>",
     `Source page: <b>${escapeHtml(pageTitle)}</b> at ${escapeHtml(pageUrl)}`,
     "</div>"
   ].join("\n")
@@ -102,8 +103,8 @@ const TOGGLE_SOURCE_INFO_ONCLICK = "WIKIDOT.printview.listeners.toggleSourceInfo
 const originalFontStyles = new WeakMap<HTMLElement, { value: string; priority: string }>()
 
 export const wikidotPrintView = (root: HTMLElement) => {
-  const content = () => root.querySelector<HTMLElement>("#print-content")
-  const sourceInfo = () => root.querySelector<HTMLElement>("#print-source-info")
+  const content = () => root.querySelector<HTMLElement>("#page-content")
+  const sourceInfo = () => root.querySelector<HTMLElement>("#print-head")
   if (!originalFontStyles.has(root)) {
     const targetContent = content()
     originalFontStyles.set(root, {
