@@ -10,6 +10,15 @@ import process from "node:process";
 import {promisify} from "node:util";
 
 import {runCliIfMain} from "../src/cli-entry.mjs";
+export {
+  DEEPWELL_EMBEDDED_SEEDER_FILES,
+  deepwellBinaryInputHash,
+  deepwellBinaryInputIdentity,
+  deepwellBinaryInputPath,
+  deepwellProductionSourceLines,
+  deepwellRustSourceWalksToCompletion,
+  deepwellTestOnlyModulePaths,
+} from "./deepwell-binary-inputs.mjs";
 
 const execFile = promisify(execFileCallback);
 const DOCKER = "/usr/bin/docker";
@@ -141,90 +150,6 @@ export const DEEPWELL_DEPENDENCY_INPUTS = Object.freeze([
   "install/prod/deepwell/Dockerfile",
 ]);
 
-export const DEEPWELL_EMBEDDED_SEEDER_FILES = Object.freeze([
-  "deepwell/seeder/_admin.ftml",
-  "deepwell/seeder/admin-manage.ftml",
-  "deepwell/seeder/join.ftml",
-  "deepwell/seeder/list-all-pages.ftml",
-  "deepwell/seeder/members.ftml",
-  "deepwell/seeder/page-tags.ftml",
-  "deepwell/seeder/platform-activity.ftml",
-  "deepwell/seeder/platform-sites.ftml",
-  "deepwell/seeder/recent-changes.ftml",
-  "deepwell/seeder/roles.json",
-  "deepwell/seeder/search-site.ftml",
-  "deepwell/seeder/sidebar.ftml",
-  "deepwell/seeder/template-start.ftml",
-  "deepwell/seeder/topbar.ftml",
-]);
-
-const embeddedSeederFiles = new Set(DEEPWELL_EMBEDDED_SEEDER_FILES);
-const DEEPWELL_BINARY_NONINPUT_FILES = new Set([
-  "deepwell/.clippy.toml",
-  "deepwell/.editorconfig",
-  "deepwell/.env.example",
-  "deepwell/.gitattributes",
-  "deepwell/.gitignore",
-  "deepwell/.rustfmt.toml",
-  "deepwell/.tarpaulin.toml",
-  "deepwell/README.md",
-  "deepwell/config.example.toml",
-]);
-const DEEPWELL_BINARY_NONINPUT_PREFIXES = Object.freeze([
-  "deepwell/.config/",
-  "deepwell/importer/",
-  "deepwell/migrations/",
-  "deepwell/misc/",
-  "deepwell/scripts/",
-  "deepwell/tests/",
-]);
-
-export function deepwellBinaryInputPath(filePath) {
-  if (filePath === "rust-toolchain.toml") return true;
-  if (!filePath.startsWith("deepwell/")) return false;
-  if (DEEPWELL_BINARY_NONINPUT_FILES.has(filePath)) return false;
-  if (DEEPWELL_BINARY_NONINPUT_PREFIXES.some((prefix) => filePath.startsWith(prefix))) return false;
-  if (filePath.startsWith("deepwell/seeder/")) return embeddedSeederFiles.has(filePath);
-  if (filePath.startsWith("deepwell/relation-impl-derive/")) {
-    return filePath === "deepwell/relation-impl-derive/Cargo.toml"
-      || filePath === "deepwell/relation-impl-derive/build.rs"
-      || filePath.startsWith("deepwell/relation-impl-derive/src/");
-  }
-  return true;
-}
-
-function parseGitTreeEntries(output) {
-  return output.split("\0").filter(Boolean).map((record) => {
-    const match = record.match(/^([0-7]{6}) (\S+) ([0-9a-f]{40})\t([\s\S]+)$/u);
-    if (!match) fail("git tree output did not parse as recursive ls-tree entries");
-    const [, mode, type, objectId, filePath] = match;
-    return {mode, type, objectId, path: filePath};
-  });
-}
-
-export function deepwellBinaryInputHash(entries) {
-  const selected = entries
-    .filter(({path: filePath}) => deepwellBinaryInputPath(filePath))
-    .sort((left, right) => left.path === right.path ? 0 : left.path < right.path ? -1 : 1);
-  if (selected.length === 0) fail("deepwell artifact key found no binary inputs");
-  const hash = crypto.createHash("sha256");
-  hash.update("wikijump-deepwell-binary-inputs-v1");
-  for (const entry of selected) {
-    if (!/^[0-7]{6}$/u.test(entry.mode) || !["blob", "commit"].includes(entry.type) || !GIT_OBJECT.test(entry.objectId) || typeof entry.path !== "string" || entry.path.includes("\0")) {
-      fail("deepwell binary input entry is invalid");
-    }
-    hash.update("\0").update(entry.path);
-    hash.update("\0").update(entry.mode);
-    hash.update("\0").update(entry.type);
-    hash.update("\0").update(entry.objectId);
-  }
-  return hash.digest("hex");
-}
-
-export async function deepwellBinaryInputIdentity(sourceRoot) {
-  const output = await git(sourceRoot, "ls-tree", "-r", "-z", "HEAD", "--", "deepwell", "rust-toolchain.toml");
-  return deepwellBinaryInputHash(parseGitTreeEntries(output));
-}
 
 export function deepwellLeafStageSource(dockerfile) {
   const marker = "\nFROM ${DEEPWELL_DEPS_IMAGE} AS rust";
