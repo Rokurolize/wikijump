@@ -26,7 +26,7 @@ use super::module_render::{
 use super::options::{PageOptions, has_noredirect_argument};
 use super::random_helper::{find_random_helper_selector, resolve_random_helper_redirect};
 use super::redirect::{
-    wikidot_redirect_location, wikidot_redirect_module_active,
+    wikidot_redirect_location_for_options, wikidot_redirect_module_active,
     wikidot_redirect_module_allowed, wikidot_redirect_noredirect_body_html,
 };
 use super::structs::{
@@ -1601,7 +1601,7 @@ impl ViewService {
         } else if let PageStatus::Found { .. } = &page_status
             && redirect_module_allowed
             && let Some(redirect_page) =
-                wikidot_redirect_location(&wikitext, page_full_slug, options.no_redirect)
+                wikidot_redirect_location_for_options(&wikitext, page_full_slug, &options)
         {
             (Some(redirect_page), Some(PageRedirectKind::WikidotModule))
         } else if let PageStatus::Found { page, .. } = &page_status
