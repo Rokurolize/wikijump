@@ -3212,17 +3212,52 @@ async fn page_query_two_scalar_predicates_preserve_rows_and_totals() {
 }
 
 #[tokio::test]
-async fn page_query_rpc_find_round_trips_json_through_service() {
-    let runner = TestRunner::setup().await;
+async fn page_query_rpc_round_trips_versioned_dto_subset_and_excludes_hidden_pages() {
+    let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
         .expect("seeded SCP Wiki site should exist");
     let site_id = site.site.site_id;
+    let tag = "verification-page-query-rpc-subset";
+
+    let hidden_revision = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        "_fixture-page-query-rpc-hidden",
+        "Hidden RPC query target",
+        "Hidden RPC query marker.",
+    )
+    .await;
+    set_listpages_test_tags(
+        &mut runner,
+        site_id,
+        "_fixture-page-query-rpc-hidden",
+        hidden_revision,
+        &[tag],
+    )
+    .await;
+
+    let normal_revision = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        "fixture-page-query-rpc-normal",
+        "Normal RPC query target",
+        "Normal RPC query marker.",
+    )
+    .await;
+    set_listpages_test_tags(
+        &mut runner,
+        site_id,
+        "fixture-page-query-rpc-normal",
+        normal_revision,
+        &[tag],
+    )
+    .await;
 
     let payload = json!({
         "version": 1,
         "site_id": site_id,
-        "category": { "included": "all", "excluded": [] },
-        "tags": { "any_present": [], "all_present": [], "none_present": [], "untagged": false },
+        "category": { "included": ["_default"], "excluded": [] },
+        "tags": { "any_present": [], "all_present": [tag], "none_present": [], "untagged": false },
         "order": { "property": "created_at", "ascending": false },
         "pagination": { "offset": 0, "limit": 10, "per_page": 10, "reversed": false }
     });
@@ -3231,53 +3266,50 @@ async fn page_query_rpc_find_round_trips_json_through_service() {
             .expect("request should serialize")
             .into_boxed_str(),
     );
-    let params = jsonrpsee::types::Params::new(Some(raw));
+    let find = deepwell::endpoints::page_query::page_query_find(
+        runner.context(),
+        jsonrpsee::types::Params::new(Some(raw)),
+    )
+    .await
+    .expect("page_query_find should succeed");
+    let find_value = serde_json::to_value(&find).expect("find response should serialize");
+    assert_eq!(find_value["version"], 1);
+    let pages = find_value["pages"]
+        .as_array()
+        .expect("pages should be an array");
+    assert_eq!(
+        pages.len(),
+        1,
+        "hidden page must be excluded by default: {find_value}"
+    );
+    assert_eq!(pages[0]["slug"], "fixture-page-query-rpc-normal");
+    assert_eq!(pages[0]["title"], "Normal RPC query target");
+    assert_eq!(pages[0]["site_id"], site_id);
+    assert!(pages[0]["page_id"].is_i64());
+    assert!(pages[0].get("score").is_none());
+    assert!(pages[0].get("tags").is_none());
 
-    let result =
-        deepwell::endpoints::page_query::page_query_find(runner.context(), params)
-            .await
-            .expect("page_query_find should succeed");
-
-    let value = serde_json::to_value(&result).expect("response should serialize");
-    assert_eq!(value["version"], 1);
-    let pages = value["pages"].as_array().expect("pages should be an array");
-    assert!(pages.len() <= 10);
-    if let Some(first) = pages.first() {
-        assert!(first["page_id"].is_i64());
-        assert!(first["site_id"].is_i64());
-    }
-}
-
-#[tokio::test]
-async fn page_query_rpc_count_round_trips_json_through_service() {
-    let runner = TestRunner::setup().await;
-    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
-        .expect("seeded SCP Wiki site should exist");
-    let site_id = site.site.site_id;
-
-    let payload = json!({
-        "version": 1,
-        "site_id": site_id,
-        "category": { "included": "all", "excluded": [] },
-        "tags": { "any_present": [], "all_present": [], "none_present": [], "untagged": false },
-        "order": { "property": "created_at", "ascending": false },
-        "pagination": { "offset": 0, "limit": 10, "per_page": 10, "reversed": false }
-    });
-    let raw: &'static str = Box::leak(
+    let count_raw: &'static str = Box::leak(
         serde_json::to_string(&payload)
             .expect("request should serialize")
             .into_boxed_str(),
     );
-    let params = jsonrpsee::types::Params::new(Some(raw));
-
-    let result =
-        deepwell::endpoints::page_query::page_query_count(runner.context(), params)
-            .await
-            .expect("page_query_count should succeed");
-
-    let value = serde_json::to_value(&result).expect("response should serialize");
-    assert_eq!(value["version"], 1);
-    assert!(value["metadata"].is_object());
-    assert!(value["metadata"]["exact_count_safe"].is_boolean());
-    assert!(value["metadata"]["cap_exceeded"].is_boolean());
+    let count = deepwell::endpoints::page_query::page_query_count(
+        runner.context(),
+        jsonrpsee::types::Params::new(Some(count_raw)),
+    )
+    .await
+    .expect("page_query_count should succeed");
+    let count_value =
+        serde_json::to_value(&count).expect("count response should serialize");
+    assert_eq!(count_value["version"], 1);
+    let metadata = count_value["metadata"]
+        .as_object()
+        .expect("metadata should be object");
+    assert!(metadata.get("sql_limit_offset_applied").is_none());
+    assert!(metadata.get("filtering_deferred_to_rust").is_none());
+    assert!(metadata.get("ordering_deferred_to_rust").is_none());
+    assert!(metadata.get("candidate_count").is_some());
+    assert!(metadata.get("cap_exceeded").is_some());
+    assert!(metadata.get("exact_count_safe").is_some());
 }

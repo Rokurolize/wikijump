@@ -182,9 +182,28 @@ pub struct PageQueryFindOutput {
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct PageQueryCountMetadata {
+    pub candidate_count: Option<usize>,
+    pub cap_exceeded: bool,
+    pub exact_count_safe: bool,
+    pub unsupported_reason: Option<String>,
+}
+
+impl From<PageQueryResultMetadata> for PageQueryCountMetadata {
+    fn from(value: PageQueryResultMetadata) -> Self {
+        Self {
+            candidate_count: value.candidate_count,
+            cap_exceeded: value.cap_exceeded,
+            exact_count_safe: value.exact_count_safe,
+            unsupported_reason: value.unsupported_reason,
+        }
+    }
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct PageQueryCountOutput {
     pub version: u8,
-    pub metadata: PageQueryResultMetadata,
+    pub metadata: PageQueryCountMetadata,
 }
 
 struct OwnedQueryData {
@@ -247,7 +266,7 @@ impl OwnedQueryData {
             current_page_id: 0,
             current_site_id: req.site_id,
             queried_site_id: Some(req.site_id),
-            page_type: PageTypeSelector::All,
+            page_type: PageTypeSelector::Normal,
             categories: CategoriesSelector {
                 included_categories,
                 excluded_categories: &self.excluded_categories,
@@ -353,6 +372,6 @@ pub async fn page_query_count(
         .or_raise(|| Error::new("failed to count queried pages", ErrorType::PageQuery))?;
     Ok(PageQueryCountOutput {
         version: PAGE_QUERY_DTO_VERSION,
-        metadata: result.metadata,
+        metadata: result.metadata.into(),
     })
 }
