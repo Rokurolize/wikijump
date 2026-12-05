@@ -10,6 +10,7 @@ import process from "node:process";
 import {promisify} from "node:util";
 
 import {runCliIfMain} from "../src/cli-entry.mjs";
+import {deepwellBinaryInputIdentity} from "./deepwell-binary-inputs.mjs";
 export {
   DEEPWELL_EMBEDDED_SEEDER_FILES,
   deepwellBinaryInputHash,
@@ -203,7 +204,7 @@ function promotionDeepwellArtifactCacheDir() {
   return path.join(cacheHome, "wikijump-promotion-deepwell-artifacts");
 }
 
-async function deepwellLeafArtifact(sourceRoot, cargoProfile, dependencyImageId) {
+export async function deepwellLeafArtifact(sourceRoot, cargoProfile, dependencyImageId) {
   const dockerfilePath = path.join(sourceRoot, "install/prod/deepwell/Dockerfile");
   const [binaryInputHash, dockerfile] = await Promise.all([
     deepwellBinaryInputIdentity(sourceRoot),
