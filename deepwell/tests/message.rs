@@ -461,7 +461,8 @@ async fn imported_wikidot_recipient_is_addressable_without_local_activation() {
 }
 
 #[tokio::test]
-async fn imported_wikidot_same_name_slug_collision_is_addressed_by_id_without_confusion() {
+async fn imported_wikidot_same_name_slug_collision_is_addressed_by_id_without_confusion()
+{
     const IMPORTED_USER_A_ID: i32 = 700_201;
     const IMPORTED_USER_B_ID: i32 = 700_202;
     const COLLIDING_NAME: &str = "Imported Collision";
@@ -501,14 +502,16 @@ async fn imported_wikidot_same_name_slug_collision_is_addressed_by_id_without_co
         );
     }
 
-    let resolved_a = UserService::get_optional(runner.context(), Reference::Id(imported_a))
-        .await
-        .expect("ID lookup for imported identity A should succeed")
-        .expect("imported identity A should resolve by ID");
-    let resolved_b = UserService::get_optional(runner.context(), Reference::Id(imported_b))
-        .await
-        .expect("ID lookup for imported identity B should succeed")
-        .expect("imported identity B should resolve by ID");
+    let resolved_a =
+        UserService::get_optional(runner.context(), Reference::Id(imported_a))
+            .await
+            .expect("ID lookup for imported identity A should succeed")
+            .expect("imported identity A should resolve by ID");
+    let resolved_b =
+        UserService::get_optional(runner.context(), Reference::Id(imported_b))
+            .await
+            .expect("ID lookup for imported identity B should succeed")
+            .expect("imported identity B should resolve by ID");
     assert_eq!(resolved_a.user_id(), imported_a);
     assert_eq!(resolved_b.user_id(), imported_b);
     assert_eq!(resolved_a.slug().as_deref(), Some(COLLIDING_SLUG));
@@ -561,13 +564,10 @@ async fn imported_wikidot_same_name_slug_collision_is_addressed_by_id_without_co
         "the colliding imported identity must not receive the message",
     );
 
-    let selected_message = MessageService::get_message(
-        runner.context(),
-        &record.external_id,
-        imported_a,
-    )
-    .await
-    .expect("the selected imported recipient should have an inbox row");
+    let selected_message =
+        MessageService::get_message(runner.context(), &record.external_id, imported_a)
+            .await
+            .expect("the selected imported recipient should have an inbox row");
     assert!(selected_message.flag_inbox);
     assert!(!selected_message.flag_outbox);
     assert!(!selected_message.flag_self);
@@ -602,8 +602,11 @@ async fn imported_wikidot_same_name_slug_collision_is_addressed_by_id_without_co
         Some(COLLIDING_SLUG),
     );
 
-    let slug_lookup =
-        UserService::get_optional(runner.context(), Reference::Slug(COLLIDING_SLUG.into())).await;
+    let slug_lookup = UserService::get_optional(
+        runner.context(),
+        Reference::Slug(COLLIDING_SLUG.into()),
+    )
+    .await;
     assert!(
         slug_lookup.is_err(),
         "colliding imported slugs must fail closed rather than resolving to either identity",

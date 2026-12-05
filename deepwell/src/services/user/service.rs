@@ -818,7 +818,9 @@ impl UserService {
                     0 => None,
                     1 => wikidot_users.pop(),
                     _ => {
-                        error!("Multiple non-deleted Wikidot users share a slug, refusing ambiguous resolution");
+                        error!(
+                            "Multiple non-deleted Wikidot users share a slug, refusing ambiguous resolution"
+                        );
                         return Err(make_error().into());
                     }
                 };
@@ -861,7 +863,9 @@ impl UserService {
                     0 => None,
                     1 => wikidot_users.pop(),
                     _ => {
-                        error!("Multiple non-deleted Wikidot users share a slug, refusing ambiguous resolution");
+                        error!(
+                            "Multiple non-deleted Wikidot users share a slug, refusing ambiguous resolution"
+                        );
                         return Err(make_error().into());
                     }
                 }
