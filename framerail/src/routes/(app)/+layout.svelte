@@ -33,6 +33,7 @@
     resolveShellLayoutValue as resolveShellLayout,
     sideBarHasCloseMenuValue as sideBarHasCloseMenu
   } from "$lib/layout/wikidot-shell-decision"
+  import { assembledPageDocumentTitle } from "$lib/wikidot/assembled-page-document-title"
   import { shouldRenderManageSiteTakeover } from "$lib/wikidot/manage-site-takeover"
   import {
     resolveCanonicalViewData,
@@ -150,14 +151,15 @@
   const manageSiteTakeover = $derived(
     shouldRenderManageSiteTakeover(currentLayout, viewData)
   )
-  const documentTitle = $derived.by(() => {
-    const siteName = viewData?.site?.name ?? ""
-    if (manageSiteTakeover) return siteName
-    const pageTitle = viewData?.page_revision?.title
-    if (page.route.id !== "/(app)/[slug]/[...extra]" || !pageTitle) return siteName
-    const separator = isImportedWikidotLayout ? " - " : " | "
-    return `${pageTitle}${separator}${siteName}`
-  })
+  const documentTitle = $derived(
+    assembledPageDocumentTitle({
+      routeId: page.route.id,
+      pageTitle: viewData?.page_revision?.title,
+      siteName: viewData?.site?.name ?? "",
+      importedWikidot: isImportedWikidotLayout,
+      manageSiteTakeover
+    })
+  )
   const noscriptNotice = $derived(viewData?.internationalization?.["noscript-notice"])
   const useWikidotLicenseHtml = $derived(
     shouldUseWikidotLicenseHtml(isImportedWikidotLayout, canonicalView.licenseKind)

@@ -1,121 +1,74 @@
-import { expect, test, waitForSvelteDelegatedHandler } from "./hermetic-playwright"
+import { expect, test } from "./hermetic-playwright"
 
 const SITE_HEADERS = {
   "X-Wikijump-Site-Id": "6000005",
   "X-Wikijump-Site-Slug": "scp-wiki"
 }
 const FIXTURE_URL = `http://127.0.0.1:${process.env.PLAYWRIGHT_FIXTURE_PORT ?? "42747"}`
-const EVIDENCE_DIR = process.env.PAGETREE_EVIDENCE_DIR
+const APP_URL = `http://127.0.0.1:${process.env.PLAYWRIGHT_APP_PORT ?? "4173"}`
 
-const capture = async (page: import("@playwright/test").Page, name: string) => {
-  if (EVIDENCE_DIR) {
-    await page.screenshot({ path: `${EVIDENCE_DIR}/${name}.png`, fullPage: true })
-  }
-}
-
-const childSlugs = (page: import("@playwright/test").Page) =>
-  page.locator("#page-tree-panel .page-child a")
-
-test.describe("always-visible page tree panel", () => {
+test.describe("assembled page chrome", () => {
   test.beforeEach(async ({ page }) => {
     await page.setExtraHTTPHeaders(SITE_HEADERS)
   })
 
-  test("a page with children lists them in the children surface order", async ({
+  test("the site root and /main share the default page document title", async ({
     page
   }) => {
-    await page.goto("/scp-173-parent", { waitUntil: "domcontentloaded" })
+    const root = await page.goto(`${APP_URL}/`, { waitUntil: "domcontentloaded" })
+    expect(root?.status()).toBe(200)
+    expect(await root?.text()).toContain("<title>Main | SCP Foundation</title>")
+    await expect(page).toHaveTitle("Main | SCP Foundation")
+    await expect(page.locator("#page-title")).toHaveText("Main")
 
-    const panel = page.locator("#page-tree-panel")
-    await expect(panel).toBeVisible()
-    await expect(panel.getByRole("heading", { name: "Page children" })).toBeVisible()
-    await expect(childSlugs(page)).toHaveText([
-      "SCP-173",
-      "Ambiguous Parent Child",
-      "Public Tree Child",
-      "Fragment Tree Child"
-    ])
-    await expect(childSlugs(page).nth(0)).toHaveAttribute("href", "/scp-173")
-    await expect(childSlugs(page).nth(3)).toHaveAttribute(
-      "href",
-      "/fragment:page-tree-child"
-    )
-    await expect(page.locator("body")).not.toContainText("Internal Error")
-    await capture(page, "panel-with-children")
+    const slug = await page.goto(`${APP_URL}/main`, { waitUntil: "domcontentloaded" })
+    expect(slug?.status()).toBe(200)
+    expect(await slug?.text()).toContain("<title>Main | SCP Foundation</title>")
+    await expect(page).toHaveTitle("Main | SCP Foundation")
+
+    await page.goto(`${APP_URL}/scp-173`, { waitUntil: "domcontentloaded" })
+    await expect(page).toHaveTitle("SCP-173 | SCP Foundation")
+    await page.evaluate(() => {
+      const link = document.createElement("a")
+      link.id = "root-title-navigation-probe"
+      link.href = "/"
+      link.textContent = "Home"
+      document.body.appendChild(link)
+    })
+    await page.locator("#root-title-navigation-probe").click()
+    await expect(page).toHaveURL(`${APP_URL}/`)
+    await expect(page).toHaveTitle("Main | SCP Foundation")
+  })
+
+  test("a Wikidot page with children does not render a page-children block", async ({
+    page
+  }) => {
+    await page.goto(`${APP_URL}/scp-173-parent`, { waitUntil: "networkidle" })
+    await expect(page.locator("#page-content")).toContainText("Parent")
+    await expect(page.locator("#page-tree-panel")).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: "Page children" })).toHaveCount(0)
+    await expect(page.locator("#children-page-button")).toHaveCount(0)
+    await expect(page.locator("#parent-page-button")).toHaveCount(1)
 
     const requests = (await (
       await page.request.get(`${FIXTURE_URL}/last-page-read-requests`)
-    ).json()) as { childGetAll: { params: Record<string, unknown> }[] }
-    expect(requests.childGetAll).toHaveLength(1)
-    expect(requests.childGetAll[0].params).toEqual({
-      page: 3000172,
-      site_id: 6000005
-    })
+    ).json()) as { childGetAll: unknown[] }
+    expect(requests.childGetAll).toHaveLength(0)
   })
 
-  test("unviewable children are omitted without a count or placeholder", async ({
+  test("the default page does not render a page-children block at the site root", async ({
     page
   }) => {
-    await page.goto("/scp-173-parent", { waitUntil: "domcontentloaded" })
-    await expect(childSlugs(page)).toHaveText([
-      "SCP-173",
-      "Ambiguous Parent Child",
-      "Public Tree Child",
-      "Fragment Tree Child"
-    ])
-    await expect(page.locator("#page-tree-panel")).not.toContainText("Private Tree Child")
-    await expect(page.locator("#page-tree-panel")).not.toContainText("hidden")
-    await capture(page, "panel-permission-filtered")
-  })
-
-  test("a page with only unviewable children renders no panel", async ({ page }) => {
-    await page.goto("/private-page", { waitUntil: "domcontentloaded" })
+    await page.goto(`${APP_URL}/`, { waitUntil: "networkidle" })
+    await expect(page.locator("#page-title")).toHaveText("Main")
     await expect(page.locator("#page-tree-panel")).toHaveCount(0)
-    await capture(page, "panel-absent")
-  })
+    await expect(page.getByRole("heading", { name: "Page children" })).toHaveCount(0)
+    await expect(page.locator("#children-page-button")).toHaveCount(0)
+    await expect(page.locator("#parent-page-button")).toHaveCount(1)
 
-  test("a childless page renders no panel or empty-state message", async ({ page }) => {
-    await page.goto("/scp-173", { waitUntil: "domcontentloaded" })
-    await expect(page.locator("#page-content")).toBeVisible()
-    await expect(page.locator("#page-tree-panel")).toHaveCount(0)
-    await expect(page.getByText("No children for this page.")).toHaveCount(0)
-    await capture(page, "panel-childless")
-  })
-
-  test("adding and removing a child updates the panel on the parent page", async ({
-    page,
-    request
-  }) => {
-    await page.setExtraHTTPHeaders({
-      ...SITE_HEADERS,
-      Cookie: "wikijump_token=fixture-session-token"
-    })
-    await request.post(`${FIXTURE_URL}/reset-fixture-page?slug=page-tree-public-child`)
-
-    const setParent = async (parents: string) => {
-      await page.goto("/page-tree-public-child", { waitUntil: "domcontentloaded" })
-      await waitForSvelteDelegatedHandler(page, "#more-options-button")
-      await page.locator("#more-options-button").click()
-      await waitForSvelteDelegatedHandler(page, "#parent-page-button")
-      await page.locator("#parent-page-button").click()
-      const input = page.locator("#page-parent input[type=text]")
-      await expect(input).toBeVisible()
-      await expect(page.locator("#page-parent [type=submit]")).toBeEnabled()
-      await input.fill(parents)
-      await page.locator("#page-parent [type=submit]").click()
-      await expect(page.locator("#page-parent")).toHaveCount(0)
-    }
-
-    await setParent("scp-173")
-    await page.goto("/scp-173", { waitUntil: "domcontentloaded" })
-    await expect(childSlugs(page)).toHaveText(["Public Tree Child"])
-    await capture(page, "panel-after-add")
-
-    await setParent("")
-    await page.goto("/scp-173", { waitUntil: "domcontentloaded" })
-    await expect(page.locator("#page-tree-panel")).toHaveCount(0)
-    await capture(page, "panel-after-remove")
-
-    await request.post(`${FIXTURE_URL}/reset-fixture-page?slug=page-tree-public-child`)
+    const requests = (await (
+      await page.request.get(`${FIXTURE_URL}/last-page-read-requests`)
+    ).json()) as { childGetAll: unknown[] }
+    expect(requests.childGetAll).toHaveLength(0)
   })
 })

@@ -707,10 +707,6 @@
     <PageLockStatus status={data.page_lock_status} />
   {/if}
 
-  {#if data.page && !showRevision && !data.options?.edit && !data.options?.debug && !data.options?.no_render}
-    <PageTreePanel {...props} />
-  {/if}
-
   {#if data.options?.edit}
     <div id="page-options-container" class:hidden={dataFormEditing}>
       <div id="page-info">
@@ -999,16 +995,6 @@
         type={wikidotPageActions ? undefined : "button"}
       >
         {wikidotPageActions?.parent ?? data.internationalization?.parents}
-      </a>
-      <!-- svelte-ignore a11y_invalid_attribute -->
-      <a
-        id="children-page-button"
-        class="btn btn-default"
-        href="javascript:;"
-        onclick={() => openPagePane(PagePane.Children)}
-        type={wikidotPageActions ? undefined : "button"}
-      >
-        {data.internationalization?.children}
       </a>
       <!-- svelte-ignore a11y_invalid_attribute -->
       <a
