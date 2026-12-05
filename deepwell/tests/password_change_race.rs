@@ -132,9 +132,6 @@ impl Fixture {
             )
             .await
             .expect("password race user should be created");
-            // The standing invariant gates authenticated sessions on email verification
-            // for regular accounts; mark the fixture verified so this race exercises
-            // the password-change path.
             let model = UserTable::find_by_id(user.user_id)
                 .one(ctx.transaction())
                 .await
