@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { resolve } from "$app/paths"
+  import { compatibilityPrivateMessageDestination } from "$lib/wikidot/private-message-destination.js"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import {
     USER_INFO_TABS,
@@ -52,15 +52,17 @@
     </div>
 
     <div class="col-md-9" data-user-id={data.user.userId}>
-      {#if !data.user_session}
-        <a
-          href={resolve(data.privateMessageControl.authenticationPath)}
-          data-action="write-private-message"
-          data-target-user-id={data.user.userId}
-        >
-          {data.privateMessageControl.label}
-        </a>
+      <!-- eslint-disable svelte/no-navigation-without-resolve -- measured compatibility destination carries its route in the fragment -->
+      <a
+        href={compatibilityPrivateMessageDestination(data.user.userId)}
+        data-action="write-private-message"
+        data-target-user-id={data.user.userId}
+      >
+        {data.privateMessageControl.label}
+      </a>
+      <!-- eslint-enable svelte/no-navigation-without-resolve -->
 
+      {#if !data.user_session}
         <!-- svelte-ignore a11y_invalid_attribute -->
         <a
           class="btn btn-default btn-xs"
@@ -89,14 +91,6 @@
           {data.abuseReportControl.label}
         </a>
       {:else}
-        <a
-          href={resolve(`-/messages/compose?to=${encodeURIComponent(data.user.slug)}`)}
-          data-action="write-private-message"
-          data-target-user-id={data.user.userId}
-        >
-          {data.privateMessageControl.label}
-        </a>
-
         {#if data.contactControl.state !== "self"}
           {#if data.contactControl.state === "none"}
             <form method="POST" action="?/contact" style:display="inline">
