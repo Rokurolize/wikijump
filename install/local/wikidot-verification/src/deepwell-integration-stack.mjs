@@ -160,8 +160,12 @@ function testEnvironment({databasePort, cachePort, filesPort}, baseEnv) {
   };
 }
 
-export async function resolveDeepwellSeedBinary({cargo = "cargo", env = process.env} = {}) {
-  const {stdout} = await runValidationCommand(cargo, [
+export async function resolveDeepwellSeedBinary({
+  cargo = "cargo",
+  env = process.env,
+  run = runValidationCommand,
+} = {}) {
+  const {stdout} = await run(cargo, [
     "metadata", "--format-version", "1", "--no-deps", "--offline", "--locked",
     "--manifest-path", "deepwell/Cargo.toml",
   ], {env, capture: true});
