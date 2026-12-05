@@ -54,7 +54,10 @@ fn wikidot_missing_file_response() -> Response {
     )
 }
 
-fn local_lab_wikidot_file_fallback(headers: &HeaderMap, uri: &Uri) -> Option<String> {
+pub(super) fn local_lab_wikidot_file_fallback(
+    headers: &HeaderMap,
+    uri: &Uri,
+) -> Option<String> {
     let site_slug = headers
         .get(super::HEADER_SITE_SLUG)?
         .to_str()
@@ -74,14 +77,18 @@ fn local_lab_wikidot_file_fallback(headers: &HeaderMap, uri: &Uri) -> Option<Str
         return None;
     }
 
-    if !uri.path().starts_with("/local--files/") {
+    if !local_lab_wdfiles_fallback_path(uri.path()) {
         return None;
     }
     let path_and_query = uri.path_and_query()?.as_str();
     Some(format!("https://{site_slug}.wdfiles.com{path_and_query}"))
 }
 
-fn wikidot_source_file_redirect(location: &str) -> Response {
+fn local_lab_wdfiles_fallback_path(path: &str) -> bool {
+    path.starts_with("/local--files/") || path.starts_with("/local--resized-images/")
+}
+
+pub(super) fn wikidot_source_file_redirect(location: &str) -> Response {
     build_or_500(
         Response::builder()
             .status(StatusCode::FOUND)

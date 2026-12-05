@@ -18,7 +18,7 @@ use crate::state::ServerState;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::header::{self, HeaderMap};
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
@@ -100,15 +100,29 @@ pub async fn handle_resized_image(
     State(state): State<ServerState>,
     method: Method,
     Path((page_slug, filename, variant_filename)): Path<(String, String, String)>,
+    uri: Uri,
     headers: HeaderMap,
 ) -> Response {
     let site_id = require_internal_header!(get_site_id(&headers));
+    let source_fallback = state
+        .local_lab_wdfiles_fallback
+        .then(|| super::file::local_lab_wikidot_file_fallback(&headers, &uri))
+        .flatten();
     let Some(variant) = ResizeVariant::from_filename(&variant_filename) else {
         return resized_not_found(&state, &headers, site_id, &page_slug, &filename).await;
     };
     let file_info =
         match fetch_file_info(&state, &headers, site_id, &page_slug, &filename).await {
             Ok(file_info) => file_info,
+            Err(response)
+                if (method == Method::GET || method == Method::HEAD)
+                    && response.status() == StatusCode::NOT_FOUND =>
+            {
+                if let Some(location) = source_fallback.as_deref() {
+                    return super::file::wikidot_source_file_redirect(location);
+                }
+                return response;
+            }
             Err(response) => return response,
         };
     let etag = resized_etag(&file_info, variant);
@@ -419,14 +433,16 @@ async fn resized_file_fetch_error(
 mod tests {
     use super::RESIZED_IMAGE_MAX_DIMENSION;
     use crate::config::{RpcToken, Secrets};
-    use crate::handler::HEADER_SITE_ID;
+    use crate::handler::{HEADER_SITE_ID, HEADER_SITE_SLUG};
     use crate::route::build_router;
     use crate::state::build_server_state;
     use axum::Router;
     use axum::body::{Body, Bytes};
     use axum::extract::{Path, State};
     use axum::http::StatusCode;
-    use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, RANGE};
+    use axum::http::header::{
+        CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, LOCATION, RANGE,
+    };
     use axum::response::Response;
     use axum::routing::{get, post};
     use image::{DynamicImage, GenericImageView, ImageBuffer, ImageFormat, Rgb};
@@ -494,6 +510,13 @@ mod tests {
 
     impl TestApp {
         async fn spawn(source: Vec<u8>) -> Self {
+            Self::spawn_with_fallback(source, false).await
+        }
+
+        async fn spawn_with_fallback(
+            source: Vec<u8>,
+            local_lab_wdfiles_fallback: bool,
+        ) -> Self {
             let mock = Arc::new(MockState {
                 page_exists: AtomicBool::new(true),
                 file_reply: Mutex::new(FileReply::Found {
@@ -540,7 +563,7 @@ mod tests {
                     .unwrap(),
                     s3_path_style: true,
                 },
-                false,
+                local_lab_wdfiles_fallback,
             )
             .await
             .unwrap();
@@ -579,6 +602,19 @@ mod tests {
                 )
                 .header(HEADER_SITE_ID.as_str(), SITE_ID.to_string())
                 .header("cookie", "unrelated=1; wikijump_token=actor-session")
+        }
+
+        fn local_lab_request(
+            &self,
+            method: reqwest::Method,
+            path: &str,
+            host: &str,
+        ) -> reqwest::RequestBuilder {
+            self.client
+                .request(method, format!("{}{path}", self.base_url))
+                .header(HEADER_SITE_ID.as_str(), SITE_ID.to_string())
+                .header(HEADER_SITE_SLUG.as_str(), "scp-wiki")
+                .header("host", host)
         }
 
         fn original_request(&self, method: reqwest::Method) -> reqwest::RequestBuilder {
@@ -1152,5 +1188,106 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[CONTENT_TYPE], "image/jpeg");
+    }
+
+    #[tokio::test]
+    async fn missing_resized_source_redirects_get_and_head_to_wdfiles_when_fallback_is_enabled()
+     {
+        let app = TestApp::spawn_with_fallback(png(8, 8, 1), true).await;
+        app.mock.set_file_reply(FileReply::Missing);
+        let path = "/local--resized-images/art%3Aalexmey-art-hub/the-beach-goes-on-2026/medium.jpg?cb=1";
+        let location = "https://scp-wiki.wdfiles.com/local--resized-images/art%3Aalexmey-art-hub/the-beach-goes-on-2026/medium.jpg?cb=1";
+
+        for method in [reqwest::Method::GET, reqwest::Method::HEAD] {
+            let response = app
+                .local_lab_request(method.clone(), path, "scp-wiki.wjfiles.localhost")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FOUND, "{method}");
+            assert_eq!(response.headers()[LOCATION], location, "{method}");
+            assert!(response.bytes().await.unwrap().is_empty(), "{method}");
+        }
+        assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn present_local_original_still_resizes_when_wdfiles_fallback_is_enabled() {
+        let app = TestApp::spawn_with_fallback(png(800, 400, 17), true).await;
+        let path =
+            format!("/local--resized-images/{PAGE_SLUG}/{FILE_NAME}/thumbnail.jpg");
+
+        let head = app
+            .local_lab_request(reqwest::Method::HEAD, &path, "scp-wiki.wjfiles.localhost")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(head.headers()[CONTENT_TYPE], "image/jpeg");
+        assert!(head.headers().get(LOCATION).is_none());
+        assert!(head.bytes().await.unwrap().is_empty());
+
+        let response = app
+            .local_lab_request(reqwest::Method::GET, &path, "scp-wiki.wjfiles.localhost")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CONTENT_TYPE], "image/jpeg");
+        assert!(response.headers().get(LOCATION).is_none());
+        let image = image::load_from_memory_with_format(
+            &response.bytes().await.unwrap(),
+            ImageFormat::Jpeg,
+        )
+        .unwrap();
+        assert_eq!(image.dimensions(), (100, 50));
+        assert!(app.mock.s3_requests.load(Ordering::SeqCst) >= 1);
+    }
+
+    #[tokio::test]
+    async fn present_unsupported_source_does_not_use_wdfiles_fallback() {
+        let app = TestApp::spawn_with_fallback(png(8, 8, 1), true).await;
+        app.mock.set_file_reply(FileReply::Found {
+            revision_id: 11,
+            mime: "image/bmp",
+            size: 128,
+            s3_hash: "blob-v1",
+        });
+        let path = format!("/local--resized-images/{PAGE_SLUG}/{FILE_NAME}/medium.jpg");
+
+        let response = app
+            .local_lab_request(reqwest::Method::GET, &path, "scp-wiki.wjfiles.localhost")
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(response.headers().get(LOCATION).is_none());
+        assert_eq!(app.mock.s3_requests.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn missing_resized_source_stays_not_found_without_local_lab_fallback() {
+        let path = "/local--resized-images/art%3Aalexmey-art-hub/the-beach-goes-on-2026/medium.jpg";
+        let opted_out = TestApp::spawn(png(8, 8, 1)).await;
+        opted_out.mock.set_file_reply(FileReply::Missing);
+        let response = opted_out
+            .local_lab_request(reqwest::Method::GET, path, "scp-wiki.wjfiles.localhost")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(response.headers().get(LOCATION).is_none());
+
+        let production_host = TestApp::spawn_with_fallback(png(8, 8, 1), true).await;
+        production_host.mock.set_file_reply(FileReply::Missing);
+        let response = production_host
+            .local_lab_request(reqwest::Method::HEAD, path, "scp-wiki.wjfiles.com")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(response.headers().get(LOCATION).is_none());
+        assert_eq!(production_host.mock.s3_requests.load(Ordering::SeqCst), 0);
     }
 }
