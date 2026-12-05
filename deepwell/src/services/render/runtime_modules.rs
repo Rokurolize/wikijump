@@ -284,7 +284,7 @@ const MEMBERSHIP_BY_PASSWORD_MEMBER_HTML: &str = concat!(
     r#"<div id="membership-by-password-box">"#,
     "\n\t\t\t",
     r#"<div class="error-block">"#,
-    "\n\t\t\tYou can not apply.<br/>\n\t\t\t\t\t\t\t\t\t\tIt seems you already are a member of this site.\t\t\t\t\t\t\t\t</div>\n\t\n</div>",
+    "\n\t\t\tYou cannot apply.<br/>You are already a member of this site.\t\t\t\t\t\t\t\t</div>\n\t\n</div>",
 );
 const MEMBERSHIP_BY_PASSWORD_FORM_HTML: &str = concat!(
     "<div id=\"membership-by-password-box\">\n",
@@ -330,12 +330,12 @@ const MEMBERSHIP_APPLY_DISABLED_HTML: &str = concat!(
 );
 const MEMBERSHIP_APPLY_MEMBER_HTML: &str = concat!(
     "<div id=\"membership-apply-box\"><div class=\"error-block\">",
-    "You can not apply.<br/>It seems you already are a member of this site.",
+    "You cannot apply.<br/>You are already a member of this site.",
     "</div></div>",
 );
 const MEMBERSHIP_APPLY_ALREADY_APPLIED_HTML: &str = concat!(
     "<div id=\"membership-apply-box\"><div class=\"error-block\">",
-    "You can not apply.<br/>It seems you have already applied for membership.",
+    "You cannot apply.<br/>You have already applied for membership.",
     "</div></div>",
 );
 
