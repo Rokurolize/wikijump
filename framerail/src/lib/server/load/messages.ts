@@ -400,6 +400,9 @@ async function prepareDraft(
 
   try {
     const session = requireActionSession(await authGetSession(sessionToken))
+    if (composeSession?.sentRecordId) {
+      return { sentRecordId: composeSession.sentRecordId, values }
+    }
     const resolved = await resolveRecipients(input.recipientsText, locals)
     if ("errorKey" in resolved) {
       return fail(400, { ...values, errorKey: resolved.errorKey })
@@ -410,9 +413,6 @@ async function prepareDraft(
       locale: input.locale,
       subject: input.subject,
       wikitext: input.wikitext
-    }
-    if (composeSession?.sentRecordId) {
-      return { sentRecordId: composeSession.sentRecordId, values }
     }
     if (input.draftId) {
       const draft = await messageDraftEdit(
