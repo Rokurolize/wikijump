@@ -7,14 +7,26 @@
 
   import type { PageProps } from "./$types"
 
+  class ParentGraphInvariantError extends Error {
+    constructor(message: string) {
+      super(message)
+      this.name = "ParentGraphInvariantError"
+    }
+  }
+
+  type GraphPage = {
+    slug: string
+    title: string
+    page_id: number
+    x?: number
+    y?: number
+  }
+
   let { data }: PageProps = $props()
 
   const childrenMap = new SvelteMap<number, number[]>()
   const parentMap = new SvelteMap<number, number[]>()
-  let pageDetails = new SvelteMap<
-    number,
-    { slug: string; title: string; page_id: number; x?: number; y?: number }
-  >()
+  let pageDetails = new SvelteMap<number, GraphPage>()
   let rootParents = $state<number[]>([])
   let maxY = $state(0)
   let rowIntervals = $state(new IntervalTree<number>())
@@ -43,6 +55,59 @@
 
   function scaleOffset(input: number) {
     return input * scaleFactor + offset
+  }
+
+  function requireGraphPage(pageId: number): GraphPage {
+    const detail = pageDetails.get(pageId)
+    if (detail === undefined) {
+      throw new ParentGraphInvariantError(`Parent graph is missing page ${pageId}.`)
+    }
+    return detail
+  }
+
+  function requireGraphCoordinate(
+    value: number | undefined,
+    pageId: number,
+    axis: "x" | "y"
+  ): number {
+    if (value === undefined) {
+      throw new ParentGraphInvariantError(
+        `Parent graph page ${pageId} is missing its ${axis} coordinate.`
+      )
+    }
+    return value
+  }
+
+  function shiftGraphPage(queue: number[], queueName: string): number {
+    const pageId = queue.shift()
+    if (pageId === undefined) {
+      throw new ParentGraphInvariantError(`Parent graph ${queueName} was empty.`)
+    }
+    return pageId
+  }
+
+  function primaryParent(pageId: number): number | undefined {
+    const parents = parentMap.get(pageId)
+    if (parents === undefined) {
+      throw new ParentGraphInvariantError(
+        `Parent graph is missing parents for page ${pageId}.`
+      )
+    }
+    return parents[0]
+  }
+
+  function requireNormalizedRow(
+    rows: Map<number, number>,
+    value: number,
+    label: string
+  ): number {
+    const mapped = rows.get(value)
+    if (mapped === undefined) {
+      throw new ParentGraphInvariantError(
+        `Parent graph could not normalize ${label} ${value}.`
+      )
+    }
+    return mapped
   }
 
   function roundedCornerPath(
@@ -147,11 +212,11 @@
       [...parentMap].map(([pageId, parents]) => [pageId, [...parents]])
     )
     while (unedged.length) {
-      let node = unedged.shift()!
+      const node = shiftGraphPage(unedged, "unedged queue")
       ordered.push(node)
-      let children = (childrenMap.get(node) ?? []).toSorted((a, b) => a - b)
+      const children = (childrenMap.get(node) ?? []).toSorted((a, b) => a - b)
       while (children.length) {
-        let child = children.shift()!
+        const child = shiftGraphPage(children, "child queue")
         let parents = parentMapClone.get(child) ?? []
         let idx = parents.findIndex((p) => p === node)
         if (idx !== -1) parents.splice(idx, 1)
@@ -160,7 +225,13 @@
       }
     }
     for (let i = 0; i < ordered.length; i++) {
-      pageDetails.get(ordered[i])!.x = i
+      const pageId = ordered[i]
+      if (pageId === undefined) {
+        throw new ParentGraphInvariantError(
+          `Parent graph topological order is missing index ${i}.`
+        )
+      }
+      requireGraphPage(pageId).x = i
     }
     return ordered
   }
@@ -171,21 +242,27 @@
     let branchChildrenMap = new Map(
       [...childrenMap.entries()].map(([node, children]) => [
         node,
-        children.filter((p) => parentMap.get(p)![0] === node)
+        children.filter((p) => primaryParent(p) === node)
       ])
     )
     let mergeChildrenMap = new Map(
       [...childrenMap.entries()].map(([node, children]) => [
         node,
-        children.filter((p) => parentMap.get(p)![0] !== node)
+        children.filter((p) => primaryParent(p) !== node)
       ])
     )
 
     rowIntervals.clear()
 
     for (let i = ordered.length - 1; i >= 0; i--) {
-      let branchChildren = branchChildrenMap.get(ordered[i]) ?? []
-      let mergeChildren = mergeChildrenMap.get(ordered[i]) ?? []
+      const pageId = ordered[i]
+      if (pageId === undefined) {
+        throw new ParentGraphInvariantError(
+          `Parent graph topological order is missing index ${i}.`
+        )
+      }
+      let branchChildren = branchChildrenMap.get(pageId) ?? []
+      let mergeChildren = mergeChildrenMap.get(pageId) ?? []
       let idx = -1
       let forbiddenRows: number[] = []
       if (mergeChildren.length) {
@@ -198,11 +275,19 @@
       }
 
       if (branchChildren.length) {
-        idx = activeRows.findIndex((v) => v === branchChildren[0])
-        let child = pageDetails.get(activeRows[idx]!)!
-        activeRows[idx] = ordered[i]
+        const branchChildId = branchChildren[0]
+        idx = activeRows.findIndex((v) => v === branchChildId)
+        const activeId = idx >= 0 ? activeRows[idx] : undefined
+        if (branchChildId === undefined || activeId === undefined || activeId === null) {
+          throw new ParentGraphInvariantError(
+            `Parent graph branch child ${branchChildId} is not on an active row.`
+          )
+        }
+        const child = requireGraphPage(activeId)
+        const childX = requireGraphCoordinate(child.x, activeId, "x")
+        activeRows[idx] = pageId
 
-        rowIntervals.insert([i, child.x!], idx)
+        rowIntervals.insert([i, childX], idx)
 
         branchChildren = branchChildren.slice(1)
         for (let j = 0; j < branchChildren.length; j++) {
@@ -213,12 +298,12 @@
         idx = activeRows.findIndex((v, i) => v === null && !forbiddenRows.includes(i))
         if (idx === -1) {
           idx = activeRows.length
-          activeRows.push(ordered[i])
+          activeRows.push(pageId)
         } else {
-          activeRows[idx] = ordered[i]
+          activeRows[idx] = pageId
         }
       }
-      pageDetails.get(ordered[i])!.y = idx
+      requireGraphPage(pageId).y = idx
       if (maxY < activeRows.length) maxY = activeRows.length
     }
   }
@@ -227,27 +312,43 @@
     curvedIntervals.clear()
 
     for (let i = 0; i < ordered.length; i++) {
-      let node = pageDetails.get(ordered[i])!
-      let children = childrenMap.get(ordered[i]) ?? []
+      const nodeId = ordered[i]
+      if (nodeId === undefined) {
+        throw new ParentGraphInvariantError(
+          `Parent graph topological order is missing index ${i}.`
+        )
+      }
+      const node = requireGraphPage(nodeId)
+      const nodeX = requireGraphCoordinate(node.x, nodeId, "x")
+      const nodeY = requireGraphCoordinate(node.y, nodeId, "y")
+      const children = childrenMap.get(nodeId) ?? []
       for (let j = 0; j < children.length; j++) {
-        let child = pageDetails.get(children[j])!
-        if (node.y === child.y) {
-          if (!rowIntervals.exist([node.x!, child.x!])) {
-            curvedIntervals.insert([node.x!, child.x!], {
-              x1: node.x!,
-              y1: node.y!,
-              x2: child.x!,
-              y2: child.y!,
+        const childId = children[j]
+        if (childId === undefined) {
+          throw new ParentGraphInvariantError(
+            `Parent graph page ${nodeId} is missing child ${j}.`
+          )
+        }
+        const child = requireGraphPage(childId)
+        const childX = requireGraphCoordinate(child.x, childId, "x")
+        const childY = requireGraphCoordinate(child.y, childId, "y")
+        if (nodeY === childY) {
+          if (!rowIntervals.exist([nodeX, childX])) {
+            curvedIntervals.insert([nodeX, childX], {
+              x1: nodeX,
+              y1: nodeY,
+              x2: childX,
+              y2: childY,
               yBranch: 0
             })
           }
           continue
         }
-        curvedIntervals.insert([node.x!, child.x!], {
-          x1: node.x!,
-          y1: node.y!,
-          x2: child.x!,
-          y2: child.y!,
+        curvedIntervals.insert([nodeX, childX], {
+          x1: nodeX,
+          y1: nodeY,
+          x2: childX,
+          y2: childY,
           yBranch: 0
         })
       }
@@ -338,17 +439,18 @@
 
     let yMap = new Map(yValues.map((v, i) => [v, i]))
     for (const id of pageDetails.keys()) {
-      let node = pageDetails.get(id)!
-      node.y = yMap.get(node.y!)
+      const node = requireGraphPage(id)
+      const y = requireGraphCoordinate(node.y, id, "y")
+      node.y = yMap.get(y)
     }
     for (const { key: interval, value } of rowIntervals.items) {
       rowIntervals.remove(interval, value)
       rowIntervals.insert(interval, yMap.get(value))
     }
     for (const value of curvedIntervals.values) {
-      value.y1 = yMap.get(value.y1)!
-      value.y2 = yMap.get(value.y2)!
-      value.yBranch = yMap.get(value.yBranch)!
+      value.y1 = requireNormalizedRow(yMap, value.y1, "y1")
+      value.y2 = requireNormalizedRow(yMap, value.y2, "y2")
+      value.yBranch = requireNormalizedRow(yMap, value.yBranch, "yBranch")
     }
     maxY = yValues.length
 
