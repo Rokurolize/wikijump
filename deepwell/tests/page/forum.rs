@@ -3428,6 +3428,10 @@ async fn forum_start_and_recent_posts_filter_before_counts_order_and_pagination_
         )
     };
     let primary_category_order = category_order(primary_category.forum_category_id);
+    let primary_new_thread = format!(
+        r#"<div class="new-post"><a href="/forum:new-thread/c/{}" class="btn btn-primary">Create a new thread</a></div>"#,
+        primary_category.forum_category_id,
+    );
     let category_ajax = run_endpoint!(
         runner,
         wikidot_forum_module,
@@ -3451,7 +3455,7 @@ async fn forum_start_and_recent_posts_filter_before_counts_order_and_pagination_
                 .body
                 .contains("Private Page Discussion Marker")
             && category_ajax.body.matches(&primary_category_order).count() == 1
-            && !category_ajax.body.contains("Create a new thread"),
+            && category_ajax.body.contains(&primary_new_thread),
         "{}",
         category_ajax.body,
     );
