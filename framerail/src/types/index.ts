@@ -201,6 +201,7 @@ export interface Locales {
   "admin-audit.monitor-apply": string
   "admin-audit.monitors-empty": string
   "message-loading": string
+  "noscript-notice": string
   "goto-home": string
   "goto-service": string
   "base-title": string

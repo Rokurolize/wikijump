@@ -11,6 +11,9 @@
 # Shows whenever a message is still being loaded
 message-loading = Ładowanie...
 
+# Shown when JavaScript is disabled in the browser.
+noscript-notice = Pełna funkcjonalność wymaga JavaScriptu, a niektóre elementy, takie jak zwijane bloki, nie będą działać bez niego.
+
 goto-home = Przejdź na stronę główną
 
 goto-service = Przejdź do serwisu { -service-name }

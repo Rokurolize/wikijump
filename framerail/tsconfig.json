@@ -20,7 +20,8 @@
     "./src/**/*.ts",
     "./src/**/*.svelte",
     "./tests/**/*.js",
-    "./tests/**/*.ts"
+    "./tests/**/*.ts",
+    "./tests/**/*.svelte"
   ]
   // Path aliases are handled by https://kit.svelte.dev/docs/configuration#alias
   //

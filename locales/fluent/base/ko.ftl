@@ -11,6 +11,9 @@
 # Shows whenever a message is still being loaded
 message-loading = 불러오는 중...
 
+# Shown when JavaScript is disabled in the browser.
+noscript-notice = 전체 기능을 사용하려면 JavaScript가 필요하며, 접이식 콘텐츠와 같은 일부 콘텐츠는 JavaScript 없이는 작동하지 않습니다.
+
 goto-home = 홈페이지로 가기
 
 goto-service = { -service-name }(으)로 가기

@@ -11,6 +11,9 @@
 # Shows whenever a message is still being loaded
 message-loading = Đang tải...
 
+# Shown when JavaScript is disabled in the browser.
+noscript-notice = Cần có JavaScript để sử dụng đầy đủ chức năng, và một số nội dung như khối thu gọn sẽ không hoạt động nếu không có JavaScript.
+
 goto-home = Về trang chủ
 
 goto-service = Đi tới { -service-name }
