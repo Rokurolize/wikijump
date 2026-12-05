@@ -158,6 +158,7 @@
     const separator = isImportedWikidotLayout ? " - " : " | "
     return `${pageTitle}${separator}${siteName}`
   })
+  const noscriptNotice = $derived(viewData?.internationalization?.["noscript-notice"])
   const useWikidotLicenseHtml = $derived(
     shouldUseWikidotLicenseHtml(isImportedWikidotLayout, canonicalView.licenseKind)
   )
@@ -399,6 +400,10 @@
 </svelte:head>
 
 <div hidden aria-hidden="true">{@html uiSpriteMarkup}</div>
+
+{#if !isPrinterFriendlyView && noscriptNotice}
+  <noscript class="wj-noscript-notice">{noscriptNotice}</noscript>
+{/if}
 
 {#if isPrinterFriendlyView}
   {@render children?.()}
@@ -649,6 +654,15 @@
     gap: 0.5rem;
     max-width: min(28rem, calc(100vw - 2rem));
     pointer-events: none;
+  }
+
+  .wj-noscript-notice {
+    display: block;
+    padding: 0.75em 1em;
+    color: #111;
+    text-align: center;
+    background: #fff7d6;
+    border-bottom: 1px solid #b79b32;
   }
 
   .toast {

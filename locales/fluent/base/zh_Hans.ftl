@@ -10,6 +10,9 @@
 # 仍在加载时显示的信息
 message-loading = 加载中……
 
+# Shown when JavaScript is disabled in the browser.
+noscript-notice = 完整功能需要 JavaScript，折叠内容等部分内容在没有 JavaScript 的情况下将无法正常工作。
+
 goto-home = 转到首页
 
 goto-service = 转到 { -service-name }

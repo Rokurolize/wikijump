@@ -11,6 +11,9 @@
 # Shows whenever a message is still being loaded
 message-loading = Loading...
 
+# Shown when JavaScript is disabled in the browser.
+noscript-notice = JavaScript is required for full functionality, and some content such as collapsibles will not work without it.
+
 goto-home = Go to home page
 
 goto-service = Go to { -service-name }

@@ -18,6 +18,7 @@ const defaults = {
     "spinny-label.success": {},
     "spinny-label.warning": {},
     "message-loading": {},
+    "noscript-notice": {},
 
     "field-required": {},
     "hold-to-show-password": {},
