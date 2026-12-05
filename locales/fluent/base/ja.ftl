@@ -387,6 +387,7 @@ private-messages =
     .missing = このメッセージまたは下書きは利用できません。
     .error-recipients = 宛先を1人以上入力してください。
     .error-recipient-missing = 一部の宛先は利用できません。
+    .error-recipient-blocked = このユーザーにブロックされています。
     .error-subject = 件名を入力してください。
     .error-body = 本文を入力してください。
     .error-send = メッセージを送信できませんでした。

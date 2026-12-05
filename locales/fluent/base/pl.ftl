@@ -387,6 +387,7 @@ private-messages =
     .missing = Ta wiadomość lub wersja robocza jest niedostępna.
     .error-recipients = Wpisz co najmniej jednego odbiorcę.
     .error-recipient-missing = Co najmniej jeden odbiorca jest niedostępny.
+    .error-recipient-blocked = Ten użytkownik zablokował cię.
     .error-subject = Wpisz temat.
     .error-body = Wpisz treść wiadomości.
     .error-send = Nie można wysłać wiadomości.

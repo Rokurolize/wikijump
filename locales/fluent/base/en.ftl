@@ -387,6 +387,7 @@ private-messages =
     .missing = This message or draft is unavailable.
     .error-recipients = Enter at least one recipient.
     .error-recipient-missing = One or more recipients are unavailable.
+    .error-recipient-blocked = You are blocked by this user.
     .error-subject = Enter a subject.
     .error-body = Enter a message body.
     .error-send = The message could not be sent.

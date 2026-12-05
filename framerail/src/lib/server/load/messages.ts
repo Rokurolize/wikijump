@@ -29,7 +29,8 @@ import { getRequestContext } from "$lib/server/request-context"
 import {
   DEEPWELL_SITE_BLOCK_MEMBER,
   DEEPWELL_SITE_NOT_FOUND,
-  isMessageNotFoundError
+  isMessageNotFoundError,
+  isUserBlockedUserError
 } from "$lib/server/deepwell/public-error"
 import { translate } from "$lib/server/deepwell/translate"
 import { fail, redirect } from "@sveltejs/kit"
@@ -69,6 +70,7 @@ export const privateMessageKeys = {
   "private-messages.missing": {},
   "private-messages.error-recipients": {},
   "private-messages.error-recipient-missing": {},
+  "private-messages.error-recipient-blocked": {},
   "private-messages.error-subject": {},
   "private-messages.error-body": {},
   "private-messages.error-send": {},
@@ -337,6 +339,12 @@ export async function messageSendDraftAction(event: RequestEvent) {
   } catch (error) {
     if (isMessageNotFoundError(error)) {
       return fail(404, { ...prepared.values, errorKey: "private-messages.missing" })
+    }
+    if (isUserBlockedUserError(error)) {
+      return fail(403, {
+        ...prepared.values,
+        errorKey: "private-messages.error-recipient-blocked"
+      })
     }
     return failForActionError(error, prepared.values, 400)
   }

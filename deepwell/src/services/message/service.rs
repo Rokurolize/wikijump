@@ -25,7 +25,7 @@ use super::structs::{
     UpdateMessageDraft,
 };
 use crate::constants::{
-    WIKIDOT_ANONYMOUS_USER_SENTINEL_ID, WIKIDOT_DELETED_USER_SENTINEL_ID,
+    ADMIN_USER_ID, WIKIDOT_ANONYMOUS_USER_SENTINEL_ID, WIKIDOT_DELETED_USER_SENTINEL_ID,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::message::{self, Entity as Message, Model as MessageModel};
@@ -42,7 +42,11 @@ use crate::services::filter::{
     normalize_substring_text,
 };
 use crate::services::moderation_review::ModerationReviewService;
+use crate::services::relation::{GetUserBlock, RelationDirection, RelationObject};
 use crate::services::render::{RenderOutput, RenderService};
+use crate::services::role::{
+    GetUserRolesInput, RoleService, normalize_role_name_for_reservation,
+};
 use crate::services::user::User;
 use crate::services::{RelationService, TextService, UserService};
 use crate::types::{FilterMatchKind, Maybe, Reference};
@@ -378,6 +382,115 @@ impl MessageService {
         }
     }
 
+    async fn check_user_block_for_direct_message(
+        ctx: &ServiceContext<'_>,
+        sender_user_id: i64,
+        recipient_user_id: i64,
+    ) -> Result<()> {
+        if sender_user_id == recipient_user_id {
+            return Ok(());
+        }
+
+        let block_exists = RelationService::user_block_exists(
+            ctx,
+            GetUserBlock {
+                blocked_user: sender_user_id,
+                blocking_user: recipient_user_id,
+            },
+        )
+        .await?
+            || RelationService::user_block_exists(
+                ctx,
+                GetUserBlock {
+                    blocked_user: recipient_user_id,
+                    blocking_user: sender_user_id,
+                },
+            )
+            .await?;
+        if !block_exists {
+            return Ok(());
+        }
+
+        if Self::sender_can_override_direct_message_block(
+            ctx,
+            sender_user_id,
+            recipient_user_id,
+        )
+        .await?
+        {
+            return Ok(());
+        }
+
+        error!(
+            "User ID {sender_user_id} cannot send a direct message to user ID {recipient_user_id} because there is a block"
+        );
+        bail!(Error::new(
+            format!(
+                "cannot send a direct message to because there is a block between user ID {} ↔ user ID {}",
+                sender_user_id, recipient_user_id,
+            ),
+            ErrorType::UserBlockedUser,
+        ));
+    }
+
+    async fn sender_can_override_direct_message_block(
+        ctx: &ServiceContext<'_>,
+        sender_user_id: i64,
+        recipient_user_id: i64,
+    ) -> Result<bool> {
+        if sender_user_id == ADMIN_USER_ID {
+            return Ok(true);
+        }
+
+        let sender_memberships = RelationService::get_site_member_entries(
+            ctx,
+            RelationObject::User(sender_user_id),
+            RelationDirection::From,
+        )
+        .await?;
+        if sender_memberships.is_empty() {
+            return Ok(false);
+        }
+
+        let recipient_site_ids = RelationService::get_site_member_entries(
+            ctx,
+            RelationObject::User(recipient_user_id),
+            RelationDirection::From,
+        )
+        .await?
+        .into_iter()
+        .map(|relation| relation.dest_id)
+        .collect::<BTreeSet<_>>();
+
+        for membership in sender_memberships {
+            let site_id = membership.dest_id;
+            if !recipient_site_ids.contains(&site_id) {
+                continue;
+            }
+
+            let roles = RoleService::get_all_roles_for_user_and_site(
+                ctx,
+                GetUserRolesInput {
+                    site_id,
+                    user_id: Some(sender_user_id),
+                    page_reference: None,
+                },
+            )
+            .await?;
+            if roles.iter().any(|role| {
+                !role.is_virtual
+                    && matches!(
+                        normalize_role_name_for_reservation(&role.name).as_str(),
+                        "admin" | "moderator",
+                    )
+            }) {
+                return Ok(true);
+            }
+        }
+
+        Ok(false)
+    }
+
     pub async fn delete_draft(ctx: &ServiceContext<'_>, draft_id: String) -> Result<()> {
         let make_error = || {
             Error::new(
@@ -509,11 +622,10 @@ impl MessageService {
                 .await
                 .or_raise(make_error)?;
 
-            RelationService::check_user_block(
+            Self::check_user_block_for_direct_message(
                 ctx,
                 draft.user_id,
                 recipient_user_id,
-                "send a direct message to",
             )
             .await
             .or_raise(make_error)?;
