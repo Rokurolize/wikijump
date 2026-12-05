@@ -50,6 +50,14 @@ The primary organization of the crate is as follows:
 
 JSON-RPC methods are registered in `api.rs`, decoded and authorized in `endpoints/`, and implemented through reusable operations in `services/<name>/service.rs`. Database models live in `models/`, while transport-neutral request and output structures live beside their owning service in `services/<name>/structs.rs`.
 
+### Configuration
+
+Deepwell configuration is split between `src/config/file.rs` and `src/config/object.rs`. `file.rs` defines the TOML-facing `ConfigFile` and nested section structs with kebab-case serde names, handles deserialization, defaults, and validation, and converts the parsed file into runtime config; `object.rs` defines the flattened `Config` struct that services read.
+
+When adding or changing a field, update the matching section in `file.rs` and wire the value through `ConfigFile::into_config()` into the corresponding field on `Config` in `object.rs`. If existing configs must continue to load without the key, add a `#[serde(default)]` or `#[serde(default = "...")]` value and keep the default consistent with runtime behavior. Update `Config::integration_testing()` when tests or local runtime code need the field, and add or adjust the config tests in `file.rs` (and in `object.rs` when its behavior changes).
+
+Keep checked-in config files in sync: update `deepwell/config.example.toml` and the stock install configs in `install/dev/deepwell/config.toml`, `install/local/deepwell/config.toml`, and `install/prod/deepwell/config.toml` with the same section, key, and documented default or example value.
+
 ### Compilation
 
 This executable targets the pinned nightly Rust toolchain `nightly-2026-12-03`, as recorded in the repository's `rust-toolchain.toml`.
