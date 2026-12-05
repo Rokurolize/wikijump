@@ -2197,11 +2197,11 @@ fn enclosed_iftags_markers_are_removed_from_the_expanded_output() {
     assert_eq!(source, "before \nincluded body\n after");
 }
 
-fn render_pre_expanded_wikidot_page_body(
+fn preprocess_and_render_pre_expanded_wikidot_page(
     wikitext: String,
     wikidot_compat_text: CompatTextFragments,
     tags: &[&'static str],
-) -> String {
+) -> (String, String) {
     let mut page_info = fallback_test_page_info("theme:af2026theme", "AF2026テーマ");
     page_info.tags = tags.iter().map(|&tag| Cow::Borrowed(tag)).collect();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -2222,19 +2222,176 @@ fn render_pre_expanded_wikidot_page_body(
         &settings,
     );
     let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
+    let preprocessed = inner.wikitext.clone();
     let tokens = ftml::tokenize(&inner.wikitext);
     let (tree, _errors) = ftml::parse(&tokens, &page_info, &settings).into();
     let html = HtmlRender.render(&tree, &page_info, &settings).body;
     let html = inner
         .protection
         .restore(|protection| protection.compat_text().restore(&html));
-    RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
-        &html,
-        None,
-        &Config::integration_testing(),
-        true,
-        &[],
+    let html =
+        RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
+            &html,
+            None,
+            &Config::integration_testing(),
+            true,
+            &[],
+        );
+    (preprocessed, html)
+}
+
+fn render_pre_expanded_wikidot_page_body(
+    wikitext: String,
+    wikidot_compat_text: CompatTextFragments,
+    tags: &[&'static str],
+) -> String {
+    preprocess_and_render_pre_expanded_wikidot_page(wikitext, wikidot_compat_text, tags).1
+}
+
+fn expand_test_include_shape(root: &str, component: &str, copies: usize) -> String {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let (expanded, included_pages) = ftml::include(
+        root,
+        &settings,
+        PreparedIncluder {
+            pages: vec![Some(component.to_owned()); copies],
+            missing_replacements: Default::default(),
+            language: "en".to_owned(),
+        },
+        include_error,
     )
+    .expect("hidden iftags include shape should expand");
+    assert_eq!(included_pages.len(), copies);
+    expanded
+}
+
+fn preprocess_expanded_include_shape(expanded: String) -> (String, String) {
+    let compat_text = CompatTextFragments::new(&expanded);
+    preprocess_and_render_pre_expanded_wikidot_page(expanded, compat_text, &[])
+}
+
+#[test]
+fn repeated_balanced_hidden_iftags_comments_keep_body_after_include_expansion() {
+    let component = concat!(
+        "[!-- branch\n",
+        "[[iftags -component]]\n",
+        "hidden-style-or-content\n",
+        "[[/iftags]]\n",
+        "--]\n",
+    );
+    let expanded = expand_test_include_shape(
+        concat!(
+            "[[include component:hidden-iftags]]\n",
+            "VISIBLE-SENTINEL\n",
+            "[[include component:hidden-iftags]]\n",
+            "TAIL-SENTINEL\n",
+        ),
+        component,
+        2,
+    );
+    assert_eq!(expanded.matches("--]").count(), 2, "{expanded}");
+
+    let (preprocessed, html) = preprocess_expanded_include_shape(expanded);
+    let closers = preprocessed
+        .match_indices("--]")
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let body = preprocessed
+        .find("VISIBLE-SENTINEL")
+        .expect("visible sentinel should survive preprocessing");
+    let tail = preprocessed
+        .find("TAIL-SENTINEL")
+        .expect("tail sentinel should survive preprocessing");
+    assert_eq!(closers.len(), 2, "{preprocessed}");
+    assert!(
+        closers[0] < body && body < closers[1] && closers[1] < tail,
+        "{preprocessed}",
+    );
+
+    let body_html = html
+        .find("VISIBLE-SENTINEL")
+        .expect("visible sentinel should render");
+    let tail_html = html
+        .find("TAIL-SENTINEL")
+        .expect("tail sentinel should render");
+    assert!(body_html < tail_html, "{html}");
+    assert!(!html.contains("hidden-style-or-content"), "{html}");
+}
+
+#[test]
+fn single_balanced_hidden_iftags_comment_keeps_body_after_include_expansion() {
+    let component = concat!(
+        "[!-- branch\n",
+        "[[iftags -component]]\n",
+        "hidden-style-or-content\n",
+        "[[/iftags]]\n",
+        "--]\n",
+    );
+    let expanded = expand_test_include_shape(
+        concat!(
+            "[[include component:hidden-iftags]]\n",
+            "VISIBLE-SENTINEL\n",
+            "TAIL-SENTINEL\n",
+        ),
+        component,
+        1,
+    );
+
+    let (preprocessed, html) = preprocess_expanded_include_shape(expanded);
+    let closer = preprocessed
+        .find("--]")
+        .expect("the balanced comment closer should survive preprocessing");
+    let body = preprocessed
+        .find("VISIBLE-SENTINEL")
+        .expect("visible sentinel should survive preprocessing");
+    let tail = preprocessed
+        .find("TAIL-SENTINEL")
+        .expect("tail sentinel should survive preprocessing");
+    assert_eq!(preprocessed.matches("--]").count(), 1, "{preprocessed}");
+    assert!(closer < body && body < tail, "{preprocessed}");
+
+    let body_html = html
+        .find("VISIBLE-SENTINEL")
+        .expect("visible sentinel should render");
+    let tail_html = html
+        .find("TAIL-SENTINEL")
+        .expect("tail sentinel should render");
+    assert!(body_html < tail_html, "{html}");
+    assert!(!html.contains("hidden-style-or-content"), "{html}");
+}
+
+#[test]
+fn unmatched_hidden_iftags_opener_still_drops_the_comment_closer_after_expansion() {
+    let component = concat!(
+        "[!-- branch\n",
+        "[[iftags +component]]\n",
+        "hidden-style-or-content\n",
+        "--]\n",
+    );
+    let expanded = expand_test_include_shape(
+        concat!(
+            "[[include component:unmatched-hidden-iftags]]\n",
+            "VISIBLE-SENTINEL\n",
+            "[[/iftags]]\n",
+            "TAIL-SENTINEL\n",
+        ),
+        component,
+        1,
+    );
+    assert!(expanded.contains("--]"), "{expanded}");
+
+    let (preprocessed, _) = preprocess_expanded_include_shape(expanded);
+    let open = preprocessed
+        .find("[!--")
+        .expect("the unmatched opener comment should survive preprocessing");
+    let body = preprocessed
+        .find("VISIBLE-SENTINEL")
+        .expect("the swallowed body text should remain in preprocessed wikitext");
+    let gate_close = preprocessed
+        .find("[[/iftags]]")
+        .expect("the later iftags closer should survive preprocessing");
+    assert!(!preprocessed.contains("--]"), "{preprocessed}");
+    assert!(open < body && body < gate_close, "{preprocessed}");
 }
 
 fn enclosure_test_includes(targets: &[&str]) -> Vec<IncludeRef<'static>> {
