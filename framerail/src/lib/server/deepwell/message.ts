@@ -75,22 +75,30 @@ export interface MessageRecordModel {
   subject: string
 }
 
-const listParams = { offset: 0, limit: 100 }
-
-export async function messageInboxList(
-  context: RequestContext
-): Promise<MessageListView> {
-  return client.request("message_inbox_list", listParams, context)
+export interface MessageListParameters {
+  offset: number
+  limit: number
 }
 
-export async function messageSentList(context: RequestContext): Promise<MessageListView> {
-  return client.request("message_sent_list", listParams, context)
+export async function messageInboxList(
+  context: RequestContext,
+  parameters: MessageListParameters
+): Promise<MessageListView> {
+  return client.request("message_inbox_list", parameters, context)
+}
+
+export async function messageSentList(
+  context: RequestContext,
+  parameters: MessageListParameters
+): Promise<MessageListView> {
+  return client.request("message_sent_list", parameters, context)
 }
 
 export async function messageDraftList(
-  context: RequestContext
+  context: RequestContext,
+  parameters: MessageListParameters
 ): Promise<MessageDraftListView> {
-  return client.request("message_draft_list", listParams, context)
+  return client.request("message_draft_list", parameters, context)
 }
 
 export async function messageGet(

@@ -348,6 +348,10 @@ export interface Locales {
   "private-messages.read": string
   "private-messages.mark-unread": string
   "private-messages.mark-read": string
+  "private-messages.page-size": string
+  "private-messages.apply": string
+  "private-messages.previous": string
+  "private-messages.next": string
   "private-messages.inbox-empty": string
   "private-messages.sent-empty": string
   "private-messages.drafts-empty": string

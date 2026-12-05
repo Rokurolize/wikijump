@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
+  import MessagePagination from "../MessagePagination.svelte"
   import type { PageProps } from "./$types"
 
   let { data }: PageProps = $props()
@@ -17,6 +18,12 @@
       {data.internationalization?.["private-messages.compose"]}
     </a>
   </nav>
+  <MessagePagination
+    pagination={data.pagination}
+    total={data.list.total}
+    baseHref={resolve("-/messages/drafts")}
+    {data}
+  />
   {#if data.list.drafts.length === 0}
     <p class="private-message-empty">
       {data.internationalization?.["private-messages.drafts-empty"]}

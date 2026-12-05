@@ -119,7 +119,11 @@ test("private message inbox requires authentication and loads only through the s
     if (method === "site_block_list") return { blocks: [] }
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
-  const data = await inboxRoute.load({ parent: async () => parentData, locals })
+  const data = await inboxRoute.load({
+    parent: async () => parentData,
+    locals,
+    url: new URL("https://wikijump.test/-/messages")
+  })
   assert.equal(data.folder, "inbox")
   assert.equal(data.list.total, 0)
   const inboxCall = calls.find(({ method }) => method === "message_inbox_list")
@@ -776,7 +780,8 @@ test("compose prefill send reaches recipient inbox and sender sent state exactly
 
   const inbox = await inboxRoute.load({
     parent: async () => recipientParentData,
-    locals: recipientLocals
+    locals: recipientLocals,
+    url: new URL("https://wikijump.test/-/messages")
   })
   const inboxCopies = inbox.list.messages.filter(
     (message: any) => message.record_id === recordId
@@ -797,7 +802,11 @@ test("compose prefill send reaches recipient inbox and sender sent state exactly
   assert.equal(recipientRead.message.flag_read, true)
   assert.equal(recipientRead.message.body_html, "<p>Round-trip <strong>body</strong></p>")
 
-  const sent = await sentRoute.load({ parent: async () => parentData, locals })
+  const sent = await sentRoute.load({
+    parent: async () => parentData,
+    locals,
+    url: new URL("https://wikijump.test/-/messages/sent")
+  })
   const sentCopies = sent.list.messages.filter(
     (message: any) => message.record_id === recordId
   )
@@ -1270,6 +1279,9 @@ test("inbox rows expose per-record read-state controls and sent rows do not", as
           "private-messages.mark-unread": "Mark as unread"
         }
       },
+      pagination: { page: 1, perPage: 50, offset: 0 },
+      total: messages.length,
+      baseHref: "/-/messages",
       showReadState: true
     }
   }).body
@@ -1291,7 +1303,10 @@ test("inbox rows expose per-record read-state controls and sent rows do not", as
           "private-messages.mark-read": "Mark as read",
           "private-messages.mark-unread": "Mark as unread"
         }
-      }
+      },
+      pagination: { page: 1, perPage: 50, offset: 0 },
+      total: messages.length,
+      baseHref: "/-/messages/sent"
     }
   }).body
   assert.equal((sentBody.match(/action="\?\/markRead"/gu) ?? []).length, 0, sentBody)
