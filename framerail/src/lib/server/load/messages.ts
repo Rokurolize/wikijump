@@ -69,7 +69,6 @@ export const privateMessageKeys = {
   "private-messages.missing": {},
   "private-messages.error-recipients": {},
   "private-messages.error-recipient-missing": {},
-  "private-messages.error-recipient-imported": {},
   "private-messages.error-subject": {},
   "private-messages.error-body": {},
   "private-messages.error-send": {},
@@ -78,6 +77,8 @@ export const privateMessageKeys = {
 }
 
 type MessageParent = PreloadDataAsync
+
+const WIKIDOT_SENTINEL_USER_IDS = new Set([2_147_483_647, 2_147_483_646])
 
 export async function loadPrivateMessageBase(parent: MessageParent, locals: App.Locals) {
   const parentData = await parent()
@@ -249,8 +250,12 @@ async function resolveRecipients(recipientsText: string, locals: App.Locals) {
     if (!user) {
       return { errorKey: "private-messages.error-recipient-missing" as const }
     }
-    if (user.user_type === "wikidot") {
-      return { errorKey: "private-messages.error-recipient-imported" as const }
+    if (
+      WIKIDOT_SENTINEL_USER_IDS.has(user.user_id) ||
+      (user.deleted_at !== null && user.deleted_at !== undefined) ||
+      user.is_deleted === true
+    ) {
+      return { errorKey: "private-messages.error-recipient-missing" as const }
     }
     if (!recipients.includes(user.user_id)) {
       recipients.push(user.user_id)

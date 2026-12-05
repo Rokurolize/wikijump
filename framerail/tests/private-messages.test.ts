@@ -452,7 +452,7 @@ test("the read surface renders server-supplied compiled body html instead of raw
   assert.equal(body.includes(rawWikitext), false)
 })
 
-test("compose rejects an imported Wikidot identity before creating a draft", async () => {
+test("compose accepts a non-deleted imported Wikidot identity as a recipient", async () => {
   const calls: any[] = []
   client.request = async (method: string, params: any) => {
     calls.push({ method, params })
@@ -463,29 +463,188 @@ test("compose rejects an imported Wikidot identity before creating a draft", asy
       return {
         user_id: 9001,
         user_type: "wikidot",
+        is_deleted: false,
         name: "Imported Fixture",
         slug: "imported-fixture"
+      }
+    }
+    if (method === "message_draft_create") {
+      return {
+        external_id: "draft-imported-recipient",
+        user_id: params.user_id,
+        subject: params.subject,
+        reply_to: params.reply_to,
+        forwarded_from: null
+      }
+    }
+    if (method === "message_draft_send") {
+      return {
+        external_id: "record-imported-recipient",
+        sender_id: 41,
+        subject: "Hello"
       }
     }
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
 
-  const result = await composeRoute.actions.send(
-    actionEvent({
-      recipients: "Imported Fixture",
-      subject: "Hello",
-      wikitext: "A private message",
-      replyTo: "",
-      locale: "en",
-      draftId: ""
-    })
+  await assert.rejects(
+    composeRoute.actions.send(
+      actionEvent({
+        recipients: "imported-fixture",
+        subject: "Hello",
+        wikitext: "A private message",
+        replyTo: "",
+        locale: "en",
+        draftId: ""
+      })
+    ),
+    (error: any) =>
+      error?.status === 303 && error?.location === "/-/messages/record-imported-recipient"
   )
-  assert.equal(result.status, 400)
-  assert.equal(result.data.errorKey, "private-messages.error-recipient-imported")
-  assert.equal(
-    calls.some(({ method }) => method === "message_draft_create"),
-    false
+
+  const create = calls.find(({ method }) => method === "message_draft_create")
+  assert.deepEqual(create.params.recipients, [9001])
+})
+
+test("compose recipient lookup fails closed for missing sentinel and deleted identities", async () => {
+  const users: Record<string, any> = {
+    "deleted-user": {
+      user_id: 2_147_483_647,
+      user_type: "wikidot",
+      is_deleted: false,
+      name: "deleted user",
+      slug: "deleted-user"
+    },
+    anonymous: {
+      user_id: 2_147_483_646,
+      user_type: "wikidot",
+      is_deleted: false,
+      name: "anonymous",
+      slug: "anonymous"
+    },
+    "deleted-local": {
+      user_id: 42,
+      user_type: "regular",
+      deleted_at: "2026-01-02T00:00:00Z",
+      name: "Deleted Local",
+      slug: "deleted-local"
+    },
+    "deleted-imported": {
+      user_id: 9002,
+      user_type: "wikidot",
+      is_deleted: true,
+      name: "Deleted Imported",
+      slug: "deleted-imported"
+    }
+  }
+  const inputs = [
+    "missing-fixture",
+    "deleted-user",
+    "anonymous",
+    "deleted-local",
+    "deleted-imported"
+  ]
+  const calls: any[] = []
+  client.request = async (method: string, params: any) => {
+    calls.push({ method, params })
+    if (method === "session_get") {
+      return { user_id: 41, session_token: "message-session" }
+    }
+    if (method === "user_get") {
+      return users[params.user] ?? null
+    }
+    if (method === "message_draft_create") {
+      return {
+        external_id: "draft-should-not-exist",
+        user_id: params.user_id,
+        subject: params.subject,
+        reply_to: params.reply_to,
+        forwarded_from: null
+      }
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  for (const recipient of inputs) {
+    const draftCreatesBefore = calls.filter(
+      ({ method }) => method === "message_draft_create"
+    ).length
+    const result = await composeRoute.actions.send(
+      actionEvent({
+        recipients: recipient,
+        subject: "Hello",
+        wikitext: "A private message",
+        replyTo: "",
+        locale: "en",
+        draftId: ""
+      })
+    )
+    assert.equal(result.status, 400, recipient)
+    assert.equal(
+      result.data.errorKey,
+      "private-messages.error-recipient-missing",
+      recipient
+    )
+    assert.equal(
+      calls.filter(({ method }) => method === "message_draft_create").length,
+      draftCreatesBefore,
+      recipient
+    )
+  }
+})
+
+test("compose does not confuse a numeric username with a sentinel user identity", async () => {
+  const calls: any[] = []
+  client.request = async (method: string, params: any) => {
+    calls.push({ method, params })
+    if (method === "session_get") {
+      return { user_id: 41, session_token: "message-session" }
+    }
+    if (method === "user_get") {
+      assert.equal(params.user, "2147483647")
+      return {
+        user_id: 6_285_572,
+        user_type: "regular",
+        name: "2147483647",
+        slug: "2147483647"
+      }
+    }
+    if (method === "message_draft_create") {
+      return {
+        external_id: "draft-numeric-username",
+        user_id: params.user_id,
+        subject: params.subject,
+        reply_to: params.reply_to,
+        forwarded_from: null
+      }
+    }
+    if (method === "message_draft_send") {
+      return {
+        external_id: "record-numeric-username",
+        sender_id: 41,
+        subject: "Hello"
+      }
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  await assert.rejects(
+    composeRoute.actions.send(
+      actionEvent({
+        recipients: "2147483647",
+        subject: "Hello",
+        wikitext: "A private message",
+        replyTo: "",
+        locale: "en",
+        draftId: ""
+      })
+    ),
+    (error: any) =>
+      error?.status === 303 && error?.location === "/-/messages/record-numeric-username"
   )
+
+  const create = calls.find(({ method }) => method === "message_draft_create")
+  assert.deepEqual(create.params.recipients, [6_285_572])
 })
 
 test("a foreign draft is unavailable by direct URL and direct action", async () => {

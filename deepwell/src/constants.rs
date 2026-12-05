@@ -30,5 +30,8 @@ pub const ANONYMOUS_USER_ID: i64 = -3;
 pub const UNKNOWN_USER_ID: i64 = -4;
 pub const SAMPLE_USER_ID: i64 = -5;
 
+pub const WIKIDOT_DELETED_USER_SENTINEL_ID: i64 = 2_147_483_647;
+pub const WIKIDOT_ANONYMOUS_USER_SENTINEL_ID: i64 = 2_147_483_646;
+
 /// The IP address to use in audit log entries for actions performed by the system.
 pub const SYSTEM_IP_ADDRESS: IpAddr = IpAddr::V6(Ipv6Addr::LOCALHOST);

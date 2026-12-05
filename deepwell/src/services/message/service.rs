@@ -24,6 +24,9 @@ use super::structs::{
     MessageUserView, MessageView, SendMessageDraft, SendMessageOutput,
     UpdateMessageDraft,
 };
+use crate::constants::{
+    WIKIDOT_ANONYMOUS_USER_SENTINEL_ID, WIKIDOT_DELETED_USER_SENTINEL_ID,
+};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::message::{self, Entity as Message, Model as MessageModel};
 use crate::models::message_draft::{
@@ -40,6 +43,7 @@ use crate::services::filter::{
 };
 use crate::services::moderation_review::ModerationReviewService;
 use crate::services::render::{RenderOutput, RenderService};
+use crate::services::user::User;
 use crate::services::{RelationService, TextService, UserService};
 use crate::types::{FilterMatchKind, Maybe, Reference};
 use crate::types::{MessageRecipientType, UserType};
@@ -61,6 +65,13 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 const MESSAGE_REVIEW_EXCERPT_CHARS: usize = 240;
+
+fn is_wikidot_sentinel_user_id(user_id: i64) -> bool {
+    matches!(
+        user_id,
+        WIKIDOT_DELETED_USER_SENTINEL_ID | WIKIDOT_ANONYMOUS_USER_SENTINEL_ID
+    )
+}
 
 fn byte_index_at_char(value: &str, char_index: usize) -> usize {
     value
@@ -293,20 +304,9 @@ impl MessageService {
         };
 
         for recipient_id in recipients.iter() {
-            let recipient_exists = UserService::exists(ctx, Reference::Id(recipient_id))
+            Self::get_addressable_recipient(ctx, recipient_id)
                 .await
                 .or_raise(make_error)?;
-
-            if !recipient_exists {
-                error!("Recipient user ID {recipient_id} does not exist!");
-                bail!(Error::new(
-                    format!(
-                        "failed to process message draft ID {}, as recipient user ID {} does not exist",
-                        draft_id, recipient_id
-                    ),
-                    ErrorType::MessageDraft
-                ));
-            }
         }
 
         let recipients = serde_json::to_value(&recipients).or_raise(make_error)?;
@@ -343,6 +343,39 @@ impl MessageService {
             forwarded_from: forwarded_from.into_active_value(),
             ..Default::default()
         })
+    }
+
+    async fn get_addressable_recipient(
+        ctx: &ServiceContext<'_>,
+        recipient_user_id: i64,
+    ) -> Result<User> {
+        if is_wikidot_sentinel_user_id(recipient_user_id) {
+            error!(
+                "Recipient user ID {recipient_user_id} is a reserved Wikidot sentinel identity"
+            );
+            bail!(Error::new(
+                format!("recipient user ID {recipient_user_id} does not exist"),
+                ErrorType::UserNotFound,
+            ));
+        }
+
+        let user =
+            UserService::get_optional(ctx, Reference::Id(recipient_user_id)).await?;
+        match user {
+            Some(User::Wikijump(user)) if user.deleted_at.is_none() => {
+                Ok(User::Wikijump(user))
+            }
+            Some(User::Wikidot(user)) if !user.is_deleted => Ok(User::Wikidot(user)),
+            _ => {
+                error!(
+                    "Recipient user ID {recipient_user_id} is missing, deleted, or unavailable"
+                );
+                bail!(Error::new(
+                    format!("recipient user ID {recipient_user_id} does not exist"),
+                    ErrorType::UserNotFound,
+                ));
+            }
+        }
     }
 
     pub async fn delete_draft(ctx: &ServiceContext<'_>, draft_id: String) -> Result<()> {
@@ -472,6 +505,10 @@ impl MessageService {
 
         let mut recipients_to_add = Vec::new();
         for recipient_user_id in recipients.iter() {
+            let user = Self::get_addressable_recipient(ctx, recipient_user_id)
+                .await
+                .or_raise(make_error)?;
+
             RelationService::check_user_block(
                 ctx,
                 draft.user_id,
@@ -481,11 +518,9 @@ impl MessageService {
             .await
             .or_raise(make_error)?;
 
-            let user = UserService::get_real(ctx, Reference::Id(recipient_user_id))
-                .await
-                .or_raise(make_error)?;
-
-            if user.user_type == UserType::Site {
+            if let User::Wikijump(user) = user
+                && user.user_type == UserType::Site
+            {
                 let _site_id =
                     RelationService::get_site_id_for_site_user(ctx, user.user_id)
                         .await
