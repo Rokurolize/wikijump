@@ -7,6 +7,7 @@ const SITE_HEADERS = {
 const FIXTURE_URL = `http://127.0.0.1:${process.env.PLAYWRIGHT_FIXTURE_PORT ?? "42747"}`
 
 test("thread posts show, fold, expose options, and page in place without inline handlers", async ({
+  context,
   page,
   request
 }) => {
@@ -46,9 +47,31 @@ test("thread posts show, fold, expose options, and page in place without inline 
   await page.locator("#post-7000002 > .long > .options a").click()
   const options = page.locator("#post-options-7000002")
   await expect(options).toBeVisible()
-  await expect(options.locator("a")).toHaveAttribute(
+  const permalink = options.getByRole("link", { name: "Permanent Link", exact: true })
+  await expect(permalink).toHaveAttribute(
     "onclick",
     "WIKIDOT.modules.ForumViewThreadModule.listeners.showPermalink(event,'7000002')"
+  )
+  await expect(permalink).toHaveAttribute(
+    "href",
+    "/forum/t-17768232/national-fog-safety-initiative#post-7000002"
+  )
+
+  const threadUrl = page.url()
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: new URL(threadUrl).origin
+  })
+  await permalink.click()
+  await expect(page.locator("#toasts .toast-message")).toHaveText(
+    "Copied post link to clipboard."
+  )
+  expect(page.url()).toBe(threadUrl)
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    `${new URL(threadUrl).origin}/forum/t-17768232/national-fog-safety-initiative#post-7000002`
+  )
+  await expect(permalink).toHaveAttribute(
+    "href",
+    "/forum/t-17768232/national-fog-safety-initiative#post-7000002"
   )
 
   await posts
@@ -77,4 +100,72 @@ test("thread posts show, fold, expose options, and page in place without inline 
     )
   ).toBe(true)
   expect(pageErrors).toEqual([])
+})
+
+test("thread permalinks fall back when the clipboard API is unavailable", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  const response = await page.goto("/forum/t-17768232/national-fog-safety-initiative")
+  expect(response?.status()).toBe(200)
+
+  await page.locator("#post-7000001 > .long > .options a").click()
+  const options = page.locator("#post-options-7000001")
+  await expect(options).toBeVisible()
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: undefined
+    })
+  })
+
+  const threadUrl = page.url()
+  await options.getByRole("link", { name: "Permanent Link", exact: true }).click()
+
+  const fallback = options.locator("input.wj-forum-permalink-copy")
+  await expect(fallback).toBeVisible()
+  await expect(fallback).toHaveValue(
+    `${new URL(threadUrl).origin}/forum/t-17768232/national-fog-safety-initiative#post-7000001`
+  )
+  await expect(fallback).toBeFocused()
+  expect(page.url()).toBe(threadUrl)
+})
+
+test("thread permalinks fall back to a selected read-only input when clipboard writes reject", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  const response = await page.goto("/forum/t-17768232/national-fog-safety-initiative")
+  expect(response?.status()).toBe(200)
+
+  await page.locator("#post-7000002 > .long > .options a").click()
+  const options = page.locator("#post-options-7000002")
+  await expect(options).toBeVisible()
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () => Promise.reject(new Error("clipboard write rejected"))
+      }
+    })
+  })
+
+  const threadUrl = page.url()
+  await options.getByRole("link", { name: "Permanent Link", exact: true }).click()
+
+  const fallback = options.locator("input.wj-forum-permalink-copy")
+  await expect(fallback).toBeVisible()
+  await expect(fallback).toHaveValue(
+    `${new URL(threadUrl).origin}/forum/t-17768232/national-fog-safety-initiative#post-7000002`
+  )
+  await expect(fallback).toBeFocused()
+  expect(
+    await fallback.evaluate((element) => {
+      const input = element as HTMLInputElement
+      return input.selectionStart === 0 && input.selectionEnd === input.value.length
+    })
+  ).toBe(true)
+  expect(page.url()).toBe(threadUrl)
 })

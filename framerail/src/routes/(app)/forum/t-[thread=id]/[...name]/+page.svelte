@@ -23,4 +23,8 @@
   })
 </script>
 
-<ForumModuleBody body={data.body} threadId={data.forumThreadId} />
+<ForumModuleBody
+  body={data.body}
+  threadId={data.forumThreadId}
+  copiedMessage={data.internationalization?.["forum-post-permalink-copied"]}
+/>

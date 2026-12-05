@@ -14,6 +14,9 @@ message-loading = Đang tải...
 # Shown when JavaScript is disabled in the browser.
 noscript-notice = Cần có JavaScript để sử dụng đầy đủ chức năng, và một số nội dung như khối thu gọn sẽ không hoạt động nếu không có JavaScript.
 
+# Shown after copying a forum post permalink.
+forum-post-permalink-copied = Đã sao chép liên kết bài viết vào bộ nhớ tạm.
+
 goto-home = Về trang chủ
 
 goto-service = Đi tới { -service-name }

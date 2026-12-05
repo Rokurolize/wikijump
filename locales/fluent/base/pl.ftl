@@ -14,6 +14,9 @@ message-loading = Ładowanie...
 # Shown when JavaScript is disabled in the browser.
 noscript-notice = Pełna funkcjonalność wymaga JavaScriptu, a niektóre elementy, takie jak zwijane bloki, nie będą działać bez niego.
 
+# Shown after copying a forum post permalink.
+forum-post-permalink-copied = Skopiowano link do postu do schowka.
+
 goto-home = Przejdź na stronę główną
 
 goto-service = Przejdź do serwisu { -service-name }

@@ -13,6 +13,9 @@ message-loading = 加载中……
 # Shown when JavaScript is disabled in the browser.
 noscript-notice = 完整功能需要 JavaScript，折叠内容等部分内容在没有 JavaScript 的情况下将无法正常工作。
 
+# Shown after copying a forum post permalink.
+forum-post-permalink-copied = 已将帖子链接复制到剪贴板。
+
 goto-home = 转到首页
 
 goto-service = 转到 { -service-name }
