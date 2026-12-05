@@ -90,6 +90,14 @@ const importedTargets = [
   }
 ]
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+
+const karmaLine = (userId: number, label: string) =>
+  new RegExp(
+    `<dt>Karma level:</dt>\\s*<dd>\\s*${escapeRegExp(label)}\\s*<img src="//www\\.wikidot\\.com/userkarma\\.php\\?u=${userId}&amp;onlyKarma=true" alt="karma level"\\s*/?>\\s*\\(<a href="https://www\\.wikidot\\.com/doc:karma" target="_blank">what is this\\?</a>\\)\\s*</dd>`,
+    "u"
+  )
+
 const seekGullImportedTarget = {
   user_id: 9762095,
   user_type: "wikidot",
@@ -153,7 +161,13 @@ test("UserInfo projects imported free accounts and the observed none/high karma 
     assert.equal(data.user.accountType, "free")
     assert.equal(data.user.karmaLevel, karmaLabel)
     assert.match(body, /<dt>Account type:<\/dt>\s*<dd>free<\/dd>/u)
-    assert.match(body, new RegExp(`<dt>Karma level:</dt>\\s*<dd>${karmaLabel}</dd>`, "u"))
+    assert.match(body, karmaLine(user.user_id, karmaLabel))
+    if (user.user_id === 169306) {
+      assert.match(
+        body,
+        /<span class="odate time_1216502770 format_%25e%20%25b%20%25Y%2C%20%25H%3A%25M%20%28%25O%20ago%29">19 Jul 2008 21:26<\/span>/u
+      )
+    }
   }
 })
 
@@ -178,7 +192,7 @@ test("UserInfo presents evidence-backed imported public profile fields and very 
     body,
     /<dt>Website:<\/dt>\s*<dd><a href="https:\/\/scp-wiki\.wikidot\.com\/seekgull">scp-wiki\.wikidot\.com\/seekgull<\/a><\/dd>/u
   )
-  assert.match(body, /<dt>Karma level:<\/dt>\s*<dd>very high<\/dd>/u)
+  assert.match(body, karmaLine(seekGullImportedTarget.user_id, "very high"))
   assert.match(body, /<dt>Account type:<\/dt>\s*<dd>free<\/dd>/u)
 
   const labelOrder = [
@@ -441,7 +455,7 @@ test("UserInfo projects the evidenced imported medium karma label", async () => 
 
     assert.equal(data.view, "user_found")
     assert.equal(data.user.karmaLevel, "medium")
-    assert.match(body, /<dt>Karma level:<\/dt>\s*<dd>medium<\/dd>/u)
+    assert.match(body, karmaLine(user.user_id, "medium"))
   }
 })
 

@@ -14,6 +14,10 @@
 
   let { data }: PageProps = $props()
 
+  const WIKIDOT_KARMA_DOC_URL = "https://www.wikidot.com/doc:karma"
+  const karmaImageSrc = (userId: number) =>
+    `//www.wikidot.com/userkarma.php?u=${userId}&onlyKarma=true`
+
   let tabState = $state(initialUserInfoTabState())
 
   const activateFlagUser = (event: MouseEvent, targetUserId: number) => {
@@ -167,7 +171,13 @@
             {/if}
 
             <dt>Wikidot user since:</dt>
-            <dd><span class="odate">{data.user.createdAt}</span></dd>
+            <dd>
+              {#if data.user.since}
+                <span class={data.user.since.className}>{data.user.since.text}</span>
+              {:else}
+                <span class="odate">{data.user.createdAt}</span>
+              {/if}
+            </dd>
 
             {#if data.user.accountType}
               <dt>Account type:</dt>
@@ -178,7 +188,12 @@
 
             {#if data.user.karmaLevel}
               <dt>Karma level:</dt>
-              <dd>{data.user.karmaLevel}</dd>
+              <dd>
+                {data.user.karmaLevel}
+                <img src={karmaImageSrc(data.user.userId)} alt="karma level" />
+                <!-- eslint-disable-next-line svelte/no-navigation-without-resolve, svelte/no-target-blank -- live profile karma link is target="_blank" with no rel -->
+                (<a href={WIKIDOT_KARMA_DOC_URL} target="_blank">what is this?</a>)
+              </dd>
             {/if}
           </dl>
         </div>

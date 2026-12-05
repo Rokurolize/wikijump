@@ -25,7 +25,14 @@ export interface PublicUser {
   website?: string
   websiteHref?: string
   createdAt: string
+  since?: WikidotUserSinceOdate
   avatar?: string
+}
+
+export interface WikidotUserSinceOdate {
+  epochSeconds: number
+  text: string
+  className: string
 }
 
 export interface PrivateMessageControl {
@@ -122,6 +129,38 @@ const importedBirthdayDisplay = (birthday: string): string | undefined => {
   return `${day} ${month} ${year}`
 }
 
+const WIKIDOT_USER_SINCE_ODATE_FORMAT_CLASS =
+  "format_%25e%20%25b%20%25Y%2C%20%25H%3A%25M%20%28%25O%20ago%29"
+
+const wikidotUserSinceOdate = (createdAt: string): WikidotUserSinceOdate | undefined => {
+  const createdAtMs = Date.parse(createdAt)
+  if (!Number.isFinite(createdAtMs)) return undefined
+  const epochSeconds = Math.floor(createdAtMs / 1000)
+  const date = new Date(epochSeconds * 1000)
+  const day = String(date.getUTCDate()).padStart(2, "0")
+  const month = BIRTHDAY_MONTHS[date.getUTCMonth()]
+  if (month === undefined) return undefined
+  const year = String(date.getUTCFullYear())
+  const hour = String(date.getUTCHours()).padStart(2, "0")
+  const minute = String(date.getUTCMinutes()).padStart(2, "0")
+  return {
+    epochSeconds,
+    text: `${day} ${month} ${year} ${hour}:${minute}`,
+    className: `odate time_${epochSeconds} ${WIKIDOT_USER_SINCE_ODATE_FORMAT_CLASS}`
+  }
+}
+
+export const resolveProfileContactState = (
+  targetUserType: UserType | `${UserType}` | "wikidot" | undefined,
+  actorUserId: number | undefined,
+  resolved: { state: ContactControlState; relationId?: number }
+): { state: ContactControlState; relationId?: number } => {
+  if (targetUserType === "wikidot" && actorUserId !== undefined) {
+    return { state: "unavailable" }
+  }
+  return resolved
+}
+
 const importedWebsiteHref = (website: string): string | undefined => {
   if (website.startsWith("http://") || website.startsWith("https://")) {
     return website
@@ -164,6 +203,7 @@ const projectPublicUser = async (
   const websiteHref =
     importedWebsite === undefined ? undefined : importedWebsiteHref(importedWebsite)
   const website = websiteHref === undefined ? undefined : importedWebsite
+  const since = wikidotUserSinceOdate(user.created_at)
 
   return {
     userId: user.user_id,
@@ -181,6 +221,7 @@ const projectPublicUser = async (
     ...(location === undefined ? {} : { location }),
     ...(website === undefined ? {} : { website, websiteHref }),
     createdAt: user.created_at,
+    ...(since === undefined ? {} : { since }),
     ...(avatar === undefined ? {} : { avatar })
   }
 }

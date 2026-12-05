@@ -107,7 +107,13 @@ test("UserInfo projects only evidenced public identity fields", async () => {
       name: publicUser.name,
       slug: "the-administrator",
       accountType: "regular",
-      createdAt: "2008-07-19T21:26:10Z"
+      createdAt: "2008-07-19T21:26:10Z",
+      since: {
+        epochSeconds: 1216502770,
+        text: "19 Jul 2008 21:26",
+        className:
+          "odate time_1216502770 format_%25e%20%25b%20%25Y%2C%20%25H%3A%25M%20%28%25O%20ago%29"
+      }
     },
     privateMessageControl: {
       label: "Write private message"
@@ -167,6 +173,35 @@ test("UserInfo route does not read cookies or forward a session", async () => {
 
   assert.doesNotMatch(source, /cookies|sessionToken|wikijump_token/u)
   assert.match(source, /target:\s*params\.target/u)
+  assert.match(source, /resolveProfileContactState\(\s*targetUserType,\s*actorUserId,/u)
+})
+
+test("UserInfo since odate keeps the live no-JS UTC text for a zero-padded day", async () => {
+  const result = (await loadWikidotUserInfo({
+    siteId: 7,
+    locales: ["en"],
+    target: "ruengies-elaj",
+    userView: async () =>
+      ({
+        type: "user_found",
+        data: {
+          user: {
+            ...publicUser,
+            user_id: 6193532,
+            name: "Ruengies_Elaj",
+            slug: "ruengies-elaj",
+            created_at: "2020-03-06T02:00:33Z"
+          }
+        }
+      }) as any
+  })) as UserInfoFound
+
+  assert.deepEqual(result.user.since, {
+    epochSeconds: 1583460033,
+    text: "06 Mar 2020 02:00",
+    className:
+      "odate time_1583460033 format_%25e%20%25b%20%25Y%2C%20%25H%3A%25M%20%28%25O%20ago%29"
+  })
 })
 
 for (const target of ["0", "-1"]) {
