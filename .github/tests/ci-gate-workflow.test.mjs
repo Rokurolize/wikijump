@@ -74,7 +74,7 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.match(trigger, /deepwell\/Cargo\.lock/u)
   assert.match(trigger, /rust-toolchain\.toml/u)
   assert.match(warmer, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci --no-run/u)
-  assert.match(warmer, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci -- -D warnings/u)
+  assert.doesNotMatch(warmer, /cargo clippy\b/u)
   assert.doesNotMatch(warmer, /path: wikijump/u)
   assert.doesNotMatch(warmer, /SCCACHE_GHA_RW_MODE/u)
 })
@@ -86,7 +86,7 @@ test("Deepwell validation selects the workspace including the derive package", (
   const prChecks = workflow("pr-checks.yml")
   assert.match(prChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
   assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci/u)
-  assert.match(prChecks, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci -- -D warnings/u)
+  assert.doesNotMatch(prChecks, /cargo clippy\b/u)
 
   const warmer = workflow("pr-check-compile-cache.yml")
   assert.match(warmer, /"deepwell\/\*\*\/Cargo\.toml"/u)
@@ -262,6 +262,42 @@ test("PR checks wire compatibility selection into the targeted gate", () => {
   assert.match(source, /echo "compat=\$compat"/u)
   assert.match(source, /name: Compatibility checks/u)
   assert.match(source, /install\/local\/wikidot-verification\/run-compat-checks\.mjs --paths-file \/tmp\/pr-changed-files\.txt --mode checkpoint/u)
+})
+
+test("Clippy is release-tier only, not a per-PR gate", () => {
+  const prChecks = workflow("pr-checks.yml")
+  assert.doesNotMatch(prChecks, /cargo clippy\b/u)
+  assert.doesNotMatch(prChecks, /--component clippy/u)
+
+  const warmer = workflow("pr-check-compile-cache.yml")
+  assert.doesNotMatch(warmer, /cargo clippy\b/u)
+  assert.doesNotMatch(warmer, /--component clippy/u)
+
+  const pinBump = workflow("ftml-pin-bump-validation.yml")
+  const pinTrigger = triggerBlock(pinBump)
+  assert.match(pinTrigger, /pull_request:/u)
+  assert.match(pinTrigger, /deepwell\/Cargo\.toml/u)
+  assert.match(pinTrigger, /deepwell\/Cargo\.lock/u)
+  assert.match(pinBump, /Detect an FTML pin change/u)
+  assert.match(pinBump, /name = "ftml"/u)
+  assert.match(pinBump, /head_rev=/u)
+  assert.match(pinBump, /cargo clippy --all-targets -- -D warnings/u)
+  assert.match(pinBump, /FTML Clippy at pinned revision/u)
+  assert.match(pinBump, /cargo clippy --manifest-path deepwell\/Cargo\.toml --workspace --tests --locked --profile ci/u)
+
+  const preflight = read("scripts/preflight.sh")
+  assert.match(preflight, /deepwell clippy/u)
+  assert.match(preflight, /wws clippy/u)
+  assert.match(preflight, /locales clippy/u)
+
+  const promote = read("install/standing/promote.py")
+  assert.match(promote, /release-validation/u)
+  assert.match(promote, /scripts\/preflight\.sh/u)
+  assert.match(promote, /--final/u)
+
+  const readme = workflow("README.md")
+  assert.match(readme, /Clippy is not a per-PR check/u)
+  assert.match(readme, /release boundaries/u)
 })
 
 test("local classifier keeps workflow and verification ownership", () => {

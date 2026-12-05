@@ -1,0 +1,129 @@
+name: FTML pin bump validation
+
+# Release-tier validation for a bumped FTML pin. A PR that changes the
+# pinned FTML revision in deepwell is a release boundary (FTML -> wikijump),
+# so the exact pinned boundary must pass Clippy before it can reach Standing.
+# This runs Deepwell Clippy on the wikijump side and FTML Clippy at the exact
+# pinned FTML revision. It is not a general per-PR check.
+
+on:
+  pull_request:
+    paths:
+      - deepwell/Cargo.toml
+      - deepwell/Cargo.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ftml-pin-bump-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  clippy:
+    name: Deepwell + FTML Clippy (pin boundary)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out the PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 100
+
+      - name: Detect an FTML pin change
+        id: pin
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin "+${BASE_SHA}:refs/remotes/ci/pr-base"
+          base="$(git merge-base HEAD refs/remotes/ci/pr-base || true)"
+          if [ -z "$base" ]; then
+            git fetch --deepen=500 origin "${{ github.event.pull_request.head.sha }}"
+            base="$(git merge-base HEAD refs/remotes/ci/pr-base)"
+          fi
+          python3 - "$base" <<'PY'
+          import pathlib, re, subprocess, sys, os
+          base = sys.argv[1]
+          def rev(text):
+              # Cargo.lock: source = "git+https://github.com/Rokurolize/ftml?...rev=<sha>#<sha>"
+              m = re.search(r'^name = "ftml"\nversion = "[^"]+"\nsource = "git\+[^"]+ftml[^"]*[?&]rev=([0-9a-f]+)', text, re.MULTILINE)
+              if m:
+                  return m.group(1)
+              # fallback: Cargo.toml rev pin
+              m = re.search(r'ftml\s*=\s*\{[^}]*git\s*=\s*"[^"]*ftml[^"]*"[^}]*rev\s*=\s*"([0-9a-f]+)"', text)
+              return m.group(1) if m else ""
+          def show(ref, path):
+              r = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True, text=True)
+              return r.stdout if r.returncode == 0 else ""
+          head_lock = pathlib.Path("deepwell/Cargo.lock").read_text()
+          base_lock = show(base, "deepwell/Cargo.lock")
+          head_rev = rev(head_lock)
+          base_rev = rev(base_lock)
+          changed = head_rev != "" and head_rev != base_rev
+          out = pathlib.Path(os.environ["GITHUB_OUTPUT"])
+          with out.open("a") as f:
+              f.write(f"changed={'1' if changed else '0'}\n")
+              f.write(f"head_rev={head_rev}\n")
+              f.write(f"base_rev={base_rev}\n")
+          print(f"ftml pin base={base_rev or '(none)'} head={head_rev or '(none)'} changed={changed}")
+          PY
+
+      - name: Check out pinned FTML
+        if: steps.pin.outputs.changed == '1'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Rokurolize/ftml
+          ref: ${{ steps.pin.outputs.head_rev }}
+          path: ftml-pinned
+
+      - name: Install the pinned Rust toolchains
+        if: steps.pin.outputs.changed == '1'
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt,rust-src
+          rustup default "$channel"
+          ftml_channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' ftml-pinned/rust-toolchain.toml)"
+          test -n "$ftml_channel"
+          if [ "$ftml_channel" != "$channel" ]; then
+            rustup toolchain install "$ftml_channel" --profile minimal --component clippy,rustfmt,rust-src
+          fi
+
+      - name: Install system build dependencies
+        if: steps.pin.outputs.changed == '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libmagic-dev
+
+      - name: Cache the Cargo registry
+        if: steps.pin.outputs.changed == '1'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'wws/Cargo.lock', 'locales/validator/Cargo.lock', 'ftml-pinned/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-
+
+      - name: Fetch Cargo dependencies
+        if: steps.pin.outputs.changed == '1'
+        run: cargo fetch --manifest-path deepwell/Cargo.toml --locked
+
+      - name: FTML Clippy at pinned revision
+        if: steps.pin.outputs.changed == '1'
+        run: |
+          set -euo pipefail
+          echo "Running FTML Clippy at pinned rev ${{ steps.pin.outputs.head_rev }}"
+          cd ftml-pinned
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Deepwell Clippy (release boundary)
+        if: steps.pin.outputs.changed == '1'
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path deepwell/Cargo.toml --all --check
+          cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --locked --profile ci -- -D warnings

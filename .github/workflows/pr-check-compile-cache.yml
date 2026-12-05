@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
           test -n "$channel"
-          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt,rust-src
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,rust-src
           rustup default "$channel"
 
       - name: Install system build dependencies
@@ -67,4 +67,3 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci --no-run
-          cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --locked --profile ci -- -D warnings
