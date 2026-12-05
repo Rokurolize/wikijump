@@ -27,6 +27,8 @@ pub struct Config {
 
     pub enable_deepwell_check: bool,
 
+    pub enable_local_lab_wdfiles_fallback: bool,
+
     pub pid_file: Option<PathBuf>,
 
     pub address: SocketAddr,
