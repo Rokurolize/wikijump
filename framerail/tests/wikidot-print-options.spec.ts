@@ -20,11 +20,11 @@ test("printer font and source-info controls work without changing the page URL",
   await waitForNativeEventListener(page, "#container", "click")
 
   const printerRoot = page.locator("#container")
-  const content = page.locator("#print-content")
+  const content = page.locator("#page-content")
   const fontControls = page.locator(
     '#print-options a[onclick^="WIKIDOT.printview.listeners.changeFontFamily"]'
   )
-  const sourceInfo = page.locator("#print-source-info")
+  const sourceInfo = page.locator("#print-head")
   const sourceToggle = page.locator(
     '#print-options a[onclick="WIKIDOT.printview.listeners.toggleSourceInfo(event)"]'
   )
@@ -32,6 +32,7 @@ test("printer font and source-info controls work without changing the page URL",
 
   await expect(printerRoot).toBeVisible()
   await expect(content).toContainText("Main")
+  await expect(sourceInfo).toContainText(new URL(page.url()).origin)
   await expect(fontControls).toHaveCount(5)
   await expect(fontControls).toHaveText([
     "original font",

@@ -20,6 +20,42 @@ test("printer-friendly URL preserves the live doubled slash", () => {
   )
 })
 
+test("printer page source follows the live Wikidot container order", async () => {
+  const source = await readFile(
+    new URL("../src/routes/printer--friendly/[...path]/+page.svelte", import.meta.url),
+    "utf8"
+  )
+  const markup = source.slice(
+    source.indexOf('<div id="container"'),
+    source.indexOf("<style>")
+  )
+  const markers = [
+    "buildWikidotPrintOptionsHtml()",
+    "buildWikidotPrintSourceInfoHtml(",
+    'id="content-wrap"',
+    'id="main-content"',
+    'id="action-area-top"',
+    'id="page-title"',
+    'id="page-content"',
+    'id="page-info"',
+    'id="action-area"',
+    "<hr",
+    'id="license-area"'
+  ]
+  let cursor = -1
+  for (const marker of markers) {
+    const index = markup.indexOf(marker)
+    assert.ok(index > cursor, `missing or out of order: ${marker}`)
+    cursor = index
+  }
+  assert.ok(markup.includes('class="license-area"'), markup)
+  assert.ok(markup.includes('style:display="none"'), markup)
+  assert.ok(!markup.includes("print-source-info"), markup)
+  assert.ok(!markup.includes("print-content"), markup)
+  assert.ok(!markup.includes("<h1"), markup)
+  assert.ok(!markup.includes('id="side-bar"'), markup)
+})
+
 test("printer-friendly loader preserves the required empty route suffix", async () => {
   const source = await readFile(
     new URL("../src/routes/printer--friendly/[...path]/+page.server.ts", import.meta.url),
@@ -114,6 +150,9 @@ test("print source info escapes site and page identity", () => {
   assert.ok(html.includes("http://example.test/?a=1&amp;b=2"), html)
   assert.ok(html.includes("Page &lt;script&gt;"), html)
   assert.ok(!html.includes("<script>"), html)
+  assert.ok(html.includes('<div id="print-head">'), html)
+  assert.ok(html.includes("<br/>"), html)
+  assert.ok(!html.includes("print-source-info"), html)
 })
 
 test("print view delegates activation for generated handlers only", () => {
@@ -137,7 +176,7 @@ test("print view delegates activation for generated handlers only", () => {
   }) => void
   const listeners = new Map<string, FakeClickListener>()
   const root = {
-    querySelector: (selector: string) => (selector === "#print-content" ? content : null),
+    querySelector: (selector: string) => (selector === "#page-content" ? content : null),
     addEventListener(type: string, listener: FakeClickListener) {
       listeners.set(type, listener)
     },

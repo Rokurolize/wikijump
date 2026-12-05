@@ -2,6 +2,11 @@
   import { page } from "$app/state"
   import { buildGeneratedPageStylesHead } from "$lib/generated-page-styles"
   import {
+    buildWikidotLicenseHtml,
+    isImportedWikidotView,
+    shouldUseWikidotLicenseHtml
+  } from "$lib/wikidot/wikidot-footer"
+  import {
     buildWikidotPrintOptionsHtml,
     buildWikidotPrintSourceInfoHtml,
     wikidotPrintView
@@ -12,6 +17,19 @@
   const pageTitle = $derived(data.page_revision?.title ?? "")
   const sourcePath = $derived(`/${page.params.path ?? ""}`)
   const sourceUrl = $derived(`${page.url.origin}${sourcePath}`)
+  const wikidotLicenseHtml = $derived(
+    buildWikidotLicenseHtml({
+      licenseName: data.license_name,
+      licenseUrl: data.license_url,
+      licenseKind: data.license_kind,
+      licenseHtml: data.license_html,
+      locale: data.site?.locale,
+      sourceSite: data.wikidot_snapshot?.source_site
+    })
+  )
+  const useWikidotLicenseHtml = $derived(
+    shouldUseWikidotLicenseHtml(isImportedWikidotView(data), data.license_kind)
+  )
 </script>
 
 <svelte:head>
@@ -21,16 +39,44 @@
 
 <div id="container" use:wikidotPrintView>
   {@html buildWikidotPrintOptionsHtml()}
-  <hr />
   {@html buildWikidotPrintSourceInfoHtml({
     siteName: data.site.name,
     siteUrl: page.url.origin,
     pageTitle,
     pageUrl: sourceUrl
   })}
-  <h1>{pageTitle}</h1>
-  <div id="print-content">
-    {@html data.compiled_body_html}
+  <div id="content-wrap">
+    <div id="main-content">
+      <div id="action-area-top"></div>
+      <div id="page-title">{pageTitle}</div>
+      <div id="page-content">
+        {@html data.compiled_body_html}
+      </div>
+      <div id="page-info">
+        {#if data.wikidot_page_info_date}
+          {data.wikidot_page_info_date.prefix}<span
+            class={data.wikidot_page_info_date.className}
+            style:display="inline"
+          >
+            {data.wikidot_page_info_date.text}
+          </span>
+        {:else if data.wikidot_page_info}
+          {data.wikidot_page_info}
+        {:else}
+          {data.internationalization?.["wiki-page-revision"]}, {data
+            .internationalization?.["wiki-page-last-edit"]}
+        {/if}
+      </div>
+      <div id="action-area" style:display="none"></div>
+    </div>
+  </div>
+  <hr />
+  <div id="license-area" class="license-area">
+    {#if useWikidotLicenseHtml}
+      {@html wikidotLicenseHtml}
+    {:else}
+      {@html data.internationalization?.["footer-license-unless"] ?? ""}
+    {/if}
   </div>
 </div>
 
@@ -59,11 +105,11 @@
     color: #00e;
   }
 
-  :global(#print-source-info) {
+  :global(#print-head) {
     margin-bottom: 0.75rem;
   }
 
-  :global(#print-source-info[hidden]) {
+  :global(#print-head[hidden]) {
     display: none !important;
   }
 

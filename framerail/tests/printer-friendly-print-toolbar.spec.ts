@@ -27,6 +27,34 @@ test("printer-friendly controls stay on screen and leave print output", async ({
   await page.goto(printerFriendlyPath, { waitUntil: "domcontentloaded" })
   await expect(page.locator("#print-options")).toBeAttached()
 
+  const childKeys = (selector: string) =>
+    page
+      .locator(selector)
+      .evaluate((element) =>
+        [...element.children].map((child) => child.id || child.tagName.toLowerCase())
+      )
+  expect(await childKeys("#container")).toEqual([
+    "print-options",
+    "print-head",
+    "content-wrap",
+    "hr",
+    "license-area"
+  ])
+  expect(await childKeys("#content-wrap")).toEqual(["main-content"])
+  expect(await childKeys("#main-content")).toEqual([
+    "action-area-top",
+    "page-title",
+    "page-content",
+    "page-info",
+    "action-area"
+  ])
+  await expect(page.locator("#action-area")).toHaveCSS("display", "none")
+  await expect(page.locator("#license-area")).toHaveClass(/license-area/)
+  await expect(page.locator("#side-bar")).toHaveCount(0)
+  await expect(page.locator("#print-content")).toHaveCount(0)
+  await expect(page.locator("#print-source-info")).toHaveCount(0)
+  await expect(page.locator("#print-head")).toContainText(new URL(page.url()).origin)
+
   await page.emulateMedia({ media: "screen" })
   await expectVisible(page, "#print-options", true)
   await expect(page.getByRole("link", { name: "PRINT THE PAGE" })).toBeVisible()
@@ -36,9 +64,9 @@ test("printer-friendly controls stay on screen and leave print output", async ({
   await expectVisible(page, "#container > hr", false)
   await expect(page.getByRole("link", { name: "PRINT THE PAGE" })).toBeHidden()
   await expect(page.getByRole("link", { name: "Close this window" })).toBeHidden()
-  await expectVisible(page, "#print-source-info", true)
-  await expect(page.locator("h1")).toBeVisible()
-  await expectVisible(page, "#print-content", true)
+  await expectVisible(page, "#print-head", true)
+  await expect(page.locator("#page-title")).toBeVisible()
+  await expectVisible(page, "#page-content", true)
 
   await page.emulateMedia({ media: "screen" })
   await expectVisible(page, "#print-options", true)
@@ -62,7 +90,7 @@ test("font size chosen before printing keeps article formatting without controls
   const twelvePoint = page.getByRole("link", { name: "12pt", exact: true })
   await expect(async () => {
     await twelvePoint.click()
-    await expect(page.locator("#print-content")).toHaveAttribute(
+    await expect(page.locator("#page-content")).toHaveAttribute(
       "style",
       /font-size: 12pt/u
     )
@@ -70,6 +98,6 @@ test("font size chosen before printing keeps article formatting without controls
 
   await page.emulateMedia({ media: "print" })
   await expectVisible(page, "#print-options", false)
-  await expect(page.locator("#print-content")).toHaveAttribute("style", /font-size: 12pt/)
-  await expect(page.locator("h1")).toBeVisible()
+  await expect(page.locator("#page-content")).toHaveAttribute("style", /font-size: 12pt/)
+  await expect(page.locator("#page-title")).toBeVisible()
 })
