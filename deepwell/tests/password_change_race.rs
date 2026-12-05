@@ -21,13 +21,13 @@
 use cuid2::cuid;
 use deepwell::api::{ServerState, build_server_at, build_server_state_without_workers};
 use deepwell::config::{Config, Secrets};
-use deepwell::models::user::Entity as UserTable;
+use deepwell::models::user::{ActiveModel as UserActiveModel, Entity as UserTable};
 use deepwell::services::ServiceContext;
 use deepwell::services::password::PasswordService;
 use deepwell::services::session::{CreateSession, SessionService};
 use deepwell::services::user::{CreateUser, UserService};
 use deepwell::types::UserType;
-use sea_orm::{ConnectionTrait, EntityTrait, Statement, TransactionTrait};
+use sea_orm::{ActiveValue, ConnectionTrait, EntityTrait, Statement, TransactionTrait};
 use serde_json::{Value, json};
 use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -132,6 +132,21 @@ impl Fixture {
             )
             .await
             .expect("password race user should be created");
+            // The standing invariant gates authenticated sessions on email verification
+            // for regular accounts; mark the fixture verified so this race exercises
+            // the password-change path.
+            let model = UserTable::find_by_id(user.user_id)
+                .one(ctx.transaction())
+                .await
+                .expect("password race user lookup should succeed")
+                .expect("password race user should exist");
+            let verified_at = model.created_at;
+            let mut active: UserActiveModel = model.into();
+            active.email_verified_at = ActiveValue::Set(Some(verified_at));
+            UserTable::update(active)
+                .exec(ctx.transaction())
+                .await
+                .expect("password race user verification should succeed");
             let session_token = SessionService::create(
                 &ctx,
                 CreateSession {
