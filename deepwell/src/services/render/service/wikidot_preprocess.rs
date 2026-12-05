@@ -4,6 +4,7 @@ use super::super::iftags::{
 use super::super::include_attachment_owners::{
     DirectiveEndScan, wikidot_include_directive_ranges,
 };
+use super::super::percent_encoding::percent_decode_path_segment;
 use super::{
     AttachmentOwner, AttachmentProvenanceRegistry, BTreeMap, CompatTextFragments,
     INCLUDE_VARIABLE_REGEX, LiteralRegionIndex, PageInfo, PageRef, Range, RenderService,
@@ -810,12 +811,14 @@ impl RenderService {
 
         let owner =
             Self::wikidot_image_block_attachment_owner(page_info, attachment_owner);
+        let decoded = percent_decode_path_segment(name);
+        let file_name = decoded.as_deref().unwrap_or(name);
 
         format!(
             "http://{}.wikidot.com/local--files/{}/{}",
             owner.site_slug,
             owner.page_slug,
-            percent_encode_path_segment(name),
+            percent_encode_path_segment(file_name),
         )
     }
 

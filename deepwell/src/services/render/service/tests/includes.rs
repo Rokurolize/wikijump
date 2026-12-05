@@ -792,6 +792,49 @@ fn image_block_prepass_unquotes_composite_names_for_the_authoring_page() {
 }
 
 #[test]
+fn image_block_prepass_encodes_percent_encoded_and_literal_space_names_once() {
+    let page_info = fallback_test_page_info("scp-2813", "SCP-2813");
+    let expected = "http://scp-wiki.wikidot.com/local--files/scp-2813/13%20Catherine.gif";
+
+    assert_eq!(
+        RenderService::wikidot_image_block_source("13%20Catherine.gif", &page_info, None,),
+        expected,
+    );
+    assert_eq!(
+        RenderService::wikidot_image_block_source("13 Catherine.gif", &page_info, None,),
+        expected,
+    );
+
+    for name in ["13%20Catherine.gif", "\"13 Catherine.gif\""] {
+        let mut wikitext = format!("[[include component:image-block name={name}]]");
+        RenderService::expand_wikidot_image_block_includes(
+            &mut wikitext,
+            &page_info,
+            None,
+        );
+        assert!(
+            wikitext.contains("/13%20Catherine.gif"),
+            "name={name}: {wikitext}",
+        );
+        assert!(!wikitext.contains("%2520"), "name={name}: {wikitext}");
+
+        ftml::preprocess_for_layout(&mut wikitext, Layout::Wikidot);
+        let tokens = ftml::tokenize(&wikitext);
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        let html = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(
+            html.contains(concat!(
+                "src=\"http://scp-wiki.wikidot.com/local--files/scp-2813/",
+                "13%20Catherine.gif\"",
+            )),
+            "name={name}: {html}",
+        );
+        assert!(!html.contains("%2520"), "name={name}: {html}");
+    }
+}
+
+#[test]
 fn expands_image_block_caption_with_external_link_without_stealing_its_bracket() {
     let mut wikitext = concat!(
         "[[include component:image-block ",
