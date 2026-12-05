@@ -5,6 +5,7 @@
   } from "$lib/private-message-pagination"
 
   import type { MessagePagination } from "$lib/private-message-pagination"
+  import type { PrivateMessageViewData } from "$lib/private-message-view-data"
 
   let {
     pagination,
@@ -15,7 +16,7 @@
     pagination: MessagePagination
     total: number
     baseHref: string
-    data: Record<string, any>
+    data: PrivateMessageViewData
   } = $props()
 </script>
 
