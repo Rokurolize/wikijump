@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { resolve } from "$app/paths"
+
   let {
     data,
     form,
     draftId = "",
+    composeKey = "",
     recipient = "",
     subject = "",
     wikitext = "",
@@ -11,6 +14,7 @@
     data: Record<string, any>
     form?: Record<string, any> | null
     draftId?: string
+    composeKey?: string
     recipient?: string
     subject?: string
     wikitext?: string
@@ -18,6 +22,9 @@
   } = $props()
 
   const errorKey = $derived(form?.errorKey)
+  const cancelHref = $derived(
+    draftId ? resolve("-/messages/drafts") : resolve("-/messages")
+  )
 </script>
 
 {#if errorKey}
@@ -29,7 +36,8 @@
 {/if}
 
 <form class="private-message-compose" method="POST">
-  <input type="hidden" name="draftId" value={draftId} />
+  <input type="hidden" name="draftId" value={form?.draftId ?? draftId} />
+  <input type="hidden" name="composeKey" value={form?.composeKey ?? composeKey} />
   <input type="hidden" name="replyTo" value={replyTo} />
   <input type="hidden" name="locale" value={data.locales?.[0] ?? "en"} />
 
@@ -69,5 +77,8 @@
   <div class="private-message-actions">
     <button type="submit" formaction="?/save">{data.internationalization?.save}</button>
     <button type="submit" formaction="?/send">{data.internationalization?.send}</button>
+    <a class="private-message-cancel" href={cancelHref}>
+      {data.internationalization?.cancel}
+    </a>
   </div>
 </form>

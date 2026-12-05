@@ -125,6 +125,8 @@ test("the authenticated compatibility document leaves fragment resolution to the
   }
 
   const data = await accountRoute.load({ parent: async () => authenticatedParentData })
+  assert.equal(typeof data.composeKey, "string")
+  assert.notEqual(data.composeKey.length, 0)
   const body = render(accountPage, { props: { data, form: null } }).body
   assert.match(body, /private-messages\.compose/u)
   assert.equal(body.includes("private-message-recipients"), false)

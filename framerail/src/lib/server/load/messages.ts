@@ -35,6 +35,7 @@ import {
 } from "$lib/server/deepwell/public-error"
 import { translate } from "$lib/server/deepwell/translate"
 import { fail, redirect } from "@sveltejs/kit"
+import { createHash, randomUUID } from "node:crypto"
 
 import type { RequestEvent } from "@sveltejs/kit"
 import type { PreloadDataAsync } from "$lib/server/deepwell/views"
@@ -103,7 +104,8 @@ export async function loadAccountMessages(parent: MessageParent) {
   const internationalization = await translate(parentData.locales, privateMessageKeys, [])
   return {
     ...parentData,
-    internationalization
+    internationalization,
+    composeKey: randomUUID()
   }
 }
 
@@ -192,7 +194,8 @@ export async function loadComposeMessage(
       recipient,
       subject,
       wikitext: "",
-      replyTo
+      replyTo,
+      composeKey: randomUUID()
     },
     missingReplyTo: null
   }
@@ -223,6 +226,7 @@ export async function loadMessageDraft(
 function fieldStrings(formData: FormData) {
   return {
     draftId: String(formData.get("draftId") ?? ""),
+    composeKey: String(formData.get("composeKey") ?? ""),
     recipientsText: String(formData.get("recipients") ?? ""),
     subject: String(formData.get("subject") ?? "").trim(),
     wikitext: String(formData.get("wikitext") ?? "").trim(),
@@ -233,10 +237,82 @@ function fieldStrings(formData: FormData) {
 
 function actionValues(input: ReturnType<typeof fieldStrings>) {
   return {
+    draftId: input.draftId,
+    composeKey: input.composeKey,
     recipients: input.recipientsText,
     subject: input.subject,
     wikitext: input.wikitext
   }
+}
+
+type ComposeDraftSession = {
+  active: number
+  draftId?: string
+  sentRecordId?: string
+  tail: Promise<void>
+}
+
+const COMPOSE_DRAFT_SESSION_LIMIT = 1024
+const composeDraftSessions = new Map<string, ComposeDraftSession>()
+
+const composeDraftSessionKey = (sessionToken: string, composeKey: string) =>
+  /^[A-Za-z0-9_-]{8,128}$/u.test(composeKey)
+    ? createHash("sha256").update(`${sessionToken}\0${composeKey}`).digest("hex")
+    : null
+
+function composeDraftSession(key: string) {
+  const existing = composeDraftSessions.get(key)
+  if (existing) return existing
+
+  while (composeDraftSessions.size >= COMPOSE_DRAFT_SESSION_LIMIT) {
+    let evicted = false
+    for (const [candidateKey, candidate] of composeDraftSessions) {
+      if (candidate.active === 0) {
+        composeDraftSessions.delete(candidateKey)
+        evicted = true
+        break
+      }
+    }
+    if (!evicted) break
+  }
+
+  const session: ComposeDraftSession = {
+    active: 0,
+    tail: Promise.resolve()
+  }
+  composeDraftSessions.set(key, session)
+  return session
+}
+
+async function withComposeDraftSession<T>(
+  key: string,
+  operation: (session: ComposeDraftSession) => Promise<T>
+) {
+  const session = composeDraftSession(key)
+  session.active += 1
+  const result = session.tail.then(async () => {
+    try {
+      return await operation(session)
+    } finally {
+      session.active -= 1
+    }
+  })
+  session.tail = result.then(
+    () => undefined,
+    () => undefined
+  )
+  return result
+}
+
+async function runComposeAction<T>(
+  event: RequestEvent,
+  input: ReturnType<typeof fieldStrings>,
+  action: (session: ComposeDraftSession | undefined) => Promise<T>
+) {
+  const sessionToken = event.cookies.get("wikijump_token")
+  const key = sessionToken ? composeDraftSessionKey(sessionToken, input.composeKey) : null
+  if (!key) return action(undefined)
+  return withComposeDraftSession(key, action)
 }
 
 const unavailablePrivateMessageRecipient = (user: {
@@ -302,10 +378,12 @@ async function resolveRecipients(recipientsText: string, locals: App.Locals) {
   return { recipients }
 }
 
-async function prepareDraft(event: RequestEvent) {
-  const { request, cookies, locals } = event
-  const formData = await request.formData()
-  const input = fieldStrings(formData)
+async function prepareDraft(
+  event: RequestEvent,
+  input: ReturnType<typeof fieldStrings>,
+  composeSession: ComposeDraftSession | undefined
+) {
+  const { cookies, locals } = event
   const values = actionValues(input)
   if (!input.recipientsText.trim()) {
     return fail(400, { ...values, errorKey: "private-messages.error-recipients" })
@@ -322,6 +400,9 @@ async function prepareDraft(event: RequestEvent) {
 
   try {
     const session = requireActionSession(await authGetSession(sessionToken))
+    if (composeSession?.sentRecordId) {
+      return { sentRecordId: composeSession.sentRecordId, values }
+    }
     const resolved = await resolveRecipients(input.recipientsText, locals)
     if ("errorKey" in resolved) {
       return fail(400, { ...values, errorKey: resolved.errorKey })
@@ -333,12 +414,32 @@ async function prepareDraft(event: RequestEvent) {
       subject: input.subject,
       wikitext: input.wikitext
     }
-    const draft = input.draftId
-      ? await messageDraftEdit({ draftId: input.draftId, ...draftInput }, context)
-      : await messageDraftCreate(
-          { userId: session.user_id, replyTo: input.replyTo, ...draftInput },
+    if (input.draftId) {
+      const draft = await messageDraftEdit(
+        { draftId: input.draftId, ...draftInput },
+        context
+      )
+      if (composeSession) composeSession.draftId = draft.external_id
+      return { draft, values }
+    }
+
+    const createInput = {
+      userId: session.user_id,
+      replyTo: input.replyTo,
+      ...draftInput
+    }
+    if (!composeSession) {
+      const draft = await messageDraftCreate(createInput, context)
+      return { draft, values }
+    }
+
+    const draft = composeSession.draftId
+      ? await messageDraftEdit(
+          { draftId: composeSession.draftId, ...draftInput },
           context
         )
+      : await messageDraftCreate(createInput, context)
+    composeSession.draftId = draft.external_id
     return { draft, values }
   } catch (error) {
     if (isMessageNotFoundError(error)) {
@@ -349,45 +450,62 @@ async function prepareDraft(event: RequestEvent) {
 }
 
 export async function messageSaveDraftAction(event: RequestEvent) {
-  const prepared = await prepareDraft(event)
-  if ("draft" in prepared) {
-    redirect(303, `/-/messages/drafts/${prepared.draft.external_id}`)
-  }
-  return prepared
+  const input = fieldStrings(await event.request.formData())
+  return runComposeAction(event, input, async (composeSession) => {
+    const prepared = await prepareDraft(event, input, composeSession)
+    if ("sentRecordId" in prepared) {
+      redirect(303, `/-/messages/${prepared.sentRecordId}`)
+    }
+    if ("draft" in prepared) {
+      redirect(303, `/-/messages/drafts/${prepared.draft.external_id}`)
+    }
+    return prepared
+  })
 }
 
 export async function messageSendDraftAction(event: RequestEvent) {
-  const prepared = await prepareDraft(event)
-  if (!("draft" in prepared)) {
-    return prepared
-  }
+  const input = fieldStrings(await event.request.formData())
+  return runComposeAction(event, input, async (composeSession) => {
+    const prepared = await prepareDraft(event, input, composeSession)
+    if ("sentRecordId" in prepared) {
+      redirect(303, `/-/messages/${prepared.sentRecordId}`)
+    }
+    if (!("draft" in prepared)) {
+      return prepared
+    }
 
-  let record
-  try {
-    record = await messageDraftSend(
-      prepared.draft.external_id,
-      event.getClientAddress(),
-      getRequestContext(event.locals)
-    )
-  } catch (error) {
-    if (isMessageNotFoundError(error)) {
-      return fail(404, { ...prepared.values, errorKey: "private-messages.missing" })
+    const failureValues = { ...prepared.values, draftId: prepared.draft.external_id }
+    let record
+    try {
+      record = await messageDraftSend(
+        prepared.draft.external_id,
+        event.getClientAddress(),
+        getRequestContext(event.locals)
+      )
+      if (composeSession) composeSession.sentRecordId = record.external_id
+    } catch (error) {
+      if (isMessageNotFoundError(error)) {
+        if (composeSession?.sentRecordId) {
+          redirect(303, `/-/messages/${composeSession.sentRecordId}`)
+        }
+        return fail(404, { ...failureValues, errorKey: "private-messages.missing" })
+      }
+      if (isUserBlockedUserError(error)) {
+        return fail(403, {
+          ...failureValues,
+          errorKey: "private-messages.error-recipient-blocked"
+        })
+      }
+      if (isRateLimitedError(error)) {
+        return fail(429, {
+          ...failureValues,
+          errorKey: "private-messages.error-send-rate-limited"
+        })
+      }
+      return failForActionError(error, failureValues, 400)
     }
-    if (isUserBlockedUserError(error)) {
-      return fail(403, {
-        ...prepared.values,
-        errorKey: "private-messages.error-recipient-blocked"
-      })
-    }
-    if (isRateLimitedError(error)) {
-      return fail(429, {
-        ...prepared.values,
-        errorKey: "private-messages.error-send-rate-limited"
-      })
-    }
-    return failForActionError(error, prepared.values, 400)
-  }
-  redirect(303, `/-/messages/${record.external_id}`)
+    redirect(303, `/-/messages/${record.external_id}`)
+  })
 }
 
 async function messageSetReadStateAction(

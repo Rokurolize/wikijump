@@ -16,6 +16,7 @@
       subject={data.compose.subject}
       wikitext={data.compose.wikitext}
       replyTo={data.compose.replyTo ?? ""}
+      composeKey={data.compose.composeKey}
     />
   {:else}
     <p class="error-block">{data.internationalization?.["private-messages.missing"]}</p>
