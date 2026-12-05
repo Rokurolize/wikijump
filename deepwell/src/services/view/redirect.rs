@@ -10,6 +10,7 @@
  * (at your option) any later version.
  */
 
+use super::options::PageOptions;
 use crate::services::render::LiteralRegionIndex;
 use crate::utils::trim_default;
 use ftml::data::PageRef;
@@ -51,6 +52,19 @@ pub(crate) fn wikidot_redirect_location(
     }
 
     wikidot_redirect_module(source, current_slug).map(|module| module.location)
+}
+
+pub(super) fn wikidot_redirect_location_for_options(
+    source: &str,
+    current_slug: &str,
+    options: &PageOptions,
+) -> Option<String> {
+    // `/norender/true` is 200. The noredirect error-block stays on `no_redirect`.
+    wikidot_redirect_location(
+        source,
+        current_slug,
+        options.no_redirect || options.no_render,
+    )
 }
 
 pub(crate) fn wikidot_redirect_module_active(source: &str, current_slug: &str) -> bool {
@@ -282,12 +296,73 @@ pub(crate) fn escape_wikidot_html_text(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::options::PageOptions;
     use super::{
         WikidotRedirectModule, replace_preserved_redirect_module_html,
         wikidot_redirect_connection_page_ref, wikidot_redirect_location,
-        wikidot_redirect_module_active, wikidot_redirect_noredirect_body_html,
+        wikidot_redirect_location_for_options, wikidot_redirect_module_active,
+        wikidot_redirect_noredirect_body_html,
     };
     use serde::Deserialize;
+
+    const ABOUT_REDIRECT_SOURCE: &str =
+        "[[module Redirect destination=\"about-the-scp-foundation\"]]";
+
+    fn about_redirect_module_location(extra: &str) -> Option<String> {
+        let options = PageOptions::parse(extra);
+        wikidot_redirect_location_for_options(ABOUT_REDIRECT_SOURCE, "about", &options)
+    }
+
+    #[test]
+    fn redirect_path_options_match_live_about_statuses() {
+        assert_eq!(
+            about_redirect_module_location("").as_deref(),
+            Some("/about-the-scp-foundation"),
+        );
+        assert_eq!(
+            about_redirect_module_location("/noredirect/0").as_deref(),
+            Some("/about-the-scp-foundation"),
+        );
+        assert_eq!(about_redirect_module_location("/noredirect/false"), None);
+        assert_eq!(about_redirect_module_location("/norender/true"), None);
+        assert_eq!(about_redirect_module_location("/noredirect/true"), None);
+        assert_eq!(about_redirect_module_location("/noredirect/TRUE"), None);
+        assert_eq!(
+            about_redirect_module_location("/noredirect/f").as_deref(),
+            Some("/about-the-scp-foundation"),
+        );
+        assert_eq!(
+            about_redirect_module_location("/noredirect/False").as_deref(),
+            Some("/about-the-scp-foundation"),
+        );
+    }
+
+    #[test]
+    fn noredirect_false_uses_the_error_block_and_norender_does_not() {
+        let suppressed = PageOptions::parse("/noredirect/false");
+        assert!(suppressed.no_redirect);
+        assert!(!suppressed.no_render);
+        let html = wikidot_redirect_noredirect_body_html(
+            ABOUT_REDIRECT_SOURCE,
+            "about",
+            "<p>[[module Redirect destination=&quot;about-the-scp-foundation&quot;]]</p>"
+                .to_owned(),
+        );
+        assert_eq!(
+            html,
+            concat!(
+                "<div class=\"error-block\">\n",
+                "\tThis is the Redirect module that redirects the browser directly to the ",
+                "&quot;about-the-scp-foundation&quot; page.\n",
+                "</div>",
+            ),
+        );
+
+        let norender = PageOptions::parse("/norender/true");
+        assert!(norender.no_render);
+        assert!(!norender.no_redirect);
+        assert_eq!(about_redirect_module_location("/norender/true"), None);
+    }
 
     #[derive(Debug, Deserialize)]
     struct RedirectEvidenceCase {

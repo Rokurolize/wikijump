@@ -123,7 +123,9 @@ impl PageOptions {
         set_str_opt!(parent);
         set_str_opt!(parent, parentPage);
         set_str_opt!(tags);
-        set_bool!(no_redirect, noredirect);
+        if let Some((value, raw)) = arguments.remove(unicase!("noredirect")) {
+            options.no_redirect = noredirect_path_suppresses(value, raw);
+        }
         set_bool!(no_render, norender);
         set_bool!(debug);
         set_bool!(rerender);
@@ -175,6 +177,13 @@ pub(super) fn has_noredirect_argument(extra: &str) -> bool {
     arguments.contains_key(&UniCase::unicode("noredirect"))
 }
 
+fn noredirect_path_suppresses(value: ArgumentValue, raw: &str) -> bool {
+    // Live `/about/noredirect/false` is 200. wikidot-path classifies that
+    // token as Boolean(false), and shared `to_bool` maps Boolean(false) to
+    // false. Integer 0 still redirects. `f` and `False` stay on `to_bool`.
+    raw == "false" || to_bool(value)
+}
+
 fn to_bool(value: ArgumentValue) -> bool {
     debug!("Converting argument value to plain boolean: {value:?}");
 
@@ -217,6 +226,22 @@ mod tests {
         let options = PageOptions::parse("/offset/not-an-integer");
 
         assert_eq!(options.offset, None);
+    }
+
+    #[test]
+    fn noredirect_false_suppresses_while_zero_and_unprobed_spellings_do_not() {
+        assert!(PageOptions::parse("/noredirect/false").no_redirect);
+        assert!(PageOptions::parse("/noredirect/true").no_redirect);
+        assert!(PageOptions::parse("/noredirect/TRUE").no_redirect);
+        assert!(PageOptions::parse("/noredirect").no_redirect);
+        assert!(!PageOptions::parse("/noredirect/0").no_redirect);
+        assert!(!PageOptions::parse("").no_redirect);
+        assert!(!PageOptions::parse("/noredirect/f").no_redirect);
+        assert!(!PageOptions::parse("/noredirect/False").no_redirect);
+        assert!(PageOptions::parse("/norender/true").no_render);
+        assert!(!PageOptions::parse("/norender/true").no_redirect);
+        assert!(!PageOptions::parse("/norender/false").no_render);
+        assert!(!PageOptions::parse("/debug/false").debug);
     }
 
     #[test]
