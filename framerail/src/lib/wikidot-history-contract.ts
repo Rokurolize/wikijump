@@ -121,7 +121,7 @@ export const wikidotPageSourceHtml = (source: string): string => {
 
 const FLAG_TITLES = {
   en: {
-    create: "New page",
+    create: "new page created",
     move: "Page renamed",
     source: "content source text changed",
     tags: "tags changed",
