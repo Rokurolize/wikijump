@@ -229,6 +229,12 @@ async fn forum_off_switch_defaults_to_enabled_and_enforces_for_ordinary_users() 
         json!({"site_id": site_id, "posts": []}),
     );
     assert_contains_error!(get_error, ErrorType::ForumDisabled);
+    let source_error = run_endpoint_err!(
+        runner,
+        forum_post_source_get,
+        json!({"site_id": site_id, "forum_post_id": 1}),
+    );
+    assert_contains_error!(source_error, ErrorType::ForumDisabled);
     let summary_error = run_endpoint_err!(
         runner,
         forum_post_page_summary,
@@ -270,6 +276,12 @@ async fn forum_off_switch_defaults_to_enabled_and_enforces_for_ordinary_users() 
         json!({"site_id": site_id, "posts": []}),
     );
     assert!(admin_posts.is_empty());
+    let admin_source = run_endpoint!(
+        runner,
+        forum_post_source_get,
+        json!({"site_id": site_id, "forum_post_id": 1}),
+    );
+    assert!(admin_source.is_none());
 
     set_forum_enabled(&mut runner, site_id, true).await;
     as_member(&mut runner, site_id);

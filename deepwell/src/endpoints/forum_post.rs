@@ -25,7 +25,7 @@ use crate::services::ForumAccessService;
 use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post::{
     CreateForumPost, CreateForumPostOutput, ForumPostPageSummary, ForumPostService,
-    WikidotForumPost,
+    ForumPostSource, WikidotForumPost,
 };
 use crate::services::forum_thread::{ForumThreadService, GetForumThread};
 use crate::services::moderation_review::ModerationReviewService;
@@ -220,6 +220,14 @@ pub async fn forum_post_get(
     params: Params<'static>,
 ) -> Result<Vec<WikidotForumPost>> {
     crate::services::forum_post::forum_post_get(ctx, parse!(params, ForumPost)).await
+}
+
+pub async fn forum_post_source_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Option<ForumPostSource>> {
+    crate::services::forum_post::forum_post_source_get(ctx, parse!(params, ForumPost))
+        .await
 }
 
 pub async fn forum_post_page_summary(

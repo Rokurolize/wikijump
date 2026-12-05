@@ -6,6 +6,7 @@ import {
   renderWikidotPageRevisionList,
   renderWikidotPageRevisionSource,
   renderWikidotPageRevisionVersion,
+  renderWikidotForumPostSource,
   renderWikidotWhoRated,
   renderWikidotWhoRatedUnavailable,
   renderWikidotViewSource
@@ -14,7 +15,11 @@ import { authGetSession } from "$lib/server/auth/get-session"
 import { crossSitePostResponse } from "$lib/server/cross-site-post"
 import { client } from "$lib/server/deepwell"
 import { siteEducationalUpgrade } from "$lib/server/deepwell/admin"
-import { forumPostCreate, wikidotForumModule } from "$lib/server/deepwell/forum"
+import {
+  forumPostCreate,
+  forumPostSourceGet,
+  wikidotForumModule
+} from "$lib/server/deepwell/forum"
 import { mailFormSubmit } from "$lib/server/deepwell/mail-form"
 import {
   reportCreate,
@@ -668,7 +673,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
       Promise.resolve(
         client.request("wikidot_search_site", { site_id: siteId, query }, { siteId })
       ) as Promise<{ body: string }>,
-    renderForumModule: ({
+    renderForumModule: async ({
       siteId,
       moduleName,
       parameters
@@ -676,7 +681,19 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
       siteId: number
       moduleName: string
       parameters: Record<string, string>
-    }) => wikidotForumModule(siteId, moduleName, parameters, requestContext),
+    }) => {
+      if (moduleName === "forum/ForumPostSourceModule") {
+        const postId = Number.parseInt(parameters.postId, 10)
+        const source = await forumPostSourceGet(siteId, postId, requestContext)
+        if (source === null) return { status: "no_post", body: "" }
+        return {
+          status: "ok",
+          body: renderWikidotForumPostSource(source.content),
+          js_include: []
+        }
+      }
+      return wikidotForumModule(siteId, moduleName, parameters, requestContext)
+    },
     renderSiteChangesModule: ({
       siteId,
       pageId,

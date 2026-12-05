@@ -16,6 +16,11 @@ const escapeHtml = (value: string) =>
 export const renderWikidotViewSource = (wikitext: string) =>
   `<h1>Page Source</h1>\n\n<div class="page-source">\n\t${escapeHtml(wikitext)}\n</div>\n`
 
+export const renderWikidotForumPostSource = (content: string | null) =>
+  content === null
+    ? '<div class="wj-forum-post-source-unavailable">Source unavailable for this imported post</div>'
+    : `<textarea class="wj-forum-post-source" readonly rows="12" cols="80">${escapeHtml(content)}</textarea>`
+
 const escapeHtmlAttribute = (value: string) => escapeHtml(value).replaceAll("'", "&#39;")
 
 const escapeJavascriptSingleQuotedString = (value: string) =>

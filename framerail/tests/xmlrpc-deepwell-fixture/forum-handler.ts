@@ -30,7 +30,7 @@ const fixtureThreadBody = () =>
   `<div id="thread-options-2" class="options" style="display: none"><a href="javascript:;" onclick="WIKIDOT.modules.ForumViewThreadModule.listeners.editThreadMeta(event)" class="btn btn-default btn-small btn-sm">Edit Title &amp; Description</a></div>` +
   `<div id="thread-container" class="thread-container"><div id="thread-container-posts" style="display: none">${fixtureThreadPosts(
     1
-  )}</div></div><div style="display:none" id="post-options-template"><a href="javascript:;" onclick="WIKIDOT.modules.ForumViewThreadModule.listeners.showPermalink(event,'%POST_ID%')" class="btn btn-default btn-small btn-sm">Permanent Link</a></div>` +
+  )}</div></div><div style="display:none" id="post-options-template"><a href="javascript:;" onclick="WIKIDOT.modules.ForumViewThreadModule.listeners.showPermalink(event,'%POST_ID%')" class="btn btn-default btn-small btn-sm">Permanent Link</a> <a href="javascript:;" onclick="WIKIDOT.modules.ForumViewThreadModule.listeners.showPostSource(event,'%POST_ID%')" class="btn btn-default btn-small btn-sm">View source</a></div>` +
   `<div style="display:none" id="post-options-permalink-template">/forum/t-${FIXTURE_THREAD_ID}/national-fog-safety-initiative#post-</div></div>` +
   `<script type="text/javascript">WIKIDOT.forumThreadId = ${FIXTURE_THREAD_ID};</script>`
 
@@ -83,7 +83,44 @@ const handleForumThreadRpc = (input: ForumRpcInput) => {
   return null
 }
 
+const handleForumPostSourceRpc = (input: ForumRpcInput) => {
+  if (input.rpcRequest.method !== "forum_post_source_get") return null
+  const { site_id: siteId, forum_post_id: postId } = input.rpcRequest.params ?? {}
+  if (siteId !== 6000005 || !Number.isSafeInteger(postId) || postId <= 0) return null
+  input.fixtureState.pageReadRequests.forumPostSourceGet.push({
+    headers: { ...input.request.headers },
+    params: structuredClone(input.rpcRequest.params)
+  })
+  const sources: Record<number, { title: string; content: string | null }> = {
+    7000001: {
+      title: "Root one",
+      content: "Root **one** source\nwith a second line"
+    },
+    7000002: {
+      title: "Reply to one",
+      content: "Reply source with </textarea> and & escaping"
+    },
+    7000011: {
+      title: "Root eleven",
+      content: null
+    }
+  }
+  const source = sources[postId]
+  return {
+    result: source
+      ? {
+          forum_post_id: postId,
+          revision_id: postId + 1000,
+          title: source.title,
+          content: source.content
+        }
+      : null
+  }
+}
+
 export const handleForumRpc = (input: ForumRpcInput) => {
+  const postSource = handleForumPostSourceRpc(input)
+  if (postSource) return postSource
   if (input.rpcRequest.method === "wikidot_forum_module") {
     const thread = handleForumThreadRpc(input)
     if (thread) return thread

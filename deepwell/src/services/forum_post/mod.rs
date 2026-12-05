@@ -20,6 +20,7 @@
 
 mod compat_query;
 mod service;
+mod source;
 mod structs;
 
 pub use self::compat_query::{
@@ -28,6 +29,7 @@ pub use self::compat_query::{
     forum_post_select,
 };
 pub use self::service::ForumPostService;
+pub use self::source::{ForumPostSource, ForumPostSourceInput, forum_post_source_get};
 pub use self::structs::{
     CreateForumPost, CreateForumPostOutput, DeleteForumPost, GetForumPost,
     UpdateForumPost, UpdateForumPostBody, UpdateForumPostOutput,

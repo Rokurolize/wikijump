@@ -169,3 +169,65 @@ test("thread permalinks fall back to a selected read-only input when clipboard w
   ).toBe(true)
   expect(page.url()).toBe(threadUrl)
 })
+
+test("thread post source toggles inline read-only wikitext without edit mode", async ({
+  page,
+  request
+}) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  const response = await page.goto("/forum/t-17768232/national-fog-safety-initiative")
+  expect(response?.status()).toBe(200)
+
+  await page.locator("#post-7000002 > .long > .options a").click()
+  const options = page.locator("#post-options-7000002")
+  const viewSource = options.getByRole("link", { name: "View source", exact: true })
+  await expect(viewSource).toHaveAttribute(
+    "onclick",
+    "WIKIDOT.modules.ForumViewThreadModule.listeners.showPostSource(event,'7000002')"
+  )
+
+  await viewSource.click()
+  const source = options.locator("textarea.wj-forum-post-source")
+  await expect(source).toBeVisible()
+  await expect(source).toHaveValue("Reply source with </textarea> and & escaping")
+  await expect(source).toHaveAttribute("readonly", "")
+  await expect(page.locator("#new-post-form")).toHaveCount(0)
+  await expect(page.locator("#np-text")).toHaveCount(0)
+
+  await viewSource.click()
+  await expect(source).toBeHidden()
+  await viewSource.click()
+  await expect(source).toBeVisible()
+
+  const readRequests = await request
+    .get(`${FIXTURE_URL}/last-page-read-requests`)
+    .then((fixtureResponse) => fixtureResponse.json())
+  expect(readRequests.forumPostSourceGet).toHaveLength(1)
+  expect(readRequests.forumPostSourceGet[0].params).toEqual({
+    site_id: 6000005,
+    forum_post_id: 7000002
+  })
+})
+
+test("thread post source reports imported posts without stored wikitext", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  const response = await page.goto("/forum/t-17768232/national-fog-safety-initiative")
+  expect(response?.status()).toBe(200)
+
+  await page
+    .locator("#thread-container-posts .pager")
+    .first()
+    .getByRole("link", { name: "2", exact: true })
+    .click()
+  await expect(page.locator("#post-7000011")).toBeVisible()
+  await page.locator("#post-7000011 > .long > .options a").click()
+  const options = page.locator("#post-options-7000011")
+  await options.getByRole("link", { name: "View source", exact: true }).click()
+
+  await expect(options.locator(".wj-forum-post-source-unavailable")).toHaveText(
+    "Source unavailable for this imported post"
+  )
+  await expect(options.locator("textarea.wj-forum-post-source")).toHaveCount(0)
+})
