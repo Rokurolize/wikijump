@@ -89,7 +89,7 @@ impl User {
                         "http://www.wikidot.com/avatar.php?userid={user_id}&amp;size=small"
                     )),
                     user_profile_url: Cow::Owned(format!(
-                        "http://www.wikidot.com/user:info/{slug}"
+                        "https://www.wikidot.com/user:info/{slug}"
                     )),
                 })
             }
@@ -529,6 +529,43 @@ fn user_output_email_only_for_self_or_platform_staff() {
         email_for(Some(ADMIN_USER_ID)),
         Some(serde_json::json!("output-test@example.com")),
     );
+}
+
+#[test]
+fn imported_wikidot_profile_url_is_https() {
+    let wikidot = User::Wikidot(Box::new(WikidotUserModel {
+        user_id: 169306,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        fetched_at: OffsetDateTime::UNIX_EPOCH,
+        is_deleted: false,
+        name: Some(str!("The Administrator")),
+        slug: Some(str!("the-administrator")),
+        avatar_s3_hash: None,
+        real_name: None,
+        gender: None,
+        birthday: None,
+        location: None,
+        biography: None,
+        website: None,
+        karma: 0,
+        is_pro: false,
+    }))
+    .into_public_identity()
+    .expect("a visible Wikidot user has a public identity");
+
+    assert_eq!(
+        wikidot.user_profile_url.as_ref(),
+        "https://www.wikidot.com/user:info/the-administrator",
+    );
+    assert_eq!(
+        wikidot.user_avatar_data.as_ref(),
+        "http://www.wikidot.com/avatar.php?userid=169306&amp;size=small",
+    );
+
+    let local = User::Wikijump(Box::new(output_test_user()))
+        .into_public_identity()
+        .expect("a visible Wikijump user has a public identity");
+    assert_eq!(local.user_profile_url.as_ref(), "/-/user/output-test");
 }
 
 #[derive(Serialize, Debug, Clone)]
