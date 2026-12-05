@@ -17,9 +17,11 @@ export interface PublicUser {
   name: string
   slug: string
   accountType?: UserType | "free"
-  karmaLevel?: "none" | "high" | "very high"
+  karmaLevel?: "none" | "medium" | "high" | "very high"
   realName?: string
   gender?: string
+  birthday?: string
+  location?: string
   website?: string
   websiteHref?: string
   createdAt: string
@@ -80,6 +82,8 @@ const importedKarmaLevel = (karma: number): PublicUser["karmaLevel"] => {
   switch (karma) {
     case 0:
       return "none"
+    case 2:
+      return "medium"
     case 3:
       return "high"
     case 4:
@@ -91,6 +95,32 @@ const importedKarmaLevel = (karma: number): PublicUser["karmaLevel"] => {
 
 const nonemptyPublicField = (value: string | null): string | undefined =>
   value !== null && value.trim() !== "" ? value : undefined
+
+const BIRTHDAY_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+] as const
+
+const importedBirthdayDisplay = (birthday: string): string | undefined => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(birthday)
+  if (!match) return undefined
+  const year = match[1]
+  const monthIndex = Number(match[2]) - 1
+  const day = Number(match[3])
+  const month = BIRTHDAY_MONTHS[monthIndex]
+  if (month === undefined || day < 1 || day > 31) return undefined
+  return `${day} ${month} ${year}`
+}
 
 const importedWebsiteHref = (website: string): string | undefined => {
   if (website.startsWith("http://") || website.startsWith("https://")) {
@@ -122,6 +152,12 @@ const projectPublicUser = async (
     ? nonemptyPublicField(user.real_name)
     : undefined
   const gender = includeImportedProfile ? nonemptyPublicField(user.gender) : undefined
+  const importedBirthday = includeImportedProfile
+    ? nonemptyPublicField(user.birthday)
+    : undefined
+  const birthday =
+    importedBirthday === undefined ? undefined : importedBirthdayDisplay(importedBirthday)
+  const location = includeImportedProfile ? nonemptyPublicField(user.location) : undefined
   const importedWebsite = includeImportedProfile
     ? nonemptyPublicField(user.website)
     : undefined
@@ -141,6 +177,8 @@ const projectPublicUser = async (
     ...(karmaLevel === undefined ? {} : { karmaLevel }),
     ...(realName === undefined ? {} : { realName }),
     ...(gender === undefined ? {} : { gender }),
+    ...(birthday === undefined ? {} : { birthday }),
+    ...(location === undefined ? {} : { location }),
     ...(website === undefined ? {} : { website, websiteHref }),
     createdAt: user.created_at,
     ...(avatar === undefined ? {} : { avatar })
