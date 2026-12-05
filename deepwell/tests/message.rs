@@ -22,15 +22,23 @@
 mod common;
 
 use self::common::TestRunner;
-use deepwell::constants::{ADMIN_USER_ID, SAMPLE_USER_ID};
+use deepwell::constants::{
+    ADMIN_USER_ID, SAMPLE_USER_ID, WIKIDOT_ANONYMOUS_USER_SENTINEL_ID,
+    WIKIDOT_DELETED_USER_SENTINEL_ID,
+};
 use deepwell::error::exn_error_to_rpc_error;
 use deepwell::models::message::{self, Entity as MessageTable};
 use deepwell::models::message_draft::{self, Entity as MessageDraftTable};
 use deepwell::models::message_recipient::{self, Entity as MessageRecipientTable};
-use deepwell::services::{MessageService, RequestContext};
-use deepwell::types::MessageRecipientType;
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use deepwell::models::message_record::Entity as MessageRecordTable;
+use deepwell::models::{known_user, wikidot_user};
+use deepwell::services::{MessageService, RequestContext, UserService};
+use deepwell::types::{MessageRecipientType, Reference};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
+};
 use serde_json::json;
+use time::macros::datetime;
 
 fn public_error(error: deepwell::error::ExnError) -> (i32, String) {
     let error = exn_error_to_rpc_error(error);
@@ -49,6 +57,60 @@ fn draft_params(subject: &str, wikitext: &str) -> serde_json::Value {
         "reply_to": null,
         "forwarded_from": null,
     })
+}
+
+fn draft_params_for_recipient(
+    recipient_user_id: i64,
+    subject: &str,
+    wikitext: &str,
+) -> serde_json::Value {
+    json!({
+        "user_id": ADMIN_USER_ID,
+        "recipients": [recipient_user_id],
+        "carbon_copy": [],
+        "blind_carbon_copy": [],
+        "locale": "en",
+        "subject": subject,
+        "wikitext": wikitext,
+        "reply_to": null,
+        "forwarded_from": null,
+    })
+}
+
+async fn insert_imported_user(
+    runner: &TestRunner,
+    user_id: i32,
+    name: &str,
+    slug: &str,
+    is_deleted: bool,
+) {
+    known_user::ActiveModel {
+        user_id: Set(i64::from(user_id)),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("known_user fixture should insert");
+
+    wikidot_user::ActiveModel {
+        user_id: Set(user_id),
+        created_at: Set(datetime!(2008-07-19 21:26:10 UTC)),
+        fetched_at: Set(datetime!(2026-08-13 00:00:00 UTC)),
+        is_deleted: Set(is_deleted),
+        name: Set(Some(name.to_owned())),
+        slug: Set(Some(slug.to_owned())),
+        avatar_s3_hash: Set(None),
+        real_name: Set(None),
+        gender: Set(None),
+        birthday: Set(None),
+        location: Set(None),
+        biography: Set(None),
+        website: Set(None),
+        karma: Set(0),
+        is_pro: Set(false),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("wikidot_user fixture should insert");
 }
 
 #[tokio::test]
@@ -192,6 +254,267 @@ async fn self_and_other_message_marks_sender_as_self_and_outbox() {
         recipient.recipient_id == SAMPLE_USER_ID
             && recipient.recipient_type == MessageRecipientType::Regular
     }));
+}
+
+#[tokio::test]
+async fn imported_wikidot_recipient_is_addressable_without_local_activation() {
+    const IMPORTED_USER_ID: i32 = 700_101;
+
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    insert_imported_user(
+        &runner,
+        IMPORTED_USER_ID,
+        "Imported Recipient",
+        "imported-recipient",
+        false,
+    )
+    .await;
+    let imported_user_id = i64::from(IMPORTED_USER_ID);
+    assert!(
+        UserService::get_real_optional(runner.context(), Reference::Id(imported_user_id))
+            .await
+            .expect("real-user lookup should succeed")
+            .is_none(),
+        "the imported identity must begin as a Wikidot-only row",
+    );
+
+    let draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params_for_recipient(
+            imported_user_id,
+            "Imported recipient",
+            "Message to an imported Wikidot identity",
+        ),
+    );
+    let record = run_endpoint!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+
+    assert!(
+        UserService::get_real_optional(runner.context(), Reference::Id(imported_user_id))
+            .await
+            .expect("real-user lookup should succeed after send")
+            .is_none(),
+        "message delivery must not activate or authenticate the imported identity",
+    );
+    let recipient_rows = MessageRecipientTable::find()
+        .filter(message_recipient::Column::RecordId.eq(&record.external_id))
+        .all(runner.context().transaction())
+        .await
+        .expect("message recipient rows should load");
+    assert_eq!(recipient_rows.len(), 1);
+    assert_eq!(recipient_rows[0].recipient_id, imported_user_id);
+    assert_eq!(
+        recipient_rows[0].recipient_type,
+        MessageRecipientType::Regular
+    );
+
+    let recipient_message = MessageService::get_message(
+        runner.context(),
+        &record.external_id,
+        imported_user_id,
+    )
+    .await
+    .expect("the imported recipient should have an inbox row");
+    assert!(recipient_message.flag_inbox);
+    assert!(!recipient_message.flag_outbox);
+    assert!(!recipient_message.flag_self);
+
+    let sent =
+        run_endpoint!(runner, message_sent_list, json!({"offset": 0, "limit": 10}),);
+    let sent_message = sent
+        .messages
+        .iter()
+        .find(|message| message.record_id == record.external_id)
+        .expect("sender should see the imported-recipient message");
+    assert_eq!(sent_message.recipients.len(), 1);
+    assert_eq!(sent_message.recipients[0].user_id, imported_user_id);
+    assert_eq!(
+        sent_message.recipients[0].user_name.as_deref(),
+        Some("Imported Recipient"),
+    );
+    assert_eq!(
+        sent_message.recipients[0].user_slug.as_deref(),
+        Some("imported-recipient"),
+    );
+}
+
+#[tokio::test]
+async fn wikidot_sentinel_recipients_fail_closed_before_draft_and_send_side_effects() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let sentinels = [
+        (
+            WIKIDOT_DELETED_USER_SENTINEL_ID,
+            "Deleted User Sentinel",
+            "deleted-user-sentinel",
+        ),
+        (
+            WIKIDOT_ANONYMOUS_USER_SENTINEL_ID,
+            "Anonymous User Sentinel",
+            "anonymous-user-sentinel",
+        ),
+    ];
+    for (sentinel_user_id, name, slug) in sentinels {
+        insert_imported_user(
+            &runner,
+            i32::try_from(sentinel_user_id).expect("sentinel fixture should fit i32"),
+            name,
+            slug,
+            false,
+        )
+        .await;
+
+        let error = run_endpoint_err!(
+            runner,
+            message_draft_create,
+            draft_params_for_recipient(
+                sentinel_user_id,
+                "Sentinel recipient",
+                "This draft must not be created",
+            ),
+        );
+        assert_contains_error!(error, deepwell::error::ErrorType::UserNotFound);
+    }
+    assert_eq!(
+        MessageDraftTable::find()
+            .count(runner.context().transaction())
+            .await
+            .expect("message draft count should load"),
+        0,
+        "sentinel draft validation must happen before draft persistence",
+    );
+
+    for (sentinel_user_id, _, _) in sentinels {
+        let draft = run_endpoint!(
+            runner,
+            message_draft_create,
+            draft_params("Valid before recipient rewrite", "Valid body"),
+        );
+        message_draft::ActiveModel {
+            external_id: Set(draft.external_id.clone()),
+            recipients: Set(json!({"r": [sentinel_user_id], "cc": [], "bcc": []})),
+            ..Default::default()
+        }
+        .update(runner.context().transaction())
+        .await
+        .expect("legacy sentinel recipient fixture should be stored");
+
+        let error = run_endpoint_err!(
+            runner,
+            message_draft_send,
+            json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+        );
+        assert_contains_error!(error, deepwell::error::ErrorType::UserNotFound);
+        assert!(
+            MessageService::get_draft_optional(runner.context(), &draft.external_id)
+                .await
+                .expect("draft lookup should succeed")
+                .is_some(),
+            "a failed sentinel send must not consume the draft",
+        );
+    }
+
+    assert_eq!(
+        MessageRecordTable::find()
+            .count(runner.context().transaction())
+            .await
+            .expect("message record count should load"),
+        0,
+    );
+    assert_eq!(
+        MessageRecipientTable::find()
+            .count(runner.context().transaction())
+            .await
+            .expect("message recipient count should load"),
+        0,
+    );
+    assert_eq!(
+        MessageTable::find()
+            .count(runner.context().transaction())
+            .await
+            .expect("message mailbox count should load"),
+        0,
+    );
+}
+
+#[tokio::test]
+async fn missing_and_deleted_recipients_fail_closed_for_message_drafts() {
+    const MISSING_USER_ID: i64 = 999_999_999;
+    const DELETED_IMPORTED_USER_ID: i32 = 700_102;
+
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    insert_imported_user(
+        &runner,
+        DELETED_IMPORTED_USER_ID,
+        "Deleted Imported Recipient",
+        "deleted-imported-recipient",
+        true,
+    )
+    .await;
+    let deleted_imported_user_id = i64::from(DELETED_IMPORTED_USER_ID);
+
+    let deleted_real_user = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Deleted Message Recipient",
+            "email": "deleted-message-recipient@example.invalid",
+            "locales": ["en"],
+            "password": "fixture-password",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    run_endpoint!(
+        runner,
+        user_delete,
+        json!({
+            "user": deleted_real_user.user_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    for recipient_user_id in [
+        MISSING_USER_ID,
+        deleted_imported_user_id,
+        deleted_real_user.user_id,
+    ] {
+        let error = run_endpoint_err!(
+            runner,
+            message_draft_create,
+            draft_params_for_recipient(
+                recipient_user_id,
+                "Unavailable recipient",
+                "This draft must not be created",
+            ),
+        );
+        assert_contains_error!(error, deepwell::error::ErrorType::UserNotFound);
+    }
+
+    assert_eq!(
+        MessageDraftTable::find()
+            .count(runner.context().transaction())
+            .await
+            .expect("message draft count should load"),
+        0,
+    );
 }
 
 #[tokio::test]

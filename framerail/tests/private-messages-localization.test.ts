@@ -32,7 +32,6 @@ const expectedAttributes = [
   "missing",
   "error-recipients",
   "error-recipient-missing",
-  "error-recipient-imported",
   "error-subject",
   "error-body",
   "error-send",
