@@ -648,17 +648,16 @@ impl MessageService {
 
         let config = ctx.config();
         let draft = Self::get_draft(ctx, draft_id).await.or_raise(make_error)?;
-        if let Some(compose_key) = draft.compose_key.as_deref() {
-            if let Some(record) =
+        if let Some(compose_key) = draft.compose_key.as_deref()
+            && let Some(record) =
                 Self::get_sent_record_by_compose_key(ctx, draft.user_id, compose_key)
                     .await
                     .or_raise(make_error)?
-            {
-                return Ok(SendMessageOutput {
-                    message: record,
-                    content_flags: Vec::new(),
-                });
-            }
+        {
+            return Ok(SendMessageOutput {
+                message: record,
+                content_flags: Vec::new(),
+            });
         }
         let wikitext = TextService::get(ctx, &draft.wikitext_hash)
             .await
@@ -868,19 +867,18 @@ impl MessageService {
                 }
                 Err(_) => {
                     drop(save);
-                    if let Some(compose_key) = draft.compose_key.as_deref() {
-                        if let Some(record) = Self::get_sent_record_by_compose_key(
+                    if let Some(compose_key) = draft.compose_key.as_deref()
+                        && let Some(record) = Self::get_sent_record_by_compose_key(
                             ctx,
                             sender_id,
                             compose_key,
                         )
                         .await?
-                        {
-                            return Ok(SendMessageOutput {
-                                message: record,
-                                content_flags: Vec::new(),
-                            });
-                        }
+                    {
+                        return Ok(SendMessageOutput {
+                            message: record,
+                            content_flags: Vec::new(),
+                        });
                     }
                     bail!(Error::new(
                         format!("failed to send message draft ID {draft_id}"),

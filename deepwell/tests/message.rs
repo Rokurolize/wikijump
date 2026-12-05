@@ -514,8 +514,8 @@ async fn imported_wikidot_same_name_slug_collision_is_addressed_by_id_without_co
             .expect("imported identity B should resolve by ID");
     assert_eq!(resolved_a.user_id(), imported_a);
     assert_eq!(resolved_b.user_id(), imported_b);
-    assert_eq!(resolved_a.slug().as_deref(), Some(COLLIDING_SLUG));
-    assert_eq!(resolved_b.slug().as_deref(), Some(COLLIDING_SLUG));
+    assert_eq!(resolved_a.slug(), Some(COLLIDING_SLUG));
+    assert_eq!(resolved_b.slug(), Some(COLLIDING_SLUG));
 
     let draft = run_endpoint!(
         runner,
