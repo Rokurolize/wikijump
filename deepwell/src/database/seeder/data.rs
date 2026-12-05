@@ -579,7 +579,7 @@ mod tests {
                 "Site Members",
                 vec!["admin"],
                 vec!["+ Acceptance", "[[module WhoInvited]]"],
-                vec!["+ Members:"],
+                vec![],
             ),
             (
                 "system:page-tags",
@@ -636,6 +636,17 @@ mod tests {
                 "mirror {slug} must differ from the generic seed page",
             );
         }
+
+        let generic_members = seed_page("template-en", "system:members");
+        assert_eq!(
+            generic_members.wikitext.lines().next(),
+            Some("+ Members"),
+            "generic system:members must use the uncoloned Members heading",
+        );
+        assert!(
+            !generic_members.wikitext.contains("+ Members:"),
+            "generic system:members must not keep a colon after Members",
+        );
 
         let mirror_changes = seed_page("scp-wiki", "system:recent-changes");
         assert_eq!(mirror_changes.wikitext.trim(), "[[module SiteChanges]]");
