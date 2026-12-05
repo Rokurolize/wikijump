@@ -55,10 +55,24 @@ test("Deepwell stack containers carry ownership and creation labels", () => {
 
 test("Deepwell seed binary follows Cargo target-directory overrides", async () => {
   const targetDirectory = "/tmp/wikijump-test-quality-target-override";
+  const calls = [];
   const path = await resolveDeepwellSeedBinary({
-    env: {...process.env, CARGO_TARGET_DIR: targetDirectory},
+    cargo: "cargo-test-double",
+    env: {CARGO_TARGET_DIR: targetDirectory},
+    run: async (command, args, options) => {
+      calls.push({command, args, options});
+      return {stdout: JSON.stringify({target_directory: targetDirectory}), stderr: "", exitCode: 0};
+    },
   });
   assert.equal(path, `${targetDirectory}/debug/deepwell`);
+  assert.deepEqual(calls, [{
+    command: "cargo-test-double",
+    args: [
+      "metadata", "--format-version", "1", "--no-deps", "--offline", "--locked",
+      "--manifest-path", "deepwell/Cargo.toml",
+    ],
+    options: {env: {CARGO_TARGET_DIR: targetDirectory}, capture: true},
+  }]);
 });
 
 test("validation command can explicitly accept a reviewed nonzero outcome", async () => {
