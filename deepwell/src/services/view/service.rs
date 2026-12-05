@@ -87,7 +87,7 @@ use crate::types::Reference;
 use crate::types::{Action, PageId, PageOrder, Permission, RerenderDepth, Resource};
 use crate::utils::{
     get_category_name, locale_for_ftml, observed_wikidot_page_url_alias, parse_locales,
-    split_category,
+    split_category, validate_locale,
 };
 use ftml::layout::Layout;
 use ftml::prelude::{PageInfo, ScoreValue};
@@ -575,15 +575,35 @@ impl ViewService {
         }
     }
 
+    fn license_translation_locales<'a>(
+        from_wikidot: bool,
+        site_locale: &str,
+        request_locales: &'a [LanguageIdentifier],
+    ) -> Cow<'a, [LanguageIdentifier]> {
+        if from_wikidot
+            && let Ok(locale) = validate_locale(site_locale)
+            && locale.language.as_str() == "en"
+        {
+            return Cow::Owned(vec![locale]);
+        }
+        Cow::Borrowed(request_locales)
+    }
+
     fn apply_wikidot_license_to_viewer(
         ctx: &ServiceContext<'_>,
         viewer: &mut Viewer,
         license: WikidotLicense,
         locales: &[unic_langid::LanguageIdentifier],
     ) -> Result<()> {
+        let locales = Self::license_translation_locales(
+            viewer.site.from_wikidot,
+            &viewer.site.locale,
+            locales,
+        );
         match license {
             WikidotLicense::Standard(license) => {
-                viewer.license_name = license.translate(ctx.localization(), locales)?;
+                viewer.license_name =
+                    license.translate(ctx.localization(), locales.as_ref())?;
                 viewer.license_url = license.url();
                 viewer.license_kind = ViewerLicenseKind::Standard;
                 viewer.license_html = None;
@@ -2405,7 +2425,11 @@ ORDER BY breadcrumb_chain.depth ASC
             Vec::new()
         };
         let site_file_domain = DomainService::get_files_authority(config, &site.slug);
-        let license_name = site.license.translate(ctx.localization(), &locales)?;
+        let license_locales =
+            Self::license_translation_locales(site.from_wikidot, &site.locale, &locales);
+        let license_name = site
+            .license
+            .translate(ctx.localization(), license_locales.as_ref())?;
         let license_url = site.license.url();
 
         Ok(Viewer {
@@ -2529,5 +2553,88 @@ mod rate_widget_score_refresh_tests {
     fn leaves_unclosed_span_unchanged() {
         let body = "<span class=\"number prw54353\">+461";
         assert_eq!(replace_rate_widget_score_text(body, "+466"), body);
+    }
+}
+
+#[cfg(test)]
+mod imported_english_license_locale_tests {
+    use super::ViewService;
+    use crate::license::License;
+    use crate::locales::Localizations;
+    use crate::utils::parse_locales;
+    use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn imported_english_site_keeps_english_license_name_for_japanese_accept_language()
+     {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../locales");
+        let localizations = Localizations::open(&root).await.unwrap();
+        let japanese_request = parse_locales(&["ja", "en"]).unwrap();
+
+        let imported_english =
+            ViewService::license_translation_locales(true, "en", &japanese_request);
+        let name = License::CcBySa30
+            .translate(&localizations, imported_english.as_ref())
+            .unwrap();
+        assert_eq!(name, "Creative Commons Attribution-ShareAlike 3.0");
+
+        let corrections = ViewService::license_translation_locales(
+            true,
+            "en-corrections",
+            &japanese_request,
+        );
+        let corrections_name = License::CcBySa30
+            .translate(&localizations, corrections.as_ref())
+            .unwrap();
+        assert_eq!(
+            corrections_name,
+            "Creative Commons Attribution-ShareAlike 3.0"
+        );
+
+        let imported_japanese =
+            ViewService::license_translation_locales(true, "ja", &japanese_request);
+        let japanese_name = License::CcBySa30
+            .translate(&localizations, imported_japanese.as_ref())
+            .unwrap();
+        assert_eq!(
+            japanese_name,
+            "クリエイティブ・コモンズ 表示 - 継承3.0ライセンス"
+        );
+
+        let english_request = parse_locales(&["en", "ja"]).unwrap();
+        let japanese_site_english_request =
+            ViewService::license_translation_locales(true, "ja", &english_request);
+        let base_name = License::CcBySa30
+            .translate(&localizations, japanese_site_english_request.as_ref())
+            .unwrap();
+        assert_eq!(base_name, "Creative Commons Attribution-ShareAlike 3.0");
+
+        let japanese_corrections = ViewService::license_translation_locales(
+            true,
+            "ja-corrections",
+            &japanese_request,
+        );
+        let japanese_corrections_name = License::CcBySa30
+            .translate(&localizations, japanese_corrections.as_ref())
+            .unwrap();
+        assert_eq!(
+            japanese_corrections_name,
+            "クリエイティブ・コモンズ 表示 - 継承3.0ライセンス"
+        );
+
+        let native_english =
+            ViewService::license_translation_locales(false, "en", &japanese_request);
+        let native_name = License::CcBySa30
+            .translate(&localizations, native_english.as_ref())
+            .unwrap();
+        assert_eq!(
+            native_name,
+            "クリエイティブ・コモンズ 表示 - 継承3.0ライセンス"
+        );
+
+        assert_eq!(
+            License::CcBySa30.url(),
+            "https://creativecommons.org/licenses/by-sa/3.0/"
+        );
     }
 }
