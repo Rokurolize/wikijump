@@ -13,8 +13,21 @@
   } from "$lib/server/deepwell/page"
   import type { PageProps } from "./$types"
 
+  class LockPanePageMissingError extends Error {
+    constructor() {
+      super("LockPane route data did not include a page.")
+      this.name = "LockPanePageMissingError"
+    }
+  }
+
   let { pagePaneState = $bindable(), data }: PageProps & { pagePaneState: PagePane } =
     $props()
+
+  const loadedPage = $derived.by(() => {
+    const page = data.page
+    if (!page) throw new LockPanePageMissingError()
+    return page
+  })
 
   const { form, enhance } = superForm(
     untrack(() => data.forms.pageLockForm),
@@ -24,7 +37,7 @@
         jsonData({
           ...$form,
           siteId: data.site.site_id,
-          pageId: data.page!.page_id,
+          pageId: loadedPage.page_id,
           expiresAt: $form.expiresAt ? new Date($form.expiresAt).toISOString() : undefined
         })
       },
@@ -45,7 +58,7 @@
   )
 
   $form.siteId = untrack(() => data.site.site_id)
-  $form.pageId = untrack(() => data.page!.page_id)
+  $form.pageId = untrack(() => loadedPage.page_id)
   $form.lockType = PageLockType.PermissionOnly
   $form.reason = ""
   $form.overrideExisting = false
@@ -86,7 +99,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id,
+        pageId: loadedPage.page_id,
         license,
         licenseOther
       })
@@ -117,7 +130,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id,
+        pageId: loadedPage.page_id,
         ratingDisabled: disabled
       })
     }).then((res) => res.text())
@@ -156,7 +169,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id
+        pageId: loadedPage.page_id
       })
     }).then((res) => res.text())
 
@@ -177,7 +190,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id,
+        pageId: loadedPage.page_id,
         userIds
       })
     }).then((res) => res.text())
@@ -213,7 +226,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id
+        pageId: loadedPage.page_id
       })
     }).then((res) => res.text())
 
@@ -263,7 +276,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id
+        pageId: loadedPage.page_id
       })
     }).then((res) => res.text())
 
@@ -286,7 +299,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id,
+        pageId: loadedPage.page_id,
         userId,
         expiresAt: new Date(releaseExpiresAt).toISOString(),
         reason: releaseReason
@@ -316,7 +329,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id,
+        pageId: loadedPage.page_id,
         releaseId
       })
     }).then((res) => res.text())
@@ -351,7 +364,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id
+        pageId: loadedPage.page_id
       })
     }).then((res) => res.text())
 
@@ -376,7 +389,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id
+        pageId: loadedPage.page_id
       })
     }).then((res) => res.text())
 
@@ -401,7 +414,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id
+        pageId: loadedPage.page_id
       })
     }).then((res) => res.text())
 
@@ -428,7 +441,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id,
+        pageId: loadedPage.page_id,
         reason
       })
     }).then((res) => res.text())
@@ -457,7 +470,7 @@
       method: "POST",
       body: JSON.stringify({
         siteId: data.site.site_id,
-        pageId: data.page!.page_id
+        pageId: loadedPage.page_id
       })
     }).then((res) => res.text())
 
