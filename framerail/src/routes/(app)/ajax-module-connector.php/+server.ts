@@ -533,7 +533,6 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
       }
     },
     renewPageEditLock: async ({
-      siteId: requestSiteId,
       pageId,
       slug,
       lockId,
@@ -895,9 +894,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
         let session = null
         try {
           session = sessionToken ? await authGetSession(sessionToken) : null
-        } catch {
-          session = null
-        }
+        } catch {}
         if (!session) return null
         const drafts = await siteToolsListDrafts(siteId, requestContext)
         return { status: "ok", body: renderWikidotListDrafts(drafts) }
