@@ -33,7 +33,10 @@
     resolveShellLayoutValue as resolveShellLayout,
     sideBarHasCloseMenuValue as sideBarHasCloseMenu
   } from "$lib/layout/wikidot-shell-decision"
-  import { assembledPageDocumentTitle } from "$lib/wikidot/assembled-page-document-title"
+  import {
+    assembledPageDocumentTitle,
+    userInfoDisplayNameFromPageData
+  } from "$lib/wikidot/assembled-page-document-title"
   import { shouldRenderManageSiteTakeover } from "$lib/wikidot/manage-site-takeover"
   import {
     resolveCanonicalViewData,
@@ -160,6 +163,7 @@
       manageSiteTakeover,
       forumCategoryTitle: viewData?.forumCategoryTitle,
       forumThreadTitle: viewData?.forumThreadTitle,
+      userInfoDisplayName: userInfoDisplayNameFromPageData(page.route.id, page.data),
       pageError: Boolean(page.error)
     })
   )

@@ -9,6 +9,10 @@ import {
   type UserView
 } from "../src/lib/server/wikidot-user-info.ts"
 import { showUserProfileActionAuthenticationGuard } from "../src/lib/user-profile-action-auth-guard.ts"
+import {
+  assembledPageDocumentTitle,
+  userInfoDisplayNameFromPageData
+} from "../src/lib/wikidot/assembled-page-document-title.ts"
 
 type UserViewUser = {
   user_id: number
@@ -244,6 +248,93 @@ test("UserInfo view renders the evidenced action row without a redacted control"
   assert.match(source, /\{data\.user\.name\}/u)
   assert.match(source, /<div class="error-block">\{data\.error\}<\/div>/u)
   assert.doesNotMatch(source, /data-redacted-control/u)
+})
+
+const USER_INFO_ROUTE = "/(app)/user[x+3a]info/[target]"
+
+const titleForUserInfoData = (pageData: unknown) =>
+  assembledPageDocumentTitle({
+    routeId: USER_INFO_ROUTE,
+    pageTitle: "Main",
+    siteName: "SCP Foundation",
+    importedWikidot: true,
+    manageSiteTakeover: false,
+    userInfoDisplayName: userInfoDisplayNameFromPageData(USER_INFO_ROUTE, pageData)
+  })
+
+test("UserInfo route data selects the measured document titles", async () => {
+  const found = await loadWikidotUserInfo({
+    siteId: 7,
+    locales: ["en"],
+    target: "the-administrator",
+    userView: (async () => ({
+      type: "user_found",
+      data: { user: { ...publicUser, name: "The Administrator" } }
+    })) as unknown as UserView
+  })
+  assert.equal(titleForUserInfoData(found), "Wikidot.com: The Administrator")
+  assert.equal(userInfoDisplayNameFromPageData("/(app)/[slug]/[...extra]", found), null)
+  assert.equal(
+    userInfoDisplayNameFromPageData("/(native)/[x+2d]/user/[slug]", found),
+    null
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      routeId: "/(app)",
+      pageTitle: "Main",
+      siteName: "SCP Foundation",
+      importedWikidot: true,
+      manageSiteTakeover: false,
+      userInfoDisplayName: userInfoDisplayNameFromPageData("/(app)", found)
+    }),
+    "Main - SCP Foundation"
+  )
+  assert.equal(
+    assembledPageDocumentTitle({
+      routeId: "/(native)/[x+2d]/user/[slug]",
+      pageTitle: "The Administrator",
+      siteName: "SCP Foundation",
+      importedWikidot: true,
+      manageSiteTakeover: false,
+      userInfoDisplayName: "The Administrator"
+    }),
+    "SCP Foundation"
+  )
+
+  const rawName = await loadWikidotUserInfo({
+    siteId: 7,
+    locales: ["en"],
+    target: "the-administrator",
+    userView: (async () => ({
+      type: "user_found",
+      data: { user: publicUser }
+    })) as unknown as UserView
+  })
+  assert.equal(titleForUserInfoData(rawName), `Wikidot.com: ${publicUser.name}`)
+
+  const missing = await loadWikidotUserInfo({
+    siteId: 7,
+    locales: ["en"],
+    target: "this-user-does-not-exist-par-smp",
+    userView: (async () => ({
+      type: "user_missing",
+      data: undefined
+    })) as unknown as UserView
+  })
+  assert.equal(
+    titleForUserInfoData(missing),
+    "User Information - Wikidot - Free and Pro Wiki Hosting"
+  )
+})
+
+test("the app layout feeds user info page data into the document title", async () => {
+  const source = await readFile(
+    new URL("../src/routes/(app)/+layout.svelte", import.meta.url),
+    "utf8"
+  )
+
+  assert.match(source, /userInfoDisplayNameFromPageData\(page\.route\.id, page\.data\)/u)
+  assert.match(source, /<title>\{documentTitle\}<\/title>/u)
 })
 
 test("an anonymous profile action opens the observed permission error without a write", () => {
