@@ -323,12 +323,23 @@ test("save and send use post-redirect-get navigation after successful writes", a
   )
 })
 
-test("repeated submits of one new-compose session converge on one draft", async () => {
+test("repeated submits serialize send completion before a concurrent edit can lose", async () => {
   const draftId = "draft-double-submit-fixture"
   const recordId = "record-double-submit-fixture"
   const createCalls: any[] = []
   const editCalls: any[] = []
   const sendCalls: any[] = []
+  const deferred = () => {
+    let resolve!: () => void
+    const promise = new Promise<void>((resolvePromise) => {
+      resolve = resolvePromise
+    })
+    return { promise, resolve }
+  }
+  const sendStarted = deferred()
+  const releaseSend = deferred()
+  const sendCommitted = deferred()
+  let draftExists = false
 
   client.request = async (method: string, params: any) => {
     if (method === "session_get") {
@@ -344,7 +355,7 @@ test("repeated submits of one new-compose session converge on one draft", async 
     }
     if (method === "message_draft_create") {
       createCalls.push(params)
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      draftExists = true
       return {
         external_id: draftId,
         user_id: params.user_id,
@@ -355,6 +366,14 @@ test("repeated submits of one new-compose session converge on one draft", async 
     }
     if (method === "message_draft_edit") {
       editCalls.push(params)
+      await sendCommitted.promise
+      if (!draftExists) {
+        const error = new Error("message draft is unavailable") as Error & {
+          code: number
+        }
+        error.code = 2015
+        throw error
+      }
       return {
         external_id: params.message_draft_id,
         user_id: 41,
@@ -365,14 +384,12 @@ test("repeated submits of one new-compose session converge on one draft", async 
     }
     if (method === "message_draft_send") {
       sendCalls.push(params)
-      if (sendCalls.length === 1) {
-        return { external_id: recordId, sender_id: 41, subject: params.subject }
-      }
-      const error = new Error("message draft is unavailable") as Error & {
-        code: number
-      }
-      error.code = 2015
-      throw error
+      sendStarted.resolve()
+      await releaseSend.promise
+      draftExists = false
+      sendCommitted.resolve()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return { external_id: recordId, sender_id: 41, subject: params.subject }
     }
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
@@ -386,13 +403,15 @@ test("repeated submits of one new-compose session converge on one draft", async 
     draftId: "",
     composeKey: "double-submit-compose-key"
   }
-  const outcomes = await Promise.allSettled([
-    composeRoute.actions.send(actionEvent(fields)),
-    composeRoute.actions.send(actionEvent(fields))
-  ])
+  const first = composeRoute.actions.send(actionEvent(fields))
+  await sendStarted.promise
+  const second = composeRoute.actions.send(actionEvent(fields))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  releaseSend.resolve()
+  const outcomes = await Promise.allSettled([first, second])
 
   assert.equal(createCalls.length, 1)
-  assert.equal(editCalls.length, 1)
+  assert.equal(editCalls.length, 0)
   assert.equal(sendCalls.length, 1)
   assert.deepEqual(
     [...new Set(sendCalls.map(({ message_draft_id }) => message_draft_id))],
@@ -411,7 +430,8 @@ test("repeated submits of one new-compose session converge on one draft", async 
     (error: any) => error?.status === 303 && error?.location === `/-/messages/${recordId}`
   )
   assert.equal(createCalls.length, 1)
-  assert.equal(editCalls.length, 1)
+  assert.equal(editCalls.length, 0)
+  assert.equal(sendCalls.length, 1)
 })
 
 test("compose send surfaces a blocked recipient as a deterministic permission error", async () => {
