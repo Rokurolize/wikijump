@@ -3349,19 +3349,18 @@ test("About view-source POST returns the current revision Redirect source", asyn
   process.env.DEEPWELL_RPC_TOKEN = "0".repeat(64)
   process.chdir(fileURLToPath(new URL("..", import.meta.url)))
 
-  let vite: any
+  const vite = await createTestViteServer()
   t.after(async () => {
     restoreEnv("DEEPWELL_HOST", previousHost)
     restoreEnv("DEEPWELL_PORT", previousPort)
     restoreEnv("DEEPWELL_RPC_TOKEN", previousToken)
     process.chdir(previousWorkingDirectory)
-    if (vite) await vite.close()
+    await vite.close()
     await new Promise<void>((resolve) => {
       deepwell.close(() => resolve())
     })
   })
 
-  vite = await createTestViteServer()
   const route = await vite.ssrLoadModule(
     "/src/routes/(app)/ajax-module-connector.php/+server.ts"
   )
@@ -3420,7 +3419,7 @@ test("About view-source POST returns the current revision Redirect source", asyn
 })
 
 const rawRevisionNumber = (raw: string) => {
-  const match = raw.match(/"revision_number":(-?\d+)/u)
+  const match = /"revision_number":(-?\d+)/u.exec(raw)
   assert.ok(match)
   return Number(match[1])
 }
