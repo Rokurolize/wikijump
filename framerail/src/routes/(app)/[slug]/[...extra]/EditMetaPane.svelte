@@ -14,8 +14,22 @@
   import type { EditPermissionResult } from "$lib/wikidot/page-lock-status"
   import type { PageProps } from "./$types"
 
+  class EditMetaPanePageMissingError extends Error {
+    constructor() {
+      super("EditMetaPane route data did not include a page.")
+      this.name = "EditMetaPanePageMissingError"
+    }
+  }
+
   let { pagePaneState = $bindable(), data }: PageProps & { pagePaneState: PagePane } =
     $props()
+
+  const loadedPage = $derived.by(() => {
+    const page = data.page
+    if (!page) throw new EditMetaPanePageMissingError()
+    return page
+  })
+
   let rows = $state<PageMetaTagView[] | null>(null)
   let adding = $state(false)
   let metaName = $state("")
@@ -25,8 +39,7 @@
   let permissionState = $state<"checking" | "allowed" | "denied">("checking")
 
   async function reloadPane() {
-    if (!data.page) return
-    rows = await loadWikidotEditMetaRows(fetch, data.page.page_id)
+    rows = await loadWikidotEditMetaRows(fetch, loadedPage.page_id)
   }
 
   async function runMutation(mutation: () => Promise<unknown>) {
@@ -53,10 +66,10 @@
   }
 
   function save(allPages: boolean) {
-    if (!data.page || metaName.length === 0) return
+    if (metaName.length === 0) return
     return runMutation(() =>
       saveWikidotMetaTag(fetch, {
-        pageId: data.page!.page_id,
+        pageId: loadedPage.page_id,
         name: metaName,
         content: metaContent,
         allPages
@@ -65,10 +78,9 @@
   }
 
   function remove(row: PageMetaTagView) {
-    if (!data.page) return
     return runMutation(() =>
       deleteWikidotMetaTag(fetch, {
-        pageId: data.page!.page_id,
+        pageId: loadedPage.page_id,
         name: row.name,
         allPages: row.all_pages
       })
