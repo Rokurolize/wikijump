@@ -166,6 +166,14 @@ RETURNING attempts
         format!("contact_request:target:{user_id}")
     }
 
+    pub fn message_send_user_bucket(user_id: i64) -> String {
+        format!("message_send:user:{user_id}")
+    }
+
+    pub fn message_send_target_bucket(user_id: i64) -> String {
+        format!("message_send:target:{user_id}")
+    }
+
     pub async fn is_saturated(
         ctx: &ServiceContext<'_>,
         bucket_key: &str,

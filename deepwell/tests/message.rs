@@ -22,20 +22,24 @@
 mod common;
 
 use self::common::TestRunner;
+use cuid2::cuid;
 use deepwell::constants::{
     ADMIN_USER_ID, SAMPLE_USER_ID, WIKIDOT_ANONYMOUS_USER_SENTINEL_ID,
     WIKIDOT_DELETED_USER_SENTINEL_ID,
 };
-use deepwell::error::exn_error_to_rpc_error;
+use deepwell::error::{ErrorType, exn_error_to_rpc_error};
 use deepwell::models::message::{self, Entity as MessageTable};
 use deepwell::models::message_draft::{self, Entity as MessageDraftTable};
 use deepwell::models::message_recipient::{self, Entity as MessageRecipientTable};
-use deepwell::models::message_record::Entity as MessageRecordTable;
+use deepwell::models::message_record::{self, Entity as MessageRecordTable};
 use deepwell::models::{known_user, wikidot_user};
-use deepwell::services::{MessageService, RequestContext, UserService};
+use deepwell::services::{
+    AuthenticationAttemptService, MessageService, RequestContext, UserService,
+};
 use deepwell::types::{MessageRecipientType, Reference};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait,
+    PaginatorTrait, QueryFilter, Set, Statement, Value,
 };
 use serde_json::json;
 use time::macros::datetime;
@@ -75,6 +79,116 @@ fn draft_params_for_recipient(
         "reply_to": null,
         "forwarded_from": null,
     })
+}
+
+fn draft_params_for_sender(
+    sender_user_id: i64,
+    recipient_user_id: i64,
+    subject: &str,
+    wikitext: &str,
+) -> serde_json::Value {
+    json!({
+        "user_id": sender_user_id,
+        "recipients": [recipient_user_id],
+        "carbon_copy": [],
+        "blind_carbon_copy": [],
+        "locale": "en",
+        "subject": subject,
+        "wikitext": wikitext,
+        "reply_to": null,
+        "forwarded_from": null,
+    })
+}
+
+async fn create_message_user(runner: &TestRunner, label: &str) -> i64 {
+    let fixture_id = cuid();
+    let user = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": format!("message-rate-{label} {fixture_id}"),
+            "email": format!("message-rate-{label}-{fixture_id}@example.invalid"),
+            "locales": ["en"],
+            "password": "fixture-password",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    user.user_id
+}
+
+async fn seed_authentication_bucket(
+    runner: &TestRunner,
+    bucket_key: &str,
+    attempts: i64,
+) {
+    runner
+        .context()
+        .transaction()
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO authentication_attempt (bucket_key, window_started_at, attempts)
+             VALUES ($1, NOW(), $2)
+             ON CONFLICT (bucket_key)
+             DO UPDATE SET window_started_at = NOW(), attempts = $2",
+            [Value::from(bucket_key.to_owned()), Value::from(attempts)],
+        ))
+        .await
+        .expect("authentication bucket seed should succeed");
+}
+
+async fn delete_authentication_bucket(runner: &TestRunner, bucket_key: &str) {
+    runner
+        .context()
+        .transaction()
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM authentication_attempt WHERE bucket_key = $1",
+            [Value::from(bucket_key.to_owned())],
+        ))
+        .await
+        .expect("authentication bucket delete should succeed");
+}
+
+async fn authentication_bucket_attempts(
+    runner: &TestRunner,
+    bucket_key: &str,
+) -> Option<i64> {
+    let row = runner
+        .context()
+        .transaction()
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT attempts FROM authentication_attempt WHERE bucket_key = $1",
+            [Value::from(bucket_key.to_owned())],
+        ))
+        .await
+        .expect("authentication bucket query should succeed");
+    row.map(|row| {
+        row.try_get("", "attempts")
+            .expect("attempt count should be an integer")
+    })
+}
+
+async fn message_table_counts(runner: &TestRunner, record_id: &str) -> (u64, u64, u64) {
+    let txn = runner.context().transaction();
+    let records = MessageRecordTable::find()
+        .filter(message_record::Column::ExternalId.eq(record_id))
+        .count(txn)
+        .await
+        .expect("message record count should load");
+    let recipients = MessageRecipientTable::find()
+        .filter(message_recipient::Column::RecordId.eq(record_id))
+        .count(txn)
+        .await
+        .expect("message recipient count should load");
+    let messages = MessageTable::find()
+        .filter(message::Column::RecordId.eq(record_id))
+        .count(txn)
+        .await
+        .expect("message mailbox count should load");
+    (records, recipients, messages)
 }
 
 async fn insert_imported_user(
@@ -514,6 +628,323 @@ async fn missing_and_deleted_recipients_fail_closed_for_message_drafts() {
             .await
             .expect("message draft count should load"),
         0,
+    );
+}
+
+#[tokio::test]
+async fn message_send_sender_rate_limit_rejects_only_that_sender() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let sender = create_message_user(&runner, "capped-sender").await;
+    let other_sender = create_message_user(&runner, "other-sender").await;
+    let recipient = SAMPLE_USER_ID;
+
+    seed_authentication_bucket(
+        &runner,
+        &AuthenticationAttemptService::message_send_user_bucket(sender),
+        20,
+    )
+    .await;
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(sender),
+        ..Default::default()
+    });
+    let draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params_for_sender(sender, recipient, "Capped sender", "Rate-limited body"),
+    );
+    let error = run_endpoint_err!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+    assert_contains_error!(error, ErrorType::RateLimited);
+    let rate_error = extract_error!(error, ErrorType::RateLimited)
+        .expect("rate-limit error should be present");
+    assert!(
+        rate_error
+            .message
+            .contains("direct message send rate limit"),
+        "rate-limit error should carry message-send context: {}",
+        rate_error.message,
+    );
+    assert_eq!(public_error(error).0, ErrorType::RateLimited.code());
+    assert_eq!(
+        message_table_counts(&runner, &draft.external_id).await,
+        (0, 0, 0),
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(other_sender),
+        ..Default::default()
+    });
+    let unaffected_draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params_for_sender(
+            other_sender,
+            recipient,
+            "Unaffected sender",
+            "This send is allowed",
+        ),
+    );
+    let sent = run_endpoint!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": unaffected_draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+    assert_eq!(sent.sender_id, other_sender);
+    assert_eq!(
+        authentication_bucket_attempts(
+            &runner,
+            &AuthenticationAttemptService::message_send_user_bucket(other_sender),
+        )
+        .await,
+        Some(1),
+    );
+    assert_eq!(
+        authentication_bucket_attempts(
+            &runner,
+            &AuthenticationAttemptService::message_send_target_bucket(recipient),
+        )
+        .await,
+        Some(1),
+    );
+}
+
+#[tokio::test]
+async fn message_send_recipient_rate_limit_is_per_recipient() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let sender = create_message_user(&runner, "recipient-cap-sender").await;
+    let capped_recipient = create_message_user(&runner, "capped-recipient").await;
+    let open_recipient = SAMPLE_USER_ID;
+
+    seed_authentication_bucket(
+        &runner,
+        &AuthenticationAttemptService::message_send_target_bucket(capped_recipient),
+        50,
+    )
+    .await;
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(sender),
+        ..Default::default()
+    });
+    let capped_draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params_for_sender(
+            sender,
+            capped_recipient,
+            "Capped recipient",
+            "Rate-limited body",
+        ),
+    );
+    let error = run_endpoint_err!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": capped_draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+    assert_contains_error!(error, ErrorType::RateLimited);
+    assert_eq!(
+        message_table_counts(&runner, &capped_draft.external_id).await,
+        (0, 0, 0),
+    );
+
+    let open_draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params_for_sender(
+            sender,
+            open_recipient,
+            "Open recipient",
+            "This send is allowed",
+        ),
+    );
+    let sent = run_endpoint!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": open_draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+    assert_eq!(sent.sender_id, sender);
+    assert_eq!(
+        authentication_bucket_attempts(
+            &runner,
+            &AuthenticationAttemptService::message_send_target_bucket(open_recipient),
+        )
+        .await,
+        Some(1),
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let other_sender_draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params_for_sender(
+            ADMIN_USER_ID,
+            capped_recipient,
+            "Another sender",
+            "The recipient cap still applies",
+        ),
+    );
+    let error = run_endpoint_err!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": other_sender_draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+    assert_contains_error!(error, ErrorType::RateLimited);
+    assert_eq!(
+        message_table_counts(&runner, &other_sender_draft.external_id).await,
+        (0, 0, 0),
+    );
+}
+
+#[tokio::test]
+async fn successful_message_send_reserves_each_distinct_recipient_once() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let other_recipient = create_message_user(&runner, "bucket-other-recipient").await;
+
+    let draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        json!({
+            "user_id": ADMIN_USER_ID,
+            "recipients": [SAMPLE_USER_ID],
+            "carbon_copy": [SAMPLE_USER_ID, other_recipient],
+            "blind_carbon_copy": [],
+            "locale": "en",
+            "subject": "Rate bucket accounting",
+            "wikitext": "One reservation for each distinct recipient identity",
+            "reply_to": null,
+            "forwarded_from": null,
+        }),
+    );
+    run_endpoint!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+
+    assert_eq!(
+        authentication_bucket_attempts(
+            &runner,
+            &AuthenticationAttemptService::message_send_user_bucket(ADMIN_USER_ID),
+        )
+        .await,
+        Some(2),
+        "the conservative sender fallback counts one send per distinct recipient",
+    );
+    assert_eq!(
+        authentication_bucket_attempts(
+            &runner,
+            &AuthenticationAttemptService::message_send_target_bucket(SAMPLE_USER_ID),
+        )
+        .await,
+        Some(1),
+        "duplicate recipient rows still count as one send to that recipient",
+    );
+    assert_eq!(
+        authentication_bucket_attempts(
+            &runner,
+            &AuthenticationAttemptService::message_send_target_bucket(other_recipient),
+        )
+        .await,
+        Some(1),
+    );
+    assert_eq!(
+        authentication_bucket_attempts(
+            &runner,
+            &AuthenticationAttemptService::message_send_target_bucket(ADMIN_USER_ID),
+        )
+        .await,
+        None,
+    );
+}
+
+#[tokio::test]
+async fn rate_limited_message_send_is_atomic_and_preserves_the_draft() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let capped_recipient = create_message_user(&runner, "atomic-capped-recipient").await;
+    let other_recipient = create_message_user(&runner, "atomic-other-recipient").await;
+
+    seed_authentication_bucket(
+        &runner,
+        &AuthenticationAttemptService::message_send_target_bucket(capped_recipient),
+        50,
+    )
+    .await;
+
+    let subject = "Atomic rate-limited send";
+    let wikitext = "This draft must survive the rate-limit rejection";
+    let draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        json!({
+            "user_id": ADMIN_USER_ID,
+            "recipients": [SAMPLE_USER_ID],
+            "carbon_copy": [capped_recipient],
+            "blind_carbon_copy": [other_recipient],
+            "locale": "en",
+            "subject": subject,
+            "wikitext": wikitext,
+            "reply_to": null,
+            "forwarded_from": null,
+        }),
+    );
+    let error = run_endpoint_err!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+    assert_contains_error!(error, ErrorType::RateLimited);
+    assert_eq!(
+        message_table_counts(&runner, &draft.external_id).await,
+        (0, 0, 0),
+        "a rate-limited send must not write partial message state",
+    );
+
+    let retained = run_endpoint!(
+        runner,
+        message_draft_get,
+        json!({"message_draft_id": draft.external_id}),
+    );
+    assert_eq!(retained.subject, subject);
+    assert_eq!(retained.wikitext, wikitext);
+
+    delete_authentication_bucket(
+        &runner,
+        &AuthenticationAttemptService::message_send_target_bucket(capped_recipient),
+    )
+    .await;
+    let sent = run_endpoint!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+    assert_eq!(
+        message_table_counts(&runner, &sent.external_id).await,
+        (1, 3, 4),
+        "the preserved draft should send exactly once after the cap is cleared",
     );
 }
 

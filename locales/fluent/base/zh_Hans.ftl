@@ -390,6 +390,7 @@ private-messages =
     .error-subject = 请输入主题。
     .error-body = 请输入消息正文。
     .error-send = 无法发送消息。
+    .error-send-rate-limited = 已达到消息发送上限。请稍后再试。
     .desktop-notification-title = 新私信
 site-blocks =
     .heading = 站点消息屏蔽

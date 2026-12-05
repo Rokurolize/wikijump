@@ -391,6 +391,7 @@ private-messages =
     .error-subject = Nhập chủ đề.
     .error-body = Nhập nội dung tin nhắn.
     .error-send = Không thể gửi tin nhắn.
+    .error-send-rate-limited = Đã đạt giới hạn gửi tin nhắn. Hãy đợi một lúc rồi thử lại.
     .desktop-notification-title = Tin nhắn riêng mới
 site-blocks =
     .heading = Chặn tin nhắn trang

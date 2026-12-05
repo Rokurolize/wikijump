@@ -391,6 +391,7 @@ private-messages =
     .error-subject = 件名を入力してください。
     .error-body = 本文を入力してください。
     .error-send = メッセージを送信できませんでした。
+    .error-send-rate-limited = 送信回数の上限に達しました。しばらくしてからもう一度お試しください。
     .desktop-notification-title = 新しいプライベートメッセージ
 site-blocks =
     .heading = サイトメッセージのブロック

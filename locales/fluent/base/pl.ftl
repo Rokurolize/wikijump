@@ -391,6 +391,7 @@ private-messages =
     .error-subject = Wpisz temat.
     .error-body = Wpisz treść wiadomości.
     .error-send = Nie można wysłać wiadomości.
+    .error-send-rate-limited = Przekroczono limit wysyłanych wiadomości. Odczekaj chwilę i spróbuj ponownie.
     .desktop-notification-title = Nowa prywatna wiadomość
 site-blocks =
     .heading = Blokady wiadomości witryn

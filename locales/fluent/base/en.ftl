@@ -391,6 +391,7 @@ private-messages =
     .error-subject = Enter a subject.
     .error-body = Enter a message body.
     .error-send = The message could not be sent.
+    .error-send-rate-limited = Too many messages were sent. Wait a while and try again.
     .desktop-notification-title = New private message
 site-blocks =
     .heading = Site message blocks

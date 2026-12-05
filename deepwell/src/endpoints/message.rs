@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use crate::error::exn_any_error;
 use crate::models::message_draft::Model as MessageDraftModel;
 use crate::services::MutationAuthorization;
 use crate::services::message::{
@@ -26,6 +27,7 @@ use crate::services::message::{
     ListUserMessages, MessageDraftListView, MessageDraftView, MessageListView,
     MessageView, SendMessageDraft, SendMessageOutput, UpdateMessageDraft,
 };
+use jsonrpsee::types::error::ErrorObjectOwned;
 
 async fn require_draft_owner(
     ctx: &ServiceContext<'_>,
@@ -106,9 +108,29 @@ pub async fn message_draft_send(
     require_draft_owner(ctx, &message_draft_id, "send a message draft").await?;
     info!("Sending message draft with ID {message_draft_id}");
 
-    MessageService::send(ctx, &input)
-        .await
-        .or_raise(|| Error::new("failed to send message", ErrorType::Message))
+    match MessageService::send(ctx, &input).await {
+        Ok(output) => Ok(output),
+        Err(error) => {
+            if exn_any_error(&error, |error| {
+                matches!(error.error_type, ErrorType::RateLimited)
+            }) {
+                let message = format!(
+                    "cannot send message from draft ID {message_draft_id}, direct message send rate limit reached"
+                );
+                let rpc_error = ErrorObjectOwned::owned(
+                    ErrorType::RateLimited.code(),
+                    message.clone(),
+                    None::<serde_json::Value>,
+                );
+                return Err(error
+                    .raise(rpc_error)
+                    .raise(Error::new(message, ErrorType::RateLimited)));
+            }
+
+            Err(error)
+                .or_raise(|| Error::new("failed to send message", ErrorType::Message))
+        }
+    }
 }
 
 pub async fn message_inbox_list(

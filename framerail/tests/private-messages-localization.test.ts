@@ -36,6 +36,7 @@ const expectedAttributes = [
   "error-subject",
   "error-body",
   "error-send",
+  "error-send-rate-limited",
   "desktop-notification-title"
 ]
 
