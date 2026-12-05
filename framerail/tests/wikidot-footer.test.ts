@@ -115,6 +115,27 @@ test("renders trusted custom and empty copyright Wikidot license modes", () => {
   assert.equal(shouldUseWikidotLicenseHtml(true, "standard"), true)
 })
 
+test("keeps the English license anchor when the viewer name follows Accept-Language", () => {
+  const japaneseName = "クリエイティブ・コモンズ 表示 - 継承3.0ライセンス"
+  assert.equal(
+    formatWikidotLicenseName(japaneseName, "en"),
+    "Creative Commons Attribution-ShareAlike 3.0 License"
+  )
+  assert.equal(
+    formatWikidotLicenseName(japaneseName),
+    "Creative Commons Attribution-ShareAlike 3.0 License"
+  )
+  assert.equal(
+    buildWikidotLicenseHtml({
+      licenseName: japaneseName,
+      licenseUrl: "https://creativecommons.org/licenses/by-sa/3.0/",
+      locale: "en",
+      sourceSite: "scp-wiki"
+    }),
+    '\n                    Unless otherwise stated, the content of this page is licensed under\n\n <a rel="license" href="http://creativecommons.org/licenses/by-sa/3.0/">Creative Commons Attribution-ShareAlike 3.0 License</a>\n                '
+  )
+})
+
 test("formats Japanese Wikidot license wording for SCP-JP", () => {
   assert.equal(
     formatWikidotLicenseName("Creative Commons Attribution-ShareAlike 3.0", "ja"),
@@ -139,6 +160,32 @@ test("formats Japanese non-SCP-JP Wikidot license wording from page scope", () =
       sourceSite: "scpaiueouiuiuiui"
     }),
     '特に明記しない限り、このページのコンテンツは次のライセンスの下にあります: <a href="https://example.invalid/license">Creative Commons Attribution-ShareAlike 3.0 License</a>'
+  )
+})
+
+test("keeps the Japanese-site license sentence, deed path, and URL", () => {
+  const japaneseAnchor = "クリエイティブ・コモンズ 表示 - 継承3.0ライセンス"
+  assert.equal(
+    formatWikidotLicenseName("Creative Commons Attribution-ShareAlike 3.0", "ja"),
+    japaneseAnchor
+  )
+  assert.equal(
+    buildWikidotLicenseHtml({
+      licenseName: "Creative Commons Attribution-ShareAlike 3.0",
+      licenseUrl: "https://creativecommons.org/licenses/by-sa/3.0/",
+      locale: "ja",
+      sourceSite: "scp-jp"
+    }),
+    `\n                    \n\n特に指定がない限り、このサイトのすべてのコンテンツは<a rel="license" href="http://creativecommons.org/licenses/by-sa/3.0/deed.ja">${japaneseAnchor}</a> の元で利用可能です。\n                `
+  )
+  assert.equal(
+    buildWikidotLicenseHtml({
+      licenseName: "Creative Commons Attribution-ShareAlike 3.0",
+      licenseUrl: "https://creativecommons.org/licenses/by-sa/3.0/",
+      locale: "ja",
+      sourceSite: "scpaiueouiuiuiui"
+    }),
+    '特に明記しない限り、このページのコンテンツは次のライセンスの下にあります: <a href="https://creativecommons.org/licenses/by-sa/3.0/">Creative Commons Attribution-ShareAlike 3.0 License</a>'
   )
 })
 

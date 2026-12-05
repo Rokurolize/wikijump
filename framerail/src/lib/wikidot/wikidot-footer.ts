@@ -176,6 +176,8 @@ const escapeHtml = (value: string | null | undefined): string => {
     .replaceAll('"', "&quot;")
 }
 
+const WIKIDOT_CC_BY_SA_30_JA = "クリエイティブ・コモンズ 表示 - 継承3.0ライセンス"
+
 export const formatWikidotLicenseName = (
   licenseName: string | null | undefined,
   locale: string | null | undefined = "en"
@@ -184,10 +186,11 @@ export const formatWikidotLicenseName = (
 
   if (!name) return "License"
 
+  const englishCcBySa30 = /^creative commons attribution-sharealike 3\.0$/i.test(name)
   if (isJapaneseWikidotLocale(locale)) {
-    if (/^creative commons attribution-sharealike 3\.0$/i.test(name)) {
-      return "クリエイティブ・コモンズ 表示 - 継承3.0ライセンス"
-    }
+    if (englishCcBySa30) return WIKIDOT_CC_BY_SA_30_JA
+  } else if (englishCcBySa30 || name === WIKIDOT_CC_BY_SA_30_JA) {
+    return "Creative Commons Attribution-ShareAlike 3.0 License"
   }
 
   return /license$/i.test(name) ? name : `${name} License`
