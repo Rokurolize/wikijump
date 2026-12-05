@@ -128,6 +128,23 @@ impl ParentService {
         }
     }
 
+    pub async fn record_parent_metadata_revision(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        child_reference: Reference<'_>,
+        parent_reference: Reference<'_>,
+        user_id: i64,
+    ) -> Result<crate::services::page_revision::CreatePageRevisionOutput> {
+        PageService::record_parent_metadata_revision(
+            ctx,
+            site_id,
+            child_reference,
+            parent_reference,
+            user_id,
+        )
+        .await
+    }
+
     async fn lock_pages(
         ctx: &ServiceContext<'_>,
         first_page_id: i64,

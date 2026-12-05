@@ -87,9 +87,8 @@ mod user_directory;
 mod wikidot_hosts;
 mod wikidot_user_resources;
 
-pub use self::ahead::{
-    RenderAheadPromotion, RenderAheadService, RenderAheadSettings, RenderAheadSummary,
-};
+pub use self::ahead::{RenderAheadPromotion, RenderAheadSummary};
+pub(crate) use self::ahead::{RenderAheadService, RenderAheadSettings};
 pub(crate) use self::authorized_page_selector::AuthorizedPageSelector;
 pub(crate) use self::corpus::{
     CorpusRenderFinalizerService, CorpusRenderInventoryService, RenderFinalizerSettings,
@@ -139,9 +138,6 @@ pub(crate) use self::service::localized_runtime_module_label;
 pub(crate) use self::service::{
     CorpusReplayExpandedWikitext, CorpusReplayPreparationStage,
 };
-pub(crate) use self::site_changes::{
-    SiteChangesLoad, wikidot_site_changes_empty_response,
-};
 pub use self::site_changes::{
     WikidotSiteChangesFilter, WikidotSiteChangesModuleRequest,
     WikidotSiteChangesModuleResponse,
@@ -166,3 +162,166 @@ pub use self::url_arguments::{
     wikitext_requires_runtime_render,
 };
 pub use self::user_directory::WikidotMembersListModuleResponse;
+
+pub fn decode_compiled_styles(input: &str) -> serde_json::Result<Vec<String>> {
+    compiled_styles::decode(input).map(|compiled| compiled.styles)
+}
+
+#[derive(Debug)]
+pub struct RenderRuntimeActionOutput {
+    pub body: serde_json::Value,
+    pub success: bool,
+    serialized_body: String,
+}
+
+impl RenderRuntimeActionOutput {
+    pub fn serialized_body(&self) -> &str {
+        &self.serialized_body
+    }
+
+    fn new<T: serde::Serialize>(
+        summary: T,
+        success: bool,
+        message: &'static str,
+    ) -> crate::error::prelude::Result<Self> {
+        use crate::error::prelude::{Error, ErrorType, ResultExt};
+
+        let make_error = || Error::new(message, ErrorType::Render);
+        let serialized_body = serde_json::to_string(&summary).or_raise(make_error)?;
+        let body = serde_json::from_str(&serialized_body).or_raise(make_error)?;
+        Ok(Self {
+            body,
+            success,
+            serialized_body,
+        })
+    }
+}
+
+pub async fn promote_render_ahead_output(
+    state: &crate::runtime::ServerState,
+    page_ids: Option<&[i64]>,
+) -> crate::error::prelude::Result<RenderAheadPromotion> {
+    RenderAheadService::promote(state, page_ids).await
+}
+
+#[derive(Debug)]
+pub struct RenderAheadRuntimeAction {
+    settings: RenderAheadSettings,
+}
+
+impl RenderAheadRuntimeAction {
+    pub fn from_env() -> crate::error::prelude::Result<Self> {
+        Ok(Self {
+            settings: RenderAheadSettings::from_env()?,
+        })
+    }
+
+    pub fn from_getter(
+        get_setting: impl FnMut(&str) -> Option<String>,
+    ) -> crate::error::prelude::Result<Self> {
+        Ok(Self {
+            settings: RenderAheadSettings::from_getter(get_setting)?,
+        })
+    }
+
+    pub async fn run(
+        self,
+        state: &crate::runtime::ServerState,
+    ) -> crate::error::prelude::Result<RenderRuntimeActionOutput> {
+        let summary = RenderAheadService::run(state, self.settings).await?;
+        RenderRuntimeActionOutput::new(
+            summary,
+            true,
+            "failed to serialize render-ahead summary",
+        )
+    }
+}
+
+#[derive(Debug)]
+pub struct CorpusRenderFinalizerRuntimeAction {
+    settings: RenderFinalizerSettings,
+}
+
+impl CorpusRenderFinalizerRuntimeAction {
+    pub fn from_env() -> crate::error::prelude::Result<Self> {
+        Ok(Self {
+            settings: RenderFinalizerSettings::from_env()?,
+        })
+    }
+
+    pub fn from_getter(
+        get_setting: impl FnMut(&str) -> Option<String>,
+    ) -> crate::error::prelude::Result<Self> {
+        Ok(Self {
+            settings: RenderFinalizerSettings::from_getter(get_setting)?,
+        })
+    }
+
+    pub async fn run(
+        self,
+        state: &crate::runtime::ServerState,
+    ) -> crate::error::prelude::Result<RenderRuntimeActionOutput> {
+        let summary = CorpusRenderFinalizerService::run(state, self.settings).await?;
+        RenderRuntimeActionOutput::new(
+            summary,
+            true,
+            "failed to serialize render-finalize summary",
+        )
+    }
+}
+
+#[derive(Debug)]
+pub struct CorpusRenderInventoryRuntimeAction {
+    settings: RenderInventorySettings,
+}
+
+impl CorpusRenderInventoryRuntimeAction {
+    pub fn from_env() -> crate::error::prelude::Result<Self> {
+        Ok(Self {
+            settings: RenderInventorySettings::from_env()?,
+        })
+    }
+
+    pub async fn run(
+        self,
+        state: &crate::runtime::ServerState,
+    ) -> crate::error::prelude::Result<RenderRuntimeActionOutput> {
+        let summary = CorpusRenderInventoryService::run(state, self.settings).await?;
+        let success = summary.passed();
+        RenderRuntimeActionOutput::new(
+            summary,
+            success,
+            "failed to serialize render-inventory summary",
+        )
+    }
+}
+
+#[derive(Debug)]
+pub struct RenderReplayRuntimeAction {
+    settings: RenderReplaySettings,
+}
+
+impl RenderReplayRuntimeAction {
+    pub fn from_env() -> crate::error::prelude::Result<Self> {
+        Ok(Self {
+            settings: RenderReplaySettings::from_env()?,
+        })
+    }
+
+    pub async fn run(
+        self,
+        state: &crate::runtime::ServerState,
+    ) -> crate::error::prelude::Result<RenderRuntimeActionOutput> {
+        let summary = RenderReplayService::run(state, self.settings).await?;
+        let success = summary.gate_passed();
+        RenderRuntimeActionOutput::new(
+            summary,
+            success,
+            "failed to serialize render-replay summary",
+        )
+    }
+}
+
+pub fn run_render_replay_worker_action() -> i32 {
+    run_worker_action()
+}

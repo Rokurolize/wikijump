@@ -41,6 +41,10 @@ use unicode_normalization::is_nfkc;
 pub struct EmailService;
 
 impl EmailService {
+    pub fn is_well_formed_address(email: &str) -> bool {
+        is_well_formed_email(email)
+    }
+
     pub async fn validate(
         ctx: &ServiceContext<'_>,
         email: &str,

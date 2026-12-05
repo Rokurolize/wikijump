@@ -142,6 +142,15 @@ pub(crate) enum PostCommitAction {
     },
 }
 
+#[derive(Debug)]
+pub struct PostCommitActions(pub(crate) Vec<PostCommitAction>);
+
+impl PostCommitActions {
+    pub(crate) fn into_vec(self) -> Vec<PostCommitAction> {
+        self.0
+    }
+}
+
 impl PostCommitAction {
     pub(crate) fn delete_text_block_objects(filenames: Vec<String>) -> Option<Self> {
         if filenames.is_empty() {
@@ -256,12 +265,12 @@ impl<'txn> ServiceContext<'txn> {
         self.transaction
     }
 
-    pub(crate) fn commit_expected_authentication_rejection(&self) {
+    pub fn commit_expected_authentication_rejection(&self) {
         self.commit_authentication_rejection
             .store(true, Ordering::Relaxed);
     }
 
-    pub(crate) fn should_commit_authentication_rejection(&self) -> bool {
+    pub fn should_commit_authentication_rejection(&self) -> bool {
         self.commit_authentication_rejection.load(Ordering::Relaxed)
     }
 
@@ -601,7 +610,11 @@ impl<'txn> ServiceContext<'txn> {
         cleanup_uploaded_text_blocks(&self.state.s3_tblocks_bucket, &filenames).await;
     }
 
-    pub(crate) fn drain_post_commit_actions(&self) -> Result<Vec<PostCommitAction>> {
+    pub fn drain_post_commit_actions(&self) -> Result<PostCommitActions> {
+        Ok(PostCommitActions(self.drain_post_commit_actions_vec()?))
+    }
+
+    pub(crate) fn drain_post_commit_actions_vec(&self) -> Result<Vec<PostCommitAction>> {
         let mut actions = self.post_commit_actions.lock().map_err(|_| {
             Error::new(
                 "failed to drain queued post-commit actions",
@@ -643,13 +656,13 @@ impl<'txn> ServiceContext<'txn> {
         }
     }
 
-    pub(crate) async fn run_post_commit_actions_for_state(
+    pub async fn run_post_commit_actions_for_state(
         state: &ServerState,
-        actions: Vec<PostCommitAction>,
+        actions: PostCommitActions,
     ) -> Result<()> {
         Self::run_post_commit_actions_with_rerender_trust(
             state,
-            actions,
+            actions.into_vec(),
             PostCommitRerenderTrust::Public,
         )
         .await
@@ -657,11 +670,11 @@ impl<'txn> ServiceContext<'txn> {
 
     pub(crate) async fn run_post_commit_actions_for_corpus_finalizer(
         state: &ServerState,
-        actions: Vec<PostCommitAction>,
+        actions: PostCommitActions,
     ) -> Result<()> {
         Self::run_post_commit_actions_with_rerender_trust(
             state,
-            actions,
+            actions.into_vec(),
             PostCommitRerenderTrust::CorpusFinalizer,
         )
         .await
@@ -734,7 +747,7 @@ impl<'txn> ServiceContext<'txn> {
                         }
                         .or_raise(make_error)?;
                         let followups =
-                            ctx.drain_post_commit_actions().or_raise(make_error)?;
+                            ctx.drain_post_commit_actions_vec().or_raise(make_error)?;
                         transaction.commit().await.or_raise(make_error)?;
                         actions.extend(followups);
                         Ok(())

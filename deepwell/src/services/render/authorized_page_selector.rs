@@ -5,6 +5,7 @@ use crate::models::page::Model as PageModel;
 use crate::services::ServiceContext;
 use crate::services::page::PageService;
 use crate::services::permission::PermissionService;
+use crate::services::render::service::RenderService;
 use crate::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
 use crate::types::Reference;
 
@@ -13,6 +14,19 @@ pub(crate) struct AuthorizedPageSelector<'a, 'ctx> {
     viewer_user_id: Option<i64>,
     decisions: BTreeMap<(i64, i64, i64), bool>,
     category_permissions: BTreeMap<(i64, Option<i64>), bool>,
+}
+
+impl RenderService {
+    pub async fn resolve_viewable_page_models(
+        ctx: &ServiceContext<'_>,
+        viewer_user_id: Option<i64>,
+        site_id: i64,
+        references: &[Reference<'_>],
+    ) -> Result<Vec<PageModel>> {
+        AuthorizedPageSelector::new(ctx, viewer_user_id)
+            .resolve_models(site_id, references)
+            .await
+    }
 }
 
 impl<'a, 'ctx> AuthorizedPageSelector<'a, 'ctx> {

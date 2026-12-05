@@ -23,8 +23,10 @@ use super::structs::{
     CountVoteHistory, CreateVote, GetVote, GetVoteHistory, VoteHistoryKind,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::models::page::Model as PageModel;
 use crate::models::page_vote::{self, Entity as PageVote, Model as PageVoteModel};
 use crate::services::ServiceContext;
+use crate::types::{PageId, RerenderDepth};
 use crate::utils::now;
 use pastey::paste;
 use sea_orm::sea_query::Expr;
@@ -40,6 +42,11 @@ const CURRENT_PAGE_VOTE_QUERY_LIMIT: u64 = MAX_CURRENT_PAGE_VOTES as u64 + 1;
 pub struct VoteService;
 
 impl VoteService {
+    pub fn defer_page_refresh(ctx: &ServiceContext<'_>, page: &PageModel) -> Result<()> {
+        ctx.defer_public_content_cache_invalidate_site(page.site_id)?;
+        ctx.defer_rerender_page(PageId::from_page_model(page), RerenderDepth::default())
+    }
+
     pub async fn get_current_page_votes(
         ctx: &ServiceContext<'_>,
         page_id: i64,

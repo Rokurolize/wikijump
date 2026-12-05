@@ -132,14 +132,14 @@ impl FreshRenderOutput {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct ParsedPageRevisionHiddenFields {
-    pub(crate) wikitext: bool,
-    pub(crate) compiled: bool,
-    pub(crate) comments: bool,
-    pub(crate) title: bool,
-    pub(crate) alt_title: bool,
-    pub(crate) slug: bool,
-    pub(crate) tags: bool,
+pub struct ParsedPageRevisionHiddenFields {
+    pub wikitext: bool,
+    pub compiled: bool,
+    pub comments: bool,
+    pub title: bool,
+    pub alt_title: bool,
+    pub slug: bool,
+    pub tags: bool,
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -503,7 +503,7 @@ async fn apply_revision_outdating(
 }
 
 impl PageRevisionService {
-    pub(crate) fn parse_hidden_fields(
+    pub fn parse_hidden_fields(
         hidden: &[String],
     ) -> Result<ParsedPageRevisionHiddenFields> {
         let mut parsed = ParsedPageRevisionHiddenFields::default();

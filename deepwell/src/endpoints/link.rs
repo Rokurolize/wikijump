@@ -26,7 +26,7 @@ use crate::services::link::{
     GetLinksToMissing, GetLinksToMissingOutput, GetLinksToOutput,
 };
 use crate::services::permission::PermissionService;
-use crate::services::render::AuthorizedPageSelector;
+use crate::services::render::RenderService;
 use crate::types::Reference;
 use std::collections::HashSet;
 
@@ -79,16 +79,19 @@ async fn viewable_counterpart_ids(
         return Ok(HashSet::new());
     }
 
-    let mut selector = AuthorizedPageSelector::new(ctx, ctx.request().user_id);
-    let pages = selector
-        .resolve_models(site_id, &references)
-        .await
-        .or_raise(|| {
-            Error::new(
-                "failed to filter viewable link pages",
-                ErrorType::Permission,
-            )
-        })?;
+    let pages = RenderService::resolve_viewable_page_models(
+        ctx,
+        ctx.request().user_id,
+        site_id,
+        &references,
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to filter viewable link pages",
+            ErrorType::Permission,
+        )
+    })?;
     Ok(pages.into_iter().map(|page| page.page_id).collect())
 }
 

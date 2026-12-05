@@ -208,7 +208,7 @@ impl SettingsTransferService {
         match apply_result {
             Ok(()) => {
                 let post_commit_actions = nested_ctx
-                    .drain_post_commit_actions()
+                    .drain_post_commit_actions_vec()
                     .or_raise(make_error)?;
                 nested.commit().await.or_raise(make_error)?;
                 ctx.absorb_post_commit_actions(post_commit_actions)

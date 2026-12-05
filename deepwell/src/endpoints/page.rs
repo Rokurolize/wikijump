@@ -57,13 +57,12 @@ use crate::services::page_query::PageQueryService;
 use crate::services::page_revision::RerenderType;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::render::{
-    AnonymousViewer, LegacyActionRegistry, LegacyBrowserAction, SiteChangesLoad,
-    WikidotForumFeedKind, WikidotForumFeedOutput, WikidotForumFeedScope,
-    WikidotForumModuleRequest, WikidotForumModuleResponse, WikidotListPagesFeedInput,
-    WikidotListPagesFeedOutput, WikidotMembersListModuleResponse,
-    WikidotSiteChangesFeedOutput, WikidotSiteChangesFilter,
-    WikidotSiteChangesModuleRequest, WikidotSiteChangesModuleResponse,
-    WikidotSitemapOutput, wikidot_site_changes_empty_response,
+    AnonymousViewer, LegacyActionRegistry, LegacyBrowserAction, WikidotForumFeedKind,
+    WikidotForumFeedOutput, WikidotForumFeedScope, WikidotForumModuleRequest,
+    WikidotForumModuleResponse, WikidotListPagesFeedInput, WikidotListPagesFeedOutput,
+    WikidotMembersListModuleResponse, WikidotSiteChangesFeedOutput,
+    WikidotSiteChangesFilter, WikidotSiteChangesModuleRequest,
+    WikidotSiteChangesModuleResponse, WikidotSitemapOutput,
 };
 use crate::services::settings::PageRatingVisibility;
 use crate::services::{
@@ -468,7 +467,7 @@ pub async fn wikidot_site_changes_module(
                 return Ok(not_ok());
             }
             let SiteChangesBrowserPerpage::Rows(rows_per_page) = perpage else {
-                return Ok(wikidot_site_changes_empty_response());
+                return Ok(WikidotSiteChangesModuleResponse::empty());
             };
             (rows_per_page, category_id, filter)
         }
@@ -515,8 +514,8 @@ pub async fn wikidot_site_changes_module(
         )
     })?;
     match outcome {
-        SiteChangesLoad::Complete(response) => Ok(response),
-        SiteChangesLoad::Saturated => Ok(not_ok()),
+        Some(response) => Ok(response),
+        None => Ok(not_ok()),
     }
 }
 
@@ -1997,7 +1996,7 @@ mod tests {
         require_matching_mutation_actor, site_changes_browser_perpage,
     };
     use crate::error::ErrorType;
-    use crate::services::render::wikidot_site_changes_empty_response;
+    use crate::services::render::WikidotSiteChangesModuleResponse;
 
     #[test]
     fn page_mutation_requires_matching_request_and_attribution_actors() {
@@ -2057,7 +2056,7 @@ mod tests {
                 Some(SiteChangesBrowserPerpage::Empty)
             );
         }
-        let response = wikidot_site_changes_empty_response();
+        let response = WikidotSiteChangesModuleResponse::empty();
         assert_eq!(response.status, "ok");
         assert_eq!(response.body, "Sorry, no revisions matching your criteria.");
     }

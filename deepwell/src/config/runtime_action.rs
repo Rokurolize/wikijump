@@ -20,12 +20,8 @@
 
 use super::{Config, SetupConfig};
 use crate::services::render::{
-    CorpusRenderFinalizerService, CorpusRenderInventoryService, RenderFinalizerSettings,
-    RenderInventorySettings,
-};
-use crate::services::render::{
-    RenderAheadService, RenderAheadSettings, RenderReplayService, RenderReplaySettings,
-    run_worker_action,
+    CorpusRenderFinalizerRuntimeAction, CorpusRenderInventoryRuntimeAction,
+    RenderAheadRuntimeAction, RenderReplayRuntimeAction, run_render_replay_worker_action,
 };
 use crate::{api, database};
 use std::path::PathBuf;
@@ -43,7 +39,7 @@ pub async fn run_runtime_action() {
         "render-ahead" => run_render_ahead().await,
         "render-inventory" => run_render_inventory().await,
         "render-replay" => run_render_replay().await,
-        "render-replay-worker" => run_worker_action(),
+        "render-replay-worker" => run_render_replay_worker_action(),
         _ => {
             eprintln!("Unknown runtime action: {action_name}");
             process::exit(1);
@@ -102,15 +98,15 @@ async fn run_seeder() -> i32 {
 }
 
 async fn run_render_ahead() -> i32 {
-    let settings = match RenderAheadSettings::from_env() {
-        Ok(settings) => settings,
+    let action = match RenderAheadRuntimeAction::from_env() {
+        Ok(action) => action,
         Err(error) => {
             eprintln!("{error:?}");
             return 1;
         }
     };
-
     let SetupConfig { secrets, config } = SetupConfig::load_only();
+
     let app_state = match api::build_server_state_without_workers(config, secrets).await {
         Ok(app_state) => app_state,
         Err(error) => {
@@ -119,17 +115,11 @@ async fn run_render_ahead() -> i32 {
         }
     };
 
-    match RenderAheadService::run(&app_state, settings).await {
-        Ok(summary) => match serde_json::to_string(&summary) {
-            Ok(json) => {
-                println!("{json}");
-                0
-            }
-            Err(error) => {
-                eprintln!("{error:?}");
-                1
-            }
-        },
+    match action.run(&app_state).await {
+        Ok(output) => {
+            println!("{}", output.serialized_body());
+            0
+        }
         Err(error) => {
             eprintln!("{error:?}");
             1
@@ -138,15 +128,15 @@ async fn run_render_ahead() -> i32 {
 }
 
 async fn run_render_finalize() -> i32 {
-    let settings = match RenderFinalizerSettings::from_env() {
-        Ok(settings) => settings,
+    let action = match CorpusRenderFinalizerRuntimeAction::from_env() {
+        Ok(action) => action,
         Err(error) => {
             eprintln!("{error:?}");
             return 1;
         }
     };
-
     let SetupConfig { secrets, config } = SetupConfig::load_only();
+
     let app_state = match api::build_server_state_without_workers(config, secrets).await {
         Ok(app_state) => app_state,
         Err(error) => {
@@ -155,17 +145,11 @@ async fn run_render_finalize() -> i32 {
         }
     };
 
-    match CorpusRenderFinalizerService::run(&app_state, settings).await {
-        Ok(summary) => match serde_json::to_string(&summary) {
-            Ok(json) => {
-                println!("{json}");
-                0
-            }
-            Err(error) => {
-                eprintln!("{error:?}");
-                1
-            }
-        },
+    match action.run(&app_state).await {
+        Ok(output) => {
+            println!("{}", output.serialized_body());
+            0
+        }
         Err(error) => {
             eprintln!("{error:?}");
             1
@@ -174,15 +158,15 @@ async fn run_render_finalize() -> i32 {
 }
 
 async fn run_render_inventory() -> i32 {
-    let settings = match RenderInventorySettings::from_env() {
-        Ok(settings) => settings,
+    let action = match CorpusRenderInventoryRuntimeAction::from_env() {
+        Ok(action) => action,
         Err(error) => {
             eprintln!("{error:?}");
             return 1;
         }
     };
-
     let SetupConfig { secrets, config } = SetupConfig::load_only();
+
     let app_state = match api::build_server_state_without_workers(config, secrets).await {
         Ok(app_state) => app_state,
         Err(error) => {
@@ -191,17 +175,11 @@ async fn run_render_inventory() -> i32 {
         }
     };
 
-    match CorpusRenderInventoryService::run(&app_state, settings).await {
-        Ok(summary) => match serde_json::to_string(&summary) {
-            Ok(json) => {
-                println!("{json}");
-                if summary.passed() { 0 } else { 2 }
-            }
-            Err(error) => {
-                eprintln!("{error:?}");
-                1
-            }
-        },
+    match action.run(&app_state).await {
+        Ok(output) => {
+            println!("{}", output.serialized_body());
+            if output.success { 0 } else { 2 }
+        }
         Err(error) => {
             eprintln!("{error:?}");
             1
@@ -210,15 +188,15 @@ async fn run_render_inventory() -> i32 {
 }
 
 async fn run_render_replay() -> i32 {
-    let settings = match RenderReplaySettings::from_env() {
-        Ok(settings) => settings,
+    let action = match RenderReplayRuntimeAction::from_env() {
+        Ok(action) => action,
         Err(error) => {
             eprintln!("{error:?}");
             return 1;
         }
     };
-
     let SetupConfig { secrets, config } = SetupConfig::load_only();
+
     let app_state = match api::build_server_state_without_workers(config, secrets).await {
         Ok(app_state) => app_state,
         Err(error) => {
@@ -227,17 +205,11 @@ async fn run_render_replay() -> i32 {
         }
     };
 
-    match RenderReplayService::run(&app_state, settings).await {
-        Ok(summary) => match serde_json::to_string(&summary) {
-            Ok(json) => {
-                println!("{json}");
-                if summary.gate_passed() { 0 } else { 1 }
-            }
-            Err(error) => {
-                eprintln!("{error:?}");
-                1
-            }
-        },
+    match action.run(&app_state).await {
+        Ok(output) => {
+            println!("{}", output.serialized_body());
+            if output.success { 0 } else { 1 }
+        }
         Err(error) => {
             eprintln!("{error:?}");
             1
