@@ -461,6 +461,159 @@ async fn imported_wikidot_recipient_is_addressable_without_local_activation() {
 }
 
 #[tokio::test]
+async fn imported_wikidot_same_name_slug_collision_is_addressed_by_id_without_confusion()
+{
+    const IMPORTED_USER_A_ID: i32 = 700_201;
+    const IMPORTED_USER_B_ID: i32 = 700_202;
+    const COLLIDING_NAME: &str = "Imported Collision";
+    const COLLIDING_SLUG: &str = "imported-collision";
+
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    insert_imported_user(
+        &runner,
+        IMPORTED_USER_A_ID,
+        COLLIDING_NAME,
+        COLLIDING_SLUG,
+        false,
+    )
+    .await;
+    insert_imported_user(
+        &runner,
+        IMPORTED_USER_B_ID,
+        COLLIDING_NAME,
+        COLLIDING_SLUG,
+        false,
+    )
+    .await;
+    let imported_a = i64::from(IMPORTED_USER_A_ID);
+    let imported_b = i64::from(IMPORTED_USER_B_ID);
+
+    for user_id in [imported_a, imported_b] {
+        assert!(
+            UserService::get_real_optional(runner.context(), Reference::Id(user_id))
+                .await
+                .expect("real-user lookup should succeed")
+                .is_none(),
+            "colliding imported identities must start as Wikidot-only rows",
+        );
+    }
+
+    let resolved_a =
+        UserService::get_optional(runner.context(), Reference::Id(imported_a))
+            .await
+            .expect("ID lookup for imported identity A should succeed")
+            .expect("imported identity A should resolve by ID");
+    let resolved_b =
+        UserService::get_optional(runner.context(), Reference::Id(imported_b))
+            .await
+            .expect("ID lookup for imported identity B should succeed")
+            .expect("imported identity B should resolve by ID");
+    assert_eq!(resolved_a.user_id(), imported_a);
+    assert_eq!(resolved_b.user_id(), imported_b);
+    assert_eq!(resolved_a.slug().as_deref(), Some(COLLIDING_SLUG));
+    assert_eq!(resolved_b.slug().as_deref(), Some(COLLIDING_SLUG));
+
+    let draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params_for_recipient(
+            imported_a,
+            "Imported collision",
+            "Message to one imported identity in a same-name slug collision",
+        ),
+    );
+    let record = run_endpoint!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+
+    for user_id in [imported_a, imported_b] {
+        assert!(
+            UserService::get_real_optional(runner.context(), Reference::Id(user_id))
+                .await
+                .expect("real-user lookup should succeed after send")
+                .is_none(),
+            "message delivery must not activate either colliding imported identity",
+        );
+    }
+
+    let recipient_rows = MessageRecipientTable::find()
+        .filter(message_recipient::Column::RecordId.eq(&record.external_id))
+        .all(runner.context().transaction())
+        .await
+        .expect("message recipient rows should load");
+    assert_eq!(recipient_rows.len(), 1);
+    assert_eq!(recipient_rows[0].recipient_id, imported_a);
+    assert_eq!(
+        recipient_rows[0].recipient_type,
+        MessageRecipientType::Regular
+    );
+
+    let colliding_recipient_rows = MessageRecipientTable::find()
+        .filter(message_recipient::Column::RecipientId.eq(imported_b))
+        .all(runner.context().transaction())
+        .await
+        .expect("colliding recipient rows should load");
+    assert!(
+        colliding_recipient_rows.is_empty(),
+        "the colliding imported identity must not receive the message",
+    );
+
+    let selected_message =
+        MessageService::get_message(runner.context(), &record.external_id, imported_a)
+            .await
+            .expect("the selected imported recipient should have an inbox row");
+    assert!(selected_message.flag_inbox);
+    assert!(!selected_message.flag_outbox);
+    assert!(!selected_message.flag_self);
+
+    let colliding_message = MessageService::get_message_optional(
+        runner.context(),
+        &record.external_id,
+        imported_b,
+    )
+    .await
+    .expect("colliding recipient message lookup should succeed");
+    assert!(
+        colliding_message.is_none(),
+        "the colliding imported identity must not get a mailbox row",
+    );
+
+    let sent =
+        run_endpoint!(runner, message_sent_list, json!({"offset": 0, "limit": 10}),);
+    let sent_message = sent
+        .messages
+        .iter()
+        .find(|message| message.record_id == record.external_id)
+        .expect("sender should see the colliding-imported-recipient message");
+    assert_eq!(sent_message.recipients.len(), 1);
+    assert_eq!(sent_message.recipients[0].user_id, imported_a);
+    assert_eq!(
+        sent_message.recipients[0].user_name.as_deref(),
+        Some(COLLIDING_NAME),
+    );
+    assert_eq!(
+        sent_message.recipients[0].user_slug.as_deref(),
+        Some(COLLIDING_SLUG),
+    );
+
+    let slug_lookup = UserService::get_optional(
+        runner.context(),
+        Reference::Slug(COLLIDING_SLUG.into()),
+    )
+    .await;
+    assert!(
+        slug_lookup.is_err(),
+        "colliding imported slugs must fail closed rather than resolving to either identity",
+    );
+}
+
+#[tokio::test]
 async fn wikidot_sentinel_recipients_fail_closed_before_draft_and_send_side_effects() {
     let mut runner = TestRunner::setup().await;
     runner.set_request_context(RequestContext {
