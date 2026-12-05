@@ -24,6 +24,7 @@ use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::models::session::{self, Entity as Session, Model as SessionModel};
 use crate::models::user::{Entity as User, Model as UserModel};
 use crate::services::ServiceContext;
+use crate::services::user::UserService;
 use crate::utils::assert_is_csprng;
 use crate::utils::now;
 use rand::distr::{Alphanumeric, SampleString};
@@ -134,14 +135,6 @@ impl SessionService {
 
         let txn = ctx.transaction();
         let config = ctx.config();
-        let token = Self::new_token(config);
-        let now = now();
-        let expiry = if restricted {
-            now + config.restricted_session_duration
-        } else {
-            now + config.normal_session_duration
-        };
-
         let make_error = || {
             Error::new(
                 format!(
@@ -150,6 +143,26 @@ impl SessionService {
                 ),
                 ErrorType::CreateSession,
             )
+        };
+
+        let user = User::find_by_id(user_id)
+            .one(txn)
+            .await
+            .or_raise(make_error)?
+            .ok_or_raise(|| {
+                Error::new(
+                    format!("cannot create session for missing user ID {user_id}"),
+                    ErrorType::UserNotFound,
+                )
+            })?;
+        UserService::ensure_verified_for_authenticated_session(&user)?;
+
+        let token = Self::new_token(config);
+        let now = now();
+        let expiry = if restricted {
+            now + config.restricted_session_duration
+        } else {
+            now + config.normal_session_duration
         };
 
         let model = session::ActiveModel {
@@ -294,7 +307,24 @@ impl SessionService {
                     Error::new("failed to look up session by token", ErrorType::Session)
                 })?;
 
-        Ok(session)
+        let Some(session) = session else {
+            return Ok(None);
+        };
+
+        let user = User::find_by_id(session.user_id)
+            .one(txn)
+            .await
+            .or_raise(|| {
+                Error::new("failed to look up session owner", ErrorType::Session)
+            })?;
+        let Some(user) = user else {
+            return Ok(None);
+        };
+        if UserService::ensure_verified_for_authenticated_session(&user).is_err() {
+            return Ok(None);
+        }
+
+        Ok(Some(session))
     }
 
     pub async fn get_user_for_mfa_attempt(
@@ -302,7 +332,12 @@ impl SessionService {
         session_token: &str,
     ) -> Result<Option<UserModel>> {
         let locked = LockedMfaAttempt::lock(ctx, session_token).await?;
-        Ok(locked.map(LockedMfaAttempt::into_user))
+        let Some(locked) = locked else {
+            return Ok(None);
+        };
+
+        UserService::ensure_verified_for_authenticated_session(locked.user())?;
+        Ok(Some(locked.into_user()))
     }
 
     pub async fn record_failed_mfa_attempt(
@@ -375,7 +410,10 @@ impl SessionService {
             .or_raise(make_error)?;
 
         match user_opt {
-            Some(user) => Ok(user),
+            Some(user) => {
+                UserService::ensure_verified_for_authenticated_session(&user)?;
+                Ok(user)
+            }
             None => bail!(Error::new(
                 "cannot get user associated with session token, user does not exist",
                 ErrorType::UserNotFound
@@ -507,6 +545,18 @@ impl SessionService {
                 }
             ));
         }
+
+        let user = User::find_by_id(user_id)
+            .one(ctx.transaction())
+            .await
+            .or_raise(make_error)?
+            .ok_or_raise(|| {
+                Error::new(
+                    format!("cannot renew session for missing user ID {user_id}"),
+                    ErrorType::UserNotFound,
+                )
+            })?;
+        UserService::ensure_verified_for_authenticated_session(&user)?;
 
         let (result1, session_token_result) = join!(
             Self::invalidate(ctx, old_session_token),
