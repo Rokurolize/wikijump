@@ -368,7 +368,7 @@ impl SiteService {
             locale: Set(locale.clone()),
             access_policy: Set(access_policy),
             membership_by_application: Set(access_policy != AccessPolicy::Open),
-            ban_search_enabled: Set(true),
+            ban_search_enabled: Set(false),
             forum_enabled: Set(true),
             mailto_enabled: Set(true),
             forum_signatures_enabled: Set(true),

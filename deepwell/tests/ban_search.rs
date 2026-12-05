@@ -27,7 +27,9 @@ use deepwell::constants::ADMIN_USER_ID;
 use deepwell::error::prelude::*;
 use deepwell::models::audit_log::{self, Entity as AuditLog};
 use deepwell::services::RequestContext;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Statement,
+};
 use serde_json::json;
 
 fn admin_context(runner: &mut TestRunner) {
@@ -63,6 +65,29 @@ async fn create_site(runner: &mut TestRunner, run_id: &str) -> i64 {
         }),
     )
     .site_id
+}
+
+async fn set_ban_search_enabled(runner: &mut TestRunner, site_id: i64, enabled: bool) {
+    admin_context(runner);
+    let site = run_endpoint!(
+        runner,
+        site_get,
+        json!({
+            "site": site_id,
+        }),
+    )
+    .expect("created site should load");
+    run_endpoint!(
+        runner,
+        site_update,
+        json!({
+            "site": site_id,
+            "user_id": ADMIN_USER_ID,
+            "expected_settings_revision": site.site.settings_revision,
+            "ban_search_enabled": enabled,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
 }
 
 async fn create_user(
@@ -118,10 +143,72 @@ async fn lookup(
 }
 
 #[tokio::test]
+async fn ban_search_defaults_off_and_explicit_optin_enables_exact_lookup() {
+    let mut runner = TestRunner::setup().await;
+    let run_id = cuid();
+    let site_id = create_site(&mut runner, &run_id).await;
+    let (target_id, target_slug) = create_user(&mut runner, &run_id, "target").await;
+    let (viewer_id, _) = create_user(&mut runner, &run_id, "viewer").await;
+    run_endpoint!(
+        runner,
+        site_ban_set,
+        json!({
+            "site_id": site_id,
+            "user_id": target_id,
+            "metadata": {
+                "banned_until": null,
+                "public_reason": "opt-in public copy",
+                "private_reason": "opt-in PRIVATE_MUST_NOT_LEAK",
+            },
+            "created_by": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let site = run_endpoint!(
+        runner,
+        site_get,
+        json!({
+            "site": site_id,
+        }),
+    )
+    .expect("created site should load");
+    assert!(!site.site.ban_search_enabled);
+    assert!(!site.settings.ban_search_enabled);
+
+    let column_default_row = runner
+        .context()
+        .transaction()
+        .query_one_raw(Statement::from_string(
+            runner.context().transaction().get_database_backend(),
+            "SELECT column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'site' AND column_name = 'ban_search_enabled'",
+        ))
+        .await
+        .expect("site ban-search default query should succeed")
+        .expect("site ban-search column should exist");
+    let column_default: String = column_default_row
+        .try_get("", "column_default")
+        .expect("site ban-search column default should be readable");
+    assert_eq!(column_default, "false");
+
+    let (outcome, reason) =
+        lookup_as(&mut runner, viewer_id, site_id, &target_slug).await;
+    assert_eq!(outcome, "unavailable");
+    assert_eq!(reason, None);
+
+    set_ban_search_enabled(&mut runner, site_id, true).await;
+    let (outcome, reason) =
+        lookup_as(&mut runner, viewer_id, site_id, &target_slug).await;
+    assert_eq!(outcome, "banned");
+    assert_eq!(reason.as_deref(), Some("opt-in public copy"));
+}
+
+#[tokio::test]
 async fn ban_search_reports_one_member_guest_or_banned_user() {
     let mut runner = TestRunner::setup().await;
     let run_id = cuid();
     let site_id = create_site(&mut runner, &run_id).await;
+    set_ban_search_enabled(&mut runner, site_id, true).await;
     let (member_id, member_slug) = create_user(&mut runner, &run_id, "member").await;
     let (banned_id, banned_slug) = create_user(&mut runner, &run_id, "banned").await;
     let (_, guest_slug) = create_user(&mut runner, &run_id, "guest").await;
@@ -147,7 +234,7 @@ async fn ban_search_reports_one_member_guest_or_banned_user() {
             "site_id": site_id,
             "user_id": banned_id,
             "metadata": {
-                "banned_until": null,
+                "banned_until": "2999-01-01",
                 "public_reason": "public transparency copy",
                 "private_reason": "PRIVATE_MUST_NOT_LEAK",
             },
@@ -190,11 +277,15 @@ async fn ban_search_reports_one_member_guest_or_banned_user() {
         json!({"site_id": site_id, "user_id": banned_id}),
     )
     .expect("the subject should see their public ban detail");
+    let self_wire = serde_json::to_value(&self_view)
+        .expect("the self-view response should serialize as RPC output");
+    let self_metadata = &self_wire["metadata"];
+    assert_eq!(self_metadata["banned_until"], json!("2999-01-01"));
     assert_eq!(
-        self_view.metadata["public_reason"],
+        self_metadata["public_reason"],
         json!("public transparency copy")
     );
-    assert_eq!(self_view.metadata["private_reason"], json!(""));
+    assert_eq!(self_metadata["private_reason"], json!(""));
 
     runner.set_request_context(RequestContext {
         user_id: Some(unrelated_id),
