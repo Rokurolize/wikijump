@@ -9,9 +9,9 @@
  * Forum document titles measured the same day on scp-wiki are separate
  * phrases. Start and hidden are `Forum Categories - {site}`. An existing
  * category is `Forum Category - {site} {category title}` (site name, then
- * one space, then the stored category name). A missing category is
- * `Forum Category - {site}`. An existing thread is `{thread title} - {site}`.
- * A missing thread is `Thread - {site}`.
+ * one space, then the stored category name). A missing category is `Forum
+ * Category - {site}`. An existing thread is `{thread title} - {site}`. A
+ * missing thread is `Thread - {site}`.
  */
 export const ASSEMBLED_PAGE_DOCUMENT_TITLE_ROUTES = new Set([
   "/(app)",
