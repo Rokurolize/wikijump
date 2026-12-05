@@ -25,6 +25,7 @@ import {
   normalizeActionError,
   requireActionSession
 } from "$lib/server/load/action-error"
+import { parseMessagePagination } from "$lib/private-message-pagination"
 import { getRequestContext } from "$lib/server/request-context"
 import {
   DEEPWELL_SITE_BLOCK_MEMBER,
@@ -67,6 +68,10 @@ export const privateMessageKeys = {
   "private-messages.read": {},
   "private-messages.mark-unread": {},
   "private-messages.mark-read": {},
+  "private-messages.page-size": {},
+  "private-messages.apply": {},
+  "private-messages.previous": {},
+  "private-messages.next": {},
   "private-messages.inbox-empty": {},
   "private-messages.sent-empty": {},
   "private-messages.drafts-empty": {},
@@ -113,15 +118,18 @@ export async function loadAccountMessages(parent: MessageParent) {
 export async function loadMessageList(
   parent: MessageParent,
   locals: App.Locals,
-  folder: "inbox" | "sent" | "drafts"
+  folder: "inbox" | "sent" | "drafts",
+  url: URL
 ) {
   const base = await loadPrivateMessageBase(parent, locals)
+  const pagination = parseMessagePagination(url.searchParams)
+  const parameters = { offset: pagination.offset, limit: pagination.perPage }
   const list =
     folder === "inbox"
-      ? await messageInboxList(base.context)
+      ? await messageInboxList(base.context, parameters)
       : folder === "sent"
-        ? await messageSentList(base.context)
-        : await messageDraftList(base.context)
+        ? await messageSentList(base.context, parameters)
+        : await messageDraftList(base.context, parameters)
   const siteBlocks =
     folder === "inbox" ? await siteBlockList(base.context) : { blocks: [] }
 
@@ -130,6 +138,7 @@ export async function loadMessageList(
     internationalization: base.internationalization,
     folder,
     list,
+    pagination,
     siteBlocks
   }
 }

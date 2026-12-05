@@ -1274,7 +1274,7 @@ impl MessageService {
                 ErrorType::Message,
             )
         };
-        let limit = input.limit.unwrap_or(25).clamp(1, 100);
+        let limit = input.limit.unwrap_or(50).clamp(1, 200);
         let offset = input.offset.unwrap_or(0);
         let txn = ctx.transaction();
         let filter = || {
@@ -1541,7 +1541,7 @@ impl MessageService {
                 ErrorType::MessageDraft,
             )
         };
-        let limit = input.limit.unwrap_or(25).clamp(1, 100);
+        let limit = input.limit.unwrap_or(50).clamp(1, 200);
         let offset = input.offset.unwrap_or(0);
         let txn = ctx.transaction();
         let filter = || Condition::all().add(message_draft::Column::UserId.eq(user_id));

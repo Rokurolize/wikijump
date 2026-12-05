@@ -23,6 +23,8 @@ mod common;
 
 use self::common::TestRunner;
 use cuid2::cuid;
+use deepwell::api::{build_server_at, build_server_state_without_workers};
+use deepwell::config::{Config, Secrets};
 use deepwell::constants::{
     ADMIN_USER_ID, SAMPLE_USER_ID, WIKIDOT_ANONYMOUS_USER_SENTINEL_ID,
     WIKIDOT_DELETED_USER_SENTINEL_ID,
@@ -33,15 +35,19 @@ use deepwell::models::message_draft::{self, Entity as MessageDraftTable};
 use deepwell::models::message_recipient::{self, Entity as MessageRecipientTable};
 use deepwell::models::message_record::{self, Entity as MessageRecordTable};
 use deepwell::models::{known_user, wikidot_user};
+use deepwell::services::session::CreateSession;
 use deepwell::services::{
-    AuthenticationAttemptService, MessageService, RequestContext, UserService,
+    AuthenticationAttemptService, MessageService, RequestContext, ServiceContext,
+    SessionService, UserService,
 };
 use deepwell::types::{MessageRecipientType, Reference};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait,
-    PaginatorTrait, QueryFilter, Set, Statement, Value,
+    PaginatorTrait, QueryFilter, Set, Statement, TransactionTrait, Value,
 };
 use serde_json::json;
+use std::env;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use time::macros::datetime;
 
 fn public_error(error: deepwell::error::ExnError) -> (i32, String) {
@@ -225,6 +231,243 @@ async fn insert_imported_user(
     .insert(runner.context().transaction())
     .await
     .expect("wikidot_user fixture should insert");
+}
+
+#[tokio::test]
+async fn message_pagination_list_endpoints_default_and_clamp_limit_through_serialized_params()
+ {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let draft = run_endpoint!(
+        runner,
+        message_draft_create,
+        draft_params("Pagination clamp fixture", "Pagination clamp body"),
+    );
+
+    for (params, expected_limit, expected_offset) in [
+        (json!({}), 50, 0),
+        (json!({"offset": 0, "limit": 1}), 1, 0),
+        (json!({"offset": 0, "limit": 200}), 200, 0),
+        (json!({"offset": 2, "limit": 201}), 200, 2),
+        (json!({"offset": 0, "limit": 0}), 1, 0),
+    ] {
+        let sent = run_endpoint!(runner, message_sent_list, params.clone());
+        assert_eq!(sent.limit, expected_limit);
+        assert_eq!(sent.offset, expected_offset);
+
+        let drafts = run_endpoint!(runner, message_draft_list, params);
+        assert_eq!(drafts.limit, expected_limit);
+        assert_eq!(drafts.offset, expected_offset);
+    }
+
+    let record = run_endpoint!(
+        runner,
+        message_draft_send,
+        json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+    );
+    runner.set_request_context(RequestContext {
+        user_id: Some(SAMPLE_USER_ID),
+        ..Default::default()
+    });
+    let inbox = run_endpoint!(runner, message_inbox_list, json!({}));
+    assert_eq!(inbox.limit, 50);
+    assert_eq!(inbox.offset, 0);
+    assert!(
+        inbox
+            .messages
+            .iter()
+            .any(|message| message.record_id == record.external_id),
+    );
+}
+
+async fn production_rpc_message_list_request(
+    client: &reqwest::Client,
+    address: SocketAddr,
+    session_token: &str,
+    method: &str,
+    params: serde_json::Value,
+    id: u64,
+) -> serde_json::Value {
+    client
+        .post(format!("http://{address}"))
+        .bearer_auth(
+            env::var("DEEPWELL_RPC_TOKEN").expect("test RPC token must be configured"),
+        )
+        .header("X-Deepwell-Site-Id", "42")
+        .header("X-Deepwell-Page", "category:page")
+        .header("X-Deepwell-Session-Token", session_token)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }))
+        .send()
+        .await
+        .expect("message list RPC request should complete")
+        .json()
+        .await
+        .expect("message list RPC response should be JSON")
+}
+
+#[tokio::test]
+async fn message_pagination_production_rpc_list_limits_round_trip_through_json_rpc() {
+    let state = build_server_state_without_workers(
+        Config::integration_testing(),
+        Secrets::load_for_test(),
+    )
+    .await
+    .expect("message pagination RPC state should build");
+    let database = state.database.clone();
+    let session_token = {
+        let txn = state
+            .database
+            .begin()
+            .await
+            .expect("message pagination session transaction should start");
+        let ctx = ServiceContext::new(&state, &txn);
+        let token = SessionService::create(
+            &ctx,
+            CreateSession {
+                user_id: ADMIN_USER_ID,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                user_agent: "message-pagination-rpc-boundary".to_owned(),
+                restricted: false,
+            },
+        )
+        .await
+        .expect("message pagination admin session should be created");
+        txn.commit()
+            .await
+            .expect("message pagination session transaction should commit");
+        token
+    };
+    let (address, handle) =
+        build_server_at(state, SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
+            .await
+            .expect("message pagination RPC server should start");
+    let client = reqwest::Client::new();
+
+    for (id, method, params, expected_limit, expected_offset) in [
+        (1, "message_sent_list", json!({}), 50, 0),
+        (
+            2,
+            "message_sent_list",
+            json!({"offset": 2, "limit": 201}),
+            200,
+            2,
+        ),
+        (
+            3,
+            "message_sent_list",
+            json!({"offset": 0, "limit": 0}),
+            1,
+            0,
+        ),
+        (4, "message_draft_list", json!({}), 50, 0),
+        (
+            5,
+            "message_draft_list",
+            json!({"offset": 3, "limit": 201}),
+            200,
+            3,
+        ),
+    ] {
+        let response = production_rpc_message_list_request(
+            &client,
+            address,
+            &session_token,
+            method,
+            params,
+            id,
+        )
+        .await;
+        assert!(
+            response.get("error").is_none(),
+            "{method} should accept serialized pagination params through production JSON-RPC: {response}",
+        );
+        assert_eq!(response["result"]["limit"], expected_limit);
+        assert_eq!(response["result"]["offset"], expected_offset);
+    }
+
+    handle
+        .stop()
+        .expect("message pagination RPC server should stop");
+    handle.stopped().await;
+    database
+        .execute_unprepared(&format!(
+            "DELETE FROM session WHERE session_token = '{}'",
+            session_token.replace('\'', "''"),
+        ))
+        .await
+        .expect("message pagination session cleanup should succeed");
+}
+
+#[tokio::test]
+async fn message_pagination_sent_list_uses_limit_and_offset_as_a_database_window() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let sender_user_id = create_message_user(&runner, "pagination-sender").await;
+    let recipient_user_id = create_message_user(&runner, "pagination-recipient").await;
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(sender_user_id),
+        ..Default::default()
+    });
+    let mut subjects = Vec::new();
+    for index in 0..3 {
+        let subject = format!("Pagination window message {index}");
+        let draft = run_endpoint!(
+            runner,
+            message_draft_create,
+            draft_params_for_sender(
+                sender_user_id,
+                recipient_user_id,
+                &subject,
+                "Pagination window body",
+            ),
+        );
+        run_endpoint!(
+            runner,
+            message_draft_send,
+            json!({"message_draft_id": draft.external_id, "ip_address": "127.0.0.10"}),
+        );
+        subjects.push(subject);
+    }
+
+    let first_page =
+        run_endpoint!(runner, message_sent_list, json!({"offset": 0, "limit": 2}),);
+    assert_eq!(first_page.total, 3);
+    assert_eq!(first_page.limit, 2);
+    assert_eq!(first_page.offset, 0);
+    assert_eq!(first_page.messages.len(), 2);
+    assert_eq!(first_page.messages[0].subject, subjects[2]);
+    assert_eq!(first_page.messages[1].subject, subjects[1]);
+
+    let second_page =
+        run_endpoint!(runner, message_sent_list, json!({"offset": 2, "limit": 2}),);
+    assert_eq!(second_page.total, 3);
+    assert_eq!(second_page.limit, 2);
+    assert_eq!(second_page.offset, 2);
+    assert_eq!(second_page.messages.len(), 1);
+    assert_eq!(second_page.messages[0].subject, subjects[0]);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(recipient_user_id),
+        ..Default::default()
+    });
+    let inbox_middle =
+        run_endpoint!(runner, message_inbox_list, json!({"offset": 1, "limit": 1}),);
+    assert_eq!(inbox_middle.total, 3);
+    assert_eq!(inbox_middle.messages.len(), 1);
+    assert_eq!(inbox_middle.messages[0].subject, subjects[1]);
 }
 
 #[tokio::test]

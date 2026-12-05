@@ -43,6 +43,9 @@
     messages={data.list.messages}
     emptyLabel={data.internationalization?.["private-messages.inbox-empty"] ?? ""}
     {data}
+    pagination={data.pagination}
+    total={data.list.total}
+    baseHref={resolve("-/messages")}
     showReadState
   />
   <SiteBlocks blocks={data.siteBlocks.blocks} {data} {form} />

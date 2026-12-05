@@ -1,19 +1,29 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
+  import MessagePagination from "./MessagePagination.svelte"
   import type { MessageSummaryView } from "$lib/server/deepwell/message"
+  import type { MessagePagination as MessagePaginationState } from "$lib/private-message-pagination"
 
   let {
     messages,
     emptyLabel,
     data,
+    pagination,
+    total,
+    baseHref,
     showReadState = false
   }: {
     messages: MessageSummaryView[]
     emptyLabel: string
     data: Record<string, any>
+    pagination: MessagePaginationState
+    total: number
+    baseHref: string
     showReadState?: boolean
   } = $props()
 </script>
+
+<MessagePagination {pagination} {total} {baseHref} {data} />
 
 {#if messages.length === 0}
   <p class="private-message-empty">{emptyLabel}</p>

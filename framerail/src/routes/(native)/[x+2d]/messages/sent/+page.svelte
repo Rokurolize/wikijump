@@ -23,5 +23,8 @@
     messages={data.list.messages}
     emptyLabel={data.internationalization?.["private-messages.sent-empty"] ?? ""}
     {data}
+    pagination={data.pagination}
+    total={data.list.total}
+    baseHref={resolve("-/messages/sent")}
   />
 </div>
