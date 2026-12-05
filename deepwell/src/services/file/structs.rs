@@ -92,6 +92,12 @@ pub struct GetFileOutput {
     pub data: Option<Bytes<'static>>,
     pub mime: String,
     pub size: i64,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_type_label: Option<String>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_type_description: Option<String>,
     pub s3_hash: Bytes<'static>,
     pub revision_comments: String,
     pub hidden_fields: Vec<String>,

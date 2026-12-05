@@ -1,3 +1,4 @@
+import { wikidotFileSize } from "../wikidot-file-contract.ts"
 import {
   wikidotHistoryActionTitles,
   wikidotHistoryHeaders,
@@ -292,20 +293,103 @@ ${comment}\t\t\t\t<a href="javascript:void(0)" onclick="OZONE.visuals.scrollTo('
 \t</div>\n\n\n\n${revision.compiled_body_html ?? ""}`
 }
 
+export type WikidotPageFileListItem = {
+  file_id: number
+  name: string
+  mime: string
+  size: number
+  content_type_label?: string | null
+  content_type_description?: string | null
+}
+
+export type WikidotPageFilesRenderOptions = {
+  pageId?: number
+  totalCount?: number
+  totalBytes?: number
+}
+
+const storedDescriptor = (value: string | null | undefined) => {
+  const text = value?.trim()
+  return text ? text : null
+}
+
+const filesPageIdMarkup = (pageId: number | undefined) =>
+  typeof pageId === "number" && Number.isSafeInteger(pageId)
+    ? `\n<div id="files-page-id" style="display: none">${pageId}</div>`
+    : ""
+
+const fileModuleActions = (pageId: number | undefined) =>
+  `<div style="margin-top:1em; text-align: center; font-size: 120%;">
+<a href="javascript:;" id="show-upload-button" class="btn btn-large btn-lg btn-primary">Upload a file from your computer</a>${" "}
+</div>
+<div id="file-action-area">
+</div>
+
+<div style="display: none" id="file-options-template">
+  <a href="javascript:;" onclick="WIKIDOT.modules.PageFilesModule.listeners.renameFile(event)" class="btn btn-default btn-sm btn-small">Rename</a>
+  <a href="javascript:;" onclick="WIKIDOT.modules.PageFilesModule.listeners.moveFile(event)" class="btn btn-default btn-sm btn-small">Move</a>
+  <a href="javascript:;" onclick="WIKIDOT.modules.PageFilesModule.listeners.deleteFile(event)" class="btn btn-danger btn-sm btn-small">Delete</a>
+</div>${filesPageIdMarkup(pageId)}`
+
+const renderFileListRow = (pageSlug: string, file: WikidotPageFileListItem) => {
+  const label = storedDescriptor(file.content_type_label) ?? file.mime
+  const title = storedDescriptor(file.content_type_description) ?? label
+  const href = `/local--files/${encodeURIComponent(pageSlug)}/${encodeURIComponent(file.name)}`
+  return `\t\t\t\t\t<tr id="file-row-${file.file_id}">
+\t\t\t\t<td>
+\t\t\t\t\t<a href="${href}">${escapeHtml(file.name)}</a>
+\t\t\t\t</td>
+\t\t\t\t<td>
+\t\t\t\t\t<span title="${escapeHtml(title)}">${escapeHtml(label)}</span>
+\t\t\t\t</td>
+\t\t\t\t<td>
+\t\t\t\t\t${wikidotFileSize(file.size)}
+\t\t\t\t</td>
+\t\t\t\t<td>
+          <a href="javascript:;" onclick="WIKIDOT.modules.PageFilesModule.listeners.fileMoreInfo(event, ${file.file_id})" class="btn btn-info btn-sm btn-small"><i class='icon-info'></i> Info</a>
+          <a href="javascript:;" onclick="toggleFileOptions(${file.file_id})" class="btn btn-primary btn-sm btn-small"><i class="icon-plus"></i> Options</a>
+\t\t\t\t</td>\t\t\t\t
+\t\t\t</tr>
+`
+}
+
 export const renderWikidotPageFiles = (
   pageSlug: string,
-  files: { file_id: number; name: string; mime: string; size: number }[]
+  files: WikidotPageFileListItem[],
+  options: WikidotPageFilesRenderOptions = {}
 ) => {
-  if (files.length === 0) {
-    return '<h1>Files</h1>\n<p>\n\t\tNo files attached to this page.\t\t\n\t</p>\n<p class="manage-attachments-link" style="text-align: center;">\n<a href="javascript:;" onclick="WIKIDOT.page.listeners.filesClick(null)">Manage attachments</a>\n</p>'
+  const totalCount = options.totalCount ?? files.length
+  const totalBytes = options.totalBytes ?? files.reduce((sum, file) => sum + file.size, 0)
+  if (totalCount === 0) {
+    return `<h1>Files</h1>\n\n\t<p>\n\t\tNo files attached to this page\t\t\n\t</p>\n\n${fileModuleActions(options.pageId)}`
   }
 
-  const escapedSlug = encodeURIComponent(pageSlug)
-  const rows = files
-    .map(
-      (file) =>
-        `<tr id="file-row-${file.file_id}"><td><a href="/local--files/${escapedSlug}/${encodeURIComponent(file.name)}">${escapeHtml(file.name)}</a></td><td><span title="${escapeHtml(file.mime)}">${escapeHtml(file.mime)}</span></td><td>${file.size} Bytes</td></tr>`
-    )
-    .join("")
-  return `<h1>Files</h1>\n<table class="page-files"><tbody>${rows}</tbody></table>\n<p class="manage-attachments-link" style="text-align: center;">\n<a href="javascript:;" onclick="WIKIDOT.page.listeners.filesClick(null)">Manage attachments</a>\n</p>`
+  const rows = files.map((file) => renderFileListRow(pageSlug, file)).join("")
+  return `<h1>Files</h1>
+
+\t<p>
+\t\tTotal files: ${totalCount}
+\t\t<br/>
+\t\tTotal size: ${wikidotFileSize(totalBytes)}
+\t</p>
+
+\t<table class="table table-striped table-hover page-files">
+\t\t<thead>
+\t\t  <tr>
+\t\t\t  <th>File name</th>
+\t\t\t  <th>File type</th>
+\t\t\t  <th>Size</th>
+\t\t\t  <th></th>
+\t\t  </tr>
+\t\t</thead>
+
+    <tbody>
+${rows}</tbody>
+\t</table>
+
+<div style="text-align: center">
+
+</div>
+
+${fileModuleActions(options.pageId)}`
 }
