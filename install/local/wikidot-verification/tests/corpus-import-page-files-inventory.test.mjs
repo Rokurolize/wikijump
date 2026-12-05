@@ -466,4 +466,3 @@ test('main emits batch pages wrapper from page-map', async () => {
     stdout.restore();
   }
 });
-
