@@ -15,6 +15,7 @@ mod value_safety;
 use self::value_safety::{
     render_list_pages_substituted_identity, render_list_pages_substituted_title,
 };
+use super::super::presentation::render_list_pages_updated_by_linked;
 use super::{
     BTreeMap, BTreeSet, CompatHtmlFragments, CompatTextFragments, Cow, FoundPageRow,
     LISTPAGES_VARIABLE_REGEX, ListPagesContentGeometry, ListPagesDataFormDefinition,
@@ -211,23 +212,14 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
             })
         })
         .unwrap_or_default();
-    let updated_by_linked = updated_by_snapshot
-        .map(|name| {
-            render_list_pages_snapshot_wikidot_user(
-                name,
-                snapshot.and_then(|snapshot| snapshot.updated_by_user_id),
-                snapshot.and_then(|snapshot| snapshot.updated_by_slug.as_deref()),
-            )
-        })
-        .or_else(|| {
-            page.updated_by.map(|user_id| {
-                render_list_pages_wikidot_user(
-                    user_id,
-                    context.user_displays.get(&user_id),
-                )
-            })
-        })
-        .unwrap_or_default();
+    let updated_by_linked = render_list_pages_updated_by_linked(
+        updated_by_snapshot,
+        snapshot.and_then(|snapshot| snapshot.updated_by_user_id),
+        snapshot.and_then(|snapshot| snapshot.updated_by_slug.as_deref()),
+        page.updated_by,
+        page.updated_by
+            .and_then(|user_id| context.user_displays.get(&user_id)),
+    );
     let updated_by_slug = if updated_by_snapshot.is_some() {
         snapshot
             .and_then(|snapshot| snapshot.updated_by_slug.clone())
