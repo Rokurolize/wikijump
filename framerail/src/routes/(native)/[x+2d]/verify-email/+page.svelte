@@ -10,12 +10,21 @@
   let sent = $derived(actionData?.sent === true)
   let recoverySent = $derived(actionData?.recoverySent === true)
 
-  const onResult = async ({ result }: { result: { type: string; data?: any } }) => {
+  type ActionFailureData = {
+    message?: string | null
+    data?: unknown
+  }
+
+  const onResult = async ({
+    result
+  }: {
+    result: { type: string; data?: ActionFailureData }
+  }) => {
     if (result.type === "failure" && result.data) {
       errorPopupState.current = {
         state: true,
-        message: result.data?.message,
-        data: result.data?.data
+        message: result.data.message ?? null,
+        data: result.data.data
       }
     }
   }
