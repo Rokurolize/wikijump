@@ -217,8 +217,11 @@ export const renderWikidotPageRevisionList = (
   return `<table class="page-history"><tr>${headers}</tr>${rows}</table>`
 }
 
-export const renderWikidotPageRevisionSource = (revision: WikidotHistoryRevision) =>
-  wikidotRevisionSourceHtml(revision.wikitext ?? "")
+export const renderWikidotPageRevisionSource = (revision: WikidotHistoryRevision) => {
+  const displayedRevisionNumber = revision.timeline_number ?? revision.revision_number
+  const source = wikidotRevisionSourceHtml(revision.wikitext ?? "")
+  return `<h2>Page source for revision no. ${displayedRevisionNumber}</h2>\n${source}`
+}
 
 export const renderWikidotPageRevisionVersion = (revision: WikidotHistoryRevision) =>
   revision.compiled_body_html ?? ""

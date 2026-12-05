@@ -332,12 +332,50 @@ test("renders historical source and compiled HTML without exposing source markup
     compiled_body_html: '<p class="historical">Rendered revision</p>'
   }
 
+  const escapedSource =
+    '<div class="page-source">alpha &lt; beta &amp; [[div title=&quot;x&quot;]]</div>'
   assert.equal(
     renderWikidotPageRevisionSource(revision),
-    '<div class="page-source">alpha &lt; beta &amp; [[div title=&quot;x&quot;]]</div>'
+    `<h2>Page source for revision no. 2</h2>\n${escapedSource}`
   )
   assert.equal(
     renderWikidotPageRevisionVersion(revision),
     '<p class="historical">Rendered revision</p>'
+  )
+})
+
+test("revision source heading uses the history list number and keeps the escaped source", () => {
+  const wikitext = 'alpha < beta & [[div title="x"]]'
+  const escapedSource =
+    '<div class="page-source">alpha &lt; beta &amp; [[div title=&quot;x&quot;]]</div>'
+  const revision = (revisionNumber: number, timelineNumber?: number) => ({
+    revision_id: 2000000 + revisionNumber,
+    revision_type: "regular" as const,
+    revision_number: revisionNumber,
+    ...(timelineNumber === undefined ? {} : { timeline_number: timelineNumber }),
+    created_at: "2022-09-14T20:06:08Z",
+    user_id: 7,
+    author: null,
+    changes: ["wikitext"],
+    comments: null,
+    wikitext,
+    compiled_body_html: null
+  })
+
+  assert.equal(
+    renderWikidotPageRevisionSource(revision(0)),
+    `<h2>Page source for revision no. 0</h2>\n${escapedSource}`
+  )
+  assert.equal(
+    renderWikidotPageRevisionSource(revision(4, 3)),
+    `<h2>Page source for revision no. 3</h2>\n${escapedSource}`
+  )
+  assert.equal(
+    renderWikidotPageRevisionSource(revision(9, 0)),
+    `<h2>Page source for revision no. 0</h2>\n${escapedSource}`
+  )
+  assert.equal(
+    renderWikidotPageRevisionSource({ ...revision(2), wikitext: null }),
+    '<h2>Page source for revision no. 2</h2>\n<div class="page-source"></div>'
   )
 })
