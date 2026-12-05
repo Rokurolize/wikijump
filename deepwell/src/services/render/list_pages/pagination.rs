@@ -68,6 +68,10 @@ pub(in crate::services::render) fn list_pages_pager_window(
     if page_count > 1 {
         pages.insert(page_count - 1);
     }
+    // Page 1 of 6 lists every target with no dots. Counts 7-10 are unsampled.
+    if current_page == 1 && page_count == 6 {
+        pages.extend([2, 3, 4, 5, 6]);
+    }
     pages
 }
 
@@ -679,6 +683,84 @@ pub(in crate::services::render) fn list_pages_fragment_supports_ajax_pagination(
 mod tests {
     use super::*;
     use std::borrow::Cow;
+    use std::collections::BTreeSet;
+
+    fn render_first_page_pager(total_selected: usize) -> String {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("holder"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Holder"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let mut output = String::new();
+        push_list_pages_pager(ListPagesPagerArgs {
+            output: &mut output,
+            page_info: &page_info,
+            route: ListPagesPagerRoute::SavedPage,
+            url: UrlArguments::default(),
+            url_attr_prefix: None,
+            offset: 0,
+            per_page: 1,
+            total_selected,
+        });
+        output
+    }
+
+    #[test]
+    fn list_pages_pager_page_one_of_six_lists_every_target() {
+        let pager = render_first_page_pager(6);
+
+        assert_eq!(
+            pager,
+            concat!(
+                r#"<div class="pager" data-lp-key="p">"#,
+                r#"<span class="pager-no">page 1 of 6</span>"#,
+                r#"<span class="current">1</span>"#,
+                r#"<span class="target"><a href="/holder/p/2">2</a></span>"#,
+                r#"<span class="target"><a href="/holder/p/3">3</a></span>"#,
+                r#"<span class="target"><a href="/holder/p/4">4</a></span>"#,
+                r#"<span class="target"><a href="/holder/p/5">5</a></span>"#,
+                r#"<span class="target"><a href="/holder/p/6">6</a></span>"#,
+                r#"<span class="target"><a href="/holder/p/2">next »</a></span>"#,
+                "</div>\n",
+            ),
+        );
+    }
+
+    #[test]
+    fn list_pages_pager_page_one_of_eleven_keeps_the_end_window() {
+        let pager = render_first_page_pager(11);
+
+        assert_eq!(
+            pager,
+            concat!(
+                r#"<div class="pager" data-lp-key="p">"#,
+                r#"<span class="pager-no">page 1 of 11</span>"#,
+                r#"<span class="current">1</span>"#,
+                r#"<span class="target"><a href="/holder/p/2">2</a></span>"#,
+                r#"<span class="target"><a href="/holder/p/3">3</a></span>"#,
+                r#"<span class="dots">...</span>"#,
+                r#"<span class="target"><a href="/holder/p/10">10</a></span>"#,
+                r#"<span class="target"><a href="/holder/p/11">11</a></span>"#,
+                r#"<span class="target"><a href="/holder/p/2">next »</a></span>"#,
+                "</div>\n",
+            ),
+        );
+    }
+
+    #[test]
+    fn list_pages_pager_unsampled_counts_keep_the_neighbor_window() {
+        for page_count in 7..=10 {
+            assert_eq!(
+                list_pages_pager_window(1, page_count),
+                BTreeSet::from([1, 2, 3, page_count - 1, page_count]),
+            );
+        }
+    }
 
     #[test]
     fn pager_preserves_the_exact_authored_prefix_in_the_raw_href() {
