@@ -1,0 +1,216 @@
+import assert from "node:assert/strict"
+import { fileURLToPath } from "node:url"
+import { after, before, test } from "node:test"
+
+import { createTestViteServer } from "./vite-test-server.ts"
+import {
+  compatibilityPrivateMessageDestination,
+  parseCompatibilityMessageRecipientId,
+  parseCompatibilityNewMessageHash
+} from "../src/lib/wikidot/private-message-destination.ts"
+
+const root = fileURLToPath(new URL("..", import.meta.url))
+const parentData = {
+  locales: ["en"],
+  license_name: "CC BY-SA 4.0",
+  license_url: "https://creativecommons.org/licenses/by-sa/4.0/",
+  user_session: null
+}
+const authenticatedParentData = {
+  ...parentData,
+  user_session: {
+    user: {
+      user_id: 41,
+      name: "Sender Fixture",
+      slug: "sender-fixture",
+      locales: ["en"]
+    }
+  }
+}
+const locals = {
+  requestContext: { sessionToken: "message-session", siteId: 17 }
+}
+
+let previousWorkingDirectory: any
+let vite: any
+let client: any
+let originalClientRequest: any
+let accountRoute: any
+let recipientRoute: any
+let render: any
+let accountPage: any
+
+before(async () => {
+  previousWorkingDirectory = process.cwd()
+  process.chdir(root)
+  vite = await createTestViteServer()
+  ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
+  originalClientRequest = client.request
+  accountRoute = await vite.ssrLoadModule(
+    "/src/routes/(app)/account/messages/+page.server.ts"
+  )
+  recipientRoute = await vite.ssrLoadModule(
+    "/src/routes/(native)/[x+2d]/messages/compose/recipient/+server.ts"
+  )
+  ;({ render } = await vite.ssrLoadModule("svelte/server"))
+  ;({ default: accountPage } = await vite.ssrLoadModule(
+    "/src/routes/(app)/account/messages/+page.svelte"
+  ))
+})
+
+after(async () => {
+  if (client && originalClientRequest) client.request = originalClientRequest
+  if (vite) await vite.close()
+  if (previousWorkingDirectory) process.chdir(previousWorkingDirectory)
+})
+
+const translations = (params: any) =>
+  Object.fromEntries(Object.keys(params.messages).map((key) => [key, key]))
+
+const endpointEvent = (userId: string, eventLocals: any = locals) => ({
+  url: new URL(`https://wikijump.test/-/messages/compose/recipient?userId=${userId}`),
+  locals: eventLocals
+})
+
+test("compatibility private-message destinations use the server path plus numeric fragment route", () => {
+  assert.equal(
+    compatibilityPrivateMessageDestination(987658),
+    "/account/messages#/new/987658"
+  )
+  assert.equal(parseCompatibilityNewMessageHash("#/new/987658"), 987658)
+  assert.equal(parseCompatibilityMessageRecipientId("2147483647"), 2_147_483_647)
+
+  for (const invalid of [
+    "",
+    "0",
+    "042",
+    "-1",
+    "1.5",
+    "not-a-user",
+    "999999999999999999999999"
+  ]) {
+    assert.equal(parseCompatibilityMessageRecipientId(invalid), null, invalid)
+  }
+  for (const invalidHash of ["", "#/new", "#/inbox", "#/new/0", "#/new/042", "/new/42"]) {
+    assert.equal(parseCompatibilityNewMessageHash(invalidHash), null, invalidHash)
+  }
+})
+
+test("the compatibility account document is available to anonymous viewers without a server redirect", async () => {
+  client.request = async (method: string, params: any) => {
+    if (method === "translate") return translations(params)
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const data = await accountRoute.load({ parent: async () => parentData })
+  assert.equal(data.user_session, null)
+  assert.equal(
+    data.internationalization["private-messages.compose"],
+    "private-messages.compose"
+  )
+
+  const body = render(accountPage, { props: { data, form: null } }).body
+  assert.match(
+    body,
+    /To access account preferences and settings you should have a valid Wikidot\s+account\./u
+  )
+  assert.match(body, /data-action="account-messages-sign-in"/u)
+  assert.match(body, /href="\/-\/login"/u)
+})
+
+test("the authenticated compatibility document leaves fragment resolution to the client", async () => {
+  client.request = async (method: string, params: any) => {
+    if (method === "translate") return translations(params)
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const data = await accountRoute.load({ parent: async () => authenticatedParentData })
+  const body = render(accountPage, { props: { data, form: null } }).body
+  assert.match(body, /private-messages\.compose/u)
+  assert.equal(body.includes("private-message-recipients"), false)
+})
+
+test("the recipient endpoint resolves a numeric compatibility recipient through user lookup", async () => {
+  const calls: any[] = []
+  client.request = async (method: string, params: any, context: any) => {
+    calls.push({ method, params, context })
+    if (method === "user_get") {
+      assert.equal(params.user, 987658)
+      return {
+        user_id: 987658,
+        user_type: "regular",
+        name: "Profile Action Probe",
+        slug: "profile-action-probe",
+        deleted_at: null,
+        is_deleted: false
+      }
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const response = await recipientRoute.GET(endpointEvent("987658"))
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { recipient: "profile-action-probe" })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].context.sessionToken, "message-session")
+})
+
+test("the recipient endpoint rejects anonymous malformed missing sentinel and deleted recipients", async () => {
+  const calls: any[] = []
+  client.request = async (method: string, params: any) => {
+    calls.push({ method, params })
+    if (method === "user_get") {
+      if (params.user === 999999999) return null
+      if (params.user === 9002) {
+        return {
+          user_id: 9002,
+          user_type: "wikidot",
+          is_deleted: true,
+          name: "Deleted Imported",
+          slug: "deleted-imported"
+        }
+      }
+      if (params.user === 2_147_483_647) {
+        return {
+          user_id: 6_285_572,
+          user_type: "regular",
+          name: "2147483647",
+          slug: "2147483647"
+        }
+      }
+      return null
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const anonymous = await recipientRoute.GET(
+    endpointEvent("987658", { requestContext: { siteId: 17 } })
+  )
+  assert.equal(anonymous.status, 401)
+
+  for (const malformed of ["0", "042", "not-a-user"]) {
+    const response = await recipientRoute.GET(endpointEvent(malformed))
+    assert.equal(response.status, 400, malformed)
+  }
+
+  for (const missing of ["999999999", "2147483647", "2147483646", "9002"]) {
+    const response = await recipientRoute.GET(endpointEvent(missing))
+    assert.equal(response.status, 404, missing)
+  }
+
+  assert.equal(
+    calls.some(
+      ({ params }) => params.user === 2_147_483_647 || params.user === 2_147_483_646
+    ),
+    false,
+    "sentinel inputs must fail before lookup so numeric usernames are not confused with IDs"
+  )
+  assert.equal(
+    calls.some(({ params }) => params.user === 999999999),
+    true
+  )
+  assert.equal(
+    calls.some(({ params }) => params.user === 9002),
+    true
+  )
+})

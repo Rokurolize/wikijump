@@ -1,7 +1,14 @@
-import { expect, test, waitForSvelteDelegatedHandler } from "./hermetic-playwright"
+import {
+  expect,
+  installNativeEventListenerProbe,
+  test,
+  waitForNativeEventListener,
+  waitForSvelteDelegatedHandler
+} from "./hermetic-playwright"
 import type { APIRequestContext } from "./hermetic-playwright"
 
 const FIXTURE_URL = `http://127.0.0.1:${process.env.PLAYWRIGHT_FIXTURE_PORT ?? "42747"}`
+const APP_URL = `http://localhost:${process.env.PLAYWRIGHT_APP_PORT ?? "4173"}`
 const SITE_HEADERS = {
   "X-Wikijump-Site-Id": "6000005",
   "X-Wikijump-Site-Slug": "scp-wiki"
@@ -12,6 +19,7 @@ const AUTHENTICATED_HEADERS = {
 }
 const PROFILE_PATH = "/user:info/profile-action-probe"
 const TARGET_USER_ID = "987658"
+const COMPATIBILITY_DESTINATION = `/account/messages#/new/${TARGET_USER_ID}`
 
 const privateMessageAction = '[data-action="write-private-message"]'
 const contactAction = '[data-action="add-to-contacts"]'
@@ -36,7 +44,7 @@ test("an anonymous profile exposes the evidenced action row", async ({ page }) =
   const privateMessage = page.locator(privateMessageAction)
   await expect(privateMessage).toBeVisible()
   await expect(privateMessage).toHaveText("Write private message")
-  await expect(privateMessage).toHaveAttribute("href", "/-/login")
+  await expect(privateMessage).toHaveAttribute("href", COMPATIBILITY_DESTINATION)
 
   const flag = page.locator(flagAction)
   await expect(flag).toBeVisible()
@@ -103,7 +111,7 @@ test("activating Add to contacts anonymously stays on the profile and writes not
   expect(await recordedWriteRequests(request)).toEqual([])
 })
 
-test("activating the private-message action reaches the sign-in boundary", async ({
+test("activating the private-message action reaches the sign-in boundary with the fragment return", async ({
   page
 }) => {
   await page.setExtraHTTPHeaders(SITE_HEADERS)
@@ -115,9 +123,62 @@ test("activating the private-message action reaches the sign-in boundary", async
   await page.goto(PROFILE_PATH)
   await page.locator(privateMessageAction).click()
 
-  await expect(page).toHaveURL(/\/-\/login$/u)
+  await expect(page).toHaveURL(`${APP_URL}${COMPATIBILITY_DESTINATION}`)
+  await expect(page.locator("#page-content")).toContainText(
+    "To access account preferences and settings you should have a valid Wikidot account."
+  )
+  const signIn = page.locator('[data-action="account-messages-sign-in"]')
+  await expect(signIn).toHaveAttribute(
+    "href",
+    `/-/login?return=${encodeURIComponent(COMPATIBILITY_DESTINATION)}`
+  )
+  await signIn.click()
+
+  await expect(page).toHaveURL(
+    `${APP_URL}/-/login?return=${encodeURIComponent(COMPATIBILITY_DESTINATION)}`
+  )
   await expect(page.locator("#login-name-or-email")).toBeVisible()
   expect(posts).toEqual([])
+})
+
+test("anonymous sign-in returns to the compatibility compose surface with the same recipient", async ({
+  page,
+  request
+}) => {
+  await installNativeEventListenerProbe(page)
+  await request.post(`${FIXTURE_URL}/reset-authenticated-profile`)
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  await page.goto(PROFILE_PATH)
+  await page.locator(privateMessageAction).click()
+  await expect(page).toHaveURL(`${APP_URL}${COMPATIBILITY_DESTINATION}`)
+
+  const signIn = page.locator('[data-action="account-messages-sign-in"]')
+  await expect(signIn).toHaveAttribute(
+    "href",
+    `/-/login?return=${encodeURIComponent(COMPATIBILITY_DESTINATION)}`
+  )
+  await signIn.click()
+  await waitForNativeEventListener(page, "#login", "submit")
+  await page.locator("#login-name-or-email").fill("fixture-member")
+  await page.locator("#login-password").fill("fixture-member-password")
+  await page.locator("#login button[type='submit']").click()
+
+  await expect(page).toHaveURL(`${APP_URL}${COMPATIBILITY_DESTINATION}`)
+  await expect(page.locator("#private-message-recipients")).toHaveValue(
+    "profile-action-probe"
+  )
+})
+
+test("a direct authenticated compatibility compose entry resolves the numeric recipient", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders(AUTHENTICATED_HEADERS)
+  await page.goto(COMPATIBILITY_DESTINATION)
+
+  await expect(page).toHaveURL(`${APP_URL}${COMPATIBILITY_DESTINATION}`)
+  await expect(page.locator("#private-message-recipients")).toHaveValue(
+    "profile-action-probe"
+  )
 })
 
 test("an authenticated viewer gets live profile actions and compose prefill", async ({
@@ -131,10 +192,7 @@ test("an authenticated viewer gets live profile actions and compose prefill", as
   await expect(privateMessage).toHaveCount(1)
   await expect(privateMessage).toBeVisible()
   await expect(privateMessage).toHaveText("Write private message")
-  await expect(privateMessage).toHaveAttribute(
-    "href",
-    "/-/messages/compose?to=profile-action-probe"
-  )
+  await expect(privateMessage).toHaveAttribute("href", COMPATIBILITY_DESTINATION)
   await expect(page.locator(contactAction)).toBeVisible()
   await expect(page.locator(contactAction)).toHaveText(/Add to contacts/)
   await expect(page.locator(flagAction)).toBeVisible()
@@ -142,7 +200,7 @@ test("an authenticated viewer gets live profile actions and compose prefill", as
   await expect(page.locator("#odialog-container")).toHaveCount(0)
 
   await privateMessage.click()
-  await expect(page).toHaveURL(/\/-\/messages\/compose\?to=profile-action-probe$/u)
+  await expect(page).toHaveURL(`${APP_URL}${COMPATIBILITY_DESTINATION}`)
   await expect(page.locator("#private-message-recipients")).toHaveValue(
     "profile-action-probe"
   )

@@ -60,8 +60,7 @@ test("UserInfo projects the live action row as three evidenced controls", async 
   const data = await loadFoundProfile()
 
   assert.deepEqual(data.privateMessageControl, {
-    label: "Write private message",
-    authenticationPath: "/-/login"
+    label: "Write private message"
   })
   assert.deepEqual(data.contactControl, {
     label: "Add to contacts",
@@ -92,7 +91,7 @@ test("an anonymous profile renders the actionable action row", async () => {
   const body = render(userInfoPage, { props: { data } }).body
 
   assert.match(body, /<a[^>]*data-action="write-private-message"[^>]*>/u)
-  assert.match(body, /href="\/-\/login"/u)
+  assert.match(body, /href="\/account\/messages#\/new\/169306"/u)
   assert.doesNotMatch(body, /data-redacted-control/u)
   assert.match(body, /<a[^>]*data-action="flag-user-as-abusive"[^>]*>/u)
   assert.match(body, /data-target-user-id="169306"/u)
@@ -116,7 +115,7 @@ test("an authenticated viewer gets live message contact and report actions", asy
 
   const message = /<a[^>]*data-action="write-private-message"[^>]*>/.exec(body)
   assert.ok(message, "write-private-message rendered")
-  assert.match(message[0], /href="\/-\/messages\/compose\?to=the-administrator"/u)
+  assert.match(message[0], /href="\/account\/messages#\/new\/169306"/u)
   assert.match(body, /data-action="add-to-contacts"/u)
   assert.match(body, /data-action="flag-user-as-abusive"/u)
   assert.match(body, /profile-title/u)
@@ -135,7 +134,7 @@ test("a missing target renders no action row and no destination", async () => {
 
     assert.match(body, /User does not exist\./u)
     assert.doesNotMatch(body, /data-action=/u)
-    assert.doesNotMatch(body, /\/-\/login/u)
+    assert.doesNotMatch(body, /\/account\/messages/u)
   }
 })
 
@@ -154,17 +153,13 @@ test("contact and report controls keep the viewer on the profile", async () => {
   assert.doesNotMatch(message[0], /javascript:/u, "message control is a real navigation")
 })
 
-test("no profile action URL encodes the numeric target identity", async () => {
+test("only the private-message destination carries the numeric target identity", async () => {
   const data = await loadFoundProfile()
   const body = render(userInfoPage, { props: { data } }).body
+  const hrefs = [...body.matchAll(/href="([^"]*)"/gu)].map((match) => match[1])
 
-  for (const href of body.matchAll(/href="([^"]*)"/gu)) {
-    assert.equal(
-      href[1].includes("169306"),
-      false,
-      `numeric target ID in URL: ${href[1]}`
-    )
-  }
+  assert.equal(hrefs.filter((href) => href.includes("169306")).length, 1, hrefs.join(","))
+  assert.ok(hrefs.includes("/account/messages#/new/169306"))
 })
 
 test("the same-page contact control and AJAX report activation use the guard", async () => {

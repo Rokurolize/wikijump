@@ -110,8 +110,7 @@ test("UserInfo projects only evidenced public identity fields", async () => {
       createdAt: "2008-07-19T21:26:10Z"
     },
     privateMessageControl: {
-      label: "Write private message",
-      authenticationPath: "/-/login"
+      label: "Write private message"
     },
     contactControl: { label: "Add to contacts", state: "anonymous" },
     abuseReportControl: { label: "flag user as abusive" }
@@ -192,7 +191,7 @@ for (const target of ["0", "-1"]) {
   })
 }
 
-test("UserInfo view renders the evidenced action row for anonymous viewers only", async () => {
+test("UserInfo view renders the evidenced action row without a redacted control", async () => {
   const source = await readFile(
     new URL("../src/routes/(app)/user[x+3a]info/[target]/+page.svelte", import.meta.url),
     "utf8"
@@ -201,10 +200,7 @@ test("UserInfo view renders the evidenced action row for anonymous viewers only"
   assert.doesNotMatch(source, /\{@html\}|innerHTML/u)
   assert.match(source, /if !data\.user_session/u)
   assert.doesNotMatch(source, /page\.data\.user_session/u)
-  assert.match(
-    source,
-    /href=\{resolve\(data\.privateMessageControl\.authenticationPath\)\}/u
-  )
+  assert.match(source, /compatibilityPrivateMessageDestination\(data\.user\.userId\)/u)
   assert.match(source, /data-action="write-private-message"/u)
   assert.match(source, /data-action="add-to-contacts"/u)
   assert.match(source, /data-action="flag-user-as-abusive"/u)

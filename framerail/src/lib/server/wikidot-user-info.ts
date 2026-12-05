@@ -28,7 +28,6 @@ export interface PublicUser {
 
 export interface PrivateMessageControl {
   label: string
-  authenticationPath: string
 }
 
 export interface ProfileActionControl {
@@ -65,8 +64,7 @@ export interface UserInfoMissing {
 }
 
 const PRIVATE_MESSAGE_CONTROL: PrivateMessageControl = Object.freeze({
-  label: "Write private message",
-  authenticationPath: "/-/login"
+  label: "Write private message"
 })
 
 const CONTACT_CONTROL: ContactControl = Object.freeze({

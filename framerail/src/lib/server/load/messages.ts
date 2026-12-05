@@ -94,6 +94,15 @@ export async function loadPrivateMessageBase(parent: MessageParent, locals: App.
   }
 }
 
+export async function loadAccountMessages(parent: MessageParent) {
+  const parentData = await parent()
+  const internationalization = await translate(parentData.locales, privateMessageKeys, [])
+  return {
+    ...parentData,
+    internationalization
+  }
+}
+
 export async function loadMessageList(
   parent: MessageParent,
   locals: App.Locals,
@@ -226,6 +235,32 @@ function actionValues(input: ReturnType<typeof fieldStrings>) {
   }
 }
 
+const unavailablePrivateMessageRecipient = (user: {
+  user_id: number
+  deleted_at?: string | null
+  is_deleted?: boolean
+}) =>
+  WIKIDOT_SENTINEL_USER_IDS.has(user.user_id) ||
+  (user.deleted_at !== null && user.deleted_at !== undefined) ||
+  user.is_deleted === true
+
+export async function resolvePrivateMessageRecipientById(
+  recipientId: number,
+  locals: App.Locals
+) {
+  if (
+    !Number.isSafeInteger(recipientId) ||
+    recipientId <= 0 ||
+    WIKIDOT_SENTINEL_USER_IDS.has(recipientId)
+  ) {
+    return null
+  }
+
+  const user = await userGet(recipientId, getRequestContext(locals))
+  if (!user || unavailablePrivateMessageRecipient(user)) return null
+  return user
+}
+
 async function resolveRecipients(recipientsText: string, locals: App.Locals) {
   const names = recipientsText
     .split(/[\n,]+/)
@@ -250,11 +285,7 @@ async function resolveRecipients(recipientsText: string, locals: App.Locals) {
     if (!user) {
       return { errorKey: "private-messages.error-recipient-missing" as const }
     }
-    if (
-      WIKIDOT_SENTINEL_USER_IDS.has(user.user_id) ||
-      (user.deleted_at !== null && user.deleted_at !== undefined) ||
-      user.is_deleted === true
-    ) {
+    if (unavailablePrivateMessageRecipient(user)) {
       return { errorKey: "private-messages.error-recipient-missing" as const }
     }
     if (!recipients.includes(user.user_id)) {
