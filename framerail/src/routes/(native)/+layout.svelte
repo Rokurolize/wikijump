@@ -162,7 +162,7 @@
 
 <div hidden aria-hidden="true">{@html uiSpriteMarkup}</div>
 
-<div data-sveltekit-preload-code="hover" style="display: contents">
+<div data-sveltekit-preload-code="hover" style:display="contents">
   <SigmaEsque {userColorScheme} {userFontPreference}>
     {#snippet header()}
       <h1 class="header-wordmark">Wikijump</h1>
