@@ -8,8 +8,8 @@ name: PR checks
 # a PR gate - so this workflow maps each changed path to the targeted
 # checks for the area it touches and runs nothing else:
 #
-#   deepwell/**                            workspace cargo test --lib + clippy
-#   wws/**                                 cargo test --all-features + fmt check + clippy
+#   deepwell/**                            workspace fmt check + cargo test --lib
+#   wws/**                                 fmt check + cargo test --all-features
 #   framerail/**                           pnpm test:unit
 #   install/local/wikidot-verification/**  pnpm test (the package suite)
 #   compatibility-owned paths               selected checkpoint compatibility gates
@@ -18,6 +18,9 @@ name: PR checks
 #   .github/**, scripts/**                 node --test .github/tests/ (policy suite)
 #   every pull request                     agent text policy on the diff, PR body, and commit prose
 #   locales/**                             cargo fmt --check (validator runs nightly)
+#
+# Clippy is release-tier validation (preflight --final / Standing
+# promotion / ftml pin bump), not per-PR duplication.
 #
 # .github/tests/preflight.test.mjs is excluded from the policy suite
 # here: it exercises preflight's runtime behavior (task-owned docker
@@ -148,7 +151,7 @@ jobs:
           # change.
           channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
           test -n "$channel"
-          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt,rust-src
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,rust-src
           rustup default "$channel"
 
       - name: Install system build dependencies
@@ -207,7 +210,7 @@ jobs:
             cargo fetch --manifest-path wws/Cargo.toml --locked
           fi
 
-      - name: Deepwell targeted tests and Clippy
+      - name: Deepwell targeted tests
         if: steps.plan.outputs.deepwell == '1'
         env:
           RUSTC_WRAPPER: sccache
@@ -216,10 +219,11 @@ jobs:
           cargo fmt --manifest-path deepwell/Cargo.toml --all --check
           # The `ci` profile builds the dependencies without the optimisation
           # level that the integration suite's run time depends on. This step
-          # runs the library tests and Clippy, never the integration suite, so
-          # that optimisation buys it nothing and costs it minutes.
+          # runs the library tests, never the integration suite, so that
+          # optimisation buys it nothing and costs it minutes. Clippy is
+          # release-tier validation (preflight --final / Standing promotion
+          # / ftml pin bump).
           cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci
-          cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --locked --profile ci -- -D warnings
 
       - name: Prepay the production Deepwell leaf artifact
         if: steps.plan.outputs.deepwell == '1'
@@ -249,7 +253,7 @@ jobs:
           echo "ambient valkey did not come up" >&2
           exit 1
 
-      - name: WWS targeted tests, formatting and Clippy
+      - name: WWS targeted tests and formatting
         if: steps.plan.outputs.wws == '1'
         env:
           RUSTC_WRAPPER: sccache
@@ -257,7 +261,6 @@ jobs:
           set -euo pipefail
           cargo fmt --manifest-path wws/Cargo.toml --check
           cargo test --manifest-path wws/Cargo.toml --locked --all-features
-          cargo clippy --manifest-path wws/Cargo.toml --all-targets --all-features --locked -- -D warnings
 
       - name: Framerail lint and unit tests
         if: steps.plan.outputs.framerail == '1'

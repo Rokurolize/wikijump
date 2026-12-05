@@ -4,30 +4,34 @@
 One command, in this order; each stage blocks the next and a failure leaves
 standing as it was (or restores it):
 
-1. identity       the checkout is clean and exactly the fetched
-                  origin/develop.
-2. build          the three application images, from BuildKit caches.
-3. rehearsal      when activation cannot be undone by restarting the old
-                  containers (new migrations or a new renderer generation),
-                  the new images start on a copy of standing's data and must
-                  pass the same freshness, HTTP and browser checks first.
-4. live-migration the candidate's pending Deepwell migrations are applied
-                  to the live database with the candidate image's own sqlx,
-                  while the previous release keeps serving. A migration in
-                  a promoted head therefore runs against the previous
-                  release, so it must be backward-compatible with it
-                  (expand first: add nullable columns or new tables; drop
-                  or rename only in a later promotion, once no serving
-                  code reads the old shape).
-5. render-ahead   when the renderer generation changes, every saved page
-                  is rendered with the new image while the old one keeps
-                  serving. It runs after live-migration because the new
-                  renderer reads the live database.
-6. activation     park the old containers, start the new ones, require
-                  health, reload Caddy from the new Deepwell, zero stale
-                  saved pages, the HTTP canary and the standing browser
-                  parity; restore the parked containers (and reload Caddy
-                  from them) on any failure.
+1. identity           the checkout is clean and exactly the fetched
+                      origin/develop.
+2. preflight          operational checks (disk, containers, migration
+                      consistency, config).
+3. release-validation preflight.sh --final: the release boundary carries
+                      Clippy and the full final barrier; per-PR checks do not.
+4. build              the three application images, from BuildKit caches.
+5. rehearsal          when activation cannot be undone by restarting the old
+                      containers (new migrations or a new renderer generation),
+                      the new images start on a copy of standing's data and must
+                      pass the same freshness, HTTP and browser checks first.
+6. live-migration     the candidate's pending Deepwell migrations are applied
+                      to the live database with the candidate image's own sqlx,
+                      while the previous release keeps serving. A migration in
+                      a promoted head therefore runs against the previous
+                      release, so it must be backward-compatible with it
+                      (expand first: add nullable columns or new tables; drop
+                      or rename only in a later promotion, once no serving
+                      code reads the old shape).
+7. render-ahead       when the renderer generation changes, every saved page
+                      is rendered with the new image while the old one keeps
+                      serving. It runs after live-migration because the new
+                      renderer reads the live database.
+8. activation         park the old containers, start the new ones, require
+                      health, reload Caddy from the new Deepwell, zero stale
+                      saved pages, the HTTP canary and the standing browser
+                      parity; restore the parked containers (and reload Caddy
+                      from them) on any failure.
 
 """
 
@@ -1638,6 +1642,25 @@ def promote(args, source_root, runtime_home, override_file, identity, evidence, 
             )
 
         stages.run("preflight", preflight_stage)
+
+        def release_validation_stage():
+            # Standing promotion is a release boundary. The per-PR tier carries
+            # targeted tests and formatting only; Clippy and the full final
+            # barrier run here so no head reaches Standing without that pass.
+            run_logged(
+                [
+                    "bash",
+                    "scripts/preflight.sh",
+                    "--final",
+                    "--groups",
+                    "deepwell,wws,framerail,locales,workflow,formal,compat,verification",
+                ],
+                evidence / "release-validation.log",
+                source_root,
+            )
+            return {"status": "pass", "mode": "preflight-final", "log": str(evidence / "release-validation.log")}
+
+        stages.run("release-validation", release_validation_stage)
 
         # 3. build
         def build_stage():
