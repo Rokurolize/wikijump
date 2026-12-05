@@ -30,7 +30,8 @@ use super::*;
 
 use deepwell::services::PasswordService;
 use deepwell::services::membership::{
-    CreateMembershipEmailInvitation, MembershipBrowserAction,
+    CreateMembershipEmailInvitation, MembershipApplicationData,
+    MembershipApplicationStatus, MembershipBrowserAction,
     MembershipEmailInvitationOutcome,
 };
 use deepwell::services::relation::{CreateSiteBan, RemoveSiteBan, SiteBanData};
@@ -308,6 +309,164 @@ async fn membership_by_password_module_matches_live_anonymous_and_member_output(
         !anonymous_body.contains("[[module MembershipByPassword")
             && !member_body.contains("[[module MembershipByPassword"),
         "saved page views should consume MembershipByPassword:\nanonymous={anonymous_body}\nmember={member_body}",
+    );
+}
+
+fn assert_direct_membership_notice(body: &str, wrapper_id: &str, copy: &str) {
+    let wrapper = format!(r#"<div id="{wrapper_id}">"#);
+    assert!(
+        body.contains(&wrapper)
+            && body.contains(r#"<div class="error-block">"#)
+            && body.contains(copy)
+            && !body.contains("It seems"),
+        "rendered {wrapper_id} should keep its error block and use {copy:?}:\n{body}",
+    );
+}
+
+#[tokio::test]
+async fn membership_status_notices_render_direct_copy() {
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist")
+        .site;
+    let site_id = site.site_id;
+    let mut site_model = site.into_active_model();
+    site_model.membership_by_application = Set(true);
+    site_model.membership_by_password = Set(true);
+    site_model.membership_password_hash = Set(Some(
+        PasswordService::new_hash("wj2839-membership-copy")
+            .expect("membership password fixture should hash"),
+    ));
+    site_model
+        .update(runner.context().transaction())
+        .await
+        .expect("membership notice fixture should enable application and password joins");
+
+    async fn create_actor(runner: &TestRunner, label: &str) -> i64 {
+        UserService::create(
+            runner.context(),
+            CreateUser {
+                user_type: UserType::Regular,
+                name: format!("WJ2839 {label} {}", cuid()),
+                email: format!("wj2839-{label}-{}@example.invalid", cuid()),
+                locales: vec!["en".to_owned()],
+                password: format!("membership-notice-{}", cuid()),
+                bypass_filter: true,
+                bypass_email_verification: true,
+                override_user_id: None,
+                passcode: None,
+                ip_address: common::IP_ADDRESS,
+            },
+        )
+        .await
+        .expect("membership notice fixture user should be created")
+        .user_id
+    }
+
+    let member_user_id = create_actor(&runner, "member").await;
+    let applicant_user_id = create_actor(&runner, "applicant").await;
+    RelationService::create_site_member(
+        runner.context(),
+        CreateSiteMember {
+            site_id,
+            user_id: member_user_id,
+            metadata: SiteMemberData {
+                accepted: SiteMemberAccepted::SelfJoined,
+            },
+            created_by: SYSTEM_USER_ID,
+        },
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("membership notice fixture member should be created");
+    RelationService::create(
+        runner.context(),
+        RelationType::SiteApplication,
+        RelationObject::Site(site_id),
+        RelationObject::User(applicant_user_id),
+        SYSTEM_USER_ID,
+        &MembershipApplicationData {
+            status: MembershipApplicationStatus::Pending,
+            comment: "pending membership notice".to_owned(),
+            reply: None,
+        },
+    )
+    .await
+    .expect("pending application fixture should be created");
+
+    async fn preview(
+        runner: &mut TestRunner,
+        site_id: i64,
+        user_id: i64,
+        wikitext: &str,
+    ) -> String {
+        runner.set_request_context(RequestContext {
+            user_id: Some(user_id),
+            site_id: Some(site_id),
+            ..Default::default()
+        });
+        let rendered = run_endpoint!(
+            runner,
+            wikidot_page_preview,
+            json!({
+                "site_id": site_id,
+                "title": "Membership status notice",
+                "wikitext": wikitext,
+            }),
+        );
+        rendered.body
+    }
+
+    let password_member = preview(
+        &mut runner,
+        site_id,
+        member_user_id,
+        "[[module MembershipByPassword]]",
+    )
+    .await;
+    assert_direct_membership_notice(
+        &password_member,
+        "membership-by-password-box",
+        "You cannot apply.<br/>You are already a member of this site.",
+    );
+    assert!(
+        !password_member
+            .contains("Membership via password is not enabled for this site."),
+        "a password-enabled member should see the member notice, not the disabled notice:\n{password_member}",
+    );
+
+    let apply_member = preview(
+        &mut runner,
+        site_id,
+        member_user_id,
+        "[[module MembershipApply]]",
+    )
+    .await;
+    assert_direct_membership_notice(
+        &apply_member,
+        "membership-apply-box",
+        "You cannot apply.<br/>You are already a member of this site.",
+    );
+    assert!(
+        !apply_member.contains("You have already applied for membership."),
+        "a current member should see the member notice, not the already-applied notice:\n{apply_member}",
+    );
+
+    let already_applied = preview(
+        &mut runner,
+        site_id,
+        applicant_user_id,
+        "[[module MembershipApply]]",
+    )
+    .await;
+    assert_direct_membership_notice(
+        &already_applied,
+        "membership-apply-box",
+        "You cannot apply.<br/>You have already applied for membership.",
+    );
+    assert!(
+        !already_applied.contains("You are already a member of this site."),
+        "a pending applicant should see the already-applied notice:\n{already_applied}",
     );
 }
 

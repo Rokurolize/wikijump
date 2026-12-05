@@ -908,6 +908,28 @@ test("MembershipEmailInvitation replaces only the live box after accepted token 
   assert.match(box.innerHTML, /test&amp;site\.wikidot\.com/u)
 })
 
+test("MembershipEmailInvitation reports an existing member with the direct membership error", async () => {
+  const control = actionElement()
+  const fingerprint = "0123456789abcdef0123456789abcdef"
+  const errors: any[] = []
+  let reloads = 0
+
+  assert.equal(
+    await performWikidotMembershipAction(
+      control,
+      { type: "invitation", page_id: 42, revision_id: 90, index: 3, fingerprint },
+      {
+        invitation: () => ({ status: "already_member" }),
+        reload: () => (reloads += 1),
+        error: (error: any) => errors.push(error.message)
+      }
+    ),
+    true
+  )
+  assert.deepEqual(errors, ["You are already a member of this site."])
+  assert.equal(reloads, 0)
+})
+
 test("MembershipEmailInvitation maps used, canceled, and missing tokens to one visible unavailable error", async () => {
   const control = actionElement()
   const fingerprint = "0123456789abcdef0123456789abcdef"

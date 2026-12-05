@@ -197,11 +197,7 @@ export const performWikidotMembershipAction = async (
         return true
       }
       if (outcome?.status === "already_member") {
-        runtime.error?.(
-          new Error(
-            "It seems you already are a member of this site! Congratulations anyway ;-)"
-          )
-        )
+        runtime.error?.(new Error("You are already a member of this site."))
         return true
       }
       if (outcome?.status === "unavailable") {
