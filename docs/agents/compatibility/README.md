@@ -4,4 +4,6 @@ Routine compatibility regression is offline. `install/local/wikidot-verification
 
 Behavior authority is, in order, provenance-backed live evidence, the specifications and live-observation data, and checked-in fixtures. Local Wikijump output proves implementation only and must not become its own golden file. Learn an unknown Wikidot behavior once, reduce it to a compact fixture, and test that fixture offline thereafter; do not sample away known behavior because test volume is inconvenient.
 
+`install/local/wikidot-verification/scripts/compare-assembled-pages.mjs` compares a configurable assembled-page set from supplied observations. Frozen capture, live read-only verification, and local or Standing output stay distinct provenance, and screenshot hashes plus layout traces are a separate visual verdict from the structural DOM diff.
+
 Use `evidence.md` for external acquisition and browser comparison, `runtime.md` for candidate and standing runtimes, and `execution.md` for long-running work.

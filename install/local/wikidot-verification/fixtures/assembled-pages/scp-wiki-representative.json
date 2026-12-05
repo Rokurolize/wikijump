@@ -1,0 +1,35 @@
+{
+  "schema": "wikijump.assembled_page_set.v1",
+  "id": "scp-wiki-representative",
+  "visual_widths": [390, 768, 1280],
+  "pages": [
+    {
+      "id": "front",
+      "role": "front",
+      "slug": "main",
+      "paths": ["/", "/main"],
+      "volatile_regions": [
+        { "kind": "heading_text", "value": "Newest Pages" },
+        { "kind": "heading_text", "value": "Hot Pages" }
+      ]
+    },
+    {
+      "id": "article",
+      "role": "article",
+      "slug": "scp-173",
+      "paths": ["/scp-173"]
+    },
+    {
+      "id": "hub",
+      "role": "hub",
+      "slug": "scp-series",
+      "paths": ["/scp-series"]
+    },
+    {
+      "id": "component",
+      "role": "component",
+      "slug": "component:image-block",
+      "paths": ["/component:image-block"]
+    }
+  ]
+}

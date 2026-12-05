@@ -44,6 +44,16 @@ Authenticated Wikidot helpers use this component's private `.venv`, created or r
 
 Capture states must be stable and non-mutating: search fill, focus, hover, scroll, safe hash targets, and explicitly listed navigation/tab/collapsible/credit controls only. Excluded source request prefixes are recorded evidence boundaries, not a way to hide required platform markup or first-party behavior.
 
+## Assembled-page comparison
+
+`scripts/compare-assembled-pages.mjs` compares assembled Wikidot and Wikijump pages from a configurable page set. The shipped set `fixtures/assembled-pages/scp-wiki-representative.json` covers the scp-wiki front page (`/` and `/main`), the article `scp-173`, the series hub `scp-series`, and the image-block component `component:image-block`. Structural checks compare normalized DOM structure, titles, page-option actions, module output, image and file URLs, and key text. Visual checks compare supplied screenshot hashes and layout traces at 390, 768, and 1280 pixels and stay in their own verdict, separate from the structural verdict. Reference observations use provenance `frozen_capture` with an evidence id, or `live_readonly` with `read_only: true`. Subject observations use provenance `local` or `standing` and carry the runtime origin.
+
+The structural normalizer records the noise classes it rewrites: CSP nonces, CSRF and session fields, timestamps, and declared sync-lag rows, plus the hostname, request-id, cache-buster, module-id, page-id, and hex-id channels shared with render comparison. A `heading_text` region masks the immediately following list container (`ul`, `ol`, `table`, or a list-pages box) or the immediately following run of row elements, and it keeps the heading. `element_id` and `class_token` regions keep the container shell and drop its interior. Revision numbers, rating counts, and other text outside those regions stay in the comparison. The front-page set declares `Newest Pages` and `Hot Pages` as sync-lag headings because those rows move with import lag. The command reads the page set and the observation batch from disk and writes `verdict.json`. A `live_readonly` observation comes from a separate explicit read-only capture.
+
+```
+node install/local/wikidot-verification/scripts/compare-assembled-pages.mjs --page-set install/local/wikidot-verification/fixtures/assembled-pages/scp-wiki-representative.json --observations batch.json --output-dir DIR
+```
+
 ## Standing browser parity
 
 `scripts/run-standing-browser-parity.mjs` is the standing-promotion browser check. `install/standing/promote.py` owns its candidate and standing invocations; both compare the maintained production-theme canaries with retained live evidence and replay public resources without external requests. The reference is recaptured with `--mode live-reference` only when the canary contract or live pages change. Candidate mode never targets port 443; standing mode intentionally uses the canonical port-443 authorities because origin and port affect CSP and resource semantics. Results are written as `standing-browser-parity.json`.
