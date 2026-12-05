@@ -101,9 +101,9 @@ const seekGullImportedTarget = {
   avatar_s3_hash: null,
   real_name: "Martin",
   gender: "male",
-  birthday: "1980-01-02",
-  location: "Unrendered location marker",
-  biography: "Unrendered biography marker",
+  birthday: null,
+  location: null,
+  biography: null,
   website: "scp-wiki.wikidot.com/seekgull",
   karma: 4,
   is_pro: false
@@ -195,9 +195,125 @@ test("UserInfo presents evidence-backed imported public profile fields and very 
     [...labelOrder].sort((first, second) => first - second)
   )
 
-  assert.equal(JSON.stringify(data).includes("Unrendered"), false)
-  assert.equal(JSON.stringify(data).includes("1980-01-02"), false)
-  assert.doesNotMatch(body, /Unrendered|1980-01-02|Birthday:|Location:|Biography:/u)
+  assert.doesNotMatch(body, /Birthday:|From:|Biography:/u)
+})
+
+test("UserInfo renders evidenced imported birthday and location with Wikidot display shapes", async () => {
+  // Birthday: /home/roku/.local/state/wikijump/muse-bhl/lanes/authors-2081-batch123/captures/profiles/4608911.html
+  // SHA-256 89beaa2a9d29171bd63d4327882b6a6adc95520fbf52b05fc391a2fc76ebe200
+  // shows <dt>Birthday:</dt> <dd>28 Sep 1239</dd> for sssszsz (user 4608911).
+  // Stored-field semantic: lanes/authors-2081-batch123/profiles-parsed.json records birthday "1239-09-28".
+  const birthdayUser = {
+    ...seekGullImportedTarget,
+    user_id: 4608911,
+    name: "ssssssz",
+    slug: "ssssssz",
+    real_name: null,
+    gender: "female",
+    birthday: "1239-09-28",
+    location: null,
+    website: "http://sz-wiki.wikidot.com",
+    karma: 4
+  }
+  const birthdayData = (await loadWikidotUserInfo({
+    siteId: 7,
+    locales: ["en"],
+    target: birthdayUser.slug,
+    userView: async () => ({ type: "user_found", data: { user: birthdayUser } }) as any
+  })) as UserInfoFound
+  const birthdayBody = render(userInfoPage, { props: { data: birthdayData } }).body
+
+  assert.equal(birthdayData.user.birthday, "28 Sep 1239")
+  assert.equal("location" in birthdayData.user, false)
+  assert.match(birthdayBody, /<dt>Birthday:<\/dt>\s*<dd>28 Sep 1239<\/dd>/u)
+  assert.doesNotMatch(birthdayBody, /<dt>From:<\/dt>/u)
+  assert.doesNotMatch(birthdayBody, /1239-09-28/u)
+
+  // Location: /home/roku/.local/state/wikijump/muse-bhl/lanes/authors-2081-batch123/captures/profiles/8429021.html
+  // SHA-256 583a310114a779c8ed6c525d7615a671eed9778f93608f063f39f365077e4f0d
+  // shows <dt>From:</dt> <dd>Linares, Chile</dd> for Newser (user 8429021).
+  // Stored-field semantic: lanes/authors-2081-batch123/profiles-parsed.json records location "Linares, Chile".
+  const locationUser = {
+    ...seekGullImportedTarget,
+    user_id: 8429021,
+    name: "Newser",
+    slug: "newser",
+    real_name: "███████ █████ ████████",
+    gender: null,
+    birthday: null,
+    location: "Linares, Chile",
+    website: null,
+    karma: 0
+  }
+  const locationData = (await loadWikidotUserInfo({
+    siteId: 7,
+    locales: ["en"],
+    target: locationUser.slug,
+    userView: async () => ({ type: "user_found", data: { user: locationUser } }) as any
+  })) as UserInfoFound
+  const locationBody = render(userInfoPage, { props: { data: locationData } }).body
+
+  assert.equal(locationData.user.location, "Linares, Chile")
+  assert.equal("birthday" in locationData.user, false)
+  assert.match(locationBody, /<dt>From:<\/dt>\s*<dd>Linares, Chile<\/dd>/u)
+  assert.doesNotMatch(locationBody, /<dt>Birthday:<\/dt>/u)
+
+  const labelOrder = [
+    "Real name:",
+    "From:",
+    "Wikidot user since:",
+    "Account type:",
+    "Karma level:"
+  ].map((label) => locationBody.indexOf(label))
+  assert.ok(labelOrder.every((index) => index >= 0))
+  assert.deepEqual(
+    labelOrder,
+    [...labelOrder].sort((first, second) => first - second)
+  )
+})
+
+test("UserInfo renders the evidenced birthday/location field order", async () => {
+  // Order evidence: lanes/anon-remainder-2081/captures/profiles/2148899.html
+  // SHA-256 609a2fcf82f7c6a5c5ffff7f00e703ffbb61d2fa343ca34a2d4ed9e6bb105225
+  // shows Gender, Birthday, From, Wikidot user since, Account type, Karma level.
+  // Stored-field semantic: same capture shape is an imported public profile; birthday/location are stored as date/string.
+  const user = {
+    ...seekGullImportedTarget,
+    user_id: 2148899,
+    name: "Elogee FishTruck",
+    slug: "elogee-fishtruck",
+    real_name: null,
+    gender: "male",
+    birthday: "1993-10-22",
+    location: "San Antonio, Texas",
+    website: null,
+    karma: 2,
+    is_pro: false
+  }
+  const data = (await loadWikidotUserInfo({
+    siteId: 7,
+    locales: ["en"],
+    target: user.slug,
+    userView: async () => ({ type: "user_found", data: { user } }) as any
+  })) as UserInfoFound
+  const body = render(userInfoPage, { props: { data } }).body
+
+  assert.equal(data.user.birthday, "22 Oct 1993")
+  assert.equal(data.user.location, "San Antonio, Texas")
+  assert.equal(data.user.karmaLevel, "medium")
+  const labelOrder = [
+    "Gender:",
+    "Birthday:",
+    "From:",
+    "Wikidot user since:",
+    "Account type:",
+    "Karma level:"
+  ].map((label) => body.indexOf(label))
+  assert.ok(labelOrder.every((index) => index >= 0))
+  assert.deepEqual(
+    labelOrder,
+    [...labelOrder].sort((first, second) => first - second)
+  )
 })
 
 test("UserInfo preserves an evidenced explicit-http imported website link", async () => {
@@ -226,9 +342,21 @@ test("UserInfo omits empty and tombstone imported profile fields", async () => {
       ...seekGullImportedTarget,
       real_name: "",
       gender: "  ",
+      birthday: "",
+      location: "   ",
+      biography: "Unrendered biography marker",
       website: ""
     },
-    { ...seekGullImportedTarget, is_deleted: true }
+    {
+      ...seekGullImportedTarget,
+      real_name: "Martin",
+      gender: "male",
+      birthday: "1980-01-02",
+      location: "Unrendered location marker",
+      biography: "Unrendered biography marker",
+      website: "scp-wiki.wikidot.com/seekgull",
+      is_deleted: true
+    }
   ]) {
     const data = (await loadWikidotUserInfo({
       siteId: 7,
@@ -240,8 +368,32 @@ test("UserInfo omits empty and tombstone imported profile fields", async () => {
 
     assert.equal("realName" in data.user, false)
     assert.equal("gender" in data.user, false)
+    assert.equal("birthday" in data.user, false)
+    assert.equal("location" in data.user, false)
     assert.equal("website" in data.user, false)
-    assert.doesNotMatch(body, /Real name:|Gender:|Website:|Martin|male|seekgull<\/dd>/u)
+    assert.doesNotMatch(
+      body,
+      /Real name:|Gender:|Birthday:|From:|Website:|Martin|male|seekgull<\/dd>|1980-01-02|Unrendered/u
+    )
+  }
+})
+
+test("UserInfo omits malformed imported birthday values", async () => {
+  for (const birthday of ["Jan 2, 1980", "1980/01/02", "not-a-date", "1980-1-2"]) {
+    const user = {
+      ...seekGullImportedTarget,
+      birthday
+    }
+    const data = (await loadWikidotUserInfo({
+      siteId: 7,
+      locales: ["en"],
+      target: user.slug,
+      userView: async () => ({ type: "user_found", data: { user } }) as any
+    })) as UserInfoFound
+    const body = render(userInfoPage, { props: { data } }).body
+
+    assert.equal("birthday" in data.user, false)
+    assert.doesNotMatch(body, /Birthday:/u)
   }
 })
 
@@ -262,8 +414,44 @@ test("UserInfo keeps an imported Pro profile without inventing an account-type l
   assert.doesNotMatch(body, /Account type:|<dd>pro<\/dd>/u)
 })
 
+test("UserInfo projects the evidenced imported medium karma label", async () => {
+  // Karma 2 -> medium evidenced by:
+  // - lanes/authors-2081-batch123/captures/profiles/6193532.html (SHA-256 10d321e8263afde5b829ed86387ea342f99846e40e5d71c4fb5228aa88e8bdc5)
+  //   shows "medium" for Ruengies_Elaj (user 6193532)
+  // - lanes/authors-2081-batch123/captures/profiles/8600417.html (SHA-256 8f34229f60fcbf229ea177feba0a270db87fd8edd219182d54ac18c193e032c4)
+  //   shows "medium" for rayris (user 8600417)
+  // Stored-field semantic: lanes/authors-2081-batch123/profiles-parsed.json records karma 2 for both users.
+  for (const user of [
+    {
+      ...importedTargets[0],
+      user_id: 6193532,
+      name: "Ruengies_Elaj",
+      slug: "ruengies-elaj",
+      karma: 2
+    },
+    { ...importedTargets[0], user_id: 8600417, name: "rayris", slug: "rayris", karma: 2 }
+  ]) {
+    const data = (await loadWikidotUserInfo({
+      siteId: 7,
+      locales: ["en"],
+      target: user.slug,
+      userView: async () => ({ type: "user_found", data: { user } }) as any
+    })) as UserInfoFound
+    const body = render(userInfoPage, { props: { data } }).body
+
+    assert.equal(data.view, "user_found")
+    assert.equal(data.user.karmaLevel, "medium")
+    assert.match(body, /<dt>Karma level:<\/dt>\s*<dd>medium<\/dd>/u)
+  }
+})
+
 test("UserInfo omits unobserved imported karma labels", async () => {
-  for (const karma of [1, 2, 5]) {
+  // Karma 1 ("low") has display-shape evidence in retained captures (e.g.
+  // lanes/authors-2081-batch126/captures/profiles/1623386.html SHA-256 22b85bef2e9960830326a51bb47ec5ce8694d0ee47bac013f698b434611e0bd5,
+  // lanes/authors-2081-batch126/captures/profiles/2810958.html SHA-256 96562269ccb132920696685446cb28bd1182b4ca4eeddeef2bd89214d99e7467)
+  // but no retained local numeric stored-field semantic tying those captures to karma=1.
+  // Karma 5 has no retained display/semantic evidence in the scoped captures.
+  for (const karma of [1, 5]) {
     const user = { ...importedTargets[0], karma }
     const data = (await loadWikidotUserInfo({
       siteId: 7,

@@ -150,6 +150,16 @@
               <dd>{data.user.gender}</dd>
             {/if}
 
+            {#if data.user.birthday}
+              <dt>Birthday:</dt>
+              <dd>{data.user.birthday}</dd>
+            {/if}
+
+            {#if data.user.location}
+              <dt>From:</dt>
+              <dd>{data.user.location}</dd>
+            {/if}
+
             {#if data.user.website && data.user.websiteHref}
               <dt>Website:</dt>
               <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- user-supplied external website URL -->
