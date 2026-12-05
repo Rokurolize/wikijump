@@ -31,6 +31,7 @@ let sentRoute: any
 let render: any
 let recordPage: any
 let messageListComponent: any
+let composeFormComponent: any
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -59,6 +60,9 @@ before(async () => {
   ))
   ;({ default: messageListComponent } = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/messages/MessageList.svelte"
+  ))
+  ;({ default: composeFormComponent } = await vite.ssrLoadModule(
+    "/src/routes/(native)/[x+2d]/messages/ComposeForm.svelte"
   ))
 })
 
@@ -201,6 +205,215 @@ test("compose send resolves recipient names, creates a draft as the session user
   })
 })
 
+test("compose cancel is a plain navigation link whose target depends on draft state", () => {
+  const renderForm = (draftId: string) =>
+    render(composeFormComponent, {
+      props: {
+        data: {
+          locales: ["en"],
+          internationalization: {
+            cancel: "Cancel",
+            save: "Save",
+            send: "Send",
+            "private-messages.recipients": "Recipients",
+            "private-messages.recipients-help": "Separate recipients with commas",
+            "private-messages.subject": "Subject",
+            "private-messages.body": "Body"
+          }
+        },
+        form: null,
+        draftId,
+        composeKey: "compose-cancel-fixture",
+        recipient: "recipient-fixture",
+        subject: "Hello",
+        wikitext: "A private message",
+        replyTo: ""
+      }
+    }).body
+
+  const newCompose = renderForm("")
+  assert.match(
+    newCompose,
+    /<a class="private-message-cancel" href="\/-\/messages">\s*Cancel\s*<\/a>/u
+  )
+  assert.match(newCompose, /name="composeKey" value="compose-cancel-fixture"/u)
+  assert.equal(newCompose.includes('formaction="?/cancel"'), false)
+  assert.equal(newCompose.includes("onclick"), false)
+
+  const existingDraft = renderForm("owned-draft")
+  assert.match(
+    existingDraft,
+    /<a class="private-message-cancel" href="\/-\/messages\/drafts">\s*Cancel\s*<\/a>/u
+  )
+  assert.equal(existingDraft.includes('formaction="?/cancel"'), false)
+  assert.equal(existingDraft.includes("onclick"), false)
+})
+
+test("save and send use post-redirect-get navigation after successful writes", async () => {
+  client.request = async (method: string, params: any) => {
+    if (method === "session_get") {
+      return { user_id: 41, session_token: "message-session" }
+    }
+    if (method === "user_get") {
+      return {
+        user_id: 42,
+        user_type: "regular",
+        name: "Recipient Fixture",
+        slug: "recipient-fixture"
+      }
+    }
+    if (method === "message_draft_create") {
+      return {
+        external_id: "draft-prg-fixture",
+        user_id: params.user_id,
+        subject: params.subject,
+        reply_to: params.reply_to,
+        forwarded_from: null
+      }
+    }
+    if (method === "message_draft_edit") {
+      return {
+        external_id: params.message_draft_id,
+        user_id: 41,
+        subject: params.subject,
+        reply_to: null,
+        forwarded_from: null
+      }
+    }
+    if (method === "message_draft_send") {
+      return {
+        external_id: "record-prg-fixture",
+        sender_id: 41,
+        subject: "Hello"
+      }
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  await assert.rejects(
+    composeRoute.actions.save(
+      actionEvent({
+        recipients: "recipient-fixture",
+        subject: "Hello",
+        wikitext: "A private message",
+        replyTo: "",
+        locale: "en",
+        draftId: "",
+        composeKey: "prg-save-compose-key"
+      })
+    ),
+    (error: any) =>
+      error?.status === 303 && error?.location === "/-/messages/drafts/draft-prg-fixture"
+  )
+
+  await assert.rejects(
+    draftRoute.actions.send(
+      actionEvent({
+        recipients: "recipient-fixture",
+        subject: "Hello",
+        wikitext: "A private message",
+        replyTo: "",
+        locale: "en",
+        draftId: "draft-prg-fixture",
+        composeKey: ""
+      })
+    ),
+    (error: any) =>
+      error?.status === 303 && error?.location === "/-/messages/record-prg-fixture"
+  )
+})
+
+test("repeated submits of one new-compose session converge on one draft", async () => {
+  const draftId = "draft-double-submit-fixture"
+  const recordId = "record-double-submit-fixture"
+  const createCalls: any[] = []
+  const editCalls: any[] = []
+  const sendCalls: any[] = []
+
+  client.request = async (method: string, params: any) => {
+    if (method === "session_get") {
+      return { user_id: 41, session_token: "message-session" }
+    }
+    if (method === "user_get") {
+      return {
+        user_id: 42,
+        user_type: "regular",
+        name: "Recipient Fixture",
+        slug: "recipient-fixture"
+      }
+    }
+    if (method === "message_draft_create") {
+      createCalls.push(params)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      return {
+        external_id: draftId,
+        user_id: params.user_id,
+        subject: params.subject,
+        reply_to: params.reply_to,
+        forwarded_from: null
+      }
+    }
+    if (method === "message_draft_edit") {
+      editCalls.push(params)
+      return {
+        external_id: params.message_draft_id,
+        user_id: 41,
+        subject: params.subject,
+        reply_to: null,
+        forwarded_from: null
+      }
+    }
+    if (method === "message_draft_send") {
+      sendCalls.push(params)
+      if (sendCalls.length === 1) {
+        return { external_id: recordId, sender_id: 41, subject: params.subject }
+      }
+      const error = new Error("message draft is unavailable") as Error & {
+        code: number
+      }
+      error.code = 2015
+      throw error
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const fields = {
+    recipients: "recipient-fixture",
+    subject: "Hello",
+    wikitext: "A private message",
+    replyTo: "",
+    locale: "en",
+    draftId: "",
+    composeKey: "double-submit-compose-key"
+  }
+  const outcomes = await Promise.allSettled([
+    composeRoute.actions.send(actionEvent(fields)),
+    composeRoute.actions.send(actionEvent(fields))
+  ])
+
+  assert.equal(createCalls.length, 1)
+  assert.equal(editCalls.length, 1)
+  assert.equal(sendCalls.length, 1)
+  assert.deepEqual(
+    [...new Set(sendCalls.map(({ message_draft_id }) => message_draft_id))],
+    [draftId]
+  )
+  for (const outcome of outcomes) {
+    assert.equal(outcome.status, "rejected")
+    if (outcome.status === "rejected") {
+      assert.equal(outcome.reason?.status, 303)
+      assert.equal(outcome.reason?.location, `/-/messages/${recordId}`)
+    }
+  }
+
+  await assert.rejects(
+    composeRoute.actions.send(actionEvent(fields)),
+    (error: any) => error?.status === 303 && error?.location === `/-/messages/${recordId}`
+  )
+  assert.equal(createCalls.length, 1)
+  assert.equal(editCalls.length, 1)
+})
+
 test("compose send surfaces a blocked recipient as a deterministic permission error", async () => {
   client.request = async (method: string, params: any) => {
     if (method === "session_get") {
@@ -291,7 +504,8 @@ test("compose send surfaces message rate limiting as a deterministic 429 form er
       wikitext: "A private message",
       replyTo: "",
       locale: "en",
-      draftId: ""
+      draftId: "",
+      composeKey: "rate-limited-compose-key"
     })
   )
 
@@ -301,6 +515,8 @@ test("compose send surfaces message rate limiting as a deterministic 429 form er
   assert.equal(result.data.recipients, "recipient-fixture")
   assert.equal(result.data.subject, "Hello")
   assert.equal(result.data.wikitext, "A private message")
+  assert.equal(result.data.draftId, "draft-rate-limited")
+  assert.equal(result.data.composeKey, "rate-limited-compose-key")
 })
 
 test("compose prefill send reaches recipient inbox and sender sent state exactly once", async () => {
@@ -438,6 +654,8 @@ test("compose prefill send reaches recipient inbox and sender sent state exactly
     url: new URL("https://wikijump.test/-/messages/compose?to=recipient-fixture")
   })
   assert.equal(compose.compose.recipient, "recipient-fixture")
+  assert.equal(typeof compose.compose.composeKey, "string")
+  assert.notEqual(compose.compose.composeKey.length, 0)
 
   await assert.rejects(
     composeRoute.actions.send(

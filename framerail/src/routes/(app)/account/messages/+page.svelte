@@ -67,7 +67,15 @@
   {:else}
     <h1>{data.internationalization?.["private-messages.compose"]}</h1>
     {#if recipient !== null}
-      <ComposeForm {data} {form} {recipient} subject="" wikitext="" replyTo="" />
+      <ComposeForm
+        {data}
+        {form}
+        {recipient}
+        subject=""
+        wikitext=""
+        replyTo=""
+        composeKey={data.composeKey}
+      />
     {:else if recipientFailed}
       <p class="error-block" role="alert">
         {data.internationalization?.["private-messages.error-recipient-missing"]}
