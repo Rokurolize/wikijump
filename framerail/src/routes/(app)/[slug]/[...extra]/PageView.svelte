@@ -72,8 +72,20 @@
   import type { EditPermissionResult } from "$lib/wikidot/page-lock-status"
   import { deserialize } from "$app/forms"
 
+  class PageViewPageMissingError extends Error {
+    constructor() {
+      super("PageView route data did not include a page.")
+      this.name = "PageViewPageMissingError"
+    }
+  }
+
   let props: PageProps = $props()
   let { data } = $derived(props)
+  const routedPage = $derived.by(() => {
+    const currentPage = data.page
+    if (!currentPage) throw new PageViewPageMissingError()
+    return currentPage
+  })
   const pageLayoutContext = getPageLayoutContext()
 
   let showSource = $state<boolean>(false)
@@ -267,7 +279,7 @@
       .filter(([, enabled]) => enabled)
       .map(([key]) => `/${key}`)
 
-    goto(resolveWikidotPageRoute(`${data.page!.slug}${options.join("")}/edit`), {
+    goto(resolveWikidotPageRoute(`${routedPage.slug}${options.join("")}/edit`), {
       reset: false
     })
   }
