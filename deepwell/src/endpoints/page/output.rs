@@ -178,6 +178,8 @@ pub(super) async fn build_page_file_output(
         data: None,
         mime: revision.mime,
         size: revision.size,
+        content_type_label: revision.content_type_label,
+        content_type_description: revision.content_type_description,
         s3_hash: Bytes::from(revision.s3_hash),
         revision_comments: revision.comments,
         hidden_fields: revision.hidden,

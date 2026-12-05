@@ -1019,9 +1019,14 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
         pageFileList(siteId, pageId, false, pageRequestContext)
       ])
       if (!page) throw new Error("PageFiles target page is missing")
+      const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
       return {
         status: "ok",
-        body: renderWikidotPageFiles(page.slug, slicePageFiles(files, parameters))
+        body: renderWikidotPageFiles(page.slug, slicePageFiles(files, parameters), {
+          pageId,
+          totalCount: files.length,
+          totalBytes
+        })
       }
     }
   })

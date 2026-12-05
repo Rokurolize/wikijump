@@ -722,6 +722,8 @@ async fn build_file_response(
         data: data.map(Bytes::from),
         mime: revision.mime,
         size: revision.size,
+        content_type_label: None,
+        content_type_description: None,
         s3_hash: Bytes::from(revision.s3_hash),
         revision_comments: revision.comments,
         hidden_fields: revision.hidden,

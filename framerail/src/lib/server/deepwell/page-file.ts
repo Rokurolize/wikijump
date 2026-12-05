@@ -40,6 +40,8 @@ export interface PageFile {
   data: Nullable<string>
   mime: string
   size: number
+  content_type_label?: Nullable<string>
+  content_type_description?: Nullable<string>
   s3_hash: string
   revision_comments: string
   hidden_fields: string[]

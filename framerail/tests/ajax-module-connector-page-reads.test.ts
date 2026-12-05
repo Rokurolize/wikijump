@@ -142,24 +142,110 @@ test("WhoRated unavailable state keeps the dialog title with no roster markup", 
 })
 
 test("renders attached files in the Wikidot client parsing boundary", () => {
-  assert.equal(
-    renderWikidotPageFiles("drafts:client parity", [
+  const body = renderWikidotPageFiles(
+    "drafts:client parity",
+    [
       {
         file_id: 402,
         name: 'alpha & "beta".txt',
         mime: "text/plain",
         size: 2048
       }
-    ]),
-    '<h1>Files</h1>\n<table class="page-files"><tbody><tr id="file-row-402"><td><a href="/local--files/drafts%3Aclient%20parity/alpha%20%26%20%22beta%22.txt">alpha &amp; &quot;beta&quot;.txt</a></td><td><span title="text/plain">text/plain</span></td><td>2048 Bytes</td></tr></tbody></table>\n<p class="manage-attachments-link" style="text-align: center;">\n<a href="javascript:;" onclick="WIKIDOT.page.listeners.filesClick(null)">Manage attachments</a>\n</p>'
+    ],
+    { pageId: 1956234 }
   )
+  assert.match(
+    body,
+    /<a href="\/local--files\/drafts%3Aclient%20parity\/alpha%20%26%20%22beta%22\.txt">alpha &amp; &quot;beta&quot;\.txt<\/a>/u
+  )
+  assert.match(body, /<span title="text\/plain">text\/plain<\/span>/u)
+  assert.match(body, /2\.00 kB/u)
+  assert.match(body, /Total files: 1/u)
+  assert.match(body, /id="file-row-402"/u)
+  assert.match(
+    body,
+    /WIKIDOT\.modules\.PageFilesModule\.listeners\.fileMoreInfo\(event, 402\)/u
+  )
+  assert.doesNotMatch(body, /2048 Bytes/u)
+  assert.doesNotMatch(body, /manage-attachments/u)
 })
 
 test("renders an empty file list without fabricating rows", () => {
   assert.equal(
-    renderWikidotPageFiles("main", []),
-    '<h1>Files</h1>\n<p>\n\t\tNo files attached to this page.\t\t\n\t</p>\n<p class="manage-attachments-link" style="text-align: center;">\n<a href="javascript:;" onclick="WIKIDOT.page.listeners.filesClick(null)">Manage attachments</a>\n</p>'
+    renderWikidotPageFiles("main", [], { pageId: 1956234 }),
+    '<h1>Files</h1>\n\n\t<p>\n\t\tNo files attached to this page\t\t\n\t</p>\n\n<div style="margin-top:1em; text-align: center; font-size: 120%;">\n<a href="javascript:;" id="show-upload-button" class="btn btn-large btn-lg btn-primary">Upload a file from your computer</a> \n</div>\n<div id="file-action-area">\n</div>\n\n<div style="display: none" id="file-options-template">\n  <a href="javascript:;" onclick="WIKIDOT.modules.PageFilesModule.listeners.renameFile(event)" class="btn btn-default btn-sm btn-small">Rename</a>\n  <a href="javascript:;" onclick="WIKIDOT.modules.PageFilesModule.listeners.moveFile(event)" class="btn btn-default btn-sm btn-small">Move</a>\n  <a href="javascript:;" onclick="WIKIDOT.modules.PageFilesModule.listeners.deleteFile(event)" class="btn btn-danger btn-sm btn-small">Delete</a>\n</div>\n<div id="files-page-id" style="display: none">1956234</div>'
   )
+})
+
+test("renders the SCP-002 file list from the stored content-type descriptor", () => {
+  const body = renderWikidotPageFiles(
+    "scp-002",
+    [
+      {
+        file_id: 23,
+        name: "800px-SCP002-new.jpg",
+        mime: "image/jpeg; charset=binary",
+        size: 182048,
+        content_type_label: "JPEG image data",
+        content_type_description: "JPEG image data, EXIF standard"
+      }
+    ],
+    { pageId: 3000000021 }
+  )
+  assert.match(body, /<h1>Files<\/h1>/u)
+  assert.match(body, /Total files: 1/u)
+  assert.match(body, /Total size: 177\.78 kB/u)
+  assert.match(body, /<table class="table table-striped table-hover page-files">/u)
+  assert.match(body, /<th>File name<\/th>/u)
+  assert.match(body, /<th>File type<\/th>/u)
+  assert.match(body, /<th>Size<\/th>/u)
+  assert.match(body, /id="file-row-23"/u)
+  assert.match(
+    body,
+    /<a href="\/local--files\/scp-002\/800px-SCP002-new\.jpg">800px-SCP002-new\.jpg<\/a>/u
+  )
+  assert.match(
+    body,
+    /<span title="JPEG image data, EXIF standard">JPEG image data<\/span>/u
+  )
+  assert.match(body, />\s*177\.78 kB\s*</u)
+  assert.match(
+    body,
+    /onclick="WIKIDOT\.modules\.PageFilesModule\.listeners\.fileMoreInfo\(event, 23\)"/u
+  )
+  assert.match(body, /onclick="toggleFileOptions\(23\)"/u)
+  assert.match(body, /<i class='icon-info'><\/i> Info<\/a>/u)
+  assert.match(body, /id="files-page-id" style="display: none">3000000021</u)
+  assert.doesNotMatch(body, /image\/jpeg/u)
+  assert.doesNotMatch(body, /182048 Bytes/u)
+  assert.doesNotMatch(body, /manage-attachments/u)
+})
+
+test("escapes stored content-type text and keeps inventory totals across a page slice", () => {
+  const body = renderWikidotPageFiles(
+    "scp-002",
+    [
+      {
+        file_id: 24,
+        name: "second.jpg",
+        mime: "image/jpeg; charset=binary",
+        size: 10,
+        content_type_label: "JPEG image data",
+        content_type_description: 'JPEG image data, comment: "A & B"'
+      }
+    ],
+    { pageId: 3000000021, totalCount: 2, totalBytes: 182058 }
+  )
+  assert.match(body, /Total files: 2/u)
+  assert.match(body, /Total size: 177\.79 kB/u)
+  assert.match(body, /10 Bytes/u)
+  assert.match(
+    body,
+    /<span title="JPEG image data, comment: &quot;A &amp; B&quot;">JPEG image data<\/span>/u
+  )
+  assert.match(body, /id="file-row-24"/u)
+  assert.doesNotMatch(body, /id="file-row-23"/u)
+  assert.doesNotMatch(body, /image\/jpeg/u)
 })
 
 test("renders typed Deepwell revisions in the wikidot.py history parser boundary", () => {
