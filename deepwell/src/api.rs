@@ -664,6 +664,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_get_files", page_get_files);
     register!("page_tags_select", page_tags_select);
     register!("page_select", page_select);
+    register!("page_query_find", page_query_find);
+    register!("page_query_count", page_query_count);
     register!("wikidot_list_pages_feed", wikidot_list_pages_feed);
     register!("wikidot_list_pages_module", wikidot_list_pages_module);
     register!("wikidot_search_site", wikidot_search_site);

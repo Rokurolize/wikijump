@@ -67,6 +67,7 @@ pub mod all {
     pub use super::page_hold::*;
     pub use super::page_lock::*;
     pub use super::page_meta_tag::*;
+    pub use super::page_query::*;
     pub use super::page_revision::*;
     pub use super::parent::*;
     pub use super::platform_settings::*;
@@ -122,6 +123,7 @@ pub mod page_edit_lock;
 pub mod page_hold;
 pub mod page_lock;
 pub mod page_meta_tag;
+pub mod page_query;
 pub mod page_revision;
 pub mod parent;
 pub mod platform_settings;
