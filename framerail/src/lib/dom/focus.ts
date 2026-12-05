@@ -44,8 +44,9 @@ export class FocusGroup {
     const arrowDir = key === "ArrowUp" || key === "ArrowLeft" ? -1 : 1
 
     const len = foci.length
-    if (didArrow && fociMap.has(focus)) {
-      foci[mod(fociMap.get(focus)! + arrowDir, len)].focus()
+    const focusIndex = fociMap.get(focus)
+    if (didArrow && focusIndex !== undefined) {
+      foci[mod(focusIndex + arrowDir, len)].focus()
     } else if (key === "Home") {
       foci[0].focus()
     } else if (key === "End") {

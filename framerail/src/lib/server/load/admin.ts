@@ -461,17 +461,19 @@ export async function loadAdminPage(
       throw error
     }
   }
-  const loadSiteMembers = async () =>
-    loadAuthorizedAdminData(() =>
+  const loadSiteMembers = async () => {
+    if (!adminContext) return null
+    return loadAuthorizedAdminData(() =>
       memberList(
         siteId,
         membersOffset,
         MEMBER_LIST_PAGE_SIZE,
-        adminContext!,
+        adminContext,
         null,
         membersSearch || null
       )
     )
+  }
   const [
     siteAuthority,
     customDomains,
