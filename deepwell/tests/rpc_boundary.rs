@@ -511,6 +511,32 @@ async fn production_rpc_stack_registers_page_watchers() {
 }
 
 #[tokio::test]
+async fn page_query_methods_are_registered_on_the_production_stack() {
+    let payload = json!({
+        "version": 1,
+        "site_id": 0,
+        "category": {"included": "all", "excluded": []},
+        "tags": {"any_present": [], "all_present": [], "none_present": [], "untagged": false},
+        "order": {"property": "created_at", "ascending": false},
+        "pagination": {"offset": 0, "limit": 10, "per_page": 10, "reversed": false}
+    });
+
+    for method in ["page_query_find", "page_query_count"] {
+        let response = rpc_request(method, payload.clone()).await;
+        assert_ne!(
+            response["error"]["code"],
+            json!(-32601),
+            "{method} should be registered on the production RPC stack: {response}",
+        );
+        assert_ne!(
+            response["error"]["code"],
+            json!(-32602),
+            "{method} should deserialize the pinned DTO shape: {response}",
+        );
+    }
+}
+
+#[tokio::test]
 async fn production_rpc_stack_registers_page_who_rated() {
     let response =
         rpc_request("page_who_rated", json!({"site_id": 42, "page_id": 42})).await;
