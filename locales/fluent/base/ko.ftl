@@ -391,6 +391,7 @@ private-messages =
     .error-subject = 제목을 입력하세요.
     .error-body = 메시지 본문을 입력하세요.
     .error-send = 메시지를 보낼 수 없습니다.
+    .error-send-rate-limited = 메시지 전송 한도에 도달했습니다. 잠시 후 다시 시도하세요.
     .desktop-notification-title = 새 개인 메시지
 site-blocks =
     .heading = 사이트 메시지 차단

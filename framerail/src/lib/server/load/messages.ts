@@ -30,6 +30,7 @@ import {
   DEEPWELL_SITE_BLOCK_MEMBER,
   DEEPWELL_SITE_NOT_FOUND,
   isMessageNotFoundError,
+  isRateLimitedError,
   isUserBlockedUserError
 } from "$lib/server/deepwell/public-error"
 import { translate } from "$lib/server/deepwell/translate"
@@ -74,6 +75,7 @@ export const privateMessageKeys = {
   "private-messages.error-subject": {},
   "private-messages.error-body": {},
   "private-messages.error-send": {},
+  "private-messages.error-send-rate-limited": {},
   "private-messages.desktop-notification-title": {},
   ...siteBlockKeys()
 }
@@ -375,6 +377,12 @@ export async function messageSendDraftAction(event: RequestEvent) {
       return fail(403, {
         ...prepared.values,
         errorKey: "private-messages.error-recipient-blocked"
+      })
+    }
+    if (isRateLimitedError(error)) {
+      return fail(429, {
+        ...prepared.values,
+        errorKey: "private-messages.error-send-rate-limited"
       })
     }
     return failForActionError(error, prepared.values, 400)

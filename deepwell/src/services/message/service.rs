@@ -48,7 +48,9 @@ use crate::services::role::{
     GetUserRolesInput, RoleService, normalize_role_name_for_reservation,
 };
 use crate::services::user::User;
-use crate::services::{RelationService, TextService, UserService};
+use crate::services::{
+    AuthenticationAttemptService, RelationService, TextService, UserService,
+};
 use crate::types::{FilterMatchKind, Maybe, Reference};
 use crate::types::{MessageRecipientType, UserType};
 use crate::utils::now;
@@ -69,6 +71,10 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 const MESSAGE_REVIEW_EXCERPT_CHARS: usize = 240;
+// Live Wikidot send caps were not measured; these house fallback values mirror contact requests.
+const MESSAGE_SEND_SENDER_RATE_LIMIT: i64 = 20;
+const MESSAGE_SEND_RECIPIENT_RATE_LIMIT: i64 = 50;
+const MESSAGE_SEND_RATE_WINDOW_SECONDS: i64 = 3600;
 
 fn is_wikidot_sentinel_user_id(user_id: i64) -> bool {
     matches!(
@@ -491,6 +497,56 @@ impl MessageService {
         Ok(false)
     }
 
+    async fn check_send_rate_limit(
+        ctx: &ServiceContext<'_>,
+        draft_id: &str,
+        sender_user_id: i64,
+        recipient_user_ids: impl Iterator<Item = i64>,
+    ) -> Result<()> {
+        let recipient_user_ids = recipient_user_ids.collect::<BTreeSet<_>>();
+        let sender_bucket =
+            AuthenticationAttemptService::message_send_user_bucket(sender_user_id);
+        for _ in 0..recipient_user_ids.len() {
+            let sender_allowed = AuthenticationAttemptService::reserve(
+                ctx,
+                &sender_bucket,
+                MESSAGE_SEND_SENDER_RATE_LIMIT,
+                MESSAGE_SEND_RATE_WINDOW_SECONDS,
+            )
+            .await?;
+            if !sender_allowed {
+                bail!(Error::new(
+                    format!(
+                        "cannot send message from draft ID {draft_id}, sender user ID {sender_user_id} has reached the direct message send rate limit"
+                    ),
+                    ErrorType::RateLimited,
+                ));
+            }
+        }
+
+        for recipient_user_id in recipient_user_ids {
+            let recipient_allowed = AuthenticationAttemptService::reserve(
+                ctx,
+                &AuthenticationAttemptService::message_send_target_bucket(
+                    recipient_user_id,
+                ),
+                MESSAGE_SEND_RECIPIENT_RATE_LIMIT,
+                MESSAGE_SEND_RATE_WINDOW_SECONDS,
+            )
+            .await?;
+            if !recipient_allowed {
+                bail!(Error::new(
+                    format!(
+                        "cannot send message from draft ID {draft_id}, recipient user ID {recipient_user_id} has reached the direct message send rate limit"
+                    ),
+                    ErrorType::RateLimited,
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
     pub async fn delete_draft(ctx: &ServiceContext<'_>, draft_id: String) -> Result<()> {
         let make_error = || {
             Error::new(
@@ -641,6 +697,11 @@ impl MessageService {
                 let _ = &recipients_to_add;
             }
         }
+
+        Self::check_send_rate_limit(ctx, draft_id, draft.user_id, recipients.iter())
+            .await
+            .or_raise(make_error)?;
+
         recipients.carbon_copy.append(&mut recipients_to_add);
 
         let txn = ctx.transaction();

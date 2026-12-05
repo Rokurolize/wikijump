@@ -356,6 +356,7 @@ export interface Locales {
   "private-messages.error-subject": string
   "private-messages.error-body": string
   "private-messages.error-send": string
+  "private-messages.error-send-rate-limited": string
   "private-messages.desktop-notification-title": string
   "site-blocks.heading": string
   "site-blocks.description": string
