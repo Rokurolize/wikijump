@@ -71,6 +71,22 @@ async fn create_auth_test_user(runner: &TestRunner, n: u64, mfa: bool) -> (Strin
     .await
     .expect("auth test user should be created");
 
+    // The standing invariant gates authenticated sessions on email verification
+    // for regular accounts; mark the fixture verified so auth tests exercise the
+    // post-verification path.
+    let model = deepwell::models::user::Entity::find_by_id(user.user_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("auth test user lookup should succeed")
+        .expect("auth test user should exist");
+    let verified_at = model.created_at;
+    let mut active: deepwell::models::user::ActiveModel = model.into();
+    active.email_verified_at = sea_orm::ActiveValue::Set(Some(verified_at));
+    deepwell::models::user::Entity::update(active)
+        .exec(runner.context().transaction())
+        .await
+        .expect("auth test user verification should succeed");
+
     if mfa {
         let recovery_hash =
             PasswordService::new_hash(RECOVERY_CODE).expect("recovery code should hash");
@@ -1113,4 +1129,151 @@ async fn mfa_disable_requires_password_and_second_factor() {
 
     let login = run_endpoint!(runner, auth_login, login_params(&name));
     assert!(!login.needs_mfa);
+}
+
+#[tokio::test]
+async fn unverified_regular_cannot_obtain_session_via_password_login() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let (name, user_id) = create_auth_test_user(&runner, n, false).await;
+
+    let user = deepwell::models::user::Entity::find_by_id(user_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("user lookup should succeed")
+        .expect("user should exist");
+    let mut active: deepwell::models::user::ActiveModel = user.into();
+    active.email_verified_at = sea_orm::ActiveValue::Set(None);
+    deepwell::models::user::Entity::update(active)
+        .exec(runner.context().transaction())
+        .await
+        .expect("user unverification should succeed");
+
+    let _error = run_endpoint_err!(runner, auth_login, login_params(&name));
+
+    let session_count = SessionTable::find()
+        .filter(deepwell::models::session::Column::UserId.eq(user_id))
+        .count(runner.context().transaction())
+        .await
+        .expect("session count should succeed");
+    assert_eq!(
+        session_count, 0,
+        "unverified regular must not obtain a session",
+    );
+}
+
+#[tokio::test]
+async fn unverified_regular_cannot_obtain_restricted_session_for_mfa() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let (name, user_id) = create_auth_test_user(&runner, n, true).await;
+
+    let user = deepwell::models::user::Entity::find_by_id(user_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("user lookup should succeed")
+        .expect("user should exist");
+    let mut active: deepwell::models::user::ActiveModel = user.into();
+    active.email_verified_at = sea_orm::ActiveValue::Set(None);
+    deepwell::models::user::Entity::update(active)
+        .exec(runner.context().transaction())
+        .await
+        .expect("user unverification should succeed");
+
+    let _error = run_endpoint_err!(runner, auth_login, login_params(&name));
+
+    let session_count = SessionTable::find()
+        .filter(deepwell::models::session::Column::UserId.eq(user_id))
+        .count(runner.context().transaction())
+        .await
+        .expect("session count should succeed");
+    assert_eq!(
+        session_count, 0,
+        "unverified regular must not obtain a restricted MFA session",
+    );
+}
+
+#[tokio::test]
+async fn unverified_regular_cannot_retain_or_renew_authenticated_session() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let (name, user_id) = create_auth_test_user(&runner, n, false).await;
+
+    let login = run_endpoint!(runner, auth_login, login_params(&name));
+    assert!(!login.needs_mfa);
+    let session = run_endpoint!(
+        runner,
+        auth_session_get,
+        json!([login.session_token.clone()])
+    )
+    .expect("verified regular should obtain a session");
+    assert!(!session.restricted);
+
+    let user = deepwell::models::user::Entity::find_by_id(user_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("user lookup should succeed")
+        .expect("user should exist");
+    let mut active: deepwell::models::user::ActiveModel = user.into();
+    active.email_verified_at = sea_orm::ActiveValue::Set(None);
+    deepwell::models::user::Entity::update(active)
+        .exec(runner.context().transaction())
+        .await
+        .expect("user unverification should succeed");
+
+    // Existing session must not be usable as an authenticated session.
+    let user_err =
+        SessionService::get_user(runner.context(), &login.session_token, false)
+            .await
+            .expect_err("unverified regular session must not authenticate");
+    assert_contains_error!(user_err, ErrorType::InvalidAuthentication);
+
+    // Renew must not mint a replacement authenticated session.
+    let _renew_error = run_endpoint_err!(
+        runner,
+        auth_session_renew,
+        json!([{
+            "old_session_token": login.session_token,
+            "user_id": user_id,
+            "ip_address": common::IP_ADDRESS,
+            "user_agent": "deepwell-auth-test-renew-unverified",
+        }]),
+    );
+
+    let session_count = SessionTable::find()
+        .filter(deepwell::models::session::Column::UserId.eq(user_id))
+        .count(runner.context().transaction())
+        .await
+        .expect("session count should succeed");
+    assert_eq!(
+        session_count, 0,
+        "renew must not retain or replace a session for an unverified regular",
+    );
+}
+
+#[tokio::test]
+async fn verified_regular_login_and_renew_remain_intact() {
+    let runner = TestRunner::setup().await;
+    let n = next_n();
+    let (name, user_id) = create_auth_test_user(&runner, n, false).await;
+
+    let login = run_endpoint!(runner, auth_login, login_params(&name));
+    assert!(!login.needs_mfa);
+
+    let renewed = run_endpoint!(
+        runner,
+        auth_session_renew,
+        json!([{
+            "old_session_token": login.session_token,
+            "user_id": user_id,
+            "ip_address": common::IP_ADDRESS,
+            "user_agent": "deepwell-auth-test-renew-verified",
+        }]),
+    );
+    assert!(!renewed.is_empty());
+
+    let session = run_endpoint!(runner, auth_session_get, json!([renewed]))
+        .expect("renewed session should exist");
+    assert_eq!(session.user_id, user_id);
+    assert!(!session.restricted);
 }

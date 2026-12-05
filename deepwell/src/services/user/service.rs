@@ -90,6 +90,19 @@ async fn lock_email_claims(ctx: &ServiceContext<'_>, email: &str) -> Result<()> 
 pub struct UserService;
 
 impl UserService {
+    pub fn ensure_verified_for_authenticated_session(
+        user: &WikijumpUserModel,
+    ) -> Result<()> {
+        if user.user_type == UserType::Regular && user.email_verified_at.is_none() {
+            bail!(Error::new(
+                "failed to authenticate user",
+                ErrorType::InvalidAuthentication,
+            ));
+        }
+
+        Ok(())
+    }
+
     pub async fn get_public_identities(
         ctx: &ServiceContext<'_>,
         user_ids: &BTreeSet<i64>,
