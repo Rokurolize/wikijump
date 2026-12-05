@@ -76,7 +76,8 @@
         "framerail/src/lib/server/load/email-token.ts",
         "deepwell/migrations/20261105010000_user_slug_active_unique.sql",
         "deepwell/migrations/20261105020000_user_email_active_unique.sql",
-        "deepwell/migrations/20261128010000_user_email_nfkc_active_unique.sql"
+        "deepwell/migrations/20261128010000_user_email_nfkc_active_unique.sql",
+        "deepwell/migrations/20261205020000_unverified_email_claims.sql"
       ],
       "formalDirs": [
         "install/local/formal/identity-session/"

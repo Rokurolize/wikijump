@@ -90,6 +90,7 @@ describe("email-token routes", () => {
       if (
         method === "password_reset_issue" ||
         method === "email_verify_issue" ||
+        method === "email_verify_recover" ||
         method === "email_verify_redeem" ||
         method === "account_delete_issue"
       ) {
@@ -177,7 +178,13 @@ describe("email-token routes", () => {
       "wiki-auth-verify-email",
       "wiki-auth-verify-email.intro",
       "wiki-auth-verify-email.email-sent",
-      "wiki-auth-verify-email.resend-email"
+      "wiki-auth-verify-email.resend-email",
+      "wiki-auth-verify-email.recovery",
+      "wiki-auth-verify-email.recovery-intro",
+      "wiki-auth-verify-email.recovery-sent",
+      "wiki-auth-verify-email.correct-email",
+      "username",
+      "password"
     ]) {
       assert.ok(key in messages, `verify page requests ${key}`)
     }
@@ -191,6 +198,43 @@ describe("email-token routes", () => {
     assert.equal(result.sent, true)
     assert.ok(calls.some(({ method }) => method === "email_verify_issue"))
     assert.ok(!calls.some(({ method }) => method === "password_reset_issue"))
+  })
+
+  test("email recovery action posts credentials, normalizes email, and clears the password", async () => {
+    calls.length = 0
+    const result = await routes.verify.actions.recover(
+      actionEvent(
+        postRequest("/-/verify-email?/recover", {
+          username: "  Recovery User  ",
+          password: "recovery-fixture-password",
+          email: "  corrected@example.test "
+        })
+      )
+    )
+    assert.equal(result.recoverySent, true)
+    assert.equal(result.form.data.password, "")
+    const recover = calls.find(({ method }) => method === "email_verify_recover")
+    assert.deepEqual(recover.params, {
+      username: "Recovery User",
+      password: "recovery-fixture-password",
+      email: "corrected@example.test",
+      ip_address: "192.0.2.77"
+    })
+    assert.ok(!("session" in recover.params || "user_id" in recover.params))
+
+    calls.length = 0
+    const malformed = await routes.verify.actions.recover(
+      actionEvent(
+        postRequest("/-/verify-email?/recover", {
+          username: "Recovery User",
+          password: "recovery-fixture-password",
+          email: "not an address"
+        })
+      )
+    )
+    assert.equal(malformed.status, 400)
+    assert.equal(malformed.data.form.data.password, "")
+    assert.ok(!calls.some(({ method }) => method === "email_verify_recover"))
   })
 
   test("verify link load pre-fills the token form without calling Deepwell", async () => {
@@ -309,8 +353,11 @@ describe("email-token routes", () => {
       new URL("../../deepwell/src/endpoints/email.rs", import.meta.url),
       "utf8"
     )
-    assert.match(endpoints, /get_real_optional_by_email/u)
-    assert.doesNotMatch(endpoints, /get_optional_by_email|import_wikidot/u)
+    assert.match(endpoints, /get_real_email_claimants/u)
+    assert.doesNotMatch(
+      endpoints,
+      /get_optional_by_email|get_real_optional_by_email|import_wikidot/u
+    )
   })
 
   test("delete start page needs a session, then requests the copy keys", async () => {

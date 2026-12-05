@@ -21,6 +21,7 @@ EMAIL_UI = "framerail/src/lib/server/load/email-token.ts"
 SLUG_SQL = "deepwell/migrations/20261105010000_user_slug_active_unique.sql"
 EMAIL_SQL = "deepwell/migrations/20261105020000_user_email_active_unique.sql"
 NFKC_EMAIL_SQL = "deepwell/migrations/20261128010000_user_email_nfkc_active_unique.sql"
+VERIFIED_EMAIL_SQL = "deepwell/migrations/20261205020000_unverified_email_claims.sql"
 
 
 class ModelDrift(Exception):
@@ -155,6 +156,7 @@ def account_constants(facts: list[str]) -> dict[str, bool]:
     slug_sql = text_of(SLUG_SQL)
     email_sql = text_of(EMAIL_SQL)
     nfkc_email_sql = text_of(NFKC_EMAIL_SQL)
+    verified_email_sql = text_of(VERIFIED_EMAIL_SQL)
     if "WHERE deleted_at IS NULL" not in slug_sql:
         raise ModelDrift(f"{SLUG_SQL}: live slug index lost its deleted_at predicate")
     if "deleted_at IS NULL" not in email_sql or "email <> ''" not in email_sql:
@@ -165,10 +167,18 @@ def account_constants(facts: list[str]) -> dict[str, bool]:
         raise ModelDrift(f"{NFKC_EMAIL_SQL}: live email index lost its NFKC key")
     if "deleted_at IS NULL" not in nfkc_email_sql or "email <> ''" not in nfkc_email_sql:
         raise ModelDrift(f"{NFKC_EMAIL_SQL}: live email index lost its live-address predicate")
+    if "DROP INDEX IF EXISTS user_email_active_unique_idx" not in verified_email_sql:
+        raise ModelDrift(f"{VERIFIED_EMAIL_SQL}: verified-only migration no longer drops the unverified claim index")
+    if "DROP INDEX IF EXISTS user_verified_email_active_unique_idx" not in verified_email_sql:
+        raise ModelDrift(f"{VERIFIED_EMAIL_SQL}: verified-only migration no longer replaces the raw verified index")
+    if "email_verified_at IS NOT NULL" not in verified_email_sql:
+        raise ModelDrift(f"{VERIFIED_EMAIL_SQL}: final email index no longer requires verified ownership")
+    if "lower(normalize(email, nfkc))" not in verified_email_sql:
+        raise ModelDrift(f"{VERIFIED_EMAIL_SQL}: final verified email index lost its NFKC key")
     slug_unique = "CREATE UNIQUE INDEX user_slug_active_unique_idx" in slug_sql
-    email_unique = "CREATE UNIQUE INDEX user_email_active_unique_idx" in nfkc_email_sql
+    email_unique = "CREATE UNIQUE INDEX user_verified_email_active_unique_idx" in verified_email_sql
     facts.append(f"slug index {SLUG_SQL} unique={slug_unique}")
-    facts.append(f"email index {NFKC_EMAIL_SQL} unique={email_unique} nfkc=True")
+    facts.append(f"email index {VERIFIED_EMAIL_SQL} verified_unique={email_unique} nfkc=True")
 
     helper_start, helper = rust(USER, "fn nfkc_email_eq(")
     require(USER, helper_start, helper, "lower(normalize(email, nfkc)) = lower(normalize($1, nfkc))")
@@ -177,7 +187,9 @@ def account_constants(facts: list[str]) -> dict[str, bool]:
     create_start, create = rust(USER, "async fn create_internal(")
     require(USER, create_start, create, "check_email_nfkc(&email)?")
     require(USER, create_start, create, "user::Column::Slug.eq(slug.as_str())")
+    require(USER, create_start, create, "lock_email_claims(ctx, &email)")
     require(USER, create_start, create, "nfkc_email_eq(&email)")
+    require(USER, create_start, create, "user::Column::EmailVerifiedAt.is_not_null()")
     require(USER, create_start, create, "user::Column::DeletedAt.is_null()")
     facts.append(f"create lookup {USER}:{create_start}")
 
@@ -193,12 +205,41 @@ def account_constants(facts: list[str]) -> dict[str, bool]:
     facts.append(f"delete {USER}:{delete_start} marks_deleted={deletes}")
 
     update_start, update = rust(USER, "pub async fn update(")
+    require(USER, update_start, update, "lock_email_claims(ctx, &preliminary_email)")
     require(USER, update_start, update, "check_email_nfkc(&email)?")
+    require(USER, update_start, update, "verified_email_owner_exists(")
+    require(USER, update_start, update, "input.verify_email_if_unclaimed")
+    require(USER, update_start, update, "skip_conditional_verify")
+    require(USER, update_start, update, "input.require_unverified_email")
     require(USER, update_start, update, "displace_pending_email_claims(")
+    lock_at = update.find("lock_email_claims(ctx, &preliminary_email)")
+    row_lock_at = update.find("get_real_for_update(ctx, reference)")
+    if lock_at < 0 or row_lock_at < 0 or lock_at > row_lock_at:
+        raise ModelDrift(f"{USER}:{update_start}: email claim lock no longer precedes the user row lock")
     displace_start, displace = rust(USER, "async fn displace_pending_email_claims(")
     require(USER, displace_start, displace, "nfkc_email_eq(email)")
+    require(USER, displace_start, displace, "user::Column::EmailVerifiedAt.is_null()")
+    require(USER, displace_start, displace, "EmailTokenService::revoke_all_for_user(")
     require(USER, displace_start, displace, "email: Set(String::new())")
     facts.append(f"verify displace {USER}:{update_start}")
+
+    recovery_update_start, recovery_update = rust(USER, "pub async fn update_unverified_email(")
+    require(USER, recovery_update_start, recovery_update, "email_verified_at.is_some()")
+    require(USER, recovery_update_start, recovery_update, "require_unverified_email: true")
+    require(USER, recovery_update_start, recovery_update, "Self::update(")
+    facts.append(f"recovery update {USER}:{recovery_update_start}")
+
+    recovery_start, recovery = rust(EMAIL_EP, "pub async fn email_verify_recover(")
+    require(EMAIL_EP, recovery_start, recovery, "AuthenticationService::auth_password(")
+    require(EMAIL_EP, recovery_start, recovery, "if authentication.needs_mfa")
+    require(EMAIL_EP, recovery_start, recovery, "UserService::update_unverified_email(")
+    mfa_at = recovery.find("if authentication.needs_mfa")
+    update_at = recovery.find("UserService::update_unverified_email(")
+    if mfa_at < 0 or update_at < 0 or mfa_at > update_at:
+        raise ModelDrift(f"{EMAIL_EP}:{recovery_start}: MFA-required authentication is not rejected before recovery mutation")
+    if "SessionService::create" in recovery or "CreateSession" in recovery:
+        raise ModelDrift(f"{EMAIL_EP}:{recovery_start}: recovery endpoint creates a session")
+    facts.append(f"recovery endpoint {EMAIL_EP}:{recovery_start} no_session=True mfa_noop=True")
     return {
         "SlugUnique": slug_unique,
         "EmailUnique": email_unique,
@@ -216,7 +257,9 @@ def token_constants(facts: list[str]) -> dict[str, bool]:
     reset_grant = "EmailTokenService::redeem_grant(" in reset and "GrantTokenPurpose::ResetGrant" in reset
     if "redeem_link(" in reset:
         reset_grant = False
-    facts.append(f"reset complete {EMAIL_EP}:{reset_start} grant={reset_grant}")
+    require(EMAIL_EP, reset_start, reset, "email_verified_at.is_none()")
+    require(EMAIL_EP, reset_start, reset, "verify_email_if_unclaimed: true")
+    facts.append(f"reset complete {EMAIL_EP}:{reset_start} grant={reset_grant} verifies_unclaimed=True")
 
     delete_start, delete = rust(EMAIL_EP, "async fn verify_account_deletion(")
     delete_grant = (

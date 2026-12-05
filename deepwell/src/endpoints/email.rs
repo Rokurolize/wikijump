@@ -19,14 +19,19 @@
  */
 
 use super::prelude::*;
-use crate::services::MutationAuthorization;
-use crate::services::PasswordService;
+use crate::error::exn_any_error;
+use crate::services::authentication::{
+    AuthenticateUser, AuthenticationService, LoginOutcome,
+};
 use crate::services::email::{
     EmailService, EmailTokenPurpose, EmailTokenService, EmailValidationOutput,
     GrantTokenPurpose, IssueEmailToken, IssueEmailTokenOutcome, LinkTokenPurpose,
 };
 use crate::services::user::UpdateUserBody;
-use crate::types::{Maybe, Reference};
+use crate::services::{
+    AuthenticationAttemptService, MutationAuthorization, PasswordService,
+};
+use crate::types::{Maybe, Reference, UserType};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
@@ -44,6 +49,7 @@ pub async fn validate_email(
 #[serde(deny_unknown_fields)]
 struct EmailTokenIssue {
     email: String,
+    username: Option<String>,
     ip_address: IpAddr,
 }
 
@@ -61,6 +67,7 @@ fn normalize_lookup_email(email: &str) -> String {
 async fn issue_token_quietly(
     ctx: &ServiceContext<'_>,
     email: &str,
+    username: Option<&str>,
     purpose: EmailTokenPurpose,
     ip_address: IpAddr,
 ) -> Result<()> {
@@ -71,34 +78,60 @@ async fn issue_token_quietly(
         );
     }
 
-    if let Some(user) = UserService::get_real_optional_by_email(ctx, &email)
+    let claimants = UserService::get_real_email_claimants(ctx, &email)
         .await
-        .or_raise(|| Error::new("failed to look up email owner", ErrorType::User))?
-    {
-        match EmailTokenService::issue(
-            ctx,
-            IssueEmailToken {
-                user_id: user.user_id,
-                email: email.clone(),
-                purpose,
-                ip_address,
-            },
-        )
-        .await
-        .or_raise(|| Error::new("failed to issue email token", ErrorType::Email))?
-        {
-            IssueEmailTokenOutcome::Issued(issued) => {
-                EmailService::send_token_email(
-                    ctx,
-                    &email,
-                    purpose,
-                    &issued,
-                    &user.locales,
-                )
-                .await;
+        .or_raise(|| Error::new("failed to look up email owner", ErrorType::User))?;
+    let username = username.map(str::trim).filter(|value| !value.is_empty());
+    let verified_owner = claimants
+        .iter()
+        .find(|user| user.email_verified_at.is_some())
+        .cloned();
+    let user = match (verified_owner, username) {
+        (Some(owner), _) => Some(owner),
+        (None, Some(username)) => claimants
+            .into_iter()
+            .find(|user| user.name == username || user.slug == username),
+        (None, None) => {
+            let mut unverified = claimants
+                .into_iter()
+                .filter(|user| user.email_verified_at.is_none());
+            match (unverified.next(), unverified.next()) {
+                (Some(user), None) => Some(user),
+                _ => None,
             }
-            IssueEmailTokenOutcome::Suppressed => {}
         }
+    };
+
+    let Some(user) = user else {
+        return Ok(());
+    };
+    if purpose == EmailTokenPurpose::VerifyEmail && user.email_verified_at.is_some() {
+        return Ok(());
+    }
+
+    match EmailTokenService::issue(
+        ctx,
+        IssueEmailToken {
+            user_id: user.user_id,
+            email: user.email.clone(),
+            purpose,
+            ip_address,
+        },
+    )
+    .await
+    .or_raise(|| Error::new("failed to issue email token", ErrorType::Email))?
+    {
+        IssueEmailTokenOutcome::Issued(issued) => {
+            EmailService::send_token_email(
+                ctx,
+                &user.email,
+                purpose,
+                &issued,
+                &user.locales,
+            )
+            .await;
+        }
+        IssueEmailTokenOutcome::Suppressed => {}
     }
 
     Ok(())
@@ -108,8 +141,19 @@ pub async fn email_verify_issue(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<()> {
-    let EmailTokenIssue { email, ip_address } = parse!(params, Request);
-    issue_token_quietly(ctx, &email, EmailTokenPurpose::VerifyEmail, ip_address).await
+    let EmailTokenIssue {
+        email,
+        username,
+        ip_address,
+    } = parse!(params, Request);
+    issue_token_quietly(
+        ctx,
+        &email,
+        username.as_deref(),
+        EmailTokenPurpose::VerifyEmail,
+        ip_address,
+    )
+    .await
 }
 
 pub async fn email_verify_redeem(
@@ -156,8 +200,19 @@ pub async fn password_reset_issue(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<()> {
-    let EmailTokenIssue { email, ip_address } = parse!(params, Request);
-    issue_token_quietly(ctx, &email, EmailTokenPurpose::ResetPassword, ip_address).await
+    let EmailTokenIssue {
+        email,
+        username,
+        ip_address,
+    } = parse!(params, Request);
+    issue_token_quietly(
+        ctx,
+        &email,
+        username.as_deref(),
+        EmailTokenPurpose::ResetPassword,
+        ip_address,
+    )
+    .await
 }
 
 #[derive(Serialize, Clone)]
@@ -254,13 +309,20 @@ pub async fn password_reset_complete(
     }
 
     PasswordService::new_account_hash(&new_password).await?;
-
     UserService::update(
         ctx,
         Reference::Id(redeemed.user_id),
         ip_address,
         UpdateUserBody {
             password: Maybe::Set(new_password),
+            email_verified: if user.user_type == UserType::Regular
+                && user.email_verified_at.is_none()
+            {
+                Maybe::Set(true)
+            } else {
+                Maybe::Unset
+            },
+            verify_email_if_unclaimed: true,
             ..Default::default()
         },
     )
@@ -286,6 +348,131 @@ pub async fn password_reset_complete(
         })?;
 
     Ok(ResetCompleteOutput { sessions_revoked })
+}
+
+const EMAIL_RECOVERY_IP_MAX_ATTEMPTS: i64 = 10;
+const EMAIL_RECOVERY_IP_WINDOW_SECONDS: i64 = 900;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmailVerifyRecovery {
+    username: String,
+    password: String,
+    email: String,
+    ip_address: IpAddr,
+}
+
+pub async fn email_verify_recover(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let EmailVerifyRecovery {
+        username,
+        password,
+        email,
+        ip_address,
+    } = parse!(params, Request);
+    let email = normalize_lookup_email(&email);
+    if !crate::services::email::is_well_formed_email(&email) {
+        return Err(
+            Error::new("email address is malformed", ErrorType::InvalidEmail).into(),
+        );
+    }
+    if username.trim().is_empty() || password.is_empty() {
+        return Err(Error::new(
+            "username and password are required",
+            ErrorType::BadRequest,
+        )
+        .into());
+    }
+
+    if !AuthenticationAttemptService::reserve(
+        ctx,
+        &AuthenticationAttemptService::email_recovery_ip_bucket(&ip_address.to_string()),
+        EMAIL_RECOVERY_IP_MAX_ATTEMPTS,
+        EMAIL_RECOVERY_IP_WINDOW_SECONDS,
+    )
+    .await
+    .or_raise(|| {
+        Error::new("failed to reserve email recovery attempt", ErrorType::Email)
+    })? {
+        return Ok(());
+    }
+
+    let result = AuthenticationService::auth_password(
+        ctx,
+        AuthenticateUser {
+            name_or_email: username,
+            password,
+        },
+        ip_address,
+    )
+    .await;
+    let authentication = match LoginOutcome::from_result(result) {
+        LoginOutcome::Authenticated(output) => output,
+        LoginOutcome::InvalidAuthentication(_) => return Ok(()),
+        LoginOutcome::Failed(error) => bail!(error),
+    };
+    if authentication.needs_mfa {
+        return Ok(());
+    }
+
+    let updated = match UserService::update_unverified_email(
+        ctx,
+        authentication.user_id,
+        email.clone(),
+        ip_address,
+    )
+    .await
+    {
+        Ok(updated) => updated,
+        Err(error) => {
+            let expected_rejection = exn_any_error(&error, |error| {
+                matches!(
+                    error.error_type,
+                    ErrorType::InvalidEmail
+                        | ErrorType::UserExists
+                        | ErrorType::EmailVerification
+                        | ErrorType::DisallowedEmail
+                )
+            });
+            if !expected_rejection {
+                return Err(error);
+            }
+            warn!("unverified email recovery update did not complete: {error}");
+            return Ok(());
+        }
+    };
+    if !updated {
+        return Ok(());
+    }
+
+    let user = UserService::get_real(ctx, Reference::Id(authentication.user_id))
+        .await
+        .or_raise(|| Error::new("failed to load recovered user", ErrorType::User))?;
+    if let Ok(outcome) = EmailTokenService::issue(
+        ctx,
+        IssueEmailToken {
+            user_id: user.user_id,
+            email: email.clone(),
+            purpose: EmailTokenPurpose::VerifyEmail,
+            ip_address,
+        },
+    )
+    .await
+        && let IssueEmailTokenOutcome::Issued(issued) = outcome
+    {
+        EmailService::send_token_email(
+            ctx,
+            &email,
+            EmailTokenPurpose::VerifyEmail,
+            &issued,
+            &user.locales,
+        )
+        .await;
+    }
+
+    Ok(())
 }
 
 #[derive(Deserialize)]

@@ -4,6 +4,7 @@ import type { RequestContext } from "$lib/server/request-context"
 
 export interface EmailTokenIssueInput {
   email: string
+  username?: string
   ipAddress: string
 }
 
@@ -34,6 +35,7 @@ export async function emailVerifyIssue(
     "email_verify_issue",
     {
       email: input.email,
+      ...(input.username ? { username: input.username } : {}),
       ip_address: input.ipAddress
     },
     context
@@ -48,6 +50,29 @@ export async function emailVerifyRedeem(
     "email_verify_redeem",
     {
       token: input.token,
+      ip_address: input.ipAddress
+    },
+    context
+  )
+}
+
+export interface EmailVerifyRecoveryInput {
+  username: string
+  password: string
+  email: string
+  ipAddress: string
+}
+
+export async function emailVerifyRecover(
+  input: EmailVerifyRecoveryInput,
+  context: RequestContext = {}
+): Promise<void> {
+  return client.request(
+    "email_verify_recover",
+    {
+      username: input.username,
+      password: input.password,
+      email: input.email,
       ip_address: input.ipAddress
     },
     context

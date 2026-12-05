@@ -6,6 +6,7 @@ import {
   accountDeleteIssue,
   accountDeleteRedeem,
   emailVerifyIssue,
+  emailVerifyRecover,
   emailVerifyRedeem,
   passwordResetComplete,
   passwordResetIssue,
@@ -20,6 +21,7 @@ import {
   requireActionSession
 } from "$lib/server/load/action-error"
 import {
+  clearLoginPassword,
   clearRegisterPasswords,
   redactAuthActionPayload
 } from "$lib/server/load/auth-form-redaction"
@@ -57,6 +59,21 @@ function failForMalformedToken(token: unknown, buildBody: () => Record<string, u
 }
 
 const emailSchema = object({
+  email: pipe(
+    string(),
+    transform((value) => value.trim()),
+    emailRule(),
+    minLength(1)
+  )
+})
+
+const recoverySchema = object({
+  username: pipe(
+    string(),
+    transform((value) => value.trim()),
+    minLength(1)
+  ),
+  password: pipe(string(), minLength(1)),
   email: pipe(
     string(),
     transform((value) => value.trim()),
@@ -137,11 +154,18 @@ export async function loadVerifyPage(request: Request, preloadData: PreloadDataA
     "wiki-auth-verify-email.intro": {},
     "wiki-auth-verify-email.email-sent": {},
     "wiki-auth-verify-email.resend-email": {},
+    "wiki-auth-verify-email.recovery": {},
+    "wiki-auth-verify-email.recovery-intro": {},
+    "wiki-auth-verify-email.recovery-sent": {},
+    "wiki-auth-verify-email.correct-email": {},
+    "username": {},
+    "password": {},
     "email": {},
     "send": {}
   })
   const verifyForm = await superValidate(valibot(emailSchema))
-  return { ...copy, verifyForm, sent: false }
+  const recoveryForm = await superValidate(valibot(recoverySchema))
+  return { ...copy, verifyForm, recoveryForm, sent: false, recoverySent: false }
 }
 
 export async function verifyIssueAction({ request, getClientAddress }: RequestEvent) {
@@ -160,6 +184,36 @@ export async function verifyIssueAction({ request, getClientAddress }: RequestEv
     return { form, sent: true }
   } catch (error) {
     return failForActionError(error, { form }, 500)
+  }
+}
+
+export async function verifyRecoverAction({ request, getClientAddress }: RequestEvent) {
+  const ipAddress: string = resolveClientIp(request, getClientAddress())
+  const form = await superValidate(request, valibot(recoverySchema))
+  const secrets = [form.data.password]
+
+  if (!form.valid) {
+    return fail(400, redactAuthActionPayload({ form: clearLoginPassword(form) }, secrets))
+  }
+
+  try {
+    await emailVerifyRecover(
+      {
+        username: form.data.username,
+        password: form.data.password,
+        email: normalizeLookupEmail(form.data.email),
+        ipAddress
+      },
+      {}
+    )
+    return redactAuthActionPayload(
+      { form: clearLoginPassword(form), recoverySent: true },
+      secrets
+    )
+  } catch (error) {
+    return failForActionError(error, { form: clearLoginPassword(form) }, 500, (payload) =>
+      redactAuthActionPayload(payload, secrets)
+    )
   }
 }
 

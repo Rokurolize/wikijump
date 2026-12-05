@@ -24,6 +24,7 @@ use super::structs::{
     UpdateUserBody, UpdateUserOutput, User,
 };
 use crate::config::Config;
+use crate::error::exn_any_error;
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::models::known_user::{self, Entity as KnownUser, Model as KnownUserModel};
 use crate::models::user::{self, Entity as WikijumpUser, Model as WikijumpUserModel};
@@ -67,11 +68,22 @@ pub const DISABLED_PASSWORD_HASH: &str = "!";
 
 const VERIFIED_EMAIL_UNIQUE_INDEX: &str = "user_verified_email_active_unique_idx";
 const SLUG_UNIQUE_INDEX: &str = "user_slug_active_unique_idx";
-const EMAIL_UNIQUE_INDEX: &str = "user_email_active_unique_idx";
 
 #[derive(Debug, FromQueryResult)]
 struct LiveUserSlug {
     slug: String,
+}
+
+async fn lock_email_claims(ctx: &ServiceContext<'_>, email: &str) -> Result<()> {
+    ctx.transaction()
+        .execute_raw(Statement::from_sql_and_values(
+            sea_orm::DatabaseBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtextextended('email-claim:' || lower(normalize($1, nfkc)), 0))",
+            [Value::from(email.to_owned())],
+        ))
+        .await
+        .or_raise(|| Error::new("failed to serialize email claims", ErrorType::User))?;
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -418,31 +430,6 @@ impl UserService {
             ));
         }
 
-        if user_type == UserType::Regular {
-            let mut condition = Condition::all()
-                .add(nfkc_email_eq(&email))
-                .add(user::Column::UserType.eq(UserType::Regular))
-                .add(user::Column::DeletedAt.is_null());
-
-            if reuse_existing_known_user {
-                condition = condition.add(user::Column::EmailVerifiedAt.is_not_null());
-            }
-
-            let result = WikijumpUser::find()
-                .filter(condition)
-                .one(txn)
-                .await
-                .or_raise(make_error)?;
-
-            if result.is_some() {
-                error!("User with conflicting email already exists, cannot create");
-                bail!(Error::new(
-                    "cannot create user, another with a conflicting email already exists",
-                    ErrorType::UserExists,
-                ));
-            }
-        }
-
         let alias_exists = AliasService::exists(ctx, AliasType::User, &slug)
             .await
             .or_raise(make_error)?;
@@ -509,6 +496,29 @@ impl UserService {
                 (None, None)
             };
 
+        if user_type == UserType::Regular {
+            lock_email_claims(ctx, &email).await.or_raise(make_error)?;
+            let condition = Condition::all()
+                .add(nfkc_email_eq(&email))
+                .add(user::Column::UserType.eq(UserType::Regular))
+                .add(user::Column::EmailVerifiedAt.is_not_null())
+                .add(user::Column::DeletedAt.is_null());
+
+            let result = WikijumpUser::find()
+                .filter(condition)
+                .one(txn)
+                .await
+                .or_raise(make_error)?;
+
+            if result.is_some() {
+                error!("User with conflicting email already exists, cannot create");
+                bail!(Error::new(
+                    "cannot create user, another with a conflicting email already exists",
+                    ErrorType::UserExists,
+                ));
+            }
+        }
+
         let user = user::ActiveModel {
             user_id: Set(user_id),
             user_type: Set(user_type),
@@ -551,7 +561,7 @@ impl UserService {
                         ErrorType::UserExists,
                     ));
                 }
-                Some(UserUniqueViolation::Email | UserUniqueViolation::VerifiedEmail) => {
+                Some(UserUniqueViolation::VerifiedEmail) => {
                     error!("User with conflicting email already exists, cannot create");
                     bail!(Error::new(
                         "cannot create user, another with a conflicting email already exists",
@@ -727,6 +737,8 @@ impl UserService {
                 user_page: Maybe::Unset,
 
                 bypass_filter,
+                verify_email_if_unclaimed: false,
+                require_unverified_email: false,
             },
         )
         .await
@@ -937,6 +949,22 @@ impl UserService {
             .or_raise(|| Error::new("failed to look up user by email", ErrorType::User))
     }
 
+    pub async fn get_real_email_claimants(
+        ctx: &ServiceContext<'_>,
+        email: &str,
+    ) -> Result<Vec<WikijumpUserModel>> {
+        WikijumpUser::find()
+            .filter(
+                Condition::all()
+                    .add(nfkc_email_eq(email))
+                    .add(user::Column::UserType.eq(UserType::Regular))
+                    .add(user::Column::DeletedAt.is_null()),
+            )
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| Error::new("failed to look up users by email", ErrorType::User))
+    }
+
     #[inline]
     pub async fn get_real(
         ctx: &ServiceContext<'_>,
@@ -954,6 +982,22 @@ impl UserService {
         use crate::services::audit::UserFields;
 
         let txn = ctx.transaction();
+        let preliminary_user = Self::get_real(ctx, reference.clone())
+            .await
+            .or_raise(|| Error::new("failed to update user", ErrorType::User))?;
+        let preliminary_email = match &input.email {
+            Maybe::Set(email) => email.clone(),
+            _ => preliminary_user.email.clone(),
+        };
+        if preliminary_user.user_type == UserType::Regular
+            && !preliminary_email.is_empty()
+            && (matches!(&input.email, Maybe::Set(_))
+                || matches!(&input.email_verified, Maybe::Set(true)))
+        {
+            lock_email_claims(ctx, &preliminary_email)
+                .await
+                .or_raise(|| Error::new("failed to update user", ErrorType::User))?;
+        }
         let user = Self::get_real_for_update(ctx, reference)
             .await
             .or_raise(|| Error::new("failed to update user", ErrorType::User))?;
@@ -967,6 +1011,13 @@ impl UserService {
                 ErrorType::User,
             )
         };
+
+        if input.require_unverified_email && user.email_verified_at.is_some() {
+            bail!(Error::new(
+                "cannot recover email, the current email is already verified",
+                ErrorType::EmailVerification,
+            ));
+        }
 
         if let Some(expected_revision) = input.expected_user_revision
             && expected_revision != user.revision
@@ -1115,7 +1166,6 @@ impl UserService {
             _ => user.email.clone(),
         };
         let email_changed = updated_email != user.email;
-
         if let Maybe::Set(email) = input.email {
             if contains_invisible_format_characters(&email) {
                 error!("User email contains invisible format characters");
@@ -1142,7 +1192,7 @@ impl UserService {
             if email_changed
                 && !email.is_empty()
                 && user.user_type == UserType::Regular
-                && Self::live_email_owner_exists(ctx, &email, Some(user.user_id))
+                && Self::verified_email_owner_exists(ctx, &email, Some(user.user_id))
                     .await
                     .or_raise(make_error)?
             {
@@ -1198,7 +1248,7 @@ impl UserService {
                 ));
             }
 
-            if email_verified
+            let verified_owner_exists = email_verified
                 && user.user_type == UserType::Regular
                 && Self::verified_email_owner_exists(
                     ctx,
@@ -1206,22 +1256,31 @@ impl UserService {
                     Some(user.user_id),
                 )
                 .await
-                .or_raise(make_error)?
-            {
+                .or_raise(make_error)?;
+            let skip_conditional_verify =
+                verified_owner_exists && input.verify_email_if_unclaimed;
+
+            if verified_owner_exists && !input.verify_email_if_unclaimed {
                 bail!(Error::new(
                     "cannot verify email, another active user already owns it",
                     ErrorType::UserExists,
                 ));
             }
 
-            if email_verified && user.user_type == UserType::Regular {
-                Self::displace_pending_email_claims(ctx, &updated_email, user.user_id)
+            if !skip_conditional_verify {
+                if email_verified && user.user_type == UserType::Regular {
+                    Self::displace_pending_email_claims(
+                        ctx,
+                        &updated_email,
+                        user.user_id,
+                    )
                     .await
                     .or_raise(make_error)?;
-            }
+                }
 
-            let timestamp = if email_verified { Some(now()) } else { None };
-            model.email_verified_at = Set(timestamp);
+                let timestamp = if email_verified { Some(now()) } else { None };
+                model.email_verified_at = Set(timestamp);
+            }
         }
 
         if let Maybe::Set(password) = input.password {
@@ -1326,12 +1385,6 @@ impl UserService {
                         ErrorType::UserExists,
                     ));
                 }
-                Some(UserUniqueViolation::Email) => {
-                    bail!(Error::new(
-                        "cannot change email, another active user already owns it",
-                        ErrorType::UserExists,
-                    ));
-                }
                 None => return Err(error).or_raise(make_error),
             },
         };
@@ -1423,28 +1476,6 @@ impl UserService {
         })
     }
 
-    async fn live_email_owner_exists(
-        ctx: &ServiceContext<'_>,
-        email: &str,
-        exclude_user_id: Option<i64>,
-    ) -> Result<bool> {
-        let mut condition = Condition::all()
-            .add(nfkc_email_eq(email))
-            .add(user::Column::UserType.eq(UserType::Regular))
-            .add(user::Column::DeletedAt.is_null());
-
-        if let Some(user_id) = exclude_user_id {
-            condition = condition.add(user::Column::UserId.ne(user_id));
-        }
-
-        WikijumpUser::find()
-            .filter(condition)
-            .one(ctx.transaction())
-            .await
-            .map(|user| user.is_some())
-            .or_raise(|| Error::new("failed to check email ownership", ErrorType::User))
-    }
-
     async fn check_slug_confusable(
         ctx: &ServiceContext<'_>,
         slug: &str,
@@ -1487,7 +1518,7 @@ impl UserService {
         Ok(())
     }
 
-    async fn verified_email_owner_exists(
+    pub(crate) async fn verified_email_owner_exists(
         ctx: &ServiceContext<'_>,
         email: &str,
         exclude_user_id: Option<i64>,
@@ -1512,6 +1543,41 @@ impl UserService {
             })
     }
 
+    pub async fn update_unverified_email(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        email: String,
+        ip_address: IpAddr,
+    ) -> Result<bool> {
+        let user = Self::get_real(ctx, Reference::Id(user_id)).await?;
+        if user.user_type != UserType::Regular || user.email_verified_at.is_some() {
+            return Ok(false);
+        }
+
+        match Self::update(
+            ctx,
+            Reference::Id(user_id),
+            ip_address,
+            UpdateUserBody {
+                email: Maybe::Set(email),
+                require_unverified_email: true,
+                ..Default::default()
+            },
+        )
+        .await
+        {
+            Ok(_) => Ok(true),
+            Err(error)
+                if exn_any_error(&error, |error| {
+                    error.error_type == ErrorType::EmailVerification
+                }) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     async fn displace_pending_email_claims(
         ctx: &ServiceContext<'_>,
         email: &str,
@@ -1523,6 +1589,7 @@ impl UserService {
                 Condition::all()
                     .add(nfkc_email_eq(email))
                     .add(user::Column::UserType.eq(UserType::Regular))
+                    .add(user::Column::EmailVerifiedAt.is_null())
                     .add(user::Column::DeletedAt.is_null())
                     .add(user::Column::UserId.ne(keeper_user_id)),
             )
@@ -1533,6 +1600,11 @@ impl UserService {
             })?;
 
         for other in displaced {
+            EmailTokenService::revoke_all_for_user(ctx, other.user_id)
+                .await
+                .or_raise(|| {
+                    Error::new("failed to revoke displaced email tokens", ErrorType::User)
+                })?;
             let model = user::ActiveModel {
                 user_id: Set(other.user_id),
                 email: Set(String::new()),
@@ -2129,7 +2201,6 @@ fn validate_forum_signature(signature: &str) -> Result<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UserUniqueViolation {
     Slug,
-    Email,
     VerifiedEmail,
 }
 
@@ -2143,8 +2214,6 @@ fn user_unique_violation(error: &DbErr) -> Option<UserUniqueViolation> {
         Some(UserUniqueViolation::VerifiedEmail)
     } else if message.contains(SLUG_UNIQUE_INDEX) {
         Some(UserUniqueViolation::Slug)
-    } else if message.contains(EMAIL_UNIQUE_INDEX) {
-        Some(UserUniqueViolation::Email)
     } else {
         None
     }

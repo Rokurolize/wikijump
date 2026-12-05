@@ -61,9 +61,11 @@ fn assert_error_code(error: &Exn<Error>, expected: ErrorType) {
 
 const SLUG_UNIQUE_INDEX: &str = "user_slug_active_unique_idx";
 const EMAIL_UNIQUE_INDEX: &str = "user_email_active_unique_idx";
+const VERIFIED_EMAIL_UNIQUE_INDEX: &str = "user_verified_email_active_unique_idx";
 const SLUG_MIGRATION: &str = "20261105010000_user_slug_active_unique.sql";
 const EMAIL_MIGRATION: &str = "20261105020000_user_email_active_unique.sql";
 const NFKC_EMAIL_MIGRATION: &str = "20261128010000_user_email_nfkc_active_unique.sql";
+const VERIFIED_CLAIMS_MIGRATION: &str = "20261205020000_unverified_email_claims.sql";
 
 async fn test_state() -> ServerState {
     build_server_state_without_workers(
@@ -168,6 +170,8 @@ fn update_body() -> UpdateUserBody {
         website: Maybe::Unset,
         user_page: Maybe::Unset,
         bypass_filter: true,
+        verify_email_if_unclaimed: false,
+        require_unverified_email: false,
     }
 }
 
@@ -412,7 +416,7 @@ async fn concurrent_raw_inserts_reject_the_second_live_slug() {
 }
 
 #[tokio::test]
-async fn concurrent_raw_inserts_reject_the_second_live_email_any_case() {
+async fn concurrent_raw_inserts_reject_the_second_verified_email_any_case() {
     let state = test_state().await;
     let tag = cuid();
     let holder_slug = format!("race-raw-mail-holder-{tag}");
@@ -435,6 +439,12 @@ async fn concurrent_raw_inserts_reject_the_second_live_email_any_case() {
     .insert(&holder)
     .await
     .expect("holder user row should insert");
+    holder
+        .execute_unprepared(&format!(
+            "UPDATE \"user\" SET email_verified_at = now() WHERE user_id = {holder_id}"
+        ))
+        .await
+        .expect("holder email should be verified");
 
     let contender = async {
         let transaction = state
@@ -443,14 +453,23 @@ async fn concurrent_raw_inserts_reject_the_second_live_email_any_case() {
             .await
             .expect("contender transaction should begin");
         let contender_id = next_user_id(&transaction).await;
-        let result = raw_user(
+        let result = match raw_user(
             contender_id,
             "Race Raw Mail Contender",
             &contender_slug,
             &contender_email,
         )
         .insert(&transaction)
-        .await;
+        .await
+        {
+            Ok(_) => transaction
+                .execute_unprepared(&format!(
+                    "UPDATE \"user\" SET email_verified_at = now() WHERE user_id = {contender_id}"
+                ))
+                .await
+                .map(|_| ()),
+            Err(error) => Err(error),
+        };
         transaction
             .rollback()
             .await
@@ -467,8 +486,8 @@ async fn concurrent_raw_inserts_reject_the_second_live_email_any_case() {
     let (contender_result, _) = tokio::join!(contender, release);
     let error = contender_result.expect_err("second concurrent email insert should fail");
     assert!(
-        is_index_violation(&error, EMAIL_UNIQUE_INDEX),
-        "loser should hit {EMAIL_UNIQUE_INDEX}, got: {error:?}",
+        is_index_violation(&error, VERIFIED_EMAIL_UNIQUE_INDEX),
+        "loser should hit {VERIFIED_EMAIL_UNIQUE_INDEX}, got: {error:?}",
     );
 
     let holders = live_users_with_email(&state, &holder_email).await;
@@ -605,7 +624,7 @@ async fn concurrent_rename_rejects_the_duplicate_slug_with_user_exists() {
 }
 
 #[tokio::test]
-async fn concurrent_email_change_rejects_the_duplicate_with_user_exists() {
+async fn concurrent_email_change_allows_duplicate_unverified_claims() {
     let state = test_state().await;
     let tag = cuid();
     let target_email = format!("race-mail-target-{tag}@example.invalid");
@@ -657,22 +676,21 @@ async fn concurrent_email_change_rejects_the_duplicate_with_user_exists() {
         }
     }
     assert_eq!(
-        successes, 1,
-        "exactly one concurrent email change should succeed"
+        successes, 2,
+        "both concurrent unverified email claims should succeed"
     );
-    assert_eq!(
-        errors.len(),
-        1,
-        "exactly one concurrent email change should fail"
+    assert!(
+        errors.is_empty(),
+        "unverified email claims are non-exclusive: {errors:?}"
     );
-    assert_error_code(&errors[0], ErrorType::UserExists);
 
     let holders = live_users_with_email(&state, &target_email).await;
     assert_eq!(
         holders.len(),
-        1,
-        "exactly one live user should hold the target email"
+        2,
+        "both live users may hold the same unverified email claim"
     );
+    assert!(holders.iter().all(|user| user.email_verified_at.is_none()));
 
     cleanup_users(&state, &[first_id, second_id]).await;
 }
@@ -824,7 +842,12 @@ async fn run_migration_scenario(database_url: &str, scratch_name: &str) {
         .await
         .expect("scratch database connection should open");
 
-    let new_migrations = [SLUG_MIGRATION, EMAIL_MIGRATION, NFKC_EMAIL_MIGRATION];
+    let new_migrations = [
+        SLUG_MIGRATION,
+        EMAIL_MIGRATION,
+        NFKC_EMAIL_MIGRATION,
+        VERIFIED_CLAIMS_MIGRATION,
+    ];
     for file in migration_files() {
         let name = file
             .file_name()
@@ -857,7 +880,7 @@ async fn run_migration_scenario(database_url: &str, scratch_name: &str) {
             .unwrap_or_else(|error| panic!("migration {name} should apply: {error:?}"));
     }
 
-    for index in [SLUG_UNIQUE_INDEX, EMAIL_UNIQUE_INDEX] {
+    for index in [SLUG_UNIQUE_INDEX, VERIFIED_EMAIL_UNIQUE_INDEX] {
         let row = scratch
             .query_one_raw(Statement::from_string(
                 DbBackend::Postgres,
@@ -870,6 +893,20 @@ async fn run_migration_scenario(database_url: &str, scratch_name: &str) {
             .expect("index lookup should run");
         assert!(row.is_some(), "index {index} should exist after migration");
     }
+    let obsolete = scratch
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "SELECT indexname FROM pg_indexes \
+                 WHERE tablename = 'user' AND indexname = '{EMAIL_UNIQUE_INDEX}'"
+            ),
+        ))
+        .await
+        .expect("obsolete index lookup should run");
+    assert!(
+        obsolete.is_none(),
+        "unverified email claims must not remain unique"
+    );
 
     let keeper = scratch_user(&scratch, 910001).await;
     assert_eq!(
@@ -957,23 +994,40 @@ async fn run_migration_scenario(database_url: &str, scratch_name: &str) {
         "post-migration slug insert should hit {SLUG_UNIQUE_INDEX}, got: {slug_error:?}",
     );
 
-    let email_user_id = next_user_id(&scratch).await;
-    let email_error = raw_user(
-        email_user_id,
-        "Post Migration Mail",
-        "g3-post-mail",
+    let unverified_user_id = next_user_id(&scratch).await;
+    raw_user(
+        unverified_user_id,
+        "Post Migration Unverified Mail",
+        "g3-post-mail-unverified",
         "g3-DUPE@example.invalid",
     )
     .insert(&scratch)
     .await
-    .expect_err("a duplicate live email insert should fail after migration");
+    .expect("an unverified duplicate email claim should be allowed");
+
+    let verified_user_id = next_user_id(&scratch).await;
+    raw_user(
+        verified_user_id,
+        "Post Migration Verified Mail",
+        "g3-post-mail-verified",
+        "g3-DUPE@example.invalid",
+    )
+    .insert(&scratch)
+    .await
+    .expect("a second unverified row may be staged before verification");
+    let verified_error = scratch
+        .execute_unprepared(&format!(
+            "UPDATE \"user\" SET email_verified_at = now() WHERE user_id = {verified_user_id}"
+        ))
+        .await
+        .expect_err("verifying a duplicate email claim should fail");
     assert!(
-        is_index_violation(&email_error, EMAIL_UNIQUE_INDEX),
-        "post-migration email insert should hit {EMAIL_UNIQUE_INDEX}, got: {email_error:?}",
+        is_index_violation(&verified_error, VERIFIED_EMAIL_UNIQUE_INDEX),
+        "post-migration verified email should hit {VERIFIED_EMAIL_UNIQUE_INDEX}, got: {verified_error:?}",
     );
 
     let nfkc_user_id = next_user_id(&scratch).await;
-    let nfkc_error = raw_user(
+    raw_user(
         nfkc_user_id,
         "Post Migration NFKC Mail",
         "g3-post-nfkc-mail",
@@ -981,10 +1035,16 @@ async fn run_migration_scenario(database_url: &str, scratch_name: &str) {
     )
     .insert(&scratch)
     .await
-    .expect_err("an NFKC-fold live email insert should fail after migration");
+    .expect("an unverified NFKC-fold claim may be staged");
+    let nfkc_error = scratch
+        .execute_unprepared(&format!(
+            "UPDATE \"user\" SET email_verified_at = now() WHERE user_id = {nfkc_user_id}"
+        ))
+        .await
+        .expect_err("verifying an NFKC-fold duplicate should fail");
     assert!(
-        is_index_violation(&nfkc_error, EMAIL_UNIQUE_INDEX),
-        "post-migration NFKC email insert should hit {EMAIL_UNIQUE_INDEX}, got: {nfkc_error:?}",
+        is_index_violation(&nfkc_error, VERIFIED_EMAIL_UNIQUE_INDEX),
+        "post-migration NFKC verified email should hit {VERIFIED_EMAIL_UNIQUE_INDEX}, got: {nfkc_error:?}",
     );
 }
 

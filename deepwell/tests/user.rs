@@ -37,8 +37,7 @@ use deepwell::services::view::GetUserViewOutput;
 use deepwell::services::{BlobService, RequestContext};
 use deepwell::types::Reference;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
-    QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
 };
 use serde_json::json;
 use time::macros::{date, datetime};
@@ -91,16 +90,6 @@ async fn force_user_email(runner: &TestRunner, user_id: i64, email: &str) {
     .update(runner.context().transaction())
     .await
     .expect("forced email fixture should update");
-}
-
-// Simulates pre-index legacy data for one test; the rollback restores the index.
-async fn drop_email_active_unique_index(runner: &TestRunner) {
-    runner
-        .context()
-        .transaction()
-        .execute_unprepared("DROP INDEX IF EXISTS user_email_active_unique_idx")
-        .await
-        .expect("email active unique index drop should succeed");
 }
 
 #[tokio::test]
@@ -1086,15 +1075,13 @@ async fn preexisting_duplicate_email_verify_and_login_behavior() {
         }),
     );
 
-    // Registration now rejects duplicate emails, so the second holder of
-    // the shared address is inserted directly, as pre-existing data.
     let second = run_endpoint!(
         runner,
         user_create,
         json!({
             "user_type": "regular",
             "name": "Second Unverified Email User",
-            "email": "second-unverified@example.invalid",
+            "email": "shared-unverified@example.invalid",
             "locales": ["en"],
             "password": "changed-password-fixture",
             "bypass_email_verification": true,
@@ -1102,8 +1089,6 @@ async fn preexisting_duplicate_email_verify_and_login_behavior() {
         }),
     );
     assert_ne!(first.user_id, second.user_id);
-    drop_email_active_unique_index(&runner).await;
-    force_user_email(&runner, second.user_id, "shared-unverified@example.invalid").await;
 
     let error = run_endpoint_err!(
         runner,
@@ -1208,15 +1193,13 @@ async fn verifying_email_displaces_other_pending_claims() {
         }),
     );
 
-    // As above, the duplicate claim is inserted directly, as
-    // pre-existing data registration would no longer accept.
     let second = run_endpoint!(
         runner,
         user_create,
         json!({
             "user_type": "regular",
             "name": "Second Pending Email Claim",
-            "email": "second-pending-claim@example.invalid",
+            "email": "disputed-mailbox@example.invalid",
             "locales": ["en"],
             "password": "changed-password-fixture",
             "bypass_email_verification": true,
@@ -1224,8 +1207,6 @@ async fn verifying_email_displaces_other_pending_claims() {
         }),
     );
     assert_ne!(first.user_id, second.user_id);
-    drop_email_active_unique_index(&runner).await;
-    force_user_email(&runner, second.user_id, "disputed-mailbox@example.invalid").await;
 
     let verified = run_endpoint!(
         runner,
@@ -2150,7 +2131,7 @@ async fn avatar_changes_drop_only_that_users_wws_cache_entry() {
 }
 
 #[tokio::test]
-async fn user_create_and_email_change_reject_duplicate_emails() {
+async fn user_create_and_email_change_reject_verified_duplicate_emails() {
     let mut runner = TestRunner::setup().await;
     runner.set_request_context(RequestContext {
         user_id: Some(ADMIN_USER_ID),
@@ -2171,6 +2152,15 @@ async fn user_create_and_email_change_reject_duplicate_emails() {
         }),
     );
     assert!(first.user_id > 0);
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": first.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
 
     let error = run_endpoint_err!(
         runner,
@@ -2339,6 +2329,15 @@ async fn user_edit_rejects_ascii_equivalent_of_stored_nfkc_folded_email() {
         &format!("ｎｆｋｃ-ｅｄｉｔ-ｌｅｇａｃｙ-{tag}@example.invalid"),
     )
     .await;
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": occupied.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
 
     let editor_email = format!("nfkc-edit-editor-{tag}@example.invalid");
     let editor = run_endpoint!(
@@ -2401,6 +2400,15 @@ async fn user_create_rejects_ascii_equivalent_of_stored_nfkc_folded_email() {
         &format!("ｎｆｋｃ-ｌｅｇａｃｙ-{tag}@example.invalid"),
     )
     .await;
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": legacy.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
 
     let error = run_endpoint_err!(
         runner,

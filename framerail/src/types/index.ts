@@ -663,6 +663,10 @@ export interface Locales {
   "wiki-auth-verify-email.intro": string
   "wiki-auth-verify-email.email-sent": string
   "wiki-auth-verify-email.resend-email": string
+  "wiki-auth-verify-email.recovery": string
+  "wiki-auth-verify-email.recovery-intro": string
+  "wiki-auth-verify-email.recovery-sent": string
+  "wiki-auth-verify-email.correct-email": string
   "wiki-auth-verify-email-link": string
   "wiki-auth-verify-email-link.waiting": string
   "wiki-auth-verify-email-link.please-interact": string

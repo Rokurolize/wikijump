@@ -7,9 +7,9 @@ description: Model-check Wikijump session phase, live account uniqueness, emaile
 
 ## The promise
 
-A request's authority equals the session phase. A restricted pre-MFA session never authorizes, and the cookie outcome follows the server session, including revoked and expired recovery. Live slug and email stay unique across create, verify, rename, delete, and re-register. One emailed token yields one grant, and no completion is reachable without a redeem. A permission-cache reader never observes a grant from before the fence it sampled.
+A request's authority equals the session phase. A restricted pre-MFA session never authorizes, and the cookie outcome follows the server session, including revoked and expired recovery. Live slugs stay unique, and verified email ownership stays unique across create, verify, rename, delete, and re-register; unverified email claims may share an address until one claimant verifies and displaces the rest. One emailed token yields one grant, and no completion is reachable without a redeem. A permission-cache reader never observes a grant from before the fence it sampled.
 
-**Harm when broken.** A password alone becomes a normal session, a dead cookie stays logged in, two live accounts share a slug or email, a reset link completes twice or without a redeem, or a revoked permission stays cached as an allow.
+**Harm when broken.** A password alone becomes a normal session, a dead cookie stays logged in, two live accounts share a slug or verified email ownership, a reset link completes twice or without a redeem, or a revoked permission stays cached as an allow.
 
 ## Run it
 
@@ -41,9 +41,6 @@ EXPECTED-FAIL session-dead (8 distinct states found)
 Error: Invariant NeverDead is violated.
 EXPECTED-FAIL session-used (6 distinct states found)
 Error: Invariant NeverSession is violated.
-PASS  account (897 distinct states found)
-EXPECTED-FAIL account-rereg (30 distinct states found)
-Error: Invariant NeverReregistered is violated.
 PASS  token (4 distinct states found)
 EXPECTED-FAIL token-done (4 distinct states found)
 Error: Invariant NeverCompleted is violated.
@@ -54,6 +51,8 @@ EXPECTED-FAIL permission-grant (39 distinct states found)
 Error: Invariant GrantNotBeforeFence is violated.
 permission shape ok: load at fence 0, return allow under a later sample
 ```
+
+The account portion of the transcript is `PASS  account (1249 distinct states found)`, then `EXPECTED-FAIL account-rereg (34 distinct states found)`, then `Error: Invariant NeverReregistered is violated.`
 
 The restricted, dead, used, re-register, completed, and revoked lines are witnesses. They fail because those steps are reachable, so the passes above are not empty. `permission-grant` is a finding in the current code: a reader can still return an allow loaded before the fence it sampled. It was never recorded in a FINDINGS file (`install/local/formal/identity-session/FINDINGS.md` never existed), so this skill is the record until the load moves after the fence sample. Do not weaken `GrantNotBeforeFence` to make it pass.
 
@@ -74,9 +73,9 @@ Four specs, one promise each. `extract.py` reads the anchors on every run and wr
 | `StepsMonotone` | A repeated TOTP step does not complete a second time. |
 | `CookieFollows` | A live session keeps the cookie and is used. A dead or missing session clears the cookie and is anonymous. A fault keeps the cookie and is not used. |
 | `Create`, `Rename`, `Delete`, `Reregister`, `Verify` | `create_internal`, `update_name`, `delete`, and `displace_pending_email_claims` from `update`. Re-register is create after `deleted_at` is set. |
-| `SlugUnique`, `EmailUnique` | `user_slug_active_unique_idx` and `user_email_active_unique_idx` are unique indexes. Both predicates keep `deleted_at IS NULL`. The email index also requires a regular user and a non-empty address, and its key is `lower(normalize(email, nfkc))`; the model's email values are those folded ownership keys. |
+| `SlugUnique`, `EmailUnique` | `user_slug_active_unique_idx` and `user_verified_email_active_unique_idx` are unique indexes. Both predicates keep `deleted_at IS NULL`. The email index also requires a regular user, verified ownership, and a non-empty address, and its key is `lower(normalize(email, nfkc))`; the model's email values are those folded ownership keys. |
 | `DeleteMarks` | `delete` sets `deleted_at` to now when the row is still live. |
-| `LiveUnique` | Two live users do not share a slug or a non-empty email. |
+| `LiveUnique` | Two live users do not share a slug. Two live users may share a non-empty email only while both claims are unverified; verified ownership is exclusive. |
 | `DeleteFrees` | A delete leaves the user deleted, unless a later re-register made that user live again. |
 | `Issue`, `Redeem`, `Complete` | `password_reset_redeem` redeems the link and calls `issue_grant`. `password_reset_complete` and `verify_account_deletion` call `redeem_grant`. `resetCompleteAction` and `deleteCompleteAction` send `grant`, not the link. |
 | `ConsumeOnce` | `redeem_as` sets `consumed_at` and updates only a row with `ConsumedAt.is_null()`, then requires `rows_affected != 1` to fail the second redeem. |
@@ -95,7 +94,7 @@ Four specs, one promise each. `extract.py` reads the anchors on every run and wr
 
 - **Session:** one account, one browser cookie, TOTP steps 1 and 2, at most two re-logins. Revoke and expiry are one miss at `get_optional`. The five-failure MFA budget, recovery codes, session cap, and prune are outside this spec.
 - **Cookie fault:** a thrown error that is not an invalid-token error. The model does not include a second tab.
-- **Accounts:** two users, slugs `a` and `b`, emails `e` and `f`. The email values are already folded by `lower(normalize(email, nfkc))`; extractor anchors require that key in the index, create lookup, and pending-claim displacement. The concrete spelling of a legacy non-NFKC keeper is outside this spec. Aliases, bots, and the verified-email index are outside this spec. `delete` and the partial indexes are what free a slug for re-register.
+- **Accounts:** two users, slugs `a` and `b`, emails `e` and `f`. The email values are already folded by `lower(normalize(email, nfkc))`; extractor anchors require that key in the index, create lookup, and pending-claim displacement. The concrete spelling of a legacy non-NFKC keeper is outside this spec. Aliases, bots, settings email changes, and the recovery endpoint's row-level eligibility check are outside the state space, although the extractor pins the recovery endpoint's password authentication, MFA-required quiet no-op, locked unverified update, and no-session boundary. `delete` and the partial indexes are what free a slug for re-register.
 - **Tokens:** one link and one grant. Reset and deletion share `redeem_as` and `redeem_grant`. Cooldown, expiry, purpose strings other than the grant purposes, and email rotation are outside this spec.
 - **Permission fence:** one reader, one revoker, one stale writer, fence values 0, 1, and 2. Site and user versions are one counter. TTL, the pub/sub payload, and a second concurrent reader are outside this spec.
 - **Article cache:** `ArticleCacheFence.tla` still owns the public-content fence. This check does not run that spec.
@@ -103,7 +102,7 @@ Four specs, one promise each. `extract.py` reads the anchors on every run and wr
 ## Reading a result
 
 - **A new FAIL on `session`:** compare `RestrictedInvisible`, `CookieOnlyAfterFactors`, `ClearDeadCookie`, `RetainFaultCookie`, and `StepAdvances` with the code. A restricted token now resolves as a normal session, the login cookie is written while MFA is pending, a dead session keeps the cookie, a fault clears it, or a repeated TOTP step is accepted. Fix the code, not the model.
-- **A new FAIL on `account`:** `SlugUnique`, `EmailUnique`, or `DeleteMarks` changed. Two live users can share a slug or email, or delete no longer removes the user from the live set. Fix the code, not the model.
+- **A new FAIL on `account`:** `SlugUnique`, `EmailUnique`, or `DeleteMarks` changed. Two live users can share a slug or verified email ownership, or delete no longer removes the user from the live set. Fix the code, not the model.
 - **A new FAIL on `token`:** `ConsumeOnce` or `CompleteRequiresGrant` changed. A second redeem creates another grant, or completion runs from the link. Fix the code, not the model.
 - **A new FAIL on `permission`:** `CasGuards` or `KeyHasFence` changed. A stale writer stores after the bump, or a hit comes from a different fence than the sample. Fix the code, not the model.
 - **`permission-grant` starts passing:** the permission load now happens after the fence sample. Move that invariant to the pass list, set the finding aside, and say so.
@@ -119,7 +118,7 @@ Counterexamples in the code's words:
 - **Fault.** The lookup throws, `outcome` is `fault`, and `cookie` is `cleared`.
 - **TOTP replay.** A step completes, the user logs in again, and the same step completes with `badStep`.
 - **Slug.** Both users are live with slug `a`.
-- **Email.** Both users are live with email `e`.
+- **Verified email.** Both users are live with email `e`, and at least one is verified.
 - **Delete.** `deletedOnce` is true and `slot` is still `live`.
 - **Second redeem.** `Redeem` runs twice and `grants` is 2.
 - **Complete without redeem.** `Complete` runs from `link` and `redeems` is 0.

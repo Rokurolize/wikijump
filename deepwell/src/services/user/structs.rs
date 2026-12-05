@@ -583,6 +583,12 @@ pub struct UpdateUserBody {
 
     #[serde(default)]
     pub bypass_filter: bool,
+
+    #[serde(skip)]
+    pub verify_email_if_unclaimed: bool,
+
+    #[serde(skip)]
+    pub require_unverified_email: bool,
 }
 
 #[test]
