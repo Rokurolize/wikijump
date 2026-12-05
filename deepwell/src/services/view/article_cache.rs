@@ -32,8 +32,10 @@ use crate::services::render::{
 };
 use crate::utils::split_category;
 use redis::AsyncCommands;
+use regex::Regex;
 use sea_orm::{DatabaseBackend, FromQueryResult, Statement, Value};
 use sha2::{Digest, Sha256};
+use std::sync::LazyLock;
 use time::OffsetDateTime;
 
 const ARTICLE_VIEW_PAGE_CACHE_PREFIX: &str = "deepwell:article-view:page";
@@ -47,6 +49,23 @@ const ARTICLE_VIEW_PAGE_CACHE_PREFIX: &str = "deepwell:article-view:page";
 /// volume. The TTL only shortens how long an entry may be served; the fence
 /// keys still decide what is current, so it cannot cause stale content.
 const ARTICLE_VIEW_PAGE_CACHE_TTL_SECONDS: u64 = 60 * 60;
+const ARTICLE_VIEW_LIST_PAGES_CACHE_TTL_SECONDS: u64 = 60;
+const CACHE_NEUTRAL_MODULE_NAMES: &[&str] = &[
+    "css",
+    "rate",
+    "preview",
+    "overrides",
+    "description",
+    "header",
+];
+static MODULE_NAME_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)\[\[\s*module\s+(?P<name>[a-z][a-z0-9_-]*)")
+        .expect("article cache module-name regular expression should compile")
+});
+static RANDOM_LIST_PAGES_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?is)\[\[\s*module\s+listpages\b[^\]]*\border\s*=\s*["']?random\b"#)
+        .expect("article cache random ListPages regular expression should compile")
+});
 
 pub(super) struct ArticlePageCache;
 
@@ -54,6 +73,7 @@ pub(super) struct ArticlePageCacheMetadata {
     pub cache_key: String,
     pub public_content_cache_fence: String,
     pub anonymous_permission_cache_fence: String,
+    pub ttl_seconds: u64,
 }
 
 pub(super) struct ArticlePageCacheMetadataInput<'a> {
@@ -236,7 +256,7 @@ impl ArticlePageCache {
         let route_slug = input.route.as_ref().map_or("", |route| route.slug.as_str());
         let locales = input.locales.join(",");
 
-        Ok(format_article_page_cache_key_if_source_eligible(
+        Ok(build_article_page_cache_key_if_source_eligible(
             source_contents.as_deref(),
             template_source.as_deref(),
             ArticlePageCacheKeyParts {
@@ -259,9 +279,10 @@ impl ArticlePageCache {
             Some(&page_metadata_fingerprint),
         )
         .map(|cache_key| ArticlePageCacheMetadata {
-            cache_key,
+            cache_key: cache_key.cache_key,
             public_content_cache_fence,
             anonymous_permission_cache_fence: permission_fence,
+            ttl_seconds: cache_key.ttl_seconds,
         }))
     }
 
@@ -293,6 +314,7 @@ impl ArticlePageCache {
         ctx: &ServiceContext<'_>,
         cache_key: &str,
         page: &GetPageViewOutput,
+        ttl_seconds: u64,
     ) -> Result<()> {
         let serialized = serde_json::to_string(page).or_raise(|| {
             Error::new(
@@ -302,11 +324,7 @@ impl ArticlePageCache {
         })?;
         let mut redis = ctx.redis();
         redis
-            .set_ex::<_, _, ()>(
-                cache_key,
-                serialized,
-                ARTICLE_VIEW_PAGE_CACHE_TTL_SECONDS,
-            )
+            .set_ex::<_, _, ()>(cache_key, serialized, ttl_seconds)
             .await
             .or_raise(|| {
                 Error::new(
@@ -473,39 +491,111 @@ fn format_article_page_cache_key(
     )
 }
 
-fn format_article_page_cache_key_if_source_eligible(
+struct ArticlePageCacheKeyMaterial {
+    cache_key: String,
+    ttl_seconds: u64,
+}
+
+fn build_article_page_cache_key_if_source_eligible(
     source_contents: Option<&str>,
     template_source: Option<&str>,
     parts: ArticlePageCacheKeyParts<'_>,
     page_metadata_fingerprint: Option<&[u8]>,
-) -> Option<String> {
+) -> Option<ArticlePageCacheKeyMaterial> {
     let source_contents = source_contents?;
     let composed_source =
         template_source.map(|template| compose_template(template, source_contents));
     let effective_source = composed_source.as_deref().unwrap_or(source_contents);
-    if !anonymous_article_cache_source_eligible(effective_source) {
-        return None;
-    }
+    let eligibility = anonymous_article_cache_eligibility(effective_source)?;
     let classes = classify_anonymous_render_dependencies(effective_source);
     let page_metadata_fingerprint = classes
         .contains(RenderDependencyClass::PageMetadataDependent)
         .then_some(page_metadata_fingerprint)
         .flatten();
 
-    Some(format_article_page_cache_key(
-        parts,
-        page_metadata_fingerprint,
-    ))
+    Some(ArticlePageCacheKeyMaterial {
+        cache_key: format_article_page_cache_key(parts, page_metadata_fingerprint),
+        ttl_seconds: eligibility.ttl_seconds(),
+    })
 }
 
-pub(super) fn anonymous_article_cache_source_eligible(source: &str) -> bool {
-    if wikitext_requires_runtime_render(source) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnonymousArticleCacheEligibility {
+    Static,
+    DynamicListPages,
+}
+
+impl AnonymousArticleCacheEligibility {
+    fn ttl_seconds(self) -> u64 {
+        match self {
+            Self::Static => ARTICLE_VIEW_PAGE_CACHE_TTL_SECONDS,
+            Self::DynamicListPages => ARTICLE_VIEW_LIST_PAGES_CACHE_TTL_SECONDS,
+        }
+    }
+}
+
+fn anonymous_article_cache_eligibility(
+    source: &str,
+) -> Option<AnonymousArticleCacheEligibility> {
+    let classes = classify_anonymous_render_dependencies(source);
+    if classes.contains(RenderDependencyClass::ViewerDependent)
+        || classes.contains(RenderDependencyClass::RequestDependent)
+        || classes.contains(RenderDependencyClass::UnsupportedUnverified)
+    {
+        return None;
+    }
+    if !wikitext_requires_runtime_render(source) {
+        return Some(AnonymousArticleCacheEligibility::Static);
+    }
+    if list_pages_only_cache_shape(source) {
+        return Some(AnonymousArticleCacheEligibility::DynamicListPages);
+    }
+    None
+}
+
+fn list_pages_only_cache_shape(source: &str) -> bool {
+    if !classify_anonymous_render_dependencies(source)
+        .contains(RenderDependencyClass::QueryDependent)
+        || RANDOM_LIST_PAGES_REGEX.is_match(source)
+    {
         return false;
     }
-    let classes = classify_anonymous_render_dependencies(source);
-    !classes.contains(RenderDependencyClass::ViewerDependent)
-        && !classes.contains(RenderDependencyClass::RequestDependent)
-        && !classes.contains(RenderDependencyClass::UnsupportedUnverified)
+
+    let mut saw_list_pages = false;
+    for captures in MODULE_NAME_REGEX.captures_iter(source) {
+        let name = captures
+            .name("name")
+            .expect("module-name captures always include the name")
+            .as_str()
+            .to_ascii_lowercase();
+        if name == "listpages" {
+            saw_list_pages = true;
+        } else if !CACHE_NEUTRAL_MODULE_NAMES.contains(&name.as_str()) {
+            return false;
+        }
+    }
+    saw_list_pages
+}
+
+#[cfg(test)]
+fn anonymous_article_cache_source_eligible(source: &str) -> bool {
+    anonymous_article_cache_eligibility(source).is_some()
+}
+
+#[cfg(test)]
+fn format_article_page_cache_key_if_source_eligible(
+    source_contents: Option<&str>,
+    template_source: Option<&str>,
+    parts: ArticlePageCacheKeyParts<'_>,
+    page_metadata_fingerprint: Option<&[u8]>,
+) -> Option<String> {
+    build_article_page_cache_key_if_source_eligible(
+        source_contents,
+        template_source,
+        parts,
+        page_metadata_fingerprint,
+    )
+    .map(|cache_key| cache_key.cache_key)
 }
 
 #[cfg(test)]
@@ -743,7 +833,6 @@ mod tests {
             "[[module CountPages category=\"news\"]]%%total%%[[/module]]",
             "[[module CountPages offset=\"@URL|1\"]][[/module]]",
             "[[module CountPages tags=\"@URL\"]]%%total%%[[/module]]",
-            "[[module ListPages category=\"fragment\"]]%%content%%[[/module]]",
             "[[module ListPages order=\"random\"]]%%title%%[[/module]]",
             "Request value @URL|0",
             "[[module UnknownWidget]]",
@@ -853,6 +942,7 @@ mod tests {
             "[[include component:license-box]]",
             "[[code]]\n[[module CountPages category=\"news\"]]%%total%%[[/module]]\n[[/code]]",
             "[[module CountPages]][[/module]]",
+            "[[module ListPages category=\"fragment\" order=\"name\" perPage=\"20\"]]%%title%%[[/module]]",
             "[[*user example]]",
             "[[code]]\n[[module PagesByTag tag=\"alpha\"]]\n[[/code]]",
             "[[gallery]]",
@@ -869,7 +959,6 @@ mod tests {
             "[[module CountPages category=\"news\"]]%%total%%[[/module]]",
             "[[module CountPages offset=\"@URL|1\"]][[/module]]",
             "[[module CountPages tags=\"@URL\"]]%%total%%[[/module]]",
-            "[[module ListPages category=\"fragment\"]]%%content%%[[/module]]",
             "[[module ListPages order=\"random\"]]%%title%%[[/module]]",
             "Request value @URL|0",
             "[[module Members]]",
@@ -899,6 +988,44 @@ mod tests {
         }
         for source in ["[[module Rate]]\n[[module NewPage]]", "[[module NewPage]]"] {
             assert!(!anonymous_article_cache_source_eligible(source), "{source}");
+        }
+    }
+
+    #[test]
+    fn list_pages_cache_eligibility_uses_the_short_dynamic_ttl() {
+        assert_eq!(
+            anonymous_article_cache_eligibility("plain cache-safe source"),
+            Some(AnonymousArticleCacheEligibility::Static),
+        );
+        assert_eq!(
+            anonymous_article_cache_eligibility(
+                "[[module ListPages category=\"fragment\" order=\"rating desc\" perPage=\"20\"]]%%title_linked%%[[/module]]",
+            ),
+            Some(AnonymousArticleCacheEligibility::DynamicListPages),
+        );
+        assert_eq!(
+            AnonymousArticleCacheEligibility::DynamicListPages.ttl_seconds(),
+            60,
+        );
+        assert!(
+            AnonymousArticleCacheEligibility::DynamicListPages.ttl_seconds()
+                < AnonymousArticleCacheEligibility::Static.ttl_seconds(),
+        );
+    }
+
+    #[test]
+    fn list_pages_cache_eligibility_denies_mixed_or_random_runtime_shapes() {
+        for source in [
+            "[[module ListPages order=\"random\"]]%%title%%[[/module]]",
+            "[[module ListPages]]%%title%%[[/module]]\n[[module TagCloud]]",
+            "[[module ListPages]]%%title%%[[/module]]\n[[module CountPages]][[/module]]",
+            "[[module ListPages offset=\"@URL|1\"]]%%title%%[[/module]]",
+        ] {
+            assert_eq!(
+                anonymous_article_cache_eligibility(source),
+                None,
+                "{source}",
+            );
         }
     }
 
