@@ -5,7 +5,10 @@ import { after, before, test } from "node:test"
 
 import { createTestViteServer } from "./vite-test-server.ts"
 
-import { loadWikidotUserInfo } from "../src/lib/server/wikidot-user-info.ts"
+import {
+  loadWikidotUserInfo,
+  resolveProfileContactState
+} from "../src/lib/server/wikidot-user-info.ts"
 import { showUserProfileActionAuthenticationGuard } from "../src/lib/user-profile-action-auth-guard.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
@@ -96,6 +99,13 @@ test("an anonymous profile renders the actionable action row", async () => {
   assert.match(body, /<a[^>]*data-action="flag-user-as-abusive"[^>]*>/u)
   assert.match(body, /data-target-user-id="169306"/u)
   assert.match(body, /data-action="add-to-contacts"/u)
+  assert.match(body, />\s*Add to contacts\s*</u)
+  assert.doesNotMatch(body, /does not have a local account/u)
+  assert.match(
+    body,
+    /<span class="odate time_1216502770 format_%25e%20%25b%20%25Y%2C%20%25H%3A%25M%20%28%25O%20ago%29">19 Jul 2008 21:26<\/span>/u
+  )
+  assert.doesNotMatch(body, /userkarma\.php/u)
   assert.match(body, /The &lt;Administrator> &amp; "owner"/u)
   assert.doesNotMatch(body, /<script>alert\(1\)/u)
   assert.doesNotMatch(body, /<Administrator>/u)
@@ -182,6 +192,29 @@ test("the same-page contact control and AJAX report activation use the guard", a
     "same-page guard wiring invokes the guard"
   )
   assert.match(source, /activateWikidotFlagUser/u)
+})
+
+test("anonymous imported profiles keep Add to contacts and signed-in imported profiles stay unavailable", () => {
+  assert.deepEqual(
+    resolveProfileContactState("wikidot", undefined, {
+      state: "anonymous"
+    }),
+    { state: "anonymous" }
+  )
+  assert.deepEqual(
+    resolveProfileContactState("wikidot", 42, {
+      state: "none",
+      relationId: 9
+    }),
+    { state: "unavailable" }
+  )
+  assert.deepEqual(
+    resolveProfileContactState("regular", 42, {
+      state: "existing-contact",
+      relationId: 9
+    }),
+    { state: "existing-contact", relationId: 9 }
+  )
 })
 
 test("the profile action guard only opens the frozen dialog", () => {

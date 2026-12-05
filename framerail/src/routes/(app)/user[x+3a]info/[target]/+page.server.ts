@@ -5,7 +5,10 @@ import { userView } from "$lib/server/deepwell/user"
 import { failForActionError } from "$lib/server/load/action-error"
 import { loadSiteInfo } from "$lib/server/load/site-info"
 import { getRequestContext } from "$lib/server/request-context"
-import { loadWikidotUserInfo } from "$lib/server/wikidot-user-info"
+import {
+  loadWikidotUserInfo,
+  resolveProfileContactState
+} from "$lib/server/wikidot-user-info"
 import { fail } from "@sveltejs/kit"
 
 import type { ContactControlState } from "$lib/server/wikidot-user-info"
@@ -125,10 +128,11 @@ export async function load({ params, request, parent, locals }) {
     const contacts = parentData.user_session
       ? await contactList(getRequestContext(locals))
       : undefined
-    const state =
-      targetUserType === "wikidot"
-        ? { state: "unavailable" as const }
-        : contactState(actorUserId, result.user.userId, contacts)
+    const state = resolveProfileContactState(
+      targetUserType,
+      actorUserId,
+      contactState(actorUserId, result.user.userId, contacts)
+    )
     result.contactControl = {
       state: state.state,
       ...(state.relationId === undefined ? {} : { relationId: state.relationId }),
