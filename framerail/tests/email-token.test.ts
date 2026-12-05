@@ -190,10 +190,17 @@ describe("email-token routes", () => {
     }
   })
 
+  test("verify actions use named handlers so SvelteKit default-action conflict cannot occur", () => {
+    assert.deepEqual(Object.keys(routes.verify.actions).sort(), ["issue", "recover"])
+    assert.equal(typeof routes.verify.actions.issue, "function")
+    assert.equal(typeof routes.verify.actions.recover, "function")
+    assert.equal("default" in routes.verify.actions, false)
+  })
+
   test("verify issue uses the verify RPC, never the reset RPC", async () => {
     calls.length = 0
-    const result = await routes.verify.actions.default(
-      actionEvent(postRequest("/-/verify-email", { email: "user@example.test" }))
+    const result = await routes.verify.actions.issue(
+      actionEvent(postRequest("/-/verify-email?/issue", { email: "user@example.test" }))
     )
     assert.equal(result.sent, true)
     assert.ok(calls.some(({ method }) => method === "email_verify_issue"))

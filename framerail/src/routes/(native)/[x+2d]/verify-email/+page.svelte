@@ -41,7 +41,7 @@
     {data.internationalization?.["wiki-auth-verify-email.email-sent"]}
   </p>
 {:else}
-  <form id="verify-email" class="login-form" method="POST" use:enhance>
+  <form id="verify-email" class="login-form" method="POST" action="?/issue" use:enhance>
     <label class="visually-hidden" for="verify-email-address">
       {data.internationalization?.email}
     </label>

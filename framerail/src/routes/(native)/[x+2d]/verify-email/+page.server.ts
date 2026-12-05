@@ -8,4 +8,4 @@ export async function load({ request, parent }) {
   return loadVerifyPage(request, parent)
 }
 
-export const actions = { default: verifyIssueAction, recover: verifyRecoverAction }
+export const actions = { issue: verifyIssueAction, recover: verifyRecoverAction }
