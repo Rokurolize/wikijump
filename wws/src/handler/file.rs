@@ -346,7 +346,10 @@ pub async fn handle_local_file(
     headers: HeaderMap,
 ) -> Response {
     if method == Method::GET || method == Method::HEAD {
-        let fallback = local_lab_wikidot_file_fallback(&headers, &original_uri);
+        let fallback = state
+            .local_lab_wdfiles_fallback
+            .then(|| local_lab_wikidot_file_fallback(&headers, &original_uri))
+            .flatten();
         handle_local_file_fetch(state, method, path, headers, fallback.as_deref()).await
     } else {
         super::handle_file_redirect(path).await.into_response()
@@ -1099,26 +1102,39 @@ mod tests {
         deepwell_endpoint: &str,
         s3_endpoint: &str,
     ) -> ServerState {
-        let mut state = build_server_state(Secrets {
-            deepwell_url: deepwell_endpoint.to_owned(),
-            deepwell_rpc_token: crate::config::RpcToken::parse("0".repeat(64)).unwrap(),
-            redis_url: spawn_redis_stub(),
-            s3_files_bucket: str!("files"),
-            s3_tblocks_bucket: str!("text-blocks"),
-            s3_region: Region::Custom {
-                region: str!("test"),
-                endpoint: s3_endpoint.to_string(),
+        test_state_with_endpoints_and_fallback(deepwell_endpoint, s3_endpoint, false)
+            .await
+    }
+
+    async fn test_state_with_endpoints_and_fallback(
+        deepwell_endpoint: &str,
+        s3_endpoint: &str,
+        local_lab_wdfiles_fallback: bool,
+    ) -> ServerState {
+        let mut state = build_server_state(
+            Secrets {
+                deepwell_url: deepwell_endpoint.to_owned(),
+                deepwell_rpc_token: crate::config::RpcToken::parse("0".repeat(64))
+                    .unwrap(),
+                redis_url: spawn_redis_stub(),
+                s3_files_bucket: str!("files"),
+                s3_tblocks_bucket: str!("text-blocks"),
+                s3_region: Region::Custom {
+                    region: str!("test"),
+                    endpoint: s3_endpoint.to_string(),
+                },
+                s3_credentials: Credentials::new(
+                    Some("access-key"),
+                    Some("secret-key"),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap(),
+                s3_path_style: true,
             },
-            s3_credentials: Credentials::new(
-                Some("access-key"),
-                Some("secret-key"),
-                None,
-                None,
-                None,
-            )
-            .unwrap(),
-            s3_path_style: true,
-        })
+            local_lab_wdfiles_fallback,
+        )
         .await
         .unwrap();
         disable_s3_proxies(&mut state);
@@ -1756,11 +1772,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_lab_scp_mirror_redirects_missing_files_to_wdfiles() {
+    async fn local_lab_scp_mirror_redirects_missing_files_to_wdfiles_when_opted_in() {
         let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
         let s3_server = spawn_s3_server(vec![]);
-        let state =
-            test_state_with_endpoints(&deepwell_endpoint, &s3_server.endpoint).await;
+        let state = test_state_with_endpoints_and_fallback(
+            &deepwell_endpoint,
+            &s3_server.endpoint,
+            true,
+        )
+        .await;
 
         let response = router_request_with_headers(
             state,
@@ -1785,11 +1805,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dev_environment_scp_mirror_redirects_missing_files_to_wdfiles() {
+    async fn dev_environment_scp_mirror_redirects_missing_files_to_wdfiles_when_opted_in()
+    {
         let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
         let s3_server = spawn_s3_server(vec![]);
-        let state =
-            test_state_with_endpoints(&deepwell_endpoint, &s3_server.endpoint).await;
+        let state = test_state_with_endpoints_and_fallback(
+            &deepwell_endpoint,
+            &s3_server.endpoint,
+            true,
+        )
+        .await;
 
         let response = router_request_with_headers(
             state,
@@ -1812,11 +1837,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_lab_provisioned_mirrors_redirect_missing_files_to_wdfiles() {
+    async fn local_lab_provisioned_mirrors_redirect_missing_files_to_wdfiles_when_opted_in()
+     {
         let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
         let s3_server = spawn_s3_server(vec![]);
-        let state =
-            test_state_with_endpoints(&deepwell_endpoint, &s3_server.endpoint).await;
+        let state = test_state_with_endpoints_and_fallback(
+            &deepwell_endpoint,
+            &s3_server.endpoint,
+            true,
+        )
+        .await;
 
         for site_slug in ["scpko", "scp-wiki-cn", "backrooms-wiki-cn", "scp-sandbox-3"] {
             let response = router_request_with_headers(
@@ -1861,6 +1891,32 @@ mod tests {
             &[
                 (crate::handler::HEADER_SITE_SLUG, "scp-wiki"),
                 (header::HOST, "scp-wiki.wjfiles.com"),
+            ],
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers().contains_key(LOCATION));
+        assert_eq!(response.bytes().await.unwrap(), WIKIDOT_MISSING_FILE_HTML,);
+        assert!(s3_server.requests().is_empty());
+        s3_server.join();
+        deepwell_server.abort();
+    }
+
+    #[tokio::test]
+    async fn local_lab_missing_files_do_not_redirect_without_opt_in() {
+        let (deepwell_endpoint, deepwell_server) = spawn_file_handler_rpc().await;
+        let s3_server = spawn_s3_server(vec![]);
+        let state =
+            test_state_with_endpoints(&deepwell_endpoint, &s3_server.endpoint).await;
+
+        let response = router_request_with_headers(
+            state,
+            Method::GET,
+            "/local--files/theme%3Abasalt/missing.txt",
+            &[
+                (crate::handler::HEADER_SITE_SLUG, "scp-wiki"),
+                (header::HOST, "scp-wiki.wjfiles.localhost:18443"),
             ],
         )
         .await;

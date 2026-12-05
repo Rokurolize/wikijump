@@ -76,7 +76,8 @@ async fn main() -> Result<()> {
         writeln!(&mut file, "{}", process::id())?;
     }
 
-    let state = build_server_state(secrets).await?;
+    let state =
+        build_server_state(secrets, config.enable_local_lab_wdfiles_fallback).await?;
     let ready = Arc::new(AtomicBool::new(!config.enable_deepwell_check));
     let gate = Arc::clone(&ready);
     let router = build_router(Arc::clone(&state)).layer(middleware::from_fn(

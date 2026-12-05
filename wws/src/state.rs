@@ -44,6 +44,7 @@ pub struct ServerStateInner {
     pub s3_files_bucket: Box<Bucket>,
     pub s3_tblocks_bucket: Box<Bucket>,
     pub resized_image_jobs: Semaphore,
+    pub local_lab_wdfiles_fallback: bool,
 }
 
 pub async fn build_server_state(
@@ -57,6 +58,7 @@ pub async fn build_server_state(
         s3_credentials,
         s3_path_style,
     }: Secrets,
+    local_lab_wdfiles_fallback: bool,
 ) -> Result<ServerState> {
     let deepwell = Deepwell::connect(&deepwell_url, &deepwell_rpc_token)?;
     let cache = Cache::connect(&redis_url)?;
@@ -87,6 +89,7 @@ pub async fn build_server_state(
         s3_files_bucket,
         s3_tblocks_bucket,
         resized_image_jobs: Semaphore::new(RESIZED_IMAGE_MAX_CONCURRENT_JOBS),
+        local_lab_wdfiles_fallback,
     }))
 }
 
@@ -410,7 +413,7 @@ mod tests {
 
     #[tokio::test]
     async fn build_server_state_initializes_clients_and_buckets() {
-        let state = build_server_state(test_secrets(true)).await.unwrap();
+        let state = build_server_state(test_secrets(true), false).await.unwrap();
 
         assert_eq!(state.s3_files_bucket.name, "files");
         assert_eq!(state.s3_tblocks_bucket.name, "text-blocks");
@@ -430,7 +433,7 @@ mod tests {
         let mut secrets = test_secrets(true);
         secrets.deepwell_url = deepwell_url;
         secrets.redis_url = str!("redis://127.0.0.1:1/");
-        let state = build_server_state(secrets).await.unwrap();
+        let state = build_server_state(secrets, false).await.unwrap();
 
         let file = state
             .get_file(42, 123, "secret.png", Some("actor-session"))
@@ -452,7 +455,7 @@ mod tests {
         let mut secrets = test_secrets(true);
         secrets.deepwell_url = deepwell_url;
         secrets.redis_url = str!("redis://127.0.0.1:1/");
-        let state = build_server_state(secrets).await.unwrap();
+        let state = build_server_state(secrets, false).await.unwrap();
 
         let response = state
             .get_file_or_response(
@@ -525,7 +528,7 @@ mod tests {
         let mut secrets = test_secrets(true);
         secrets.deepwell_url = deepwell_url;
         secrets.redis_url = str!("redis://127.0.0.1:1/");
-        let state = build_server_state(secrets).await.unwrap();
+        let state = build_server_state(secrets, false).await.unwrap();
 
         let mut headers = HeaderMap::new();
         headers.insert(

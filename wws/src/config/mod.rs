@@ -137,6 +137,13 @@ where
         }
     };
 
+    let enable_local_lab_wdfiles_fallback = match get_env("LOCAL_LAB_WDFILES_FALLBACK") {
+        Ok(value) => value.parse().map_err(|_| {
+            "LOCAL_LAB_WDFILES_FALLBACK variable is not a valid boolean".to_string()
+        })?,
+        Err(_) => false,
+    };
+
     let s3_credentials = {
         let env_creds = env_credentials();
 
@@ -161,6 +168,7 @@ where
     let config = Config {
         enable_trace,
         enable_deepwell_check,
+        enable_local_lab_wdfiles_fallback,
         pid_file,
         address,
     };
@@ -276,6 +284,7 @@ mod tests {
 
         assert!(!config.enable_trace);
         assert!(!config.enable_deepwell_check);
+        assert!(!config.enable_local_lab_wdfiles_fallback);
         assert_eq!(config.pid_file, Some(PathBuf::from("/tmp/wws.pid")));
         assert_eq!(config.address.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
         assert_eq!(config.address.port(), 8080);
@@ -329,6 +338,7 @@ mod tests {
 
         assert_eq!(config.address.ip(), IpAddr::V6(Ipv6Addr::UNSPECIFIED));
         assert_eq!(config.address.port(), 3466);
+        assert!(!config.enable_local_lab_wdfiles_fallback);
         assert!(matches!(secrets.s3_region, Region::UsEast1));
         assert!(!secrets.s3_path_style);
     }
@@ -373,5 +383,66 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error, "S3_PATH_STYLE variable is not a valid boolean");
+    }
+
+    #[test]
+    fn load_config_from_env_allows_opt_in_local_lab_wdfiles_fallback() {
+        let vars = &[
+            ("DEEPWELL_URL", "http://deepwell:2747"),
+            (
+                "DEEPWELL_RPC_TOKEN",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+            ),
+            ("REDIS_URL", "redis://cache:6379"),
+            ("S3_FILES_BUCKET", "files"),
+            ("S3_TEXT_BLOCKS_BUCKET", "text-blocks"),
+            ("S3_REGION_NAME", "local"),
+            ("S3_CUSTOM_ENDPOINT", "http://minio:9000"),
+            ("S3_PATH_STYLE", "true"),
+            ("LOCAL_LAB_WDFILES_FALLBACK", "true"),
+        ];
+
+        let (config, _secrets) = load_config_from(
+            arguments(),
+            env_reader(vars),
+            env_os_reader(vars),
+            || Ok(credentials()),
+            |_| Err("profile should not be used".to_string()),
+        )
+        .unwrap();
+
+        assert!(config.enable_local_lab_wdfiles_fallback);
+    }
+
+    #[test]
+    fn load_config_from_env_rejects_invalid_local_lab_wdfiles_fallback() {
+        let vars = &[
+            ("DEEPWELL_URL", "http://deepwell:2747"),
+            (
+                "DEEPWELL_RPC_TOKEN",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+            ),
+            ("REDIS_URL", "redis://cache:6379"),
+            ("S3_FILES_BUCKET", "files"),
+            ("S3_TEXT_BLOCKS_BUCKET", "text-blocks"),
+            ("S3_REGION_NAME", "local"),
+            ("S3_CUSTOM_ENDPOINT", "http://minio:9000"),
+            ("S3_PATH_STYLE", "true"),
+            ("LOCAL_LAB_WDFILES_FALLBACK", "sometimes"),
+        ];
+
+        let error = load_config_from(
+            arguments(),
+            env_reader(vars),
+            env_os_reader(vars),
+            || Ok(credentials()),
+            |_| Err("profile should not be used".to_string()),
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            error,
+            "LOCAL_LAB_WDFILES_FALLBACK variable is not a valid boolean"
+        );
     }
 }

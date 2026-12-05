@@ -327,6 +327,7 @@ mod tests {
             resized_image_jobs: tokio::sync::Semaphore::new(
                 crate::state::RESIZED_IMAGE_MAX_CONCURRENT_JOBS,
             ),
+            local_lab_wdfiles_fallback: false,
         }
     }
 
