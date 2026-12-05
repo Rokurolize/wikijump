@@ -6,7 +6,15 @@ export const CONTROL_FIELDS = new Set([
   "callbackIndex",
   "eventSource"
 ])
-const FORUM_POSITIVE_DECIMAL_FIELDS = new Set(["pageId", "c", "p", "t", "pageNo", "page"])
+const FORUM_POSITIVE_DECIMAL_FIELDS = new Set([
+  "pageId",
+  "c",
+  "p",
+  "t",
+  "pageNo",
+  "page",
+  "postId"
+])
 export const PAGE_FILES_PARAMETERS = new Set(["page_id", "page", "perPage"])
 export const PAGE_FILES_DEFAULT_PER_PAGE = 100
 const PAGE_FILES_MAX_PER_PAGE = 100

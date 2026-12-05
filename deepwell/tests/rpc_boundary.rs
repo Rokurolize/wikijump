@@ -27,8 +27,14 @@ use deepwell::models::audit_log::{Column as AuditLogColumn, Entity as AuditLog};
 use deepwell::models::known_user::Entity as KnownUser;
 use deepwell::models::session::Entity as SessionTable;
 use deepwell::services::filter::{CreateFilter, FilterService};
+use deepwell::services::forum::{CreateForumCategory, CreateForumGroup};
+use deepwell::services::forum_post::CreateForumPost;
+use deepwell::services::forum_thread::CreateForumThread;
 use deepwell::services::session::CreateSession;
-use deepwell::services::{AuthenticationAttemptService, ServiceContext, SessionService};
+use deepwell::services::{
+    AuthenticationAttemptService, ForumPostService, ForumService, ForumThreadService,
+    ServiceContext, SessionService,
+};
 use rust_otp::{Algorithm as TotpAlgorithm, TOTP};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -1890,4 +1896,229 @@ async fn filter_rejection_is_durable_after_rpc_rollback_and_publicly_redacted() 
         .execute_unprepared(&format!("DELETE FROM filter WHERE filter_id = {filter_id}"))
         .await
         .ok();
+}
+
+#[tokio::test]
+async fn production_rpc_forum_post_source_serializes_and_uses_session_view_permission() {
+    let state = build_server_state_without_workers(
+        Config::integration_testing(),
+        Secrets::load_for_test(),
+    )
+    .await
+    .expect("forum post source RPC state should build");
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock should be after the Unix epoch")
+        .as_nanos();
+
+    let (site_id, standalone_post, restricted_post, thread_ids, category_id, group_id) = {
+        let txn = state
+            .database
+            .begin()
+            .await
+            .expect("forum post source fixture transaction should start");
+        let ctx = ServiceContext::new(&state, &txn);
+        let site_row = state
+            .database
+            .query_one_raw(Statement::from_sql_and_values(
+                state.database.get_database_backend(),
+                "SELECT site_id FROM site WHERE slug = 'test' AND deleted_at IS NULL",
+                [],
+            ))
+            .await
+            .expect("test site lookup should succeed")
+            .expect("seeded test site should exist");
+        let site_id: i64 = site_row
+            .try_get("", "site_id")
+            .expect("test site id should be an integer");
+        let admin_page_row = state
+            .database
+            .query_one_raw(Statement::from_sql_and_values(
+                state.database.get_database_backend(),
+                "SELECT page_id FROM page WHERE site_id = $1 AND slug = '_admin' AND deleted_at IS NULL",
+                [SqlValue::from(site_id)],
+            ))
+            .await
+            .expect("admin page lookup should succeed")
+            .expect("seeded admin page should exist");
+        let admin_page_id: i64 = admin_page_row
+            .try_get("", "page_id")
+            .expect("admin page id should be an integer");
+
+        let group = ForumService::create_group(
+            &ctx,
+            CreateForumGroup {
+                site_id,
+                user_id: ADMIN_USER_ID,
+                name: format!("RPC forum source group {suffix}"),
+                description: String::new(),
+                visible: true,
+                sort_index: None,
+                from_wikidot: false,
+            },
+        )
+        .await
+        .expect("RPC forum source group should be created");
+        let category = ForumService::create_category(
+            &ctx,
+            CreateForumCategory {
+                forum_group_id: group.forum_group_id,
+                user_id: ADMIN_USER_ID,
+                name: format!("RPC forum source category {suffix}"),
+                description: String::new(),
+                sort_index: None,
+                max_nest_level: Some(3),
+                per_page_discussion: Some(true),
+                layout: None,
+                from_wikidot: false,
+            },
+        )
+        .await
+        .expect("RPC forum source category should be created");
+        let make_post = async |page_id, title: String, wikitext: String| {
+            let thread = ForumThreadService::create(
+                &ctx,
+                CreateForumThread {
+                    forum_category_id: category.forum_category_id,
+                    user_id: ADMIN_USER_ID,
+                    associated_page_id: page_id,
+                    title: format!("{title} thread"),
+                    description: String::new(),
+                    sticky: false,
+                    from_wikidot: false,
+                },
+            )
+            .await
+            .expect("RPC forum source thread should be created");
+            let post = ForumPostService::create(
+                &ctx,
+                CreateForumPost {
+                    forum_thread_id: thread.forum_thread_id,
+                    parent_post_id: None,
+                    user_id: ADMIN_USER_ID,
+                    title,
+                    wikitext,
+                    comments: "create RPC forum source fixture".to_owned(),
+                    from_wikidot: false,
+                },
+            )
+            .await
+            .expect("RPC forum source post should be created");
+            (thread.forum_thread_id, post)
+        };
+        let (standalone_thread_id, standalone_post) = make_post(
+            None,
+            format!("RPC standalone source {suffix}"),
+            format!("rpc **standalone** source {suffix}"),
+        )
+        .await;
+        let (restricted_thread_id, restricted_post) = make_post(
+            Some(admin_page_id),
+            format!("RPC restricted source {suffix}"),
+            format!("rpc restricted source {suffix}"),
+        )
+        .await;
+        let output = (
+            site_id,
+            standalone_post,
+            restricted_post,
+            [standalone_thread_id, restricted_thread_id],
+            category.forum_category_id,
+            group.forum_group_id,
+        );
+        txn.commit()
+            .await
+            .expect("forum post source fixture transaction should commit");
+        output
+    };
+
+    let session_token = {
+        let txn = state
+            .database
+            .begin()
+            .await
+            .expect("forum post source session transaction should start");
+        let ctx = ServiceContext::new(&state, &txn);
+        let token = SessionService::create(
+            &ctx,
+            CreateSession {
+                user_id: ADMIN_USER_ID,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                user_agent: "rpc-forum-post-source-probe".to_owned(),
+                restricted: false,
+            },
+        )
+        .await
+        .expect("admin session should be created");
+        txn.commit()
+            .await
+            .expect("forum post source session transaction should commit");
+        token
+    };
+
+    let public_response = rpc_request(
+        "forum_post_source_get",
+        json!({"site_id": site_id, "forum_post_id": standalone_post.forum_post_id}),
+    )
+    .await;
+    assert_eq!(
+        public_response["result"],
+        json!({
+            "forum_post_id": standalone_post.forum_post_id,
+            "revision_id": standalone_post.forum_post_revision_id,
+            "title": format!("RPC standalone source {suffix}"),
+            "content": format!("rpc **standalone** source {suffix}"),
+        }),
+        "anonymous reading of a public standalone thread must serialize the stable source identity: {public_response}",
+    );
+
+    let restricted_params =
+        json!({"site_id": site_id, "forum_post_id": restricted_post.forum_post_id});
+    let anonymous_restricted =
+        rpc_request("forum_post_source_get", restricted_params.clone()).await;
+    assert_eq!(
+        anonymous_restricted["result"],
+        Value::Null,
+        "anonymous users must not read a post behind the reserved admin page: {anonymous_restricted}",
+    );
+    let admin_restricted = rpc_request_with_session(
+        &session_token,
+        "forum_post_source_get",
+        restricted_params,
+    )
+    .await;
+    assert_eq!(
+        admin_restricted["result"],
+        json!({
+            "forum_post_id": restricted_post.forum_post_id,
+            "revision_id": restricted_post.forum_post_revision_id,
+            "title": format!("RPC restricted source {suffix}"),
+            "content": format!("rpc restricted source {suffix}"),
+        }),
+        "the real session path must admit a user who can view the thread: {admin_restricted}",
+    );
+
+    let post_ids = format!(
+        "{}, {}",
+        standalone_post.forum_post_id, restricted_post.forum_post_id
+    );
+    for statement in [
+        format!(
+            "UPDATE forum_post SET latest_revision_id = NULL WHERE forum_post_id IN ({post_ids})"
+        ),
+        format!("DELETE FROM forum_post_revision WHERE forum_post_id IN ({post_ids})"),
+        format!("DELETE FROM forum_post WHERE forum_post_id IN ({post_ids})"),
+        format!(
+            "DELETE FROM forum_thread WHERE forum_thread_id IN ({}, {})",
+            thread_ids[0], thread_ids[1]
+        ),
+        format!("DELETE FROM forum_category WHERE forum_category_id = {category_id}"),
+        format!("DELETE FROM forum_group WHERE forum_group_id = {group_id}"),
+        format!(
+            "DELETE FROM session WHERE session_token = '{}'",
+            session_token.replace('\'', "''")
+        ),
+    ] {
+        state.database.execute_unprepared(&statement).await.ok();
+    }
 }

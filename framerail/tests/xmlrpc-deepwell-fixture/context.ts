@@ -80,6 +80,7 @@ export const fixtureState = {
     forumPostSelect: [],
     forumPostPageSummary: [],
     forumPostGet: [],
+    forumPostSourceGet: [],
     pageGet: [],
     pageGetDirect: [],
     pageLifecycleIdentity: [],

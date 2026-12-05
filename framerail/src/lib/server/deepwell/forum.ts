@@ -24,6 +24,28 @@ export interface ForumPostCreateOutput {
   forum_post_id: number
 }
 
+export interface ForumPostSourceOutput {
+  forum_post_id: number
+  revision_id: number
+  title: string
+  content: string | null
+}
+
+export async function forumPostSourceGet(
+  siteId: number,
+  forumPostId: number,
+  requestContext: RequestContext = {}
+): Promise<ForumPostSourceOutput | null> {
+  return client.request(
+    "forum_post_source_get",
+    {
+      site_id: siteId,
+      forum_post_id: forumPostId
+    },
+    requestContext
+  )
+}
+
 export async function forumPostCreate(
   input: ForumPostCreateInput,
   requestContext: RequestContext = {}
