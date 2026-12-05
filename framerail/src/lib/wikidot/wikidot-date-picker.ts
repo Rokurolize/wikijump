@@ -1,14 +1,19 @@
+import type {
+  WikidotDatepickerGlobal,
+  WikidotDatepickerInstance,
+  WikidotJquery
+} from "jquery"
 import "jquery-ui/themes/base/core.css"
 import "jquery-ui/themes/base/datepicker.css"
 import "jquery-ui/themes/base/theme.css"
 
-let datepickerRuntime: Promise<any> | undefined
+let datepickerRuntime: Promise<WikidotJquery> | undefined
 
 const loadDatepickerRuntime = async () => {
   if (!datepickerRuntime) {
     datepickerRuntime = (async () => {
       const { default: jquery } = await import("jquery")
-      const browserGlobal: any = globalThis
+      const browserGlobal = globalThis as WikidotDatepickerGlobal
       browserGlobal.jQuery = jquery
       await import("jquery-ui/ui/version")
       await import("jquery-ui/ui/keycode")
@@ -27,7 +32,7 @@ export const mountWikidotDatePicker = (
 ) => {
   let active = true
   let mounted = false
-  let $: any = null
+  let $: WikidotJquery | null = null
 
   void loadDatepickerRuntime()
     .then((runtime) => {
@@ -35,9 +40,9 @@ export const mountWikidotDatePicker = (
       $ = runtime
       const datepickerOptions = {
         ...options,
-        onSelect: (display: string, instance: { input: { 0: HTMLInputElement } }) => {
+        onSelect: (display: string, instance: WikidotDatepickerInstance) => {
           const selected = instance.input[0]
-          const date = $(selected).datepicker("getDate")
+          const date = runtime(selected).datepicker("getDate")
           if (date instanceof Date && Number.isFinite(date.getTime())) {
             onSelect({
               display,
@@ -46,13 +51,13 @@ export const mountWikidotDatePicker = (
           }
         }
       }
-      $(input).datepicker(datepickerOptions)
+      runtime(input).datepicker(datepickerOptions)
       const storedValue = input.value.trim()
       if (/^-?\d+$/u.test(storedValue)) {
         const timestamp = Number(storedValue)
         const date = new Date(timestamp * 1000)
         if (Number.isFinite(timestamp) && Number.isFinite(date.getTime())) {
-          $(input).datepicker("setDate", date)
+          runtime(input).datepicker("setDate", date)
           onInitialDisplay?.(input.value)
         }
       }
@@ -62,6 +67,6 @@ export const mountWikidotDatePicker = (
 
   return () => {
     active = false
-    if (mounted) $(input).datepicker("destroy")
+    if (mounted) $!(input).datepicker("destroy")
   }
 }

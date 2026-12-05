@@ -1,5 +1,22 @@
 declare module "jquery" {
-  const jquery: unknown
+  export interface WikidotDatepickerInstance {
+    input: { 0: HTMLInputElement }
+  }
+
+  export interface WikidotDatepickerSelection {
+    datepicker(method: "destroy"): void
+    datepicker(method: "getDate"): Date | null
+    datepicker(method: "setDate", date: Date): void
+    datepicker(options: object): void
+  }
+
+  export interface WikidotJquery {
+    (element: HTMLInputElement): WikidotDatepickerSelection
+  }
+
+  export type WikidotDatepickerGlobal = typeof globalThis & { jQuery: WikidotJquery }
+
+  const jquery: WikidotJquery
   export default jquery
 }
 
