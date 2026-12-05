@@ -102,22 +102,26 @@ export function formatWikidotForumFeedDate(value: Date): string {
   return `${weekdays[value.getUTCDay()]}, ${day} ${months[value.getUTCMonth()]} ${value.getUTCFullYear()} ${hours}:${minutes}:${seconds} +0000`
 }
 
+function postFeedTitle(scope: WikidotForumFeedScope, title: string): string {
+  if (title !== "") return title
+  return scope === "thread" ? "(no title)" : ""
+}
+
 function itemXml(
   origin: string,
   kind: WikidotForumFeedKind,
+  scope: WikidotForumFeedScope,
   item: WikidotForumFeedItem
 ): string {
-  const threadPath = item.page_slug
-    ? `/${item.page_slug}/comments/show`
-    : `/forum/t-${item.forum_thread_id}/${item.thread_slug}`
+  const canonicalPath = `/forum/t-${item.forum_thread_id}`
+  const threadPath = `${canonicalPath}/${item.thread_slug}`
   const postPath = `${threadPath}#post-${item.forum_post_id}`
   const isThread = kind === "threads"
-  const canonicalPath = `/forum/t-${item.forum_thread_id}`
   const guidOrigin = new URL(origin)
   guidOrigin.protocol = "http:"
   const guid = isThread ? canonicalPath : `${canonicalPath}#post-${item.forum_post_id}`
-  const link = isThread ? `${canonicalPath}/${item.thread_slug}` : postPath
-  const title = isThread ? item.thread_title : ""
+  const link = isThread ? threadPath : postPath
+  const title = isThread ? item.thread_title : postFeedTitle(scope, item.title)
   const content = isThread
     ? item.content_html
     : `${item.content_html}\n<br/>Forum category: <a href="${origin}/forum/c-${item.forum_category_id}">${escapeXml(item.forum_group_name)} / ${escapeXml(item.forum_category_name)}</a><br/>Forum thread: <a href="${origin}${canonicalPath}/${item.thread_slug}">${escapeXml(item.thread_title)}</a>`
@@ -178,7 +182,9 @@ export function buildWikidotForumFeedXml(
 ): string {
   const origin = new URL(requestUrl).origin
   const channel = forumFeedChannel(origin, output, kind)
-  const items = output.items.map((item) => itemXml(origin, kind, item)).join("\n")
+  const items = output.items
+    .map((item) => itemXml(origin, kind, output.scope, item))
+    .join("\n")
   return [
     '<?xml version="1.0" encoding="UTF-8" ?>',
     '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wikidot="http://www.wikidot.com/rss-namespace">',
