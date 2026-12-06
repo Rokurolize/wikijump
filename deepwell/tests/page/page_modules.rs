@@ -4136,6 +4136,210 @@ async fn backlinks_module_renders_current_page_incoming_links() {
 }
 
 #[tokio::test]
+async fn backlinks_surfaces_include_redirect_sources_once_without_widening_exclusions() {
+    const TARGET_SLUG: &str = "fixture-backlinks-redirect-target";
+    const PRIVATE_CATEGORY: &str = "fixture-backlinks-redirect-private";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+    make_listpages_test_category_admin_only(&runner, site_id, PRIVATE_CATEGORY).await;
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        TARGET_SLUG,
+        "Redirect Backlinks Target",
+        "BF_REDIRECT_START\n[[module Backlinks]]\nBF_REDIRECT_END",
+    )
+    .await;
+    let target = run_endpoint!(
+        runner,
+        page_get,
+        json!({"site_id": site_id, "page": TARGET_SLUG}),
+    )
+    .expect("redirect backlinks target should exist");
+
+    let link_slug = "fixture-backlinks-redirect-link-only";
+    let redirect_slug = "fixture-backlinks-redirect-only";
+    let both_slug = "fixture-backlinks-redirect-both";
+    let tie_alpha_slug = "fixture-backlinks-redirect-tie-alpha";
+    let tie_bravo_slug = "fixture-backlinks-redirect-tie-bravo";
+    let hidden_slug = "fixture-backlinks-redirect-hidden";
+    let deleted_slug = "fixture-backlinks-redirect-deleted";
+    let private_slug = "fixture-backlinks-redirect-private";
+
+    let link_wikitext = format!("[[[{TARGET_SLUG}|target link]]]");
+    let redirect_wikitext = format!("[[module Redirect destination=\"{TARGET_SLUG}\"]]");
+    let both_wikitext = format!(
+        "[[[{TARGET_SLUG}|target link]]]\n[[module Redirect destination=\"{TARGET_SLUG}\"]]"
+    );
+
+    for (slug, title, wikitext) in [
+        (link_slug, "Redirect Backlinks Zulu", link_wikitext.as_str()),
+        (
+            redirect_slug,
+            "Redirect Backlinks Alpha",
+            redirect_wikitext.as_str(),
+        ),
+        (both_slug, "Redirect Backlinks Mike", both_wikitext.as_str()),
+        (
+            tie_alpha_slug,
+            "Redirect Backlinks Tie",
+            redirect_wikitext.as_str(),
+        ),
+        (
+            tie_bravo_slug,
+            "Redirect Backlinks Tie",
+            link_wikitext.as_str(),
+        ),
+    ] {
+        create_listpages_test_page(&mut runner, site_id, slug, title, wikitext).await;
+    }
+
+    let hidden_revision_id = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        hidden_slug,
+        "Redirect Backlinks Hidden",
+        &link_wikitext,
+    )
+    .await;
+    let hidden_revision = PageRevisionTable::find_by_id(hidden_revision_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("hidden redirect source revision lookup should succeed")
+        .expect("hidden redirect source revision should exist");
+    let mut hidden_revision = hidden_revision.into_active_model();
+    hidden_revision.hidden = Set(vec!["title".to_owned(), "slug".to_owned()]);
+    hidden_revision
+        .update(runner.context().transaction())
+        .await
+        .expect("hidden redirect source revision should update");
+
+    let deleted_revision_id = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        deleted_slug,
+        "Redirect Backlinks Deleted",
+        &link_wikitext,
+    )
+    .await;
+    let deleted_revision = PageRevisionTable::find_by_id(deleted_revision_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("deleted redirect source revision lookup should succeed")
+        .expect("deleted redirect source revision should exist");
+    let deleted_page = PageTable::find_by_id(deleted_revision.page_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("deleted redirect source page lookup should succeed")
+        .expect("deleted redirect source page should exist");
+    let mut deleted_page = deleted_page.into_active_model();
+    deleted_page.deleted_at = Set(Some(OffsetDateTime::now_utc()));
+    deleted_page
+        .update(runner.context().transaction())
+        .await
+        .expect("deleted redirect source page should update");
+
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        private_slug,
+        "Redirect Backlinks Private",
+        &link_wikitext,
+    )
+    .await;
+    set_listpages_test_category_slug(&runner, site_id, private_slug, PRIVATE_CATEGORY)
+        .await;
+    PermissionCache::invalidate_site(runner.context(), site_id)
+        .await
+        .expect("redirect backlinks permission cache should be invalidated");
+
+    run_endpoint!(
+        runner,
+        page_rerender,
+        json!({
+            "site_id": site_id,
+            "category_id": target.page_category_id,
+            "page_id": target.page_id,
+        }),
+    );
+
+    runner.set_request_context(RequestContext {
+        site_id: Some(site_id),
+        page_reference: Some(Reference::Slug(Cow::Borrowed(TARGET_SLUG))),
+        ..Default::default()
+    });
+
+    let expected_rows = vec![
+        (redirect_slug, "Redirect Backlinks Alpha"),
+        (both_slug, "Redirect Backlinks Mike"),
+        (tie_alpha_slug, "Redirect Backlinks Tie"),
+        (tie_bravo_slug, "Redirect Backlinks Tie"),
+        (link_slug, "Redirect Backlinks Zulu"),
+    ];
+    let backlinks = run_endpoint!(
+        runner,
+        page_backlinks_view,
+        json!({"site_id": site_id, "page": TARGET_SLUG}),
+    );
+    assert_eq!(
+        backlinks
+            .iter()
+            .map(|page| (page.slug.as_str(), page.title.as_str()))
+            .collect::<Vec<_>>(),
+        expected_rows,
+        "the page backlinks view must include link and redirect sources once each",
+    );
+
+    let page = run_endpoint!(
+        runner,
+        page_get,
+        json!({
+            "site_id": site_id,
+            "page": TARGET_SLUG,
+            "details": {
+                "compiled": true
+            },
+        }),
+    )
+    .expect("redirect backlinks target should exist after rerender");
+    let html = page
+        .compiled_body_html
+        .expect("compiled body should be included in page_get details");
+
+    assert_eq!(
+        html.matches(&format!("href=\"/{both_slug}\"")).count(),
+        1,
+        "a source that both links and redirects must appear once:\n{html}",
+    );
+    let rendered_order = expected_rows
+        .iter()
+        .map(|(slug, _)| {
+            html.find(&format!("href=\"/{slug}\""))
+                .unwrap_or_else(|| panic!("{slug} should render in the Backlinks module"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        rendered_order.windows(2).all(|pair| pair[0] < pair[1]),
+        "the Backlinks module must keep case-insensitive title then slug order:\n{html}",
+    );
+
+    for excluded in [
+        "Redirect Backlinks Hidden",
+        "Redirect Backlinks Deleted",
+        "Redirect Backlinks Private",
+    ] {
+        assert!(
+            !html.contains(excluded),
+            "hidden, deleted, and unviewable sources must stay excluded:\n{html}",
+        );
+    }
+}
+
+#[tokio::test]
 async fn backlinks_module_forgets_removed_links_and_collapses_duplicate_linkers() {
     let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
