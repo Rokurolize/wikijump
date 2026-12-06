@@ -41,6 +41,8 @@ static CSS_MODULE_OPEN_HEAD_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)^\[\[module\s+css(?P<head>[^\]]*)\]\]$").unwrap());
 static MODULE_CLOSE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)\[\[/module\]\]").unwrap());
+static MODULE_OPEN_LINE_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?im)^\[\[module\s+[a-z0-9_\-\/]+").unwrap());
 static AUTHORED_WIKIDOT_COMPAT_MARKER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)data-wikijump-compat-(?P<kind>listpages-user|listpages|list|members|backlinks|new-page|clone|date|css-module)",
@@ -97,6 +99,63 @@ fn css_module_head_forms(source: &str, open: &regex::Match<'_>) -> bool {
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
 }
 
+fn css_module_body_start(source: &str, open_end: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut cursor = open_end;
+    while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+        cursor += 1;
+    }
+    match bytes.get(cursor) {
+        Some(b'\n') => Some(cursor + 1),
+        Some(b'\r') if bytes.get(cursor + 1) == Some(&b'\n') => Some(cursor + 2),
+        _ => None,
+    }
+}
+
+fn css_module_close_is_line_start(source: &str, start: usize) -> bool {
+    start == 0 || source.as_bytes().get(start - 1) == Some(&b'\n')
+}
+
+fn body_contains_nested_module_opener(
+    source: &str,
+    literal_regions: &LiteralRegionIndex,
+    body_start: usize,
+    body_end: usize,
+) -> bool {
+    MODULE_OPEN_LINE_REGEX
+        .find_iter(&source[body_start..body_end])
+        .any(|nested| !literal_regions.contains(body_start + nested.start()))
+}
+
+fn owned_css_module_close<'a>(
+    source: &'a str,
+    syntax_literal_regions: &LiteralRegionIndex,
+    open_end: usize,
+) -> Option<(usize, regex::Match<'a>)> {
+    let body_start = css_module_body_start(source, open_end)?;
+    let mut close_cursor = body_start;
+    loop {
+        let candidate = MODULE_CLOSE_REGEX.find_at(source, close_cursor)?;
+        close_cursor = candidate.end();
+        if syntax_literal_regions.contains(candidate.start())
+            || !css_module_close_is_line_start(source, candidate.start())
+        {
+            continue;
+        }
+        if source[body_start..candidate.start()].trim().is_empty()
+            || body_contains_nested_module_opener(
+                source,
+                syntax_literal_regions,
+                body_start,
+                candidate.start(),
+            )
+        {
+            return None;
+        }
+        return Some((body_start, candidate));
+    }
+}
+
 pub(in crate::services::render) fn protect_css_modules_before_first_list_pages(
     wikitext: &mut String,
     settings: &WikitextSettings,
@@ -129,18 +188,12 @@ pub(in crate::services::render) fn protect_css_modules_before_first_list_pages(
             cursor = open.end();
             continue;
         }
-        let mut close_cursor = open.end();
-        let close = loop {
-            let Some(candidate) = MODULE_CLOSE_REGEX.find_at(source, close_cursor) else {
-                output.push_str(&source[cursor..]);
-                *wikitext = output;
-                wikitext.push_str(&suffix);
-                return protected_any.then_some(fragments);
-            };
-            if !syntax_literal_regions.contains(candidate.start()) {
-                break candidate;
-            }
-            close_cursor = candidate.end();
+        let Some((_, close)) =
+            owned_css_module_close(source, &syntax_literal_regions, open.end())
+        else {
+            output.push_str(&source[cursor..open.end()]);
+            cursor = open.end();
+            continue;
         };
         output.push_str(&source[cursor..open.start()]);
         output.push_str(&fragments.push(&source[open.start()..close.end()]));
@@ -193,19 +246,14 @@ pub(in crate::services::render) fn extract_css_modules(
             cursor = open.end();
             continue;
         }
-        let mut close_cursor = open.end();
-        let close = loop {
-            let Some(candidate) = MODULE_CLOSE_REGEX.find_at(source, close_cursor) else {
-                output.push_str(&source[cursor..]);
-                *wikitext = output;
-                return (styles, edits);
-            };
-            if !syntax_literal_regions.contains(candidate.start()) {
-                break candidate;
-            }
-            close_cursor = candidate.end();
+        let Some((body_start, close)) =
+            owned_css_module_close(source, &syntax_literal_regions, open.end())
+        else {
+            output.push_str(&source[cursor..open.end()]);
+            cursor = open.end();
+            continue;
         };
-        let body = source[open.end()..close.start()].trim_matches('\n');
+        let body = source[body_start..close.start()].trim_matches('\n');
         let flags = css_module_flags(open.as_str());
         output.push_str(&source[cursor..open.start()]);
         let replacement_start = output.len();
@@ -875,5 +923,94 @@ mod tests {
         assert_eq!(styles, [".x { color: red; }"]);
         assert_eq!(edits.len(), 1);
         assert_eq!(wikitext, "");
+    }
+
+    #[test]
+    fn unclosed_css_opener_does_not_consume_a_later_unrelated_close() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test"),
+            category: None,
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = concat!(
+            "BEFORE\n",
+            "[[module CSS]]\n",
+            ".unclosed { color: red; }\n",
+            "[[module ListPages]]\n",
+            "%%title%%\n",
+            "[[/module]]\n",
+            "AFTER",
+        );
+        let mut wikitext = source.to_owned();
+        let mut compat_html = CompatHtmlFragments::new(&wikitext);
+        let (styles, edits) =
+            extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
+
+        assert!(styles.is_empty());
+        assert!(edits.is_empty());
+        assert_eq!(wikitext, source);
+    }
+
+    #[test]
+    fn unclosed_css_opener_does_not_steal_a_following_valid_css_close() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test"),
+            category: None,
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let unclosed = "[[module CSS]]\n.unclosed { color: red; }\n";
+        let valid = "[[module CSS]]\n.valid { color: blue; }\n[[/module]]";
+        let source = format!("{unclosed}\n{valid}");
+        let mut wikitext = source.clone();
+        let mut compat_html = CompatHtmlFragments::new(&wikitext);
+        let (styles, edits) =
+            extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
+
+        assert_eq!(styles, [".valid { color: blue; }"]);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(wikitext, format!("{unclosed}\n"));
+    }
+
+    #[test]
+    fn css_close_must_own_a_nonempty_line_start_body() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test"),
+            category: None,
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[module CSS]]\n\n[[/module]]",
+            "[[module CSS]]\n.empty { content: \"x\"; } text [[/module]]",
+        ] {
+            let mut wikitext = source.to_owned();
+            let mut compat_html = CompatHtmlFragments::new(&wikitext);
+            let (styles, edits) = extract_css_modules(
+                &mut wikitext,
+                &page_info,
+                &settings,
+                &mut compat_html,
+            );
+            assert!(styles.is_empty(), "source: {source}");
+            assert!(edits.is_empty(), "source: {source}");
+            assert_eq!(wikitext, source);
+        }
     }
 }

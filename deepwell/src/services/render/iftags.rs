@@ -2190,4 +2190,98 @@ mod tests {
         super::drop_cross_closed_mox_collapsible(&mut source);
         assert_eq!(source, before);
     }
+
+    fn render_html(source: &str) -> String {
+        use ftml::data::{PageInfo, ScoreValue};
+        use ftml::layout::Layout;
+        use ftml::render::Render;
+        use ftml::render::html::HtmlRender;
+        use ftml::settings::{WikitextMode, WikitextSettings};
+
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let page_info = PageInfo {
+            page: Cow::Borrowed("lv07"),
+            category: None,
+            site: Cow::Borrowed("lv07"),
+            title: Cow::Borrowed("lv07"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let mut source = source.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokens = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    }
+
+    #[test]
+    fn lv07_saved_page_tag_hit_and_miss_split_conditional_text() {
+        let source = concat!(
+            "[!-- LV-07-B --]\n",
+            "[[iftags +component]]\n",
+            "conditional text\n",
+            "[[/iftags]]\n",
+            "after\n",
+        );
+        let hit = render_html(&resolve(source, &["component"], 1));
+        let miss = render_html(&resolve(source, &[], 1));
+        assert!(hit.contains("conditional text"), "{hit}");
+        assert!(!miss.contains("conditional text"), "{miss}");
+        assert!(hit.contains("after"), "{hit}");
+        assert!(miss.contains("after"), "{miss}");
+    }
+
+    #[test]
+    fn lv07_cross_closed_div_and_iftags_keeps_div_and_following_text() {
+        let source = concat!(
+            "[!-- LV-07-A --]\n",
+            "[[div]]\n",
+            "[[iftags +component]]\n",
+            "conditional text\n",
+            "[[/div]]\n",
+            "[[/iftags]]\n",
+            "after\n",
+        );
+        let resolved = resolve(source, &["component"], 1);
+        let div = resolved.find("[[div]]").expect("div opener");
+        let text = resolved.find("conditional text").expect("conditional text");
+        let closer = resolved.find("[[/div]]").expect("div closer");
+        let after = resolved.find("after").expect("following text");
+        assert!(div < text && text < closer && closer < after, "{resolved}");
+        let html = render_html(&resolved);
+        let div = html.find("<div>").expect("cross-close should emit a div");
+        let text = html
+            .find("<p>conditional text</p>")
+            .expect("div should contain the conditional text");
+        let after = html
+            .find("<p>after</p>")
+            .expect("following text should survive");
+        assert!(div < text && text < after, "{html}");
+        assert_eq!(html.matches("<div>").count(), 1, "{html}");
+    }
+
+    #[test]
+    fn lv07_repeated_hidden_gates_keep_only_ordered_sentinels() {
+        let source = concat!(
+            "[!-- LV-07-D --]\n",
+            "LV07D_BEFORE\n",
+            "[[iftags -zzz]]\n",
+            "[!-- hidden comment one --]\n",
+            "[[/iftags]]\n",
+            "LV07D_MIDDLE\n",
+            "[[iftags -zzz]]\n",
+            "[!-- hidden comment two --]\n",
+            "[[/iftags]]\n",
+            "LV07D_AFTER\n",
+        );
+        let html = render_html(&resolve(source, &["component"], 1));
+        assert!(!html.contains("hidden comment"), "{html}");
+        let before = html.find("LV07D_BEFORE").expect("before sentinel");
+        let middle = html.find("LV07D_MIDDLE").expect("middle sentinel");
+        let after = html.find("LV07D_AFTER").expect("after sentinel");
+        assert!(before < middle && middle < after, "{html}");
+        assert_eq!(html.matches("LV07D_").count(), 3, "{html}");
+    }
 }
