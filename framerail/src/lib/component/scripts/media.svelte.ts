@@ -44,7 +44,11 @@ class BreakpointMapping {
   get(id: number): BreakpointName
   get(name: BreakpointName): number
   get(key: BreakpointName | number): BreakpointName | number {
-    return this.map.get(key)!
+    const value = this.map.get(key)
+    if (value === undefined) {
+      throw new Error(`Unknown breakpoint key: ${String(key)}`)
+    }
+    return value
   }
 
   has(name: string): name is BreakpointName {
