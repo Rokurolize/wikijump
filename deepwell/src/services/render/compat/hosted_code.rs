@@ -21,6 +21,7 @@ use crate::services::render::cross_site_files::{
 use crate::services::text_block::{TextBlock, TextBlockService, mime_for_language};
 use crate::types::TextBlockType;
 use ftml::tree::CodeBlock;
+use std::collections::{HashMap, HashSet};
 
 pub(in crate::services::render) async fn persist_hosted_code_blocks(
     ctx: &ServiceContext<'_>,
@@ -60,6 +61,31 @@ pub(in crate::services::render) async fn persist_hosted_code_blocks(
     TextBlockService::add_blocks(ctx, page_id, TextBlockType::Code, &blocks).await
 }
 
+enum HostedCodeSelection<'a> {
+    CommentMerged(&'a [CompatCodeBlock]),
+    OwnSource(&'a [CompatCodeBlock]),
+    Rendered,
+}
+
+fn hosted_code_selection<'a>(
+    code_blocks: &[CodeBlock<'_>],
+    hosted_code_source: Option<&'a [CompatCodeBlock]>,
+    include_comment_blocks: bool,
+    localize: &impl Fn(&str) -> String,
+) -> HostedCodeSelection<'a> {
+    if include_comment_blocks
+        && let Some(raw) = hosted_code_source
+        && raw.iter().any(|block| block.comment_wrapped)
+        && visible_scan_blocks_render_in_order(code_blocks, raw, localize)
+    {
+        return HostedCodeSelection::CommentMerged(raw);
+    }
+    match hosted_code_source.filter(|raw| !raw.is_empty()) {
+        Some(raw) => HostedCodeSelection::OwnSource(raw),
+        None => HostedCodeSelection::Rendered,
+    }
+}
+
 fn select_hosted_code_blocks<F>(
     code_blocks: &[CodeBlock<'_>],
     hosted_code_source: Option<&[CompatCodeBlock]>,
@@ -69,35 +95,37 @@ fn select_hosted_code_blocks<F>(
 where
     F: Fn(&str) -> String,
 {
-    let comment_source = include_comment_blocks
-        .then_some(hosted_code_source)
-        .flatten()
-        .filter(|raw| raw.iter().any(|block| block.comment_wrapped))
-        .filter(|raw| visible_scan_blocks_render_in_order(code_blocks, raw, &localize));
-    match comment_source {
-        Some(raw) => merged_hosted_code_blocks(code_blocks, raw, localize)
-            .into_iter()
-            .map(|block| OwnedHostedCodeBlock {
-                text: block.text,
-                language: block.language,
-                name: block.name,
-            })
-            .collect(),
-        None => {
+    match hosted_code_selection(
+        code_blocks,
+        hosted_code_source,
+        include_comment_blocks,
+        &localize,
+    ) {
+        HostedCodeSelection::CommentMerged(raw) => {
+            merged_hosted_code_blocks(code_blocks, raw, localize)
+                .into_iter()
+                .map(|block| OwnedHostedCodeBlock {
+                    text: block.text,
+                    language: block.language,
+                    name: block.name,
+                })
+                .collect()
+        }
+        HostedCodeSelection::OwnSource(raw) => {
             // Wikidot indexes local--code/<page>/<n> against the page's OWN
             // [[code]] blocks in source order, independent of [[include]].
-            // When the own-source scan is available, enumerate from it and
-            // anchor each source block to its rendered counterpart by content
-            // key. A code block contributed by an included page therefore
-            // never shifts the indices of the page's own blocks.
+            // The own-source scan enumerates them; each is anchored to its
+            // rendered counterpart by content key, so a block contributed by
+            // an included page never shifts the indices of the page's own
+            // blocks.
             // The scan is also independent of [[iftags]] display gating:
             // preprocessing can drop every code block before ftml (e.g. all
             // of them inside a bare [[iftags]] region, whose body must stay
             // hidden), leaving the render with none — the scan still found
             // them, so they register in source order.
-            if let Some(raw) = hosted_code_source.filter(|raw| !raw.is_empty()) {
-                return own_source_hosted_code_blocks(code_blocks, raw, localize);
-            }
+            own_source_hosted_code_blocks(code_blocks, raw, localize)
+        }
+        HostedCodeSelection::Rendered => {
             let rendered = code_blocks
                 .iter()
                 .map(|block| block.contents.as_ref())
@@ -118,11 +146,81 @@ where
     }
 }
 
-fn own_source_hosted_code_blocks<F>(
+/// Selects the normalized named-code allowlist for FTML.
+///
+/// When hosted-code persistence takes the own-source branch, the allowlist
+/// contains only names whose every rendered occurrence is anchored to an
+/// own-source block with that name. `None` keeps FTML's standalone
+/// source-order owner behavior for the rendered-tree fallback and the
+/// comment-merge branch that can store included blocks.
+pub(in crate::services::render) fn select_code_link_allowlist<F>(
+    code_blocks: &[CodeBlock<'_>],
+    hosted_code_source: Option<&[CompatCodeBlock]>,
+    localize: F,
+) -> Option<HashSet<String>>
+where
+    F: Fn(&str) -> String,
+{
+    match hosted_code_selection(code_blocks, hosted_code_source, true, &localize) {
+        HostedCodeSelection::OwnSource(raw) => {
+            Some(own_source_code_link_allowlist(code_blocks, raw, &localize))
+        }
+        HostedCodeSelection::CommentMerged(_) | HostedCodeSelection::Rendered => None,
+    }
+}
+
+fn own_source_code_link_allowlist(
     code_blocks: &[CodeBlock<'_>],
     raw: &[CompatCodeBlock],
-    localize: F,
-) -> Vec<OwnedHostedCodeBlock>
+    localize: &impl Fn(&str) -> String,
+) -> HashSet<String> {
+    let anchor = anchor_own_source_blocks(code_blocks, raw, localize);
+
+    let mut anchored_occurrences: HashMap<String, HashSet<usize>> = HashMap::new();
+    let mut unanchored_names = HashSet::new();
+    for (index, block) in raw.iter().enumerate() {
+        let Some(name) = block.name.as_deref() else {
+            continue;
+        };
+        match anchor[index] {
+            Some(found) => {
+                anchored_occurrences
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(found);
+            }
+            None => {
+                unanchored_names.insert(name.to_owned());
+            }
+        }
+    }
+
+    let mut allowed = HashSet::new();
+    for (name, own_occurrences) in anchored_occurrences {
+        // An own-source named block that did not anchor may be hidden, or its
+        // rendered copy may be indistinguishable from an included block. Fail
+        // closed when a rendered block shares that name.
+        if unanchored_names.contains(&name) {
+            continue;
+        }
+        let rendered_occurrences = code_blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| block.name.as_deref() == Some(name.as_str()))
+            .map(|(index, _)| index)
+            .collect::<HashSet<_>>();
+        if rendered_occurrences == own_occurrences {
+            allowed.insert(name);
+        }
+    }
+    allowed
+}
+
+fn anchor_own_source_blocks<F>(
+    code_blocks: &[CodeBlock<'_>],
+    raw: &[CompatCodeBlock],
+    localize: &F,
+) -> Vec<Option<usize>>
 where
     F: Fn(&str) -> String,
 {
@@ -144,6 +242,18 @@ where
             cursor = found + 1;
         }
     }
+    anchor
+}
+
+fn own_source_hosted_code_blocks<F>(
+    code_blocks: &[CodeBlock<'_>],
+    raw: &[CompatCodeBlock],
+    localize: F,
+) -> Vec<OwnedHostedCodeBlock>
+where
+    F: Fn(&str) -> String,
+{
+    let anchor = anchor_own_source_blocks(code_blocks, raw, &localize);
 
     let mut blocks = Vec::with_capacity(raw.len());
     for (index, block) in raw.iter().enumerate() {
@@ -376,6 +486,10 @@ mod tests {
         mark_comment_wrapped_code_blocks, scan_compat_code_blocks,
     };
     use super::*;
+    use ftml::data::PageInfo;
+    use ftml::layout::Layout;
+    use ftml::render::html::HtmlRender;
+    use ftml::settings::{WikitextMode, WikitextSettings};
 
     fn raw(contents: &str) -> CompatCodeBlock {
         CompatCodeBlock {
@@ -400,6 +514,13 @@ mod tests {
             contents: std::borrow::Cow::Owned(contents.to_owned()),
             language: Some(std::borrow::Cow::Owned("css".to_owned())),
             ..CodeBlock::default()
+        }
+    }
+
+    fn named_tree(contents: &str, name: &str) -> CodeBlock<'static> {
+        CodeBlock {
+            name: Some(std::borrow::Cow::Owned(name.to_owned())),
+            ..tree(contents)
         }
     }
 
@@ -777,5 +898,172 @@ mod tests {
             hosted_code_texts(&[rendered], Some(&source), identity),
             ["a {\n \n\tb: c;\n}\n\n\nd {}\n"],
         );
+    }
+
+    fn wikijump_page_info() -> PageInfo<'static> {
+        PageInfo {
+            page: std::borrow::Cow::Borrowed("some-page"),
+            category: None,
+            site: std::borrow::Cow::Borrowed("test-site"),
+            title: std::borrow::Cow::Borrowed("Test page"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: std::borrow::Cow::Borrowed("en"),
+        }
+    }
+
+    fn own_scan_allowlist(
+        expanded_source: &str,
+        own_source: &str,
+    ) -> (String, Option<HashSet<String>>) {
+        let page_info = wikijump_page_info();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = ftml::tokenize(expanded_source);
+        let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let mut raw =
+            scan_compat_code_blocks(own_source).expect("own-source scan should succeed");
+        mark_comment_wrapped_code_blocks(own_source, &mut raw);
+        let allowlist =
+            select_code_link_allowlist(&tree.code_blocks, Some(&raw), identity);
+        let html = HtmlRender
+            .render_with_code_link_allowlist(
+                &tree,
+                &page_info,
+                &settings,
+                allowlist.as_ref(),
+            )
+            .body;
+        (html, allowlist)
+    }
+
+    #[test]
+    fn own_source_scan_suppresses_a_non_colliding_include_link() {
+        let (html, allowlist) = own_scan_allowlist(
+            "[[code name=\"inc\"]]included[[/code]]\n[[code name=\"own\"]]mine[[/code]]",
+            "[[code name=\"own\"]]\nmine\n[[/code]]\n",
+        );
+        assert_eq!(
+            allowlist.expect("own-source scan should produce an allowlist"),
+            HashSet::from([String::from("own")]),
+        );
+        assert_eq!(html.matches("wj-code-panel").count(), 2, "{html}");
+        assert_eq!(html.matches("wj-code-link").count(), 1, "{html}");
+        assert!(
+            html.contains(r#"href="/local--code/some-page/own""#),
+            "{html}"
+        );
+        assert!(
+            !html.contains("local--code/some-page/inc"),
+            "the include-contributed name must not link: {html}"
+        );
+    }
+
+    #[test]
+    fn own_source_scan_suppresses_a_collided_name_on_both_copies() {
+        let own_source = "[[code name=\"inc\"]]\nown copy\n[[/code]]\n[[code name=\"own\"]]\nmine\n[[/code]]\n";
+        for expanded_source in [
+            "[[code name=\"inc\"]]included[[/code]]\n[[code name=\"inc\"]]own copy[[/code]]\n[[code name=\"own\"]]mine[[/code]]",
+            "[[code name=\"inc\"]]own copy[[/code]]\n[[code name=\"inc\"]]included[[/code]]\n[[code name=\"own\"]]mine[[/code]]",
+        ] {
+            let (html, allowlist) = own_scan_allowlist(expanded_source, own_source);
+            assert_eq!(
+                allowlist.expect("own-source scan should produce an allowlist"),
+                HashSet::from([String::from("own")]),
+            );
+            assert_eq!(html.matches("wj-code-panel").count(), 3, "{html}");
+            assert_eq!(html.matches("wj-code-link").count(), 1, "{html}");
+            assert!(
+                html.contains(r#"href="/local--code/some-page/own""#),
+                "{html}"
+            );
+            assert!(
+                !html.contains("local--code/some-page/inc"),
+                "the collided name must fail closed on both copies: {html}"
+            );
+        }
+    }
+
+    #[test]
+    fn own_source_duplicate_names_stay_linkable_when_every_occurrence_anchors() {
+        let source =
+            "[[code name=\"dup\"]]\nA\n[[/code]]\n[[code name=\"dup\"]]\nB\n[[/code]]\n";
+        let (html, allowlist) = own_scan_allowlist(source, source);
+        assert_eq!(
+            allowlist.expect("own-source scan should produce an allowlist"),
+            HashSet::from([String::from("dup")]),
+        );
+        assert_eq!(html.matches("wj-code-link").count(), 1, "{html}");
+        assert!(
+            html.contains(r#"href="/local--code/some-page/dup""#),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn unanchored_own_name_fails_closed_against_a_visible_same_named_block() {
+        let own_source = concat!(
+            "[[iftags]]\n",
+            "[[code name=\"dup\"]]\nhidden\n[[/code]]\n",
+            "[[/iftags]]\n",
+            "[[code name=\"dup\"]]\nvisible\n[[/code]]\n",
+        );
+        let (html, allowlist) =
+            own_scan_allowlist("[[code name=\"dup\"]]\nvisible\n[[/code]]", own_source);
+        assert_eq!(
+            allowlist.expect("own-source scan should produce an allowlist"),
+            HashSet::new(),
+        );
+        assert_eq!(html.matches("wj-code-link").count(), 0, "{html}");
+    }
+
+    #[test]
+    fn missing_scan_passes_none_and_keeps_source_order_owner_links() {
+        let page_info = wikijump_page_info();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let source = "[[footnote]]\n[[code name=\"dup\"]]\nA\n[[/code]]\n[[/footnote]]\n[[code name=\"dup\"]]\nB\n[[/code]]";
+        let tokenization = ftml::tokenize(source);
+        let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        assert!(select_code_link_allowlist(&tree.code_blocks, None, identity).is_none());
+        assert!(
+            select_code_link_allowlist(&tree.code_blocks, Some(&[]), identity).is_none()
+        );
+
+        let html = HtmlRender
+            .render_with_code_link_allowlist(&tree, &page_info, &settings, None)
+            .body;
+        assert_eq!(html.matches("wj-code-link").count(), 1, "{html}");
+        assert!(
+            html.contains(r#"href="/local--code/some-page/dup""#),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn included_blocks_do_not_enter_or_shift_the_host_store() {
+        let own_source = concat!(
+            "[[code name=\"inc\"]]\n",
+            "own copy\n",
+            "[[/code]]\n",
+            "[[code name=\"own\"]]\n",
+            "mine\n",
+            "[[/code]]\n",
+        );
+        let raw = scan_compat_code_blocks(own_source).expect("scan should succeed");
+        let rendered = [
+            named_tree("included", "inc"),
+            named_tree("own copy", "inc"),
+            named_tree("mine", "own"),
+        ];
+        let owned = select_hosted_code_blocks(&rendered, Some(&raw), false, identity);
+        assert_eq!(owned.len(), 2);
+        assert_eq!(owned[0].name.as_deref(), Some("inc"));
+        assert_eq!(owned[0].text, "own copy\n");
+        assert_eq!(owned[1].name.as_deref(), Some("own"));
+        assert_eq!(owned[1].text, "mine\n");
     }
 }

@@ -53,7 +53,9 @@ use super::compat::color_and_inline_protection::{
     substitute_wikidot_protected_inline_dashes_with_scan_count,
     wikidot_compat_html_marker,
 };
-use super::compat::hosted_code::persist_hosted_code_blocks;
+use super::compat::hosted_code::{
+    persist_hosted_code_blocks, select_code_link_allowlist,
+};
 use super::compat::link_targets::{
     restore_compat_text_in_link_targets,
     restore_html_fragments_as_text_in_table_of_contents,
@@ -2874,6 +2876,24 @@ impl RenderService {
                 }
             }
         };
+        let restored_code_blocks = Self::restore_rendered_code_blocks(
+            &parsed.tree.code_blocks,
+            &parsed.prepared.protection,
+            render_current_site.as_ref(),
+            &render_config,
+            &strip_residual,
+        );
+        let code_link_allowlist = select_code_link_allowlist(
+            &restored_code_blocks,
+            hosted_code_source.as_deref(),
+            |code| {
+                Self::restore_wikidot_code_block_compatibility(
+                    code,
+                    render_current_site.as_ref(),
+                    &render_config,
+                )
+            },
+        );
         let render_permit = Self::acquire_render_permit(ctx).await?;
         let render_queued_at = worker_trace.as_ref().map(|_| Instant::now());
         let render_task = task::spawn_blocking(move || {
@@ -2889,6 +2909,7 @@ impl RenderService {
                 &render_settings,
                 page_existence.as_ref(),
                 &user_info,
+                code_link_allowlist.as_ref(),
                 trace,
             );
             let legacy_action_registry = LegacyActionRegistry::from_resource_requirements(
@@ -3020,47 +3041,7 @@ impl RenderService {
                             render_html_block_owner_slug.as_deref(),
                         );
                     }
-                    let code_blocks = tree
-                        .code_blocks
-                        .iter()
-                        .map(|code_block @ CodeBlock {
-                                  contents,
-                                  language,
-                                  name,
-                                  wikidot_block_open_elements,
-                                  wikidot_label_spans,
-                                  ..
-                              }| {
-                            let contents = Self::restore_wikidot_code_block_compatibility(
-                                        &protection.compat_html().restore_plain(contents),
-                                        render_current_site.as_ref(),
-                                        &render_config,
-                                    );
-                            let contents = protection.restore_compat_text_with_cleanup(
-                                &contents,
-                                strip_residual,
-                            );
-                            CodeBlock {
-                                contents: Cow::Owned(contents),
-                                language: language
-                                    .as_ref()
-                                    .map(|language| Cow::Owned(language.to_string())),
-                                name: name
-                                    .as_ref()
-                                    .map(|name| Cow::Owned(name.to_string())),
-                                wikidot_block_open_elements:
-                                    wikidot_block_open_elements
-                                        .iter()
-                                        .map(|element| element.to_owned())
-                                        .collect(),
-                                wikidot_label_spans: wikidot_label_spans
-                                    .iter()
-                                    .map(AttributeMap::to_owned)
-                                    .collect(),
-                                ..code_block.to_owned()
-                            }
-                        })
-                        .collect();
+                    let code_blocks = restored_code_blocks;
                     (html_block_texts, code_blocks)
                 })
             };
@@ -3234,6 +3215,52 @@ impl RenderService {
             expanded_include_count,
             nested_list_pages_suppressed,
         })
+    }
+
+    fn restore_rendered_code_blocks(
+        code_blocks: &[CodeBlock<'_>],
+        protection: &RenderProtectionBundle,
+        current_site: Option<&SiteModel>,
+        config: &Config,
+        strip_residual: &impl Fn(&str) -> String,
+    ) -> Vec<CodeBlock<'static>> {
+        code_blocks
+            .iter()
+            .map(
+                |code_block @ CodeBlock {
+                     contents,
+                     language,
+                     name,
+                     wikidot_block_open_elements,
+                     wikidot_label_spans,
+                     ..
+                 }| {
+                    let contents = Self::restore_wikidot_code_block_compatibility(
+                        &protection.compat_html().restore_plain(contents),
+                        current_site,
+                        config,
+                    );
+                    let contents = protection
+                        .restore_compat_text_with_cleanup(&contents, strip_residual);
+                    CodeBlock {
+                        contents: Cow::Owned(contents),
+                        language: language
+                            .as_ref()
+                            .map(|language| Cow::Owned(language.to_string())),
+                        name: name.as_ref().map(|name| Cow::Owned(name.to_string())),
+                        wikidot_block_open_elements: wikidot_block_open_elements
+                            .iter()
+                            .map(|element| element.to_owned())
+                            .collect(),
+                        wikidot_label_spans: wikidot_label_spans
+                            .iter()
+                            .map(AttributeMap::to_owned)
+                            .collect(),
+                        ..code_block.to_owned()
+                    }
+                },
+            )
+            .collect()
     }
 
     async fn persist_or_hash_compiled_text(
