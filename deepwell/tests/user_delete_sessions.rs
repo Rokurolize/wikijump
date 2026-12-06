@@ -24,6 +24,8 @@ mod common;
 use self::common::TestRunner;
 use deepwell::services::RequestContext;
 use deepwell::services::session::{CreateSession, SessionService};
+use deepwell::services::user::CreateUser;
+use deepwell::types::UserType;
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -52,30 +54,40 @@ async fn user_delete_revokes_all_existing_sessions() {
     let mut runner = TestRunner::setup().await;
     let n = next_n();
 
-    let victim = run_endpoint!(
-        runner,
-        user_create,
-        json!({
-            "user_type": "regular",
-            "name": format!("Delete Revokes Victim {n}"),
-            "email": format!("delete-revokes-victim-{n}@example.invalid"),
-            "locales": ["en"],
-            "password": "password-fixture",
-            "ip_address": common::IP_ADDRESS,
-        }),
-    );
-    let bystander = run_endpoint!(
-        runner,
-        user_create,
-        json!({
-            "user_type": "regular",
-            "name": format!("Delete Revokes Bystander {n}"),
-            "email": format!("delete-revokes-bystander-{n}@example.invalid"),
-            "locales": ["en"],
-            "password": "password-fixture",
-            "ip_address": common::IP_ADDRESS,
-        }),
-    );
+    let victim = crate::common::create_verified_user(
+        runner.context(),
+        CreateUser {
+            user_type: UserType::Regular,
+            name: format!("Delete Revokes Victim {n}"),
+            email: format!("delete-revokes-victim-{n}@example.invalid"),
+            locales: vec!["en".to_owned()],
+            password: "password-fixture".to_owned(),
+            bypass_filter: true,
+            bypass_email_verification: true,
+            override_user_id: None,
+            passcode: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("delete-session victim should be created");
+    let bystander = crate::common::create_verified_user(
+        runner.context(),
+        CreateUser {
+            user_type: UserType::Regular,
+            name: format!("Delete Revokes Bystander {n}"),
+            email: format!("delete-revokes-bystander-{n}@example.invalid"),
+            locales: vec!["en".to_owned()],
+            password: "password-fixture".to_owned(),
+            bypass_filter: true,
+            bypass_email_verification: true,
+            override_user_id: None,
+            passcode: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("delete-session bystander should be created");
 
     let victim_token_a = create_session(&runner, victim.user_id).await;
     let victim_token_b = create_session(&runner, victim.user_id).await;

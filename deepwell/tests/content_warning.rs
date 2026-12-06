@@ -28,7 +28,7 @@ use deepwell::services::RequestContext;
 use deepwell::services::page::{CreatePage, PageService};
 use deepwell::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
 use deepwell::services::site::SiteService;
-use deepwell::services::user::{CreateUser, UserService};
+use deepwell::services::user::CreateUser;
 use deepwell::services::view::GetPageViewOutput;
 use deepwell::types::{Reference, UserType};
 use ftml::layout::Layout;
@@ -47,7 +47,7 @@ fn next_n() -> u64 {
 
 async fn create_user(runner: &TestRunner, n: u64, label: &str) -> (String, i64) {
     let name = format!("Content Warning {n} {label}");
-    let user = UserService::create(
+    let user = crate::common::create_verified_user(
         runner.context(),
         CreateUser {
             user_type: UserType::Regular,

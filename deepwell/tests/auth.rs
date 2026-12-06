@@ -53,7 +53,7 @@ fn next_n() -> u64 {
 
 async fn create_auth_test_user(runner: &TestRunner, n: u64, mfa: bool) -> (String, i64) {
     let name = format!("Auth Test {n}");
-    let user = UserService::create(
+    let user = crate::common::create_verified_user(
         runner.context(),
         CreateUser {
             user_type: UserType::Regular,
@@ -70,22 +70,13 @@ async fn create_auth_test_user(runner: &TestRunner, n: u64, mfa: bool) -> (Strin
     )
     .await
     .expect("auth test user should be created");
-
-    // The standing invariant gates authenticated sessions on email verification
-    // for regular accounts; mark the fixture verified so auth tests exercise the
-    // post-verification path.
-    let model = deepwell::models::user::Entity::find_by_id(user.user_id)
-        .one(runner.context().transaction())
+    let stored = UserService::get_real(runner.context(), Reference::Id(user.user_id))
         .await
-        .expect("auth test user lookup should succeed")
-        .expect("auth test user should exist");
-    let verified_at = model.created_at;
-    let mut active: deepwell::models::user::ActiveModel = model.into();
-    active.email_verified_at = sea_orm::ActiveValue::Set(Some(verified_at));
-    deepwell::models::user::Entity::update(active)
-        .exec(runner.context().transaction())
-        .await
-        .expect("auth test user verification should succeed");
+        .expect("auth test user should load");
+    assert!(
+        stored.email_verified_at.is_some(),
+        "verified fixture creation must mark regular users verified",
+    );
 
     if mfa {
         let recovery_hash =

@@ -49,7 +49,7 @@ use deepwell::services::role::{
 };
 use deepwell::services::session::{CreateSession, SessionService};
 use deepwell::services::site::{CreateSite, SetSiteIcon, SiteService, UpdateSiteBody};
-use deepwell::services::user::{CreateUser, UserService};
+use deepwell::services::user::CreateUser;
 use deepwell::types::{
     AccessPolicy, Action, AliasType, Maybe, Permission, Reference, Resource, UserType,
 };
@@ -70,7 +70,7 @@ fn next_n() -> u64 {
 }
 
 async fn create_user(runner: &TestRunner, n: u64, label: &str) -> i64 {
-    UserService::create(
+    crate::common::create_verified_user(
         runner.context(),
         CreateUser {
             user_type: UserType::Regular,

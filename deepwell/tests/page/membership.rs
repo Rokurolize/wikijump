@@ -500,7 +500,7 @@ async fn membership_application_and_password_mutations_match_disposable_live_con
     );
 
     async fn create_membership_actor(runner: &TestRunner, label: &str) -> i64 {
-        UserService::create(
+        crate::common::create_verified_user(
             runner.context(),
             CreateUser {
                 user_type: UserType::Regular,
@@ -1045,7 +1045,7 @@ async fn membership_email_invitation_matches_hash_one_use_and_cancel_contract() 
     .expect("invitation page should be created");
 
     let recipient_email = format!("a1033-recipient-{}@example.invalid", cuid());
-    let recipient = UserService::create(
+    let recipient = crate::common::create_verified_user(
         runner.context(),
         CreateUser {
             user_type: UserType::Regular,
@@ -1063,7 +1063,7 @@ async fn membership_email_invitation_matches_hash_one_use_and_cancel_contract() 
     .await
     .expect("invitation recipient should be created");
 
-    let stranger = UserService::create(
+    let stranger = crate::common::create_verified_user(
         runner.context(),
         CreateUser {
             user_type: UserType::Regular,
@@ -1539,7 +1539,7 @@ async fn membership_email_invitation_create_and_cancel_endpoints_enforce_site_au
 
     async fn make_user(runner: &TestRunner, label: &str) -> (i64, String) {
         let email = format!("a1033-endpoint-{label}-{}@example.invalid", cuid());
-        let user = UserService::create(
+        let user = crate::common::create_verified_user(
             runner.context(),
             CreateUser {
                 user_type: UserType::Regular,
@@ -1839,7 +1839,7 @@ async fn membership_password_submit_is_throttled_per_site_and_actor() {
         .expect("membership password fixture should update");
 
     async fn throttle_actor(runner: &TestRunner, label: &str) -> i64 {
-        UserService::create(
+        crate::common::create_verified_user(
             runner.context(),
             CreateUser {
                 user_type: UserType::Regular,

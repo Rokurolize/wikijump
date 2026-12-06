@@ -1129,9 +1129,12 @@ async fn consumed_tokens_are_purged_on_next_issue() {
 
 async fn delete_fixture(runner: &TestRunner, n: u64) -> CreateUserOutput {
     let email = format!("email-token-delete-{n}@example.invalid");
-    UserService::create(runner.context(), token_user(n, UserType::Regular, email))
-        .await
-        .expect("regular user should be created")
+    crate::common::create_verified_user(
+        runner.context(),
+        token_user(n, UserType::Regular, email),
+    )
+    .await
+    .expect("regular user should be created")
 }
 
 async fn stored_user(runner: &TestRunner, user_id: i64) -> deepwell::models::user::Model {

@@ -504,7 +504,7 @@ async fn insert_wikidot_roster_user(
 }
 
 async fn create_test_user(runner: &TestRunner, n: u64, label: &str) -> i64 {
-    UserService::create(
+    crate::common::create_verified_user(
         runner.context(),
         CreateUser {
             user_type: UserType::Regular,

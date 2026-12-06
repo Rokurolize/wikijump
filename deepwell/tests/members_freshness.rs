@@ -167,6 +167,9 @@ async fn saved_members_pages_refresh_after_membership_changes_without_mutating_r
             "ip_address": common::IP_ADDRESS,
         }),
     );
+    crate::common::verify_fixture_user_email(&runner, user.user_id)
+        .await
+        .expect("members freshness fixture user should be verified");
     runner.set_request_context(RequestContext::default());
     let login = run_endpoint!(
         runner,

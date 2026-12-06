@@ -32,7 +32,7 @@ use deepwell::services::role::{
 };
 use deepwell::services::session::{CreateSession, SessionService};
 use deepwell::services::site::{CreateSite, SiteService};
-use deepwell::services::user::{CreateUser, UserService};
+use deepwell::services::user::CreateUser;
 use deepwell::types::{Action, Permission, Reference, Resource, UserType};
 use ftml::layout::Layout;
 use serde_json::json;
@@ -57,7 +57,7 @@ struct Fixture {
 }
 
 async fn create_user(runner: &TestRunner, n: u64, label: &str) -> i64 {
-    UserService::create(
+    crate::common::create_verified_user(
         runner.context(),
         CreateUser {
             user_type: UserType::Regular,
