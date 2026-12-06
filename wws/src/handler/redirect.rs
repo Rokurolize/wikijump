@@ -65,36 +65,74 @@ fn local_code_underscore_redirect(path: &str) -> Option<String> {
     Some(format!("/-/code/{page_slug}/{index}"))
 }
 
+/// Percent-encodes the non-ASCII bytes of a path segment so a redirect
+/// `Location` stays a valid header value. Axum's `Path` extractor decodes
+/// percent escapes before the handler runs, so a Unicode page slug or code
+/// name arrives here as raw UTF-8, which `HeaderValue` rejects; the encoded
+/// form is the same one FTML emits. ASCII bytes are left untouched, which
+/// keeps already-valid paths (such as a decoded `category:page`) identical.
+fn encode_location_segment(segment: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+
+    let mut output = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        if byte.is_ascii() {
+            output.push(byte as char);
+        } else {
+            output.push('%');
+            output.push(HEX[(byte >> 4) as usize] as char);
+            output.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+    output
+}
+
 pub async fn handle_code_redirect(
     Path((page_slug, index)): Path<(String, String)>,
 ) -> Redirect {
-    let destination = format!("/-/code/{page_slug}/{index}");
+    let destination = format!(
+        "/-/code/{}/{}",
+        encode_location_segment(&page_slug),
+        encode_location_segment(&index),
+    );
     Redirect::permanent(&destination)
 }
 
 pub async fn handle_default_code_redirect(Path(page_slug): Path<String>) -> Redirect {
-    let destination = format!("/-/code/{page_slug}/1");
+    let destination = format!("/-/code/{}/1", encode_location_segment(&page_slug));
     Redirect::permanent(&destination)
 }
 
 pub async fn handle_html_redirect(
     Path((page_slug, id)): Path<(String, String)>,
 ) -> Redirect {
-    let destination = format!("/-/html/{page_slug}/{id}");
+    let destination = format!(
+        "/-/html/{}/{}",
+        encode_location_segment(&page_slug),
+        encode_location_segment(&id),
+    );
     Redirect::permanent(&destination)
 }
 
 pub async fn handle_file_redirect(
     Path((page_slug, filename)): Path<(String, String)>,
 ) -> Redirect {
-    let destination = format!("/-/file/{page_slug}/{filename}");
+    let destination = format!(
+        "/-/file/{}/{}",
+        encode_location_segment(&page_slug),
+        encode_location_segment(&filename),
+    );
     Redirect::permanent(&destination)
 }
 
 pub async fn handle_download_redirect(
     Path((page_slug, filename)): Path<(String, String)>,
 ) -> Redirect {
-    let destination = format!("/-/download/{page_slug}/{filename}");
+    let destination = format!(
+        "/-/download/{}/{}",
+        encode_location_segment(&page_slug),
+        encode_location_segment(&filename),
+    );
     Redirect::permanent(&destination)
 }
 
@@ -147,6 +185,60 @@ mod tests {
                 .into_response(),
             "/-/file/scp-173/image.png",
         );
+    }
+
+    #[tokio::test]
+    async fn unicode_code_redirects_encode_location_segments() {
+        assert_permanent_redirect(
+            handle_code_redirect(Path(("some-page".into(), "été".into())))
+                .await
+                .into_response(),
+            "/-/code/some-page/%C3%A9t%C3%A9",
+        );
+        assert_permanent_redirect(
+            handle_code_redirect(Path(("日本".into(), "1".into())))
+                .await
+                .into_response(),
+            "/-/code/%E6%97%A5%E6%9C%AC/1",
+        );
+        assert_permanent_redirect(
+            handle_default_code_redirect(Path("日本".into()))
+                .await
+                .into_response(),
+            "/-/code/%E6%97%A5%E6%9C%AC/1",
+        );
+    }
+
+    #[tokio::test]
+    async fn unicode_file_and_html_redirects_encode_location_segments() {
+        assert_permanent_redirect(
+            handle_html_redirect(Path(("日本".into(), "1".into())))
+                .await
+                .into_response(),
+            "/-/html/%E6%97%A5%E6%9C%AC/1",
+        );
+        assert_permanent_redirect(
+            handle_file_redirect(Path(("日本".into(), "画像.png".into())))
+                .await
+                .into_response(),
+            "/-/file/%E6%97%A5%E6%9C%AC/%E7%94%BB%E5%83%8F.png",
+        );
+        assert_permanent_redirect(
+            handle_download_redirect(Path(("日本".into(), "画像.png".into())))
+                .await
+                .into_response(),
+            "/-/download/%E6%97%A5%E6%9C%AC/%E7%94%BB%E5%83%8F.png",
+        );
+    }
+
+    #[test]
+    fn encode_location_segment_leaves_ascii_bytes_untouched() {
+        assert_eq!(encode_location_segment("category:page"), "category:page");
+        assert_eq!(
+            encode_location_segment("simple-slug_1.2~x"),
+            "simple-slug_1.2~x"
+        );
+        assert_eq!(encode_location_segment(""), "");
     }
 
     #[test]
