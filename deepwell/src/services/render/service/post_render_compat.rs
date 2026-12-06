@@ -448,10 +448,25 @@ impl RenderService {
             body = &body[1..];
         }
         body = body.trim_start();
-        if body.is_empty() {
+        if body.is_empty() || Self::residual_wikidot_heading_body_is_line_break_only(body)
+        {
             return None;
         }
 
         Some((level, body))
+    }
+
+    fn residual_wikidot_heading_body_is_line_break_only(body: &str) -> bool {
+        let mut rest = body;
+        while !rest.is_empty() {
+            let Some(tag) = ["<br />", "<br/>", "<br>"].into_iter().find(|tag| {
+                rest.get(..tag.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(tag))
+            }) else {
+                return false;
+            };
+            rest = &rest[tag.len()..];
+        }
+        true
     }
 }

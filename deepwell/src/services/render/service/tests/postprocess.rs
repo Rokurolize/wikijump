@@ -1091,6 +1091,34 @@ fn restores_standalone_residual_wikidot_heading_lines() {
 }
 
 #[test]
+fn leaves_bare_heading_marker_line_break_literal() {
+    let html = "<p>x<br />\n+<br />\ny</p>\n";
+
+    let restored = RenderService::restore_residual_wikidot_heading_markers(html);
+
+    assert_eq!(restored, html);
+    assert!(!restored.contains("<h1>"));
+}
+
+#[test]
+fn restores_heading_marker_text_beside_bare_heading_line_break() {
+    let html = concat!(
+        "<p>x<br />\n",
+        "+<br />\n",
+        "+ First Title\n",
+        "++* Second Title\n",
+        "y</p>\n",
+    );
+
+    let restored = RenderService::restore_residual_wikidot_heading_markers(html);
+
+    assert!(restored.contains("+<br />"));
+    assert!(!restored.contains("<h1><span><br />"));
+    assert!(restored.contains("<h1><span>First Title</span></h1>"));
+    assert!(restored.contains("<h2><span>Second Title</span></h2>"));
+}
+
+#[test]
 fn leaves_standalone_residual_wikidot_heading_lines_inside_raw_text() {
     let html = concat!(
         "<style>\n",
