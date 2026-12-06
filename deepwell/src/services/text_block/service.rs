@@ -850,6 +850,20 @@ mod tests {
     }
 
     #[test]
+    fn normalized_numeric_names_are_store_invalid() {
+        let mut previous = HashSet::new();
+        assert!(!valid_block_name(&mut previous, "50"));
+        assert!(!valid_block_name(&mut previous, "123"));
+    }
+
+    #[test]
+    fn duplicate_normalized_names_keep_the_first_block() {
+        let mut previous = HashSet::new();
+        assert!(valid_block_name(&mut previous, "alpha-block"));
+        assert!(!valid_block_name(&mut previous, "alpha-block"));
+    }
+
+    #[test]
     fn insert_batch_stays_below_postgres_bind_limit() {
         let bound_columns_per_row = text_block::Column::iter().count();
         let bound_parameters = TEXT_BLOCK_INSERT_BATCH_SIZE * bound_columns_per_row;

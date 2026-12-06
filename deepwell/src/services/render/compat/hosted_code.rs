@@ -372,7 +372,9 @@ fn is_wikidot_discarded_control(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fallback_code::scan_compat_code_blocks;
+    use super::super::fallback_code::{
+        mark_comment_wrapped_code_blocks, scan_compat_code_blocks,
+    };
     use super::*;
 
     fn raw(contents: &str) -> CompatCodeBlock {
@@ -658,6 +660,70 @@ mod tests {
     fn source_scan_registers_nothing_without_blocks_or_a_scan() {
         assert!(select_hosted_code_blocks(&[], None, true, identity).is_empty());
         assert!(select_hosted_code_blocks(&[], Some(&[]), true, identity).is_empty());
+    }
+
+    #[test]
+    fn recovered_raw_block_names_are_stored_normalized() {
+        let source = concat!(
+            "[!--\n",
+            "[[code name=\"Alpha Block\"]]\n",
+            "hidden\n",
+            "[[/code]]\n",
+            "--]\n",
+        );
+        let mut raw = scan_compat_code_blocks(source).unwrap();
+        mark_comment_wrapped_code_blocks(source, &mut raw);
+        assert_eq!(raw[0].name.as_deref(), Some("alpha-block"));
+
+        let owned = select_hosted_code_blocks(&[], Some(&raw), true, identity);
+        assert_eq!(owned.len(), 1);
+        assert_eq!(owned[0].name.as_deref(), Some("alpha-block"));
+        assert_eq!(owned[0].text, "hidden\n");
+    }
+
+    #[test]
+    fn normalized_hidden_name_claims_the_visible_key_first() {
+        let source = concat!(
+            "[!--\n",
+            "[[code name=\"Alpha Block\"]]\n",
+            "hidden\n",
+            "[[/code]]\n",
+            "--]\n",
+            "[[code name=\"alpha-block\"]]\n",
+            "visible\n",
+            "[[/code]]\n",
+        );
+        let mut raw = scan_compat_code_blocks(source).unwrap();
+        mark_comment_wrapped_code_blocks(source, &mut raw);
+        assert_eq!(
+            raw.iter()
+                .map(|block| block.name.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("alpha-block"), Some("alpha-block")],
+        );
+        assert_eq!(
+            raw.iter()
+                .map(|block| block.comment_wrapped)
+                .collect::<Vec<_>>(),
+            [true, false],
+        );
+
+        let rendered = [CodeBlock {
+            contents: std::borrow::Cow::Borrowed("visible"),
+            name: Some(std::borrow::Cow::Borrowed("alpha-block")),
+            ..CodeBlock::default()
+        }];
+        let owned = select_hosted_code_blocks(&rendered, Some(&raw), true, identity);
+        assert_eq!(
+            owned
+                .iter()
+                .map(|block| (block.text.as_str(), block.name.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("hidden\n", Some("alpha-block")),
+                ("visible\n", Some("alpha-block")),
+            ],
+        );
     }
 
     #[test]
