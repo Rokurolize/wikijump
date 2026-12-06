@@ -319,6 +319,9 @@
           <li class="vote-item" data-id={vote.page_vote_id} data-user-id={userId}>
             {data.internationalization["wiki-page-vote.user"]}
             {vote.user_id}: {vote.value}
+            <time class="vote-created-at" datetime={vote.created_at}>
+              {new Date(vote.created_at).toLocaleString()}
+            </time>
           </li>
         {/each}
       </ul>
