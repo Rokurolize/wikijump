@@ -634,8 +634,10 @@ fn rewrite_spill_junk_links(preserved: &mut CompatTextFragments, spill: &str) ->
 // leaves the div pairing cross-closed in the full composition. Its closer is
 // still a real div close, so it ends the gate's hidden div before the
 // included theme's collapsibles. The signal is the code div with at least
-// two include exhibits inside a composition with multiple style/code blocks;
-// byte-identical divs outside that state are left alone.
+// two include exhibits inside a composition with multiple style/code blocks
+// and directly inside that hidden div; byte-identical divs outside that
+// state, including the theme's documentation code div in the same
+// composition, are left alone.
 pub(super) fn exhibit_cross_closed_code_div_openers(
     wikitext: &mut String,
     preserved: &mut CompatTextFragments,
@@ -648,6 +650,18 @@ pub(super) fn exhibit_cross_closed_code_div_openers(
             || line.eq_ignore_ascii_case("[[div_]]")
             || line.to_ascii_lowercase().starts_with("[[div ")
             || line.to_ascii_lowercase().starts_with("[[div_ ")
+    }
+
+    fn is_hidden_div_opener(line: &str) -> bool {
+        if !is_div_opener(line) {
+            return false;
+        }
+        let compact: String = line
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|character| !character.is_ascii_whitespace())
+            .collect();
+        compact.contains("display:none")
     }
 
     let lower = wikitext.to_ascii_lowercase();
@@ -670,6 +684,23 @@ pub(super) fn exhibit_cross_closed_code_div_openers(
     }
 
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
+    let mut inside_hidden_div = Vec::with_capacity(lines.len());
+    let mut div_stack = Vec::new();
+    for (line_start, line_end) in lines.iter().copied() {
+        let line = &wikitext[line_start..line_end];
+        inside_hidden_div.push(div_stack.last() == Some(&true));
+        let marker_start = line_start + (line.len() - line.trim_start().len());
+        if literal_regions.contains(marker_start) {
+            continue;
+        }
+        let trimmed = line.trim();
+        if is_div_opener(trimmed) {
+            div_stack.push(is_hidden_div_opener(trimmed));
+        } else if trimmed.eq_ignore_ascii_case(DIV_CLOSER) {
+            div_stack.pop();
+        }
+    }
+
     let mut replacements = Vec::new();
     for (index, (line_start, line_end)) in lines.iter().copied().enumerate() {
         let line = &wikitext[line_start..line_end];
@@ -678,6 +709,9 @@ pub(super) fn exhibit_cross_closed_code_div_openers(
             continue;
         };
         if trimmed.len() != CODE_OPENER.len() {
+            continue;
+        }
+        if !inside_hidden_div[index] {
             continue;
         }
         let opener_start = line_start + offset;
@@ -1950,6 +1984,86 @@ mod tests {
             "{source}"
         );
         assert!(preserved.is_empty());
+    }
+
+    #[test]
+    fn cross_closed_exhibition_leaves_hidden_less_theme_code_divs_untouched() {
+        // theme:black-highlightyear L78 and theme:goc L80: a documentation
+        // code div whose body is only include exhibits and whose composition
+        // has multiple style/code blocks, but with no gate-wrapped hidden div
+        // before it. Live renders the real div there.
+        let mut preserved = CompatTextFragments::new("");
+        let mut source = concat!(
+            "[[module css]]\n.x { color: red; }\n[[/module]]\n",
+            "[[code type=\"css\"]]\n.y { color: blue; }\n[[/code]]\n",
+            "[[div class=\"code\"]]\n",
+            "@@[[include :scp-wiki:theme:black-highlighter-theme]]@@\n",
+            "@@[[include :scp-wiki:theme:black-highlightyear]]@@\n",
+            "[[/div]]\n",
+        )
+        .to_owned();
+        super::exhibit_cross_closed_code_div_openers(&mut source, &mut preserved);
+        assert_eq!(
+            source.matches("[[div class=\"code\"]]").count(),
+            1,
+            "{source}"
+        );
+        assert!(preserved.is_empty());
+    }
+
+    #[test]
+    fn cross_closed_exhibition_only_exhibits_the_gate_hidden_code_div() {
+        // theme:dia-de-muertos carries two include-exhibit code divs: the
+        // documentation one inside the page div (L103, live renders a real
+        // div) and old-money-theme's inside the gate-wrapped hidden div
+        // (live exhibits its opener). Only the hidden one may be escaped.
+        let mut preserved = CompatTextFragments::new("");
+        let mut source = concat!(
+            "[[module css]]\n.x { color: red; }\n[[/module]]\n",
+            "[[code type=\"css\"]]\n.y { color: blue; }\n[[/code]]\n",
+            "[[div]]\n",
+            "[[div class=\"code\"]]\n",
+            "@@[[include :scp-wiki:theme:black-highlighter-theme]]@@\n",
+            "@@[[include :scp-wiki:theme:old-money-theme]]@@\n",
+            "@@[[include :scp-wiki:theme:dia-de-muertos]]@@\n",
+            "[[/div]]\n",
+            "[[/div]]\n",
+            "[[div style=\"display: none\"]]\n",
+            "[[div class=\"code\"]]\n",
+            "@@[[include :scp-wiki:theme:black-highlighter-theme]]@@\n",
+            "@@[[include :scp-wiki:theme:old-money-theme]]@@\n",
+            "[[/div]]\n",
+            "[[collapsible show=\"+ Titles\" hide=\"- Titles\"]]\n",
+            "[[/collapsible]]\n",
+            "[[/div]]\n",
+        )
+        .to_owned();
+        super::exhibit_cross_closed_code_div_openers(&mut source, &mut preserved);
+        let restored = preserved.restore(&source);
+        assert_eq!(
+            restored.matches("[[div class=\"code\"]]").count(),
+            1,
+            "{restored}"
+        );
+        assert_eq!(
+            restored.matches("[[div class=&quot;code&quot;]]").count(),
+            1,
+            "{restored}"
+        );
+        assert!(
+            restored.contains(
+                "@@[[include :scp-wiki:theme:dia-de-muertos]]@@\n[[/div]]\n[[/div]]\n\
+                 [[div style=\"display: none\"]]"
+            ),
+            "{restored}"
+        );
+        assert!(
+            restored.contains(
+                "@@[[include :scp-wiki:theme:old-money-theme]]@@\n[[/div]]\n\
+                 [[collapsible"
+            ),
+            "{restored}"
+        );
     }
 
     #[test]
