@@ -502,6 +502,30 @@ async fn apply_revision_outdating(
     Ok(())
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct PageRevisionMetadataEdit {
+    hidden: bool,
+    comments: Option<String>,
+}
+
+impl PageRevisionMetadataEdit {
+    fn is_empty(&self) -> bool {
+        !self.hidden && self.comments.is_none()
+    }
+}
+
+fn plan_page_revision_metadata_edit(
+    current_hidden: &[String],
+    hidden: &[String],
+    current_comments: &str,
+    comments: Option<String>,
+) -> PageRevisionMetadataEdit {
+    PageRevisionMetadataEdit {
+        hidden: current_hidden != hidden,
+        comments: comments.filter(|comments| comments != current_comments),
+    }
+}
+
 impl PageRevisionService {
     pub fn parse_hidden_fields(
         hidden: &[String],
@@ -1614,6 +1638,7 @@ impl PageRevisionService {
             user_id,
             ip_address,
             hidden,
+            comments,
         }: UpdatePageRevision,
     ) -> Result<()> {
         let txn = ctx.transaction();
@@ -1655,28 +1680,61 @@ impl PageRevisionService {
             ));
         }
 
-        if revision.hidden.as_slice() == hidden.as_slice() {
+        let edit = plan_page_revision_metadata_edit(
+            &revision.hidden,
+            &hidden,
+            &revision.comments,
+            comments,
+        );
+
+        if edit.is_empty() {
             return Ok(());
         }
 
+        let hidden_changed = edit.hidden;
+        let comments_changed = edit.comments.is_some();
+
         let mut model = revision.into_active_model();
         model.updated_at = Set(Some(now()));
-        model.hidden = Set(hidden);
+        if hidden_changed {
+            model.hidden = Set(hidden);
+        }
+        if let Some(comments) = edit.comments {
+            model.comments = Set(comments);
+        }
 
         model.update(txn).await.or_raise(make_error)?;
 
-        AuditService::log(
-            ctx,
-            ip_address,
-            AuditEvent::PageRevisionVisibilityUpdate {
-                user_id,
-                site_id,
-                page_id,
-                revision_id,
-            },
-        )
-        .await
-        .or_raise(make_error)?;
+        if hidden_changed {
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::PageRevisionVisibilityUpdate {
+                    user_id,
+                    site_id,
+                    page_id,
+                    revision_id,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+        }
+
+        if comments_changed {
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::PageRevisionCommentUpdate {
+                    user_id,
+                    site_id,
+                    page_id,
+                    revision_id,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+        }
+
         Ok(())
     }
 
@@ -2671,4 +2729,64 @@ fn wikidot_tags_are_stored_lower_cased() {
         ["dh2mtaga", "already-lower", "_hidden"],
     );
     assert_eq!(normalize_wikidot_tags(Vec::new()), Vec::<String>::new());
+}
+
+#[cfg(test)]
+mod revision_metadata_edit_tests {
+    use super::plan_page_revision_metadata_edit;
+
+    fn hidden(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn unchanged_metadata_is_a_no_op() {
+        let current = hidden(&["comments"]);
+
+        let edit = plan_page_revision_metadata_edit(&current, &current, "note", None);
+        assert!(edit.is_empty());
+
+        let edit = plan_page_revision_metadata_edit(
+            &current,
+            &current,
+            "note",
+            Some("note".to_owned()),
+        );
+        assert!(edit.is_empty());
+    }
+
+    #[test]
+    fn comment_replacement_is_planned_independently_of_hidden() {
+        let current = hidden(&["comments"]);
+
+        let edit = plan_page_revision_metadata_edit(
+            &current,
+            &current,
+            "old comment",
+            Some("new comment".to_owned()),
+        );
+        assert!(!edit.hidden);
+        assert_eq!(edit.comments.as_deref(), Some("new comment"));
+
+        let edit = plan_page_revision_metadata_edit(
+            &current,
+            &hidden(&[]),
+            "old comment",
+            Some("new comment".to_owned()),
+        );
+        assert!(edit.hidden);
+        assert_eq!(edit.comments.as_deref(), Some("new comment"));
+    }
+
+    #[test]
+    fn omitted_comment_keeps_the_stored_comment() {
+        let edit = plan_page_revision_metadata_edit(
+            &hidden(&[]),
+            &hidden(&["wikitext"]),
+            "stored comment",
+            None,
+        );
+        assert!(edit.hidden);
+        assert!(edit.comments.is_none());
+    }
 }

@@ -180,6 +180,9 @@ pub struct UpdatePageRevision {
     pub user_id: i64,
     pub ip_address: IpAddr,
     pub hidden: Vec<String>,
+
+    #[serde(default)]
+    pub comments: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -258,4 +261,54 @@ pub enum RerenderType {
 
     #[serde(rename = "nav")]
     NavigationOnly,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpdatePageRevision;
+
+    fn parse(value: serde_json::Value) -> UpdatePageRevision {
+        serde_json::from_value(value)
+            .expect("an update page revision request should deserialize")
+    }
+
+    fn base_request() -> serde_json::Value {
+        serde_json::json!({
+            "site_id": 1,
+            "page_id": 2,
+            "revision_id": 3,
+            "user_id": 4,
+            "ip_address": "127.0.0.1",
+            "hidden": [],
+        })
+    }
+
+    #[test]
+    fn update_request_treats_comments_as_an_optional_replacement() {
+        assert!(parse(base_request()).comments.is_none());
+
+        let mut explicit_null = base_request();
+        explicit_null["comments"] = serde_json::Value::Null;
+        assert!(parse(explicit_null).comments.is_none());
+
+        let mut replacement = base_request();
+        replacement["comments"] = serde_json::json!("moderated comment");
+        assert_eq!(
+            parse(replacement).comments.as_deref(),
+            Some("moderated comment"),
+        );
+    }
+
+    #[test]
+    fn update_request_still_requires_hidden() {
+        let value = serde_json::json!({
+            "site_id": 1,
+            "page_id": 2,
+            "revision_id": 3,
+            "user_id": 4,
+            "ip_address": "127.0.0.1",
+            "comments": "moderated comment",
+        });
+        assert!(serde_json::from_value::<UpdatePageRevision>(value).is_err());
+    }
 }

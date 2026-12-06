@@ -48,6 +48,7 @@ const ACTOR_USER_ID_EVENTS: &[&str] = &[
     "page.edit",
     "page.edit_denied",
     "page_revision.update_visibility",
+    "page_revision.update_comments",
     "page.move",
     "page.delete",
     "page.undelete",
@@ -384,6 +385,7 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
         | "page.create"
         | "page.edit"
         | "page_revision.update_visibility"
+        | "page_revision.update_comments"
         | "file.create"
         | "file.edit"
         | "file.undelete"
@@ -653,6 +655,7 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
             "page.create"
             | "page.edit"
             | "page_revision.update_visibility"
+            | "page_revision.update_comments"
             | "page.move"
             | "page.delete"
             | "page.undelete"
