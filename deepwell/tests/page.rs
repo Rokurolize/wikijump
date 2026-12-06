@@ -2185,6 +2185,257 @@ async fn latest_page_revision_still_cannot_hide_wikitext() {
 }
 
 #[tokio::test]
+async fn page_revision_comment_edit_changes_only_the_comment() {
+    const SITE_SLUG: &str = "scpaiueouiuiuiui";
+    const PAGE_SLUG: &str = "authoring-revision-comment-edit";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": SITE_SLUG}))
+        .expect("the editable local authoring site should exist")
+        .site;
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site.site_id,
+        Reference::Slug(Cow::Borrowed(PAGE_SLUG)),
+    );
+    let created = run_endpoint!(
+        runner,
+        page_create,
+        json!({
+            "site_id": site.site_id,
+            "wikitext": "revision body for comment moderation",
+            "title": "Revision comment edit",
+            "alt_title": "Revision comment alternate title",
+            "slug": PAGE_SLUG,
+            "layout": "wikidot",
+            "revision_comments": "original revision comment",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let before = PageRevisionTable::find_by_id(created.revision_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("the revision lookup should succeed")
+        .expect("the revision should exist");
+
+    let revision = run_endpoint!(
+        runner,
+        page_revision_edit,
+        json!({
+            "site_id": site.site_id,
+            "page_id": created.page_id,
+            "revision_id": created.revision_id,
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+            "hidden": [],
+            "comments": "moderated revision comment",
+            "details": {"wikitext": true},
+        }),
+    );
+    assert_eq!(
+        revision.comments.as_deref(),
+        Some("moderated revision comment"),
+    );
+    assert_eq!(
+        revision.wikitext.as_deref(),
+        Some("revision body for comment moderation"),
+    );
+    assert_eq!(revision.title.as_deref(), Some("Revision comment edit"));
+    assert_eq!(revision.slug.as_deref(), Some(PAGE_SLUG));
+    assert!(revision.hidden.is_empty());
+
+    let events = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("page_revision.update_comments"))
+        .filter(AuditLogColumn::ExtraId1.eq(created.revision_id))
+        .all(runner.context().transaction())
+        .await
+        .expect("the revision comment audit lookup should succeed");
+    assert_eq!(events.len(), 1, "the comment edit must be audited once");
+    let event = &events[0];
+    assert_eq!(event.site_id, Some(site.site_id));
+    assert_eq!(event.page_id, Some(created.page_id));
+    assert_eq!(event.extra_id_1, Some(created.revision_id));
+    assert_eq!(event.user_id, Some(ADMIN_USER_ID));
+    assert_eq!(event.ip_address.ip(), common::IP_ADDRESS);
+
+    let visibility_events = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("page_revision.update_visibility"))
+        .filter(AuditLogColumn::ExtraId1.eq(created.revision_id))
+        .count(runner.context().transaction())
+        .await
+        .expect("the revision visibility audit count should succeed");
+    assert_eq!(
+        visibility_events, 0,
+        "a comment-only edit must not be audited as a visibility change",
+    );
+
+    let after = PageRevisionTable::find_by_id(created.revision_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("the updated revision lookup should succeed")
+        .expect("the updated revision should exist");
+    assert_eq!(after.comments, "moderated revision comment");
+    assert_eq!(after.hidden, before.hidden);
+    assert_eq!(after.wikitext_hash, before.wikitext_hash);
+    assert_eq!(
+        after.compiled_body_html_hash,
+        before.compiled_body_html_hash
+    );
+    assert_eq!(after.compiled_at, before.compiled_at);
+    assert_eq!(after.compiled_generator, before.compiled_generator);
+    assert_eq!(after.revision_type, before.revision_type);
+    assert_eq!(after.revision_number, before.revision_number);
+    assert_eq!(after.page_id, before.page_id);
+    assert_eq!(after.site_id, before.site_id);
+    assert_eq!(after.user_id, before.user_id);
+    assert_eq!(after.changes, before.changes);
+    assert_eq!(after.title, before.title);
+    assert_eq!(after.alt_title, before.alt_title);
+    assert_eq!(after.slug, before.slug);
+    assert_eq!(after.tags, before.tags);
+    assert_eq!(after.created_at, before.created_at);
+    assert_ne!(after.updated_at, before.updated_at);
+
+    let updated_at = after.updated_at;
+    run_endpoint!(
+        runner,
+        page_revision_edit,
+        json!({
+            "site_id": site.site_id,
+            "page_id": created.page_id,
+            "revision_id": created.revision_id,
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+            "hidden": [],
+            "comments": "moderated revision comment",
+        }),
+    );
+    let event_count = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("page_revision.update_comments"))
+        .filter(AuditLogColumn::ExtraId1.eq(created.revision_id))
+        .count(runner.context().transaction())
+        .await
+        .expect("the revision comment audit count should succeed");
+    assert_eq!(event_count, 1, "an unchanged comment is a true no-op");
+    let stored = PageRevisionTable::find_by_id(created.revision_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("the no-op revision lookup should succeed")
+        .expect("the no-op revision should still exist");
+    assert_eq!(
+        stored.updated_at, updated_at,
+        "a no-op must not rewrite the row",
+    );
+}
+
+#[tokio::test]
+async fn page_revision_comment_edit_rejects_unauthorized_actors() {
+    const SITE_SLUG: &str = "scpaiueouiuiuiui";
+    const PAGE_SLUG: &str = "authoring-revision-comment-edit-auth";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": SITE_SLUG}))
+        .expect("the editable local authoring site should exist")
+        .site;
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site.site_id,
+        Reference::Slug(Cow::Borrowed(PAGE_SLUG)),
+    );
+    let created = run_endpoint!(
+        runner,
+        page_create,
+        json!({
+            "site_id": site.site_id,
+            "wikitext": "revision body for comment authorization",
+            "title": "Revision comment authorization",
+            "alt_title": null,
+            "slug": PAGE_SLUG,
+            "layout": "wikidot",
+            "revision_comments": "authorization fixture comment",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let error = run_endpoint_err!(
+        runner,
+        page_revision_edit,
+        json!({
+            "site_id": site.site_id,
+            "page_id": created.page_id,
+            "revision_id": created.revision_id,
+            "user_id": SAMPLE_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+            "hidden": [],
+            "comments": "unauthorized actor comment",
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+
+    runner.set_request_context(RequestContext {
+        session: None,
+        user_id: None,
+        site_id: Some(site.site_id),
+        page_reference: Some(Reference::Slug(Cow::Borrowed(PAGE_SLUG))),
+    });
+    let error = run_endpoint_err!(
+        runner,
+        page_revision_edit,
+        json!({
+            "site_id": site.site_id,
+            "page_id": created.page_id,
+            "revision_id": created.revision_id,
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+            "hidden": [],
+            "comments": "unauthenticated actor comment",
+        }),
+    );
+    assert_contains_error!(error, ErrorType::NotAuthenticated);
+
+    set_mutation_request_context(
+        &mut runner,
+        SAMPLE_USER_ID,
+        site.site_id,
+        Reference::Slug(Cow::Borrowed(PAGE_SLUG)),
+    );
+    let error = run_endpoint_err!(
+        runner,
+        page_revision_edit,
+        json!({
+            "site_id": site.site_id,
+            "page_id": created.page_id,
+            "revision_id": created.revision_id,
+            "user_id": SAMPLE_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+            "hidden": [],
+            "comments": "permissionless actor comment",
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+
+    let stored = PageRevisionTable::find_by_id(created.revision_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("the rejected revision lookup should succeed")
+        .expect("the rejected revision should still exist");
+    assert_eq!(stored.comments, "authorization fixture comment");
+    assert!(stored.hidden.is_empty());
+    let event_count = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("page_revision.update_comments"))
+        .filter(AuditLogColumn::ExtraId1.eq(created.revision_id))
+        .count(runner.context().transaction())
+        .await
+        .expect("the rejected revision audit count should succeed");
+    assert_eq!(event_count, 0, "rejected edits must not be audited");
+}
+
+#[tokio::test]
 async fn normal_page_create_allocates_category_numbers_without_consuming_conflicts() {
     let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({ "site": "test" }))

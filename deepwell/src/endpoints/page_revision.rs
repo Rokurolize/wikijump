@@ -161,7 +161,7 @@ pub async fn page_revision_edit(
     MutationAuthorization::require_matching_actor(
         ctx,
         input.user_id,
-        "edit page revision visibility",
+        "edit page revision",
     )?;
     let page = PageService::get_direct_optional_for_update(ctx, input.page_id, false)
         .await
@@ -177,7 +177,7 @@ pub async fn page_revision_edit(
             resource_category: Some(Reference::Id(page.page_category_id)),
             action: Action::Edit,
         },
-        "edit page revision visibility",
+        "edit page revision",
     )
     .await?;
     PageLockService::require_write_allowed_for_page(ctx, &page, input.user_id).await?;
