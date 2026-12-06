@@ -199,7 +199,7 @@
           ...$editForm,
           ...(bypassFilter ? { bypassFilter: true } : {}),
           siteId: errorData.site.site_id,
-          slug: page.params.slug ?? page.error?.site.default_page
+          slug: page.params.slug ?? errorData.site.default_page
         }
         jsonData(submitForm)
       },
@@ -252,9 +252,7 @@
     untrack(() => errorData.selected_template_page_id ?? null)
   )
   let activeTemplateSource = $state<string>(untrack(() => $editForm.wikitext))
-  const missingPageSlug = $derived(
-    page.params.slug ?? page.error?.site.default_page ?? ""
-  )
+  const missingPageSlug = $derived(page.params.slug ?? errorData.site.default_page)
   // Mirror live Wikidot's new-page editor: the title field is pre-filled from
   // the URL-carried title when one was supplied (e.g. by a NewPage module),
   // otherwise from the page name using the same derivation #3757 uses in
