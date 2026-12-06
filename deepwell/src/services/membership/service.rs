@@ -173,6 +173,17 @@ impl MembershipService {
             )
             .into());
         }
+        if let Some(recipient) =
+            UserService::get_real_optional_by_email(ctx, email).await?
+        {
+            RelationService::check_user_block(
+                ctx,
+                input.sender_user_id,
+                recipient.user_id,
+                "invite",
+            )
+            .await?;
+        }
         let token = Self::generate_email_invitation_token();
         let digest = Self::email_invitation_token_digest(&token);
         let transaction = ctx.transaction();
