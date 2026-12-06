@@ -8,7 +8,7 @@
         "deepwell/src/services/view/service.rs",
         "deepwell/src/services/view/article_cache.rs",
         "deepwell/src/services/context.rs",
-        "deepwell/src/api.rs",
+        "deepwell/shell/src/api.rs",
         "framerail/src/lib/server/load/page/page.ts",
         "framerail/src/hooks.server.ts"
       ],
@@ -63,12 +63,12 @@
       "script": "install/local/formal/identity-session/check.sh",
       "paths": [
         "deepwell/src/services/session/service.rs",
-        "deepwell/src/endpoints/auth.rs",
-        "deepwell/src/api.rs",
+        "deepwell/shell/src/endpoints/auth.rs",
+        "deepwell/shell/src/api.rs",
         "deepwell/src/services/mfa/service.rs",
         "deepwell/src/services/user/service.rs",
         "deepwell/src/services/email/email_token.rs",
-        "deepwell/src/endpoints/email.rs",
+        "deepwell/shell/src/endpoints/email.rs",
         "deepwell/src/services/permission/cache.rs",
         "deepwell/src/services/permission/service.rs",
         "framerail/src/lib/server/load/login.ts",
@@ -137,8 +137,8 @@
         "deepwell/src/services/view/service.rs",
         "deepwell/src/services/render/generator.rs",
         "deepwell/src/services/context.rs",
-        "deepwell/src/api.rs",
-        "deepwell/src/endpoints/auth.rs"
+        "deepwell/shell/src/api.rs",
+        "deepwell/shell/src/endpoints/auth.rs"
       ],
       "formalDirs": [
         "install/local/formal/page-lifecycle/"
@@ -152,7 +152,7 @@
         "install/standing/promote.py",
         "install/standing/render_ahead.py",
         "deepwell/src/services/render/ahead.rs",
-        "deepwell/src/start.rs",
+        "deepwell/shell/src/start.rs",
         "deepwell/src/services/view/service.rs",
         "deepwell/src/services/page_revision/service.rs",
         "deepwell/src/services/context.rs",

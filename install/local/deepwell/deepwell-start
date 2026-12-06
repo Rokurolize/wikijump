@@ -11,13 +11,13 @@ set -e
 
 case "${DEEPWELL_BUILD_PROFILE:-debug}" in
     debug)
-        RUN_COMMAND="run --locked -- /etc/deepwell.toml"
+        RUN_COMMAND="run --locked --package deepwell -- /etc/deepwell.toml"
         ;;
     debugging)
-        RUN_COMMAND="run --locked --profile debugging -- /etc/deepwell.toml"
+        RUN_COMMAND="run --locked --package deepwell --profile debugging -- /etc/deepwell.toml"
         ;;
     release)
-        RUN_COMMAND="run --locked --release -- /etc/deepwell.toml"
+        RUN_COMMAND="run --locked --package deepwell --release -- /etc/deepwell.toml"
         ;;
     *)
         echo "Unsupported DEEPWELL_BUILD_PROFILE: ${DEEPWELL_BUILD_PROFILE}" >&2

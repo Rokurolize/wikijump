@@ -404,7 +404,7 @@ mod tests {
     #[test]
     fn resolves_all_forty_provenance_backed_redirect_destinations() {
         let cases: Vec<RedirectEvidenceCase> = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/wikidot_redirects.json"
+            "../../../shell/tests/fixtures/wikidot_redirects.json"
         ))
         .expect("redirect fixture should parse");
         assert_eq!(cases.len(), 40);

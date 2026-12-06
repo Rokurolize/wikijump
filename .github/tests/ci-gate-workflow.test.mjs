@@ -79,9 +79,9 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.doesNotMatch(warmer, /SCCACHE_GHA_RW_MODE/u)
 })
 
-test("Deepwell validation selects the workspace including the derive package", () => {
+test("Deepwell validation selects the workspace including the shell and derive packages", () => {
   const manifest = read("deepwell/Cargo.toml")
-  assert.match(manifest, /\[workspace\]\nmembers = \["\.", "relation-impl-derive"\]/u)
+  assert.match(manifest, /\[workspace\]\nmembers = \["\.", "shell", "relation-impl-derive"\]/u)
 
   const prChecks = workflow("pr-checks.yml")
   assert.match(prChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
@@ -407,7 +407,7 @@ test("Theme Lab inputs select their own acceptance gates without selecting runti
     for (const group of ["deepwell", "wws", "framerail", "locales"]) assert.equal(selected[group], false, `${file}: ${group}`)
     assert.equal(selected.verification, false, file)
   }
-  const mixed = classifyChanges(["install/local/theme-lab/src/verdict.mjs", "deepwell/src/api.rs"])
+  const mixed = classifyChanges(["install/local/theme-lab/src/verdict.mjs", "deepwell/shell/src/api.rs"])
   assert.equal(mixed.theme_lab, true)
   assert.equal(mixed.deepwell, true)
 })

@@ -39,11 +39,12 @@ const DEEPWELL_BINARY_NONINPUT_PREFIXES = Object.freeze([
   "deepwell/migrations/",
   "deepwell/misc/",
   "deepwell/scripts/",
-  "deepwell/tests/",
+  "deepwell/shell/tests/",
 ]);
 const CRATE_ROOTS = new Set([
   "deepwell/src/lib.rs",
-  "deepwell/src/main.rs",
+  "deepwell/shell/src/lib.rs",
+  "deepwell/shell/src/main.rs",
   "deepwell/relation-impl-derive/src/lib.rs",
 ]);
 const ITEM_BLOCKS = new Set(["fn", "struct", "enum", "union", "trait", "impl"]);
@@ -577,7 +578,7 @@ function normalizeRepoPath(filePath) {
 }
 
 function isCrateRoot(filePath) {
-  return CRATE_ROOTS.has(filePath) || (filePath.startsWith("deepwell/src/bin/") && filePath.endsWith(".rs"));
+  return CRATE_ROOTS.has(filePath) || (filePath.startsWith("deepwell/shell/src/bin/") && filePath.endsWith(".rs"));
 }
 
 function moduleFileCandidates(parent, name, pathAttr) {

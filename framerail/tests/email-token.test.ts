@@ -357,7 +357,7 @@ describe("email-token routes", () => {
 
   test("recovery issues resolve the address to real accounts only", async () => {
     const endpoints = await readFile(
-      new URL("../../deepwell/src/endpoints/email.rs", import.meta.url),
+      new URL("../../deepwell/shell/src/endpoints/email.rs", import.meta.url),
       "utf8"
     )
     assert.match(endpoints, /get_real_email_claimants/u)

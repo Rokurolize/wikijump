@@ -35,9 +35,9 @@ This script makes several changes to the emitted files before finishing to accou
 
 The primary organization of the crate is as follows:
 
-* `api.rs` &mdash; Web server definition, such as its routes and related structures.
+* `shell/src/api.rs` &mdash; Web server definition, such as its routes and related structures.
   * Exposes the internal API for use by Framerail.
-* `endpoints/` &mdash; Implementations for individual endpoints described above.
+* `shell/src/endpoints/` &mdash; Implementations for individual endpoints described above.
 * `services/` &mdash; "Services", or logical encapsulations of different concepts or operations.
   * For instance, the `ParentService` allows retrieving and storing data related to parent-child page relationships. You can think of it as "wrapping" the `page_parent` table.
   * Similarly, the `PageService` encapsulates the `page` table, but also wraps all the other operations contained with the logical concept of the "page", such as creating new revisions using the `RevisionService` as part of the "edit" method.
@@ -48,7 +48,7 @@ The primary organization of the crate is as follows:
 * `types/` &mdash; Shared domain enums, request references, and other reusable types.
 * Other modules are utilities, and are generally understandable by looking at their contents.
 
-JSON-RPC methods are registered in `api.rs`, decoded and authorized in `endpoints/`, and implemented through reusable operations in `services/<name>/service.rs`. Database models live in `models/`, while transport-neutral request and output structures live beside their owning service in `services/<name>/structs.rs`.
+JSON-RPC methods are registered in `shell/src/api.rs`, decoded and authorized in `shell/src/endpoints/`, and implemented through reusable operations in `services/<name>/service.rs`. The workspace contains the `deepwell-core` domain crate at the repository-root package and the transport/process shell in `deepwell/shell`; the shell crate is named `deepwell` and produces the server binary. Database models live in `models/`, while transport-neutral request and output structures live beside their owning service in `services/<name>/structs.rs`.
 
 ### Configuration
 
@@ -62,17 +62,17 @@ Keep checked-in config files in sync: update `deepwell/config.example.toml` and 
 
 This executable targets the pinned nightly Rust toolchain `nightly-2026-12-03`, as recorded in the repository's `rust-toolchain.toml`.
 
-At present the crate has one feature:
+At present the shell crate has one feature:
 * `watch` &mdash; Enables a feature to track the locale directory and configuration file, reloading the server if they are modified. This should be used in local builds only, not in production.
 
 ```sh
-$ cargo build [--features ...] [--release]
+$ cargo build --package deepwell [--features ...] [--release]
 ```
 
 ### Execution
 
 ```sh
-$ cargo run -- [-q] [-p <port>] <config-file>
+$ cargo run --package deepwell -- [-q] [-p <port>] <config-file>
 ```
 
 There are a number of arguments beyond the ones shown. Run with `--help` for all relevant information.
@@ -100,7 +100,7 @@ rerunning the full runtime finalizer.
 
 The unit tests are functions within `src/` annotated with `#[test]` or `#[tokio::test]` and check that particular utilities work as expected (e.g. pure functions, parsing, helpers).
 
-The integration tests are found in `tests/`. For more information on them, see the [integration testing documentation](tests/README.md).
+The integration tests are found in `shell/tests/`. For more information on them, see the [integration testing documentation](shell/tests/README.md).
 
 ### Linting
 

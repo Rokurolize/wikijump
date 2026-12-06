@@ -18,12 +18,14 @@ const GIT_REVISION = /^[a-f0-9]{40}$/u;
 const IMAGE_ID = /^sha256:[a-f0-9]{64}$/u;
 const SOURCE_ENTRIES = [
   'deepwell/src',
+  'deepwell/shell/src',
   'deepwell/relation-impl-derive',
   'deepwell/migrations',
   'deepwell/seeder',
   'deepwell/Cargo.toml',
   'deepwell/Cargo.lock',
-  'deepwell/build.rs',
+  'deepwell/shell/Cargo.toml',
+  'deepwell/shell/build.rs',
   'deepwell/askama.toml',
   '.cargo/config.toml',
   'locales',
@@ -88,7 +90,9 @@ export function readRunningDeepwellRuntimeIdentity(repoRoot, {
     throw new Error('running backend is not the expected source-bound Deepwell Compose service');
   const expectedMounts = new Map([
     ['/src/deepwell/src', path.join(root, 'deepwell/src')],
-    ['/src/deepwell/build.rs', path.join(root, 'deepwell/build.rs')],
+    ['/src/deepwell/shell/src', path.join(root, 'deepwell/shell/src')],
+    ['/src/deepwell/shell/build.rs', path.join(root, 'deepwell/shell/build.rs')],
+    ['/src/deepwell/shell/Cargo.toml', path.join(root, 'deepwell/shell/Cargo.toml')],
     ['/src/deepwell/Cargo.toml', path.join(root, 'deepwell/Cargo.toml')],
     ['/src/deepwell/Cargo.lock', path.join(root, 'deepwell/Cargo.lock')],
     ['/src/deepwell/askama.toml', path.join(root, 'deepwell/askama.toml')],

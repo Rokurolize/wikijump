@@ -25,9 +25,9 @@ import uuid
 DESTINATION = PurePosixPath("/src/deepwell")
 SYNC_ENTRIES = (
     "src",
+    "shell",
     "Cargo.toml",
     "Cargo.lock",
-    "build.rs",
     "askama.toml",
 )
 
@@ -156,8 +156,9 @@ def validate_source_root(source_root: Path) -> tuple[Path, list[Path]]:
         raise HotReloadError(
             f"source root is not a Wikijump worktree (missing {manifest})"
         )
-    if 'name = "deepwell"' not in manifest.read_text(encoding="utf-8"):
-        raise HotReloadError(f"unexpected package manifest: {manifest}")
+    shell_manifest = source_root / "deepwell" / "shell" / "Cargo.toml"
+    if not shell_manifest.is_file() or 'name = "deepwell"' not in shell_manifest.read_text(encoding="utf-8"):
+        raise HotReloadError(f"unexpected package manifest: {shell_manifest}")
 
     entries = [source_root / "deepwell" / entry for entry in SYNC_ENTRIES]
     missing = [str(path) for path in entries if not path.exists()]

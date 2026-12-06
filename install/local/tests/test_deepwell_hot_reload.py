@@ -185,10 +185,14 @@ class DeepwellHotReloadTest(unittest.TestCase):
             root = Path(temporary_directory)
             deepwell = root / "deepwell"
             (deepwell / "src").mkdir(parents=True)
+            (deepwell / "shell").mkdir()
             (deepwell / "Cargo.toml").write_text(
+                '[package]\nname = "deepwell-core"\n', encoding="utf-8"
+            )
+            (deepwell / "shell" / "Cargo.toml").write_text(
                 '[package]\nname = "deepwell"\n', encoding="utf-8"
             )
-            for filename in ("Cargo.lock", "build.rs", "askama.toml"):
+            for filename in ("Cargo.lock", "askama.toml"):
                 (deepwell / filename).touch()
 
             source_root, entries = hot_reload.validate_source_root(root)

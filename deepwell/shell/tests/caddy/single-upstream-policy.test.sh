@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../../.." && pwd)
+repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../../../.." && pwd)
 network="wikijump-caddy-recovery-$$"
 caddy_container="$network-caddy"
 upstream_container="$network-upstream"
@@ -23,8 +23,8 @@ for image in caddy:alpine python:3-alpine; do
 done
 
 for fixture in \
-  "$repo_root/deepwell/tests/caddy/Caddyfile.basic_local" \
-  "$repo_root/deepwell/tests/caddy/Caddyfile.basic_localdev"; do
+  "$repo_root/deepwell/shell/tests/caddy/Caddyfile.basic_local" \
+  "$repo_root/deepwell/shell/tests/caddy/Caddyfile.basic_localdev"; do
   docker run --pull=never --rm -v "$fixture:/etc/caddy/Caddyfile:ro" caddy:alpine \
     caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1
   docker run --pull=never --rm -v "$fixture:/etc/caddy/Caddyfile:ro" caddy:alpine \

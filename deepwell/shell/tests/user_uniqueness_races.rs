@@ -799,7 +799,7 @@ INSERT INTO "user" (
 "#;
 
 fn migration_files() -> Vec<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../migrations");
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)
         .expect("migrations directory should be readable")
         .map(|entry| {
@@ -871,7 +871,7 @@ async fn run_migration_scenario(database_url: &str, scratch_name: &str) {
 
     for name in new_migrations {
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("migrations")
+            .join("../migrations")
             .join(name);
         let sql = fs::read_to_string(&file).expect("new migration should be readable");
         scratch

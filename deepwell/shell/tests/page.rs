@@ -11761,7 +11761,7 @@ async fn page_render_basalt_rate_does_not_claim_active_iftags_through_eof() {
 
     let active = RenderService::render(
         runner.context(),
-        include_str!("../seeder/theme-basalt.ftml").to_owned(),
+        include_str!("../../seeder/theme-basalt.ftml").to_owned(),
         &page_info,
         &settings,
     )
@@ -11783,7 +11783,7 @@ async fn page_render_basalt_rate_does_not_claim_active_iftags_through_eof() {
     page_info.tags.clear();
     let inactive = RenderService::render(
         runner.context(),
-        include_str!("../seeder/theme-basalt.ftml").to_owned(),
+        include_str!("../../seeder/theme-basalt.ftml").to_owned(),
         &page_info,
         &settings,
     )
@@ -12859,11 +12859,11 @@ async fn wikidot_user_observation_only_identity_resolves_inline_user() {
 #[tokio::test]
 async fn basalt_runtime_state_users_rerender_identity_profile_subtrees() {
     let runtime_state: serde_json::Value = serde_json::from_str(include_str!(
-        "../../install/local/wikidot-verification/fixtures/open87-basalt-users/runtime-state.json"
+        "../../../install/local/wikidot-verification/fixtures/open87-basalt-users/runtime-state.json"
     ))
     .expect("the committed Basalt runtime-state fixture should be valid JSON");
     let evidence: serde_json::Value = serde_json::from_str(include_str!(
-        "../../install/local/wikidot-verification/fixtures/open87-basalt-users/evidence.jsonl"
+        "../../../install/local/wikidot-verification/fixtures/open87-basalt-users/evidence.jsonl"
     ))
     .expect("the committed Basalt evidence projection should be valid JSON");
     let fixture_users = runtime_state["wikidot_users"]

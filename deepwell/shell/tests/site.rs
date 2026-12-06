@@ -1052,7 +1052,7 @@ async fn newsite_bootstrap_creates_template_pages_and_default_start() {
 #[tokio::test]
 async fn newsite_template_pages_match_seeder_template_set() {
     let seed: serde_json::Value =
-        serde_json::from_str(include_str!("../seeder/pages.json"))
+        serde_json::from_str(include_str!("../../seeder/pages.json"))
             .expect("seed pages should parse");
     let entries = seed["template-en"]
         .as_array()
