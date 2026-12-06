@@ -23,4 +23,5 @@ pub(super) use self::fallback_code::{
     CompatCodeBlock, WikidotCompatibilityFallbackOutput, WikidotHtmlBlockEmission,
     mark_comment_wrapped_code_blocks, scan_compat_code_blocks,
 };
+pub(in crate::services::render) use self::fallback_render::WikidotCompatibilityFallbackDecision;
 pub(super) use self::html_fragments::CompatHtmlFragments;

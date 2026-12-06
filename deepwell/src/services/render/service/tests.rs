@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::super::compat::WikidotCompatibilityFallbackDecision;
 use super::super::compat::text_fragments::COMPAT_TEXT_MARKER_PREFIX;
 use super::super::iftags::wikidot_tag_conditions_match;
 use super::super::list_pages::content_sections::wikidot_content_section;
@@ -66,18 +67,19 @@ use super::{
     LiteralRegionIndex, MAX_FTML_COMPAT_DENSE_PARSE_SCORE, MAX_FTML_COMPAT_PARSE_BYTES,
     MAX_LISTPAGES_CONTENT_MODULES_PER_RENDER, MAX_LISTPAGES_CONTENT_ROWS_PER_RENDER,
     MAX_LISTPAGES_RENDER_SCAN_ROWS, MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS,
-    MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES, MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS,
-    PreparedIncluder, ProtectedWikidotColorSpans, RenderContext, RenderProtectionBundle,
-    RenderService, WIKIDOT_COLOR_SPAN_SENTINEL_PREFIX,
-    WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX, WIKIDOT_COMPAT_LINK_SENTINEL_PREFIX,
-    WIKIDOT_INLINE_HTML_SENTINEL_PREFIX, WIKIDOT_WIKIPEDIA_LINK_SENTINEL_PREFIX,
-    WikidotCompatLinkTitleMap, extract_css_modules as extract_css_modules_with_registry,
-    find_balanced_ul_end, has_include_opening_candidate, include_error,
-    members_compat_html_fixture, native_list_page_link_default_label,
-    parse_wikidot_compat_color_descriptor, protect_forwarded_attachment_variables,
-    render_clone_module, render_list_pages_numbered_rows_with_titles,
-    render_list_pages_table_rows, render_native_list_inline_wikidot_spans,
-    render_native_list_page_link, wikidot_no_such_include_replacement,
+    MIN_LARGE_FTML_COMPAT_PARSE_BYTES, MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES,
+    MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS, PreparedIncluder,
+    ProtectedWikidotColorSpans, RenderContext, RenderProtectionBundle, RenderService,
+    WIKIDOT_COLOR_SPAN_SENTINEL_PREFIX, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
+    WIKIDOT_COMPAT_LINK_SENTINEL_PREFIX, WIKIDOT_INLINE_HTML_SENTINEL_PREFIX,
+    WIKIDOT_WIKIPEDIA_LINK_SENTINEL_PREFIX, WikidotCompatLinkTitleMap,
+    extract_css_modules as extract_css_modules_with_registry, find_balanced_ul_end,
+    has_include_opening_candidate, include_error, members_compat_html_fixture,
+    native_list_page_link_default_label, parse_wikidot_compat_color_descriptor,
+    protect_forwarded_attachment_variables, render_clone_module,
+    render_list_pages_numbered_rows_with_titles, render_list_pages_table_rows,
+    render_native_list_inline_wikidot_spans, render_native_list_page_link,
+    wikidot_no_such_include_replacement,
 };
 use crate::config::Config;
 use crate::constants::ADMIN_USER_ID;
@@ -575,11 +577,11 @@ fn renders_nested_plain_parentheses_directly_through_ftml() {
 }
 
 #[test]
-fn renders_maximum_dense_stray_bibcite_input_without_amplification() {
-    let source = "))".repeat(MAX_FTML_COMPAT_PARSE_BYTES / 2);
+fn renders_large_dense_stray_bibcite_input_without_amplification() {
+    let source = "))".repeat(MIN_LARGE_FTML_COMPAT_PARSE_BYTES / 2);
     let rendered = render_wikidot_page_body_after_compat_restore(&source);
 
-    assert_eq!(source.len(), MAX_FTML_COMPAT_PARSE_BYTES);
+    assert_eq!(source.len(), MIN_LARGE_FTML_COMPAT_PARSE_BYTES);
     assert!(rendered.contains(&source));
     assert!(rendered.len() <= source.len() + 64);
 }

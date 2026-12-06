@@ -138,8 +138,8 @@ fn component_heavy_corpus_page_stays_parse_eligible() {
     const DOM045_EXPANDED_WIKITEXT_BYTES: usize = 507_299;
 
     const {
-        assert!(DOM045_EXPANDED_WIKITEXT_BYTES < MAX_FTML_COMPAT_PARSE_BYTES);
-        assert!(1_500_000 > MAX_FTML_COMPAT_PARSE_BYTES);
+        assert!(DOM045_EXPANDED_WIKITEXT_BYTES < MIN_LARGE_FTML_COMPAT_PARSE_BYTES);
+        assert!(MIN_LARGE_FTML_COMPAT_PARSE_BYTES < MAX_FTML_COMPAT_PARSE_BYTES);
     };
 }
 
@@ -1060,6 +1060,142 @@ fn expanded_dense_non_style_resource_stays_parse_eligible() {
         &source,
         &fallback_test_page_info("vg021-jp-author-congy-2e28d21069", "[jp] author:congy")
     ));
+}
+
+fn oversized_multi_include_expansion_source(target_bytes: usize) -> String {
+    const FRAGMENTS: usize = 4;
+
+    let prefix = "LV05E_START\n||~ Title ||~ Rating ||\n|| alpha || +1 ||\n";
+    let middle =
+        "\nLV05E_END\n\nLV05D_START\n||~ Title ||~ Rating ||\n|| alpha || +1 ||\n";
+    let suffix = "\nLV05D_END\n";
+    let separator_bytes = FRAGMENTS - 1;
+    let filler_bytes = target_bytes - prefix.len() - middle.len() - suffix.len();
+    let first_section_bytes = filler_bytes / 2;
+    let second_section_bytes = filler_bytes - first_section_bytes;
+    let filler_sentence = "Padding sentence for fallback threshold. ";
+    let filler_seed = filler_sentence.repeat(filler_bytes / filler_sentence.len() + 2);
+    let mut source = String::with_capacity(target_bytes);
+    let mut seed_offset = 0usize;
+
+    let mut push_section = |source: &mut String, section_bytes: usize| {
+        let content_bytes = section_bytes - separator_bytes;
+        let mut remaining = content_bytes;
+        for fragment in 0..FRAGMENTS {
+            let fragments_left = FRAGMENTS - fragment;
+            let take = remaining / fragments_left;
+            source.push_str(&filler_seed[seed_offset..seed_offset + take]);
+            seed_offset += take;
+            remaining -= take;
+            if fragment + 1 < FRAGMENTS {
+                source.push('\n');
+            }
+        }
+        assert_eq!(remaining, 0);
+    };
+
+    source.push_str(prefix);
+    push_section(&mut source, first_section_bytes);
+    source.push_str(middle);
+    push_section(&mut source, second_section_bytes);
+    source.push_str(suffix);
+    assert_eq!(source.len(), target_bytes);
+    source
+}
+
+#[test]
+fn oversized_multi_include_expansion_renders_tables_and_sentinels_through_ftml() {
+    const EXPANDED_BYTES: usize = 768_001;
+
+    let source = oversized_multi_include_expansion_source(EXPANDED_BYTES);
+    let page_info = fallback_test_page_info("lv05-large", "LV05 Large");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+    assert_eq!(
+        RenderService::wikidot_compatibility_fallback_decision(&source, &page_info),
+        WikidotCompatibilityFallbackDecision::ParseWithFtml,
+    );
+    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
+        &source, &page_info
+    ));
+
+    let outer = RenderService::prepare_outer_render_wikitext(
+        super::super::ExpandedRenderWikitext {
+            theme_previewer_blank: false,
+            theme_previewer_url: None,
+            wikidot_compat_html: CompatHtmlFragments::new(&source),
+            wikidot_compat_text: CompatTextFragments::new(&source),
+            wikitext: source,
+            included_pages: Vec::new(),
+            expanded_include_count: 8,
+            nested_list_pages_suppressed: false,
+            url_offset_list_pages_content_bytes: 0,
+            runtime_css_insertions: Vec::new(),
+        },
+        &page_info,
+        &settings,
+    );
+    assert!(!outer.compatibility_fallback);
+
+    let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
+    let tokens = ftml::tokenize(&inner.wikitext);
+    let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
+    let html = inner
+        .protection
+        .restore(|protection| protection.compat_text().restore(&rendered));
+
+    assert_eq!(
+        html.matches(r#"<table class="wiki-content-table">"#)
+            .count(),
+        2
+    );
+    assert_eq!(html.matches("<th>Title</th>").count(), 2);
+    assert_eq!(html.matches("<td>+1</td>").count(), 2);
+    for sentinel in ["LV05E_START", "LV05E_END", "LV05D_START", "LV05D_END"] {
+        assert!(html.contains(sentinel), "missing {sentinel}");
+    }
+    assert!(!html.contains("wikidot-compat-fallback"));
+    assert!(!html.contains("||~ Title"));
+}
+
+#[test]
+fn oversized_hard_byte_ceiling_is_explicit_caller_budget_policy() {
+    let source = "x".repeat(MAX_FTML_COMPAT_PARSE_BYTES + 1);
+    let page_info = fallback_test_page_info("oversized-budget", "Oversized Budget");
+
+    let decision =
+        RenderService::wikidot_compatibility_fallback_decision(&source, &page_info);
+    let WikidotCompatibilityFallbackDecision::CallerByteBudget {
+        expanded_bytes,
+        maximum_bytes,
+    } = decision
+    else {
+        panic!("hard ceiling must be a caller byte-budget decision: {decision:?}");
+    };
+    assert_eq!(expanded_bytes, MAX_FTML_COMPAT_PARSE_BYTES + 1);
+    assert_eq!(maximum_bytes, MAX_FTML_COMPAT_PARSE_BYTES);
+    assert!(RenderService::should_use_wikidot_compatibility_fallback(
+        &source, &page_info
+    ));
+}
+
+#[test]
+fn oversized_parse_eligible_wikidot_pages_get_extended_render_deadline() {
+    let mut config = Config::integration_testing();
+    config.preprocess_timeout = Duration::from_millis(500);
+    config.render_timeout = Duration::from_millis(2_000);
+    let source = oversized_multi_include_expansion_source(768_001);
+
+    assert!(!RenderService::should_use_wikidot_compatibility_fallback(
+        &source,
+        &fallback_test_page_info("lv05-large", "LV05 Large")
+    ));
+    assert_eq!(
+        RenderService::ftml_compat_render_timeout(&config, &source, 0),
+        Duration::from_secs(MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS)
+    );
 }
 
 #[test]

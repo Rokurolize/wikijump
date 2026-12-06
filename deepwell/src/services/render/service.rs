@@ -150,7 +150,9 @@ use super::next_previous_page::{
 };
 use super::pages::{ExpandPageIndexModulesArgs, expand_page_index_modules};
 use super::percent_encoding::percent_encode_path_segment;
-use super::render_budget::{RenderCostBudget, SharedRenderCostBudget};
+use super::render_budget::{
+    DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET, RenderCostBudget, SharedRenderCostBudget,
+};
 use super::render_options::{
     RenderContext, RenderExpansionOptions, RenderInnerOptions, RenderLifecycle,
     RenderPageOptions,
@@ -480,7 +482,9 @@ pub(super) const MAX_LISTPAGES_RENDER_SCAN_ROWS: u32 = 50_000;
 pub(super) const MAX_WIKIDOT_AJAX_MODULE_BODY_BYTES: usize = 65_536;
 pub(super) const MAX_WIKIDOT_AJAX_MODULE_PARAMETERS: usize = 64;
 pub(super) const MAX_WIKIDOT_AJAX_MODULE_PARAMETER_BYTES: usize = 4_096;
-pub(super) const MAX_FTML_COMPAT_PARSE_BYTES: usize = 768_000;
+pub(super) const MAX_FTML_COMPAT_PARSE_BYTES: usize =
+    DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET + 1024 * 1024;
+pub(super) const MIN_LARGE_FTML_COMPAT_PARSE_BYTES: usize = 768_000;
 pub(super) const MAX_FTML_COMPAT_DENSE_PARSE_SCORE: usize = 180_000;
 pub(super) const MIN_FTML_COMPAT_TABBED_RENDER_BYTES: usize = 100_000;
 pub(super) const MIN_FTML_COMPAT_TABBED_MARKERS: usize = 10;
