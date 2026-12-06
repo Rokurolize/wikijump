@@ -449,6 +449,106 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unicode_code_redirects_keep_the_location_header_encoded() {
+        let state = build_server_state(test_secrets(), false).await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, build_router(state)).await.unwrap();
+        });
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+
+        for (path, location) in [
+            (
+                "/local--code/some-page/%C3%A9t%C3%A9",
+                "/-/code/some-page/%C3%A9t%C3%A9",
+            ),
+            (
+                "/local--code/%E6%97%A5%E6%9C%AC/1",
+                "/-/code/%E6%97%A5%E6%9C%AC/1",
+            ),
+            (
+                "/local--code/%E6%97%A5%E6%9C%AC",
+                "/-/code/%E6%97%A5%E6%9C%AC/1",
+            ),
+            ("/local--code/category%3Apage/2", "/-/code/category:page/2"),
+        ] {
+            let response = client
+                .get(format!("http://{address}{path}"))
+                .header(crate::handler::HEADER_SITE_ID, "1")
+                .send()
+                .await
+                .unwrap();
+
+            assert_eq!(
+                response.status(),
+                StatusCode::PERMANENT_REDIRECT,
+                "path: {path}"
+            );
+            assert_eq!(
+                response.headers().get(LOCATION).unwrap(),
+                location,
+                "path: {path}"
+            );
+        }
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn unicode_file_and_html_redirects_keep_the_location_header_encoded() {
+        let state = build_server_state(test_secrets(), false).await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, build_router(state)).await.unwrap();
+        });
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+
+        for (path, location) in [
+            (
+                "/local--html/%E6%97%A5%E6%9C%AC/1",
+                "/-/html/%E6%97%A5%E6%9C%AC/1",
+            ),
+            (
+                "/-/files/%E6%97%A5%E6%9C%AC/%E7%94%BB%E5%83%8F.png",
+                "/-/file/%E6%97%A5%E6%9C%AC/%E7%94%BB%E5%83%8F.png",
+            ),
+            (
+                "/%E6%97%A5%E6%9C%AC/download/%E7%94%BB%E5%83%8F.png",
+                "/-/download/%E6%97%A5%E6%9C%AC/%E7%94%BB%E5%83%8F.png",
+            ),
+            ("/local--html/scp-173/4", "/-/html/scp-173/4"),
+        ] {
+            let response = client
+                .get(format!("http://{address}{path}"))
+                .header(crate::handler::HEADER_SITE_ID, "1")
+                .send()
+                .await
+                .unwrap();
+
+            assert_eq!(
+                response.status(),
+                StatusCode::PERMANENT_REDIRECT,
+                "path: {path}"
+            );
+            assert_eq!(
+                response.headers().get(LOCATION).unwrap(),
+                location,
+                "path: {path}"
+            );
+        }
+
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn public_basic_error_route_rejects_external_get_head_and_post() {
         let state = build_server_state(test_secrets(), false).await.unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
