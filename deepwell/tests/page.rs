@@ -24274,6 +24274,62 @@ async fn parent_mutations_require_child_page_edit_permission() {
 }
 
 #[tokio::test]
+async fn raw_scanned_code_names_are_stored_normalized() {
+    const SLUG: &str = "fixture-code-name-normalization";
+    const RAW_NAME: &str = "Alpha Block";
+    const NORMALIZED_NAME: &str = "alpha-block";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist");
+    let site_id = site.site.site_id;
+
+    // A bare [[iftags]] region is dropped before FTML parses, so the raw
+    // scanner is the only source of this block's name. That makes the stored
+    // name observable at the real database boundary.
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        SLUG,
+        "Code Name Normalization",
+        concat!(
+            "[[iftags]]\n",
+            "[[code name=\"Alpha Block\"]]\n",
+            "hidden body\n",
+            "[[/code]]\n",
+            "[[/iftags]]\n",
+        ),
+    )
+    .await;
+    let page_id = listpages_test_page_id(&runner, site_id, SLUG).await;
+
+    let stored = run_endpoint!(
+        runner,
+        text_block_get,
+        json!({
+            "site_id": site_id,
+            "page_id": page_id,
+            "block_type": "code",
+            "name": NORMALIZED_NAME,
+        }),
+    );
+    assert_eq!(stored.name.as_deref(), Some(NORMALIZED_NAME));
+    assert_eq!(stored.text, "hidden body\n");
+
+    let error = run_endpoint_err!(
+        runner,
+        text_block_get,
+        json!({
+            "site_id": site_id,
+            "page_id": page_id,
+            "block_type": "code",
+            "name": RAW_NAME,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::TextBlockNotFound);
+}
+
+#[tokio::test]
 async fn text_block_get_index_requires_parent_page_view_permission() {
     let mut runner = TestRunner::setup().await;
     const SITE_SLUG: &str = "scp-wiki";

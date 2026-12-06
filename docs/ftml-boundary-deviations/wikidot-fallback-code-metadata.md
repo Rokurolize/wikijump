@@ -2,7 +2,7 @@
 
 ## Shim
 
-`scan_compat_code_blocks` in `deepwell/src/services/render/compat/fallback_code.rs` is the temporary BND-01 hand parser for complete line-oriented Wikidot `[[code]]` blocks reached by the oversized compatibility fallback. It preserves source order, body text, and the `type` and `name` metadata required to materialize hosted `/local--code/` resources.
+`scan_compat_code_blocks` in `deepwell/src/services/render/compat/fallback_code.rs` is the temporary BND-01 hand parser for complete line-oriented Wikidot `[[code]]` blocks reached by the oversized compatibility fallback. It preserves source order, body text, and the `type` and `name` metadata required to materialize hosted `/local--code/` resources. It normalizes `name` with `wikidot_normalize::normalize`, the same spelling FTML emits in named code links, so the stored key has one canonical form.
 
 ## Reason it lives in Wikijump
 
@@ -14,11 +14,11 @@ FTML exposes parsed `CodeBlock` values on successful parses, but the BND-01 over
 
 ## Fail-closed contract
 
-The scanner accepts only complete, non-nested line-oriented blocks with quoted attributes. Attribute names are ASCII case-insensitive. Duplicate `type` or `name` attributes, empty values, a language longer than 64 bytes, a name longer than 255 bytes, malformed or unmatched markers, nested openers, unclosed blocks, and more than 4,096 blocks reject the complete scan. Rejection produces no partial metadata; the compatibility renderer keeps the original source text so unsupported input cannot disappear or be reinterpreted as trusted output. Marker-like text inside a code body remains content unless the whole trimmed line is an exact case-insensitive closing marker.
+The scanner accepts only complete, non-nested line-oriented blocks with quoted attributes. Attribute names are ASCII case-insensitive. Duplicate `type` or `name` attributes, empty values, a language longer than 64 bytes, a name longer than 255 bytes, malformed or unmatched markers, nested openers, unclosed blocks, and more than 4,096 blocks reject the complete scan. The empty and 255-byte checks run on the raw attribute text before normalization; the stored name is always the normalized spelling, and a value that normalizes to empty (such as a single space) is rejected later by text-block storage. Rejection produces no partial metadata; the compatibility renderer keeps the original source text so unsupported input cannot disappear or be reinterpreted as trusted output. Marker-like text inside a code body remains content unless the whole trimmed line is an exact case-insensitive closing marker.
 
 ## Evidence and tests
 
-The focused tests in `deepwell/src/services/render/compat/fallback_code.rs` cover multiple blocks, mixed HTML and code source ordering, uppercase attributes, marker text inside a body, whitespace after a closer, malformed and unbalanced markers, nested openers, duplicate and invalid metadata, overlong names, and the exact block-count boundary. Existing compatibility-renderer tests cover emitted HTML, literal preservation of an unclosed block, collapsible composition, and preservation of hosted code metadata. The focused scanner suite passed with five tests on 2026-07-15.
+The focused tests in `deepwell/src/services/render/compat/fallback_code.rs` cover multiple blocks, mixed HTML and code source ordering, uppercase attributes, marker text inside a body, whitespace after a closer, malformed and unbalanced markers, nested openers, duplicate and invalid metadata, overlong names, the exact block-count boundary, and the normalized spellings the scanner stores. Existing compatibility-renderer tests cover emitted HTML, literal preservation of an unclosed block, collapsible composition, and preservation of hosted code metadata.
 
 ## FTML backlog decision
 

@@ -12,6 +12,7 @@
 
 use ftml::tree::CodeBlock;
 use std::borrow::Cow;
+use wikidot_normalize::normalize;
 
 const MAX_COMPAT_CODE_BLOCKS: usize = 4_096;
 const MAX_CODE_LANGUAGE_BYTES: usize = 64;
@@ -233,7 +234,9 @@ fn parse_code_open_inner(inner: &str) -> Option<CodeMarker> {
             {
                 return None;
             }
-            marker.name = Some(value.to_owned());
+            let mut name = value.to_owned();
+            normalize(&mut name);
+            marker.name = Some(name);
         }
     }
     Some(marker)
@@ -242,7 +245,8 @@ fn parse_code_open_inner(inner: &str) -> Option<CodeMarker> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_COMPAT_CODE_BLOCKS, mark_comment_wrapped_code_blocks, scan_compat_code_blocks,
+        MAX_CODE_NAME_BYTES, MAX_COMPAT_CODE_BLOCKS, mark_comment_wrapped_code_blocks,
+        scan_compat_code_blocks,
     };
 
     fn marked(source: &str) -> Vec<bool> {
@@ -321,6 +325,42 @@ mod tests {
         ] {
             assert!(scan_compat_code_blocks(&source).is_err(), "{source:?}");
         }
+    }
+
+    fn scanned_name(attribute: &str) -> Option<String> {
+        let source = format!("[[code name=\"{attribute}\"]]\nx\n[[/code]]\n");
+        scan_compat_code_blocks(&source).unwrap()[0].name.clone()
+    }
+
+    #[test]
+    fn scanned_names_use_the_ftml_normalized_spelling() {
+        for (raw, expected) in [
+            ("Alpha Block", "alpha-block"),
+            ("A/B", "a-b"),
+            ("Été", "été"),
+            ("a  b", "a-b"),
+            ("_default:x", "x"),
+            ("50%", "50"),
+            ("１２３", "123"),
+        ] {
+            assert_eq!(scanned_name(raw).as_deref(), Some(expected), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn whitespace_only_name_normalizes_to_empty_for_storage_to_reject() {
+        let blocks =
+            scan_compat_code_blocks("[[code name=\" \"]]\nx\n[[/code]]\n").unwrap();
+        assert_eq!(blocks[0].name.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn raw_name_length_limit_applies_before_normalization() {
+        let long = "Ａ".repeat(128);
+        assert!(long.len() > MAX_CODE_NAME_BYTES);
+
+        let source = format!("[[code name=\"{long}\"]]\nx\n[[/code]]\n");
+        assert!(scan_compat_code_blocks(&source).is_err());
     }
 
     #[test]
