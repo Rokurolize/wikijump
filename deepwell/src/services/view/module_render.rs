@@ -27,7 +27,8 @@ use crate::models::page_revision::Model as PageRevisionModel;
 use crate::models::site::Model as SiteModel;
 use crate::services::blueprint::BlueprintPageService;
 use crate::services::render::{
-    RenderService, SharedRenderCostBudget, UrlArguments,
+    RenderService, SharedRenderCostBudget, StoredBodyEligibilityInput, UrlArguments,
+    compiled_generator_is_current, wikitext_has_visibility_sensitive_module,
     wikitext_may_compose_visibility_sensitive_module, wikitext_reads_url_arguments,
     wikitext_requires_runtime_render,
 };
@@ -83,13 +84,43 @@ pub(super) async fn render_body_for_module_arguments(
         wikitext.to_owned(),
     )
     .await?;
-    let is_visibility_sensitive =
-        wikitext_may_compose_visibility_sensitive_module(&wikitext);
+    let is_direct_visibility_sensitive =
+        wikitext_has_visibility_sensitive_module(&wikitext);
+    let is_visibility_sensitive = is_direct_visibility_sensitive
+        || wikitext_may_compose_visibility_sensitive_module(&wikitext);
     let reads_request_arguments =
         !module_arguments.is_empty() && wikitext_reads_url_arguments(&wikitext);
-    if !is_visibility_sensitive
+    let requires_runtime_render = wikitext_requires_runtime_render(&wikitext);
+    let layout =
+        SettingsService::get_layout(ctx, page.site_id, Some(page.page_id)).await?;
+    let alt_title = page_revision.alt_title.ref_map(|title| title.as_str());
+    let base_page_info = PageInfo {
+        page: cow!(page_slug),
+        category: cow_opt!(category_slug),
+        site: cow!(&site.slug),
+        title: cow!(&page_revision.title),
+        alt_title: cow_opt!(alt_title),
+        score: ftml::data::ScoreValue::Integer(0),
+        tags: page_revision.tags.iter().map(|tag| cow!(tag)).collect(),
+        language: cow!(locale_for_ftml(&site.locale)),
+    };
+    if !is_direct_visibility_sensitive
         && !reads_request_arguments
-        && !wikitext_requires_runtime_render(&wikitext)
+        && !requires_runtime_render
+        && compiled_generator_is_current(&page_revision.compiled_generator)
+        && RenderService::included_wikitext_allows_stored_body(
+            ctx,
+            StoredBodyEligibilityInput {
+                site,
+                page_compiled_at: page_revision.compiled_at,
+                page_info: &base_page_info,
+                layout,
+                wikitext: &wikitext,
+                viewer_user_id,
+                has_module_arguments: !module_arguments.is_empty(),
+            },
+        )
+        .await?
     {
         return Ok(stored_body_html);
     }
@@ -117,28 +148,17 @@ pub(super) async fn render_body_for_module_arguments(
         page_id: page.page_id,
     };
 
-    let (score, layout) = try_join!(
-        ScoreService::score(ctx, page.page_id),
-        SettingsService::get_layout(ctx, page.site_id, Some(page.page_id)),
-    )?;
-
-    let alt_title = page_revision.alt_title.ref_map(|title| title.as_str());
+    let score = ScoreService::score(ctx, page.page_id).await?;
     let page_info = PageInfo {
-        page: cow!(page_slug),
-        category: cow_opt!(category_slug),
-        site: cow!(&site.slug),
-        title: cow!(&page_revision.title),
-        alt_title: cow_opt!(alt_title),
         score,
-        tags: page_revision.tags.iter().map(|tag| cow!(tag)).collect(),
-        language: cow!(locale_for_ftml(&site.locale)),
+        ..base_page_info
     };
 
     let mut scoped_pages = active_pages;
     scoped_pages.insert(page_key);
     let output = VIEWER_SAFE_RENDER_ACTIVE_PAGES
         .scope(scoped_pages, async {
-            RenderService::render_page_for_viewer_with_budget(
+            RenderService::render_page_body_for_viewer_with_budget(
                 ctx,
                 wikitext,
                 &page_info,
@@ -159,7 +179,7 @@ pub(super) async fn render_body_for_module_arguments(
         .await;
 
     match output {
-        Ok(output) => Ok(output.html_output.body),
+        Ok(body) => Ok(body),
         Err(error) if saved_render_answers_failed_render(module_arguments, &error) => {
             if is_visibility_sensitive {
                 warn!(

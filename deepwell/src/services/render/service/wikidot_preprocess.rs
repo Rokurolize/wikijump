@@ -156,7 +156,7 @@ impl RenderService {
         );
     }
 
-    pub(super) fn prepare_wikidot_conditionals_before_include_expansion_with_mode(
+    pub(in crate::services::render) fn prepare_wikidot_conditionals_before_include_expansion_with_mode(
         wikitext: &mut String,
         page_info: &ftml::data::PageInfo<'_>,
         preserved: &mut CompatTextFragments,
@@ -387,7 +387,9 @@ impl RenderService {
         html.replace("<u>", "").replace("</u>", "")
     }
 
-    pub(super) fn normalize_wikidot_multiline_includes(wikitext: &mut String) {
+    pub(in crate::services::render) fn normalize_wikidot_multiline_includes(
+        wikitext: &mut String,
+    ) {
         let lines = Self::wikitext_line_ranges(wikitext);
         let mut replacements = Vec::new();
         let mut line_index = 0;
@@ -760,7 +762,9 @@ impl RenderService {
         }
     }
 
-    pub(super) fn mask_wikidot_literal_include_markers(wikitext: &mut String) {
+    pub(in crate::services::render) fn mask_wikidot_literal_include_markers(
+        wikitext: &mut String,
+    ) {
         if !has_include_opening_candidate(wikitext) {
             return;
         }

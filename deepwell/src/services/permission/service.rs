@@ -619,7 +619,7 @@ impl PermissionService {
     ) -> Result<[bool; N]> {
         let user_id = perm_ctx.user_id;
         let site_id = perm_ctx.site_id;
-        let page_reference = perm_ctx.page_reference.clone();
+        let page_reference = user_id.and_then(|_| perm_ctx.page_reference.clone());
         let page_scoped_roles = page_reference.is_some();
 
         let make_error =

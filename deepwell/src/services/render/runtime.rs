@@ -737,7 +737,7 @@ impl IncludeSourceCache {
     }
 }
 
-fn alternate_source_fullnames(page_slug: &str) -> Vec<String> {
+pub(super) fn alternate_source_fullnames(page_slug: &str) -> Vec<String> {
     let Some(last_colon) = page_slug.rfind(':') else {
         return Vec::new();
     };

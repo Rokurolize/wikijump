@@ -129,17 +129,16 @@ async fn rate_browser_actions_for_page(
     compiled_body_html: &str,
     page_rating: PageRatingSettings,
     viewer_user_id: Option<i64>,
+    page_is_locked: bool,
 ) -> Result<Option<crate::services::render::RateBrowserActionRegistry>> {
-    if !page_rating.enabled || page.rating_disabled {
+    if !page_rating.enabled || page.rating_disabled || page_is_locked {
         return Ok(None);
     }
     let registry = RenderService::rate_action_registry_from_wikidot_source(
         wikitext,
         page_rating.rating_type,
     );
-    if registry.is_empty()
-        || PageLockService::active_lock_exists(ctx, page.page_id).await?
-    {
+    if registry.is_empty() {
         return Ok(None);
     }
 
@@ -1708,6 +1707,16 @@ impl ViewService {
                         &render_disabled_rate_module(&message),
                     )
                 };
+                let page_lock_status = PageLockService::get_status(
+                    ctx,
+                    &page,
+                    user_session
+                        .as_ref()
+                        .map(|session| session.user.user_id)
+                        .unwrap_or(ANONYMOUS_USER_ID),
+                )
+                .await
+                .or_raise(make_error)?;
                 let rate_actions = rate_browser_actions_for_page(
                     ctx,
                     &page,
@@ -1716,6 +1725,7 @@ impl ViewService {
                     &compiled_body_html,
                     page_rating,
                     user_session.as_ref().map(|session| session.user.user_id),
+                    page_lock_status.bypass.lock_present,
                 )
                 .await
                 .or_raise(make_error)?;
@@ -1745,16 +1755,6 @@ impl ViewService {
                         },
                     );
                 }
-                let page_lock_status = PageLockService::get_status(
-                    ctx,
-                    &page,
-                    user_session
-                        .as_ref()
-                        .map(|session| session.user.user_id)
-                        .unwrap_or(ANONYMOUS_USER_ID),
-                )
-                .await
-                .or_raise(make_error)?;
                 let content_warning_matches =
                     ContentWarningPreferenceService::page_matches(
                         ctx,
@@ -1927,18 +1927,6 @@ impl ViewService {
             format!(
                 r#"
 WITH RECURSIVE
-primary_parent AS (
-  SELECT DISTINCT ON (page_parent.child_page_id)
-    page_parent.child_page_id,
-    page_parent.parent_page_id
-  FROM page_parent
-  JOIN page parent_page
-    ON parent_page.page_id = page_parent.parent_page_id
-   AND parent_page.deleted_at IS NULL
-   AND parent_page.site_id = {site_id}
-  ORDER BY page_parent.child_page_id, page_parent.created_at ASC,
-    page_parent.parent_page_id ASC
-),
 breadcrumb_chain(
   depth, page_id, visited_page_ids, cycle_detected
 ) AS (
@@ -1951,12 +1939,21 @@ breadcrumb_chain(
   UNION ALL
   SELECT
     breadcrumb_chain.depth + 1,
-    primary_parent.parent_page_id,
-    breadcrumb_chain.visited_page_ids || primary_parent.parent_page_id,
-    primary_parent.parent_page_id = ANY(breadcrumb_chain.visited_page_ids)
+    next_parent.parent_page_id,
+    breadcrumb_chain.visited_page_ids || next_parent.parent_page_id,
+    next_parent.parent_page_id = ANY(breadcrumb_chain.visited_page_ids)
   FROM breadcrumb_chain
-  JOIN primary_parent
-    ON primary_parent.child_page_id = breadcrumb_chain.page_id
+  JOIN LATERAL (
+    SELECT page_parent.parent_page_id
+    FROM page_parent
+    JOIN page parent_page
+      ON parent_page.page_id = page_parent.parent_page_id
+     AND parent_page.deleted_at IS NULL
+     AND parent_page.site_id = {site_id}
+    WHERE page_parent.child_page_id = breadcrumb_chain.page_id
+    ORDER BY page_parent.created_at ASC, page_parent.parent_page_id ASC
+    LIMIT 1
+  ) AS next_parent ON true
   WHERE breadcrumb_chain.depth < 12
     AND NOT breadcrumb_chain.cycle_detected
 )
@@ -1968,8 +1965,12 @@ SELECT
     breadcrumb_chain.depth = 12
     AND EXISTS (
       SELECT 1
-      FROM primary_parent
-      WHERE primary_parent.child_page_id = breadcrumb_chain.page_id
+      FROM page_parent
+      JOIN page parent_page
+        ON parent_page.page_id = page_parent.parent_page_id
+       AND parent_page.deleted_at IS NULL
+       AND parent_page.site_id = {site_id}
+      WHERE page_parent.child_page_id = breadcrumb_chain.page_id
     )
   ) AS incomplete
 FROM breadcrumb_chain
