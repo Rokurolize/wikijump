@@ -122,16 +122,27 @@ fn replace_rate_widget_score_text(html: &str, formatted_score: &str) -> String {
     output
 }
 
+struct PageBrowserActionInput<'a> {
+    page: &'a PageModel,
+    page_revision: &'a PageRevisionModel,
+    wikitext: &'a str,
+    compiled_body_html: &'a str,
+    viewer_user_id: Option<i64>,
+}
+
 async fn rate_browser_actions_for_page(
     ctx: &ServiceContext<'_>,
-    page: &PageModel,
-    page_revision: &PageRevisionModel,
-    wikitext: &str,
-    compiled_body_html: &str,
+    input: &PageBrowserActionInput<'_>,
     page_rating: PageRatingSettings,
-    viewer_user_id: Option<i64>,
     page_is_locked: bool,
 ) -> Result<Option<crate::services::render::RateBrowserActionRegistry>> {
+    let PageBrowserActionInput {
+        page,
+        page_revision,
+        wikitext,
+        compiled_body_html,
+        viewer_user_id,
+    } = *input;
     if !page_rating.enabled || page.rating_disabled || page_is_locked {
         return Ok(None);
     }
@@ -167,12 +178,15 @@ async fn rate_browser_actions_for_page(
 
 async fn membership_browser_actions_for_page(
     ctx: &ServiceContext<'_>,
-    page: &PageModel,
-    page_revision: &PageRevisionModel,
-    wikitext: &str,
-    compiled_body_html: &str,
-    viewer_user_id: Option<i64>,
+    input: &PageBrowserActionInput<'_>,
 ) -> Result<Vec<MembershipBrowserAction>> {
+    let PageBrowserActionInput {
+        page,
+        page_revision,
+        wikitext,
+        compiled_body_html,
+        viewer_user_id,
+    } = *input;
     let Some(user_id) = viewer_user_id else {
         return Ok(Vec::new());
     };
@@ -1679,11 +1693,15 @@ impl ViewService {
                 .unwrap_or_default();
                 let membership_actions = membership_browser_actions_for_page(
                     ctx,
-                    &page,
-                    &page_revision,
-                    &wikitext,
-                    &compiled_body_html,
-                    user_session.as_ref().map(|session| session.user.user_id),
+                    &PageBrowserActionInput {
+                        page: &page,
+                        page_revision: &page_revision,
+                        wikitext: &wikitext,
+                        compiled_body_html: &compiled_body_html,
+                        viewer_user_id: user_session
+                            .as_ref()
+                            .map(|session| session.user.user_id),
+                    },
                 )
                 .await
                 .or_raise(make_error)?;
@@ -1721,12 +1739,16 @@ impl ViewService {
                 .or_raise(make_error)?;
                 let rate_actions = rate_browser_actions_for_page(
                     ctx,
-                    &page,
-                    &page_revision,
-                    &wikitext,
-                    &compiled_body_html,
+                    &PageBrowserActionInput {
+                        page: &page,
+                        page_revision: &page_revision,
+                        wikitext: &wikitext,
+                        compiled_body_html: &compiled_body_html,
+                        viewer_user_id: user_session
+                            .as_ref()
+                            .map(|session| session.user.user_id),
+                    },
                     page_rating,
-                    user_session.as_ref().map(|session| session.user.user_id),
                     page_lock_status.bypass.lock_present,
                 )
                 .await
