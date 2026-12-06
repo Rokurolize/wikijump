@@ -25,6 +25,13 @@ pub(super) struct WikidotRedirectModule {
     destination: String,
     module_source: String,
     location: String,
+    same_page: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RedirectLocation {
+    location: String,
+    same_page: bool,
 }
 
 static REDIRECT_MODULE_PREFIX_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -51,7 +58,9 @@ pub(crate) fn wikidot_redirect_location(
         return None;
     }
 
-    wikidot_redirect_module(source, current_slug).map(|module| module.location)
+    wikidot_redirect_module(source, current_slug)
+        .filter(|module| !module.same_page)
+        .map(|module| module.location)
 }
 
 pub(super) fn wikidot_redirect_location_for_options(
@@ -68,7 +77,16 @@ pub(super) fn wikidot_redirect_location_for_options(
 }
 
 pub(crate) fn wikidot_redirect_module_active(source: &str, current_slug: &str) -> bool {
-    wikidot_redirect_module(source, current_slug).is_some()
+    wikidot_redirect_module(source, current_slug).is_some_and(|module| !module.same_page)
+}
+
+/// Same-page destinations are recognized so the preserved module can render the
+/// noredirect error-block, but they never produce a navigation target.
+pub(super) fn wikidot_redirect_same_page_module(
+    source: &str,
+    current_slug: &str,
+) -> bool {
+    wikidot_redirect_module(source, current_slug).is_some_and(|module| module.same_page)
 }
 
 pub(crate) fn wikidot_redirect_module_allowed(layout: Layout) -> bool {
@@ -80,6 +98,10 @@ pub(crate) fn wikidot_redirect_connection_page_ref(
     current_slug: &str,
 ) -> Option<PageRef> {
     let module = wikidot_redirect_module(source, current_slug)?;
+    if module.same_page {
+        return None;
+    }
+
     redirect_connection_page_slug(&module.location).map(PageRef::page_only)
 }
 
@@ -100,7 +122,7 @@ fn redirect_connection_page_slug(location: &str) -> Option<String> {
     (!normalized.is_empty()).then(|| normalized.to_owned())
 }
 
-pub(super) fn wikidot_redirect_noredirect_body_html(
+pub(super) fn wikidot_redirect_notice_body_html(
     source: &str,
     current_slug: &str,
     compiled_body_html: String,
@@ -142,11 +164,12 @@ fn wikidot_redirect_module(
         let captures = REDIRECT_MODULE_REGEX.captures(trimmed)?;
         let head = captures.name("head")?.as_str();
         let destination = parse_destination_argument(head)?;
-        let location = redirect_location(&destination, current_slug)?;
+        let resolved = redirect_location(&destination, current_slug)?;
         let module = WikidotRedirectModule {
             destination,
             module_source: trimmed.to_owned(),
-            location,
+            location: resolved.location,
+            same_page: resolved.same_page,
         };
         if parsed_module.replace(module).is_some() {
             return None;
@@ -180,7 +203,7 @@ fn parse_destination_argument(head: &str) -> Option<String> {
     destination
 }
 
-fn redirect_location(destination: &str, current_slug: &str) -> Option<String> {
+fn redirect_location(destination: &str, current_slug: &str) -> Option<RedirectLocation> {
     if destination.is_empty()
         || destination.len() > MAX_REDIRECT_DESTINATION_BYTES
         || destination.trim() != destination
@@ -211,7 +234,10 @@ fn redirect_location(destination: &str, current_slug: &str) -> Option<String> {
         {
             return None;
         }
-        return Some(destination.to_owned());
+        return Some(RedirectLocation {
+            location: destination.to_owned(),
+            same_page: false,
+        });
     }
 
     if destination.contains("://") {
@@ -225,7 +251,6 @@ fn redirect_location(destination: &str, current_slug: &str) -> Option<String> {
         || local_path == "."
         || local_path == ".."
         || local_path.split('/').any(|segment| segment == "..")
-        || local_path.eq_ignore_ascii_case(current_slug)
     {
         return None;
     }
@@ -239,10 +264,14 @@ fn redirect_location(destination: &str, current_slug: &str) -> Option<String> {
         return None;
     }
 
-    Some(if destination.starts_with('/') {
-        destination.to_owned()
-    } else {
-        format!("/{destination}")
+    let same_page = local_path.eq_ignore_ascii_case(current_slug);
+    Some(RedirectLocation {
+        location: if destination.starts_with('/') {
+            destination.to_owned()
+        } else {
+            format!("/{destination}")
+        },
+        same_page,
     })
 }
 
@@ -298,10 +327,11 @@ pub(crate) fn escape_wikidot_html_text(value: &str) -> String {
 mod tests {
     use super::super::options::PageOptions;
     use super::{
-        WikidotRedirectModule, replace_preserved_redirect_module_html,
-        wikidot_redirect_connection_page_ref, wikidot_redirect_location,
-        wikidot_redirect_location_for_options, wikidot_redirect_module_active,
-        wikidot_redirect_noredirect_body_html,
+        WikidotRedirectModule, escape_wikidot_html_text,
+        replace_preserved_redirect_module_html, wikidot_redirect_connection_page_ref,
+        wikidot_redirect_location, wikidot_redirect_location_for_options,
+        wikidot_redirect_module_active, wikidot_redirect_notice_body_html,
+        wikidot_redirect_same_page_module,
     };
     use serde::Deserialize;
 
@@ -342,7 +372,7 @@ mod tests {
         let suppressed = PageOptions::parse("/noredirect/false");
         assert!(suppressed.no_redirect);
         assert!(!suppressed.no_render);
-        let html = wikidot_redirect_noredirect_body_html(
+        let html = wikidot_redirect_notice_body_html(
             ABOUT_REDIRECT_SOURCE,
             "about",
             "<p>[[module Redirect destination=&quot;about-the-scp-foundation&quot;]]</p>"
@@ -493,6 +523,62 @@ mod tests {
     }
 
     #[test]
+    fn same_page_redirect_shows_the_error_block_without_navigating() {
+        for destination in [
+            "source",
+            "/source",
+            "source?again=1",
+            "/source#again",
+            "SOURCE",
+        ] {
+            let module_source =
+                format!("[[module Redirect destination=\"{destination}\"]]");
+            assert_eq!(
+                wikidot_redirect_location(&module_source, "source", false),
+                None,
+                "{destination}",
+            );
+            assert!(
+                !wikidot_redirect_module_active(&module_source, "source"),
+                "{destination}",
+            );
+            assert!(
+                wikidot_redirect_same_page_module(&module_source, "source"),
+                "{destination}",
+            );
+            assert_eq!(
+                wikidot_redirect_connection_page_ref(&module_source, "source"),
+                None,
+                "{destination}",
+            );
+
+            let compiled_body_html =
+                format!("<p>{}</p>", escape_wikidot_html_text(&module_source));
+            assert_eq!(
+                wikidot_redirect_notice_body_html(
+                    &module_source,
+                    "source",
+                    compiled_body_html,
+                ),
+                format!(
+                    concat!(
+                        "<div class=\"error-block\">\n",
+                        "\tThis is the Redirect module that redirects the browser ",
+                        "directly to the &quot;{}&quot; page.\n",
+                        "</div>",
+                    ),
+                    escape_wikidot_html_text(destination),
+                ),
+                "{destination}",
+            );
+        }
+
+        let nested = "[[module Redirect destination=\"source/extra\"]]";
+        assert!(!wikidot_redirect_same_page_module(nested, "source"));
+        assert!(wikidot_redirect_module_active(nested, "source"));
+    }
+
+    #[test]
     fn active_predicate_matches_redirect_location_verdicts() {
         let cases = [
             (r#"[[module Redirect destination="target"]]"#, true),
@@ -509,6 +595,7 @@ mod tests {
                 false,
             ),
             ("[[module Redirect destination=target]]", false),
+            (r#"[[module Redirect destination="source"]]"#, false),
             (r#"[[module Redirect destination=""]]"#, false),
             (r#"[[module Redirect destination="target path"]]"#, false),
             (
@@ -587,7 +674,7 @@ mod tests {
     #[test]
     fn noredirect_view_replaces_preserved_module_with_wikidot_notice() {
         assert_eq!(
-            wikidot_redirect_noredirect_body_html(
+            wikidot_redirect_notice_body_html(
                 "[[module Redirect destination=\"target\"]]",
                 "source",
                 r#"<p>[[module Redirect destination=&quot;target&quot;]]</p>"#.to_owned(),
@@ -607,6 +694,7 @@ mod tests {
             destination: "unsafe<&'>".to_owned(),
             module_source: "[[module Redirect destination=\"unsafe<&'>\"]]".to_owned(),
             location: "/unsafe<&'>".to_owned(),
+            same_page: false,
         };
 
         let notice = replace_preserved_redirect_module_html(
