@@ -491,6 +491,19 @@ impl ForumThreadService {
         Ok(())
     }
 
+    fn ensure_thread_creation_allowed(category: &ForumCategoryModel) -> Result<()> {
+        if category.per_page_discussion == Some(true) {
+            bail!(Error::new(
+                format!(
+                    "cannot create a forum thread manually in per-page discussion category ID {}",
+                    category.forum_category_id,
+                ),
+                ErrorType::PermissionDenied,
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn create(
         ctx: &ServiceContext<'_>,
         CreateForumThread {
@@ -514,6 +527,7 @@ impl ForumThreadService {
                     ErrorType::ForumThread,
                 )
             })?;
+        Self::ensure_thread_creation_allowed(&category)?;
 
         let status = ForumLockService::check_category_posting_allowed(
             ctx,
@@ -660,6 +674,52 @@ impl ForumThreadService {
             None
         } else {
             Some(column.is_null())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn category(per_page_discussion: Option<bool>) -> ForumCategoryModel {
+        ForumCategoryModel {
+            forum_category_id: 7,
+            forum_group_id: 3,
+            site_id: 1,
+            created_by: 2,
+            created_at: now(),
+            updated_by: None,
+            updated_at: None,
+            deleted_by: None,
+            deleted_at: None,
+            name: "Category".to_owned(),
+            description: String::new(),
+            sort_index: 0,
+            from_wikidot: false,
+            max_nest_level: None,
+            per_page_discussion,
+            layout: None,
+        }
+    }
+
+    #[test]
+    fn rejects_thread_creation_in_per_page_discussion_category() {
+        let error =
+            ForumThreadService::ensure_thread_creation_allowed(&category(Some(true)))
+                .expect_err("per-page discussion categories must reject manual threads");
+
+        assert_eq!(error.error_type, ErrorType::PermissionDenied);
+        assert!(error.message.contains("per-page discussion"));
+    }
+
+    #[test]
+    fn allows_thread_creation_in_ordinary_categories() {
+        for per_page_discussion in [Some(false), None] {
+            ForumThreadService::ensure_thread_creation_allowed(&category(
+                per_page_discussion,
+            ))
+            .expect("ordinary categories must keep allowing thread creation");
         }
     }
 }
