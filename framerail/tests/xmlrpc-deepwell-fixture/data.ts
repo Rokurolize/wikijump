@@ -661,6 +661,38 @@ x^2 + y^2 = z^2
 <span class="equation-number">(1)</span>
 <div class="math-equation" id="equation-1">\begin{equation} x^2 + y^2 = z^2 \end{equation}</div>`
   },
+  "wikijump-math-copy": {
+    page_id: 3000356,
+    revision_id: 9000356,
+    page_created_at: "2026-12-06T00:00:00Z",
+    page_updated_at: null,
+    page_revision_count: 1,
+    revision_created_at: "2026-12-06T00:00:00Z",
+    revision_user_id: 123,
+    creator_user_id: 123,
+    title: "Wikijump Math Copy",
+    slug: "wikijump-math-copy",
+    tags: ["fixture"],
+    rating: 0,
+    wikitext: String.raw`Prose before $$\\frac{1}{2}$$ prose after.
+
+\[
+\begin{aligned}
+a &= b \\\\
+c &= d
+\end{aligned}
+\]
+
+Between blocks.
+
+$$x^2 + y^2$$
+
+Tail prose.`,
+    compiled_body_html: String.raw`<p>Prose before <span class="wj-math wj-math-inline"><code class="wj-math-source wj-hidden" aria-hidden="true">\frac{1}{2}</code><wj-math-ml class="wj-math-ml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mfrac><mn>1</mn><mn>2</mn></mfrac></math></wj-math-ml></span> prose after.</p><div class="wj-math wj-math-block" data-name="aligned"><span class="wj-equation-number"><span class="wj-equation-paren wj-equation-paren-open">(</span>1<span class="wj-equation-paren wj-equation-paren-close">)</span></span><code class="wj-math-source wj-hidden" aria-hidden="true">\begin{aligned}
+a &amp;= b \\
+c &amp;= d
+\end{aligned}</code><wj-math-ml class="wj-math-ml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mi>a</mi><mo>=</mo><mi>b</mi></math></wj-math-ml></div><p>Between blocks.</p><div class="wj-math wj-math-block"><span class="wj-equation-number"><span class="wj-equation-paren wj-equation-paren-open">(</span>2<span class="wj-equation-paren wj-equation-paren-close">)</span></span><code class="wj-math-source wj-hidden" aria-hidden="true">x^2 + y^2</code><wj-math-ml class="wj-math-ml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><msup><mi>y</mi><mn>2</mn></msup></math></wj-math-ml></div><p>Tail prose.</p>`
+  },
   "component:editor-codemirror-include": {
     page_id: 3000600,
     revision_id: 9000600,
