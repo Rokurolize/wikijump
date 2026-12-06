@@ -12,7 +12,7 @@
 
 use std::sync::LazyLock;
 
-pub const DEEPWELL_RENDERER_EPOCH: u32 = 55;
+pub const DEEPWELL_RENDERER_EPOCH: u32 = 56;
 
 fn compose_compiled_generator(ftml_git_commit: &str, renderer_epoch: u32) -> String {
     format!(

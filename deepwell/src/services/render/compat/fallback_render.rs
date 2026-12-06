@@ -24,12 +24,13 @@ use super::super::ftml_render::{
 use super::super::service::{
     MAX_FTML_COMPAT_DENSE_PARSE_SCORE, MAX_FTML_COMPAT_PARSE_BYTES,
     MIN_DENSE_FTML_COMPAT_RENDER_TIMEOUT_SECS, MIN_FTML_COMPAT_TABBED_MARKERS,
-    MIN_FTML_COMPAT_TABBED_RENDER_BYTES, MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES,
-    MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS, RenderProtectionBundle, RenderService,
-    WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX, WIKIDOT_RATE_ANCHOR_REGEX,
-    WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX, WIKIDOT_TABVIEW_INIT_SCRIPT,
-    WIKIDOT_TABVIEW_SCRIPT, collect_wikidot_compat_empty_label_link_slugs,
-    escape_list_pages_html_attr, escape_list_pages_html_text, push_escaped_html,
+    MIN_FTML_COMPAT_TABBED_RENDER_BYTES, MIN_LARGE_FTML_COMPAT_PARSE_BYTES,
+    MIN_URL_OFFSET_LISTPAGES_CONTENT_BYTES, MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS,
+    RenderProtectionBundle, RenderService, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
+    WIKIDOT_RATE_ANCHOR_REGEX, WIKIDOT_RATE_ANCHOR_SENTINEL_PREFIX,
+    WIKIDOT_TABVIEW_INIT_SCRIPT, WIKIDOT_TABVIEW_SCRIPT,
+    collect_wikidot_compat_empty_label_link_slugs, escape_list_pages_html_attr,
+    escape_list_pages_html_text, push_escaped_html,
     render_native_list_inline_html_with_titles, render_native_list_inline_wikidot_spans,
 };
 use super::color_and_inline_protection::substitute_wikidot_protected_inline_dashes_in_html;
@@ -97,6 +98,15 @@ struct FallbackParagraph {
     leading_html: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::services::render) enum WikidotCompatibilityFallbackDecision {
+    ParseWithFtml,
+    CallerByteBudget {
+        expanded_bytes: usize,
+        maximum_bytes: usize,
+    },
+}
+
 impl RenderService {
     pub(in crate::services::render) fn strip_residual_wikidot_protection_markers(
         html: &str,
@@ -117,11 +127,28 @@ impl RenderService {
         }
     }
 
-    pub(in crate::services::render) fn should_use_wikidot_compatibility_fallback(
+    pub(in crate::services::render) fn wikidot_compatibility_fallback_decision(
         wikitext: &str,
         _page_info: &PageInfo<'_>,
+    ) -> WikidotCompatibilityFallbackDecision {
+        if wikitext.len() > MAX_FTML_COMPAT_PARSE_BYTES {
+            WikidotCompatibilityFallbackDecision::CallerByteBudget {
+                expanded_bytes: wikitext.len(),
+                maximum_bytes: MAX_FTML_COMPAT_PARSE_BYTES,
+            }
+        } else {
+            WikidotCompatibilityFallbackDecision::ParseWithFtml
+        }
+    }
+
+    pub(in crate::services::render) fn should_use_wikidot_compatibility_fallback(
+        wikitext: &str,
+        page_info: &PageInfo<'_>,
     ) -> bool {
-        wikitext.len() > MAX_FTML_COMPAT_PARSE_BYTES
+        matches!(
+            Self::wikidot_compatibility_fallback_decision(wikitext, page_info),
+            WikidotCompatibilityFallbackDecision::CallerByteBudget { .. }
+        )
     }
 
     pub(in crate::services::render) fn ftml_compat_render_timeout(
@@ -149,8 +176,12 @@ impl RenderService {
     }
 
     fn wikidot_compat_needs_extended_render_deadline(wikitext: &str) -> bool {
-        if wikitext.len() >= MAX_FTML_COMPAT_PARSE_BYTES {
+        if wikitext.len() > MAX_FTML_COMPAT_PARSE_BYTES {
             return false;
+        }
+
+        if wikitext.len() >= MIN_LARGE_FTML_COMPAT_PARSE_BYTES {
+            return true;
         }
 
         if Self::wikidot_compat_parse_complexity_score(wikitext)
