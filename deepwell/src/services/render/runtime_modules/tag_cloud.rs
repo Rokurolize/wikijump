@@ -6,7 +6,7 @@ use super::{
     percent_encode_path_segment, wikidot_module_arguments,
 };
 
-const TAG_CLOUD_DEFAULT_LIMIT: usize = 20;
+const TAG_CLOUD_DEFAULT_LIMIT: usize = 50;
 /// PostgreSQL accepts at most 65,535 bind parameters per statement. Chunk the
 /// revision-tag lookup well below that so a large site cannot fail the whole
 /// render with a protocol-limit error.
@@ -676,10 +676,10 @@ mod tests {
     }
 
     #[test]
-    fn tag_cloud_default_limit_is_twenty() {
+    fn tag_cloud_default_limit_is_fifty() {
         let arguments =
             parse_tag_cloud_arguments(" category=\"_default\"").expect("arguments parse");
-        assert_eq!(arguments.limit, 20);
+        assert_eq!(arguments.limit, 50);
     }
 
     #[test]
@@ -690,11 +690,20 @@ mod tests {
     }
 
     #[test]
-    fn tag_cloud_default_limit_truncates_tag_set_at_twenty() {
-        let tag_counts = (0..30)
+    fn tag_cloud_invalid_limits_fall_back_to_fifty() {
+        for value in ["0", "-1", "-50", "abc", ""] {
+            let head = format!(" limit=\"{value}\"");
+            let arguments = parse_tag_cloud_arguments(&head).expect("arguments parse");
+            assert_eq!(arguments.limit, 50, "limit=\"{value}\"");
+        }
+    }
+
+    #[test]
+    fn tag_cloud_default_limit_truncates_tag_set_at_fifty() {
+        let tag_counts = (0..80)
             .map(|index| (format!("tag-{index:02}"), 1))
             .collect::<Vec<_>>();
         let tags = displayed_tag_cloud_tags(&tag_counts, &default_tag_cloud_arguments());
-        assert_eq!(tags.len(), 20);
+        assert_eq!(tags.len(), 50);
     }
 }
