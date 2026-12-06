@@ -152,8 +152,12 @@ impl RenderService {
                 if opened != closed {
                     return whole.to_owned();
                 }
-                let rendered = Self::allowed_wikidot_embed_iframe_block(whole)
-                    .unwrap_or_else(|| WIKIDOT_EMBED_NO_MATCH_HTML.to_owned());
+                let rendered = if Self::is_wikidot_embed_script_scheme_iframe(whole) {
+                    String::new()
+                } else {
+                    Self::allowed_wikidot_embed_iframe_block(whole)
+                        .unwrap_or_else(|| WIKIDOT_EMBED_NO_MATCH_HTML.to_owned())
+                };
 
                 let marker =
                     format!("{WIKIDOT_EMBED_IFRAME_SENTINEL_PREFIX}{}X", iframes.len());
@@ -198,6 +202,24 @@ impl RenderService {
         let captures = WIKIDOT_RAW_EMBED_IFRAME_REGEX.captures(block)?;
         let iframe = captures.name("iframe")?.as_str().trim();
         Self::allowed_wikidot_embed_iframe(iframe)
+    }
+
+    fn is_wikidot_embed_script_scheme_iframe(block: &str) -> bool {
+        let Some(captures) = WIKIDOT_RAW_EMBED_IFRAME_REGEX.captures(block) else {
+            return false;
+        };
+        let Some(iframe) = captures.name("iframe") else {
+            return false;
+        };
+        let Some(parsed) = Self::parse_wikidot_html_block_iframe(iframe.as_str().trim())
+        else {
+            return false;
+        };
+        parsed.attribute_value("src").is_some_and(|src| {
+            src.trim_start()
+                .to_ascii_lowercase()
+                .starts_with("javascript:")
+        })
     }
 
     pub(in crate::services::render) fn restore_protected_wikidot_embed_iframes(
@@ -288,7 +310,19 @@ impl RenderService {
             ));
         }
 
-        None
+        Self::allowed_wikidot_embed_http_iframe(iframe)
+    }
+
+    fn allowed_wikidot_embed_http_iframe(iframe: &str) -> Option<String> {
+        let parsed = Self::parse_wikidot_html_block_iframe(iframe)?;
+        if parsed.attribute_count("src") != 1 {
+            return None;
+        }
+        let src = parsed.attribute_value("src")?.trim().to_ascii_lowercase();
+        if !(src.starts_with("https://") || src.starts_with("http://")) {
+            return None;
+        }
+        Some(iframe.to_owned())
     }
 
     fn add_wikidot_interwiki_iframe_loading_lazy(iframe: &str) -> String {
@@ -844,5 +878,74 @@ mod tests {
 
         assert!(localized.contains("/-/wikidot-interwiki/styleFrame.html?priority=1"));
         assert!(!localized.contains("loading="));
+    }
+
+    #[test]
+    fn allows_wdfiles_local_html_embed_iframe_verbatim() {
+        let iframe = r#"<iframe src="https://scp-sandbox-3.wdfiles.com/local--html/demo%3Acountdown-timer/2f51a331ec18aba963d57dd2a1cea2f7065d0298-686842511317953009/scp-sandbox-3.wikidot.com/" allowtransparency="true" class="html-block-iframe" style="height: 3rem"></iframe>"#;
+
+        assert_eq!(
+            RenderService::allowed_wikidot_embed_iframe(iframe),
+            Some(iframe.to_owned()),
+        );
+
+        let mut wikitext = format!("[[embed]]\n{iframe}\n[[/embed]]");
+        let iframes = RenderService::protect_wikidot_embed_iframes(&mut wikitext);
+        assert_eq!(iframes, vec![iframe.to_owned()]);
+        assert_eq!(wikitext, "WIKIJUMPWIKIDOTEMBEDIFRAME0X");
+    }
+
+    #[test]
+    fn allows_plain_http_and_https_embed_iframes() {
+        for iframe in [
+            r#"<iframe src="http://e.com"></iframe>"#,
+            r#"<iframe src="https://example.com/lv06c"></iframe>"#,
+            r#"<iframe src="https://example.com/widget" width="560" height="315" frameborder="0" allowfullscreen></iframe>"#,
+        ] {
+            assert_eq!(
+                RenderService::allowed_wikidot_embed_iframe(iframe),
+                Some(iframe.to_owned()),
+                "{iframe}",
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_embed_iframes_with_non_http_sources_or_unsafe_attributes() {
+        for iframe in [
+            r#"<iframe src="//example.com/widget"></iframe>"#,
+            r#"<iframe src="data:text/html,<b>x</b>"></iframe>"#,
+            r#"<iframe src="javascript:void(0)"></iframe>"#,
+            r#"<iframe src="https://example.com/x" onload="alert(1)"></iframe>"#,
+            r#"<iframe src="https://example.com/x" name="foo"></iframe>"#,
+            r#"<iframe src="https://example.com/x" srcdoc="<b>x</b>"></iframe>"#,
+        ] {
+            assert_eq!(
+                RenderService::allowed_wikidot_embed_iframe(iframe),
+                None,
+                "{iframe}",
+            );
+        }
+    }
+
+    #[test]
+    fn silently_drops_javascript_scheme_embed_iframe() {
+        let mut wikitext = concat!(
+            "[[embed]]\n",
+            r#"<iframe src="javascript:void(0)"></iframe>"#,
+            "\n[[/embed]]",
+        )
+        .to_owned();
+
+        let iframes = RenderService::protect_wikidot_embed_iframes(&mut wikitext);
+        assert_eq!(iframes, vec![String::new()]);
+        assert_eq!(wikitext, "WIKIJUMPWIKIDOTEMBEDIFRAME0X");
+        assert_eq!(
+            RenderService::restore_protected_wikidot_embed_iframes(
+                "<p>WIKIJUMPWIKIDOTEMBEDIFRAME0X</p>".to_owned(),
+                &iframes,
+            ),
+            "<p></p>",
+        );
     }
 }
