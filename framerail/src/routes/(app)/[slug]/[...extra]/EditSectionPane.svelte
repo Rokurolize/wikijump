@@ -210,7 +210,11 @@
           syncLease()
           goto(
             resolveWikidotPageRoute(
-              savedPageRoute(params.slug, result.data.redirectEffective === true)
+              savedPageRoute(
+                params.slug,
+                result.data.redirectEffective === true,
+                params.extra
+              )
             ),
             {
               reset: false
