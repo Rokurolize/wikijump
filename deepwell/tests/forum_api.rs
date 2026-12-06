@@ -160,6 +160,7 @@ async fn public_api_creates_forum_group_category_and_thread() {
             "forum_category_id": category.forum_category_id,
             "title": "Public API Thread",
             "description": "created through forum_thread_create",
+            "ip_address": "127.0.0.1",
         }),
     );
     assert_eq!(thread.title, "Public API Thread");
@@ -218,6 +219,7 @@ async fn public_api_forum_creation_rejects_unauthorized_users() {
             "site_id": site_id,
             "forum_category_id": 123456789,
             "title": "Unauthorized Thread",
+            "ip_address": "127.0.0.1",
         }),
     );
     assert_contains_error!(thread_error, ErrorType::PermissionDenied);
@@ -233,4 +235,48 @@ async fn public_api_forum_creation_rejects_unauthorized_users() {
         }),
     );
     assert_contains_error!(anonymous_error, ErrorType::NotAuthenticated);
+}
+
+#[tokio::test]
+async fn public_api_rejects_thread_creation_in_per_page_discussion_category() {
+    let mut runner = TestRunner::setup().await;
+    let site_id = test_site_id(&runner).await;
+    grant_forum_create(&runner, site_id).await;
+    as_admin(&mut runner, site_id);
+
+    let group = run_endpoint!(
+        runner,
+        forum_group_create,
+        json!({
+            "site_id": site_id,
+            "name": "Per Page Discussion Group",
+            "description": "created for the per-page discussion guard",
+            "visible": true,
+        }),
+    );
+    let category = run_endpoint!(
+        runner,
+        forum_category_create,
+        json!({
+            "site_id": site_id,
+            "forum_group_id": group.forum_group_id,
+            "name": "Per Page Discussions",
+            "description": "threads here belong to their pages",
+            "per_page_discussion": true,
+        }),
+    );
+    assert_eq!(category.per_page_discussion, Some(true));
+
+    let thread_error = run_endpoint_err!(
+        runner,
+        forum_thread_create,
+        json!({
+            "site_id": site_id,
+            "forum_category_id": category.forum_category_id,
+            "title": "Manual Thread",
+            "description": "should be rejected in a per-page discussion category",
+            "ip_address": "127.0.0.1",
+        }),
+    );
+    assert_contains_error!(thread_error, ErrorType::PermissionDenied);
 }
