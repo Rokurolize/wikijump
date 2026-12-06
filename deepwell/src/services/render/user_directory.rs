@@ -946,4 +946,29 @@ mod tests {
         assert!(page_two < page_three && page_three < dots);
         assert!(dots < page_six && page_six < page_seven);
     }
+
+    #[test]
+    fn executable_members_detection_ignores_later_unrelated_closers() {
+        // LV-05-C: the unclosed Members opener is executable even though the
+        // only [[/module]] belongs to a nested ListPages module.
+        let lv05c = concat!(
+            "[[module Members]]\n",
+            "LV05C_MEMBER_INTERVENING\n",
+            "[[collapsible show=\"open\" hide=\"close\"]]\n",
+            "[[module ListPages range=\".\"]]\n",
+            "LV05C_LISTPAGES_BODY\n",
+            "[[/module]]\n",
+            "[[/collapsible]]\n",
+        );
+        assert!(wikitext_has_executable_members_module(lv05c));
+        assert!(wikitext_has_executable_members_module(
+            "[[module Members]]\nunclosed"
+        ));
+        assert!(!wikitext_has_executable_members_module(
+            "[!-- [[module Members]] --]"
+        ));
+        assert!(!wikitext_has_executable_members_module(
+            "[[module MembershipApply]]"
+        ));
+    }
 }

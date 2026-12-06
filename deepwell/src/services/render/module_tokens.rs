@@ -142,8 +142,11 @@ fn scan_module_at<'a>(
         return None;
     };
 
-    let (body, end, blank_body_close_end) =
-        module_body(source, literals, body_start, terminator);
+    let (body, end, blank_body_close_end) = if module_owns_body(name) {
+        module_body(source, literals, body_start, terminator)
+    } else {
+        (None, terminator, None)
+    };
     Some(WikidotSourceModule {
         name,
         head,
@@ -152,6 +155,15 @@ fn scan_module_at<'a>(
         end,
         blank_body_close_end,
     })
+}
+
+/// Whether a module kind's live grammar owns a body and therefore a later
+/// `[[/module]]`. Members renders its list immediately and its opener stands
+/// alone (LV-05-C live capture: the intervening text, the nested ListPages
+/// module and the tail all stay outside it), so it must never pair with a
+/// later unrelated closer.
+fn module_owns_body(name: &str) -> bool {
+    !name.eq_ignore_ascii_case("Members")
 }
 
 /// Finds the first `]]` after an argument-bearing module name whose remaining
@@ -314,12 +326,15 @@ mod tests {
 
     #[test]
     fn block_bodies_are_owned_and_consumed() {
-        let found = tokens("[[module Members]]\nBODY\n[[/module]]\nafter", &["Members"]);
+        let found = tokens(
+            "[[module MailForm]]\nBODY\n[[/module]]\nafter",
+            &["MailForm"],
+        );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].2.as_deref(), Some("BODY\n"));
-        assert_eq!(found[0].4, 35);
+        assert_eq!(found[0].4, 36);
 
-        let blank = tokens("[[module Members]]\n\n[[/module]]", &["Members"]);
+        let blank = tokens("[[module MailForm]]\n\n[[/module]]", &["MailForm"]);
         assert_eq!(blank.len(), 1);
         assert_eq!(blank[0].2, None, "a blank body leaves the closer literal");
     }
@@ -345,6 +360,62 @@ mod tests {
         assert_eq!(found.len(), 2, "{found:?}");
         assert_eq!(found[0].2, None);
         assert_eq!(found[1].1, " group=\"admins\"");
+    }
+
+    #[test]
+    fn members_never_owns_a_later_unrelated_close() {
+        // LV-05-C live capture: the unclosed Members list renders first and
+        // the intervening text, licensebox/collapsible and the nested
+        // ListPages module (with its own closer) stay independent.
+        let source = concat!(
+            "LV05C_BEFORE\n",
+            "[[module Members]]\n",
+            "LV05C_MEMBER_INTERVENING\n",
+            "[[div class=\"licensebox\"]]\n",
+            "[[collapsible show=\"open\" hide=\"close\"]]\n",
+            "LV05C_COLLAPSIBLE_BODY\n",
+            "[[module ListPages range=\".\"]]\n",
+            "LV05C_LISTPAGES_BODY\n",
+            "[[/module]]\n",
+            "LV05C_AFTER_MODULE_CLOSE\n",
+            "[[/collapsible]]\n",
+            "[[/div]]\n",
+            "LV05C_TAIL\n",
+        );
+        let found = tokens(source, &["Members"]);
+        let members = source.find("[[module Members]]").unwrap();
+
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "Members");
+        assert_eq!(found[0].2, None);
+        assert_eq!(found[0].3, members);
+        assert_eq!(found[0].4, members + "[[module Members]]".len());
+    }
+
+    #[test]
+    fn members_stays_standalone_before_a_plain_module_close() {
+        let source = "[[module Members]]\nintervening\n[[/module]]\ntail";
+        let found = tokens(source, &["Members"]);
+        let members = source.find("[[module Members]]").unwrap();
+
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].2, None);
+        assert_eq!(found[0].4, members + "[[module Members]]".len());
+        assert!(found[0].4 < source.find("[[/module]]").unwrap());
+    }
+
+    #[test]
+    fn body_ownership_is_module_kind_specific() {
+        let source = "[[module MailForm]]\nBODY\n[[/module]]\ntail";
+        let found = tokens(source, &["MailForm"]);
+
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].2.as_deref(), Some("BODY\n"));
+        assert_eq!(
+            found[0].4,
+            source.find("[[/module]]").unwrap() + "[[/module]]".len(),
+        );
+        assert!(found[0].4 < source.find("tail").unwrap());
     }
 
     #[test]
