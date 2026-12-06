@@ -24,7 +24,10 @@
     isImportedWikidotView,
     shouldUseWikidotLicenseHtml
   } from "$lib/wikidot/wikidot-footer"
-  import { resolveNativeFooterLinks } from "$lib/platform-footer-links"
+  import {
+    resolveNativeFooterLinks,
+    type NativeFooterDestinationKey
+  } from "$lib/platform-footer-links"
   import {
     PAGE_LAYOUT_CONTEXT_KEY,
     type PageLayoutContext
@@ -135,8 +138,13 @@
   const nativeFooterLinks = $derived(
     resolveNativeFooterLinks(viewData?.native_footer_destinations)
   )
-  const SIGMA_FOOTER_ORDER = ["docs", "terms-conditions", "privacy", "security"]
-  const nativeFooterHref = (key: string) =>
+  const SIGMA_FOOTER_ORDER: readonly NativeFooterDestinationKey[] = [
+    "docs",
+    "terms-conditions",
+    "privacy",
+    "security"
+  ]
+  const nativeFooterHref = (key: NativeFooterDestinationKey) =>
     nativeFooterLinks.find((link) => link.key === key)?.href
   const wikidotLoginLabels = $derived(buildWikidotLoginLabels(wikidotLocale))
   const wikidotAccountLabels = $derived(buildWikidotAccountLabels(wikidotLocale))

@@ -7,6 +7,13 @@ export const NATIVE_FOOTER_DESTINATION_KEYS = Object.freeze([
   "security"
 ] as const)
 
+export type NativeFooterDestinationKey = (typeof NATIVE_FOOTER_DESTINATION_KEYS)[number]
+
+export interface NativeFooterLink {
+  key: NativeFooterDestinationKey
+  href: string
+}
+
 export const NATIVE_FOOTER_DESTINATION_ENVIRONMENT_VARIABLES = Object.freeze({
   "terms-conditions": "PUBLIC_WIKIJUMP_FOOTER_TERMS_CONDITIONS_URL",
   privacy: "PUBLIC_WIKIJUMP_FOOTER_PRIVACY_URL",
@@ -53,7 +60,7 @@ export const normalizePlatformFooterDestination = (
 
 export const resolveNativeFooterLinks = (
   configured?: Record<string, string | null | undefined> | null
-): readonly { key: string; href: string }[] =>
+): readonly NativeFooterLink[] =>
   NATIVE_FOOTER_DESTINATION_KEYS.map((key) => ({
     key,
     href:
