@@ -3047,7 +3047,7 @@ async fn user_noredirect_preference_suppresses_redirect_without_per_save_option(
     assert!(body.contains(TARGET_SLUG));
 
     let (redirect_page, effective, _, no_redirect) =
-        view!("noredirect/false", &session_token);
+        view!("noredirect/0", &session_token);
     assert_eq!(
         redirect_page.as_deref(),
         Some(format!("/{TARGET_SLUG}").as_str())
