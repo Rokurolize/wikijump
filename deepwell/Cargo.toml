@@ -128,16 +128,34 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
-# Test runs render large documents and hash passwords; unoptimized
-# dependencies (ftml, argon2) dominate the integration suite.
-opt-level = 3
+opt-level = 0
 
 [profile.dev.package.deepwell]
-opt-level = 1
+opt-level = 0
+
+# Test runs render large documents and hash passwords; keep the hot
+# CPU/parser/crypto crates optimized while the rest of the dependency graph
+# stays cheap to compile.
+[profile.dev.package.ftml]
+opt-level = 3
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.regex]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
 
 # Procedural macros run while the compiler works, never while the tests run,
-# so the optimisation level above buys nothing at test time and only costs
-# build time. These packages are the exceptions to the wildcard.
+# so optimizing them buys nothing at test time and only costs build time.
 [profile.dev.package.askama_macros]
 opt-level = 0
 
