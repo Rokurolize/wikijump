@@ -13,6 +13,7 @@
   import { classifyEditLeaseSaveError } from "$lib/wikidot/wikidot-edit-lease.js"
   import { canceledPageRoute, savedPageRoute } from "$lib/wikidot/page-save-navigation"
   import { defaultPageTitleFromSlug } from "$lib/wikidot/wikidot-page-title"
+  import { formatPageSourceLength } from "$lib/wikidot/editor-source-length"
   import { superForm } from "sveltekit-superforms"
   import { onDestroy, onMount, untrack } from "svelte"
 
@@ -700,6 +701,9 @@
             type="submit"
             value={data.internationalization?.save}
           />
+          <span class="editor-source-length" data-editor-source-length>
+            {formatPageSourceLength($form.wikitext ?? "")}
+          </span>
         </div>
       {:else}
         <div class="action-row editor-actions">
@@ -713,6 +717,9 @@
           <button class="action-button editor-button button-save clickable" type="submit">
             {data.internationalization?.save}
           </button>
+          <span class="editor-source-length" data-editor-source-length>
+            {formatPageSourceLength($form.wikitext ?? "")}
+          </span>
         </div>
       {/if}
     </form>
@@ -788,6 +795,15 @@
   .filter-override-hint {
     margin: 0.25em 0 0;
     font-size: 0.875em;
+  }
+
+  .editor-source-length {
+    align-self: center;
+    margin-left: 0.25em;
+    font-size: 0.875em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    opacity: 0.75;
   }
 
   .editor {
