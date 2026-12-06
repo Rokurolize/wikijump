@@ -151,6 +151,74 @@ test("CLI passes a clean source change", (t) => {
   assert.match(result.stdout, /agent text policy: ok/u)
 })
 
+function bulkWikidotLines() {
+  const lines = ["# seed"]
+  for (let index = 0; index < 900; index += 1) lines.push(`[[module Rate]] [[include component:x]] [[div]] ${"x".repeat(40)}`)
+  return lines
+}
+
+function commitAll(directory, message) {
+  execFileSync("git", ["add", "-A"], { cwd: directory })
+  execFileSync("git", ["commit", "-q", "-m", message], { cwd: directory })
+}
+
+test("name-status parser consumes both paths of rename rows", () => {
+  const rows = parseNameStatus("R100\0old/name.rs\0new/name.rs\0M\0docs/contributing.md\0")
+  assert.deepEqual(rows, [
+    { status: "R", path: "new/name.rs" },
+    { status: "M", path: "docs/contributing.md" },
+  ])
+})
+
+test("CLI passes a pure rename of a file with bulk Wikidot-shaped content", (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "agent-text-policy-rename-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  execFileSync("git", ["init", "-q"], { cwd: directory })
+  writeFileSync(path.join(directory, "seed.txt"), "seed\n")
+  writeFileSync(path.join(directory, "fixture.rs"), `${bulkWikidotLines().join("\n")}\n`)
+  commitAll(directory, "seed")
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: directory, encoding: "utf8" }).trim()
+  execFileSync("git", ["mv", "fixture.rs", "relocated.rs"], { cwd: directory })
+  commitAll(directory, "relocate fixture")
+  const result = spawnSync(process.execPath, [script, "--base", base], { cwd: directory, encoding: "utf8" })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /agent text policy: ok/u)
+})
+
+test("CLI scans added delta lines of a renamed and edited file", (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "agent-text-policy-rename-edit-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  execFileSync("git", ["init", "-q"], { cwd: directory })
+  writeFileSync(path.join(directory, "seed.txt"), "seed\n")
+  writeFileSync(path.join(directory, "fixture.rs"), `${bulkWikidotLines().join("\n")}\n`)
+  commitAll(directory, "seed")
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: directory, encoding: "utf8" }).trim()
+  execFileSync("git", ["mv", "fixture.rs", "relocated.rs"], { cwd: directory })
+  execFileSync("git", ["commit", "-q", "-m", "relocate fixture"], { cwd: directory })
+  const relocated = path.join(directory, "relocated.rs")
+  writeFileSync(relocated, `${readFileSync(relocated, "utf8")}// Step 1: freshly added narration\n`)
+  commitAll(directory, "edit relocated fixture")
+  const result = spawnSync(process.execPath, [script, "--base", base], { cwd: directory, encoding: "utf8" })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /relocated\.rs:\d+: step or phase narration is not kept/u)
+})
+
+test("CLI diff parser does not treat added wikidot heading lines as file headers", () => {
+  const files = parseDiff([
+    "diff --git a/fixture.rs b/fixture.rs",
+    "--- a/fixture.rs",
+    "+++ b/fixture.rs",
+    "@@ -1,1 +1,3 @@",
+    " existing",
+    "+++ タブビューのリセット",
+    "++ レベル2見出し",
+    "",
+  ].join("\n"))
+  assert.equal(files.length, 1)
+  assert.equal(files[0].path, "fixture.rs")
+  assert.deepEqual(files[0].hunks[0].map((row) => row.line), ["existing", "++ タブビューのリセット", "+ レベル2見出し"])
+})
+
 test("the policy is wired into preflight and every pull request", () => {
   const preflight = readFileSync(path.join(root, "scripts/preflight.sh"), "utf8")
   assert.match(preflight, /check-agent-text\.mjs --base "\$\{MERGE_BASE\}" --worktree/u)
