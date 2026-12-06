@@ -64,22 +64,6 @@ export async function pageFileList(
   )
 }
 
-export async function pageFileGet(
-  siteId: number,
-  pageId: number,
-  userId: number,
-  fileId: number,
-  data: boolean
-): Promise<Nullable<PageFile>> {
-  return await client.request("file_get", {
-    site_id: siteId,
-    page_id: pageId,
-    user_id: userId,
-    file: fileId,
-    data
-  })
-}
-
 interface PageFileCreate {
   file_id: number
   file_revision_id: number
@@ -425,25 +409,6 @@ export async function pageFileRollback(
       ipAddress,
       bypassFilter
     }),
-    requestContext
-  )
-}
-
-export async function pageFileRevision(
-  siteId: number,
-  pageId: Optional<number>,
-  fileId: number,
-  revisionNumber: Optional<number>,
-  requestContext: RequestContext
-): Promise<Nullable<FileRevisionModel>> {
-  return client.request(
-    "file_revision_get",
-    {
-      site_id: siteId,
-      page_id: pageId,
-      file_id: fileId,
-      revision_number: revisionNumber ?? defaults.page.history.revisionNumber
-    },
     requestContext
   )
 }
