@@ -17,7 +17,7 @@ name: PR checks
 #   formal-model covered paths               install/local/formal/*/check.sh, plus mutations for formal inputs
 #   .github/**, scripts/**                 node --test .github/tests/ (policy suite)
 #   every pull request                     agent text policy on the diff, PR body, and commit prose
-#   locales/**                             cargo fmt --check (validator runs nightly)
+#   locales/**                             cargo fmt --check + the locale validator
 #
 # Clippy is release-tier validation (preflight --final / Standing
 # promotion / ftml pin bump), not per-PR duplication.
@@ -327,6 +327,9 @@ jobs:
             .github/tests/compat-check-selection.test.mjs \
             .github/tests/wikidot-spec-corpus.test.mjs
 
-      - name: Locales formatting
+      - name: Locales formatting and validation
         if: steps.plan.outputs.locales == '1'
-        run: cargo fmt --manifest-path locales/validator/Cargo.toml --check
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path locales/validator/Cargo.toml --check
+          cargo run --manifest-path locales/validator/Cargo.toml --locked
