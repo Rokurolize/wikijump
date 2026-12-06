@@ -202,10 +202,13 @@ async fn stored_body_fast_path_serves_static_and_self_listpages_includes_and_inv
         site_id,
         &wrapper_slug,
         "License Wrapper",
-        &format!(concat!(
-            "[",
-            "[include {backend_slug}\n|author={{$author}}\n|author=%%created_by%%]]"
-        )),
+        &format!(
+            concat!(
+                "[",
+                "[include {backend_slug}\n|author={{$author}}\n|author=%%created_by%%]]"
+            ),
+            backend_slug = backend_slug,
+        ),
         SYSTEM_USER_ID,
     )
     .await;
@@ -217,8 +220,12 @@ async fn stored_body_fast_path_serves_static_and_self_listpages_includes_and_inv
         &article_slug,
         "Static Include Article",
         &format!(
-            "Article body.\n\n{}",
-            concat!("[", "[include {wrapper_slug} | author=Moto42]]")
+            concat!(
+                "Article body.\n\n",
+                "[",
+                "[include {wrapper_slug} | author=Moto42]]"
+            ),
+            wrapper_slug = wrapper_slug,
         ),
         SYSTEM_USER_ID,
     )
@@ -270,7 +277,8 @@ async fn stored_body_fast_path_serves_static_and_self_listpages_includes_and_inv
             user_id: SYSTEM_USER_ID,
             body: EditPageBody {
                 wikitext: Maybe::Set(format!(
-                    concat!("[", "[div class=\"licensebox\"]]\n{updated_marker}\n", "[", "[module listpages range=\".\"]]\n> \"%%title_linked%%\" by {{$author}}\n[[/module]]\n[[/div]]")
+                    concat!("[", "[div class=\"licensebox\"]]\n{updated_marker}\n", "[", "[module listpages range=\".\"]]\n> \"%%title_linked%%\" by {{$author}}\n[[/module]]\n[[/div]]"),
+                    updated_marker = updated_marker,
                 )),
                 ..Default::default()
             },
@@ -331,10 +339,10 @@ async fn stored_body_fast_path_rejects_dynamic_and_visibility_sensitive_includes
         site_id,
         &logged_out_comp,
         "LoggedOut Component",
-        &format!(concat!(
-            "[",
-            "[module LoggedOut]]\n{logged_out_marker}\n[[/module]]"
-        )),
+        &format!(
+            concat!("[", "[module LoggedOut]]\n{logged_out_marker}\n[[/module]]"),
+            logged_out_marker = logged_out_marker,
+        ),
         SYSTEM_USER_ID,
     )
     .await;
@@ -345,7 +353,10 @@ async fn stored_body_fast_path_rejects_dynamic_and_visibility_sensitive_includes
         site_id,
         &logged_out_holder,
         "LoggedOut Holder",
-        &format!(concat!("[", "[include {logged_out_comp}]]")),
+        &format!(
+            concat!("[", "[include {logged_out_comp}]]"),
+            logged_out_comp = logged_out_comp,
+        ),
         SYSTEM_USER_ID,
     )
     .await;
