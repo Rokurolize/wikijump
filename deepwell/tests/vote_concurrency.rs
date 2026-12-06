@@ -29,6 +29,9 @@ use deepwell::constants::SYSTEM_USER_ID;
 use deepwell::license::License;
 use deepwell::models::audit_log::{self, Entity as AuditLog};
 use deepwell::models::known_user::Entity as KnownUserTable;
+use deepwell::models::moderation_review_item::{
+    self, Entity as ModerationReviewItemTable,
+};
 use deepwell::models::page::{self, Entity as PageTable};
 use deepwell::models::page_category::{self, Entity as PageCategory};
 use deepwell::models::page_revision::{self, Entity as PageRevisionTable};
@@ -39,6 +42,7 @@ use deepwell::models::role_permission::{self, Entity as RolePermissionTable};
 use deepwell::models::session::{self, Entity as SessionTable};
 use deepwell::models::site::Entity as SiteTable;
 use deepwell::models::user::Entity as UserTable;
+use deepwell::models::vandalism_score::{self, Entity as VandalismScoreTable};
 use deepwell::services::ServiceContext;
 use deepwell::services::category::CategoryService;
 use deepwell::services::job::JOB_QUEUE_NAME;
@@ -336,6 +340,16 @@ impl VoteContentionFixture {
             .exec(&transaction)
             .await
             .expect("owned vote contention votes should be removed");
+        ModerationReviewItemTable::delete_many()
+            .filter(moderation_review_item::Column::SiteId.eq(self.site_id))
+            .exec(&transaction)
+            .await
+            .expect("owned vote contention review items should be removed");
+        VandalismScoreTable::delete_many()
+            .filter(vandalism_score::Column::PageId.eq(self.page_id))
+            .exec(&transaction)
+            .await
+            .expect("owned vote contention vandalism scores should be removed");
         let owned_page = PageTable::find_by_id(self.page_id)
             .one(&transaction)
             .await

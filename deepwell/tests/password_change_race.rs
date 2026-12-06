@@ -18,6 +18,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod common;
+
 use cuid2::cuid;
 use deepwell::api::{ServerState, build_server_at, build_server_state_without_workers};
 use deepwell::config::{Config, Secrets};
