@@ -23,8 +23,8 @@ for image in caddy:alpine python:3-alpine; do
 done
 
 for fixture in \
-  "$repo_root/deepwell/shell/tests/caddy/Caddyfile.basic_local" \
-  "$repo_root/deepwell/shell/tests/caddy/Caddyfile.basic_localdev"; do
+  "$repo_root/deepwell/src/services/caddy/testdata/Caddyfile.basic_local" \
+  "$repo_root/deepwell/src/services/caddy/testdata/Caddyfile.basic_localdev"; do
   docker run --pull=never --rm -v "$fixture:/etc/caddy/Caddyfile:ro" caddy:alpine \
     caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1
   docker run --pull=never --rm -v "$fixture:/etc/caddy/Caddyfile:ro" caddy:alpine \
