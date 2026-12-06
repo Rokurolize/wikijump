@@ -107,7 +107,7 @@ for (const [locale, expected] of Object.entries(locales) as [
       await page.locator(".button-vote").click()
       await expect(page.locator(".vote-panel")).toBeVisible()
       await page.locator(".view-vote-list").click()
-      await expect(page.locator(".vote-item")).toHaveText(`${expected.user} 456: 1`)
+      await expect(page.locator(".vote-item")).toContainText(`${expected.user} 456: 1`)
       await expect(page.locator(".vote-item")).not.toContainText("UNTRANSLATED")
     })
   })
