@@ -54,7 +54,7 @@ use deepwell::models::user_role;
 use deepwell::models::wikidot_user;
 use deepwell::services::SessionService;
 use deepwell::services::page::{CreatePage, PageService};
-use deepwell::services::site::{CreateSite, SiteService};
+use deepwell::services::site::{BootstrapNewSite, CreateSite, SiteService};
 use deepwell::services::user::{CreateUser, UserService};
 use deepwell::types::{Action, Permission, Reference, RelationType, Resource, UserType};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
@@ -449,6 +449,17 @@ impl RoleFixture {
         )
         .await
         .expect("Failed to create test site");
+
+        SiteService::bootstrap_site(
+            runner.context(),
+            BootstrapNewSite {
+                site_id: site.site_id,
+                creator_user_id: None,
+                ip_address: common::IP_ADDRESS,
+            },
+        )
+        .await
+        .expect("Failed to bootstrap test site");
 
         let user_id = create_test_user(runner, n, "actor").await;
         let target_user_id = create_test_user(runner, n, "target").await;

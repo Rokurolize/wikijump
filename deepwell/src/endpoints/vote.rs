@@ -132,7 +132,15 @@ async fn ensure_actor_can_rate(
         )
         .into());
     }
-    if PageLockService::active_lock_exists(ctx, page.page_id).await? {
+    let lock_bypass = PageLockService::can_user_bypass_lock(
+        ctx,
+        page.site_id,
+        page.page_id,
+        Some(page.page_category_id),
+        actor_user_id,
+    )
+    .await?;
+    if lock_bypass.lock_present && !lock_bypass.can_edit {
         return Err(Error::new(
             "page rating is unavailable while the page is locked",
             ErrorType::PermissionDenied,

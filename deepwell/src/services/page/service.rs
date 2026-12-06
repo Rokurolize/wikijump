@@ -1039,7 +1039,7 @@ WHERE page.site_id = $1
                          edit lock {} took its base at revision ID {:?}",
                         lease.lock_id, row.base_revision_id,
                     ),
-                    ErrorType::NotLatestRevisionId,
+                    ErrorType::PageEditLockConflict,
                 ));
             }
 
@@ -1125,7 +1125,7 @@ WHERE page.site_id = $1
                      edit lock {} took its base at revision ID {:?}",
                     lease.lock_id, base_revision_id,
                 ),
-                ErrorType::NotLatestRevisionId,
+                ErrorType::PageEditLockConflict,
             ));
         }
 
@@ -1342,6 +1342,69 @@ WHERE page.site_id = $1
             .or_raise(make_error)
     }
 
+    async fn check_move_base_after_lock(
+        ctx: &ServiceContext<'_>,
+        page_id: i64,
+        locked_latest_revision_id: Option<i64>,
+        presented_revision_id: i64,
+    ) -> Result<()> {
+        if locked_latest_revision_id == Some(presented_revision_id) {
+            return Ok(());
+        }
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to revalidate move base revision ID {presented_revision_id} for page ID {page_id}"
+                ),
+                ErrorType::PageRevision,
+            )
+        };
+        let base = PageRevisionService::get_direct_optional(ctx, presented_revision_id)
+            .await
+            .or_raise(make_error)?;
+        let Some(base) = base else {
+            return check_last_revision(
+                None,
+                locked_latest_revision_id,
+                presented_revision_id,
+            );
+        };
+        if base.page_id != page_id {
+            return check_last_revision(
+                None,
+                locked_latest_revision_id,
+                presented_revision_id,
+            );
+        }
+        let intervening = PageRevision::find()
+            .filter(page_revision::Column::PageId.eq(page_id))
+            .filter(page_revision::Column::RevisionNumber.gt(base.revision_number))
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+        let incompatible = intervening.iter().any(|revision| {
+            matches!(
+                revision.revision_type,
+                PageRevisionType::Move
+                    | PageRevisionType::Delete
+                    | PageRevisionType::Undelete
+            ) || revision
+                .changes
+                .iter()
+                .any(|change| change == PageRevisionChange::Slug.database_value())
+        });
+        if incompatible {
+            return check_last_revision(
+                None,
+                locked_latest_revision_id,
+                presented_revision_id,
+            );
+        }
+
+        Ok(())
+    }
+
     pub async fn r#move(
         ctx: &ServiceContext<'_>,
         MovePage {
@@ -1390,8 +1453,14 @@ WHERE page.site_id = $1
         };
         let old_slug = locked_page.slug.clone();
 
-        check_last_revision(None, locked_page.latest_revision_id, last_revision_id)
-            .or_raise(make_error)?;
+        Self::check_move_base_after_lock(
+            ctx,
+            page_id,
+            locked_page.latest_revision_id,
+            last_revision_id,
+        )
+        .await
+        .or_raise(make_error)?;
 
         PageLockService::require_write_allowed_for_page(ctx, &locked_page, user_id)
             .await?;

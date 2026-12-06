@@ -78,7 +78,8 @@ fn register_json(n: u64, i: u64, ip_address: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn registration_burst_from_one_ip_is_capped() {
-    let runner = TestRunner::setup().await;
+    let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
     let n = next_n();
     let ip_address = "198.51.100.23";
 

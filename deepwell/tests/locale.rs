@@ -230,7 +230,7 @@ async fn translate_strings() {
             },
         }),
     );
-    assert_str_eq!(output["license"], Some("License"));
+    assert_str_eq!(output["license"], Some("ライセンス"));
 
     let output = run_endpoint!(
         runner,

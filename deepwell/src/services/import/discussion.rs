@@ -620,6 +620,7 @@ impl ImportService {
                     revision_time,
                 )
                 .await?;
+                TextService::flush_deferred(ctx).await?;
                 let revision = forum_post_revision::ActiveModel {
                     forum_post_id: Set(post.forum_post_id),
                     forum_thread_id: Set(source.thread.id),

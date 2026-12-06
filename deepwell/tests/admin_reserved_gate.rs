@@ -160,6 +160,7 @@ async fn get_or_create_admin_page(runner: &TestRunner, site_id: i64) -> i64 {
 async fn edit_lock_rows(runner: &TestRunner, page_id: i64) -> Vec<PageEditLockModel> {
     PageEditLock::find()
         .filter(page_edit_lock::Column::PageId.eq(page_id))
+        .filter(page_edit_lock::Column::ExpiresAt.ne(time::OffsetDateTime::UNIX_EPOCH))
         .all(runner.context().transaction())
         .await
         .expect("edit lock row query should run")

@@ -5164,6 +5164,7 @@ async fn forum_post_create_requires_page_view_on_page_bound_threads() {
             "wikitext": "blind write into a private discussion",
             "guest_name": "Blind Guest",
             "guest_email_md5": "84991830db6f52c0a36a85d452311203",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
     assert_contains_error!(denied, ErrorType::PermissionDenied);
@@ -5179,6 +5180,7 @@ async fn forum_post_create_requires_page_view_on_page_bound_threads() {
             "wikitext": "guest post in the open thread",
             "guest_name": "Open Guest",
             "guest_email_md5": "84991830db6f52c0a36a85d452311203",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
 

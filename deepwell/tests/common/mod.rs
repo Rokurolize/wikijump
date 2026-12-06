@@ -41,7 +41,7 @@ use deepwell::services::page_edit_lock::AcquirePageEditLock;
 use deepwell::services::user::{
     CreateUser, CreateUserOutput, UpdateUserBody, UserService,
 };
-use deepwell::services::{PageEditLockService, ServiceContext};
+use deepwell::services::{PageEditLockService, RequestContext, ServiceContext};
 use deepwell::types::{Maybe, PageEditLockMode, Reference, UserType};
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -85,6 +85,23 @@ pub async fn acquire_page_edit_lease(
 
 #[allow(dead_code)]
 pub const IP_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 10));
+
+#[allow(dead_code)]
+pub async fn allow_registration_without_challenge(runner: &mut TestRunner) {
+    runner.set_request_context(RequestContext {
+        user_id: Some(deepwell::constants::ADMIN_USER_ID),
+        ..Default::default()
+    });
+    run_endpoint!(
+        runner,
+        platform_setting_update,
+        serde_json::json!({
+            "registration_challenge_required": false,
+            "ip_address": IP_ADDRESS,
+        }),
+    );
+    runner.set_request_context(RequestContext::default());
+}
 
 #[allow(dead_code)]
 pub async fn verify_fixture_user_email_in_context(

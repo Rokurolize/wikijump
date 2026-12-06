@@ -2665,13 +2665,11 @@ async fn normal_page_create_allocates_category_numbers_without_consuming_conflic
         }),
     );
     assert_contains_error!(error, ErrorType::PageExists);
-    let after_conflict = CategoryService::get(
-        runner.context(),
-        site.site_id,
-        Reference::Id(category.category_id),
-    )
-    .await
-    .expect("issue category should remain available");
+    let after_conflict = PageCategoryTable::find_by_id(category.category_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("issue category lookup should succeed")
+        .expect("issue category should remain available");
     assert_eq!(after_conflict.autonumber_next, 2);
 }
 
@@ -4113,12 +4111,20 @@ async fn article_view_uses_category_license_and_site_fallback() {
         .await
         .expect("category lookup should not fail")
         .expect("created category should exist");
-    let mut category = category.into_active_model();
-    category.license = Set(Some(License::CcBy30.to_string()));
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("category license update should succeed");
+    let category = CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            license: Maybe::Set(Some(License::CcBy30.to_string())),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("category license update should succeed");
 
     let explicit = run_endpoint!(
         runner,
@@ -4141,14 +4147,23 @@ async fn article_view_uses_category_license_and_site_fallback() {
         .await
         .expect("category lookup should not fail")
         .expect("created category should exist");
-    let mut category = category.into_active_model();
-    category.license = Set(Some(String::from("other")));
-    category.license_other =
-        Set(Some(String::from("Codex %%year%% <strong>Strong</strong>")));
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("custom category license update should succeed");
+    let category = CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            license: Maybe::Set(Some(String::from("other"))),
+            license_other: Maybe::Set(Some(String::from(
+                "Codex %%year%% <strong>Strong</strong>",
+            ))),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("custom category license update should succeed");
 
     let custom = run_endpoint!(
         runner,
@@ -4173,13 +4188,21 @@ async fn article_view_uses_category_license_and_site_fallback() {
         .await
         .expect("category lookup should not fail")
         .expect("created category should exist");
-    let mut category = category.into_active_model();
-    category.license = Set(None);
-    category.license_other = Set(None);
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("category inheritance update should succeed");
+    CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            license: Maybe::Set(None),
+            license_other: Maybe::Set(None),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("category inheritance update should succeed");
 
     let inherited = run_endpoint!(
         runner,
@@ -4272,12 +4295,20 @@ async fn article_view_uses_effective_page_discussion_policy_and_stored_nesting()
     )
     .await
     .expect("default category should exist");
-    let mut default_category = default_category.into_active_model();
-    default_category.per_page_discussion = Set(Some(true));
-    default_category
-        .update(runner.context().transaction())
-        .await
-        .expect("default discussion policy should update");
+    let default_category = CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(default_category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            per_page_discussion: Maybe::Set(Some(true)),
+            ..Default::default()
+        },
+        Some(default_category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("default discussion policy should update");
 
     let inherited = run_endpoint!(
         runner,
@@ -4302,12 +4333,20 @@ async fn article_view_uses_effective_page_discussion_policy_and_stored_nesting()
         .await
         .expect("category lookup should not fail")
         .expect("page category should exist");
-    let mut category = category.into_active_model();
-    category.per_page_discussion = Set(Some(false));
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("category discussion override should update");
+    CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            per_page_discussion: Maybe::Set(Some(false)),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("category discussion override should update");
 
     let disabled = run_endpoint!(
         runner,
@@ -18917,12 +18956,22 @@ async fn page_who_rated_checks_view_and_visible_rating_policy_before_votes() {
         .await
         .expect("WhoRated category lookup should succeed")
         .expect("WhoRated category should exist");
-    let mut category = category.into_active_model();
-    category.rating_visibility = Set(Some("anonymous".to_owned()));
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("WhoRated category visibility should update");
+    CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            rating_visibility: Maybe::Set(Some(
+                deepwell::services::settings::PageRatingVisibility::Anonymous,
+            )),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("WhoRated category visibility should update");
 
     runner.set_request_context(RequestContext::default());
     let hidden = run_endpoint_err!(
@@ -20476,6 +20525,7 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
             "wikitext": "denied guest Gravatar body",
             "guest_name": "Denied Guest",
             "guest_email_md5": "84991830db6f52c0a36a85d452311203",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
     assert_contains_error!(denied, ErrorType::PermissionDenied);
@@ -20519,6 +20569,7 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
             "wikitext": "guest Gravatar body",
             "guest_name": "Guest Name",
             "guest_email_md5": "84991830db6f52c0a36a85d452311203",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
 
@@ -32063,7 +32114,7 @@ async fn wikidot_site_changes_feed_is_bounded_newest_first_and_hides_private_pag
     .expect("public site changes feed should be viewable");
 
     assert_eq!(feed.site_name, site.site.name);
-    assert_eq!(feed.items.len(), 20);
+    assert_eq!(feed.items.len(), 30);
     assert!(
         feed.items
             .windows(2)
