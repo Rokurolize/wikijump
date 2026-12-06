@@ -2,7 +2,7 @@ import { SvelteSet } from "svelte/reactivity"
 import { timeout } from "$lib/util/timeout"
 
 interface Toast {
-  type: "success" | "danger" | "warning" | "info"
+  type: "success" | "danger" | "warning" | "info" | "error"
   message: string
   remove: () => void
 }
@@ -14,7 +14,7 @@ class ToastStore {
 export const toasts = new ToastStore()
 
 export function toast(
-  type: "success" | "danger" | "warning" | "info",
+  type: "success" | "danger" | "warning" | "info" | "error",
   message: string,
   time = 5000
 ) {

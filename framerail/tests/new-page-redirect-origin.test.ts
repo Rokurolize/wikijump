@@ -18,7 +18,7 @@ const makeRoot = (): WikidotNewPageRoot =>
 
 test("NewPage redirects keep documented relative routes on the current origin", () => {
   const root = makeRoot()
-  const helper = installWikidotNewPageHelper(root)
+  const helper = installWikidotNewPageHelper(root, () => {})
 
   helper.callbacks.create({ status: "ok", goToUrl: "run-owned:new-page" })
 
@@ -28,7 +28,7 @@ test("NewPage redirects keep documented relative routes on the current origin", 
 test("NewPage goTo responses cannot navigate off-origin via slash or backslash", () => {
   for (const goToUrl of ["//attacker.example/path", "\\\\attacker.example/path"]) {
     const root = makeRoot()
-    const helper = installWikidotNewPageHelper(root)
+    const helper = installWikidotNewPageHelper(root, () => {})
     const originalUrl = root.location.href
 
     helper.callbacks.create({ status: "ok", goToUrl })
@@ -43,14 +43,14 @@ test("NewPage goTo responses cannot navigate off-origin via slash or backslash",
 
 test("NewPage edit routing rejects an off-origin unixName without rewriting valid routes", () => {
   const attackerRoot = makeRoot()
-  installWikidotNewPageHelper(attackerRoot).callbacks.create({
+  installWikidotNewPageHelper(attackerRoot, () => {}).callbacks.create({
     status: "ok",
     unixName: "//attacker.example"
   })
   assert.equal(attackerRoot.location.href, "https://wiki.example.test/source-page")
 
   const validRoot = makeRoot()
-  installWikidotNewPageHelper(validRoot).callbacks.create({
+  installWikidotNewPageHelper(validRoot, () => {}).callbacks.create({
     status: "ok",
     unixName: "run-owned:page",
     templateId: "17",

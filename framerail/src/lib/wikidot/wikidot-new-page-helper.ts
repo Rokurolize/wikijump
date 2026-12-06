@@ -14,6 +14,8 @@ export type NewPageHelperModule = {
   callbacks: Record<string, (data: NewPageHelperResponse) => void>
 }
 
+export type NewPageErrorNotifier = (message: string) => void
+
 export type WikidotNewPageRoot = Window &
   typeof globalThis & {
     WIKIDOT?: {
@@ -116,11 +118,11 @@ const redirectFromNewPageResponse = (
 }
 
 const handleNewPageError = (
-  root: WikidotNewPageRoot,
-  data: NewPageHelperResponse
+  data: NewPageHelperResponse,
+  notifyError: NewPageErrorNotifier
 ): void => {
   const message = data.message || data.status || "NewPage request failed"
-  root.alert(message)
+  notifyError(message)
 }
 
 const isNewPageHelperForm = (form: HTMLFormElement) => {
@@ -131,7 +133,8 @@ const isNewPageHelperForm = (form: HTMLFormElement) => {
 }
 
 export const installWikidotNewPageHelper = (
-  root: WikidotNewPageRoot = globalThis as WikidotNewPageRoot
+  root: WikidotNewPageRoot,
+  notifyError: NewPageErrorNotifier
 ) => {
   const helper = ensureWikidotNamespace(root)
   helper.listeners ??= {}
@@ -139,7 +142,7 @@ export const installWikidotNewPageHelper = (
 
   helper.callbacks.create = (data) => {
     if (data?.status !== "ok") {
-      handleNewPageError(root, data ?? {})
+      handleNewPageError(data ?? {}, notifyError)
       return
     }
     redirectFromNewPageResponse(root, data)
@@ -154,7 +157,7 @@ export const installWikidotNewPageHelper = (
 
     const templateSelect = form.querySelector("select[name='template']")
     if (templateSelect instanceof HTMLSelectElement && templateSelect.value === "") {
-      root.alert("Please select a template.")
+      notifyError("Please select a template.")
       return false
     }
 
@@ -169,7 +172,7 @@ export const installWikidotNewPageHelper = (
       .then((response) => response.json())
       .then((data) => helper.callbacks.create(data))
       .catch(() => {
-        root.alert("NewPage request failed")
+        notifyError("NewPage request failed")
       })
 
     return false

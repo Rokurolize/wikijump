@@ -9,7 +9,7 @@
   import SigmaEsque from "$lib/sigma-esque/sigma-esque.svelte"
   import Wikidot from "$lib/sigma-esque/wikidot.svelte"
   import ErrorPopup from "$lib/popup/error.svelte"
-  import { toasts } from "$lib/component/scripts/toasts.svelte"
+  import { toast, toasts } from "$lib/component/scripts/toasts.svelte"
 
   import { page } from "$app/state"
   import { onMount, setContext } from "svelte"
@@ -290,7 +290,7 @@
       }
     })
     installWikidotCategories(window)
-    installWikidotNewPageHelper(window)
+    installWikidotNewPageHelper(window, (message) => toast("error", message))
     const uninstallHovertips = isImportedWikidotLayout
       ? installWikidotHovertips(document)
       : () => {}
