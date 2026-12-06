@@ -71,36 +71,3 @@ export interface FocusOpts {
   focus?: () => void
   blur?: () => void
 }
-
-export class FocusObserver {
-  private focused = false
-
-  constructor(
-    private target: HTMLElement,
-    private opts: FocusOpts
-  ) {
-    target.addEventListener("focusin", this.focusin)
-    target.addEventListener("focusout", this.focusout)
-  }
-
-  private focusin = (evt: FocusEvent) => {
-    if (this.focused && this.target.contains(evt.target as HTMLElement)) return
-    this.focused = true
-    if (this.opts.focus) this.opts.focus()
-  }
-
-  private focusout = (evt: FocusEvent) => {
-    if (this.target.contains(evt.relatedTarget as HTMLElement)) return
-    this.focused = false
-    if (this.opts.blur) this.opts.blur()
-  }
-
-  update(opts: FocusOpts) {
-    this.opts = opts
-  }
-
-  destroy() {
-    this.target.removeEventListener("focusin", this.focusin)
-    this.target.removeEventListener("focusout", this.focusout)
-  }
-}

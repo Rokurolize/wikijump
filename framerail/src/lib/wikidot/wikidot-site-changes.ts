@@ -3,8 +3,6 @@ const UPDATE_LIST_ONCLICK = "WIKIDOT.modules.SiteChangesModule.listeners.updateL
 
 export type SiteChangesActionParameters = { pageId: number | string }
 
-export type SiteChangesRoot = Window & typeof globalThis
-
 const observedRevisionOptions = (box: ParentNode) => {
   const all = box.querySelector<HTMLInputElement>("#rev-type-all")
   const source = box.querySelector<HTMLInputElement>("#rev-type-source")

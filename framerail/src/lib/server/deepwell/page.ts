@@ -959,13 +959,6 @@ export async function wikidotLegacyRate(
   )
 }
 
-export async function pageRerender(siteId: number, pageId: number): Promise<void> {
-  return client.request("page_rerender", {
-    site_id: siteId,
-    page_id: pageId
-  })
-}
-
 export async function pageLayout(
   siteId: number,
   pageId: number,
@@ -1365,21 +1358,6 @@ export interface PageLicense {
   page_id: number
   license: string | null
   license_other: string | null
-}
-
-export async function pageGetLicense(
-  siteId: number,
-  pageId: number,
-  reqContext: RequestContext
-): Promise<PageLicense> {
-  return client.request(
-    "page_get_license",
-    {
-      site_id: siteId,
-      page_id: pageId
-    },
-    reqContext
-  )
 }
 
 export async function pageSetLicense(

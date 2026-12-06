@@ -491,14 +491,3 @@ export enum DeleteOptions {
   Move = "move",
   Delete = "delete"
 }
-export enum ToastType {
-  Success = "success",
-  Danger = "danger",
-  Warning = "warning",
-  Info = "info"
-}
-export interface DeepwellError {
-  message: string
-  code: number
-  data?: JsonValue
-}

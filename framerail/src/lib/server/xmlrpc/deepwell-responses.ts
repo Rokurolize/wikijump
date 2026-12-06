@@ -312,17 +312,6 @@ export function isDeepwellForumPost(value: unknown): value is DeepwellForumPost 
   )
 }
 
-export function isDeepwellPageRevision(
-  value: unknown
-): value is { revision_number: number; user_id: number } {
-  return (
-    isXmlRpcStruct(value) &&
-    isInteger(value.revision_number) &&
-    value.revision_number === 0 &&
-    isInteger(value.user_id)
-  )
-}
-
 export function expectDeepwellFiles(
   value: unknown,
   method: string,

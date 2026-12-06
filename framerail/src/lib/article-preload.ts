@@ -1,5 +1,3 @@
-export type ArticlePreloadEligibility = "article-data" | "code-only"
-
 /**
  * Raw path prefixes: any path starting with these is excluded. Use for
  * prefixes that are not a complete route-segment name by themselves.

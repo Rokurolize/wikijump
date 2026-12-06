@@ -1,6 +1,4 @@
 import { FocusGroup, type FocusGroupDirection } from "./focus"
-import { HeldObserver, type WhileHeldOpts } from "./held"
-import { HoverObserver, type HoverOpts } from "./hover"
 import { KeyObserver, type InputHandler } from "./key-handling"
 
 export function focusGroup(node: HTMLElement, direction: FocusGroupDirection) {
@@ -15,22 +13,6 @@ export function keyHandle(target: HTMLElement, handlers: InputHandler[]) {
   const observer = new KeyObserver(target, handlers)
   return {
     update: (handlers: InputHandler[]) => observer.update(handlers),
-    destroy: () => observer.destroy()
-  }
-}
-
-export function whileHeld(target: HTMLElement, opts: WhileHeldOpts) {
-  const observer = new HeldObserver(target, opts)
-  return {
-    update: (opts: WhileHeldOpts) => observer.update(opts),
-    destroy: () => observer.destroy()
-  }
-}
-
-export function onHover(target: HTMLElement, opts: HoverOpts) {
-  const observer = new HoverObserver(target, opts)
-  return {
-    update: (opts: HoverOpts) => observer.update(opts),
     destroy: () => observer.destroy()
   }
 }
