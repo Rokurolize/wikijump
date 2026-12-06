@@ -31,10 +31,12 @@ use deepwell::services::forum::{CreateForumCategory, CreateForumGroup};
 use deepwell::services::forum_post::CreateForumPost;
 use deepwell::services::forum_thread::CreateForumThread;
 use deepwell::services::session::CreateSession;
+use deepwell::services::user::{UpdateUserBody, UserService};
 use deepwell::services::{
     AuthenticationAttemptService, ForumPostService, ForumService, ForumThreadService,
     ServiceContext, SessionService,
 };
+use deepwell::types::{Maybe, Reference};
 use rust_otp::{Algorithm as TotpAlgorithm, TOTP};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -142,7 +144,40 @@ async fn create_user_with_registration_challenge(mut payload: Value) -> Value {
         .to_owned();
 
     payload["registration_proof"] = json!(proof_token);
-    rpc_request("user_create", payload).await
+    let created = rpc_request("user_create", payload).await;
+    if let Some(user_id) = created["result"]["user_id"].as_i64() {
+        verify_registered_fixture_user(user_id).await;
+    }
+    created
+}
+
+async fn verify_registered_fixture_user(user_id: i64) {
+    let state = build_server_state_without_workers(
+        Config::integration_testing(),
+        Secrets::load_for_test(),
+    )
+    .await
+    .expect("Unable to set up fixture verification state");
+    let txn = state
+        .database
+        .begin()
+        .await
+        .expect("fixture verification transaction should begin");
+    let ctx = ServiceContext::new(&state, &txn);
+    UserService::update(
+        &ctx,
+        Reference::Id(user_id),
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        UpdateUserBody {
+            email_verified: Maybe::Set(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("registered fixture user should be marked verified");
+    txn.commit()
+        .await
+        .expect("fixture verification transaction should commit");
 }
 
 async fn authentication_bucket_attempts(

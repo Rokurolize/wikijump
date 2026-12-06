@@ -24,7 +24,7 @@ mod common;
 use self::common::TestRunner;
 use deepwell::services::SessionService;
 use deepwell::services::session::{CreateSession, RenewSession};
-use deepwell::services::user::{CreateUser, UserService};
+use deepwell::services::user::CreateUser;
 use deepwell::types::UserType;
 use log::{LevelFilter, Log, Metadata, Record};
 use serde_json::json;
@@ -79,7 +79,7 @@ async fn session_lifecycle_does_not_log_bearer_values() {
         .clear();
 
     let fixture = Uuid::new_v4().as_simple().to_string();
-    let user_id = UserService::create(
+    let user_id = crate::common::create_verified_user(
         runner.context(),
         CreateUser {
             user_type: UserType::Regular,

@@ -18,6 +18,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod common;
+
 use deepwell::api::{
     ServerState, build_server_at,
     build_server_state_without_workers_with_job_queue_namespace,
@@ -49,7 +51,7 @@ use deepwell::services::role::{
 };
 use deepwell::services::session::{CreateSession, SessionService};
 use deepwell::services::site::{CreateSite, SiteService};
-use deepwell::services::user::{CreateUser, UserService};
+use deepwell::services::user::CreateUser;
 use deepwell::types::{
     Action, PageId, Permission, Reference, RelationObjectType, RerenderDepth, Resource,
     UserType,
@@ -196,7 +198,7 @@ impl VoteContentionFixture {
             .await
             .expect("vote contention view permission should be granted");
 
-            let actor = UserService::create(
+            let actor = crate::common::create_verified_user(
                 &ctx,
                 CreateUser {
                     user_type: UserType::Regular,

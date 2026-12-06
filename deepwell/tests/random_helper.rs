@@ -33,7 +33,7 @@ use deepwell::services::role::{
 };
 use deepwell::services::session::{CreateSession, SessionService};
 use deepwell::services::site::{CreateSite, SiteService};
-use deepwell::services::user::{CreateUser, UserService};
+use deepwell::services::user::CreateUser;
 use deepwell::services::view::{
     GetPageView, GetPageViewOutput, PageRedirectKind, PageRoute, ViewService,
 };
@@ -141,7 +141,7 @@ async fn setup_fixture_site(runner: &mut TestRunner) -> (i64, String) {
     .expect("fixture site should be created");
     let site_id = site.site_id;
 
-    let viewer = UserService::create(
+    let viewer = crate::common::create_verified_user(
         runner.context(),
         CreateUser {
             user_type: UserType::Regular,

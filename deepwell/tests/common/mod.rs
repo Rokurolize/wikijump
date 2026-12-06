@@ -36,9 +36,13 @@ pub use self::error::extract_error;
 #[allow(unused_imports)]
 pub use self::params::*;
 pub use self::runner::TestRunner;
-use deepwell::services::PageEditLockService;
+use deepwell::error::prelude::Result;
 use deepwell::services::page_edit_lock::AcquirePageEditLock;
-use deepwell::types::{PageEditLockMode, Reference};
+use deepwell::services::user::{
+    CreateUser, CreateUserOutput, UpdateUserBody, UserService,
+};
+use deepwell::services::{PageEditLockService, ServiceContext};
+use deepwell::types::{Maybe, PageEditLockMode, Reference, UserType};
 use std::net::{IpAddr, Ipv4Addr};
 
 #[allow(dead_code)]
@@ -81,3 +85,39 @@ pub async fn acquire_page_edit_lease(
 
 #[allow(dead_code)]
 pub const IP_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 10));
+
+#[allow(dead_code)]
+pub async fn verify_fixture_user_email_in_context(
+    ctx: &ServiceContext<'_>,
+    user_id: i64,
+) -> Result<()> {
+    UserService::update(
+        ctx,
+        Reference::Id(user_id),
+        IP_ADDRESS,
+        UpdateUserBody {
+            email_verified: Maybe::Set(true),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub async fn verify_fixture_user_email(runner: &TestRunner, user_id: i64) -> Result<()> {
+    verify_fixture_user_email_in_context(runner.context(), user_id).await
+}
+
+#[allow(dead_code)]
+pub async fn create_verified_user(
+    ctx: &ServiceContext<'_>,
+    input: CreateUser,
+) -> Result<CreateUserOutput> {
+    let user_type = input.user_type;
+    let output = UserService::create(ctx, input).await?;
+    if user_type == UserType::Regular {
+        verify_fixture_user_email_in_context(ctx, output.user_id).await?;
+    }
+    Ok(output)
+}

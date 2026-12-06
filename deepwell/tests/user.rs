@@ -1227,7 +1227,7 @@ async fn verifying_email_displaces_other_pending_claims() {
     assert_eq!(displaced.email.as_deref(), Some(""));
     assert!(displaced.email_verified_at.is_none());
 
-    let login = run_endpoint!(
+    let error = run_endpoint_err!(
         runner,
         auth_login,
         json!({
@@ -1237,9 +1237,7 @@ async fn verifying_email_displaces_other_pending_claims() {
             "user_agent": "displaced-claim-test",
         }),
     );
-    let session = run_endpoint!(runner, auth_session_get, json!([login.session_token]),)
-        .expect("name login should still work after displacement");
-    assert_eq!(session.user_id, second.user_id);
+    assert_contains_error!(error, ErrorType::InvalidAuthentication);
 
     let error = run_endpoint_err!(
         runner,

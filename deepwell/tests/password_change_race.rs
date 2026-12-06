@@ -25,7 +25,7 @@ use deepwell::models::user::{ActiveModel as UserActiveModel, Entity as UserTable
 use deepwell::services::ServiceContext;
 use deepwell::services::password::PasswordService;
 use deepwell::services::session::{CreateSession, SessionService};
-use deepwell::services::user::{CreateUser, UserService};
+use deepwell::services::user::CreateUser;
 use deepwell::types::UserType;
 use sea_orm::{ActiveValue, ConnectionTrait, EntityTrait, Statement, TransactionTrait};
 use serde_json::{Value, json};
@@ -115,7 +115,7 @@ impl Fixture {
             .expect("password race fixture transaction should begin");
         let (user_id, session_token) = {
             let ctx = ServiceContext::new(&state, &transaction);
-            let user = UserService::create(
+            let user = crate::common::create_verified_user(
                 &ctx,
                 CreateUser {
                     user_type: UserType::Regular,

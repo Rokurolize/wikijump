@@ -2955,6 +2955,9 @@ async fn user_noredirect_preference_suppresses_redirect_without_per_save_option(
             "ip_address": common::IP_ADDRESS,
         }),
     );
+    crate::common::verify_fixture_user_email(&runner, user.user_id)
+        .await
+        .expect("noredirect fixture user should be verified");
     let login = run_endpoint!(
         runner,
         auth_login,
