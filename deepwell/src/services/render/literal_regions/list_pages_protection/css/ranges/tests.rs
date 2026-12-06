@@ -750,3 +750,82 @@ fn non_counting_css_openers_in_list_pages_bodies_claim_no_range() {
     assert_eq!(ranges.len(), 1);
     assert!(unclosed[ranges[0].clone()].ends_with("[[/module]]"));
 }
+
+/// LV-05-A/B from the live capture
+/// `muse-probe-lv05-10-20261206-lv05-small` (sha256
+/// `c43399384d6081a71a14d7d58accc01d7d1e4778f213678d0fe8449d4c87e82d`),
+/// with the body text that only exists to reach the oversized shape
+/// shortened to one line (the repetition is not ownership structure).
+fn lv05_unclosed_css_source() -> String {
+    concat!(
+        "[!-- LV-05-C --]\n",
+        "[[module Members]]\n",
+        "LV05C_MEMBER_INTERVENING\n",
+        "[[div class=\"licensebox\"]]\n",
+        "[[collapsible show=\"open\" hide=\"close\"]]\n",
+        "LV05C_COLLAPSIBLE_BODY\n",
+        "[[module ListPages range=\".\"]]\n",
+        "LV05C_LISTPAGES_BODY\n",
+        "[[/module]]\n",
+        "LV05C_AFTER_MODULE_CLOSE\n",
+        "[[/collapsible]]\n",
+        "[[/div]]\n",
+        "LV05C_TAIL\n",
+        "\n",
+        "[!-- LV-05-A --]\n",
+        "before\n",
+        "\n",
+        "[[module CSS]]\n",
+        "\n",
+        "@@ @@\n",
+        "\n",
+        "Body text that must survive the accidental unclosed CSS module.\n",
+        "\n",
+        "[[div class=\"licensebox\"]]\n",
+        "[[collapsible show=\"open\" hide=\"close\"]]\n",
+        "Cite this page as:\n",
+        "[[module listpages range=\".\"]]\n",
+        "> citation\n",
+        "[[/module]]\n",
+        "license tail\n",
+        "[[/collapsible]]\n",
+        "[[/div]]\n",
+        "\n",
+        "[!-- LV-05-B --]\n",
+        "LV05B_BEFORE\n",
+        "[[module CSS]]\n",
+        "LV05B_UNCLOSED_CSS_SENTINEL\n",
+    )
+    .to_owned()
+}
+
+#[test]
+fn wikidot_unclosed_css_in_the_lv05_shape_stays_inert_and_yields() {
+    let source = lv05_unclosed_css_source();
+    let css_a = source.find("[[module CSS]]").unwrap();
+    let css_b = source.rfind("[[module CSS]]").unwrap();
+    let list_pages = source.find("[[module listpages").unwrap();
+
+    assert!(collect_downstream_css_module_ranges(&source).is_empty());
+    assert_eq!(
+        collect_wikidot_unclosed_css_yield_openers(&source),
+        vec![css_a..css_a + "[[module CSS]]".len()],
+    );
+    assert!(
+        !LiteralRegionIndex::new_list_pages_syntax(&source).contains(list_pages),
+        "the later ListPages head stays live",
+    );
+    assert!(
+        !LiteralRegionIndex::new_list_pages_syntax(&source).contains(css_b),
+        "the trailing unclosed CSS has no close to own",
+    );
+    assert!(!source[..css_a].is_empty());
+}
+
+#[test]
+fn wikidot_unclosed_css_at_eof_claims_nothing() {
+    let source = "LV05B_BEFORE\n[[module CSS]]\nLV05B_UNCLOSED_CSS_SENTINEL\n";
+
+    assert!(collect_downstream_css_module_ranges(source).is_empty());
+    assert!(collect_wikidot_unclosed_css_yield_openers(source).is_empty());
+}
