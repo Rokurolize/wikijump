@@ -835,7 +835,7 @@ impl PageLockService {
         Ok(locks)
     }
 
-    async fn get_active_lock_for_page(
+    pub(crate) async fn get_active_lock_for_page(
         ctx: &ServiceContext<'_>,
         page_id: i64,
     ) -> Result<Option<PageLockModel>> {

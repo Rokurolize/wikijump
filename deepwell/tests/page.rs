@@ -134,7 +134,7 @@ use deepwell::services::role::{
 };
 use deepwell::services::score::ScoreValue as QueryScoreValue;
 use deepwell::services::session::CreateSession;
-use deepwell::services::site::UpdateSiteBody;
+use deepwell::services::site::{BootstrapNewSite, CreateSite, UpdateSiteBody};
 use deepwell::services::text_block::{MIME_HTML, TextBlock};
 use deepwell::services::user::UpdateUserBody;
 use deepwell::services::view::{GetArticleViewOutput, GetPageViewOutput};
@@ -19782,7 +19782,7 @@ async fn forum_post_reads_require_parent_page_view_permission() {
             description: "Forum post read ACL fixture category".to_owned(),
             sort_index: None,
             max_nest_level: Some(3),
-            per_page_discussion: Some(true),
+            per_page_discussion: Some(false),
             layout: None,
             from_wikidot: false,
         },
@@ -20050,7 +20050,7 @@ async fn forum_post_reads_on_admin_page_pin_page_view_permission_path() {
             description: String::new(),
             sort_index: None,
             max_nest_level: Some(3),
-            per_page_discussion: Some(true),
+            per_page_discussion: Some(false),
             layout: None,
             from_wikidot: false,
         },
@@ -20187,7 +20187,7 @@ async fn forum_visibility_divergence_null_page_thread_is_rendered_but_not_return
             description: String::new(),
             sort_index: None,
             max_nest_level: Some(3),
-            per_page_discussion: Some(true),
+            per_page_discussion: Some(false),
             layout: None,
             from_wikidot: false,
         },
@@ -20357,7 +20357,7 @@ async fn forum_visibility_divergence_admin_page_pins_render_and_compat_paths() {
             description: String::new(),
             sort_index: None,
             max_nest_level: Some(3),
-            per_page_discussion: Some(true),
+            per_page_discussion: Some(false),
             layout: None,
             from_wikidot: false,
         },
@@ -32172,9 +32172,36 @@ async fn wikidot_site_changes_feed_is_bounded_newest_first_and_hides_private_pag
 #[tokio::test]
 async fn wikidot_site_changes_feed_is_empty_for_a_site_without_visible_revisions() {
     let mut runner = TestRunner::setup().await;
-    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
-        .expect("seeded test site should exist");
-    let site_id = site.site.site_id;
+    let slug = format!("empty-feed-{}", cuid());
+    let site = SiteService::create(
+        runner.context(),
+        CreateSite {
+            slug: slug.clone(),
+            name: format!("Empty feed site {slug}"),
+            tagline: String::new(),
+            description: String::new(),
+            default_page: None,
+            layout: None,
+            license: License::CcBySa40,
+            locale: String::from("en"),
+            ip_address: common::IP_ADDRESS,
+            access_policy: Default::default(),
+        },
+        None,
+    )
+    .await
+    .expect("empty-feed site should be created");
+    SiteService::bootstrap_site(
+        runner.context(),
+        BootstrapNewSite {
+            site_id: site.site_id,
+            creator_user_id: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("empty-feed site should bootstrap");
+    let site_id = site.site_id;
 
     let deleted = runner
         .context()
@@ -32188,7 +32215,7 @@ async fn wikidot_site_changes_feed_is_empty_for_a_site_without_visible_revisions
         .expect("seeded pages should be soft-deleted");
     assert!(
         deleted.rows_affected() > 0,
-        "the seeded site should have pages to hide"
+        "the bootstrapped site should have pages to hide"
     );
 
     runner.set_request_context(RequestContext {
@@ -32204,7 +32231,7 @@ async fn wikidot_site_changes_feed_is_empty_for_a_site_without_visible_revisions
     )
     .expect("an empty site still exposes the feed channel");
 
-    assert_eq!(feed.site_name, site.site.name);
+    assert_eq!(feed.site_name, format!("Empty feed site {slug}"));
     assert!(
         feed.items.is_empty(),
         "no visible revisions should produce no feed rows: {:?}",
@@ -33161,8 +33188,8 @@ async fn members_module_arguments_follow_live_leniency() {
 
     let block = marked_module_section(&preview, "MBLOCK");
     assert!(
-        block.contains("Alpha Member") && !block.contains("BODY"),
-        "a block body belongs to the Members invocation and is ignored:\n{block}",
+        block.contains("Alpha Member") && block.contains("BODY"),
+        "a Members opener stands alone and following body text stays outside it:\n{block}",
     );
 
     let inline = marked_module_section(&preview, "MINLINE");

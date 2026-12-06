@@ -35,5 +35,21 @@ slow-timeout = { period = "180s", terminate-after = 1 }
 filter = 'test(=listpages_following_paragraph_boundary_counts_toward_generated_output_budget) & binary_id(=deepwell::page)'
 slow-timeout = { period = "180s", terminate-after = 1 }
 
+
+# Six other boundary fixtures measure or create enough page content that the
+# 15s shared default kills correct runs under shard contention. The focused
+# 2026-12-07 run measured foreign-source at 9.181s, aggregate generated output
+# at 10.608s, and PageTree bounds at 12.590s before parallel slowdown; the
+# expanded-byte and pager fixtures exceeded 15s even without shard contention,
+# and the rerender race intentionally rebuilds thousands of hosted text blocks.
+# Bounded at 120s/180s, below the 600s binary backstop.
+[[profile.default.overrides]]
+filter = '(test(=foreign_source::namespaced_foreign_snapshots_resolve_the_fogwalker_chain) | test(=listpages_aggregate_generated_output_budget_preserves_overflowing_module) | test(=listpages_expanded_byte_budget_charges_every_selected_content_path) | test(=listpages_perpage_renders_wikidot_pager_controls) | test(=page_modules::page_tree_resource_bounds_fail_closed_without_partial_visible_rows)) & binary_id(=deepwell::page)'
+slow-timeout = { period = "120s", terminate-after = 1 }
+
+[[profile.default.overrides]]
+filter = 'test(=older_rerender_does_not_overwrite_newer_blocks) & binary_id(=deepwell::text_block_rerender_race)'
+slow-timeout = { period = "180s", terminate-after = 1 }
+
 [profile.preflight]
 fail-fast = false

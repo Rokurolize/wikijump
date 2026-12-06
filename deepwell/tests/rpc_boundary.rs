@@ -2005,7 +2005,7 @@ async fn production_rpc_forum_post_source_serializes_and_uses_session_view_permi
                 description: String::new(),
                 sort_index: None,
                 max_nest_level: Some(3),
-                per_page_discussion: Some(true),
+                per_page_discussion: Some(false),
                 layout: None,
                 from_wikidot: false,
             },

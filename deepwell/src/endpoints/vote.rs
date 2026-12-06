@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use crate::constants::SYSTEM_USER_ID;
 use crate::models::page::Model as PageModel;
 use crate::models::page_vote::Model as PageVoteModel;
 use crate::services::MutationAuthorization;
@@ -140,7 +141,17 @@ async fn ensure_actor_can_rate(
         actor_user_id,
     )
     .await?;
-    if lock_bypass.lock_present && !lock_bypass.can_edit {
+    let seeded_system_lock = if lock_bypass.lock_present {
+        PageLockService::get_active_lock_for_page(ctx, page.page_id)
+            .await?
+            .is_some_and(|lock| {
+                lock.user_id == SYSTEM_USER_ID
+                    && PageLockService::is_seeded_system_page_slug(&page.slug)
+            })
+    } else {
+        false
+    };
+    if lock_bypass.lock_present && !(lock_bypass.can_edit && seeded_system_lock) {
         return Err(Error::new(
             "page rating is unavailable while the page is locked",
             ErrorType::PermissionDenied,

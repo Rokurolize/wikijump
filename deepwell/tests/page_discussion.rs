@@ -20,7 +20,7 @@ use deepwell::constants::{
 use deepwell::error::ErrorType;
 use deepwell::models::forum_thread::{self, Entity as ForumThreadTable};
 use deepwell::services::forum::{CreateForumCategory, CreateForumGroup};
-use deepwell::services::forum_thread::{CreateForumThread, GetForumThread};
+use deepwell::services::forum_thread::GetForumThread;
 use deepwell::services::permission::PermissionService;
 use deepwell::services::role::{
     GrantUserRoleInput, InternalCreateRoleInput, RoleService, UpdateRolePermissionsInput,
@@ -31,8 +31,8 @@ use deepwell::services::{
 };
 use deepwell::types::{Action, Permission, Reference, Resource};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Statement,
-    TransactionTrait, Value,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
+    QueryFilter, Set, Statement, TransactionTrait, Value,
 };
 use serde_json::json;
 use std::time::Duration;
@@ -49,6 +49,30 @@ fn set_actor(
         site_id: Some(site_id),
         page_reference: Some(page),
     });
+}
+
+async fn insert_legacy_forum_thread(
+    runner: &TestRunner,
+    category: &deepwell::models::forum_category::Model,
+    associated_page_id: Option<i64>,
+    title: &str,
+    from_wikidot: bool,
+) -> deepwell::models::forum_thread::Model {
+    forum_thread::ActiveModel {
+        forum_category_id: Set(category.forum_category_id),
+        forum_group_id: Set(category.forum_group_id),
+        site_id: Set(category.site_id),
+        page_id: Set(associated_page_id),
+        created_by: Set(ADMIN_USER_ID),
+        title: Set(title.to_owned()),
+        description: Set(String::new()),
+        from_wikidot: Set(from_wikidot),
+        sticky: Set(false),
+        ..Default::default()
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("legacy discussion fixture should insert")
 }
 
 async fn set_page_discussion_policy(runner: &TestRunner, page_id: i64, enabled: bool) {
@@ -496,20 +520,14 @@ async fn wikidot_page_discussion_create_is_authorized_idempotent_and_rejects_del
     .expect("discussion page should retain its deleted-thread audit pointer");
     assert_eq!(stored_page.discussion_thread_id, Some(first.thread_id));
 
-    let imported_thread = ForumThreadService::create(
-        runner.context(),
-        CreateForumThread {
-            forum_category_id: category.forum_category_id,
-            user_id: ADMIN_USER_ID,
-            associated_page_id: None,
-            title: "Imported Page Discussion Fixture".to_owned(),
-            description: String::new(),
-            sticky: false,
-            from_wikidot: true,
-        },
+    let imported_thread = insert_legacy_forum_thread(
+        &runner,
+        &category,
+        None,
+        "Imported Page Discussion Fixture",
+        true,
     )
-    .await
-    .expect("an import-style active discussion pointer should be constructible");
+    .await;
     {
         let transaction = runner.context().transaction();
         transaction
@@ -809,20 +827,14 @@ async fn wikidot_page_discussion_rejects_cross_site_thread_associations() {
     )
     .await
     .expect("cross-site forum category should be created");
-    let cross_site_thread = ForumThreadService::create(
-        runner.context(),
-        CreateForumThread {
-            forum_category_id: category.forum_category_id,
-            user_id: ADMIN_USER_ID,
-            associated_page_id: Some(page.page_id),
-            title: "Cross-site discussion".to_owned(),
-            description: String::new(),
-            sticky: false,
-            from_wikidot: false,
-        },
+    let cross_site_thread = insert_legacy_forum_thread(
+        &runner,
+        &category,
+        Some(page.page_id),
+        "Cross-site discussion",
+        false,
     )
-    .await
-    .expect("the legacy service permits constructing the inconsistent fixture");
+    .await;
 
     set_actor(
         &mut runner,
@@ -1072,20 +1084,14 @@ async fn imported_page_discussion_pointer_can_be_claimed_by_only_one_page() {
         }),
     );
     set_page_discussion_policy(&runner, first_page.page_id, true).await;
-    let thread = ForumThreadService::create(
-        runner.context(),
-        CreateForumThread {
-            forum_category_id: category.forum_category_id,
-            user_id: ADMIN_USER_ID,
-            associated_page_id: None,
-            title: "Shared imported page discussion".to_owned(),
-            description: String::new(),
-            sticky: false,
-            from_wikidot: true,
-        },
+    let thread = insert_legacy_forum_thread(
+        &runner,
+        &category,
+        None,
+        "Shared imported page discussion",
+        true,
     )
-    .await
-    .expect("the unclaimed imported discussion should be created");
+    .await;
     {
         let transaction = runner.context().transaction();
         transaction

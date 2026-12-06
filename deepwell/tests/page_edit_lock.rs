@@ -2072,11 +2072,12 @@ mod race {
             .filter(|outcome| outcome.result_revision_id().is_some())
             .copied()
             .collect();
-        // EditLock.tla T7: the winner releases the lease; the loser's frozen
-        // request then sees a moved base, so it gets page_changed (4303).
-        let moved: Vec<&Outcome> = outcomes
+        // EditLock.tla T7: exactly one request commits. Whether the loser
+        // validated the lease before the winner released it decides between
+        // page_changed (4303) and the same-lease insert conflict (4304).
+        let conflicts: Vec<&Outcome> = outcomes
             .iter()
-            .filter(|outcome| outcome.error_code() == Some(4303))
+            .filter(|outcome| matches!(outcome.error_code(), Some(4303 | 4304)))
             .copied()
             .collect();
 
@@ -2088,9 +2089,9 @@ mod race {
             second.describe(),
         );
         assert_eq!(
-            moved.len(),
+            conflicts.len(),
             1,
-            "the other parallel save sees a moved base: {} / {}",
+            "the other parallel save gets a typed conflict: {} / {}",
             first.describe(),
             second.describe(),
         );
