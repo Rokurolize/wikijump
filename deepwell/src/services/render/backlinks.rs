@@ -162,12 +162,15 @@ impl RenderService {
             txn.get_database_backend(),
             format!(
                 "SELECT p.page_category_id, p.slug, pr.title, pr.hidden \
-                 FROM page_connection pc \
+                 FROM ( \
+                     SELECT DISTINCT from_page_id \
+                     FROM page_connection \
+                     WHERE to_page_id = {current_page_id} \
+                       AND connection_type IN ('link', 'redirect') \
+                 ) pc \
                  JOIN page p ON p.page_id = pc.from_page_id \
                  JOIN page_revision pr ON pr.revision_id = p.latest_revision_id \
-                 WHERE pc.to_page_id = {current_page_id} \
-                   AND pc.connection_type = 'link' \
-                   AND p.site_id = {current_site_id} \
+                 WHERE p.site_id = {current_site_id} \
                    AND p.deleted_at IS NULL \
                  ORDER BY lower(pr.title), p.slug \
                  LIMIT {BACKLINKS_MODULE_QUERY_LIMIT}",

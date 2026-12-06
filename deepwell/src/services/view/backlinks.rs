@@ -76,29 +76,35 @@ impl ViewService {
         let mut last_from_page_id: Option<i64> = None;
         loop {
             let mut query = PageConnection::find()
+                .select_only()
+                .column(page_connection::Column::FromPageId)
                 .filter(page_connection::Column::ToPageId.eq(target.page_id))
-                .filter(page_connection::Column::ConnectionType.eq(ConnectionType::Link))
+                .filter(
+                    page_connection::Column::ConnectionType
+                        .is_in([ConnectionType::Link, ConnectionType::Redirect]),
+                )
+                .distinct()
                 .order_by_asc(page_connection::Column::FromPageId)
                 .limit(PAGE_BACKLINK_SCAN_BATCH);
             if let Some(last_from_page_id) = last_from_page_id {
                 query = query
                     .filter(page_connection::Column::FromPageId.gt(last_from_page_id));
             }
-            let connections = query.all(ctx.transaction()).await.or_raise(make_error)?;
-            let scanned = connections.len() as u64;
+            let from_page_ids = query
+                .into_tuple::<i64>()
+                .all(ctx.transaction())
+                .await
+                .or_raise(make_error)?;
+            let scanned = from_page_ids.len() as u64;
             if scanned == 0 {
                 break;
             }
-            last_from_page_id = connections.last().map(|row| row.from_page_id);
+            last_from_page_id = from_page_ids.last().copied();
 
-            let from_page_ids = connections
-                .iter()
-                .map(|row| row.from_page_id)
-                .collect::<Vec<_>>();
             let mut pages_by_id = Page::find()
                 .filter(page::Column::SiteId.eq(input.site_id))
                 .filter(page::Column::DeletedAt.is_null())
-                .filter(page::Column::PageId.is_in(from_page_ids))
+                .filter(page::Column::PageId.is_in(from_page_ids.iter().copied()))
                 .filter(Expr::cust(foreign_snapshot_exclusion_sql(
                     "page.page_id",
                     input.site_id,
@@ -109,9 +115,9 @@ impl ViewService {
                 .into_iter()
                 .map(|page| (page.page_id, page))
                 .collect::<HashMap<_, _>>();
-            let ordered_pages = connections
+            let ordered_pages = from_page_ids
                 .iter()
-                .filter_map(|row| pages_by_id.remove(&row.from_page_id))
+                .filter_map(|from_page_id| pages_by_id.remove(from_page_id))
                 .collect::<Vec<_>>();
 
             let viewable = view_decisions_for_scanned_pages(
