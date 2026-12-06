@@ -305,6 +305,15 @@ export interface Locales {
   "user-display-preferences.desktop-notifications": string
   "user-display-preferences.desktop-notifications-note": string
   "user-display-preferences.desktop-notifications-denied": string
+  "user-display-locale-order.label": string
+  "user-display-locale-order.primary": string
+  "user-display-locale-order.fallback": string
+  "user-display-locale-order.move-up": string
+  "user-display-locale-order.move-down": string
+  "user-display-locale-order.remove": string
+  "user-display-locale-order.add-label": string
+  "user-display-locale-order.choose-language": string
+  "user-display-locale-order.add": string
   "chrome-locale-switcher.label": string
   "chrome-locale-switcher.switch": string
   "account-settings.heading": string

@@ -12,6 +12,15 @@ export const displayPreferenceLabelKeys = {
   desktopNotifications: "user-display-preferences.desktop-notifications",
   desktopNotificationsNote: "user-display-preferences.desktop-notifications-note",
   desktopNotificationsDenied: "user-display-preferences.desktop-notifications-denied",
+  localeOrder: "user-display-locale-order.label",
+  localeOrderPrimary: "user-display-locale-order.primary",
+  localeOrderFallback: "user-display-locale-order.fallback",
+  localeOrderMoveUp: "user-display-locale-order.move-up",
+  localeOrderMoveDown: "user-display-locale-order.move-down",
+  localeOrderRemove: "user-display-locale-order.remove",
+  localeOrderAddLabel: "user-display-locale-order.add-label",
+  localeOrderChooseLanguage: "user-display-locale-order.choose-language",
+  localeOrderAdd: "user-display-locale-order.add",
   localeLabel: "chrome-locale-switcher.label",
   localeSwitch: "chrome-locale-switcher.switch"
 } as const
@@ -38,9 +47,26 @@ export const displayPreferenceEnglishLabels: DisplayPreferenceLabels = {
     "Show a browser desktop notification when a new private message arrives while you are on the site. This is separate from in-page toasts. Your browser will ask for permission when you turn this on.",
   desktopNotificationsDenied:
     "Desktop notifications are blocked in your browser. To use them, allow notifications for this site in your browser settings, then turn this on again.",
+  localeOrder: "Language order",
+  localeOrderPrimary: "Primary",
+  localeOrderFallback: "Fallback { $index }",
+  localeOrderMoveUp: "Move { $locale } up",
+  localeOrderMoveDown: "Move { $locale } down",
+  localeOrderRemove: "Remove { $locale }",
+  localeOrderAddLabel: "Add a display language",
+  localeOrderChooseLanguage: "Choose a language",
+  localeOrderAdd: "Add",
   localeLabel: "Display language",
   localeSwitch: "Switch language"
 }
+
+export const interpolateDisplayPreferenceLabel = (
+  template: string,
+  variables: Record<string, string | number> = {}
+): string =>
+  template.replace(/\{\s*\$\s*([a-zA-Z0-9_]+)\s*\}/gu, (match, name: string) =>
+    Object.hasOwn(variables, name) ? String(variables[name]) : match
+  )
 
 export const buildDisplayPreferenceLabels = (
   catalogue: DisplayPreferenceCatalogue = {}

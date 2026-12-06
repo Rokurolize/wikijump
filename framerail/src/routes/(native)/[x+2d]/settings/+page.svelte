@@ -2,6 +2,7 @@
   import { refreshAll } from "$app/navigation"
   import { resolve } from "$app/paths"
   import { errorPopupState } from "$lib/layout/stores.svelte"
+  import { interpolateDisplayPreferenceLabel } from "$lib/display-preference-labels"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
   import {
@@ -45,10 +46,12 @@
       ?.label ?? `${value} (current)`
 
   const announceLocaleOrder = () => {
-    localeOrderAnnouncement = `Language order: ${$form.locales
-      .map(
-        (value, index) =>
-          `${index === 0 ? "Primary" : `Fallback ${index}`} ${localeLabel(value)}`
+    const labels = data.displayPreferenceLabels
+    localeOrderAnnouncement = `${labels.localeOrder}: ${$form.locales
+      .map((value, index) =>
+        index === 0
+          ? `${labels.localeOrderPrimary} ${localeLabel(value)}`
+          : `${interpolateDisplayPreferenceLabel(labels.localeOrderFallback, { index })} ${localeLabel(value)}`
       )
       .join(", ")}`
   }
@@ -157,12 +160,20 @@
       <li class="locale-preference">
         <input type="hidden" name="locales" value={localeValue} />
         <span>
-          {index === 0 ? "Primary" : `Fallback ${index}`}: {localeLabel(localeValue)}
+          {index === 0
+            ? data.displayPreferenceLabels.localeOrderPrimary
+            : interpolateDisplayPreferenceLabel(
+                data.displayPreferenceLabels.localeOrderFallback,
+                { index }
+              )}: {localeLabel(localeValue)}
         </span>
         <button
           class="action-button button-order clickable"
           type="button"
-          aria-label={`Move ${localeLabel(localeValue)} up`}
+          aria-label={interpolateDisplayPreferenceLabel(
+            data.displayPreferenceLabels.localeOrderMoveUp,
+            { locale: localeLabel(localeValue) }
+          )}
           disabled={index === 0}
           onclick={() => {
             $form.locales = moveLocalePreference($form.locales, localeValue, -1)
@@ -174,7 +185,10 @@
         <button
           class="action-button button-order clickable"
           type="button"
-          aria-label={`Move ${localeLabel(localeValue)} down`}
+          aria-label={interpolateDisplayPreferenceLabel(
+            data.displayPreferenceLabels.localeOrderMoveDown,
+            { locale: localeLabel(localeValue) }
+          )}
           disabled={index === $form.locales.length - 1}
           onclick={() => {
             $form.locales = moveLocalePreference($form.locales, localeValue, 1)
@@ -186,7 +200,10 @@
         <button
           class="action-button button-order clickable"
           type="button"
-          aria-label={`Remove ${localeLabel(localeValue)}`}
+          aria-label={interpolateDisplayPreferenceLabel(
+            data.displayPreferenceLabels.localeOrderRemove,
+            { locale: localeLabel(localeValue) }
+          )}
           disabled={$form.locales.length === 1}
           onclick={() => {
             $form.locales = removeLocalePreference($form.locales, localeValue)
@@ -199,9 +216,13 @@
     {/each}
   </ol>
   <div class="locale-add-row">
-    <label for="user-display-locale-add">Add a display language</label>
+    <label for="user-display-locale-add">
+      {data.displayPreferenceLabels.localeOrderAddLabel}
+    </label>
     <select id="user-display-locale-add" bind:value={localeToAdd}>
-      <option value="">Choose a language</option>
+      <option value="">
+        {data.displayPreferenceLabels.localeOrderChooseLanguage}
+      </option>
       {#each availableLocales as locale (locale.value)}
         <option value={locale.value}>{locale.label}</option>
       {/each}
@@ -216,7 +237,7 @@
         announceLocaleOrder()
       }}
     >
-      Add
+      {data.displayPreferenceLabels.localeOrderAdd}
     </button>
   </div>
   <p class="visually-hidden" role="status" aria-live="polite">
