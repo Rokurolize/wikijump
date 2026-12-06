@@ -220,8 +220,12 @@ async fn stored_body_fast_path_serves_static_and_self_listpages_includes_and_inv
         &article_slug,
         "Static Include Article",
         &format!(
-            "Article body.\n\n{}",
-            concat!("[", "[include {wrapper_slug} | author=Moto42]]")
+            concat!(
+                "Article body.\n\n",
+                "[",
+                "[include {wrapper_slug} | author=Moto42]]"
+            ),
+            wrapper_slug = wrapper_slug,
         ),
         SYSTEM_USER_ID,
     )
