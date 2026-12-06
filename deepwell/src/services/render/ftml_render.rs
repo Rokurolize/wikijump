@@ -173,19 +173,27 @@ impl ParsedFtmlRender {
         settings: &WikitextSettings,
         page_existence: Option<&crate::services::PageExistenceSnapshot>,
         user_info: &UserInfoSnapshot,
+        allowed_code_link_names: Option<&HashSet<String>>,
         trace: Option<(&CorpusRenderTrace, CorpusRenderScope)>,
     ) -> HtmlOutput {
         let _stage = StageGuard::new(trace, CorpusRenderStage::HtmlRender);
         match page_existence {
-            Some(page_existence) => HtmlRender.render_with_resolvers(
+            Some(page_existence) => HtmlRender
+                .render_with_resolvers_and_code_link_allowlist(
+                    &self.tree,
+                    page_info,
+                    settings,
+                    page_existence,
+                    user_info,
+                    allowed_code_link_names,
+                ),
+            None => HtmlRender.render_with_user_info_and_code_link_allowlist(
                 &self.tree,
                 page_info,
                 settings,
-                page_existence,
                 user_info,
+                allowed_code_link_names,
             ),
-            None => HtmlRender
-                .render_with_user_info(&self.tree, page_info, settings, user_info),
         }
     }
 }
