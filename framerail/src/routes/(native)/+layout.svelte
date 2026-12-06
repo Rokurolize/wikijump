@@ -31,6 +31,7 @@
   import { siteHeadFallbacks, unsupersededHeadFallbacks } from "$lib/head-metadata"
   import { installJavascriptAnchorGuard } from "$lib/wikidot/wikidot-javascript-anchors.js"
   import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
+  import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
   import { installListPagesPagination } from "$lib/wikidot/wikidot-list-pages"
 
   let { children } = $props()
@@ -91,6 +92,7 @@
     // may also render user-generated wikitext (private messages, for
     // example).
     const uninstallOdates = installWikidotOdates(document)
+    const uninstallMathCopy = installWikidotMathCopy(document)
     // ListPages pagination is content-driven. Keep the installer so any
     // rendered module content on a native surface still behaves.
     const uninstallListPagesPagination = installListPagesPagination(window)
@@ -110,6 +112,7 @@
       uninstallArticlePreload?.()
       uninstallJavascriptAnchorGuard()
       uninstallOdates()
+      uninstallMathCopy()
       uninstallListPagesPagination()
     }
   })

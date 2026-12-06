@@ -70,6 +70,7 @@
     installWikidotHovertips
   } from "$lib/wikidot/wikidot-hovertips"
   import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
+  import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
   import { installListPagesPagination } from "$lib/wikidot/wikidot-list-pages"
   import ManageSitePanel from "$lib/wikidot/ManageSitePanel.svelte"
   import WikidotBottomToolbar from "$lib/wikidot/WikidotBottomToolbar.svelte"
@@ -298,6 +299,9 @@
     // declared format in the viewer's timezone has to run everywhere,
     // otherwise the server-rendered UTC fallback text stays visible.
     const uninstallOdates = installWikidotOdates(document)
+    // Math source lives in rendered article content on every layout, including
+    // native surfaces that render user-generated wikitext.
+    const uninstallMathCopy = installWikidotMathCopy(document)
     // ListPages boxes are content, not import provenance: deepwell emits
     // them on any page that uses the module, and live Wikidot's module
     // script runs on every page, no-oping when no box is present. Gating
@@ -331,6 +335,7 @@
       uninstallLoginActionHandler()
       uninstallHovertips()
       uninstallOdates()
+      uninstallMathCopy()
       uninstallListPagesPagination()
       wikidotSearchForm?.removeEventListener("submit", submitWikidotSearch)
       wikidotSearchInput?.removeEventListener("focus", clearWikidotSearchPrompt)
