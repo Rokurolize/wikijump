@@ -376,7 +376,9 @@
           saveRedirectEffective = result.data.redirectEffective === true
           announcement = labels.saveResult
           void goto(
-            resolveWikidotPageRoute(savedPageRoute(params.slug, saveRedirectEffective)),
+            resolveWikidotPageRoute(
+              savedPageRoute(params.slug, saveRedirectEffective, params.extra)
+            ),
             {
               reset: false
             }
@@ -522,7 +524,9 @@
     void runParentMutation().then((applied) => {
       if (applied) {
         goto(
-          resolveWikidotPageRoute(savedPageRoute(params.slug, saveRedirectEffective)),
+          resolveWikidotPageRoute(
+            savedPageRoute(params.slug, saveRedirectEffective, params.extra)
+          ),
           {
             reset: false
           }
