@@ -13,6 +13,7 @@ use s3::bucket::Bucket;
 use sea_orm::DatabaseConnection;
 use std::fmt::{self, Debug};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use tokio::sync::Semaphore;
 
 pub type ServerState = Arc<ServerStateInner>;
@@ -36,6 +37,7 @@ pub struct ServerStateInner {
     /// thread actually finishes. The permit count comes from
     /// `[ftml] render-concurrency`.
     pub render_permits: Arc<Semaphore>,
+    pub(crate) wikidot_page_snapshot_table_exists: AtomicBool,
 }
 
 impl Debug for ServerStateInner {

@@ -266,6 +266,7 @@ async fn build_server_state_inner(
         mailcheck_api_client,
         render_permits,
         email_mailer,
+        wikidot_page_snapshot_table_exists: std::sync::atomic::AtomicBool::new(false),
     });
 
     // Start workers listening to the job queue (requires ServerState)

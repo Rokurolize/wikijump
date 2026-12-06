@@ -33,6 +33,7 @@ use sea_orm::{
     FromQueryResult, QueryFilter, QuerySelect,
 };
 use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
 
 #[derive(Debug)]
 pub struct ScoreService;
@@ -337,6 +338,14 @@ impl ScoreService {
     }
 
     async fn imported_rating_table_exists(ctx: &ServiceContext<'_>) -> Result<bool> {
+        if ctx
+            .state()
+            .wikidot_page_snapshot_table_exists
+            .load(Ordering::Relaxed)
+        {
+            return Ok(true);
+        }
+
         #[derive(FromQueryResult, Debug)]
         struct TableExistsRow {
             exists: bool,
@@ -347,7 +356,7 @@ impl ScoreService {
             txn.get_database_backend(),
             "SELECT to_regclass('wikidot_page_snapshot') IS NOT NULL AS exists",
         );
-        Ok(TableExistsRow::find_by_statement(table_exists_statement)
+        let exists = TableExistsRow::find_by_statement(table_exists_statement)
             .one(txn)
             .await
             .or_raise(|| {
@@ -357,7 +366,13 @@ impl ScoreService {
                 )
             })?
             .map(|row| row.exists)
-            .unwrap_or(false))
+            .unwrap_or(false);
+        if exists {
+            ctx.state()
+                .wikidot_page_snapshot_table_exists
+                .store(true, Ordering::Relaxed);
+        }
+        Ok(exists)
     }
 
     fn combine_imported_rating(

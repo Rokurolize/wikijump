@@ -81,6 +81,7 @@ mod site_changes;
 mod site_changes_feed;
 mod site_utility_modules;
 mod sitemap;
+mod stored_body_eligibility;
 mod structs;
 pub(crate) mod transaction;
 mod url_arguments;
@@ -153,6 +154,7 @@ pub(crate) use self::site_utility_modules::{
 pub use self::sitemap::{
     AnonymousViewer, SITEMAP_ENTRIES_PER_SHARD, WikidotSitemapEntry, WikidotSitemapOutput,
 };
+pub(crate) use self::stored_body_eligibility::StoredBodyEligibilityInput;
 pub use self::structs::{
     RenderOutput, RenderPageOutput, WikidotListPagesFeedInput, WikidotListPagesFeedItem,
     WikidotListPagesFeedOutput,

@@ -1123,6 +1123,78 @@ impl RenderService {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn render_page_body_for_viewer_with_budget(
+        ctx: &ServiceContext<'_>,
+        wikitext: String,
+        page_info: &PageInfo<'_>,
+        layout: Layout,
+        PageId {
+            site_id,
+            category_id,
+            page_id,
+        }: PageId,
+        viewer_user_id: Option<i64>,
+        url: UrlArguments<'_>,
+        parent_render_cost_budget: Option<SharedRenderCostBudget>,
+    ) -> Result<String> {
+        let mut max_include_expansions = public_include_expansion_limit(ctx.config());
+        let mut trusted_corpus_render = false;
+        let corpus_limit = corpus_include_expansion_limit(ctx.config());
+        if max_include_expansions < corpus_limit
+            && SiteService::get_optional(ctx, Reference::Id(site_id))
+                .await?
+                .is_some_and(|site| site_is_wikidot_local_asset_mirror(&site))
+        {
+            max_include_expansions = corpus_limit;
+            trusted_corpus_render = true;
+        }
+        let page_settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        let wikitext_len = wikitext.len();
+        let render_cost_budget = parent_render_cost_budget
+            .map(|parent| RenderCostBudget::new_default_sharing_expanded_bytes(&parent))
+            .unwrap_or_else(RenderCostBudget::new_default);
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to run parse and render for page ID {} in site ID {} (wikitext {} bytes, info {:?}, layout {})",
+                    page_id,
+                    site_id,
+                    wikitext_len,
+                    page_info,
+                    layout.description(),
+                ),
+                ErrorType::Render,
+            )
+        };
+
+        let RenderInnerOutput { html_output, .. } = Self::render_inner(
+            ctx,
+            wikitext,
+            page_info,
+            &page_settings,
+            RenderInnerOptions {
+                observed_user_info: None,
+                render_context: RenderContext::page_view(site_id, category_id, page_id),
+                viewer_user_id,
+                viewer_identity_is_actual: true,
+                current_page_data_form_values: None,
+                inflight_include_wikitext: None,
+                max_include_expansions,
+                trusted_corpus_render,
+                render_cost_budget,
+                expanded_include_cache: SharedExpandedIncludeCache::default(),
+                trace: None,
+                persist_compiled_text: false,
+                url,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(html_output.body)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn render_page_for_viewer_with_budget(
         ctx: &ServiceContext<'_>,
         wikitext: String,
@@ -4495,7 +4567,7 @@ impl RenderService {
     }
 }
 
-fn include_enclosure_flags(
+pub(super) fn include_enclosure_flags(
     wikitext: &str,
     includes: &[IncludeRef<'_>],
     _depth: usize,
@@ -4520,9 +4592,9 @@ fn include_enclosure_flags(
 }
 
 #[derive(Debug)]
-struct CollectingIncluder<'a> {
-    includes: &'a mut Vec<IncludeRef<'static>>,
-    language: &'a str,
+pub(super) struct CollectingIncluder<'a> {
+    pub(super) includes: &'a mut Vec<IncludeRef<'static>>,
+    pub(super) language: &'a str,
 }
 
 impl<'a, 't> Includer<'t> for CollectingIncluder<'a> {
@@ -4548,7 +4620,7 @@ impl<'a, 't> Includer<'t> for CollectingIncluder<'a> {
     }
 }
 
-fn include_error() -> ExnError {
+pub(super) fn include_error() -> ExnError {
     Error::new(
         "include expansion returned mismatched page references",
         ErrorType::Render,
@@ -4655,7 +4727,7 @@ fn local_lab_has_reserved_scp_asset_mirror(config: &Config, site_slug: &str) -> 
         )
 }
 
-fn site_is_wikidot_local_asset_mirror(site: &SiteModel) -> bool {
+pub(super) fn site_is_wikidot_local_asset_mirror(site: &SiteModel) -> bool {
     site.from_wikidot
         || site.slug.eq_ignore_ascii_case("scp-wiki")
         || site

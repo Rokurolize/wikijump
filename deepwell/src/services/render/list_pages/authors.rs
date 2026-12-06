@@ -29,7 +29,9 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::user::{self, Entity as UserTable};
 use crate::models::wikidot_user::{self, Entity as WikidotUser};
 use crate::services::ServiceContext;
-use crate::services::page_query::{FoundPageRow, normalize_wikidot_author_name};
+use crate::services::page_query::{
+    FoundPageRow, normalize_wikidot_author_name, wikidot_author_name_sql,
+};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, Statement,
     Value,
@@ -603,26 +605,41 @@ impl RenderService {
             return Ok(Vec::new());
         }
 
+        #[derive(FromQueryResult)]
+        struct AuthorIdRow {
+            user_id: i64,
+        }
+
         let make_error = || {
             Error::new(
                 "failed to load Wikidot author IDs for ListPages render",
                 ErrorType::Render,
             )
         };
-        let users = WikidotUser::find()
-            .all(ctx.transaction())
-            .await
-            .or_raise(make_error)?;
+        let txn = ctx.transaction();
+        let placeholders = (1..=wanted.len())
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let normalized_name = wikidot_author_name_sql("name");
+        let normalized_slug = wikidot_author_name_sql("slug");
+        let sql = format!(
+            "SELECT user_id::bigint AS user_id \
+             FROM wikidot_user \
+             WHERE (name IS NOT NULL AND {normalized_name} IN ({placeholders})) \
+                OR (slug IS NOT NULL AND {normalized_slug} IN ({placeholders}))"
+        );
+        let values = wanted.iter().cloned().map(Value::from).collect::<Vec<_>>();
+        let rows = AuthorIdRow::find_by_statement(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            sql,
+            values,
+        ))
+        .all(txn)
+        .await
+        .or_raise(make_error)?;
 
-        let author_ids = users
-            .into_iter()
-            .filter(|user| {
-                wikidot_author_matches(wanted, user.name.as_deref(), user.slug.as_deref())
-            })
-            .map(|user| i64::from(user.user_id))
-            .collect::<Vec<_>>();
-
-        Ok(author_ids)
+        Ok(rows.into_iter().map(|row| row.user_id).collect())
     }
 
     pub(in crate::services::render) async fn load_local_author_ids(
@@ -633,26 +650,41 @@ impl RenderService {
             return Ok(Vec::new());
         }
 
+        #[derive(FromQueryResult)]
+        struct AuthorIdRow {
+            user_id: i64,
+        }
+
         let make_error = || {
             Error::new(
                 "failed to load local author IDs for ListPages render",
                 ErrorType::Render,
             )
         };
-        let users = UserTable::find()
-            .all(ctx.transaction())
-            .await
-            .or_raise(make_error)?;
+        let txn = ctx.transaction();
+        let placeholders = (1..=wanted.len())
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let normalized_name = wikidot_author_name_sql("name");
+        let normalized_slug = wikidot_author_name_sql("slug");
+        let sql = format!(
+            "SELECT user_id \
+             FROM \"user\" \
+             WHERE {normalized_name} IN ({placeholders}) \
+                OR {normalized_slug} IN ({placeholders})"
+        );
+        let values = wanted.iter().cloned().map(Value::from).collect::<Vec<_>>();
+        let rows = AuthorIdRow::find_by_statement(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            sql,
+            values,
+        ))
+        .all(txn)
+        .await
+        .or_raise(make_error)?;
 
-        let author_ids = users
-            .into_iter()
-            .filter(|user| {
-                wikidot_author_matches(wanted, Some(&user.name), Some(&user.slug))
-            })
-            .map(|user| user.user_id)
-            .collect::<Vec<_>>();
-
-        Ok(author_ids)
+        Ok(rows.into_iter().map(|row| row.user_id).collect())
     }
 
     pub(in crate::services::render) async fn load_current_page_author_source(
@@ -688,6 +720,7 @@ impl RenderService {
 /// normalization: case-insensitive, with spaces and underscores folded
 /// to dashes. A dot is not a separator, so the username form matches the
 /// stored name while the slug form matches the stored slug.
+#[cfg(test)]
 fn wikidot_author_matches(
     wanted: &BTreeSet<String>,
     name: Option<&str>,
