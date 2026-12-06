@@ -27,8 +27,7 @@ function withPreflightProfile(cargoTestArgs) {
 }
 
 function deepwellTestCompileArgs(cargoTestArgs) {
-  const args = withPreflightProfile(cargoTestArgs);
-  return args.includes("--no-run") ? args : [...args, "--no-run"];
+  return cargoTestArgs.includes("--no-run") ? cargoTestArgs : [...cargoTestArgs, "--no-run"];
 }
 
 function runChildScript(script, argv, env) {

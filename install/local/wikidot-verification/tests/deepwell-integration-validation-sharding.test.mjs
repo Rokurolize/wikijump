@@ -18,3 +18,9 @@ test("sharded Deepwell validation compiles test artifacts once before fan-out", 
   assert.ok(compileIndex >= 0, "single compile step is present");
   assert.ok(fanoutIndex > compileIndex, "shard fan-out follows the single compile step");
 });
+
+test("the shard pre-compile never passes the nextest profile to cargo test", () => {
+  const compileArgs = source.match(/function deepwellTestCompileArgs[\s\S]*?\n\}/u)?.[0] ?? "";
+  assert.ok(compileArgs.length > 0, "deepwellTestCompileArgs is present");
+  assert.doesNotMatch(compileArgs, /withPreflightProfile|--profile/u);
+});
