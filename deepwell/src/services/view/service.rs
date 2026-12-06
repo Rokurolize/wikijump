@@ -27,7 +27,8 @@ use super::options::{PageOptions, has_noredirect_argument};
 use super::random_helper::{find_random_helper_selector, resolve_random_helper_redirect};
 use super::redirect::{
     wikidot_redirect_location_for_options, wikidot_redirect_module_active,
-    wikidot_redirect_module_allowed, wikidot_redirect_noredirect_body_html,
+    wikidot_redirect_module_allowed, wikidot_redirect_notice_body_html,
+    wikidot_redirect_same_page_module,
 };
 use super::structs::{
     GetAdminView, GetAdminViewOutput, GetArticleViewCacheMetadataOutput,
@@ -1585,11 +1586,12 @@ impl ViewService {
         let redirect_module_allowed =
             page_layout.is_some_and(wikidot_redirect_module_allowed);
 
-        if options.no_redirect
-            && matches!(&page_status, PageStatus::Found { .. })
+        if matches!(&page_status, PageStatus::Found { .. })
             && redirect_module_allowed
+            && (options.no_redirect
+                || wikidot_redirect_same_page_module(&wikitext, page_full_slug))
         {
-            compiled_body_html = wikidot_redirect_noredirect_body_html(
+            compiled_body_html = wikidot_redirect_notice_body_html(
                 &wikitext,
                 page_full_slug,
                 compiled_body_html,
