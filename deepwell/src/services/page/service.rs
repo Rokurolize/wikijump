@@ -1125,7 +1125,11 @@ WHERE page.site_id = $1
                      edit lock {} took its base at revision ID {:?}",
                     lease.lock_id, base_revision_id,
                 ),
-                ErrorType::PageEditLockConflict,
+                if row_gone {
+                    ErrorType::NotLatestRevisionId
+                } else {
+                    ErrorType::PageEditLockConflict
+                },
             ));
         }
 
@@ -1423,9 +1427,13 @@ WHERE page.site_id = $1
         let PageModel {
             page_id,
             slug: unlocked_slug,
+            latest_revision_id: unlocked_latest_revision_id,
             ..
         } = Self::get(ctx, site_id, reference)
             .await
+            .or_raise(|| Error::new("failed to move page", ErrorType::Page))?;
+
+        check_last_revision(None, unlocked_latest_revision_id, last_revision_id)
             .or_raise(|| Error::new("failed to move page", ErrorType::Page))?;
 
         let make_error = || {

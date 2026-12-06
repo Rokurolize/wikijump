@@ -23,12 +23,14 @@ use super::include_comment_branches::remove_unresolved_include_comment_branches_
 use super::include_variable_iftags::resolve_include_variable_iftags;
 use super::service::{
     INCLUDE_VARIABLE_CLOSE_SENTINEL, INCLUDE_VARIABLE_OPEN_SENTINEL,
-    INCLUDE_VARIABLE_REGEX,
+    INCLUDE_VARIABLE_REGEX, WIKIDOT_INCLUDE_OPEN_REGEX,
+    WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL,
 };
 use crate::error::prelude::{Error, ErrorType, Result};
 use ftml::data::PageInfo;
 use ftml::includes::IncludeRef;
 use ftml::{self};
+use std::borrow::Cow;
 
 pub(super) const MAX_INCLUDE_VARIABLE_EXPANDED_BYTES: usize = 4 * 1024 * 1024;
 
@@ -85,8 +87,36 @@ fn replace_include_variable_within_budget(
         return Err(include_variable_expansion_error().into());
     }
 
-    *content = content.replace(placeholder, value);
+    let value = protect_injected_include_openings(value);
+    *content = content.replace(placeholder, value.as_ref());
     Ok(())
+}
+
+fn protect_injected_include_openings(value: &str) -> Cow<'_, str> {
+    if !value.contains("[[") {
+        return Cow::Borrowed(value);
+    }
+    Cow::Owned(
+        WIKIDOT_INCLUDE_OPEN_REGEX
+            .replace_all(value, |capture: &regex::Captures<'_>| {
+                let matched = &capture[0];
+                let keyword_start = capture
+                    .name("keyword")
+                    .expect("include opening capture has a keyword")
+                    .start()
+                    - capture
+                        .get(0)
+                        .expect("include opening capture has a full match")
+                        .start();
+                format!(
+                    "{}{}{}",
+                    &matched[..keyword_start],
+                    WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL,
+                    &matched[keyword_start..],
+                )
+            })
+            .into_owned(),
+    )
 }
 
 fn include_variable_expansion_error() -> Error {
@@ -221,6 +251,31 @@ mod tests {
 
         assert_eq!(content.len(), MAX_INCLUDE_VARIABLE_EXPANDED_BYTES / 2 + 5);
         assert!(format!("{error:?}").contains("maximum output size of 4194304 bytes"));
+    }
+
+    #[test]
+    fn include_opening_injected_by_an_argument_is_protected_in_place() {
+        let include = include_with_arguments(&[(
+            "x",
+            "before [[include component:nested code=inner]] after",
+        )]);
+        let mut content = "{$x}".to_owned();
+
+        apply_include_variables(&mut content, &include)
+            .expect("injected include protection must stay within budget");
+
+        assert_eq!(
+            content,
+            format!(
+                "before [[{}include component:nested code=inner]] after",
+                WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL,
+            ),
+        );
+        assert!(!WIKIDOT_INCLUDE_OPEN_REGEX.is_match(&content));
+        assert_eq!(
+            content.replace(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL, ""),
+            "before [[include component:nested code=inner]] after",
+        );
     }
 
     #[test]

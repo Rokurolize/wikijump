@@ -22,11 +22,11 @@
 
 macro_rules! run_endpoint {
     ($runner:expr, $endpoint:ident, $params_value:expr $(,)?) => {
-        run_endpoint!($runner => $endpoint, common::make_params($params_value))
+        run_endpoint!($runner => $endpoint, crate::common::make_params($params_value))
     };
 
     ($runner:expr, $endpoint:ident $(,)?) => {
-        run_endpoint!($runner => $endpoint, common::empty_params())
+        run_endpoint!($runner => $endpoint, crate::common::empty_params())
     };
 
     ($runner:expr => $endpoint:ident, $params:expr) => {
@@ -41,11 +41,11 @@ macro_rules! run_endpoint {
 
 macro_rules! run_endpoint_err {
     ($runner:expr, $endpoint:ident, $params_value:expr $(,)?) => {
-        run_endpoint_err!($runner => $endpoint, common::make_params($params_value))
+        run_endpoint_err!($runner => $endpoint, crate::common::make_params($params_value))
     };
 
     ($runner:expr, $endpoint:ident $(,)?) => {
-        run_endpoint_err!($runner => $endpoint, common::empty_params())
+        run_endpoint_err!($runner => $endpoint, crate::common::empty_params())
     };
 
     ($runner:expr => $endpoint:ident, $params:expr) => {

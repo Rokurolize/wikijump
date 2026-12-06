@@ -122,7 +122,11 @@ fn author_selectors_scope_first_revisions_to_the_queried_site() {
         assert!(sql.contains("first_author.revision_number = 0"), "{sql}");
         assert!(sql.contains("first_author.user_id IN ($1, $2)"), "{sql}");
         assert!(sql.contains("first_author.site_id = 6000000"), "{sql}");
-        assert!(!sql.contains("WHERE pr2.page_id = pr.page_id"), "{sql}");
+        assert!(sql.contains("NOT EXISTS"), "{sql}");
+        assert!(
+            sql.contains("earlier_author.page_id = first_author.page_id"),
+            "{sql}"
+        );
         assert!(!sql.contains("pr.page_id = page.page_id"), "{sql}");
     }
 

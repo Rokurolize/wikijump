@@ -1,6 +1,23 @@
 [profile.default]
 slow-timeout = { period = "15s", terminate-after = 1 }
 
+# t11 builds a 50,100-row page/revision/vote fixture because its assertion
+# starts above the exact-total scan cap. That fixture cost is intrinsic to the
+# boundary under test; a tighter bound would kill correct runs on shared CI
+# runners. Bounded at 300s, below the 600s binary backstop.
+[[profile.default.overrides]]
+filter = 'test(=list_pages_sharing_experiment::t11_capped_shared_scan_total_matches_independent_render) & binary_id(=deepwell::page)'
+slow-timeout = { period = "300s", terminate-after = 1 }
+
+# The viewer-safe budget test intentionally expands about 4.6 MiB through
+# nested preview renders to cross the request-tree byte ceiling. Parsing that
+# expanded output is the behavior under test; a tighter bound would kill
+# correct runs on shared CI runners. Bounded at 120s, below the 600s binary
+# backstop.
+[[profile.default.overrides]]
+filter = 'test(=viewer_safe_preview_rerenders_share_request_expanded_byte_budget) & binary_id(=deepwell::page)'
+slow-timeout = { period = "120s", terminate-after = 1 }
+
 # Two boundary tests build the fixtures their assertions are about: one proves
 # ListPages view-permission checks are flat across a 16x row-count series
 # (R=10..160, a provisioned site and Role/Permission wiring per row count), and
@@ -9,6 +26,7 @@ slow-timeout = { period = "15s", terminate-after = 1 }
 # is intrinsic to what they verify; a tighter bound would kill correct runs on
 # shared CI runners. Bounded at 180s, far below the 600s binary backstop.
 # Measured on the 2026-11-14 before-capture: 17.98s / 16.94s.
+
 [[profile.default.overrides]]
 filter = 'test(=view_permission_scaling_is_flat_in_row_count) & binary_id(=deepwell::listpages_permission_scaling)'
 slow-timeout = { period = "180s", terminate-after = 1 }

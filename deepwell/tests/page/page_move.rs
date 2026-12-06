@@ -161,6 +161,7 @@ async fn cleanup_page_move_rpc_fixture(
             "DELETE FROM page_link WHERE page_id = $1",
             "DELETE FROM page_lock WHERE page_id = $1",
             "DELETE FROM page_vote WHERE page_id = $1",
+            "DELETE FROM moderation_review_item WHERE vandalism_score_id IN (SELECT score_id FROM vandalism_score WHERE page_id = $1)",
             "DELETE FROM vandalism_score WHERE page_id = $1",
             "DELETE FROM text_block WHERE page_id = $1",
             "UPDATE page SET latest_revision_id = NULL WHERE page_id = $1",

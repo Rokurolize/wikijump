@@ -4111,7 +4111,7 @@ async fn article_view_uses_category_license_and_site_fallback() {
         .await
         .expect("category lookup should not fail")
         .expect("created category should exist");
-    let category = CategoryService::update(
+    CategoryService::update(
         runner.context(),
         site.site_id,
         Reference::Id(category.category_id),
@@ -4147,7 +4147,7 @@ async fn article_view_uses_category_license_and_site_fallback() {
         .await
         .expect("category lookup should not fail")
         .expect("created category should exist");
-    let category = CategoryService::update(
+    CategoryService::update(
         runner.context(),
         site.site_id,
         Reference::Id(category.category_id),
@@ -4295,7 +4295,7 @@ async fn article_view_uses_effective_page_discussion_policy_and_stored_nesting()
     )
     .await
     .expect("default category should exist");
-    let default_category = CategoryService::update(
+    CategoryService::update(
         runner.context(),
         site.site_id,
         Reference::Id(default_category.category_id),
@@ -6417,6 +6417,8 @@ async fn sitemap_never_publishes_authenticated_only_site_pages() {
     .insert(runner.context().transaction())
     .await
     .expect("temporary guest category permission should be granted");
+    PermissionCache::defer_invalidate_site(runner.context(), site_id)
+        .expect("grant should invalidate request-local permissions");
     PermissionCache::invalidate_site(runner.context(), site_id)
         .await
         .expect("grant should invalidate cached permissions");
@@ -6442,6 +6444,8 @@ async fn sitemap_never_publishes_authenticated_only_site_pages() {
         .exec(runner.context().transaction())
         .await
         .expect("temporary guest category permission should be revoked");
+    PermissionCache::defer_invalidate_site(runner.context(), site_id)
+        .expect("revocation should invalidate request-local permissions");
     PermissionCache::invalidate_site(runner.context(), site_id)
         .await
         .expect("revocation should invalidate cached permissions");
@@ -20548,6 +20552,8 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
     .insert(runner.context().transaction())
     .await
     .expect("anonymous forum post permission should be inserted");
+    PermissionCache::defer_invalidate_site(runner.context(), site_id)
+        .expect("anonymous forum permission should invalidate request-local permissions");
     PermissionCache::invalidate_site(runner.context(), site_id)
         .await
         .expect("forum permission cache should be invalidated");
@@ -20611,6 +20617,9 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
     .insert(runner.context().transaction())
     .await
     .expect("administrator forum post permission should be inserted");
+    PermissionCache::defer_invalidate_site(runner.context(), site_id).expect(
+        "administrator forum permission should invalidate request-local permissions",
+    );
     PermissionCache::invalidate_site(runner.context(), site_id)
         .await
         .expect("administrator forum permission cache should be invalidated");
@@ -20631,6 +20640,7 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
             "wikitext": "authenticated body",
             "guest_name": "Must Be Ignored",
             "guest_email_md5": "84991830db6f52c0a36a85d452311203",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
     let authenticated_rendered = run_endpoint!(
@@ -20663,6 +20673,7 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
             "parent_post_id": null,
             "title": "",
             "wikitext": "missing guest identity",
+            "ip_address": common::IP_ADDRESS,
         }),
         json!({
             "site_id": site_id,
@@ -20672,6 +20683,7 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
             "wikitext": "malformed guest identity",
             "guest_name": "Guest Name",
             "guest_email_md5": "not-a-md5",
+            "ip_address": common::IP_ADDRESS,
         }),
     ] {
         let error = run_endpoint_err!(runner, forum_post_create, input);
@@ -30909,14 +30921,15 @@ async fn saved_tagcloud_page_view_follows_independent_tag_mutations() {
     }
 
     let stored_before =
-        load_listpages_test_compiled_html(&runner, site_id, holder_slug).await;
+        load_listpages_test_stored_compiled_html(&runner, site_id, holder_slug).await;
     let stored_duplicate_2d =
-        load_listpages_test_compiled_html(&runner, site_id, duplicate_2d_slug).await;
+        load_listpages_test_stored_compiled_html(&runner, site_id, duplicate_2d_slug)
+            .await;
     let mut stored_inert = Vec::new();
     for (slug, _) in &inert_holders {
         stored_inert.push((
             *slug,
-            load_listpages_test_compiled_html(&runner, site_id, slug).await,
+            load_listpages_test_stored_compiled_html(&runner, site_id, slug).await,
         ));
     }
     assert!(!stored_before.contains(tag));
@@ -30981,7 +30994,7 @@ async fn saved_tagcloud_page_view_follows_independent_tag_mutations() {
     }
 
     let stored_after =
-        load_listpages_test_compiled_html(&runner, site_id, holder_slug).await;
+        load_listpages_test_stored_compiled_html(&runner, site_id, holder_slug).await;
     assert_eq!(
         stored_after, stored_before,
         "a TagCloud GET rerender must not rewrite the holder's stored compiled artifact",
@@ -32120,10 +32133,31 @@ async fn wikidot_site_changes_feed_is_bounded_newest_first_and_hides_private_pag
             .windows(2)
             .all(|items| items[0].created_at >= items[1].created_at)
     );
+    assert_eq!(
+        feed.items
+            .iter()
+            .filter(|item| item.slug == PUBLIC_PAGE)
+            .count(),
+        26,
+        "the public page create revision and its 25 source revisions should be present: {:?}",
+        feed.items
+            .iter()
+            .map(|item| item.slug.as_str())
+            .collect::<Vec<_>>(),
+    );
+    assert!(
+        feed.items.iter().all(|item| item.slug != PRIVATE_PAGE),
+        "private-category revisions must not leak into the anonymous feed: {:?}",
+        feed.items
+            .iter()
+            .map(|item| item.slug.as_str())
+            .collect::<Vec<_>>(),
+    );
     assert!(
         feed.items
             .iter()
-            .all(|item| item.slug == PUBLIC_PAGE && !item.is_file)
+            .filter(|item| item.slug == PUBLIC_PAGE)
+            .all(|item| !item.is_file)
     );
     assert_eq!(feed.items[0].change_type, "source");
     assert_eq!(feed.items[0].title, "Fixture SiteChanges Feed Public Page");

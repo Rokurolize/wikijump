@@ -10,6 +10,7 @@
             "page:system:edit",
             "page:create",
             "page:delete",
+            "page:bypass-lock",
             "page:rename",
             "role:view",
             "role:edit",

@@ -5144,6 +5144,8 @@ async fn forum_post_create_requires_page_view_on_page_bound_threads() {
             panic!("{role_slug} forum post permission should be inserted")
         });
     }
+    PermissionCache::defer_invalidate_site(runner.context(), site_id)
+        .expect("forum permissions should invalidate request-local permissions");
     PermissionCache::invalidate_site(runner.context(), site_id)
         .await
         .expect("forum permission cache should be invalidated");
@@ -5198,6 +5200,7 @@ async fn forum_post_create_requires_page_view_on_page_bound_threads() {
             "parent_post_id": null,
             "title": "Admin reply",
             "wikitext": "admin reply in the private discussion",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
 

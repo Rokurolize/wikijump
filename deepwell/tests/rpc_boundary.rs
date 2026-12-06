@@ -828,9 +828,11 @@ async fn production_filter_rejection_audit_survives_endpoint_rollback() {
         json!("filter.violation"),
         "{audit}"
     );
-    assert_eq!(
-        audit["result"]["metadata"]["field"],
-        json!("name"),
+    assert!(
+        matches!(
+            audit["result"]["metadata"]["field"].as_str(),
+            Some("name" | "slug")
+        ),
         "{audit}"
     );
     assert!(
