@@ -1,6 +1,7 @@
 <script lang="ts">
   import { normalizePublicWebsiteUrl } from "$lib/public-website-url.js"
   import type { userEditSchema } from "$lib/server/load/user"
+  import type { UserVoteHistoryEntry } from "$lib/server/deepwell/vote"
   import type { InferOutput } from "valibot"
   import type { PageData } from "./$types"
 
@@ -17,6 +18,13 @@
   let previewAvatar = $state<string | null>(null)
   let avatar = $derived(previewAvatar ?? storedAvatar)
   let websiteHref = $derived(normalizePublicWebsiteUrl(userData?.website))
+
+  const votePageHref = (target: number) =>
+    `${data.voteHistory?.path ?? ""}?votesPage=${target}`
+  const voteValueLabel = (vote: UserVoteHistoryEntry) =>
+    vote.rating_system === "stars" || vote.value <= 0
+      ? String(vote.value)
+      : `+${vote.value}`
 
   $effect(() => {
     let url: string | undefined
@@ -138,3 +146,76 @@
     </div>
   {/if}
 </div>
+
+{#if data.voteHistory}
+  <section class="user-votes" aria-labelledby="user-votes-heading">
+    <h2 id="user-votes-heading">
+      {data.internationalization?.["user-profile-votes"]}
+    </h2>
+
+    {#if data.voteHistory.total > 0}
+      <p class="user-votes-count">
+        {data.internationalization?.["user-profile-votes-count"]}
+      </p>
+
+      <table class="user-votes-table">
+        <thead>
+          <tr>
+            <th scope="col">
+              {data.internationalization?.["user-profile-votes-page"]}
+            </th>
+            <th scope="col">
+              {data.internationalization?.["user-profile-votes-value"]}
+            </th>
+            <th scope="col">
+              {data.internationalization?.["user-profile-votes-date"]}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each data.voteHistory.entries as vote (vote.page_vote_id)}
+            <tr
+              class="user-vote"
+              data-page-id={vote.page_id}
+              data-page-vote-id={vote.page_vote_id}
+            >
+              <td class="user-vote-page">
+                <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- article slugs are runtime data -->
+                <a href={`/${vote.page_slug}`}>{vote.page_title || vote.page_slug}</a>
+              </td>
+              <td class="user-vote-value" data-rating-system={vote.rating_system}>
+                {voteValueLabel(vote)}
+              </td>
+              <td class="user-vote-date">
+                <time datetime={vote.created_at}>
+                  {new Date(vote.created_at).toLocaleString()}
+                </time>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+
+      {#if data.voteHistory.pageCount > 1}
+        <nav class="user-votes-pagination">
+          {#if data.voteHistory.hasPrevious}
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- current profile route with a page query -->
+            <a href={votePageHref(data.voteHistory.page - 1)} rel="prev">
+              {data.internationalization?.["user-profile-votes-previous"]}
+            </a>
+          {/if}
+          {#if data.voteHistory.hasNext}
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- current profile route with a page query -->
+            <a href={votePageHref(data.voteHistory.page + 1)} rel="next">
+              {data.internationalization?.["user-profile-votes-next"]}
+            </a>
+          {/if}
+        </nav>
+      {/if}
+    {:else}
+      <p class="user-votes-empty">
+        {data.internationalization?.["user-profile-votes-empty"]}
+      </p>
+    {/if}
+  </section>
+{/if}

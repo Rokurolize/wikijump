@@ -19,6 +19,15 @@ user-profile-info =
   .remove-avatar-pending = Zdjęcie profilowe zostanie usunięte po zapisaniu.
   .keep-avatar = Zachowaj zdjęcie profilowe
 
+user-profile-votes = Twoje głosy na tej wiki
+user-profile-votes-page = Strona
+user-profile-votes-value = Głos
+user-profile-votes-date = Data
+user-profile-votes-empty = Nie zagłosowano jeszcze na żadnej stronie tej wiki.
+user-profile-votes-count = Głosy: { $count }
+user-profile-votes-previous = Poprzednia
+user-profile-votes-next = Następna
+
 user-not-exist = Ten użytkownik nie istnieje.
 
 user-not-logged-in = Musisz się zalogować.

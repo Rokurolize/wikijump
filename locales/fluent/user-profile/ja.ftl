@@ -19,6 +19,15 @@ user-profile-info =
   .remove-avatar-pending = 保存すると、プロフィール画像が削除されます。
   .keep-avatar = プロフィール画像を残す
 
+user-profile-votes = このウィキでのあなたの投票
+user-profile-votes-page = ページ
+user-profile-votes-value = 投票
+user-profile-votes-date = 日時
+user-profile-votes-empty = このウィキではまだどのページにも投票していません。
+user-profile-votes-count = { $count } 件の投票
+user-profile-votes-previous = 前へ
+user-profile-votes-next = 次へ
+
 user-not-exist = このユーザーは存在しません。
 
 user-not-logged-in = ログインしていません。
