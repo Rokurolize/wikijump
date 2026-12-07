@@ -29,6 +29,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub theme_custom_css: Option<String>,
     pub rating_disabled: bool,
+    pub source_restricted: bool,
+    pub history_restricted: bool,
     #[sea_orm(column_type = "Text", nullable)]
     pub license: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

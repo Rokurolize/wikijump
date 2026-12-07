@@ -183,7 +183,8 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                 continue;
             };
             let can_view =
-                PermissionService::check_user_can_view_page(self.ctx, None, page).await?;
+                PermissionService::check_user_can_view_page(self.ctx, None, page).await?
+                    && !page.source_restricted;
             if !can_view {
                 cache.insert_source(current_site_id, page_slug, None);
                 continue;
@@ -439,8 +440,9 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
             return Ok(None);
         };
 
-        let can_view =
-            PermissionService::check_user_can_view_page(self.ctx, None, &page).await?;
+        let can_view = PermissionService::check_user_can_view_page(self.ctx, None, &page)
+            .await?
+            && !page.source_restricted;
         if !can_view {
             cache.imported_cross_site_sources.insert(cache_key, None);
             return Ok(None);
@@ -495,7 +497,8 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
 
                 let can_view =
                     PermissionService::check_user_can_view_page(self.ctx, None, &page)
-                        .await?;
+                        .await?
+                        && !page.source_restricted;
                 if !can_view {
                     return Ok(None);
                 }

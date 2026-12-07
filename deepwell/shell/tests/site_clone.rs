@@ -36,13 +36,20 @@ use deepwell::models::role::{self, Entity as RoleTable};
 use deepwell::models::site::{self, Entity as SiteTable};
 use deepwell::models::user_role::{self, Entity as UserRoleTable};
 use deepwell::services::RequestContext;
-use deepwell::services::page::{CreatePage, EditPage, EditPageBody, PageService};
+use deepwell::services::page::{
+    CreatePage, EditPage, EditPageBody, PageService, SetPageRestrictions,
+};
+use deepwell::services::permission::PermissionService;
 use deepwell::services::relation::{
     CreateSiteMember, RelationService, SiteMemberAccepted, SiteMemberData,
 };
-use deepwell::services::role::{GrantUserRoleInput, RoleService};
+use deepwell::services::role::{
+    GrantUserRoleInput, InternalCreateRoleInput, RoleService, UpdateRolePermissionsInput,
+};
 use deepwell::services::user::{CreateUser, UserService};
-use deepwell::types::{AccessPolicy, Maybe, Reference, RelationType, UserType};
+use deepwell::types::{
+    AccessPolicy, Action, Maybe, Permission, Reference, RelationType, Resource, UserType,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
     Set,
@@ -215,6 +222,104 @@ async fn grant_source_admin(runner: &TestRunner, site_id: i64, user_id: i64) {
     )
     .await
     .expect("source admin role should be granted");
+}
+
+async fn restrict_source_page(
+    runner: &TestRunner,
+    site_id: i64,
+    page_id: i64,
+    source_restricted: bool,
+    history_restricted: bool,
+) {
+    PageService::set_restrictions(
+        runner.context(),
+        SetPageRestrictions {
+            site_id,
+            page_id,
+            source_restricted,
+            history_restricted,
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("source page restrictions should be stored");
+}
+
+/// Grants the actor enough source-site authority to pass the clone endpoint's
+/// Site/Edit check without any Page/BypassLock grant.
+async fn grant_clone_editor(runner: &TestRunner, site_id: i64, user_id: i64) {
+    let ctx = runner.context();
+    let role = RoleService::create(
+        ctx,
+        InternalCreateRoleInput {
+            site_id,
+            name: format!("Clone editor {user_id}"),
+            description: None,
+            is_virtual: false,
+            parent_role_id: None,
+            creating_user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("clone editor role should be created");
+
+    let permissions = vec![
+        Permission {
+            resource_type: Resource::Site,
+            resource_category: None,
+            action: Action::Edit,
+        },
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::View,
+        },
+    ];
+    PermissionService::update_permissions_for_role(
+        ctx,
+        UpdateRolePermissionsInput {
+            site_id,
+            role_reference: Reference::Id(role.role_id),
+            expected_role_revision: role.revision,
+            new_permissions: permissions,
+            cascade_removals: false,
+            updating_user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("clone editor permissions should be set");
+
+    RelationService::create_site_member(
+        ctx,
+        CreateSiteMember {
+            site_id,
+            user_id,
+            metadata: SiteMemberData {
+                accepted: SiteMemberAccepted::Accepted(ADMIN_USER_ID),
+            },
+            created_by: ADMIN_USER_ID,
+        },
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("clone editor should be a site member");
+
+    RoleService::grant_role_to_user(
+        ctx,
+        GrantUserRoleInput {
+            site_id,
+            user_id,
+            role_id: role.role_id,
+            assigning_user_id: ADMIN_USER_ID,
+            expires_at: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("clone editor role should be granted");
 }
 
 async fn revisions_for(
@@ -558,6 +663,15 @@ async fn clone_policy_private_destination_and_cloner_master_admin() {
     grant_source_admin(&runner, source_site_id, cloner).await;
     grant_source_admin(&runner, source_site_id, other_admin).await;
 
+    let restricted = create_source_page(
+        &runner,
+        source_site_id,
+        "policy-restricted",
+        "POLICY-RESTRICTED-SENTINEL",
+    )
+    .await;
+    restrict_source_page(&runner, source_site_id, restricted.page_id, true, true).await;
+
     runner.set_request_context(actor_context(source_site_id, cloner));
     let n = next_n();
     let clone_slug = format!("clone-dest-policy-{n}");
@@ -622,7 +736,92 @@ async fn clone_policy_private_destination_and_cloner_master_admin() {
     );
     assert_eq!(members[0].from_id, cloner);
 
+    let clone_restricted =
+        page_by_slug(&runner, output.site_id, "policy-restricted").await;
+    assert!(
+        clone_restricted.source_restricted,
+        "a lock-bypass holder may clone, and the cloned page keeps its source restriction",
+    );
+    assert!(
+        clone_restricted.history_restricted,
+        "a lock-bypass holder may clone, and the cloned page keeps its history restriction",
+    );
+
     runner.teardown().await;
+}
+
+async fn assert_clone_refused_for_restricted_page(
+    source_restricted: bool,
+    history_restricted: bool,
+    label: &str,
+) {
+    let mut runner = TestRunner::setup().await;
+    let (source_site_id, source_slug) = make_source_site(&mut runner, label).await;
+    let restricted_slug = format!("clone-{label}-restricted");
+    let restricted = create_source_page(
+        &runner,
+        source_site_id,
+        &restricted_slug,
+        "RESTRICTED-CLONE-SENTINEL",
+    )
+    .await;
+    restrict_source_page(
+        &runner,
+        source_site_id,
+        restricted.page_id,
+        source_restricted,
+        history_restricted,
+    )
+    .await;
+
+    let cloner = create_regular_user(&runner, label).await;
+    grant_clone_editor(&runner, source_site_id, cloner).await;
+
+    runner.set_request_context(actor_context(source_site_id, cloner));
+    let n = next_n();
+    let clone_slug = format!("clone-dest-{label}-{n}");
+    let error = run_endpoint_err!(
+        runner,
+        site_clone,
+        json!({
+            "source": source_slug,
+            "slug": clone_slug,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+
+    let destination = SiteTable::find()
+        .filter(site::Column::Slug.eq(&clone_slug))
+        .one(runner.context().transaction())
+        .await
+        .expect("rejected clone destination lookup should succeed");
+    assert!(
+        destination.is_none(),
+        "a clone refused for restricted content must not create the destination site",
+    );
+
+    let restricted_copies = PageTable::find()
+        .filter(page::Column::Slug.eq(&restricted_slug))
+        .count(runner.context().transaction())
+        .await
+        .expect("restricted page copy count should load");
+    assert_eq!(
+        restricted_copies, 1,
+        "restricted wikitext must remain only in the source site, not in any clone",
+    );
+
+    runner.teardown().await;
+}
+
+#[tokio::test]
+async fn clone_refuses_source_restricted_page_the_actor_cannot_bypass() {
+    assert_clone_refused_for_restricted_page(true, false, "restricted-source").await;
+}
+
+#[tokio::test]
+async fn clone_refuses_history_restricted_page_the_actor_cannot_bypass() {
+    assert_clone_refused_for_restricted_page(false, true, "restricted-history").await;
 }
 
 #[tokio::test]

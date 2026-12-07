@@ -966,6 +966,9 @@ impl ViewService {
         struct PageReturn {
             page_status: PageStatus,
             wikitext: String,
+            output_wikitext: String,
+            can_view_source: bool,
+            can_view_history: bool,
             new_page_wikitext: Option<String>,
             page_templates: Vec<PageTemplateSummary>,
             selected_template_page_id: Option<i64>,
@@ -981,6 +984,9 @@ impl ViewService {
         let PageReturn {
             page_status,
             wikitext,
+            output_wikitext,
+            can_view_source,
+            can_view_history,
             new_page_wikitext,
             page_templates,
             selected_template_page_id,
@@ -1157,6 +1163,27 @@ impl ViewService {
                     .or_raise(make_error)?;
                     let viewer_user_id =
                         user_session.as_ref().map(|session| session.user.user_id);
+                    let can_view_source =
+                        PermissionService::check_user_can_view_page_source(
+                            ctx,
+                            viewer_user_id,
+                            &page,
+                        )
+                        .await
+                        .or_raise(make_error)?;
+                    let can_view_history =
+                        PermissionService::check_user_can_view_page_history(
+                            ctx,
+                            viewer_user_id,
+                            &page,
+                        )
+                        .await
+                        .or_raise(make_error)?;
+                    let output_wikitext = if can_view_source {
+                        wikitext.clone()
+                    } else {
+                        String::new()
+                    };
                     let data_form = {
                         let category = CategoryService::get_optional(
                             ctx,
@@ -1244,8 +1271,9 @@ impl ViewService {
                     } else {
                         compiled_body_html
                     };
-                    let data_form =
-                        data_form.filter(|_| options.edit && user_can_edit_page);
+                    let data_form = data_form.filter(|_| {
+                        options.edit && user_can_edit_page && can_view_source
+                    });
 
                     PageReturn {
                         page_status: PageStatus::Found {
@@ -1258,6 +1286,9 @@ impl ViewService {
                             theme_previewer_url,
                         },
                         wikitext,
+                        output_wikitext,
+                        can_view_source,
+                        can_view_history,
                         new_page_wikitext: None,
                         page_templates: Vec::new(),
                         selected_template_page_id: None,
@@ -1332,7 +1363,10 @@ impl ViewService {
 
                     PageReturn {
                         page_status,
+                        output_wikitext: wikitext.clone(),
                         wikitext,
+                        can_view_source: false,
+                        can_view_history: false,
                         new_page_wikitext: None,
                         page_templates: Vec::new(),
                         selected_template_page_id: None,
@@ -1420,7 +1454,10 @@ impl ViewService {
 
                     PageReturn {
                         page_status,
+                        output_wikitext: wikitext.clone(),
                         wikitext,
+                        can_view_source: false,
+                        can_view_history: false,
                         new_page_wikitext: None,
                         page_templates: Vec::new(),
                         selected_template_page_id: None,
@@ -1572,7 +1609,10 @@ impl ViewService {
 
                     PageReturn {
                         page_status: PageStatus::Missing,
+                        output_wikitext: wikitext.clone(),
                         wikitext,
+                        can_view_source: true,
+                        can_view_history: true,
                         new_page_wikitext,
                         page_templates,
                         selected_template_page_id,
@@ -1831,13 +1871,15 @@ impl ViewService {
                     membership_actions,
                     content_warning_matches,
                     page_lock_status: Some(page_lock_status),
+                    can_view_source,
+                    can_view_history,
                     theme_previewer_no_ui,
                     theme_previewer_blank,
                     theme_previewer_url,
                     manage_site_takeover,
                     redirect_page,
                     redirect_kind,
-                    wikitext,
+                    wikitext: output_wikitext,
                     compiled_body_html,
                     compiled_body_styles,
                     compiled_top_bar_html,
@@ -1849,7 +1891,7 @@ impl ViewService {
                 options: Box::new(options),
                 redirect_page,
                 redirect_kind,
-                wikitext,
+                wikitext: output_wikitext,
                 new_page_wikitext,
                 page_templates,
                 selected_template_page_id,

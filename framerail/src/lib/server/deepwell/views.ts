@@ -166,6 +166,8 @@ interface PageViewFound {
     membership_actions: MembershipBrowserAction[]
     content_warning_matches?: ContentWarningPageMatches
     page_lock_status?: PageLockStatus | null
+    can_view_source?: boolean
+    can_view_history?: boolean
     theme_previewer_no_ui?: boolean
     theme_previewer_blank?: boolean
     theme_previewer_url?: string | null

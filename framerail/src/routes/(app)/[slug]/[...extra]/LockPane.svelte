@@ -73,6 +73,8 @@
   let releaseReason = $state("")
   let releaseMessage = $state("")
   let ratingDisabled = $state(untrack(() => data.page?.rating_disabled ?? false))
+  let sourceRestricted = $state(untrack(() => data.page?.source_restricted ?? false))
+  let historyRestricted = $state(untrack(() => data.page?.history_restricted ?? false))
   let activeHold = $state<PageHoldModel | null>(null)
   let holdHistory = $state<PageHoldModel[]>([])
   let holdReason = $state("")
@@ -149,6 +151,34 @@
     } else if (result.type === "success") {
       ratingDisabled = disabled
       if (data.page) data.page.rating_disabled = disabled
+    }
+  }
+
+  async function setPageRestrictions() {
+    const res = await fetch("?/restrictionsSet", {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId: loadedPage.page_id,
+        sourceRestricted,
+        historyRestricted
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { sourceRestricted: boolean; historyRestricted: boolean },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure" && result.data?.message) {
+      errorPopupState.current = {
+        state: true,
+        message: result.data.message,
+        data: result.data
+      }
+    } else if (result.type === "success" && data.page) {
+      data.page.source_restricted = sourceRestricted
+      data.page.history_restricted = historyRestricted
     }
   }
 
@@ -907,6 +937,37 @@
   {/if}
 </section>
 
+<section class="page-restrictions" data-page-restrictions>
+  <h3 class="page-lock-restrictions-header">
+    {data.internationalization?.["wiki-page-lock.restrictions"]}
+  </h3>
+  <label class="checkbox-label" for="page-source-restricted">
+    <input id="page-source-restricted" type="checkbox" bind:checked={sourceRestricted} />
+    {data.internationalization?.["wiki-page-lock.restrictions-source"]}
+  </label>
+  <label class="checkbox-label" for="page-history-restricted">
+    <input
+      id="page-history-restricted"
+      type="checkbox"
+      bind:checked={historyRestricted}
+    />
+    {data.internationalization?.["wiki-page-lock.restrictions-history"]}
+  </label>
+  <p class="muted">
+    {data.internationalization?.["wiki-page-lock.restrictions-note"]}
+  </p>
+  <div class="action-row page-lock-actions">
+    <button
+      class="action-button page-lock-button clickable"
+      data-page-restrictions-save
+      onclick={setPageRestrictions}
+      type="button"
+    >
+      {data.internationalization?.["wiki-page-lock.restrictions-save"]}
+    </button>
+  </div>
+</section>
+
 <section class="page-license" data-page-license>
   <h3 class="page-lock-license-header">
     {data.internationalization?.["wiki-page-lock.license"]}
@@ -1212,6 +1273,10 @@
     display: flex;
     flex-direction: column;
     gap: 0.5em;
+  }
+
+  .page-restrictions .muted {
+    color: var(--wj-text-muted, #666);
   }
 
   textarea.page-hold-reason {

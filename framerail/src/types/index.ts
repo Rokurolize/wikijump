@@ -915,6 +915,11 @@ export interface Locales {
   "wiki-page-lock.rating-enable": string
   "wiki-page-lock.rating-toast-disabled": string
   "wiki-page-lock.rating-toast-enabled": string
+  "wiki-page-lock.restrictions": string
+  "wiki-page-lock.restrictions-source": string
+  "wiki-page-lock.restrictions-history": string
+  "wiki-page-lock.restrictions-note": string
+  "wiki-page-lock.restrictions-save": string
   "wiki-page-lock.license": string
   "wiki-page-lock.license-status-inherited": string
   "wiki-page-lock.license-status-custom": string

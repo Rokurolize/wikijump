@@ -408,11 +408,18 @@ pub async fn page_edit_permission(
             .await
             .or_raise(make_error)?;
         let user_id = ctx.request().user_id.unwrap_or(ANONYMOUS_USER_ID);
+        let can_view_source = PermissionService::check_user_can_view_page_source(
+            ctx,
+            ctx.request().user_id,
+            &page,
+        )
+        .await
+        .or_raise(make_error)?;
         let lock_status = PageLockService::get_status(ctx, &page, user_id)
             .await
             .or_raise(make_error)?;
         Ok(PageEditPermissionOutput {
-            can_edit: lock_status.bypass.can_edit,
+            can_edit: can_view_source && lock_status.bypass.can_edit,
             lock_status,
         })
     } else {

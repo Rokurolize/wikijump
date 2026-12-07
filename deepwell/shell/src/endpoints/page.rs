@@ -48,8 +48,8 @@ use crate::services::page::{
     GetPageReferenceDetails, GetPageScoreOutput, GetPageSlug, MovePage, MovePageOutput,
     PageCreatePermissionOutput, PageDeletePermissionOutput, PageEditPermissionOutput,
     PageLifecycleIdentity, PageMovePermissionOutput, RestorePage, RestorePageOutput,
-    RollbackPage, SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme,
-    UndoPage,
+    RollbackPage, SetPageLayout, SetPageLicense, SetPageRatingDisabled,
+    SetPageRestrictions, SetPageTheme, UndoPage,
 };
 use crate::services::page_draft::{
     PageDraftContent, PageDraftIdentity, PageDraftService, SavePageDraft,
@@ -1061,7 +1061,7 @@ pub async fn page_get(
             if !can_view {
                 return Ok(None);
             }
-            build_page_output(ctx, page, details)
+            build_page_output(ctx, page, details, user_id)
                 .await
                 .or_raise(make_error)
         }
@@ -1367,7 +1367,7 @@ pub async fn page_get_direct(
                     return Ok(None);
                 }
             }
-            build_page_output(ctx, page, details)
+            build_page_output(ctx, page, details, ctx.request().user_id)
                 .await
                 .or_raise(make_error)
         }
@@ -1591,6 +1591,28 @@ pub async fn page_edit(
     )
     .await
     .or_raise(|| Error::new("failed to check edit permission", ErrorType::Page))?;
+    let page = PageService::get(ctx, input.site_id, input.page.clone())
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to load page for source restriction check",
+                ErrorType::Page,
+            )
+        })?;
+    let can_view_source = PermissionService::check_user_can_view_page_source(
+        ctx,
+        Some(actor_user_id),
+        &page,
+    )
+    .await
+    .or_raise(|| Error::new("failed to check page source permission", ErrorType::Page))?;
+    if !can_view_source {
+        return Err(Error::new(
+            "user does not have permission to edit this page source",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
     if input.bypass_filter {
         MutationAuthorization::require_filter_bypass_authority(
             ctx,
@@ -1816,6 +1838,41 @@ pub async fn page_restore(
         .or_raise(|| Error::new("failed to restore (undelete) page", ErrorType::Page))
 }
 
+async fn ensure_page_source_and_history_permission(
+    ctx: &ServiceContext<'_>,
+    site_id: i64,
+    page_reference: Reference<'_>,
+    user_id: i64,
+    action: &str,
+) -> Result<()> {
+    let make_error = || {
+        Error::new(
+            format!("failed to check page restriction permission for {action}"),
+            ErrorType::Permission,
+        )
+    };
+    let page = PageService::get(ctx, site_id, page_reference)
+        .await
+        .or_raise(make_error)?;
+    let can_view_source =
+        PermissionService::check_user_can_view_page_source(ctx, Some(user_id), &page)
+            .await
+            .or_raise(make_error)?;
+    let can_view_history =
+        PermissionService::check_user_can_view_page_history(ctx, Some(user_id), &page)
+            .await
+            .or_raise(make_error)?;
+    if can_view_source && can_view_history {
+        Ok(())
+    } else {
+        Err(Error::new(
+            format!("user does not have permission to {action} this page"),
+            ErrorType::PermissionDenied,
+        )
+        .into())
+    }
+}
+
 pub async fn page_rollback(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
@@ -1846,6 +1903,14 @@ pub async fn page_rollback(
     .or_raise(|| {
         Error::new("failed to check page rollback permission", ErrorType::Page)
     })?;
+    ensure_page_source_and_history_permission(
+        ctx,
+        input.site_id,
+        input.page.clone(),
+        actor_user_id,
+        "rollback",
+    )
+    .await?;
 
     PageService::rollback(ctx, input)
         .await
@@ -1871,6 +1936,14 @@ pub async fn page_undo(
     )
     .await
     .or_raise(|| Error::new("failed to check page undo permission", ErrorType::Page))?;
+    ensure_page_source_and_history_permission(
+        ctx,
+        input.site_id,
+        input.page.clone(),
+        actor_user_id,
+        "undo",
+    )
+    .await?;
     check_page_edit_rate_limit(ctx, actor_user_id).await?;
 
     let output = PageService::undo(ctx, input)
@@ -1957,6 +2030,58 @@ pub async fn page_set_rating_disabled(
     )
     .await
     .or_raise(|| Error::new("failed to set page rating disabled", ErrorType::Page))
+}
+
+pub async fn page_set_restrictions(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let input: SetPageRestrictions = parse!(params, Page);
+
+    info!(
+        "Setting restrictions for page ID {} in site ID {} to source={} history={} (set by user ID {})",
+        input.page_id,
+        input.site_id,
+        input.source_restricted,
+        input.history_restricted,
+        input.user_id,
+    );
+
+    let actor_user_id = require_authenticated_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new(
+                "failed to authenticate page restriction actor",
+                ErrorType::Page,
+            )
+        })?;
+    crate::services::MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::BypassLock,
+        },
+        "set page restrictions",
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check page restriction permission",
+            ErrorType::Page,
+        )
+    })?;
+
+    PageService::set_restrictions(
+        ctx,
+        SetPageRestrictions {
+            user_id: actor_user_id,
+            ..input
+        },
+    )
+    .await
+    .or_raise(|| Error::new("failed to set page restrictions", ErrorType::Page))
 }
 
 pub async fn page_get_license(

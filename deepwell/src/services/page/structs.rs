@@ -335,6 +335,16 @@ pub struct SetPageRatingDisabled {
     pub ip_address: IpAddr,
 }
 
+#[derive(Deserialize, Debug, Copy, Clone)]
+pub struct SetPageRestrictions {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub source_restricted: bool,
+    pub history_restricted: bool,
+    pub user_id: i64,
+    pub ip_address: IpAddr,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct SetPageLicense {
     pub site_id: i64,

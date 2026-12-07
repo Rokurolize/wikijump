@@ -407,6 +407,28 @@ async fn production_rpc_rejects_url_page_slugs_before_normalization() {
 }
 
 #[tokio::test]
+async fn production_rpc_serializes_page_restrictions_and_requires_authentication() {
+    let response = rpc_request(
+        "page_set_restrictions",
+        json!({
+            "site_id": 42,
+            "page_id": 1,
+            "source_restricted": true,
+            "history_restricted": false,
+            "user_id": -1,
+            "ip_address": "127.0.0.1",
+        }),
+    )
+    .await;
+
+    assert_eq!(
+        response["error"]["code"],
+        ErrorType::NotAuthenticated.code(),
+        "page_set_restrictions must deserialize and reach its authentication gate: {response}",
+    );
+}
+
+#[tokio::test]
 async fn production_rpc_stack_registers_member_admin_methods() {
     let member_list = rpc_request(
         "member_list",
