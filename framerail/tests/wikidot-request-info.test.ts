@@ -233,7 +233,10 @@ test("the app template preserves Wikidot's limited-quirks document mode", async 
 
 test("the app template preserves Wikidot's body shell without an extra wrapper", async () => {
   const template = await fs.readFile(path.join(ROOT, "src/app.html"), "utf8")
-  assert.match(template, /<body id="html-body">\s*%sveltekit\.body%\s*<\/body>/u)
+  assert.match(
+    template,
+    /<body id="html-body" data-sveltekit-preload-code="hover">\s*%sveltekit\.body%\s*<\/body>/u
+  )
   assert.doesNotMatch(template, /<body[^>]*>\s*<div>%sveltekit\.body%<\/div>/u)
 })
 
