@@ -96,6 +96,33 @@ fn scan_module_at<'a>(
     start: usize,
     names: &[&str],
 ) -> Option<WikidotSourceModule<'a>> {
+    let module = parse_module_at(source, bytes, literals, start)?;
+    names
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(module.name))
+        .then_some(module)
+}
+
+/// Whether the module opener at `opener_start` owns the `[[/module]]` that
+/// starts at `close_start`. A module owns a close only when its kind reads a
+/// body and that body is non-empty, which is the same pairing `module_body`
+/// applies to the host-expanded modules.
+pub(super) fn module_owns_close(
+    source: &str,
+    literals: &LiteralRegionIndex,
+    opener_start: usize,
+    close_start: usize,
+) -> bool {
+    parse_module_at(source, source.as_bytes(), literals, opener_start)
+        .is_some_and(|module| module.end > close_start)
+}
+
+fn parse_module_at<'a>(
+    source: &'a str,
+    bytes: &[u8],
+    literals: &LiteralRegionIndex,
+    start: usize,
+) -> Option<WikidotSourceModule<'a>> {
     let mut cursor = start + MODULE_OPENER.len();
     if !matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
         return None;
@@ -114,12 +141,6 @@ fn scan_module_at<'a>(
         return None;
     }
     let name = &source[name_start..cursor];
-    if !names
-        .iter()
-        .any(|candidate| candidate.eq_ignore_ascii_case(name))
-    {
-        return None;
-    }
 
     let (head, terminator, body_start) = if bytes.get(cursor) == Some(&b']') {
         if !source[cursor..].starts_with("]]") {
@@ -240,7 +261,9 @@ fn find_module_close(
         let position = cursor + offset;
         let end = position + MODULE_CLOSER.len();
         if end <= bytes.len()
-            && source[position..end].eq_ignore_ascii_case(MODULE_CLOSER)
+            && source
+                .get(position..end)
+                .is_some_and(|closer| closer.eq_ignore_ascii_case(MODULE_CLOSER))
             && !literals.contains(position)
         {
             return Some((position, end));
@@ -435,5 +458,43 @@ mod tests {
         );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, "MEMBERSHIPEMAILINVITATION");
+    }
+
+    #[test]
+    fn module_owns_close_only_for_a_read_kind_with_a_nonempty_body() {
+        let literals =
+            |source: &str| LiteralRegionIndex::new_wikidot_module_recognition(source);
+        let owns = |source: &str, opener: &str| {
+            module_owns_close(
+                source,
+                &literals(source),
+                source.find(opener).unwrap(),
+                source.find("[[/module]]").unwrap(),
+            )
+        };
+
+        assert!(owns(
+            "[[module MailForm]]\nBODY\n[[/module]]",
+            "[[module MailForm]]",
+        ));
+        assert!(!owns(
+            "[[module ListPages name=\"x\"]]\n\n[[/module]]",
+            "[[module ListPages",
+        ));
+        assert!(!owns(
+            "[[module Members]]\nBODY\n[[/module]]",
+            "[[module Members]]",
+        ));
+    }
+
+    #[test]
+    fn close_scan_handles_multibyte_text_after_brackets() {
+        let found = tokens(
+            "[[module MailForm]]\n[[は日本語のテキスト\n[[/module]]",
+            &["MailForm"],
+        );
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].2.as_deref(), Some("[[は日本語のテキスト\n"));
     }
 }

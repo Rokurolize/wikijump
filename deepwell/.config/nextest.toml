@@ -51,5 +51,14 @@ slow-timeout = { period = "120s", terminate-after = 1 }
 filter = 'test(=older_rerender_does_not_overwrite_newer_blocks) & binary_id(=deepwell::text_block_rerender_race)'
 slow-timeout = { period = "180s", terminate-after = 1 }
 
+# Both fixtures measured alone on 2026-12-07 at 1.06 s
+# (page_query_vote_count_falls_back_to_imported_roster_without_snapshot_votes_count)
+# and 6.26 s (countpages_artwork_hub_url_fallback_ignores_display_options), yet
+# both hit the 15 s shared limit only in the loaded 12-shard promotion run.
+# Bounded at 120s, far below the 600s binary backstop.
+[[profile.default.overrides]]
+filter = '(test(=page_query::page_query_vote_count_falls_back_to_imported_roster_without_snapshot_votes_count) | test(=countpages_artwork_hub_url_fallback_ignores_display_options)) & binary_id(=deepwell::page)'
+slow-timeout = { period = "120s", terminate-after = 1 }
+
 [profile.preflight]
 fail-fast = false

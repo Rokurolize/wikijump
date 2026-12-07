@@ -23,6 +23,7 @@ use super::super::iftags::{
 };
 use super::super::list_pages::scanner::first_list_pages_module_opening_candidate;
 use super::super::literal_regions::{LiteralRegionIndex, WikidotNativeQuoteIndex};
+use super::super::module_tokens::module_owns_close;
 use super::CompatHtmlFragments;
 use super::text_fragments::CompatTextFragments;
 use ftml::data::PageInfo;
@@ -116,15 +117,21 @@ fn css_module_close_is_line_start(source: &str, start: usize) -> bool {
     start == 0 || source.as_bytes().get(start - 1) == Some(&b'\n')
 }
 
+/// Whether a nested module opener inside the CSS body before `close_start`
+/// owns that close. A head that leaves the close raw (a whitespace-only body)
+/// or whose kind never reads a body does not own it, so the enclosing CSS
+/// module keeps it.
 fn body_contains_nested_module_opener(
     source: &str,
     literal_regions: &LiteralRegionIndex,
     body_start: usize,
-    body_end: usize,
+    close_start: usize,
 ) -> bool {
     MODULE_OPEN_LINE_REGEX
-        .find_iter(&source[body_start..body_end])
-        .any(|nested| !literal_regions.contains(body_start + nested.start()))
+        .find_iter(&source[body_start..close_start])
+        .map(|nested| body_start + nested.start())
+        .filter(|start| !literal_regions.contains(*start))
+        .any(|start| module_owns_close(source, literal_regions, start, close_start))
 }
 
 fn owned_css_module_close<'a>(
@@ -1011,6 +1018,37 @@ mod tests {
             assert!(styles.is_empty(), "source: {source}");
             assert!(edits.is_empty(), "source: {source}");
             assert_eq!(wikitext, source);
+        }
+    }
+
+    #[test]
+    fn css_module_owns_a_close_left_raw_by_a_whitespace_body_head() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test"),
+            category: None,
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for source in [
+            "[[module CSS]]\n[[module ListPages name=\"missing-x\"]]\n[[/module]]\n\nz",
+            "[[module CSS]]\n.a{color:red}\n[[module ListPages name=\"missing-x\"]]\n \n[[/module]]\n\nz",
+        ] {
+            let mut wikitext = source.to_owned();
+            let mut compat_html = CompatHtmlFragments::new(&wikitext);
+            let (styles, edits) = extract_css_modules(
+                &mut wikitext,
+                &page_info,
+                &settings,
+                &mut compat_html,
+            );
+            assert_eq!(styles.len(), 1, "source: {source}");
+            assert_eq!(edits.len(), 1, "source: {source}");
+            assert_eq!(wikitext, "\n\nz", "source: {source}");
         }
     }
 }
