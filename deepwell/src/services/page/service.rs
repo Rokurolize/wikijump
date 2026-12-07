@@ -57,7 +57,7 @@ use crate::types::{
     Reference, RerenderDepth,
 };
 use crate::utils::now;
-use crate::utils::{get_category_name, trim_default};
+use crate::utils::{get_category_name, is_url_slug, trim_default};
 use exn::Frame;
 use pastey::paste;
 use ref_map::OptionRefMap;
@@ -228,6 +228,19 @@ WHERE page.site_id = $1
         })
     }
 
+    /// Reject a URL pasted into a page slug field, which normalization would
+    /// otherwise rewrite into an unrelated page name.
+    pub(crate) fn check_slug_is_not_url(slug: &str) -> Result<()> {
+        if is_url_slug(slug) {
+            bail!(Error::new(
+                format!("cannot use a URL as a page slug: '{}'", slug.trim()),
+                ErrorType::PageSlugIsUrl,
+            ));
+        }
+
+        Ok(())
+    }
+
     pub async fn create(
         ctx: &ServiceContext<'_>,
         CreatePage {
@@ -245,6 +258,7 @@ WHERE page.site_id = $1
         }: CreatePage,
     ) -> Result<CreatePageOutput> {
         check_page_source_length(&wikitext)?;
+        Self::check_slug_is_not_url(&slug)?;
         let scored_wikitext = wikitext.clone();
 
         let txn = ctx.transaction();
@@ -1432,6 +1446,7 @@ WHERE page.site_id = $1
         }: MovePage<'_>,
     ) -> Result<MovePageOutput> {
         let txn = ctx.transaction();
+        Self::check_slug_is_not_url(&new_slug)?;
         normalize(&mut new_slug);
 
         let PageModel {
@@ -1779,6 +1794,7 @@ WHERE page.site_id = $1
             .or_raise(|| Error::new("failed to restore page", ErrorType::Page))?;
 
         let slug = slug.unwrap_or(page.slug);
+        Self::check_slug_is_not_url(&slug)?;
 
         let make_error = || {
             Error::new(

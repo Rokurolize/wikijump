@@ -34,6 +34,23 @@ pub fn normalize_page_slug<S: Into<String>>(name: S) -> String {
     slug
 }
 
+/// Whether a user-supplied page slug is a full URL rather than a page name.
+///
+/// Wikidot normalization flattens a pasted URL into an ordinary-looking slug
+/// (`https://example.com/scp-001` becomes `https-example-com-scp-001`), so
+/// page creation and rename paths reject these before normalizing them. The
+/// scheme is matched case-insensitively after leading whitespace, because
+/// that is how a pasted URL reaches a form field.
+pub fn is_url_slug(slug: &str) -> bool {
+    let slug = slug.trim_start();
+
+    slug.get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+        || slug
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+}
+
 mod confusables;
 
 use self::confusables::CONFUSABLE_SKELETON_MAP;
@@ -273,6 +290,37 @@ fn slug_normalization_handles_case_and_spacing() {
         "mixed-case"
     );
     assert_eq!(normalize_page_slug("  Mixed Case  "), "mixed-case");
+}
+
+#[test]
+fn url_slugs_are_recognized_before_normalization() {
+    for slug in [
+        "https://scp-wiki.wikidot.com/scp-001",
+        "http://scp-wiki.wikidot.com/scp-001",
+        "HTTPS://SCP-WIKI.WIKIDOT.COM/SCP-001",
+        "  https://scp-wiki.wikidot.com/scp-001",
+        "https://",
+    ] {
+        assert!(is_url_slug(slug), "{slug:?} should be recognized as a URL");
+    }
+}
+
+#[test]
+fn ordinary_slugs_are_not_mistaken_for_urls() {
+    for slug in [
+        "",
+        "https-scp-wiki-wikidot-com-scp-001",
+        "http-foo",
+        "https:scp-001",
+        "scp-001",
+        "component:https-example",
+        "my-https://example.com",
+    ] {
+        assert!(
+            !is_url_slug(slug),
+            "{slug:?} should not be recognized as a URL",
+        );
+    }
 }
 
 #[test]

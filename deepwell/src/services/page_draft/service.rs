@@ -55,6 +55,7 @@ impl PageDraftService {
         let make_error = || Error::new("failed to save page draft", ErrorType::Page);
         Self::require_actor(ctx, input.site_id, input.user_id)?;
 
+        PageService::check_slug_is_not_url(&input.slug)?;
         normalize(&mut input.slug);
         if input.slug.is_empty() {
             return Err(Error::new(
