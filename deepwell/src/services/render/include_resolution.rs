@@ -1,6 +1,7 @@
 use super::compat::text_fragments::CompatTextFragments;
 use super::include_attachment_owners::wikidot_include_directive_ranges;
 use super::literal_regions::LiteralRegionIndex;
+use super::service::escape_list_pages_html_attr;
 use crate::error::prelude::{Error, ErrorType, ExnError, Result};
 use crate::utils::locale_is_japanese;
 use ftml::data::{PageRef, canonical_include_site};
@@ -207,7 +208,11 @@ pub(super) fn collect_missing_include_replacements(
                 .get_mut(include.page_ref())
                 .and_then(VecDeque::pop_back)
                 .unwrap_or_else(|| include.page_ref().page().to_owned());
-            if is_optional_no_visible_wikidot_include(include.page_ref()) {
+            if let Some(replacement) =
+                wikidot_html5player_include_replacement(include, compat_text)
+            {
+                replacement
+            } else if is_optional_no_visible_wikidot_include(include.page_ref()) {
                 String::new()
             } else if include.has_spaced_empty_separator() {
                 spaced_empty_separator_missing_include_source(
@@ -221,6 +226,75 @@ pub(super) fn collect_missing_include_replacements(
             }
         })
         .collect()
+}
+
+/// Expands Wikidot's `:snippets:html5player` cross-site include into the
+/// HTML5 audio player its snippet pages produce. The snippet lives on
+/// snippets.wikidot.com, so a local include lookup cannot fetch it; the
+/// argument expansion below reproduces the html5audio snippet: a
+/// metadata-preload audio element with controls, optional autoplay, and a
+/// source child for the URL.
+fn wikidot_html5player_include_replacement(
+    include: &IncludeRef<'_>,
+    compat_text: &mut CompatTextFragments,
+) -> Option<String> {
+    let page_ref = include.page_ref();
+    if !page_ref
+        .site()
+        .is_some_and(|site| site.eq_ignore_ascii_case("snippets"))
+        || !page_ref.page().eq_ignore_ascii_case("html5player")
+    {
+        return None;
+    }
+
+    let argument = |name: &str| {
+        include
+            .arguments()
+            .iter()
+            .find(|(key, _)| key.as_ref() == name)
+            .map(|(_, value)| value.as_ref())
+    };
+    if !argument("type")
+        .is_some_and(|media_type| media_type.eq_ignore_ascii_case("audio"))
+    {
+        return None;
+    }
+
+    let url = safe_html5player_media_url(argument("url")?)?;
+    let autoplay = argument("autoplay").is_some_and(|value| value == "true");
+    let audio = format!(
+        r#"<audio preload="metadata" controls{}><source src="{}"></audio>"#,
+        if autoplay { " autoplay" } else { "" },
+        escape_list_pages_html_attr(url),
+    );
+    // Registered as a raw HTML fragment so FTML renders the marker as plain
+    // text and the final restore inserts the element verbatim.
+    Some(compat_text.push_raw_html_fragment(&audio))
+}
+
+/// Accepts only the URL shapes the player may load: absolute http(s) URLs
+/// with a non-empty authority, or site-relative `/local--files/...` paths.
+/// Everything else (other schemes, protocol-relative hosts, control
+/// characters, embedded whitespace) is rejected so the include falls back to
+/// the ordinary missing-include rendering instead of emitting markup.
+fn safe_html5player_media_url(url: &str) -> Option<&str> {
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return None;
+    }
+    if url.starts_with('/') {
+        return url.starts_with("/local--files/").then_some(url);
+    }
+
+    let lowercase = url.to_ascii_lowercase();
+    let rest = lowercase
+        .strip_prefix("https://")
+        .or_else(|| lowercase.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    (!authority.is_empty()).then_some(url)
 }
 
 #[derive(Debug)]
@@ -819,5 +893,115 @@ mod tests {
                 .contains("インクルードを行おうとしたページ、 theme:plantは存在しません"),
             "{replacement}",
         );
+    }
+
+    fn html5player_include(
+        arguments: &[(&'static str, &'static str)],
+    ) -> IncludeRef<'static> {
+        IncludeRef::with_arguments(
+            PageRef::page_and_site("snippets", "html5player"),
+            ftml::tree::VariableMap::new(),
+            arguments
+                .iter()
+                .map(|&(key, value)| (Cow::Borrowed(key), Cow::Borrowed(value)))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn html5player_include_renders_the_snippet_audio_element() {
+        let mut compat_text = CompatTextFragments::new("");
+        let include = html5player_include(&[
+            ("type", "audio"),
+            (
+                "url",
+                "https://scp-wiki.wdfiles.com/local--files/scp-1730/SOS.mp3",
+            ),
+        ]);
+        let marker = wikidot_html5player_include_replacement(&include, &mut compat_text)
+            .expect("the audio snippet should expand");
+        assert_eq!(
+            compat_text.restore(&marker),
+            r#"<audio preload="metadata" controls><source src="https://scp-wiki.wdfiles.com/local--files/scp-1730/SOS.mp3"></audio>"#,
+        );
+    }
+
+    #[test]
+    fn html5player_include_matches_the_snippet_target_case_insensitively() {
+        let mut compat_text = CompatTextFragments::new("");
+        let include = html5player_include(&[
+            ("type", "AUDIO"),
+            ("url", "https://example.com/audio.mp3"),
+            ("autoplay", "true"),
+        ]);
+        let marker = wikidot_html5player_include_replacement(&include, &mut compat_text)
+            .expect("case-insensitive snippet target and audio type should expand");
+        assert_eq!(
+            compat_text.restore(&marker),
+            r#"<audio preload="metadata" controls autoplay><source src="https://example.com/audio.mp3"></audio>"#,
+        );
+    }
+
+    #[test]
+    fn html5player_include_rejects_unsafe_media_urls() {
+        for url in [
+            "javascript:alert(1)",
+            "data:audio/mpeg;base64,AAAA",
+            "file:///etc/passwd",
+            "//evil.example/audio.mp3",
+            "/local--code/theme/style.css",
+            "/scp-1730/files",
+            "https://",
+            "http:///path.mp3",
+            "https://example.com/a b.mp3",
+            "https://example.com/a\u{0000}.mp3",
+            "",
+        ] {
+            let mut compat_text = CompatTextFragments::new("");
+            let include = html5player_include(&[("type", "audio"), ("url", url)]);
+            assert!(
+                wikidot_html5player_include_replacement(&include, &mut compat_text)
+                    .is_none(),
+                "unsafe url must not expand: {url:?}",
+            );
+            assert!(
+                compat_text.is_empty(),
+                "no fragment for unsafe url: {url:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn html5player_include_escapes_attribute_metacharacters() {
+        let mut compat_text = CompatTextFragments::new("");
+        let include = html5player_include(&[
+            ("type", "audio"),
+            ("url", r#"https://example.com/a?b=1&c="<>"#),
+        ]);
+        let marker = wikidot_html5player_include_replacement(&include, &mut compat_text)
+            .expect("http url should expand");
+        let html = compat_text.restore(&marker);
+        assert!(
+            html.contains(r#"src="https://example.com/a?b=1&amp;c=&quot;&lt;&gt;""#),
+            "{html}",
+        );
+        assert!(!html.contains(r#"c="<>"#), "{html}");
+    }
+
+    #[test]
+    fn html5player_include_expands_only_the_audio_player() {
+        for arguments in [
+            vec![("type", "video"), ("url", "https://example.com/a.mp4")],
+            vec![("type", "audio")],
+            vec![("url", "https://example.com/a.mp3")],
+        ] {
+            let mut compat_text = CompatTextFragments::new("");
+            let include = html5player_include(&arguments);
+            assert!(
+                wikidot_html5player_include_replacement(&include, &mut compat_text)
+                    .is_none(),
+                "{arguments:?}",
+            );
+        }
     }
 }

@@ -233,6 +233,19 @@ function scriptSources(): CspSources {
   return ["self", ...WIKIDOT_LEGACY_SCRIPT_SOURCES]
 }
 
+function mediaSources(): CspSources {
+  // Audio elements emitted by the html5player snippet point at the viewed
+  // site's files origin (rewritten from wdfiles/local--files URLs) or at its
+  // main origin for site-relative sources; the local mirrors serve cross-site
+  // re-owned media in local deployments only.
+  const sources: CspSources = ["self", CURRENT_SITE_FILE_ORIGIN, CURRENT_SITE_MAIN_ORIGIN]
+  if (deploymentEnvironment === "local") {
+    sources.push(...LOCAL_SCP_FILE_ASSET_SOURCES)
+    sources.push(...LOCAL_SCP_MAIN_ASSET_SOURCES)
+  }
+  return sources
+}
+
 function frameSources(): CspSources {
   // The [[html]] block fallback iframe is emitted with a same-origin src
   // (`/<slug>/html/<n>`) that redirects to the site's file origin, where the
@@ -275,6 +288,7 @@ const options: Config = {
       "style-src": styleSources(),
       "script-src": scriptSources(),
       "frame-src": frameSources(),
+      "media-src": mediaSources(),
       "connect-src": ["self"],
       "worker-src": ["self", "blob:"],
       "manifest-src": ["self"],
