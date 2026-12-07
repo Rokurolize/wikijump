@@ -19,6 +19,15 @@ user-profile-info =
   .remove-avatar-pending = 저장하면 프로필 이미지가 삭제됩니다.
   .keep-avatar = 프로필 이미지 유지
 
+user-profile-votes = 이 위키에서의 내 투표
+user-profile-votes-page = 문서
+user-profile-votes-value = 투표
+user-profile-votes-date = 날짜
+user-profile-votes-empty = 아직 이 위키의 어떤 문서에도 투표하지 않았습니다.
+user-profile-votes-count = 투표 { $count }개
+user-profile-votes-previous = 이전
+user-profile-votes-next = 다음
+
 user-not-exist = 이 사용자는 존재하지 않습니다.
 
 user-not-logged-in = 로그인되어 있지 않습니다.

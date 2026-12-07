@@ -33,6 +33,8 @@ use crate::services::vote::{
     CountVoteHistory, CreateVote, GetVote, GetVoteHistory, VoteAction, VoteValue,
 };
 use crate::types::{Action, Permission, Reference, Resource};
+use sea_orm::entity::prelude::TimeDateTimeWithTimeZone;
+use std::collections::HashMap;
 
 #[derive(Deserialize)]
 struct SetVoteInput {
@@ -518,6 +520,140 @@ pub async fn vote_list_count(
     VoteService::count_history(ctx, input, rating_system)
         .await
         .or_raise(|| Error::new("failed to get vote count", ErrorType::PageVote))
+}
+
+const USER_VOTE_HISTORY_DEFAULT_LIMIT: u64 = 50;
+const USER_VOTE_HISTORY_MAX_LIMIT: u64 = 100;
+
+fn default_user_vote_history_limit() -> u64 {
+    USER_VOTE_HISTORY_DEFAULT_LIMIT
+}
+
+#[derive(Deserialize)]
+struct GetUserVoteHistoryInput {
+    site_id: i64,
+    user_id: i64,
+    #[serde(default)]
+    offset: u64,
+    #[serde(default = "default_user_vote_history_limit")]
+    limit: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct UserVoteHistoryEntry {
+    pub page_vote_id: i64,
+    pub page_id: i64,
+    pub page_slug: String,
+    pub page_title: String,
+    pub rating_system: String,
+    pub value: VoteValue,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: TimeDateTimeWithTimeZone,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct UserVoteHistoryOutput {
+    pub votes: Vec<UserVoteHistoryEntry>,
+    pub total: u64,
+}
+
+pub async fn vote_list_user(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<UserVoteHistoryOutput> {
+    let GetUserVoteHistoryInput {
+        site_id,
+        user_id,
+        offset,
+        limit,
+    } = parse!(params, PageVote);
+    let kind = crate::services::vote::VoteHistoryKind::User(user_id);
+    if !user_history_is_authorized(ctx.request().user_id().ok(), kind) {
+        return Err(Error::new(
+            "a user's page-rating history is private",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
+    let limit = limit.clamp(1, USER_VOTE_HISTORY_MAX_LIMIT);
+    let make_error = || Error::new("failed to list a user's votes", ErrorType::PageVote);
+
+    let votes = VoteService::get_history(
+        ctx,
+        GetVoteHistory {
+            kind,
+            start_id: 0,
+            deleted: Some(false),
+            disabled: Some(false),
+            limit,
+            offset,
+            descending: true,
+            site_id: Some(site_id),
+        },
+        None,
+    )
+    .await
+    .or_raise(make_error)?;
+    let total = VoteService::count_history(
+        ctx,
+        CountVoteHistory {
+            kind,
+            start_id: 0,
+            deleted: Some(false),
+            disabled: Some(false),
+            site_id: Some(site_id),
+        },
+        None,
+    )
+    .await
+    .or_raise(make_error)?;
+
+    if votes.is_empty() {
+        return Ok(UserVoteHistoryOutput {
+            votes: Vec::new(),
+            total,
+        });
+    }
+
+    let references = votes
+        .iter()
+        .map(|vote| Reference::Id(vote.page_id))
+        .collect::<Vec<_>>();
+    let page_ids = votes.iter().map(|vote| vote.page_id).collect::<Vec<_>>();
+    let pages = PageService::get_pages(ctx, site_id, &references)
+        .await
+        .or_raise(make_error)?;
+    let mut titles =
+        PageRevisionService::get_latest_title_and_wikitext_batch(ctx, site_id, &page_ids)
+            .await
+            .or_raise(make_error)?;
+    let mut pages_by_id = pages
+        .into_iter()
+        .map(|page| (page.page_id, page))
+        .collect::<HashMap<_, _>>();
+    let mut output = Vec::with_capacity(votes.len());
+    for vote in votes {
+        let page = pages_by_id.remove(&vote.page_id).ok_or_raise(make_error)?;
+        let page_title = titles
+            .remove(&vote.page_id)
+            .flatten()
+            .map(|(title, _)| title)
+            .unwrap_or_else(|| page.slug.clone());
+        output.push(UserVoteHistoryEntry {
+            page_vote_id: vote.page_vote_id,
+            page_id: vote.page_id,
+            page_slug: page.slug,
+            page_title,
+            rating_system: vote.rating_system,
+            value: vote.value,
+            created_at: vote.created_at,
+        });
+    }
+
+    Ok(UserVoteHistoryOutput {
+        votes: output,
+        total,
+    })
 }
 
 #[cfg(test)]

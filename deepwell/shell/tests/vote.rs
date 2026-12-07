@@ -1371,3 +1371,100 @@ async fn page_rating_disabled_blocks_votes_and_hides_score() {
             .expect("vote should be accepted after re-enabling rating");
     assert_eq!(set_again.value, -1);
 }
+
+#[tokio::test]
+async fn user_vote_history_is_scoped_to_one_site_and_private() {
+    let queue_namespace = format!("rsmq-vote-history-{}", Uuid::new_v4().simple());
+    let verification = AssertUnwindSafe(run_user_vote_history_scope(&queue_namespace))
+        .catch_unwind()
+        .await;
+    let cleanup = AssertUnwindSafe(cleanup_job_queue_namespace(&queue_namespace))
+        .catch_unwind()
+        .await;
+    if let Err(payload) = verification {
+        resume_unwind(payload);
+    }
+    if let Err(payload) = cleanup {
+        resume_unwind(payload);
+    }
+}
+
+async fn run_user_vote_history_scope(queue_namespace: &str) {
+    const CATEGORY: &str = "fixture-user-vote-history";
+
+    let mut runner = TestRunner::setup_with_job_queue_namespace(queue_namespace).await;
+    let (site_one, slug_one, _category_one, page_one) = create_registered_rate_page(
+        &mut runner,
+        CATEGORY,
+        "plus_minus",
+        "[[module Rate]]",
+    )
+    .await;
+    let first_vote =
+        run_endpoint!(runner, vote_set, json!({"page_id": page_one, "value": 1}),)
+            .expect("first vote should be stored");
+    assert_eq!(first_vote.value, 1);
+
+    let (_site_two, _slug_two, _category_two, page_two) = create_registered_rate_page(
+        &mut runner,
+        CATEGORY,
+        "plus_minus",
+        "[[module Rate]]",
+    )
+    .await;
+    let second_vote =
+        run_endpoint!(runner, vote_set, json!({"page_id": page_two, "value": -1}),)
+            .expect("second vote should be stored");
+    assert_eq!(second_vote.value, -1);
+    clear_job_queue(&runner).await;
+
+    runner.set_request_context(RequestContext {
+        session: None,
+        user_id: Some(ADMIN_USER_ID),
+        site_id: Some(site_one),
+        page_reference: Some(Reference::Id(page_one)),
+    });
+    let history = run_endpoint!(
+        runner,
+        vote_list_user,
+        json!({
+            "site_id": site_one,
+            "user_id": ADMIN_USER_ID,
+            "limit": 50,
+        }),
+    );
+    assert_eq!(history.total, 1, "the count stays within one site");
+    assert_eq!(history.votes.len(), 1);
+    assert_eq!(history.votes[0].page_id, page_one);
+    assert_eq!(history.votes[0].page_slug, slug_one);
+    assert_eq!(history.votes[0].value, 1);
+
+    let serialized =
+        serde_json::to_value(&history).expect("vote history should serialize");
+    assert_eq!(serialized["total"], json!(1));
+    let row = &serialized["votes"][0];
+    assert_eq!(row["page_id"], json!(page_one));
+    assert_eq!(row["page_slug"], json!(slug_one));
+    assert_eq!(
+        row["page_title"],
+        json!("Registered Rate freshness fixture")
+    );
+    assert_eq!(row["rating_system"], json!("points"));
+    assert_eq!(row["value"], json!(1));
+    assert!(
+        row["created_at"]
+            .as_str()
+            .is_some_and(|timestamp| timestamp.contains('T')),
+        "created_at should serialize as an RFC 3339 timestamp: {row}"
+    );
+
+    let denied = run_endpoint_err!(
+        runner,
+        vote_list_user,
+        json!({
+            "site_id": site_one,
+            "user_id": SYSTEM_USER_ID,
+        }),
+    );
+    assert_contains_error!(denied, ErrorType::PermissionDenied);
+}

@@ -19,6 +19,15 @@ user-profile-info =
   .remove-avatar-pending = 保存后将删除头像。
   .keep-avatar = 保留头像
 
+user-profile-votes = 你在本维基中的投票
+user-profile-votes-page = 页面
+user-profile-votes-value = 投票
+user-profile-votes-date = 日期
+user-profile-votes-empty = 你还没有在本维基中的任何页面上投票。
+user-profile-votes-count = { $count } 次投票
+user-profile-votes-previous = 上一页
+user-profile-votes-next = 下一页
+
 user-not-exist = 此用户并不存在。
 
 user-not-logged-in = 您并未登入。

@@ -23,13 +23,14 @@ use super::structs::{
     CountVoteHistory, CreateVote, GetVote, GetVoteHistory, VoteHistoryKind,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::models::page::Model as PageModel;
+use crate::models::page::{self, Model as PageModel};
 use crate::models::page_vote::{self, Entity as PageVote, Model as PageVoteModel};
 use crate::services::ServiceContext;
 use crate::types::{PageId, RerenderDepth};
 use crate::utils::now;
 use pastey::paste;
-use sea_orm::sea_query::Expr;
+use sea_orm::query::Order;
+use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
@@ -60,6 +61,9 @@ impl VoteService {
                 deleted: Some(false),
                 disabled: Some(false),
                 limit: CURRENT_PAGE_VOTE_QUERY_LIMIT,
+                offset: 0,
+                descending: false,
+                site_id: None,
             },
             Some(rating_system),
         )
@@ -304,6 +308,9 @@ impl VoteService {
             deleted,
             disabled,
             limit,
+            offset,
+            descending,
+            site_id,
         }: GetVoteHistory,
         rating_system: Option<&str>,
     ) -> Result<Vec<PageVoteModel>> {
@@ -314,11 +321,14 @@ impl VoteService {
             deleted,
             disabled,
             rating_system,
+            site_id,
         );
 
+        let order = if descending { Order::Desc } else { Order::Asc };
         let votes = PageVote::find()
             .filter(condition)
-            .order_by_asc(page_vote::Column::PageVoteId)
+            .order_by(page_vote::Column::PageVoteId, order)
+            .offset(offset)
             .limit(limit)
             .all(txn)
             .await
@@ -334,6 +344,7 @@ impl VoteService {
             start_id,
             deleted,
             disabled,
+            site_id,
         }: CountVoteHistory,
         rating_system: Option<&str>,
     ) -> Result<u64> {
@@ -344,6 +355,7 @@ impl VoteService {
             deleted,
             disabled,
             rating_system,
+            site_id,
         );
 
         let vote_count = PageVote::find()
@@ -361,6 +373,7 @@ impl VoteService {
         deleted: Option<bool>,
         disabled: Option<bool>,
         rating_system: Option<&str>,
+        site_id: Option<i64>,
     ) -> Condition {
         let kind_condition = match kind {
             VoteHistoryKind::Page(page_id) => page_vote::Column::PageId.eq(page_id),
@@ -386,6 +399,18 @@ impl VoteService {
             .add_option(disabled_condition);
         if let Some(rating_system) = rating_system {
             condition = condition.add(page_vote::Column::RatingSystem.eq(rating_system));
+        }
+        if let Some(site_id) = site_id {
+            condition = condition.add(
+                page_vote::Column::PageId.in_subquery(
+                    Query::select()
+                        .column(page::Column::PageId)
+                        .from(page::Entity)
+                        .and_where(page::Column::SiteId.eq(site_id))
+                        .and_where(page::Column::DeletedAt.is_null())
+                        .to_owned(),
+                ),
+            );
         }
         condition
     }

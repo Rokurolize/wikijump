@@ -589,6 +589,23 @@ async fn production_rpc_stack_registers_page_who_rated() {
     assert_ne!(response["error"]["code"], -32601);
 }
 
+#[tokio::test]
+async fn production_rpc_stack_registers_user_vote_history() {
+    let response = rpc_request(
+        "vote_list_user",
+        json!({"site_id": 42, "user_id": 1, "limit": 10}),
+    )
+    .await;
+
+    assert_eq!(
+        response["error"]["code"],
+        ErrorType::PermissionDenied.code(),
+        "user vote history must stay private to its actor: {response}",
+    );
+    assert_ne!(response["error"]["code"], -32601);
+    assert_ne!(response["error"]["code"], -32602);
+}
+
 async fn rpc_request_with_session(
     session_token: &str,
     method: &str,

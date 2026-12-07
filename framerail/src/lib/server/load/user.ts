@@ -13,6 +13,7 @@ import {
 } from "$lib/server/load/action-error"
 import { getRequestContext } from "$lib/server/request-context"
 import { loadSiteInfo } from "$lib/server/load/site-info"
+import { loadUserVoteHistory } from "$lib/server/load/user-votes"
 import { error, redirect } from "@sveltejs/kit"
 import { fail, superValidate, withFiles } from "sveltekit-superforms"
 import { valibot } from "sveltekit-superforms/adapters"
@@ -30,10 +31,12 @@ import {
 
 import type { PreloadData, PreloadDataAsync } from "$lib/server/deepwell/views"
 import type { TranslateKeys, TranslatedKeys, UserModel } from "$lib/types"
+import type { UserVoteHistoryPage } from "$lib/server/load/user-votes"
 import type { Cookies, RequestEvent } from "@sveltejs/kit"
 
 type UserPageData = {
   user?: Partial<UserModel & { avatar: string }>
+  voteHistory?: UserVoteHistoryPage
   view: string
   internationalization: TranslatedKeys
 }
@@ -107,6 +110,7 @@ export async function loadUser(
 
   const viewData: {
     user?: Partial<UserModel & { avatar: string }>
+    voteHistory?: UserVoteHistoryPage
   } = {}
 
   if (
@@ -138,6 +142,16 @@ export async function loadUser(
       viewData.user.avatar = dataurl
     }
 
+    const isSelf = parentData.user_session?.user?.user_id === user.user_id
+    if (isSelf && sessionToken) {
+      viewData.voteHistory = await loadUserVoteHistory(
+        siteId,
+        user.user_id,
+        request.url,
+        { siteId, sessionToken }
+      )
+    }
+
     translateKeys = {
       ...translateKeys,
 
@@ -147,6 +161,13 @@ export async function loadUser(
       "user-profile-info.remove-avatar": {},
       "user-profile-info.remove-avatar-pending": {},
       "user-profile-info.keep-avatar": {},
+      "user-profile-votes": {},
+      "user-profile-votes-page": {},
+      "user-profile-votes-value": {},
+      "user-profile-votes-date": {},
+      "user-profile-votes-empty": {},
+      "user-profile-votes-previous": {},
+      "user-profile-votes-next": {},
 
       "user-profile-info": {},
       "avatar": {},
@@ -163,6 +184,13 @@ export async function loadUser(
       "user-profile-info.website": {},
       "user-profile-info.user-page": {},
       "user-profile-info.locales": {}
+    }
+  }
+
+  if (viewData.voteHistory) {
+    translateKeys = {
+      ...translateKeys,
+      "user-profile-votes-count": { count: viewData.voteHistory.total }
     }
   }
 

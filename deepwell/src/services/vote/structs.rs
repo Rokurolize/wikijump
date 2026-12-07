@@ -48,6 +48,12 @@ pub struct GetVoteHistory {
     pub deleted: Option<bool>,
     pub disabled: Option<bool>,
     pub limit: u64,
+    #[serde(default)]
+    pub offset: u64,
+    #[serde(default)]
+    pub descending: bool,
+    #[serde(default)]
+    pub site_id: Option<i64>,
 }
 
 #[derive(Deserialize, Debug, Copy, Clone)]
@@ -57,6 +63,8 @@ pub struct CountVoteHistory {
     pub start_id: i64,
     pub deleted: Option<bool>,
     pub disabled: Option<bool>,
+    #[serde(default)]
+    pub site_id: Option<i64>,
 }
 
 #[derive(Deserialize, Debug, Copy, Clone)]

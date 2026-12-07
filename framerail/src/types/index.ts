@@ -673,6 +673,14 @@ export interface Locales {
   "user-profile-info.remove-avatar": string
   "user-profile-info.remove-avatar-pending": string
   "user-profile-info.keep-avatar": string
+  "user-profile-votes": string
+  "user-profile-votes-page": string
+  "user-profile-votes-value": string
+  "user-profile-votes-date": string
+  "user-profile-votes-empty": string
+  "user-profile-votes-count": string
+  "user-profile-votes-previous": string
+  "user-profile-votes-next": string
   "user-not-exist": string
   "user-not-logged-in": string
   "wiki-auth-verify-email": string
