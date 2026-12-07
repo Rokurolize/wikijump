@@ -6,7 +6,7 @@
   import { SvelteMap } from "svelte/reactivity"
 
   import type { PageProps } from "./$types"
-  import type { Optional, PageVoteModel } from "$lib/types"
+  import type { Nullable, Optional, PageVoteModel } from "$lib/types"
   import type { PageScore } from "$lib/server/deepwell/page"
 
   let { data }: PageProps = $props()
@@ -17,6 +17,7 @@
   let showVoteList = $state<boolean>(false)
   let voteMap = new SvelteMap<number, PageVoteModel>()
   let voteRating = $state<number>()
+  let currentVote = $state<number>()
   let whoRatedBody = $state<string>("")
 
   async function getWikidotWhoRated() {
@@ -97,6 +98,7 @@
         data: result.data.data
       }
     } else if (result.type === "success") {
+      currentVote = result.data?.res?.value ?? value
       await fetchVoteRating()
     }
   }
@@ -121,7 +123,35 @@
         data: result.data.data
       }
     } else if (result.type === "success") {
+      currentVote = undefined
       await fetchVoteRating()
+    }
+  }
+
+  async function fetchCurrentVote() {
+    const pageId = data.page?.page_id
+    if (pageId === undefined) return
+    const res = await fetch(`?/voteCurrent`, {
+      method: "POST",
+      body: JSON.stringify({
+        siteId: data.site.site_id,
+        pageId
+      })
+    }).then((res) => res.text())
+
+    const result = deserialize<
+      { res: Nullable<PageVoteModel> },
+      { message: string; code: string; data: Record<string, unknown> }
+    >(res)
+
+    if (result.type === "failure" && result.data?.message) {
+      errorPopupState.current = {
+        state: true,
+        message: result.data.message,
+        data: result.data.data
+      }
+    } else if (result.type === "success") {
+      currentVote = result.data?.res?.value
     }
   }
 
@@ -161,6 +191,7 @@
 
   $effect(() => {
     fetchVoteRating()
+    fetchCurrentVote()
   })
 </script>
 
@@ -181,8 +212,11 @@
           {#each ["Poor", "Fair", "Good", "Very Good", "Excellent"] as title, index (title)}
             <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
             <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <!-- svelte-ignore a11y_role_supports_aria_props_implicit -->
             <img
               alt={`${index + 1}`}
+              aria-pressed={currentVote === index + 1}
+              class:voted={currentVote === index + 1}
               onclick={() => castVote(index + 1)}
               src={starAsset(index)}
               {title}
@@ -200,8 +234,11 @@
           <!-- svelte-ignore a11y_invalid_attribute -->
           <a
             href="javascript:;"
+            aria-pressed={currentVote === 1}
+            class:voted={currentVote === 1}
             onclick={() => castVote(1)}
             aria-label={data.internationalization["wiki-page-vote.like"]}
+            role="button"
             title={data.internationalization["wiki-page-vote.like"]}
             type="button"
           >
@@ -213,8 +250,11 @@
             <!-- svelte-ignore a11y_invalid_attribute -->
             <a
               href="javascript:;"
+              aria-pressed={currentVote === -1}
+              class:voted={currentVote === -1}
               onclick={() => castVote(-1)}
               aria-label={data.internationalization["wiki-page-vote.dislike"]}
+              role="button"
               title={data.internationalization["wiki-page-vote.dislike"]}
               type="button"
             >
@@ -280,6 +320,8 @@
           {#each [1, 2, 3, 4, 5] as value (value)}
             <button
               class="vote-subbutton clickable"
+              aria-pressed={currentVote === value}
+              class:voted={currentVote === value}
               onclick={() => castVote(value)}
               type="button"
             >
@@ -289,6 +331,8 @@
         {:else}
           <button
             class="vote-subbutton clickable"
+            aria-pressed={currentVote === 1}
+            class:voted={currentVote === 1}
             onclick={() => castVote(1)}
             type="button"
           >
@@ -297,6 +341,8 @@
           {#if pageRating.rating_type === "plus_minus"}
             <button
               class="vote-subbutton clickable"
+              aria-pressed={currentVote === -1}
+              class:voted={currentVote === -1}
               onclick={() => castVote(-1)}
               type="button"
             >
@@ -332,5 +378,15 @@
 <style global lang="scss">
   .page-rate-widget-area {
     text-align: center;
+  }
+
+  .page-rate-widget-box a.voted,
+  .vote-subbutton.voted {
+    box-shadow: inset 0 0 0 2px currentColor;
+  }
+
+  .page-rate-widget-start img.voted {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
   }
 </style>

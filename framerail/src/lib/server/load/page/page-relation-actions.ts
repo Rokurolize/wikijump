@@ -7,6 +7,7 @@ import {
   pageScore,
   pageWatchers,
   pageVoteCast,
+  pageVoteGet,
   pageVoteList,
   pageVoteRemove,
   wikidotLegacyRate,
@@ -144,6 +145,25 @@ export async function pageVoteListAction(event: RequestEvent) {
     })
     await pageFileList(siteId, pageId, false, context.requestContext)
     const res = await pageVoteList(pageId, context.requestContext)
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+export async function pageVoteCurrentAction(event: RequestEvent) {
+  const { request } = event
+  try {
+    const requestData = await readActionJson(request, pageIdActionSchema)
+    const { siteId, pageId } = requestData
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "optional"
+    })
+    if (context.sessionUserId === undefined) {
+      return { res: null }
+    }
+    const res = await pageVoteGet(pageId, context.sessionUserId, context.requestContext)
     return { res }
   } catch (error) {
     return failForActionError(error)
