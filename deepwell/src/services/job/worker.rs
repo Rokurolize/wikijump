@@ -35,6 +35,7 @@ use rsmq_async::{Rsmq, RsmqConnection, RsmqMessage};
 use sea_orm::TransactionTrait;
 use std::convert::Infallible;
 use std::fmt::{self, Debug};
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time;
@@ -114,6 +115,13 @@ pub struct JobWorker {
     id: u16,
 }
 
+const WORKER_RESTART_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
+const WORKER_RESTART_MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+fn next_restart_backoff(current: Duration) -> Duration {
+    current.saturating_mul(2).min(WORKER_RESTART_MAX_BACKOFF)
+}
+
 impl JobWorker {
     pub fn spawn_all(state: &ServerState) {
         let worker_count = state.config.job_workers.into();
@@ -129,7 +137,7 @@ impl JobWorker {
         let state = Arc::clone(state);
         let rsmq = Rsmq::clone(&state.rsmq);
         let worker = JobWorker { state, rsmq, id };
-        tokio::spawn(worker.main_loop());
+        tokio::spawn(supervise_worker(id, move || worker.clone().main_loop()));
     }
 
     async fn main_loop(mut self) -> Infallible {
@@ -325,6 +333,26 @@ impl JobWorker {
     }
 }
 
+async fn supervise_worker<F, Fut>(id: u16, mut run: F) -> Infallible
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: Future<Output = Infallible> + Send + 'static,
+{
+    let mut backoff = WORKER_RESTART_INITIAL_BACKOFF;
+    loop {
+        match tokio::spawn(run()).await {
+            Ok(never) => match never {},
+            Err(error) => {
+                error!(
+                    "Job worker ID {id} main loop terminated unexpectedly ({error}); restarting in {backoff:?}"
+                );
+                time::sleep(backoff).await;
+                backoff = next_restart_backoff(backoff);
+            }
+        }
+    }
+}
+
 async fn decode_job_message_or_delete_final_malformed<Q: JobQueue>(
     queue: &mut Q,
     data: &RsmqMessage<Vec<u8>>,
@@ -394,6 +422,7 @@ mod tests {
     use crate::services::job::{
         JOB_QUEUE_DELAY, JOB_QUEUE_MAXIMUM_SIZE, JOB_QUEUE_PROCESS_TIME,
     };
+    use std::sync::atomic::{AtomicU32, Ordering};
     use uuid::Uuid;
 
     #[derive(Debug, Default)]
@@ -443,6 +472,44 @@ mod tests {
         assert!(!is_final_attempt(2, 3));
         assert!(is_final_attempt(3, 3));
         assert!(is_final_attempt(4, 3));
+    }
+
+    async fn panicking_worker(runs: Arc<AtomicU32>) -> Infallible {
+        runs.fetch_add(1, Ordering::SeqCst);
+        panic!("worker main loop panicked")
+    }
+
+    #[tokio::test]
+    async fn supervisor_restarts_a_panicking_worker() {
+        let runs = Arc::new(AtomicU32::new(0));
+        let supervisor_runs = Arc::clone(&runs);
+        let supervisor = tokio::spawn(supervise_worker(7, move || {
+            panicking_worker(Arc::clone(&supervisor_runs))
+        }));
+
+        time::timeout(Duration::from_secs(5), async {
+            while runs.load(Ordering::SeqCst) < 2 {
+                time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("supervisor should restart a panicking worker");
+
+        supervisor.abort();
+    }
+
+    #[test]
+    fn restart_backoff_grows_and_is_bounded() {
+        assert_eq!(
+            next_restart_backoff(WORKER_RESTART_INITIAL_BACKOFF),
+            WORKER_RESTART_INITIAL_BACKOFF * 2
+        );
+
+        let mut backoff = WORKER_RESTART_INITIAL_BACKOFF;
+        for _ in 0..32 {
+            backoff = next_restart_backoff(backoff);
+        }
+        assert_eq!(backoff, WORKER_RESTART_MAX_BACKOFF);
     }
 
     #[test]
