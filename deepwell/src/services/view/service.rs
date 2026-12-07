@@ -1179,12 +1179,11 @@ impl ViewService {
                         )
                         .await
                         .or_raise(make_error)?;
-                    let output_wikitext =
-                        if can_view_source || (options.edit && user_can_edit_page) {
-                            wikitext.clone()
-                        } else {
-                            String::new()
-                        };
+                    let output_wikitext = if can_view_source {
+                        wikitext.clone()
+                    } else {
+                        String::new()
+                    };
                     let data_form = {
                         let category = CategoryService::get_optional(
                             ctx,
@@ -1272,8 +1271,9 @@ impl ViewService {
                     } else {
                         compiled_body_html
                     };
-                    let data_form =
-                        data_form.filter(|_| options.edit && user_can_edit_page);
+                    let data_form = data_form.filter(|_| {
+                        options.edit && user_can_edit_page && can_view_source
+                    });
 
                     PageReturn {
                         page_status: PageStatus::Found {

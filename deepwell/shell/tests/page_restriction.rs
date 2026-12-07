@@ -54,6 +54,7 @@ struct Fixture {
     include_host_slug: String,
     viewer_user_id: i64,
     viewer_token: String,
+    editor_token: String,
     admin_user_id: i64,
     admin_token: String,
 }
@@ -205,6 +206,7 @@ async fn setup_fixture(runner: &TestRunner) -> Fixture {
         .expect("everyone permission grant should invalidate the cache");
 
     let viewer_user_id = create_user(runner, n, "viewer").await;
+    let editor_user_id = create_user(runner, n, "editor").await;
     let admin_user_id = create_user(runner, n, "admin").await;
 
     grant_role(
@@ -217,6 +219,25 @@ async fn setup_fixture(runner: &TestRunner) -> Fixture {
             resource_category: None,
             action: Action::View,
         }],
+    )
+    .await;
+    grant_role(
+        runner,
+        site_id,
+        editor_user_id,
+        &format!("PageRestrictionEditor{n}"),
+        vec![
+            Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::View,
+            },
+            Permission {
+                resource_type: Resource::Page,
+                resource_category: None,
+                action: Action::Edit,
+            },
+        ],
     )
     .await;
     grant_role(
@@ -300,6 +321,7 @@ async fn setup_fixture(runner: &TestRunner) -> Fixture {
         include_host_slug,
         viewer_user_id,
         viewer_token: create_session(runner, viewer_user_id).await,
+        editor_token: create_session(runner, editor_user_id).await,
         admin_user_id,
         admin_token: create_session(runner, admin_user_id).await,
     }
@@ -341,6 +363,16 @@ async fn article_view(
     slug: &str,
     session_token: Option<&str>,
 ) -> GetPageViewOutput {
+    article_view_route(runner, fixture, slug, "", session_token).await
+}
+
+async fn article_view_route(
+    runner: &mut TestRunner,
+    fixture: &Fixture,
+    slug: &str,
+    extra: &str,
+    session_token: Option<&str>,
+) -> GetPageViewOutput {
     runner.set_request_context(RequestContext {
         site_id: Some(fixture.site_id),
         ..Default::default()
@@ -352,7 +384,7 @@ async fn article_view(
             "site_id": fixture.site_id,
             "session_token": session_token,
             "locales": ["en"],
-            "route": {"slug": slug, "extra": ""},
+            "route": {"slug": slug, "extra": extra},
         }),
     )
     .page
@@ -647,6 +679,53 @@ async fn restricted_source_cannot_be_included_and_becomes_includable_after_unres
         compiled_body_html.contains("RESTRICTED-SOURCE-SENTINEL"),
         "the include should render again after unrestricted: {compiled_body_html}"
     );
+}
+
+#[tokio::test]
+async fn restricted_source_is_omitted_from_the_edit_route_without_bypass() {
+    let mut runner = TestRunner::setup().await;
+    let fixture = setup_fixture(&runner).await;
+
+    let editor_before = article_view_route(
+        &mut runner,
+        &fixture,
+        &fixture.page_slug,
+        "/edit",
+        Some(&fixture.editor_token),
+    )
+    .await;
+    let (wikitext, can_view_source, _) = found_wikitext(&editor_before);
+    assert_eq!(wikitext, "RESTRICTED-SOURCE-SENTINEL");
+    assert!(can_view_source);
+
+    set_restrictions(&runner, &fixture, true, true).await;
+
+    let editor_after = article_view_route(
+        &mut runner,
+        &fixture,
+        &fixture.page_slug,
+        "/edit",
+        Some(&fixture.editor_token),
+    )
+    .await;
+    let (wikitext, can_view_source, _) = found_wikitext(&editor_after);
+    assert_eq!(
+        wikitext, "",
+        "Page/Edit without Page/BypassLock must not receive restricted source",
+    );
+    assert!(!can_view_source);
+
+    let admin_after = article_view_route(
+        &mut runner,
+        &fixture,
+        &fixture.page_slug,
+        "/edit",
+        Some(&fixture.admin_token),
+    )
+    .await;
+    let (wikitext, can_view_source, _) = found_wikitext(&admin_after);
+    assert_eq!(wikitext, "RESTRICTED-SOURCE-SENTINEL");
+    assert!(can_view_source);
 }
 
 #[tokio::test]
