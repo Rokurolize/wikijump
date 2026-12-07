@@ -24,7 +24,7 @@ use crate::services::page_revision::CreatePageRevisionOutput;
 use crate::services::score::ScoreValue;
 use crate::services::settings::ThemeSetting;
 use crate::types::{Maybe, PageEditLockMode, Reference};
-use crate::types::{PageDetails, PageRevisionType};
+use crate::types::{PageDetails, PageMilestoneSort, PageRevisionType};
 use ftml::layout::Layout;
 use ftml::parsing::ParseError;
 use std::net::IpAddr;
@@ -83,6 +83,33 @@ pub struct GetPageReferenceDetails<'a> {
 pub struct GetPageSlug {
     pub site_id: i64,
     pub slug: String,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetPageMilestones {
+    pub site_id: i64,
+    pub slug: String,
+
+    #[serde(default)]
+    pub sort: PageMilestoneSort,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct GetPageMilestonesOutput {
+    pub page_id: i64,
+    pub site_id: i64,
+
+    #[serde(with = "time::serde::rfc3339")]
+    pub page_created_at: OffsetDateTime,
+
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub page_updated_at: Option<OffsetDateTime>,
+
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub page_deleted_at: Option<OffsetDateTime>,
+
+    pub latest_revision_id: Option<i64>,
+    pub title: String,
 }
 
 #[derive(Deserialize, Debug, Clone)]

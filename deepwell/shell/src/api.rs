@@ -648,6 +648,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_meta_tag_delete", page_meta_tag_delete);
     register!("page_get_direct", page_get_direct);
     register!("page_get_deleted", page_get_deleted);
+    register!("page_milestones", page_milestones);
     register!("page_get_license", page_get_license);
     register!("page_get_score", page_get_score);
     register!("page_get_files", page_get_files);

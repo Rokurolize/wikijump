@@ -44,11 +44,12 @@ use crate::services::membership::MembershipBrowserAction;
 use crate::services::page::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageOutput,
     GetDeletedPageOutput, GetPageAnyDetails, GetPageLicense, GetPageLicenseOutput,
-    GetPageOutput, GetPageReference, GetPageReferenceDetails, GetPageScoreOutput,
-    GetPageSlug, MovePage, MovePageOutput, PageCreatePermissionOutput,
-    PageDeletePermissionOutput, PageEditPermissionOutput, PageLifecycleIdentity,
-    PageMovePermissionOutput, RestorePage, RestorePageOutput, RollbackPage,
-    SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme, UndoPage,
+    GetPageMilestones, GetPageMilestonesOutput, GetPageOutput, GetPageReference,
+    GetPageReferenceDetails, GetPageScoreOutput, GetPageSlug, MovePage, MovePageOutput,
+    PageCreatePermissionOutput, PageDeletePermissionOutput, PageEditPermissionOutput,
+    PageLifecycleIdentity, PageMovePermissionOutput, RestorePage, RestorePageOutput,
+    RollbackPage, SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme,
+    UndoPage,
 };
 use crate::services::page_draft::{
     PageDraftContent, PageDraftIdentity, PageDraftService, SavePageDraft,
@@ -1418,6 +1419,70 @@ pub async fn page_get_deleted(
         {
             result.push(page);
         }
+    }
+
+    Ok(result)
+}
+
+pub async fn page_milestones(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<GetPageMilestonesOutput>> {
+    let GetPageMilestones {
+        site_id,
+        slug,
+        sort,
+    } = parse!(params, Page);
+    let slug2 = slug.clone();
+
+    let make_error = || {
+        Error::new(
+            format!(
+                "failed to get milestones for page slug '{}' in site ID {}",
+                slug2, site_id
+            ),
+            ErrorType::Page,
+        )
+    };
+
+    let pages = PageService::get_milestones(ctx, site_id, &slug, sort)
+        .await
+        .or_raise(make_error)?;
+
+    let mut result = Vec::with_capacity(pages.len());
+    for page in pages {
+        let allowed = if page.deleted_at.is_some() {
+            PermissionService::check_user_can_act_on_page(
+                ctx,
+                ctx.request().user_id,
+                &page,
+                Action::Delete,
+            )
+            .await
+            .or_raise(make_error)?
+        } else {
+            PermissionService::check_user_can_view_page(ctx, ctx.request().user_id, &page)
+                .await
+                .or_raise(make_error)?
+        };
+
+        if !allowed {
+            continue;
+        }
+
+        let revision = PageRevisionService::get_latest(ctx, site_id, page.page_id)
+            .await
+            .or_raise(make_error)?;
+
+        result.push(GetPageMilestonesOutput {
+            page_id: page.page_id,
+            site_id: page.site_id,
+            page_created_at: page.created_at,
+            page_updated_at: page.updated_at,
+            page_deleted_at: page.deleted_at,
+            latest_revision_id: page.latest_revision_id,
+            title: revision.title,
+        });
     }
 
     Ok(result)
