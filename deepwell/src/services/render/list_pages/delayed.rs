@@ -544,6 +544,122 @@ mod tests {
     use crate::services::render::render_budget::RenderCostBudget;
     use std::collections::BTreeMap;
 
+    // Standing render-ahead failed page ID 3000138229 (workbench:corpsebench
+    // on scp-wiki) with `UnresolvedGeneratedOwner`: its tag-listing row
+    // substitutes `%%link%%` into a URL-target triple link, and the row's
+    // later tag-link cell makes Wikidot's extra-bracket single-link recovery
+    // rebuild the row as one direct link whose label is raw source text, so
+    // the typed delayed owner cannot exist for those values.
+    #[test]
+    fn list_pages_row_with_delimiter_recovered_text_label_seals_with_legacy_values() {
+        let source = "\n|| [[[%%link%%|%%fullname%%]]] || %%tags_linked%% || %%_tags_linked%% ||\n";
+        let template =
+            ListPagesTemplatePlan::compile(source).expect("supported template");
+        let page = FoundPageRow {
+            preview: None,
+            override_title: None,
+            override_description: None,
+            page_id: 1,
+            site_id: 1,
+            title: Some("SCP-1000".to_owned()),
+            alt_title: None,
+            slug: Some("scp-1000".to_owned()),
+            page_category_id: None,
+            page_revision_id: None,
+            tags: Some(vec![
+                "scp".to_owned(),
+                "euclid".to_owned(),
+                "_image".to_owned(),
+            ]),
+            created_at: None,
+            created_by: None,
+            updated_at: None,
+            updated_by: None,
+            score: None,
+            revision_count: None,
+        };
+        let user_displays = BTreeMap::new();
+        let snapshot_displays = BTreeMap::new();
+        let runtime_displays = BTreeMap::new();
+        let data_form_values = BTreeMap::new();
+        let context = empty_substitution_context(
+            &user_displays,
+            &snapshot_displays,
+            &runtime_displays,
+            &data_form_values,
+        );
+        let mut compat_text = CompatTextFragments::new(source);
+        let prepared = prepare_delayed_list_pages_row(PrepareDelayedListPagesRowParams {
+            template: &template,
+            body: template.body(),
+            page: &page,
+            index: 1,
+            total: 1,
+            context: &context,
+            outer_page_tags: &[],
+            compat_text: &mut compat_text,
+            uses_star_rating: false,
+            numbered_link_titles: None,
+            render_cost_budget: None,
+        });
+        let delayed_occurrences = prepared
+            .generated_slots
+            .into_iter()
+            .map(|slot| (slot.source_range, slot.value))
+            .collect();
+        let (protected, pending) = protect_list_pages_delayed_output(
+            prepared.body,
+            delayed_occurrences,
+            prepared.runtime_text_ranges,
+            prepared.html_fragments.into_iter().collect(),
+            &mut compat_text,
+        )
+        .expect("the row should be protectable before include expansion");
+        let pending = pending.expect("the row's typed slots must stay pending");
+        let page_info = PageInfo {
+            page: Cow::Borrowed("preview"),
+            category: None,
+            site: Cow::Borrowed("sandbox-for-codex"),
+            title: Cow::Borrowed("Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(
+            WikitextMode::Page,
+            ftml::layout::Layout::Wikidot,
+        );
+        let mut compat_html = CompatHtmlFragments::new(source);
+        let (sealed, _styles) = seal_protected_list_pages_delayed_output(
+            &protected,
+            pending,
+            &page_info,
+            &settings,
+            &mut compat_html,
+        )
+        .expect("a delimiter-recovered text label must seal through legacy values");
+        let sealed = compat_html.restore(&sealed);
+
+        // Live Wikidot substitutes the value source text before parsing, so
+        // the extra-bracket single-link recovery keeps that source as the
+        // label; the typed element owner cannot exist there.
+        assert!(
+            sealed.contains(
+                r#"<a href="http://sandbox-for-codex.wikidot.com/scp-1000|scp-1000]]]">"#,
+            ),
+            "the recovered direct link must own the row: {sealed}",
+        );
+        assert!(
+            sealed.contains("[/system:page-tags/tag/scp scp"),
+            "the swallowed tag value must stay in the legacy source projection: {sealed}",
+        );
+        assert!(
+            !sealed.contains("WIKIJUMPWIKIDOTCOMPAT"),
+            "compat markers must be restored: {sealed}",
+        );
+    }
+
     #[test]
     fn embedvideo_keeps_runtime_titles_out_of_authored_provider_syntax() {
         assert!(list_pages_template_requires_runtime_title(
