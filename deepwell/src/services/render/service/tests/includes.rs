@@ -3806,3 +3806,77 @@ fn shared_expanded_include_cache_is_visible_to_row_render_scopes() {
     assert_eq!(cached.expanded_include_count, 1);
     assert_eq!(cached.included_pages, vec![target]);
 }
+
+#[test]
+fn lv07_parameterized_comment_branch_hides_fragment_after_variable_substitution() {
+    let source = concat!(
+        "TEMPLATE1_BEFORE mode={$mode} hidden={$inc-hidden}\n",
+        "[!-- {$inc-hidden}\n",
+        "TEMPLATE1_HIDDEN_FRAGMENT mode={$mode}\n",
+        "[!----]\n",
+        "TEMPLATE1_AFTER mode={$mode}\n",
+    );
+    let prepared = prepare_test_nested_include_conditionals(
+        source,
+        &[("inc-hidden", "--"), ("mode", "LV07E")],
+        &[],
+    );
+    assert!(
+        prepared.contains("TEMPLATE1_BEFORE mode=LV07E hidden=--"),
+        "{prepared}"
+    );
+    assert!(
+        prepared.contains("TEMPLATE1_AFTER mode=LV07E"),
+        "{prepared}"
+    );
+
+    let html = render_pre_expanded_wikidot_page_body(
+        prepared.clone(),
+        CompatTextFragments::new(&prepared),
+        &[],
+    );
+    assert!(
+        html.contains("TEMPLATE1_BEFORE mode=LV07E hidden="),
+        "{html}"
+    );
+    assert!(html.contains("TEMPLATE1_AFTER mode=LV07E"), "{html}");
+    assert!(!html.contains("TEMPLATE1_HIDDEN_FRAGMENT"), "{html}");
+}
+
+#[test]
+fn lv07_documentation_comment_branch_stays_hidden_inside_true_negative_gate() {
+    let source = concat!(
+        "TEMPLATE2_BEFORE mode={$mode} source={$inc-source}\n",
+        "[[iftags -component-backend]]\n",
+        "[!-- {$inc-source}\n",
+        "TEMPLATE2_DOCUMENTATION_FRAGMENT mode={$mode}\n",
+        "[!----]\n",
+        "[[/iftags]]\n",
+        "TEMPLATE2_AFTER mode={$mode}\n",
+    );
+    let prepared = prepare_test_nested_include_conditionals(
+        source,
+        &[("inc-source", "--"), ("mode", "LV07F")],
+        &[],
+    );
+    assert!(
+        prepared.contains("TEMPLATE2_BEFORE mode=LV07F source=--"),
+        "{prepared}"
+    );
+    assert!(
+        prepared.contains("TEMPLATE2_AFTER mode=LV07F"),
+        "{prepared}"
+    );
+
+    let html = render_pre_expanded_wikidot_page_body(
+        prepared.clone(),
+        CompatTextFragments::new(&prepared),
+        &[],
+    );
+    assert!(
+        html.contains("TEMPLATE2_BEFORE mode=LV07F source="),
+        "{html}"
+    );
+    assert!(html.contains("TEMPLATE2_AFTER mode=LV07F"), "{html}");
+    assert!(!html.contains("TEMPLATE2_DOCUMENTATION_FRAGMENT"), "{html}");
+}

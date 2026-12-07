@@ -19,20 +19,11 @@
  */
 
 use super::super::service::{
-    RenderService, WIKIDOT_COMPAT_STYLE_BLOCK_REGEX, WIKIDOT_EMAIL_SPAN_REGEX,
-    WIKIDOT_EMBED_PARAGRAPH_REGEX, WIKIDOT_TABVIEW_INIT_SCRIPT,
-    WIKIDOT_TABVIEW_PANEL_ID_REGEX, WIKIJUMP_CODE_BLOCK_OPEN_REGEX,
-    WIKIJUMP_CODE_BLOCK_PANEL_REGEX, WIKIJUMP_FOOTNOTE_DATA_ID_REGEX,
-    WIKIJUMP_FOOTNOTE_MARKER_REGEX, WIKIJUMP_FOOTNOTE_REF_LEADING_SPACE_REGEX,
-    WIKIJUMP_FOOTNOTE_REF_SPAN_WRAPPER_REGEX, WIKIJUMP_INLINE_MATH_REGEX,
-    WIKIJUMP_SELECTED_TAB_BUTTON_REGEX, WIKIJUMP_TAB_BUTTON_LIST_REGEX,
-    WIKIJUMP_TAB_BUTTON_REGEX, WIKIJUMP_TAB_PANEL_LIST_OPEN_REGEX,
-    WIKIJUMP_TAB_PANEL_REGEX, decode_wikidot_email_html_entities,
+    RenderService, WIKIDOT_EMAIL_SPAN_REGEX, WIKIDOT_EMBED_PARAGRAPH_REGEX,
+    WIKIDOT_TABVIEW_INIT_SCRIPT, decode_wikidot_email_html_entities,
     escape_list_pages_html_attr, escape_list_pages_html_text,
 };
-use super::footnote_dom::{
-    enclose_list_pages_footnote_footer, restore_wikidot_footnote_list_dom,
-};
+use super::footnote_dom::enclose_list_pages_footnote_footer;
 use crate::config::Config;
 use crate::models::site::Model as SiteModel;
 
@@ -101,20 +92,11 @@ impl RenderService {
                 html = Self::replace_wikidot_email_spans_with_plain_text(&html);
             }
         }
-        if html.contains("wj-collapsible") {
-            html = Self::restore_wikidot_collapsible_compatibility(&html);
-        }
-        if html.contains("wj-code") {
-            html = Self::restore_wikidot_code_block_dom_compatibility(&html);
-        }
         if !wikidot_tabview_ids.is_empty() {
             html = Self::restore_wikidot_tabview_resource_compatibility(
                 &html,
                 wikidot_tabview_ids,
             );
-        }
-        if html.contains("wj-tabs") {
-            html = Self::restore_wikidot_tabview_dom_compatibility(&html);
         }
         if html.contains("[[div") || html.contains("[[/div") {
             html = Self::restore_residual_wikidot_div_paragraph_markers(&html);
@@ -146,28 +128,13 @@ impl RenderService {
         if html.starts_with('+') || html.contains("\n+") || html.contains("\n====") {
             html = Self::restore_residual_wikidot_heading_markers(&html);
         }
-        if html.contains("<tbody>") || html.contains("</tbody>") {
-            html = Self::remove_wikijump_table_body_wrappers(&html);
-        }
-        if WIKIDOT_COMPAT_STYLE_BLOCK_REGEX.is_match(&html) {
-            html = Self::remove_wikidot_compat_style_blocks(&html);
-        }
-        if html.contains("wj-math-inline") {
-            html = Self::restore_wikidot_inline_math_compatibility(&html);
-        }
         if html.contains("{$") {
             html = Self::restore_wikidot_ta_badge_default_compatibility(&html);
-        }
-        if html.contains("wj-footnote") {
-            html = Self::restore_wikidot_footnote_dom_compatibility(&html);
         }
         if html.contains(r#"<div class="list-pages-box">"#)
             && html.contains(r#"<div class="footnotes-footer">"#)
         {
             html = enclose_list_pages_footnote_footer(&html);
-        }
-        if html.contains("<u>") || html.contains("</u>") {
-            html = Self::remove_wikijump_underline_wrappers(&html);
         }
         if html.contains("/local--") {
             html = Self::localize_wikidot_local_file_urls(&html, current_site, config);
@@ -193,187 +160,23 @@ impl RenderService {
     ) -> String {
         let mut restored = html.to_owned();
         for id in tabview_ids {
-            let Some(suffix) = valid_wikidot_tabview_id(id) else {
+            if valid_wikidot_tabview_id(id).is_none() {
                 continue;
-            };
-            let wikidot_opening =
-                format!(r#"<div id="{id}" class="yui-navset yui-navset-top">"#);
-            let legacy_opening = format!(r#"<div id="{id}" class="yui-navset">"#);
-            let root_start = restored
-                .find(&wikidot_opening)
-                .or_else(|| restored.find(&legacy_opening));
-            let Some(root_start) = root_start else {
+            }
+            let opening = format!(r#"<div id="{id}" class="yui-navset">"#);
+            let Some(root_start) = restored.find(&opening) else {
                 continue;
             };
             let Some(root_end) = find_matching_div_end(&restored, root_start) else {
                 continue;
             };
-            let root = restored[root_start..root_end]
-                .replacen(&wikidot_opening, &legacy_opening, 1)
-                .replacen(
-                    r#"<li class="selected" title="active">"#,
-                    r#"<li class="selected">"#,
-                    1,
-                );
-            let root = WIKIDOT_TABVIEW_PANEL_ID_REGEX
-                .replace_all(&root, |captures: &regex::Captures<'_>| {
-                    let view = captures.name("view").map_or("", |value| value.as_str());
-                    let index = captures.name("index").map_or("", |value| value.as_str());
-                    if index == "0" {
-                        format!(
-                            r#"<div id="wiki-tab-{view}-{index}" style="display: block;">"#
-                        )
-                    } else {
-                        format!(r#"<div id="wiki-tab-{view}-{index}" style="display:none">"#)
-                    }
-                })
-                .into_owned();
-            let _ = suffix;
-            let replacement = format!("{root}{WIKIDOT_TABVIEW_INIT_SCRIPT}");
+            let replacement = format!(
+                "{}{WIKIDOT_TABVIEW_INIT_SCRIPT}",
+                &restored[root_start..root_end],
+            );
             restored.replace_range(root_start..root_end, &replacement);
         }
         restored
-    }
-
-    pub(in crate::services::render) fn restore_wikidot_collapsible_compatibility(
-        html: &str,
-    ) -> String {
-        html.replace(r#"<details class="wj-collapsible""#, r#"<details class="collapsible-block collapsible-block-folded collapsible-block-unfolded""#)
-            .replace(
-                r#"<summary class="wj-collapsible-button wj-collapsible-button-top">"#,
-                r#"<summary class="collapsible-block-link">"#,
-            )
-            .replace(
-                r#"<wj-collapsible-button-bottom class="wj-collapsible-button wj-collapsible-button-bottom">"#,
-                r#"<div class="collapsible-block-unfolded-link"><span class="collapsible-block-link">"#,
-            )
-            .replace("</wj-collapsible-button-bottom>", "</span></div>")
-            .replace("wj-collapsible-content", "collapsible-block-content")
-            .replace("wj-collapsible-show-text", "collapsible-block-link")
-            .replace(
-                "wj-collapsible-hide-text",
-                "collapsible-block-link collapsible-block-unfolded-link",
-            )
-    }
-
-    pub(in crate::services::render) fn restore_wikidot_code_block_dom_compatibility(
-        html: &str,
-    ) -> String {
-        let html = WIKIJUMP_CODE_BLOCK_PANEL_REGEX.replace_all(html, "");
-        let html =
-            WIKIJUMP_CODE_BLOCK_OPEN_REGEX.replace_all(&html, r#"<div class="code">"#);
-        html.replace("</wj-code>", "</div>")
-    }
-
-    pub(in crate::services::render) fn restore_wikidot_tabview_dom_compatibility(
-        html: &str,
-    ) -> String {
-        let html = if html.contains(WIKIDOT_TABVIEW_INIT_SCRIPT) {
-            html.replace(
-                r#"<wj-tabs class="wj-tabs">"#,
-                r#"<div class="yui-navset">"#,
-            )
-        } else {
-            html.replace(
-                r#"<wj-tabs class="wj-tabs">"#,
-                &format!(
-                    r#"{WIKIDOT_TABVIEW_INIT_SCRIPT}
-<div class="yui-navset">"#
-                ),
-            )
-        };
-        let html = WIKIJUMP_TAB_BUTTON_LIST_REGEX
-            .replace_all(&html, r#"<ul class="yui-nav">$body</ul>"#);
-        let html = Self::restore_wikidot_tab_panel_visibility(&html);
-        let html = WIKIJUMP_TAB_PANEL_LIST_OPEN_REGEX
-            .replace_all(&html, r#"<div class="yui-content">"#);
-        let html = WIKIJUMP_SELECTED_TAB_BUTTON_REGEX
-            .replace_all(&html, r#"<li class="selected"><a href="javascript:;">"#);
-        let html = WIKIJUMP_TAB_BUTTON_REGEX
-            .replace_all(&html, r#"<li><a href="javascript:;">"#);
-        html.replace("</wj-tabs-button>", "</a></li>\n")
-            .replace("</wj-tabs>", "</div>")
-    }
-
-    pub(in crate::services::render) fn restore_wikidot_tab_panel_visibility(
-        html: &str,
-    ) -> String {
-        let mut panel_index = 0usize;
-        let mut last_copied = 0usize;
-        let mut group_scan_start = 0usize;
-        let mut restored = String::with_capacity(html.len());
-
-        for captures in WIKIJUMP_TAB_PANEL_REGEX.captures_iter(html) {
-            let Some(panel_match) = captures.get(0) else {
-                continue;
-            };
-
-            if WIKIJUMP_TAB_PANEL_LIST_OPEN_REGEX
-                .is_match(&html[group_scan_start..panel_match.start()])
-            {
-                panel_index = 0;
-            }
-
-            restored.push_str(&html[last_copied..panel_match.start()]);
-            let panel = panel_match.as_str();
-            let hidden = Self::wikijump_tab_panel_is_hidden(panel);
-            if panel_index == 0 && !hidden {
-                restored.push_str(r#"<div style="display: block;">"#);
-            } else {
-                restored.push_str(r#"<div style="display:none">"#);
-            }
-            panel_index += 1;
-            last_copied = panel_match.end();
-            group_scan_start = panel_match.end();
-        }
-
-        restored.push_str(&html[last_copied..]);
-        restored
-    }
-
-    pub(in crate::services::render) fn restore_wikidot_footnote_dom_compatibility(
-        html: &str,
-    ) -> String {
-        let html = WIKIJUMP_FOOTNOTE_MARKER_REGEX
-            .replace_all(html, |captures: &regex::Captures<'_>| {
-                let attrs = captures.name("attrs").map_or("", |mtch| mtch.as_str());
-                let label = captures.name("label").map_or("", |mtch| mtch.as_str());
-                let Some(id) = WIKIJUMP_FOOTNOTE_DATA_ID_REGEX
-                    .captures(attrs)
-                    .and_then(|data_id| data_id.name("id"))
-                    .map(|mtch| mtch.as_str())
-                else {
-                    return captures.get(0).unwrap().as_str().to_owned();
-                };
-
-                format!(
-                    r#"<sup class="footnoteref"><a id="footnoteref-{id}" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-{id}')">{label}</a></sup>"#
-                )
-            })
-            .into_owned();
-        let html = WIKIJUMP_FOOTNOTE_REF_LEADING_SPACE_REGEX
-            .replace_all(&html, |captures: &regex::Captures<'_>| {
-                format!("{}{}", &captures["before"], &captures["footnote"])
-            })
-            .into_owned();
-        let html = Self::remove_wikijump_footnote_ref_tooltips(&html);
-        let html = WIKIJUMP_FOOTNOTE_REF_SPAN_WRAPPER_REGEX
-            .replace_all(&html, |captures: &regex::Captures<'_>| {
-                captures
-                    .name("body")
-                    .map_or("", |mtch| mtch.as_str())
-                    .to_owned()
-            })
-            .into_owned();
-        restore_wikidot_footnote_list_dom(&html)
-    }
-
-    pub(in crate::services::render) fn restore_wikidot_inline_math_compatibility(
-        html: &str,
-    ) -> String {
-        WIKIJUMP_INLINE_MATH_REGEX
-            .replace_all(html, r#"<span class="math-inline">$$${source}$$</span>"#)
-            .into_owned()
     }
 
     pub(in crate::services::render) fn restore_wikidot_ta_badge_default_compatibility(

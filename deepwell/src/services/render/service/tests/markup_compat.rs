@@ -265,6 +265,31 @@ fn protects_css_before_list_pages_and_rejoins_the_outer_pipeline() {
 }
 
 #[test]
+fn unclosed_css_before_list_pages_does_not_claim_the_list_pages_close() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let original = concat!(
+        "[[module css]]\n",
+        ".unclosed { color: red; }\n",
+        "[[module css]]\n",
+        ".valid { color: blue; }\n",
+        "[[/module]]\n",
+        "[[module ListPages range=\".\"]]%%title%%[[/module]]\n",
+    );
+    let mut source = original.to_owned();
+
+    let protected = RenderService::protect_wikidot_css_modules_before_first_list_pages(
+        &mut source,
+        &settings,
+    )
+    .expect("the later complete CSS module remains independently protected");
+
+    assert!(source.contains(".unclosed"));
+    assert!(!source.contains(".valid"));
+    assert!(source.contains("[[module ListPages"));
+    assert_eq!(protected.restore(&source), original);
+}
+
+#[test]
 fn css_spanning_a_raw_list_pages_candidate_stays_for_the_full_scanner() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let original = concat!(

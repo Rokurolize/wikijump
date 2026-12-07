@@ -3267,135 +3267,6 @@ fn render_preparation_resolves_generated_simple_if_with_link_branch() {
 }
 
 #[test]
-fn removes_wikijump_table_body_wrappers_after_render() {
-    let html = "<table><tbody><tr><td>cell</td></tr></tbody></table>";
-
-    let restored = RenderService::remove_wikijump_table_body_wrappers(html);
-
-    assert_eq!(restored, "<table><tr><td>cell</td></tr></table>");
-}
-
-#[test]
-fn removes_wikidot_compat_style_blocks_after_render() {
-    let html = concat!(
-        "<p>before</p>",
-        r#"<style type="text/css">.x { color: red; }</style>"#,
-        r#"<div style="color: blue">after</div>"#,
-    );
-
-    let restored = RenderService::remove_wikidot_compat_style_blocks(html);
-
-    assert_eq!(
-        restored,
-        r#"<p>before</p><div style="color: blue">after</div>"#,
-    );
-}
-
-#[test]
-fn preserves_wikidot_css_module_style_blocks_after_render() {
-    let html = concat!(
-        "<p>before</p>",
-        r#"<style>.name { font-size: 10rem; }</style>"#,
-        r#"<div style="color: blue">after</div>"#,
-    );
-
-    let restored = RenderService::remove_wikidot_compat_style_blocks(html);
-
-    assert_eq!(
-        restored,
-        concat!(
-            "<p>before</p>",
-            r#"<style>.name { font-size: 10rem; }</style>"#,
-            r#"<div style="color: blue">after</div>"#,
-        ),
-    );
-}
-
-#[test]
-fn restores_wikidot_inline_math_compatibility_after_render() {
-    let html = concat!(
-        "This is ",
-        r#"<span class="wj-math wj-math-inline">"#,
-        r#"<code class="wj-math-source wj-hidden" aria-hidden="true">\frac{1}{2}</code>"#,
-        r#"<wj-math-ml class="wj-math-ml"><math><mfrac><mn>1</mn><mn>2</mn></mfrac></math></wj-math-ml>"#,
-        "</span>",
-        ".",
-    );
-
-    let restored = RenderService::restore_wikidot_inline_math_compatibility(html);
-
-    assert_eq!(
-        restored,
-        r#"This is <span class="math-inline">$\frac{1}{2}$</span>."#,
-    );
-    assert!(!restored.contains("wj-math"));
-    assert!(!restored.contains("<math"));
-}
-
-#[test]
-fn restores_wikidot_footnote_dom_compatibility_after_render() {
-    let html = concat!(
-        r#"<p>text<span class="wj-footnote-ref">"#,
-        r#"<wj-footnote-ref-marker class="wj-footnote-ref-marker" role="link" aria-label="Footnote 2." data-id="2">2</wj-footnote-ref-marker>"#,
-        r#"</span><div class="wj-footnote-ref-tooltip" aria-hidden="true">"#,
-        r#"<span class="wj-footnote-ref-tooltip-label">Footnote 2.</span>"#,
-        r#"<div class="wj-footnote-ref-contents"><div>hidden note</div></div>"#,
-        r#"</div> after</p>"#,
-        r#"<div class="wj-footnote-list"><div class="wj-title">Footnotes</div><ol></ol></div>"#,
-    );
-
-    let restored = RenderService::restore_wikidot_footnote_dom_compatibility(html);
-
-    assert!(restored.contains(
-        r#"<sup class="footnoteref"><a id="footnoteref-2" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-2')">2</a></sup> after"#
-    ));
-    assert!(restored.contains(r#"<div class="footnotes-footer">"#));
-    assert!(restored.contains(r#"<div class="title">Footnotes</div>"#));
-    assert!(!restored.contains(r#"<span class="wj-footnote-ref">"#));
-    assert!(!restored.contains("wj-footnote-ref-tooltip"));
-    assert!(!restored.contains("hidden note"));
-}
-
-#[test]
-fn removes_phrasing_content_footnote_tooltips_after_render() {
-    let html = concat!(
-        r#"<p>text<span class="wj-footnote-ref">"#,
-        r#"<wj-footnote-ref-marker class="wj-footnote-ref-marker" role="link" aria-label="Footnote 2." data-id="2">2</wj-footnote-ref-marker>"#,
-        r#"<span class="wj-footnote-ref-tooltip" aria-hidden="true">"#,
-        r#"<span class="wj-footnote-ref-tooltip-label">Footnote 2.</span>"#,
-        r#"<span class="wj-footnote-ref-contents">hidden <em>note</em></span>"#,
-        r#"</span></span> after</p>"#,
-    );
-
-    let restored = RenderService::restore_wikidot_footnote_dom_compatibility(html);
-
-    assert!(restored.contains(
-        r#"<sup class="footnoteref"><a id="footnoteref-2" href="javascript:;" class="footnoteref" onclick="WIKIDOT.page.utils.scrollToReference('footnote-2')">2</a></sup>"#
-    ));
-    assert!(!restored.contains(r#"<span class="wj-footnote-ref">"#));
-    assert!(!restored.contains("wj-footnote-ref-tooltip"));
-    assert!(!restored.contains("hidden note"));
-}
-
-#[test]
-fn restores_wikidot_footnote_title_class_without_assuming_english_text() {
-    for title in ["脚注", "The feet-noten"] {
-        let html = format!(
-            r#"<div class="wj-footnote-list"><div class="wj-title">{title}</div><ol></ol></div>"#
-        );
-
-        let restored = RenderService::restore_wikidot_footnote_dom_compatibility(&html);
-
-        assert_eq!(
-            restored,
-            format!(
-                r#"<div class="footnotes-footer"><div class="title">{title}</div></div>"#
-            )
-        );
-    }
-}
-
-#[test]
 fn wikidot_japanese_corrections_locale_localizes_ftml_footnotes() {
     let mut page_info =
         fallback_test_page_info("localized-footnote", "Localized footnote");
@@ -3420,30 +3291,13 @@ fn wikidot_japanese_corrections_locale_localizes_ftml_footnotes() {
         "{rendered}"
     );
 
-    let restored = RenderService::restore_wikidot_footnote_dom_compatibility(&rendered);
-
-    assert_eq!(restored, rendered);
-    assert!(restored.contains(r#"<div class="footnote-footer" id="footnote-1">"#));
-    assert!(restored.contains(
+    assert!(rendered.contains(r#"<div class="footnote-footer" id="footnote-1">"#));
+    assert!(rendered.contains(
         r#"onclick="WIKIDOT.page.utils.scrollToReference('footnoteref-1')">1</a>. 注記"#
     ));
-    assert_eq!(restored.matches("注記").count(), 1);
-    assert!(!restored.contains("wj-footnote"));
-    assert!(!restored.contains(">Footnotes<"));
-}
-
-#[test]
-fn restores_wikidot_footnote_refs_without_source_spacing() {
-    let html = concat!(
-        r#"<p>behaviour. <span class="wj-footnote-ref">"#,
-        r#"<wj-footnote-ref-marker class="wj-footnote-ref-marker" role="link" aria-label="Footnote 7." data-id="7">7</wj-footnote-ref-marker>"#,
-        r#"</span></p>"#,
-    );
-
-    let restored = RenderService::restore_wikidot_footnote_dom_compatibility(html);
-
-    assert!(restored.contains(r#"behaviour.<sup class="footnoteref">"#));
-    assert!(!restored.contains(r#"behaviour. <sup"#));
+    assert_eq!(rendered.matches("注記").count(), 1);
+    assert!(!rendered.contains("wj-footnote"));
+    assert!(!rendered.contains(">Footnotes<"));
 }
 
 #[test]
@@ -3485,15 +3339,6 @@ fn restores_wikidot_ta_badge_default_classes_after_render() {
 }
 
 #[test]
-fn removes_wikijump_underline_wrappers_without_stripping_strikethrough() {
-    let html = "<p><u>under</u> and <s>strike</s></p>";
-
-    let restored = RenderService::remove_wikijump_underline_wrappers(html);
-
-    assert_eq!(restored, "<p>under and <s>strike</s></p>");
-}
-
-#[test]
 fn preserves_compact_ftml_dash_strikethrough_after_compat_cleanup() {
     let rendered =
         render_wikidot_page_body_after_compat_restore("before --removed-- after");
@@ -3501,10 +3346,6 @@ fn preserves_compact_ftml_dash_strikethrough_after_compat_cleanup() {
     assert_eq!(
         rendered,
         r#"<p>before <span style="text-decoration: line-through;">removed</span> after</p>"#
-    );
-    assert_eq!(
-        RenderService::remove_wikijump_underline_wrappers(&rendered),
-        rendered,
     );
 }
 

@@ -8,13 +8,13 @@ use super::super::percent_encoding::percent_decode_path_segment;
 use super::{
     AttachmentOwner, AttachmentProvenanceRegistry, BTreeMap, CompatTextFragments,
     INCLUDE_VARIABLE_REGEX, LiteralRegionIndex, PageInfo, PageRef, Range, RenderService,
-    WIKIDOT_COMPAT_STYLE_BLOCK_REGEX, WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX,
-    WIKIDOT_INCLUDE_OPEN_REGEX, WIKIDOT_LITERAL_INCLUDE_SENTINEL,
-    WIKIDOT_MULTILINE_LABELED_LINK_REGEX, WikidotImageBlockArgument,
-    find_wikidot_image_block_directive_end, ftml, has_include_opening_candidate,
-    is_include_variable_name, mark_wikidot_generated_iftags_specs, owned_url,
-    parse_wikidot_include_argument, percent_encode_path_segment,
-    preserve_argument_quotes, relative, resolve_outermost_wikidot_iftags,
+    WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX, WIKIDOT_INCLUDE_OPEN_REGEX,
+    WIKIDOT_LITERAL_INCLUDE_SENTINEL, WIKIDOT_MULTILINE_LABELED_LINK_REGEX,
+    WikidotImageBlockArgument, find_wikidot_image_block_directive_end, ftml,
+    has_include_opening_candidate, is_include_variable_name,
+    mark_wikidot_generated_iftags_specs, owned_url, parse_wikidot_include_argument,
+    percent_encode_path_segment, preserve_argument_quotes, relative,
+    resolve_outermost_wikidot_iftags,
     resolve_outermost_wikidot_iftags_before_include_expansion,
     resolve_outermost_wikidot_iftags_before_include_expansion_for_page_preview,
     resolve_unbound_include_variable_iftags,
@@ -365,26 +365,6 @@ impl RenderService {
 
     pub(super) fn collapse_wikidot_inline_whitespace(value: &str) -> String {
         value.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-
-    pub(in crate::services::render) fn remove_wikijump_table_body_wrappers(
-        html: &str,
-    ) -> String {
-        html.replace("<tbody>", "").replace("</tbody>", "")
-    }
-
-    pub(in crate::services::render) fn remove_wikidot_compat_style_blocks(
-        html: &str,
-    ) -> String {
-        WIKIDOT_COMPAT_STYLE_BLOCK_REGEX
-            .replace_all(html, "")
-            .into_owned()
-    }
-
-    pub(in crate::services::render) fn remove_wikijump_underline_wrappers(
-        html: &str,
-    ) -> String {
-        html.replace("<u>", "").replace("</u>", "")
     }
 
     pub(in crate::services::render) fn normalize_wikidot_multiline_includes(

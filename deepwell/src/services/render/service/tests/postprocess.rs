@@ -13,143 +13,10 @@
 use super::*;
 
 #[test]
-fn restores_wikidot_collapsible_legacy_classes() {
-    let html = concat!(
-        r#"<details class="wj-collapsible" data-show-top>"#,
-        r#"<summary class="wj-collapsible-button wj-collapsible-button-top">"#,
-        r#"<span class="wj-collapsible-show-text">show</span>"#,
-        r#"<span class="wj-collapsible-hide-text">hide</span>"#,
-        "</summary>",
-        r#"<div class="wj-collapsible-content"><p>body</p></div>"#,
-        "</details>",
-    );
-
-    let restored = RenderService::restore_wikidot_collapsible_compatibility(html);
-
-    assert!(restored.contains("collapsible-block"));
-    assert!(restored.contains("collapsible-block-folded"));
-    assert!(restored.contains("collapsible-block-unfolded"));
-    assert!(restored.contains("collapsible-block-content"));
-    assert!(restored.contains("collapsible-block-link"));
-    assert!(restored.contains("collapsible-block-unfolded-link"));
-    assert!(restored.contains("<details"));
-    assert!(restored.contains("<summary"));
-    assert!(!restored.contains("onclick="));
-    assert!(!restored.contains("style=\"display:none\""));
-    assert!(!restored.contains("wj-collapsible"));
-}
-
-#[test]
-fn restores_wikidot_code_block_dom_without_internal_language_metadata() {
-    let html = concat!(
-        r#"<wj-code class="wj-code wj-language-css">"#,
-        r#"<div class="wj-code-panel">"#,
-        r#"<wj-code-copy type="button" class="wj-code-copy">copy</wj-code-copy>"#,
-        r#"<span class="wj-code-language">css</span>"#,
-        "</div>",
-        "<pre><code>.x { color: red; }</code></pre>",
-        "</wj-code>",
-    );
-
-    let restored = RenderService::restore_wikidot_code_block_dom_compatibility(html);
-
-    assert!(restored.contains(r#"<div class="code">"#));
-    assert!(restored.contains("<pre><code>.x { color: red; }</code></pre>"));
-    assert!(!restored.contains("data-wj-language"));
-    assert!(!restored.contains("wj-code"));
-    assert!(!restored.contains("wj-code-copy"));
-    assert!(!restored.contains("wj-code-language"));
-}
-
-#[test]
-fn restores_language_free_wikidot_code_blocks_without_highlight_metadata() {
-    let html = r#"<wj-code class="wj-code"><pre><code>plain</code></pre></wj-code>"#;
-
-    let restored = RenderService::restore_wikidot_code_block_dom_compatibility(html);
-
-    assert_eq!(
-        restored,
-        r#"<div class="code"><pre><code>plain</code></pre></div>"#
-    );
-}
-
-#[test]
-fn restores_wikidot_tabview_dom_classes() {
-    let html = concat!(
-        r#"<wj-tabs class="wj-tabs">"#,
-        r#"<div class="wj-tabs-button-list" role="tablist">"#,
-        r#"<wj-tabs-button class="wj-tabs-button" id="wj-id-a" role="tab" aria-label="One" aria-selected="true" aria-controls="wj-id-pa" tabindex="0">One</wj-tabs-button>"#,
-        r#"<wj-tabs-button class="wj-tabs-button" id="wj-id-b" role="tab" aria-label="Two" aria-selected="false" aria-controls="wj-id-pb" tabindex="-1">Two</wj-tabs-button>"#,
-        "</div>",
-        r#"<div class="wj-tabs-panel-list">"#,
-        r#"<div class="wj-tabs-panel" id="wj-id-pa" role="tabpanel" aria-labelledby="wj-id-a" tabindex="0">First</div>"#,
-        r#"<div class="wj-tabs-panel" id="wj-id-pb" role="tabpanel" aria-labelledby="wj-id-b" tabindex="0" hidden>Second</div>"#,
-        "</div>",
-        "</wj-tabs>",
-    );
-
-    let restored = RenderService::restore_wikidot_tabview_dom_compatibility(html);
-
-    assert_eq!(restored.matches("tabview-min.js").count(), 0, "{restored}");
-    assert_eq!(
-        restored.matches("tabview-compat.js").count(),
-        1,
-        "{restored}"
-    );
-    assert!(restored.contains(r#"<div class="yui-navset">"#));
-    assert!(restored.contains(r#"<ul class="yui-nav">"#));
-    assert!(restored.contains(r#"<div class="yui-content">"#));
-    assert!(restored.contains(r#"<div style="display: block;">First</div>"#));
-    assert!(restored.contains(r#"<div style="display:none">Second</div>"#));
-    assert!(
-        restored.contains(r#"<li class="selected"><a href="javascript:;">One</a></li>"#)
-    );
-    assert!(restored.contains(r#"<li><a href="javascript:;">Two</a></li>"#));
-    assert!(restored.contains("</a></li>\n<li>"));
-    assert!(!restored.contains("wj-tabs"));
-    assert!(!restored.contains("aria-selected"));
-    assert!(!restored.contains("role=\"tab\""));
-    assert!(!restored.contains(" hidden"));
-}
-
-#[test]
-fn restores_wikidot_tabview_panel_visibility_per_tabview() {
-    let html = concat!(
-        r#"<wj-tabs class="wj-tabs">"#,
-        r#"<div class="wj-tabs-button-list">"#,
-        r#"<wj-tabs-button class="wj-tabs-button" aria-selected="true">One</wj-tabs-button>"#,
-        r#"<wj-tabs-button class="wj-tabs-button" aria-selected="false">Two</wj-tabs-button>"#,
-        "</div>",
-        r#"<div class="wj-tabs-panel-list">"#,
-        r#"<div class="wj-tabs-panel">First A</div>"#,
-        r#"<div class="wj-tabs-panel" hidden>First B</div>"#,
-        "</div>",
-        "</wj-tabs>",
-        r#"<wj-tabs class="wj-tabs">"#,
-        r#"<div class="wj-tabs-button-list">"#,
-        r#"<wj-tabs-button class="wj-tabs-button" aria-selected="true">Three</wj-tabs-button>"#,
-        r#"<wj-tabs-button class="wj-tabs-button" aria-selected="false">Four</wj-tabs-button>"#,
-        "</div>",
-        r#"<div class="wj-tabs-panel-list">"#,
-        r#"<div class="wj-tabs-panel">Second A</div>"#,
-        r#"<div class="wj-tabs-panel" hidden>Second B</div>"#,
-        "</div>",
-        "</wj-tabs>",
-    );
-
-    let restored = RenderService::restore_wikidot_tabview_dom_compatibility(html);
-
-    assert!(restored.contains(r#"<div style="display: block;">First A</div>"#));
-    assert!(restored.contains(r#"<div style="display:none">First B</div>"#));
-    assert!(restored.contains(r#"<div style="display: block;">Second A</div>"#));
-    assert!(restored.contains(r#"<div style="display:none">Second B</div>"#));
-}
-
-#[test]
 fn restores_typed_wikidot_tabview_resource_requirements() {
     let id = "wiki-tabview-0123456789abcdef0123456789abcdef".to_owned();
     let html = format!(
-        r#"<p>Before</p><div id="{id}" class="yui-navset"><ul class="yui-nav"><li class="selected"><a href="javascript:;"><em>One</em></a></li><li><a href="javascript:;"><em>Two</em></a></li></ul><div class="yui-content"><div id="wiki-tab-0-0"><p>First</p></div><div id="wiki-tab-0-1"><p>Second</p></div></div></div><p>After</p>"#
+        r#"<p>Before</p><div id="{id}" class="yui-navset"><ul class="yui-nav"><li class="selected"><a href="javascript:;"><em>One</em></a></li><li><a href="javascript:;"><em>Two</em></a></li></ul><div class="yui-content"><div id="wiki-tab-0-0"><p>First</p></div><div id="wiki-tab-0-1" style="display:none"><p>Second</p></div></div></div><p>After</p>"#
     );
 
     let restored =
@@ -165,9 +32,7 @@ fn restores_typed_wikidot_tabview_resource_requirements() {
         r#"<p>Before</p><div id="wiki-tabview-0123456789abcdef0123456789abcdef" class="yui-navset">"#
     ));
     assert!(restored.contains(r#"<li class="selected">"#));
-    assert!(restored.contains(
-        r#"<div id="wiki-tab-0-0" style="display: block;"><p>First</p></div>"#
-    ));
+    assert!(restored.contains(r#"<div id="wiki-tab-0-0"><p>First</p></div>"#));
     assert!(
         restored.contains(
             r#"<div id="wiki-tab-0-1" style="display:none"><p>Second</p></div>"#
@@ -187,7 +52,7 @@ fn preserves_document_global_panel_ids_in_typed_tabview_resources() {
     let first = "wiki-tabview-0123456789abcdef0123456789abcdef".to_owned();
     let second = "wiki-tabview-fedcba9876543210fedcba9876543210".to_owned();
     let html = format!(
-        r#"<div id="{first}" class="yui-navset"><ul class="yui-nav"><li class="selected"><a href="javascript:;"><em>One</em></a></li><li><a href="javascript:;"><em>Two</em></a></li></ul><div class="yui-content"><div id="wiki-tab-0-0"><p>First</p></div><div id="wiki-tab-0-1"><p>Second</p></div></div></div><div id="{second}" class="yui-navset"><ul class="yui-nav"><li class="selected"><a href="javascript:;"><em>Three</em></a></li></ul><div class="yui-content"><div id="wiki-tab-1-0"><p>Third</p></div></div></div>"#
+        r#"<div id="{first}" class="yui-navset"><ul class="yui-nav"><li class="selected"><a href="javascript:;"><em>One</em></a></li><li><a href="javascript:;"><em>Two</em></a></li></ul><div class="yui-content"><div id="wiki-tab-0-0"><p>First</p></div><div id="wiki-tab-0-1" style="display:none"><p>Second</p></div></div></div><div id="{second}" class="yui-navset"><ul class="yui-nav"><li class="selected"><a href="javascript:;"><em>Three</em></a></li></ul><div class="yui-content"><div id="wiki-tab-1-0"><p>Third</p></div></div></div>"#
     );
 
     let restored =
@@ -199,56 +64,18 @@ fn preserves_document_global_panel_ids_in_typed_tabview_resources() {
             &[first.clone(), second.clone()],
         );
 
-    assert!(restored.contains(
-        r#"<div id="wiki-tab-0-0" style="display: block;"><p>First</p></div>"#
-    ));
+    assert!(restored.contains(r#"<div id="wiki-tab-0-0"><p>First</p></div>"#));
     assert!(
         restored.contains(
             r#"<div id="wiki-tab-0-1" style="display:none"><p>Second</p></div>"#
         )
     );
-    assert!(restored.contains(
-        r#"<div id="wiki-tab-1-0" style="display: block;"><p>Third</p></div>"#
-    ));
+    assert!(restored.contains(r#"<div id="wiki-tab-1-0"><p>Third</p></div>"#));
     assert_eq!(
         restored.matches("tabview-compat.js").count(),
         2,
         "{restored}"
     );
-}
-
-#[test]
-fn initializes_resource_tabviews_during_parse_but_leaves_direct_tabviews_for_hydration() {
-    let id = "wiki-tabview-0123456789abcdef0123456789abcdef".to_owned();
-    let html = format!(
-        concat!(
-            r#"<div id="{id}" class="yui-navset"><ul class="yui-nav"><li class="selected"><a href="javascript:;"><em>Resource</em></a></li></ul><div class="yui-content"><div id="wiki-tab-0-0"><p>Resource body</p></div></div></div>"#,
-            r#"<wj-tabs class="wj-tabs"><div class="wj-tabs-button-list"><wj-tabs-button class="wj-tabs-button" aria-selected="true">Direct</wj-tabs-button></div><div class="wj-tabs-panel-list"><div class="wj-tabs-panel">Direct body</div></div></wj-tabs>"#,
-        ),
-        id = id,
-    );
-
-    let restored =
-        RenderService::restore_wikidot_render_compatibility_for_context_with_resources(
-            &html,
-            None,
-            &Config::integration_testing(),
-            true,
-            std::slice::from_ref(&id),
-        );
-
-    assert_eq!(restored.matches("tabview-min.js").count(), 0, "{restored}");
-    assert_eq!(
-        restored.matches("tabview-compat.js").count(),
-        1,
-        "{restored}"
-    );
-    assert!(
-        restored.contains(&format!(r#"<div id="{id}" class="yui-navset">"#, id = id,))
-    );
-    assert!(restored.contains(
-        r#"<script type="text/javascript" src="/wikidot/scripts/tabview-compat.js"></script><div class="yui-navset">"#
-    ));
 }
 
 #[test]
