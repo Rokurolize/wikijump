@@ -41,11 +41,15 @@ function divBalance(markup: string): number {
   return depth
 }
 
-test("the document body carries the sveltekit code preload attribute", async () => {
+test("the served document body stays clean of sveltekit preload attributes", async () => {
   const template = await readFile(appTemplateUrl, "utf8")
   assert.ok(
-    template.includes('<body id="html-body" data-sveltekit-preload-code="hover">'),
-    "app.html must keep hover code preloading on the body element"
+    template.includes('<body id="html-body">'),
+    "app.html must keep the served <body> tag unchanged; preload lives on the shell root"
+  )
+  assert.ok(
+    !template.includes('<body id="html-body" data-sveltekit-preload-code'),
+    "the hover code preload attribute belongs on the Wikidot shell root, not on <body>"
   )
 })
 
@@ -64,8 +68,8 @@ test("the Wikidot shell renders #skrollr-body as a direct child of body", async 
       "the Wikidot shell must render #skrollr-body"
     )
     assert.ok(
-      !body.includes("data-sveltekit-preload-code"),
-      "no shell wrapper may carry the preload attribute; it belongs on body"
+      /<div id="skrollr-body"[^>]*data-sveltekit-preload-code="hover"/u.test(body),
+      "the Wikidot shell root must carry the hover code preload attribute"
     )
 
     const skrollrIndex = body.indexOf('<div id="skrollr-body"')
