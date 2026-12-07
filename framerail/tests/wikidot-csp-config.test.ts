@@ -59,6 +59,61 @@ test("local mirror style and font grants do not reach other deployments", async 
   }
 })
 
+test("media-src admits the viewed site origins and reviewed local mirrors", () => {
+  const media = directives["media-src"]
+  assert(media, "media-src directive is missing")
+  for (const source of [
+    "self",
+    "https://wikijump-current-site.invalid",
+    "https://wikijump-current-site-main.invalid"
+  ] as const) {
+    assert(media.includes(source), `media-src needs ${source}`)
+  }
+  for (const origin of [
+    "https://scp-wiki.wjfiles.localhost",
+    "https://scp-jp.wjfiles.localhost",
+    "https://scpko.wjfiles.localhost",
+    "https://scp-wiki-cn.wjfiles.localhost",
+    "https://etinjat.wjfiles.localhost",
+    "https://evernight-aquarium.wjfiles.localhost",
+    "https://scp-int.wjfiles.localhost",
+    "https://scp-wiki.wikijump.localhost",
+    "https://scp-jp.wikijump.localhost"
+  ] as const) {
+    assert(media.includes(origin), `media-src needs ${origin}`)
+  }
+  assert(!media.includes("https:"), "media-src must not widen to https:")
+  assert(!media.includes("data:"), "media-src must not admit data: media")
+  for (const directive of ["script-src", "connect-src"] as const) {
+    assert(
+      !directives[directive]?.includes("https://wikijump-current-site.invalid"),
+      `${directive} stays on self`
+    )
+  }
+})
+
+test("local mirror media grants do not reach other deployments", async () => {
+  const previous = process.env.FRAMERAIL_ENV
+  try {
+    for (const environment of ["dev", "prod"]) {
+      process.env.FRAMERAIL_ENV = environment
+      const { default: other } = await import(
+        `../sveltekit-options.ts?media-assets=${environment}`
+      )
+      const media = other.csp.directives["media-src"]
+      assert(media.includes("self"), `${environment} media-src keeps self`)
+      assert(media.includes("https://wikijump-current-site.invalid"))
+      assert(media.includes("https://wikijump-current-site-main.invalid"))
+      assert(!media.some((source: string) => source.includes(".wjfiles.localhost")))
+      assert(!media.some((source: string) => source.includes(".wikijump.localhost")))
+      assert(!media.includes("https:"))
+    }
+  } finally {
+    if (previous === undefined) delete process.env.FRAMERAIL_ENV
+    else process.env.FRAMERAIL_ENV = previous
+  }
+})
+
 test("allows captured Wikidot legacy asset origins in local CSP", () => {
   assert.equal(directives["upgrade-insecure-requests"], true)
   assert(directives["style-src"]?.some((source) => source === "https://cdn.jsdelivr.net"))

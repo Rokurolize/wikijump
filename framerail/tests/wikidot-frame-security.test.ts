@@ -158,6 +158,20 @@ test("materializes an exact current-site file origin", () => {
   assert.doesNotMatch(policy, /wikijump-current-site\.invalid|\*\.wjfiles/u)
 })
 
+test("materializes the current site file and main origins inside media-src", () => {
+  const response = new Response("", {
+    headers: {
+      "content-security-policy":
+        "media-src 'self' https://wikijump-current-site.invalid https://wikijump-current-site-main.invalid"
+    }
+  })
+  materializeSiteCsp(response, "scp-wiki", "local")
+  assert.equal(
+    response.headers.get("content-security-policy"),
+    "media-src 'self' https://scp-wiki.wjfiles.localhost https://scp-wiki.wikijump.localhost"
+  )
+})
+
 test("preserves the canonical and request-port forms of the current-site file CSP origin", () => {
   const response = new Response("", {
     headers: {

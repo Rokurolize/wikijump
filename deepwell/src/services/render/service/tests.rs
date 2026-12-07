@@ -1393,6 +1393,125 @@ fn missing_include_with_spaced_empty_separator_matches_live_browser_dom() {
     );
 }
 
+fn render_wikidot_page_body_with_missing_includes(
+    wikitext: &str,
+    site: Option<&SiteModel>,
+) -> String {
+    let page_info = fallback_test_page_info("scp-1730", "SCP-1730");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut wikitext = wikitext.to_owned();
+    RenderService::mask_wikidot_literal_include_markers(&mut wikitext);
+    let mut includes = Vec::new();
+    ftml::include(
+        &wikitext,
+        &settings,
+        CollectingIncluder {
+            includes: &mut includes,
+            language: "en",
+        },
+        include_error,
+    )
+    .expect("include collection should succeed");
+    let mut display_pages = super::collect_include_display_pages(&wikitext);
+    let mut compat_text = CompatTextFragments::new(&wikitext);
+    let missing_replacements = super::collect_missing_include_replacements(
+        &includes,
+        &vec![None; includes.len()],
+        &mut display_pages,
+        &mut compat_text,
+        "en",
+    );
+    let (mut expanded, _) = ftml::include(
+        &wikitext,
+        &settings,
+        PreparedIncluder {
+            pages: vec![None; includes.len()],
+            missing_replacements,
+            language: "en".to_owned(),
+        },
+        include_error,
+    )
+    .expect("missing includes should expand");
+    RenderService::unmask_wikidot_literal_include_markers(&mut expanded);
+    ftml::preprocess_for_layout(&mut expanded, settings.layout);
+    let tokens = ftml::tokenize(&expanded);
+    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
+    let restored = compat_text.restore(&rendered);
+    RenderService::localize_wikidot_local_file_urls(
+        &restored,
+        site,
+        &Config::integration_testing(),
+    )
+}
+
+#[test]
+fn html5player_include_renders_audio_sourced_from_the_site_file_origin() {
+    let source = concat!(
+        "[[include :snippets:html5player\n",
+        "|type=audio\n",
+        "|url=https://scp-wiki.wdfiles.com/local--files/scp-1730/SOS.mp3]]",
+    );
+    let site = wikidot_site("scp-wiki", Some("scp-wiki.wikidot.com"));
+    let html = render_wikidot_page_body_with_missing_includes(source, Some(&site));
+
+    assert!(
+        html.contains(r#"<audio preload="metadata" controls>"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            r#"<source src="https://scp-wiki.wjfiles.com/local--files/scp-1730/SOS.mp3">"#,
+        ),
+        "{html}",
+    );
+    assert!(!html.contains("error-block"), "{html}");
+    assert!(!html.contains("wdfiles.com"), "{html}");
+}
+
+#[test]
+fn html5player_include_does_not_expand_inside_literal_regions() {
+    let include = "[[include :snippets:html5player |type=audio |url=https://scp-wiki.wdfiles.com/local--files/scp-1730/SOS.mp3]]";
+    for source in [
+        format!("[[code]]\n{include}\n[[/code]]"),
+        format!("@@{include}@@"),
+        format!("[!-- {include} --]"),
+        format!("[[html]]\n{include}\n[[/html]]"),
+    ] {
+        let html = render_wikidot_page_body_with_missing_includes(&source, None);
+        assert!(!html.contains("<audio"), "{source}: {html}");
+    }
+}
+
+#[test]
+fn unrelated_missing_includes_keep_the_error_block_beside_the_audio_player() {
+    let source = concat!(
+        "[[include :snippets:html5player |type=audio ",
+        "|url=https://scp-wiki.wdfiles.com/local--files/scp-1730/SOS.mp3]]\n",
+        "[[include component:absent]]",
+    );
+    let html = render_wikidot_page_body_with_missing_includes(source, None);
+
+    assert!(html.contains("<audio"), "{html}");
+    assert!(
+        html.contains(r#"Included page &quot;component:absent&quot; does not exist"#),
+        "{html}",
+    );
+    assert!(!html.contains("html5player"), "{html}");
+}
+
+#[test]
+fn html5player_include_with_unsafe_url_keeps_the_missing_include_error() {
+    for url in ["javascript:alert(1)", "data:audio/mpeg;base64,AAAA"] {
+        let source = format!("[[include :snippets:html5player |type=audio |url={url}]]");
+        let html = render_wikidot_page_body_with_missing_includes(&source, None);
+        assert!(!html.contains("<audio"), "{url}: {html}");
+        assert!(!html.contains("javascript:"), "{url}: {html}");
+        assert!(!html.contains("data:audio"), "{url}: {html}");
+        assert!(html.contains("error-block"), "{url}: {html}");
+    }
+}
+
 #[test]
 fn page_view_and_nav_contexts_keep_current_page_without_text_block_target() {
     let expected = RenderContext {
