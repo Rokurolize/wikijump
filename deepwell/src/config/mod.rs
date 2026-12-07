@@ -18,33 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-mod args;
 mod file;
 mod object;
-mod runtime_action;
 mod secrets;
 
 pub use self::object::Config;
 pub use self::secrets::{EmailProvider, Secrets, SecretsLoadError};
-
-use self::args::parse_args;
-use self::runtime_action::run_runtime_action;
-
-#[derive(Debug, Clone)]
-pub struct SetupConfig {
-    pub secrets: Secrets,
-    pub config: Config,
-}
-
-impl SetupConfig {
-    pub async fn load() -> Self {
-        run_runtime_action().await;
-        Self::load_only()
-    }
-
-    pub(crate) fn load_only() -> Self {
-        let secrets = Secrets::load();
-        let config = parse_args();
-        SetupConfig { secrets, config }
-    }
-}

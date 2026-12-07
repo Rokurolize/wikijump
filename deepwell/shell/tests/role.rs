@@ -983,7 +983,7 @@ async fn platform_owned_role_provisioning_can_create_reserved_names() {
 async fn provisioned_seed_roles_have_no_user_reserved_name_collisions() {
     let runner = TestRunner::setup().await;
     let role_templates =
-        serde_json::from_str::<Vec<JsonValue>>(include_str!("../seeder/roles.json"))
+        serde_json::from_str::<Vec<JsonValue>>(include_str!("../../seeder/roles.json"))
             .expect("seed role templates should parse");
     let canonical_names = role_templates
         .iter()
@@ -995,7 +995,7 @@ async fn provisioned_seed_roles_have_no_user_reserved_name_collisions() {
         })
         .collect::<Vec<_>>();
     let sites =
-        serde_json::from_str::<Vec<JsonValue>>(include_str!("../seeder/sites.json"))
+        serde_json::from_str::<Vec<JsonValue>>(include_str!("../../seeder/sites.json"))
             .expect("seed site templates should parse");
     let mut collisions = Vec::new();
 

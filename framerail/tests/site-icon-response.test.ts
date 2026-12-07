@@ -16,7 +16,7 @@ const FAVICON_SHA256 = "5dfe8fdaa35561856164200c8619fefa2f22d0668393fb777788df0a
 const retainedFavicon = () =>
   fs.readFile(
     new URL(
-      "../../deepwell/tests/fixtures/site-icon-favicon-scp-wiki.gif",
+      "../../deepwell/shell/tests/fixtures/site-icon-favicon-scp-wiki.gif",
       import.meta.url
     )
   )

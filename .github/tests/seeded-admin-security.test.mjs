@@ -8,7 +8,7 @@ const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 
 test("the seeded administrator has no repository-known password and empty passwords are rejected", async () => {
   const usersPath = path.join(repositoryRoot, "deepwell/seeder/users.json");
-  const authEndpointPath = path.join(repositoryRoot, "deepwell/src/endpoints/auth.rs");
+  const authEndpointPath = path.join(repositoryRoot, "deepwell/shell/src/endpoints/auth.rs");
   const usersSource = await readFile(usersPath, "utf8");
   const users = JSON.parse(usersSource);
   const administrator = users.find((user) => user.id === -1);

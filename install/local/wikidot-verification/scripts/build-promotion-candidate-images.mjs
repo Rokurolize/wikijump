@@ -146,7 +146,8 @@ export const DEEPWELL_DEPENDENCY_IMAGE_REPOSITORY = "wikijump-deepwell-deps";
 export const DEEPWELL_DEPENDENCY_INPUTS = Object.freeze([
   "deepwell/Cargo.toml",
   "deepwell/Cargo.lock",
-  "deepwell/build.rs",
+  "deepwell/shell/Cargo.toml",
+  "deepwell/shell/build.rs",
   "deepwell/relation-impl-derive/Cargo.toml",
   "install/prod/deepwell/Dockerfile",
 ]);

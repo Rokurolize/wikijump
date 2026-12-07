@@ -108,7 +108,7 @@ macro_rules! test_file_path {
     ($suffix:expr) => {
         concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/caddy/Caddyfile.",
+            "/src/services/caddy/testdata/Caddyfile.",
             $suffix,
         )
     };

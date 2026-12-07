@@ -39,7 +39,7 @@ ANCHORS = [
      "link readers settle by digest rounds after a catch-up (the precedent)"),
     ("deepwell/src/services/render/ahead.rs", "ahead.wikitext_hash = revision.wikitext_hash",
      "ahead validity: same revision + source (VALID_AHEAD_ROW)"),
-    ("deepwell/src/start.rs", "RenderAheadService::promote(&app_state, None)",
+    ("deepwell/shell/src/start.rs", "promote_render_ahead_output(&app_state, None)",
      "new Deepwell promotes ahead rows at container start (one txn)"),
     ("deepwell/src/services/view/service.rs", "compiled_generator_is_current(&page_revision.compiled_generator)",
      "the view path refuses stale output without an editing session"),

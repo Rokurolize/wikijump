@@ -369,7 +369,7 @@ async fn ban_search_reason_split_migration_maps_legacy_reason_to_private() {
         .await
         .expect("legacy ban fixture should be written");
 
-    let migration = include_str!("../migrations/20261130060000_ban_search.sql");
+    let migration = include_str!("../../migrations/20261130060000_ban_search.sql");
     let (_, update) = migration
         .split_once("UPDATE relation")
         .expect("ban-search migration should contain its relation update");

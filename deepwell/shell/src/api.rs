@@ -31,7 +31,7 @@ use crate::endpoints::all::*;
 use crate::error::prelude::*;
 use crate::locales::Localizations;
 use crate::middleware::{RequestContextHeaders, RequestContextLayer, RpcAuthLayer};
-use crate::runtime::ServerStateInner;
+use crate::runtime::{ServerStateInner, ServerStateParts};
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
 use crate::services::job::JobWorker;
@@ -253,7 +253,7 @@ async fn build_server_state_inner(
 
     // Build server state
     let render_permits = Arc::new(tokio::sync::Semaphore::new(config.render_concurrency));
-    let state = Arc::new(ServerStateInner {
+    let state = Arc::new(ServerStateInner::new(ServerStateParts {
         config,
         rpc_token_digest,
         database,
@@ -266,8 +266,7 @@ async fn build_server_state_inner(
         mailcheck_api_client,
         render_permits,
         email_mailer,
-        wikidot_page_snapshot_table_exists: std::sync::atomic::AtomicBool::new(false),
-    });
+    }));
 
     // Start workers listening to the job queue (requires ServerState)
     if start_workers {
@@ -295,7 +294,7 @@ pub async fn build_server_at(
     socket_address: SocketAddr,
 ) -> Result<(SocketAddr, ServerHandle)> {
     let make_error = || Error::new("failed to build server", ErrorType::ServerSetup);
-    let rpc_token_digest = app_state.rpc_token_digest.clone();
+    let rpc_token_digest = app_state.rpc_token_digest();
     let server = Server::builder()
         .set_config(ServerConfig::builder().http_only().build())
         .set_http_middleware(

@@ -12,8 +12,8 @@ REVISION_ENUM = "deepwell/src/types/enums/page_revision.rs"
 VIEW = "deepwell/src/services/view/service.rs"
 GENERATOR = "deepwell/src/services/render/generator.rs"
 CONTEXT = "deepwell/src/services/context.rs"
-API = "deepwell/src/api.rs"
-AUTH = "deepwell/src/endpoints/auth.rs"
+API = "deepwell/shell/src/api.rs"
+AUTH = "deepwell/shell/src/endpoints/auth.rs"
 
 
 class ModelDrift(Exception):

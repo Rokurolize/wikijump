@@ -6,7 +6,7 @@
 (* Writers: any Deepwell transaction that calls                            *)
 (*   ctx.defer_public_content_cache_invalidate_site (site settings,        *)
 (*   category settings, votes, tags, files, attribution, revisions). The  *)
-(*   RPC wrapper in deepwell/src/api.rs commits the transaction, then      *)
+(*   RPC wrapper in deepwell/shell/src/api.rs commits the transaction, then      *)
 (*   runs PostCommitAction::PublicContentSite, which INCRs                 *)
 (*   deepwell:public-content:site:<id>:version                             *)
 (*   (PublicContentCache::invalidate_site_for_state).                      *)

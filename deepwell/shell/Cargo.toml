@@ -1,0 +1,67 @@
+[package]
+name = "deepwell"
+default-run = "deepwell"
+description = "DEEPWELL - Wikijump API provider and database manager"
+repository = "https://github.com/Rokurolize/wikijump/tree/develop/deepwell"
+license = "AGPL-3.0-or-later"
+version = "2026.10.27"
+authors = ["Rokurolize <1701388+Rokurolize@users.noreply.github.com>"]
+edition = "2024"
+rust-version = "1.95.0"
+
+[features]
+watch = ["notify"]
+
+[dependencies]
+deepwell-core = { path = "..", version = "2026.10.27" }
+clap = "4"
+color-backtrace = "0.7"
+exn = "0.3"
+femme = "2"
+ftml = { git = "https://github.com/Rokurolize/ftml", rev = "2378479ac3e198ff085aa4a998c87f1d55046809", version = "1.42.1" }
+futures = { version = "0.3", features = ["async-await"], default-features = false }
+hex = { version = "0.4", features = ["serde"] }
+hostname = "0.4"
+jsonrpsee = { version = "0.26", features = ["macros", "server"] }
+log = "0.4"
+notify = { version = "9", optional = true }
+redis = { version = "1", features = ["aio", "connection-manager", "tokio-comp", "tokio-rustls-comp"] }
+regex = "1"
+reqwest = { version = "0.13", features = ["json", "rustls-no-provider"], default-features = false }
+reqwest-missive = { package = "reqwest", version = "0.12", features = ["rustls-tls"], default-features = false }
+rust-s3 = { version = "0.39", features = ["with-tokio", "tokio-rustls-tls"], default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
+sea-orm = { version = "2", features = ["sqlx-postgres", "runtime-tokio-rustls", "postgres-array", "stream", "macros", "with-json", "with-time", "with-ipnetwork"], default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+str-macro = "1"
+time = { version = "0.3", features = ["macros", "parsing", "serde"], default-features = false }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+tower = "0.5"
+wikidot-normalize = "0.12"
+
+[dev-dependencies]
+ftml = { git = "https://github.com/Rokurolize/ftml", rev = "2378479ac3e198ff085aa4a998c87f1d55046809", features = ["test-support"] }
+cuid2 = "0.1"
+data-encoding = "2"
+maplit = "1"
+missive = { version = "0.7", features = ["local", "mailjet"] }
+pretty_assertions = "1"
+rand = "0.10"
+rsmq_async = "18"
+rust-otp = "3"
+self_cell = "1"
+sha1 = "0.11"
+sha2 = "0.11"
+toml = { version = "1.1", features = ["parse"] }
+uuid = { version = "1", features = ["v4"] }
+
+[build-dependencies]
+built = { version = "0.9", features = ["jiff"] }
+
+[package.metadata.cargo-machete]
+ignored = ["rust-s3"]  # renamed to s3
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"

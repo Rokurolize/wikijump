@@ -270,8 +270,11 @@ impl Config {
             database_max_connections: 100,
             database_statement_cache_capacity: 100,
             database_max_lifetime: None,
-            seeder_path: PathBuf::from("seeder"),
-            localization_path: PathBuf::from("../locales"),
+            seeder_path: PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/seeder")),
+            localization_path: PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../locales"
+            )),
             authentication_fail_delay: StdDuration::from_millis(1),
             session_token_prefix: str!("wj:"),
             session_token_length: 64,

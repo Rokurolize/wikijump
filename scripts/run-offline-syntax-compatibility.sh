@@ -41,7 +41,7 @@ fi
   --offline \
   --locked \
   --manifest-path "${ROOT}/deepwell/Cargo.toml" \
-  --bin wikidot_syntax_renderer
+  --package deepwell --bin wikidot_syntax_renderer
 
 TARGET_DIR="$("${CARGO}" metadata \
   --offline \

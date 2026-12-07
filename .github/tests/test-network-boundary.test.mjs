@@ -102,7 +102,7 @@ test("maintained local test entrypoints are network-hermetic", () => {
 
 test("test shell sources contain no literal external curl or wget targets", () => {
   const files = [
-    ...shellSourcesUnder("deepwell/tests"),
+    ...shellSourcesUnder("deepwell/shell/tests"),
     ...shellSourcesUnder("install/dev/tests")
   ]
   assert.ok(files.length > 0, "expected maintained shell test sources")
@@ -119,8 +119,8 @@ test("test shell sources contain no literal external curl or wget targets", () =
 })
 
 test("Docker-backed tests cannot implicitly pull images", () => {
-  const caddyShell = read("deepwell/tests/caddy/single-upstream-policy.test.sh")
-  const caddyCanary = read("deepwell/tests/caddy/deploy-header-canary.test.mjs")
+  const caddyShell = read("deepwell/shell/tests/caddy/single-upstream-policy.test.sh")
+  const caddyCanary = read("deepwell/shell/tests/caddy/deploy-header-canary.test.mjs")
   const valkey = read("install/dev/tests/valkey-auth.test.sh")
 
   assert.equal((caddyShell.match(/\bdocker run\b/gu) ?? []).length, 4)

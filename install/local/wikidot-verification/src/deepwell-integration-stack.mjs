@@ -307,7 +307,7 @@ async function provisionStack(callback, {
     if (seed && !capture) {
       await runValidationCommand(cargo, [
         "build", "--offline", "--locked",
-        "--manifest-path", "deepwell/Cargo.toml", "--bin", "deepwell",
+        "--manifest-path", "deepwell/Cargo.toml", "--package", "deepwell", "--bin", "deepwell",
       ], {env});
       const seedBinary = await resolveDeepwellSeedBinary({cargo, env});
       await runValidationCommand(seedBinary, [...SEED_ARGUMENTS], {env: {...env, DEEPWELL_RUNTIME_ACTION: "seeder"}});
@@ -378,7 +378,7 @@ export async function ensureDeepwellSeedCapture({
 
   const buildEnv = {...baseEnv, CARGO_BUILD_JOBS: baseEnv.CARGO_BUILD_JOBS?.trim() || "1"};
   await runValidationCommand(cargo, [
-    "build", "--offline", "--locked", "--manifest-path", "deepwell/Cargo.toml", "--bin", "deepwell",
+    "build", "--offline", "--locked", "--manifest-path", "deepwell/Cargo.toml", "--package", "deepwell", "--bin", "deepwell",
   ], {env: buildEnv, cwd: root});
   const binaryPath = await resolveDeepwellSeedBinary({cargo, env: buildEnv});
   const {key, inputs} = await computeSeedCaptureKey({

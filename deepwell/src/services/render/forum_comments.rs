@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn reply_controls_match_the_frozen_live_nesting_matrix() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/forum-reply-nesting-live-20261012.json"
+            "../../../shell/tests/fixtures/forum-reply-nesting-live-20261012.json"
         ))
         .unwrap();
         for row in fixture["observations"].as_array().unwrap() {

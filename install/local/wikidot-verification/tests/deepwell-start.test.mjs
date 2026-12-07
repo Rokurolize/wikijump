@@ -13,8 +13,8 @@ test("deepwell cargo-watch selects the compact, debugging, and release profiles"
   assert.equal(syntax.status, 0, syntax.stderr);
 
   const source = readFileSync(START_SCRIPT, "utf8");
-  assert.match(source, /debugging\)\n\s+RUN_COMMAND="run --locked --profile debugging -- \/etc\/deepwell\.toml"/u);
-  assert.match(source, /release\)\n\s+RUN_COMMAND="run --locked --release -- \/etc\/deepwell\.toml"/u);
+  assert.match(source, /debugging\)\n\s+RUN_COMMAND="run --locked --package deepwell --profile debugging -- \/etc\/deepwell.toml"/u);
+  assert.match(source, /release\)\n\s+RUN_COMMAND="run --locked --package deepwell --release -- \/etc\/deepwell.toml"/u);
   assert.match(source, /\*\)\n\s+echo "Unsupported DEEPWELL_BUILD_PROFILE/u);
   assert.match(source, /-w \/src\/\.cargo\/config\.toml/u);
   assert.match(source, /^ {8}-x "\$RUN_COMMAND"$/mu);

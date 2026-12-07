@@ -46,19 +46,11 @@ mod macros;
 
 pub mod models;
 
-#[cfg(feature = "watch")]
-mod watch;
-
-mod start;
-
-pub mod api;
 pub mod config;
 pub mod constants;
 pub mod database;
-pub mod endpoints;
 pub mod error;
 pub mod hash;
-pub mod info;
 pub mod license;
 pub mod locales;
 pub mod middleware;
@@ -66,8 +58,5 @@ pub mod redis;
 pub mod runtime;
 mod scan_work;
 pub mod services;
-mod tls;
 pub mod types;
 pub mod utils;
-
-pub use self::start::*;

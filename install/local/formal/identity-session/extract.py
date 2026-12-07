@@ -7,12 +7,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 SESSION = "deepwell/src/services/session/service.rs"
-AUTH = "deepwell/src/endpoints/auth.rs"
-API = "deepwell/src/api.rs"
+AUTH = "deepwell/shell/src/endpoints/auth.rs"
+API = "deepwell/shell/src/api.rs"
 MFA = "deepwell/src/services/mfa/service.rs"
 USER = "deepwell/src/services/user/service.rs"
 EMAIL = "deepwell/src/services/email/email_token.rs"
-EMAIL_EP = "deepwell/src/endpoints/email.rs"
+EMAIL_EP = "deepwell/shell/src/endpoints/email.rs"
 PERM_CACHE = "deepwell/src/services/permission/cache.rs"
 PERM = "deepwell/src/services/permission/service.rs"
 LOGIN = "framerail/src/lib/server/load/login.ts"

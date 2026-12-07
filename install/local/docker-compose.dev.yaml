@@ -7,8 +7,16 @@ services:
         target: /src/deepwell/src
         read_only: true
       - type: bind
-        source: ../../deepwell/build.rs
-        target: /src/deepwell/build.rs
+        source: ../../deepwell/shell/src
+        target: /src/deepwell/shell/src
+        read_only: true
+      - type: bind
+        source: ../../deepwell/shell/build.rs
+        target: /src/deepwell/shell/build.rs
+        read_only: true
+      - type: bind
+        source: ../../deepwell/shell/Cargo.toml
+        target: /src/deepwell/shell/Cargo.toml
         read_only: true
       - type: bind
         source: ../../deepwell/Cargo.toml

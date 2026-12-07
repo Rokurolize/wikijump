@@ -11,7 +11,7 @@ test('normal page identity includes the rendered header and authenticated login 
     const files=runtimeFilesForObservation('page.normal',viewport);
     assert.ok(files.includes('framerail/src/lib/sigma-esque/wikidot.svelte'));
     assert.ok(files.includes('framerail/src/routes/+layout.svelte'));
-    assert.ok(files.includes('framerail/src/routes/[slug]/[...extra]/PageView.svelte'));
+    assert.ok(files.includes('framerail/src/routes/(app)/[slug]/[...extra]/PageView.svelte'));
     assert.equal(new Set(files).size,files.length);
   }
 });
@@ -19,7 +19,7 @@ test('normal page identity includes the rendered header and authenticated login 
 test('page-state identities bind the rendered tag wrapper and its escaped links',()=>{
   for(const surface of ['page.normal','page.history','page.source','page.tags']){
     const files=runtimeFilesForObservation(surface,'narrow-mobile');
-    assert.ok(files.includes('framerail/src/routes/[slug]/[...extra]/WikidotFoundPageTags.svelte'));
+    assert.ok(files.includes('framerail/src/routes/(app)/[slug]/[...extra]/WikidotFoundPageTags.svelte'));
     assert.ok(files.includes('framerail/src/lib/wikidot/wikidot-page-tags.ts'));
   }
 });
@@ -38,7 +38,7 @@ test('runtime surface identity rejects symlinked Framerail inputs',t=>{
     const target=path.join(root,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,file+'\n');
   }
   assert.match(runtimeSurfaceContractSha(root,'page.normal','desktop'),/^[0-9a-f]{64}$/u);
-  const linked='framerail/src/routes/[slug]/[...extra]/PageView.svelte',external=path.join(outside,'PageView.svelte');fs.writeFileSync(external,'external runtime');fs.rmSync(path.join(root,linked));fs.symlinkSync(external,path.join(root,linked));
+  const linked='framerail/src/routes/(app)/[slug]/[...extra]/PageView.svelte',external=path.join(outside,'PageView.svelte');fs.writeFileSync(external,'external runtime');fs.rmSync(path.join(root,linked));fs.symlinkSync(external,path.join(root,linked));
   assert.throws(()=>runtimeSurfaceContractSha(root,'page.normal','desktop'),/cannot be a symlink/u);
 });
 
@@ -47,7 +47,7 @@ test('runtime surface identity follows local static imports but scopes lazy pane
   const normal=runtimeDependencyFilesForObservation(repo,'page.normal','desktop');
   const history=runtimeDependencyFilesForObservation(repo,'page.history','desktop');
   assert.ok(normal.includes('framerail/src/lib/server/wikidot-request-info.ts'));
-  assert.ok(normal.includes('framerail/src/routes/[slug]/[...extra]/PageView.svelte'));
-  assert.equal(normal.includes('framerail/src/routes/[slug]/[...extra]/HistoryPane.svelte'),false);
-  assert.ok(history.includes('framerail/src/routes/[slug]/[...extra]/HistoryPane.svelte'));
+  assert.ok(normal.includes('framerail/src/routes/(app)/[slug]/[...extra]/PageView.svelte'));
+  assert.equal(normal.includes('framerail/src/routes/(app)/[slug]/[...extra]/HistoryPane.svelte'),false);
+  assert.ok(history.includes('framerail/src/routes/(app)/[slug]/[...extra]/HistoryPane.svelte'));
 });

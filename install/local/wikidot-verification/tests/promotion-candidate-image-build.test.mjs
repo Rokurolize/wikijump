@@ -77,11 +77,12 @@ async function createDeepwellBinaryInputFixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "deepwell-binary-inputs-"));
   t.after(() => fs.rm(root, {recursive: true, force: true}));
   const files = {
-    "deepwell/Cargo.toml": "[package]\nname = \"deepwell\"\nversion = \"0.0.0\"\n",
+    "deepwell/Cargo.toml": "[package]\nname = \"deepwell-core\"\nversion = \"0.0.0\"\n",
     "deepwell/Cargo.lock": "# lock\n",
-    "deepwell/build.rs": "fn main() {}\n",
+    "deepwell/shell/Cargo.toml": "[package]\nname = \"deepwell\"\nversion = \"0.0.0\"\n",
+    "deepwell/shell/build.rs": "fn main() {}\n",
     "deepwell/askama.toml": "[general]\n",
-    "deepwell/src/main.rs": "fn main() {}\n",
+    "deepwell/shell/src/main.rs": "fn main() {}\n",
     "deepwell/relation-impl-derive/Cargo.toml": "[package]\nname = \"deepwell-relation-impl-derive\"\nversion = \"0.0.0\"\n",
     "deepwell/relation-impl-derive/src/lib.rs": "pub fn derive() {}\n",
     "deepwell/seeder/roles.json": "[]\n",
@@ -486,8 +487,9 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   assert.match(dockerfile, /^FROM rust-base AS deepwell-deps$/mu);
   assert.match(dockerfile, /^ARG DEEPWELL_DEPS_IMAGE=rust-base$/mu);
   assert.match(dockerfile, /^FROM \$\{DEEPWELL_DEPS_IMAGE\} AS rust$/mu);
-  assert.match(dockerfile, /^COPY \.\/deepwell\/Cargo\.toml \.\/deepwell\/Cargo\.lock \.\/deepwell\/build\.rs \.\/$/mu);
-  assert.match(dockerfile, /cargo build --profile "\$\{CARGO_PROFILE\}" --locked --bin deepwell/u);
+  assert.match(dockerfile, /^COPY \.\/deepwell\/Cargo\.toml \.\/deepwell\/Cargo\.lock \.\/$/mu);
+  assert.match(dockerfile, /^COPY \.\/deepwell\/shell\/Cargo\.toml \.\/deepwell\/shell\/build\.rs \.\/shell\/$/mu);
+  assert.match(dockerfile, /cargo build --profile "\$\{CARGO_PROFILE\}" --locked --package deepwell --bin deepwell/u);
   assert.ok(!dockerfile.includes("id=deepwell-target"));
   assert.match(dockerfile, /SCCACHE_CLIENT_SIDE=1/u);
   assert.match(dockerfile, /CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS/u);
@@ -574,7 +576,7 @@ test("deepwell binary input hash ignores nonbinary paths and cfg(test) text", ()
     ...(filePath.endsWith(".rs") ? {contents} : {}),
   });
   const entries = [
-    entry("deepwell/src/main.rs", "1"),
+    entry("deepwell/shell/src/main.rs", "1"),
     entry("deepwell/Cargo.toml", "2"),
     entry("deepwell/Cargo.lock", "3"),
     entry("deepwell/seeder/roles.json", "4"),
@@ -587,24 +589,24 @@ test("deepwell binary input hash ignores nonbinary paths and cfg(test) text", ()
     ...entries,
     entry("framerail/src/routes/+page.svelte", "6"),
     entry("deepwell/migrations/20261204000000_runtime.sql", "7"),
-    entry("deepwell/tests/integration.rs", "8"),
+    entry("deepwell/shell/tests/integration.rs", "8"),
     entry("deepwell/importer/import_missing_wikidot_users.py", "9"),
     entry("deepwell/seeder/scp-main.ftml", "a"),
   ]));
   assert.equal(base, deepwellBinaryInputHash([
-    entry("deepwell/src/main.rs", "c"),
+    entry("deepwell/shell/src/main.rs", "c"),
     ...entries.slice(1),
   ]));
   assert.equal(base, deepwellBinaryInputHash([
-    entry("deepwell/src/main.rs", "1", "fn main() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n"),
+    entry("deepwell/shell/src/main.rs", "1", "fn main() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n"),
     ...entries.slice(1),
   ]));
   assert.notEqual(base, deepwellBinaryInputHash([
-    entry("deepwell/src/main.rs", "1", "#[cfg(test)]\nmod tests {\n    fn t() {}\n}\nfn main() {}\n"),
+    entry("deepwell/shell/src/main.rs", "1", "#[cfg(test)]\nmod tests {\n    fn t() {}\n}\nfn main() {}\n"),
     ...entries.slice(1),
   ]));
   assert.notEqual(base, deepwellBinaryInputHash([
-    entry("deepwell/src/main.rs", "1", "fn main() { println!(\"changed\"); }\n"),
+    entry("deepwell/shell/src/main.rs", "1", "fn main() { println!(\"changed\"); }\n"),
     ...entries.slice(1),
   ]));
   assert.notEqual(base, deepwellBinaryInputHash([
@@ -639,11 +641,12 @@ test("deepwell production source lines omit cfg(test) items and keep later line 
 
 test("deepwell binary input path classification is narrow and conservative", () => {
   for (const filePath of [
-    "deepwell/src/main.rs",
+    "deepwell/shell/src/main.rs",
     "deepwell/src/services/caddy/caddyfile.j2",
     "deepwell/Cargo.toml",
     "deepwell/Cargo.lock",
-    "deepwell/build.rs",
+    "deepwell/shell/Cargo.toml",
+    "deepwell/shell/build.rs",
     "deepwell/askama.toml",
     "deepwell/relation-impl-derive/src/lib.rs",
     "deepwell/seeder/roles.json",
@@ -654,7 +657,7 @@ test("deepwell binary input path classification is narrow and conservative", () 
     "framerail/src/routes/+page.svelte",
     "wws/src/main.rs",
     "deepwell/migrations/20261204000000_runtime.sql",
-    "deepwell/tests/integration.rs",
+    "deepwell/shell/tests/integration.rs",
     "deepwell/importer/import_missing_wikidot_users.py",
     "deepwell/scripts/request.py",
     "deepwell/misc/config.toml",
@@ -719,7 +722,8 @@ test("deepwell artifact inputs omit cfg(test) modules from the promotion binary"
   ]);
   for (const filePath of [
     "deepwell/src/lib.rs",
-    "deepwell/src/main.rs",
+    "deepwell/shell/src/lib.rs",
+    "deepwell/shell/src/main.rs",
     "deepwell/src/services/caddy/service.rs",
     "deepwell/src/services/score/impls/test.rs",
   ]) assert.equal(testOnly.includes(filePath), false, filePath);
@@ -733,7 +737,7 @@ test("deepwell artifact inputs omit cfg(test) modules from the promotion binary"
     entry === caddyService ? {...entry, contents: `${entry.contents}\nfn extra_prod() {}\n`} : entry
   ))));
   const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
-  assert.match(dockerfile, /cargo build --profile "\$\{CARGO_PROFILE\}" --locked --bin deepwell/u);
+  assert.match(dockerfile, /cargo build --profile "\$\{CARGO_PROFILE\}" --locked --package deepwell --bin deepwell/u);
   assert.doesNotMatch(dockerfile, /--all-targets|--tests/u);
 });
 
@@ -743,8 +747,8 @@ test("deepwell binary input identity hits for Framerail and other nonbinary chan
   for (const [filePath, contents] of [
     ["framerail/src/routes/[slug]/+page.svelte", "<h1>framerail-only</h1>\n"],
     ["deepwell/migrations/20261204000000_runtime.sql", "SELECT 1;\n"],
-    ["deepwell/tests/binary_input_fixture.rs", "#[test] fn only_tests() {}\n"],
-    ["deepwell/src/main.rs", "fn main() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn only_tests() {}\n}\n"],
+    ["deepwell/shell/tests/binary_input_fixture.rs", "#[test] fn only_tests() {}\n"],
+    ["deepwell/shell/src/main.rs", "fn main() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn only_tests() {}\n}\n"],
     ["deepwell/importer/import_missing_wikidot_users.py", "# importer-only\n"],
     ["deepwell/scripts/request.py", "# script-only\n"],
     ["deepwell/seeder/scp-main.ftml", "runtime seeder data\n"],
@@ -758,10 +762,10 @@ test("deepwell binary input identity misses for source lockfile toolchain and em
   const root = await createDeepwellBinaryInputFixture(t);
   let previous = await deepwellBinaryInputIdentity(root);
   for (const [filePath, contents] of [
-    ["deepwell/src/main.rs", "fn main() { println!(\"changed\"); }\n"],
+    ["deepwell/shell/src/main.rs", "fn main() { println!(\"changed\"); }\n"],
     ["deepwell/Cargo.lock", "# lock changed\n"],
     ["rust-toolchain.toml", "[toolchain]\nchannel = \"nightly-2026-12-04\"\n"],
-    ["deepwell/build.rs", "fn main() { println!(\"cargo:rerun-if-changed=build.rs\"); }\n"],
+    ["deepwell/shell/build.rs", "fn main() { println!(\"cargo:rerun-if-changed=build.rs\"); }\n"],
     ["deepwell/askama.toml", "[general]\nwhitespace = \"suppress\"\n"],
     ["deepwell/relation-impl-derive/src/lib.rs", "pub fn derive() { compile_error!(\"changed\"); }\n"],
     ["deepwell/seeder/roles.json", "[{\"name\":\"changed\"}]\n"],

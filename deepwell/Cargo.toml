@@ -1,7 +1,6 @@
 [package]
-name = "deepwell"
-default-run = "deepwell"
-description = "DEEPWELL - Wikijump API provider and database manager"
+name = "deepwell-core"
+description = "DEEPWELL core domain and service layer"
 repository = "https://github.com/Rokurolize/wikijump/tree/develop/deepwell"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -15,18 +14,14 @@ edition = "2024"
 rust-version = "1.95.0"
 
 [workspace]
-members = [".", "relation-impl-derive"]
+members = [".", "shell", "relation-impl-derive"]
 
-[features]
-watch = ["notify"]
 
 [dependencies]
 argon2 = "0.6.0-rc.8"
 arraystring = "0.3"
 askama = "0.16"
 bytes = "1"
-clap = "4"
-color-backtrace = "0.7"
 cuid2 = "0.1"
 data-encoding = "2"
 dotenvy = "0.15"
@@ -39,14 +34,12 @@ fluent-syntax = "0"
 ftml = { git = "https://github.com/Rokurolize/ftml", rev = "2378479ac3e198ff085aa4a998c87f1d55046809", version = "1.42.1" }
 futures = { version = "0.3", features = ["async-await"], default-features = false }
 hex = { version = "0.4", features = ["serde"] }
-hostname = "0.4"
 intl-memoizer = "0.5"
 http = "1.4"
 jsonrpsee = { version = "0.26", features = ["macros", "server"] }
 tower = "0.5"
 log = "0.4"
 missive = { version = "0.7", features = ["local", "mailjet"] }
-notify = { version = "9", optional = true }
 pastey = "0.2.3"
 rand = "0.10"
 quick-xml = "0.42"
@@ -57,7 +50,6 @@ reqwest = { version = "0.13", features = ["json", "rustls-no-provider"], default
 reqwest-missive = { package = "reqwest", version = "0.12", features = ["rustls-tls"], default-features = false }
 rsmq_async = "18"
 rust-s3 = { version = "0.39", features = ["with-tokio", "tokio-rustls-tls"], default-features = false }
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 rust-otp = "3"
 sea-orm = { version = "2", features = ["sqlx-postgres", "runtime-tokio-rustls", "postgres-array", "stream", "macros", "with-json", "with-time", "with-ipnetwork"], default-features = false }
 sea-query = "1"
@@ -94,8 +86,6 @@ maplit = "1"
 pretty_assertions = "1"
 self_cell = "1"
 
-[build-dependencies]
-built = { version = "0.9", features = ["jiff"] }
 
 # Lints
 
@@ -153,6 +143,9 @@ opt-level = 3
 
 [profile.dev.package.regex-automata]
 opt-level = 3
+
+[profile.dev.package.deepwell-core]
+opt-level = 0
 
 # Procedural macros run while the compiler works, never while the tests run,
 # so optimizing them buys nothing at test time and only costs build time.
@@ -275,6 +268,9 @@ inherits = "dev"
 opt-level = 0
 
 [profile.ci.package.deepwell]
+opt-level = 1
+
+[profile.ci.package.deepwell-core]
 opt-level = 1
 
 [profile.debugging]

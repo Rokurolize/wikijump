@@ -27,7 +27,13 @@ export function parseNameStatus(output) {
   const fields = output.split("\0").filter(Boolean)
   const rows = []
   for (let index = 0; index < fields.length; index += 2) {
-    rows.push({ status: fields[index][0], path: fields[index + 1] })
+    const status = fields[index]
+    if (status[0] === "R" || status[0] === "C") {
+      rows.push({ status: status[0], path: fields[index + 2] })
+      index += 1
+    } else {
+      rows.push({ status: status[0], path: fields[index + 1] })
+    }
   }
   return rows
 }
@@ -45,7 +51,7 @@ export function parseDiff(diff) {
       continue
     }
     if (!file) continue
-    if (line.startsWith("+++ ")) {
+    if (line.startsWith("+++ b/") || line.startsWith("+++ /dev/null")) {
       const target = line.slice(4)
       file.path = target === "/dev/null" ? "" : target.replace(/^b\//u, "")
       continue
@@ -274,14 +280,14 @@ function proseFiles(paths) {
 export function run(argv, cwd = process.cwd()) {
   const options = parseArguments(argv)
   const diffs = [
-    git(["diff", "--no-renames", "--name-status", "-z", options.base, options.head], cwd),
-    git(["diff", "--no-renames", "--unified=3", options.base, options.head], cwd),
+    git(["diff", "--find-renames", "--name-status", "-z", options.base, options.head], cwd),
+    git(["diff", "--find-renames", "--unified=3", options.base, options.head], cwd),
   ]
   if (options.worktree) {
-    diffs[0] += git(["diff", "--no-renames", "--name-status", "-z"], cwd)
-    diffs[0] += git(["diff", "--no-renames", "--name-status", "-z", "--cached"], cwd)
-    diffs[1] += git(["diff", "--no-renames", "--unified=3"], cwd)
-    diffs[1] += git(["diff", "--no-renames", "--unified=3", "--cached"], cwd)
+    diffs[0] += git(["diff", "--find-renames", "--name-status", "-z"], cwd)
+    diffs[0] += git(["diff", "--find-renames", "--name-status", "-z", "--cached"], cwd)
+    diffs[1] += git(["diff", "--find-renames", "--unified=3"], cwd)
+    diffs[1] += git(["diff", "--find-renames", "--unified=3", "--cached"], cwd)
   }
   const rows = parseNameStatus(diffs[0])
   const files = parseDiff(diffs[1])

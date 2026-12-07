@@ -1029,7 +1029,7 @@
       "implementation_reference": [
         "framerail/src/lib/server/deepwell/page.ts:pageHistory",
         "framerail/src/lib/server/deepwell/page-file.ts:pageFileRevisionHistory",
-        "deepwell/src/endpoints/file_revision.rs:file_revision_page_history",
+        "deepwell/shell/src/endpoints/file_revision.rs:file_revision_page_history",
         "deepwell/src/services/file_revision/service.rs:get_page_history",
         "framerail/src/lib/server/wikidot-history-timeline.ts",
         "framerail/src/routes/[slug]/[...extra]/HistoryPane.svelte",

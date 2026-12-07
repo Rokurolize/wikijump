@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 
 const STATIC_IMPORT=/\b(?:import|export)\s+(?!type\b)(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/gu;
 const RUNTIME_EXTENSIONS=['.js','.ts','.svelte','.mjs','.json','.css','.scss'];
-const PAGE_ROUTE='framerail/src/routes/[slug]/[...extra]';
+const PAGE_ROUTE='framerail/src/routes/(app)/[slug]/[...extra]';
 
 const paneRoot=surface=>({
   'page.history':'HistoryPane.svelte',
@@ -25,13 +25,13 @@ export function runtimeFilesForObservation(surface, viewport) {
     `${PAGE_ROUTE}/+page.svelte`,
     `${PAGE_ROUTE}/+page.server.ts`,
     ...(surface === 'dialog.generic'
-    ? ['framerail/src/lib/popup/error.svelte', 'framerail/src/routes/[slug]/[...extra]/PageView.svelte', 'framerail/src/lib/wikidot/wikidot-locale.ts']
+    ? ['framerail/src/lib/popup/error.svelte', 'framerail/src/routes/(app)/[slug]/[...extra]/PageView.svelte', 'framerail/src/lib/wikidot/wikidot-locale.ts']
     : surface.startsWith('page.history')
-      ? ['framerail/src/routes/[slug]/[...extra]/HistoryPane.svelte', 'framerail/src/lib/wikidot-history-contract.ts']
-      : surface.startsWith('page.files') ? ['framerail/src/routes/[slug]/[...extra]/FileList.svelte']
+      ? ['framerail/src/routes/(app)/[slug]/[...extra]/HistoryPane.svelte', 'framerail/src/lib/wikidot-history-contract.ts']
+      : surface.startsWith('page.files') ? ['framerail/src/routes/(app)/[slug]/[...extra]/FileList.svelte']
         : surface.startsWith('nav.') || surface.startsWith('shell.')
           ? ['framerail/src/lib/sigma-esque/wikidot.svelte', 'framerail/src/routes/+layout.svelte']
-          : ['framerail/src/routes/[slug]/[...extra]/PageView.svelte'])
+          : ['framerail/src/routes/(app)/[slug]/[...extra]/PageView.svelte'])
   ];
   // Normal-page identity measures the header/login shell as well as article
   // content. Changes to that shell cannot reuse an older normal screenshot.
@@ -39,7 +39,7 @@ export function runtimeFilesForObservation(surface, viewport) {
   // Page states retain the saved page's tag row alongside their action pane.
   // Its wrapper participates in CSS layout (including History document width),
   // even though PageView imports the renderer from a separate component.
-  if (surface.startsWith('page.')) files.push('framerail/src/routes/[slug]/[...extra]/WikidotFoundPageTags.svelte', 'framerail/src/lib/wikidot/wikidot-page-tags.ts');
+  if (surface.startsWith('page.')) files.push('framerail/src/routes/(app)/[slug]/[...extra]/WikidotFoundPageTags.svelte', 'framerail/src/lib/wikidot/wikidot-page-tags.ts');
   if (viewport === 'mobile' || viewport === 'narrow-mobile') files.push('framerail/src/lib/sigma-esque/wikidot.svelte');
   if (surface === 'shell.search' && viewport !== 'mobile' && viewport !== 'narrow-mobile') files.push('framerail/src/lib/wikidot/wikidot-search.ts');
   const pane=paneRoot(surface);if(pane)files.push(`${PAGE_ROUTE}/${pane}`);
