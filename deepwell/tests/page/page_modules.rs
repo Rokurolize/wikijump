@@ -9793,7 +9793,7 @@ async fn render_budget_include_inactive_iftags_bytes_do_not_consume_expanded_bud
 }
 
 #[tokio::test]
-async fn render_budget_include_malformed_trailing_text_recursion_stays_within_realigned_budget()
+async fn render_budget_include_malformed_trailing_text_injection_stays_literal_within_budget()
  {
     const COMPONENT_SLUG: &str = "component:fixture-malformed-include-recursion-badge";
     const CONSUMER_SLUG: &str = "fixture-malformed-include-recursion-badge-consumer";
@@ -9840,8 +9840,9 @@ async fn render_budget_include_malformed_trailing_text_recursion_stays_within_re
         html.contains("Test 2"),
         "nested trailing text missing:\n{html}"
     );
-    assert!(
-        html.matches("BADGE_EXPANDED").count() >= 2,
-        "malformed include substitution should recursively expand the component:\n{html}"
+    assert_eq!(
+        html.matches("BADGE_EXPANDED").count(),
+        10,
+        "each malformed group should expand once, with variable-injected include directives staying literal:\n{html}"
     );
 }

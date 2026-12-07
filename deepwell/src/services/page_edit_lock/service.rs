@@ -306,6 +306,7 @@ impl PageEditLockService {
             .filter(page_edit_lock::Column::LockId.eq(input.lock_id))
             .filter(page_edit_lock::Column::LockSecret.eq(input.lock_secret.clone()))
             .filter(page_edit_lock::Column::UserId.eq(input.user_id))
+            .filter(page_edit_lock::Column::ExpiresAt.ne(GONE_SENTINEL))
             .exec(txn)
             .await
             .or_raise(make_error)?;

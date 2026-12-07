@@ -338,11 +338,8 @@ impl RenderService {
 
                 let page = match lookup {
                     CachedLookupPage::Live(page) => page,
-                    CachedLookupPage::Missing { latest_deleted_at } => {
-                        if latest_deleted_at
-                            .is_some_and(|deleted_at| deleted_at > input.page_compiled_at)
-                            || item.include.page_ref().site().is_some()
-                        {
+                    CachedLookupPage::Missing { .. } => {
+                        if item.include.page_ref().site().is_some() {
                             return Ok(false);
                         }
                         continue;

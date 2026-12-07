@@ -949,6 +949,9 @@ async fn t11_capped_shared_scan_total_matches_independent_render() {
             .expect("default category should exist")
             .category_id;
     let txn = runner.context().transaction();
+    txn.execute_unprepared("SET LOCAL session_replication_role = replica")
+        .await
+        .expect("bulk fixture should suspend irrelevant constraint trigger work");
     txn.execute_raw(Statement::from_sql_and_values(
         txn.get_database_backend(),
         "INSERT INTO page \
@@ -988,6 +991,9 @@ async fn t11_capped_shared_scan_total_matches_independent_render() {
     ))
     .await
     .expect("capped scan revisions should insert");
+    txn.execute_unprepared("SET LOCAL session_replication_role = origin")
+        .await
+        .expect("bulk fixture should restore constraint trigger enforcement");
     txn.execute_raw(Statement::from_sql_and_values(
         txn.get_database_backend(),
         "INSERT INTO page_vote (from_wikidot, page_id, user_id, value, rating_system) \
@@ -1004,6 +1010,15 @@ async fn t11_capped_shared_scan_total_matches_independent_render() {
     ))
     .await
     .expect("capped scan votes should insert");
+    txn.execute_unprepared("ANALYZE page")
+        .await
+        .expect("bulk fixture should analyze page statistics");
+    txn.execute_unprepared("ANALYZE page_revision")
+        .await
+        .expect("bulk fixture should analyze revision statistics");
+    txn.execute_unprepared("ANALYZE page_vote")
+        .await
+        .expect("bulk fixture should analyze vote statistics");
 
     let module_source = |form: &str| {
         format!(

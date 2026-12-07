@@ -134,7 +134,7 @@ use deepwell::services::role::{
 };
 use deepwell::services::score::ScoreValue as QueryScoreValue;
 use deepwell::services::session::CreateSession;
-use deepwell::services::site::UpdateSiteBody;
+use deepwell::services::site::{BootstrapNewSite, CreateSite, UpdateSiteBody};
 use deepwell::services::text_block::{MIME_HTML, TextBlock};
 use deepwell::services::user::UpdateUserBody;
 use deepwell::services::view::{GetArticleViewOutput, GetPageViewOutput};
@@ -2665,13 +2665,11 @@ async fn normal_page_create_allocates_category_numbers_without_consuming_conflic
         }),
     );
     assert_contains_error!(error, ErrorType::PageExists);
-    let after_conflict = CategoryService::get(
-        runner.context(),
-        site.site_id,
-        Reference::Id(category.category_id),
-    )
-    .await
-    .expect("issue category should remain available");
+    let after_conflict = PageCategoryTable::find_by_id(category.category_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("issue category lookup should succeed")
+        .expect("issue category should remain available");
     assert_eq!(after_conflict.autonumber_next, 2);
 }
 
@@ -4113,12 +4111,20 @@ async fn article_view_uses_category_license_and_site_fallback() {
         .await
         .expect("category lookup should not fail")
         .expect("created category should exist");
-    let mut category = category.into_active_model();
-    category.license = Set(Some(License::CcBy30.to_string()));
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("category license update should succeed");
+    CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            license: Maybe::Set(Some(License::CcBy30.to_string())),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("category license update should succeed");
 
     let explicit = run_endpoint!(
         runner,
@@ -4141,14 +4147,23 @@ async fn article_view_uses_category_license_and_site_fallback() {
         .await
         .expect("category lookup should not fail")
         .expect("created category should exist");
-    let mut category = category.into_active_model();
-    category.license = Set(Some(String::from("other")));
-    category.license_other =
-        Set(Some(String::from("Codex %%year%% <strong>Strong</strong>")));
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("custom category license update should succeed");
+    CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            license: Maybe::Set(Some(String::from("other"))),
+            license_other: Maybe::Set(Some(String::from(
+                "Codex %%year%% <strong>Strong</strong>",
+            ))),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("custom category license update should succeed");
 
     let custom = run_endpoint!(
         runner,
@@ -4173,13 +4188,21 @@ async fn article_view_uses_category_license_and_site_fallback() {
         .await
         .expect("category lookup should not fail")
         .expect("created category should exist");
-    let mut category = category.into_active_model();
-    category.license = Set(None);
-    category.license_other = Set(None);
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("category inheritance update should succeed");
+    CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            license: Maybe::Set(None),
+            license_other: Maybe::Set(None),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("category inheritance update should succeed");
 
     let inherited = run_endpoint!(
         runner,
@@ -4272,12 +4295,20 @@ async fn article_view_uses_effective_page_discussion_policy_and_stored_nesting()
     )
     .await
     .expect("default category should exist");
-    let mut default_category = default_category.into_active_model();
-    default_category.per_page_discussion = Set(Some(true));
-    default_category
-        .update(runner.context().transaction())
-        .await
-        .expect("default discussion policy should update");
+    CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(default_category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            per_page_discussion: Maybe::Set(Some(true)),
+            ..Default::default()
+        },
+        Some(default_category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("default discussion policy should update");
 
     let inherited = run_endpoint!(
         runner,
@@ -4302,12 +4333,20 @@ async fn article_view_uses_effective_page_discussion_policy_and_stored_nesting()
         .await
         .expect("category lookup should not fail")
         .expect("page category should exist");
-    let mut category = category.into_active_model();
-    category.per_page_discussion = Set(Some(false));
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("category discussion override should update");
+    CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            per_page_discussion: Maybe::Set(Some(false)),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("category discussion override should update");
 
     let disabled = run_endpoint!(
         runner,
@@ -6378,6 +6417,8 @@ async fn sitemap_never_publishes_authenticated_only_site_pages() {
     .insert(runner.context().transaction())
     .await
     .expect("temporary guest category permission should be granted");
+    PermissionCache::defer_invalidate_site(runner.context(), site_id)
+        .expect("grant should invalidate request-local permissions");
     PermissionCache::invalidate_site(runner.context(), site_id)
         .await
         .expect("grant should invalidate cached permissions");
@@ -6403,6 +6444,8 @@ async fn sitemap_never_publishes_authenticated_only_site_pages() {
         .exec(runner.context().transaction())
         .await
         .expect("temporary guest category permission should be revoked");
+    PermissionCache::defer_invalidate_site(runner.context(), site_id)
+        .expect("revocation should invalidate request-local permissions");
     PermissionCache::invalidate_site(runner.context(), site_id)
         .await
         .expect("revocation should invalidate cached permissions");
@@ -18917,12 +18960,22 @@ async fn page_who_rated_checks_view_and_visible_rating_policy_before_votes() {
         .await
         .expect("WhoRated category lookup should succeed")
         .expect("WhoRated category should exist");
-    let mut category = category.into_active_model();
-    category.rating_visibility = Set(Some("anonymous".to_owned()));
-    category
-        .update(runner.context().transaction())
-        .await
-        .expect("WhoRated category visibility should update");
+    CategoryService::update(
+        runner.context(),
+        site.site_id,
+        Reference::Id(category.category_id),
+        deepwell::services::category::UpdateCategoryBody {
+            rating_visibility: Maybe::Set(Some(
+                deepwell::services::settings::PageRatingVisibility::Anonymous,
+            )),
+            ..Default::default()
+        },
+        Some(category.settings_revision),
+        SYSTEM_USER_ID,
+        common::IP_ADDRESS,
+    )
+    .await
+    .expect("WhoRated category visibility should update");
 
     runner.set_request_context(RequestContext::default());
     let hidden = run_endpoint_err!(
@@ -19729,7 +19782,7 @@ async fn forum_post_reads_require_parent_page_view_permission() {
             description: "Forum post read ACL fixture category".to_owned(),
             sort_index: None,
             max_nest_level: Some(3),
-            per_page_discussion: Some(true),
+            per_page_discussion: Some(false),
             layout: None,
             from_wikidot: false,
         },
@@ -19997,7 +20050,7 @@ async fn forum_post_reads_on_admin_page_pin_page_view_permission_path() {
             description: String::new(),
             sort_index: None,
             max_nest_level: Some(3),
-            per_page_discussion: Some(true),
+            per_page_discussion: Some(false),
             layout: None,
             from_wikidot: false,
         },
@@ -20134,7 +20187,7 @@ async fn forum_visibility_divergence_null_page_thread_is_rendered_but_not_return
             description: String::new(),
             sort_index: None,
             max_nest_level: Some(3),
-            per_page_discussion: Some(true),
+            per_page_discussion: Some(false),
             layout: None,
             from_wikidot: false,
         },
@@ -20304,7 +20357,7 @@ async fn forum_visibility_divergence_admin_page_pins_render_and_compat_paths() {
             description: String::new(),
             sort_index: None,
             max_nest_level: Some(3),
-            per_page_discussion: Some(true),
+            per_page_discussion: Some(false),
             layout: None,
             from_wikidot: false,
         },
@@ -20476,6 +20529,7 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
             "wikitext": "denied guest Gravatar body",
             "guest_name": "Denied Guest",
             "guest_email_md5": "84991830db6f52c0a36a85d452311203",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
     assert_contains_error!(denied, ErrorType::PermissionDenied);
@@ -20498,6 +20552,8 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
     .insert(runner.context().transaction())
     .await
     .expect("anonymous forum post permission should be inserted");
+    PermissionCache::defer_invalidate_site(runner.context(), site_id)
+        .expect("anonymous forum permission should invalidate request-local permissions");
     PermissionCache::invalidate_site(runner.context(), site_id)
         .await
         .expect("forum permission cache should be invalidated");
@@ -20519,6 +20575,7 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
             "wikitext": "guest Gravatar body",
             "guest_name": "Guest Name",
             "guest_email_md5": "84991830db6f52c0a36a85d452311203",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
 
@@ -20560,6 +20617,9 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
     .insert(runner.context().transaction())
     .await
     .expect("administrator forum post permission should be inserted");
+    PermissionCache::defer_invalidate_site(runner.context(), site_id).expect(
+        "administrator forum permission should invalidate request-local permissions",
+    );
     PermissionCache::invalidate_site(runner.context(), site_id)
         .await
         .expect("administrator forum permission cache should be invalidated");
@@ -20580,6 +20640,7 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
             "wikitext": "authenticated body",
             "guest_name": "Must Be Ignored",
             "guest_email_md5": "84991830db6f52c0a36a85d452311203",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
     let authenticated_rendered = run_endpoint!(
@@ -20612,6 +20673,7 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
             "parent_post_id": null,
             "title": "",
             "wikitext": "missing guest identity",
+            "ip_address": common::IP_ADDRESS,
         }),
         json!({
             "site_id": site_id,
@@ -20621,6 +20683,7 @@ async fn anonymous_forum_post_create_persists_private_derived_guest_identity_and
             "wikitext": "malformed guest identity",
             "guest_name": "Guest Name",
             "guest_email_md5": "not-a-md5",
+            "ip_address": common::IP_ADDRESS,
         }),
     ] {
         let error = run_endpoint_err!(runner, forum_post_create, input);
@@ -30858,14 +30921,15 @@ async fn saved_tagcloud_page_view_follows_independent_tag_mutations() {
     }
 
     let stored_before =
-        load_listpages_test_compiled_html(&runner, site_id, holder_slug).await;
+        load_listpages_test_stored_compiled_html(&runner, site_id, holder_slug).await;
     let stored_duplicate_2d =
-        load_listpages_test_compiled_html(&runner, site_id, duplicate_2d_slug).await;
+        load_listpages_test_stored_compiled_html(&runner, site_id, duplicate_2d_slug)
+            .await;
     let mut stored_inert = Vec::new();
     for (slug, _) in &inert_holders {
         stored_inert.push((
             *slug,
-            load_listpages_test_compiled_html(&runner, site_id, slug).await,
+            load_listpages_test_stored_compiled_html(&runner, site_id, slug).await,
         ));
     }
     assert!(!stored_before.contains(tag));
@@ -30930,7 +30994,7 @@ async fn saved_tagcloud_page_view_follows_independent_tag_mutations() {
     }
 
     let stored_after =
-        load_listpages_test_compiled_html(&runner, site_id, holder_slug).await;
+        load_listpages_test_stored_compiled_html(&runner, site_id, holder_slug).await;
     assert_eq!(
         stored_after, stored_before,
         "a TagCloud GET rerender must not rewrite the holder's stored compiled artifact",
@@ -32063,16 +32127,37 @@ async fn wikidot_site_changes_feed_is_bounded_newest_first_and_hides_private_pag
     .expect("public site changes feed should be viewable");
 
     assert_eq!(feed.site_name, site.site.name);
-    assert_eq!(feed.items.len(), 20);
+    assert_eq!(feed.items.len(), 30);
     assert!(
         feed.items
             .windows(2)
             .all(|items| items[0].created_at >= items[1].created_at)
     );
+    assert_eq!(
+        feed.items
+            .iter()
+            .filter(|item| item.slug == PUBLIC_PAGE)
+            .count(),
+        26,
+        "the public page create revision and its 25 source revisions should be present: {:?}",
+        feed.items
+            .iter()
+            .map(|item| item.slug.as_str())
+            .collect::<Vec<_>>(),
+    );
+    assert!(
+        feed.items.iter().all(|item| item.slug != PRIVATE_PAGE),
+        "private-category revisions must not leak into the anonymous feed: {:?}",
+        feed.items
+            .iter()
+            .map(|item| item.slug.as_str())
+            .collect::<Vec<_>>(),
+    );
     assert!(
         feed.items
             .iter()
-            .all(|item| item.slug == PUBLIC_PAGE && !item.is_file)
+            .filter(|item| item.slug == PUBLIC_PAGE)
+            .all(|item| !item.is_file)
     );
     assert_eq!(feed.items[0].change_type, "source");
     assert_eq!(feed.items[0].title, "Fixture SiteChanges Feed Public Page");
@@ -32087,9 +32172,36 @@ async fn wikidot_site_changes_feed_is_bounded_newest_first_and_hides_private_pag
 #[tokio::test]
 async fn wikidot_site_changes_feed_is_empty_for_a_site_without_visible_revisions() {
     let mut runner = TestRunner::setup().await;
-    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
-        .expect("seeded test site should exist");
-    let site_id = site.site.site_id;
+    let slug = format!("empty-feed-{}", cuid());
+    let site = SiteService::create(
+        runner.context(),
+        CreateSite {
+            slug: slug.clone(),
+            name: format!("Empty feed site {slug}"),
+            tagline: String::new(),
+            description: String::new(),
+            default_page: None,
+            layout: None,
+            license: License::CcBySa40,
+            locale: String::from("en"),
+            ip_address: common::IP_ADDRESS,
+            access_policy: Default::default(),
+        },
+        None,
+    )
+    .await
+    .expect("empty-feed site should be created");
+    SiteService::bootstrap_site(
+        runner.context(),
+        BootstrapNewSite {
+            site_id: site.site_id,
+            creator_user_id: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("empty-feed site should bootstrap");
+    let site_id = site.site_id;
 
     let deleted = runner
         .context()
@@ -32103,7 +32215,7 @@ async fn wikidot_site_changes_feed_is_empty_for_a_site_without_visible_revisions
         .expect("seeded pages should be soft-deleted");
     assert!(
         deleted.rows_affected() > 0,
-        "the seeded site should have pages to hide"
+        "the bootstrapped site should have pages to hide"
     );
 
     runner.set_request_context(RequestContext {
@@ -32119,7 +32231,7 @@ async fn wikidot_site_changes_feed_is_empty_for_a_site_without_visible_revisions
     )
     .expect("an empty site still exposes the feed channel");
 
-    assert_eq!(feed.site_name, site.site.name);
+    assert_eq!(feed.site_name, format!("Empty feed site {slug}"));
     assert!(
         feed.items.is_empty(),
         "no visible revisions should produce no feed rows: {:?}",
@@ -33076,8 +33188,8 @@ async fn members_module_arguments_follow_live_leniency() {
 
     let block = marked_module_section(&preview, "MBLOCK");
     assert!(
-        block.contains("Alpha Member") && !block.contains("BODY"),
-        "a block body belongs to the Members invocation and is ignored:\n{block}",
+        block.contains("Alpha Member") && block.contains("BODY"),
+        "a Members opener stands alone and following body text stays outside it:\n{block}",
     );
 
     let inline = marked_module_section(&preview, "MINLINE");

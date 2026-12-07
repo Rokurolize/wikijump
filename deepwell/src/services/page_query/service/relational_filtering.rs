@@ -155,7 +155,29 @@ fn first_revision_author_page_ids_sql(placeholders: &str, site_id: i64) -> Strin
         "SELECT first_author.page_id FROM page_revision first_author \
          WHERE first_author.site_id = {site_id} \
          AND first_author.revision_number = 0 \
-         AND first_author.user_id IN ({placeholders})"
+         AND first_author.user_id IN ({placeholders}) \
+         UNION \
+         SELECT first_author.page_id FROM page_revision first_author \
+         WHERE first_author.site_id = {site_id} \
+         AND first_author.user_id IN ({placeholders}) \
+         AND NOT EXISTS (\
+             SELECT 1 FROM page_revision zero_author \
+             WHERE zero_author.site_id = first_author.site_id \
+             AND zero_author.page_id = first_author.page_id \
+             AND zero_author.revision_number = 0\
+         ) \
+         AND NOT EXISTS (\
+             SELECT 1 FROM page_revision earlier_author \
+             WHERE earlier_author.site_id = first_author.site_id \
+             AND earlier_author.page_id = first_author.page_id \
+             AND (\
+                 earlier_author.revision_number < first_author.revision_number \
+                 OR (\
+                     earlier_author.revision_number = first_author.revision_number \
+                     AND earlier_author.revision_id < first_author.revision_id\
+                 )\
+             )\
+         )"
     )
 }
 

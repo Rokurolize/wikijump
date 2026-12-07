@@ -160,7 +160,7 @@ async fn public_api_creates_forum_group_category_and_thread() {
             "forum_category_id": category.forum_category_id,
             "title": "Public API Thread",
             "description": "created through forum_thread_create",
-            "ip_address": "127.0.0.1",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
     assert_eq!(thread.title, "Public API Thread");
@@ -219,7 +219,7 @@ async fn public_api_forum_creation_rejects_unauthorized_users() {
             "site_id": site_id,
             "forum_category_id": 123456789,
             "title": "Unauthorized Thread",
-            "ip_address": "127.0.0.1",
+            "ip_address": common::IP_ADDRESS,
         }),
     );
     assert_contains_error!(thread_error, ErrorType::PermissionDenied);

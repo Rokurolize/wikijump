@@ -299,7 +299,8 @@ async fn disabled_page_edit_cap_allows_saturated_bucket_through() {
 async fn lowered_register_ip_cap_trips_sooner() {
     let mut config = Config::integration_testing();
     config.register_ip_max_attempts = 2;
-    let runner = TestRunner::setup_with_config(config).await;
+    let mut runner = TestRunner::setup_with_config(config).await;
+    common::allow_registration_without_challenge(&mut runner).await;
     let n = next_n();
     let ip_address = "198.51.100.77";
 
@@ -315,7 +316,8 @@ async fn lowered_register_ip_cap_trips_sooner() {
 async fn disabled_register_ip_cap_lets_saturated_bucket_through() {
     let mut config = Config::integration_testing();
     config.register_ip_max_attempts = 0;
-    let runner = TestRunner::setup_with_config(config).await;
+    let mut runner = TestRunner::setup_with_config(config).await;
+    common::allow_registration_without_challenge(&mut runner).await;
     let n = next_n();
     let ip_address = "198.51.100.88";
 
@@ -333,7 +335,8 @@ async fn disabled_register_ip_cap_lets_saturated_bucket_through() {
 async fn raised_register_global_cap_lets_saturated_bucket_through() {
     let mut config = Config::integration_testing();
     config.register_global_max_attempts = 200;
-    let runner = TestRunner::setup_with_config(config).await;
+    let mut runner = TestRunner::setup_with_config(config).await;
+    common::allow_registration_without_challenge(&mut runner).await;
     let n = next_n();
 
     seed_bucket(

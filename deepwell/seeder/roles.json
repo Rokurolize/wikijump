@@ -10,6 +10,7 @@
             "page:system:edit",
             "page:create",
             "page:delete",
+            "page:bypass-lock",
             "page:rename",
             "role:view",
             "role:edit",
@@ -23,7 +24,7 @@
         "description": "Site administrator with full control",
         "is-virtual": false,
         "is-system": false,
-        "parent_role": "root",
+        "parent-role": "root",
         "permissions": [
             "page:view",
             "page:edit",
@@ -44,7 +45,7 @@
         "description": "Site moderator with full control over pages",
         "is-virtual": false,
         "is-system": false,
-        "parent_role": "admin",
+        "parent-role": "admin",
         "permissions": [
             "page:view",
             "page:edit",
@@ -59,7 +60,7 @@
         "description": "Regular site member",
         "is-virtual": true,
         "is-system": true,
-        "parent_role": "root",
+        "parent-role": "root",
         "permissions": [
             "page:view",
             "page:edit",
@@ -71,7 +72,7 @@
         "description": "Staff designation marker without inherent permissions",
         "is-virtual": false,
         "is-system": true,
-        "parent_role": "member",
+        "parent-role": "member",
         "permissions": []
     },
     {
@@ -79,7 +80,7 @@
         "description": "Virtual role for all non-members, including registered and anonymous users.",
         "is-virtual": true,
         "is-system": true,
-        "parent_role": "member",
+        "parent-role": "member",
         "permissions": [
             "page:view"
         ]
@@ -89,7 +90,7 @@
         "description": "Virtual role for registered and logged-in users.",
         "is-virtual": true,
         "is-system": true,
-        "parent_role": "guest",
+        "parent-role": "guest",
         "permissions": [
             "page:view"
         ]
@@ -99,7 +100,7 @@
         "description": "Virtual role for unregistered or logged out users.",
         "is-virtual": true,
         "is-system": true,
-        "parent_role": "guest",
+        "parent-role": "guest",
         "permissions": [
             "page:view"
         ]
@@ -109,7 +110,7 @@
         "description": "Virtual role for all users, regardless of membership or registration status.",
         "is-virtual": true,
         "is-system": true,
-        "parent_role": "guest",
+        "parent-role": "guest",
         "permissions": [
             "page:view"
         ]
@@ -119,7 +120,7 @@
         "description": "Virtual role granted to the user when they visit a page that they authored, based on the page attribution metadata.",
         "is-virtual": true,
         "is-system": true,
-        "parent_role": "root",
+        "parent-role": "root",
         "permissions": [
             "page:view",
             "page:edit",

@@ -37,7 +37,7 @@ use crate::services::settings::SettingsService;
 use crate::services::{PageService, ServiceContext, SiteService, TextService};
 use crate::types::{PageId, Reference};
 use crate::utils::{locale_for_ftml, split_category};
-use exn::Exn;
+use exn::{ErrorExt, Exn};
 use ftml::data::PageInfo;
 use ref_map::OptionRefMap;
 use std::borrow::Cow;
@@ -122,6 +122,11 @@ pub(super) async fn render_body_for_module_arguments(
         )
         .await?
     {
+        if let Some(budget) = parent_render_cost_budget.as_ref() {
+            budget
+                .charge_expanded_bytes(stored_body_html.len(), "viewer-safe stored body")
+                .map_err(|error| Error::new(error.to_string(), ErrorType::Render))?;
+        }
         return Ok(stored_body_html);
     }
 
@@ -272,12 +277,15 @@ pub(crate) async fn viewer_safe_compiled_body_with_budget(
         ),
     };
     let (page, site) = tokio::try_join!(
-        PageService::get(ctx, site_id, Reference::Id(page_id)),
+        PageService::get_direct(ctx, page_id, true),
         SiteService::get(ctx, Reference::Id(site_id)),
     )
     .or_raise(|| {
         Error::new("failed to load page for viewer-safe body", ErrorType::Page)
     })?;
+    if page.site_id != site.site_id {
+        return Err(Error::new("page does not exist", ErrorType::Page).raise());
+    }
     render_body_for_module_arguments(RenderBodyForModuleArgumentsInput {
         ctx,
         module_arguments: &PageModuleArguments::default(),

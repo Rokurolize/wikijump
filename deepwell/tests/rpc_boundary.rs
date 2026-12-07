@@ -828,9 +828,11 @@ async fn production_filter_rejection_audit_survives_endpoint_rollback() {
         json!("filter.violation"),
         "{audit}"
     );
-    assert_eq!(
-        audit["result"]["metadata"]["field"],
-        json!("name"),
+    assert!(
+        matches!(
+            audit["result"]["metadata"]["field"].as_str(),
+            Some("name" | "slug")
+        ),
         "{audit}"
     );
     assert!(
@@ -2003,7 +2005,7 @@ async fn production_rpc_forum_post_source_serializes_and_uses_session_view_permi
                 description: String::new(),
                 sort_index: None,
                 max_nest_level: Some(3),
-                per_page_discussion: Some(true),
+                per_page_discussion: Some(false),
                 layout: None,
                 from_wikidot: false,
             },

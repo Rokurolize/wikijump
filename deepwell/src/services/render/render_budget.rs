@@ -73,7 +73,7 @@ pub(crate) struct RenderCostBudget {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub(in crate::services::render) struct RenderBudgetExceeded {
+pub(in crate::services) struct RenderBudgetExceeded {
     pub(in crate::services::render) operation: &'static str,
     pub(in crate::services::render) requested: u64,
     pub(in crate::services::render) remaining: u64,
@@ -131,7 +131,7 @@ impl RenderCostBudget {
         )
     }
 
-    pub(in crate::services::render) fn charge_expanded_bytes(
+    pub(in crate::services) fn charge_expanded_bytes(
         &self,
         requested: usize,
         operation: &'static str,

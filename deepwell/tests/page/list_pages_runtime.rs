@@ -3375,7 +3375,7 @@ async fn listpages_last_comment_variables_match_live_wikidot() {
             description: "ListPages comment fixture category".to_owned(),
             sort_index: None,
             max_nest_level: Some(3),
-            per_page_discussion: Some(true),
+            per_page_discussion: Some(false),
             layout: None,
             from_wikidot: false,
         },

@@ -72,6 +72,7 @@ async fn delete_user(runner: &mut TestRunner, user_id: i64) {
 #[tokio::test]
 async fn membership_application_list_skips_deleted_applicants() {
     let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
     runner.set_request_context(admin_context());
     let site_id = run_endpoint!(runner, site_get, json!({ "site": "test" }))
         .expect("seeded test site should exist")
@@ -126,6 +127,7 @@ async fn membership_application_list_skips_deleted_applicants() {
 #[tokio::test]
 async fn page_watchers_skips_deleted_watchers() {
     let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
     runner.set_request_context(admin_context());
     let site_id = run_endpoint!(runner, site_get, json!({ "site": "test" }))
         .expect("seeded test site should exist")

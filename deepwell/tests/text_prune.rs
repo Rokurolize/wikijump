@@ -152,26 +152,18 @@ async fn acquire_test_lock(state: &ServerState) -> DatabaseTransaction {
     txn
 }
 
-async fn prune_lock_is_free(state: &ServerState) -> bool {
-    let txn = state
+async fn prune_delete_is_waiting(state: &ServerState) -> bool {
+    state
         .database
-        .begin()
-        .await
-        .expect("advisory-lock probe transaction should begin");
-    let acquired = txn
         .query_one_raw(Statement::from_string(
-            txn.get_database_backend(),
-            "SELECT pg_try_advisory_xact_lock(hashtextextended('wikijump-text-prune', 0)) AS acquired",
+            state.database.get_database_backend(),
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE 'SELECT \"text\".\"hash\" FROM \"text\"%FOR UPDATE%') AS waiting",
         ))
         .await
-        .expect("advisory lock should be probed")
-        .expect("advisory lock probe should return a row")
-        .try_get::<bool>("", "acquired")
-        .expect("advisory lock probe should be boolean");
-    txn.commit()
-        .await
-        .expect("advisory-lock probe transaction should commit");
-    acquired
+        .expect("prune delete wait should be probed")
+        .expect("prune delete probe should return a row")
+        .try_get::<bool>("", "waiting")
+        .expect("prune delete probe should be boolean")
 }
 
 #[tokio::test]
@@ -255,7 +247,7 @@ async fn prune_rechecks_references_that_commit_during_batch_locking() {
             let outcome = prune_task.await.expect("prune task should not panic");
             panic!("prune finished before contending for the reference: {outcome:?}");
         }
-        if !prune_lock_is_free(&state).await {
+        if prune_delete_is_waiting(&state).await {
             break;
         }
         assert!(

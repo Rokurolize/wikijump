@@ -54,7 +54,7 @@ use deepwell::models::user_role;
 use deepwell::models::wikidot_user;
 use deepwell::services::SessionService;
 use deepwell::services::page::{CreatePage, PageService};
-use deepwell::services::site::{CreateSite, SiteService};
+use deepwell::services::site::{BootstrapNewSite, CreateSite, SiteService};
 use deepwell::services::user::{CreateUser, UserService};
 use deepwell::types::{Action, Permission, Reference, RelationType, Resource, UserType};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
@@ -466,6 +466,19 @@ impl RoleFixture {
             n,
         }
     }
+}
+
+async fn bootstrap_role_fixture_site(runner: &TestRunner, fixture: &RoleFixture) {
+    SiteService::bootstrap_site(
+        runner.context(),
+        BootstrapNewSite {
+            site_id: fixture.site_id,
+            creator_user_id: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .expect("role fixture site should bootstrap");
 }
 
 async fn insert_wikidot_roster_user(
@@ -2545,6 +2558,7 @@ async fn create_site_member_for_test(runner: &TestRunner, site_id: i64, user_id:
 async fn staff_marker_grants_no_authority_by_itself() {
     let mut runner = TestRunner::setup().await;
     let f = RoleFixture::setup(&mut runner).await;
+    bootstrap_role_fixture_site(&runner, &f).await;
     let staff_role = RoleService::get(
         runner.context(),
         f.site_id,
@@ -2811,6 +2825,7 @@ async fn staff_marker_grants_no_authority_by_itself() {
 async fn staff_marker_is_assignable_and_removable_through_existing_role_endpoints() {
     let mut runner = TestRunner::setup().await;
     let f = RoleFixture::setup(&mut runner).await;
+    bootstrap_role_fixture_site(&runner, &f).await;
     create_site_member_for_test(&runner, f.site_id, f.target_user_id).await;
     let staff_role = RoleService::get(
         runner.context(),

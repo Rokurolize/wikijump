@@ -321,7 +321,7 @@ async fn text_get_requires_read_access_to_owning_content() {
     run_endpoint!(
         runner,
         message_draft_send,
-        json!({ "message_draft_id": draft.external_id }),
+        json!({ "message_draft_id": draft.external_id, "ip_address": common::IP_ADDRESS }),
     );
 
     set_actor(&mut runner, Some(recipient));

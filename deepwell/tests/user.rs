@@ -822,6 +822,7 @@ async fn user_create_rejects_existing_override_user_id() {
 #[tokio::test]
 async fn basic_update() {
     let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
 
     const USER_NAME: &str = "Jane Doe";
     const USER_SLUG: &str = "jane-doe";
@@ -987,6 +988,7 @@ async fn basic_update() {
 #[tokio::test]
 async fn user_edit_and_delete_return_projected_output_without_credential_material() {
     let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
     let created = run_endpoint!(
         runner,
         user_create,
@@ -1343,6 +1345,7 @@ async fn changing_email_clears_verified_ownership() {
 #[tokio::test]
 async fn user_mutations_enforce_request_actor_and_staff_only_fields() {
     let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
 
     let target = run_endpoint!(
         runner,
@@ -1504,6 +1507,7 @@ async fn user_mutations_enforce_request_actor_and_staff_only_fields() {
 #[tokio::test]
 async fn user_delete_audits_the_authenticated_actor_target_and_request_ip_once() {
     let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
     let target = run_endpoint!(
         runner,
         user_create,
@@ -1572,6 +1576,7 @@ async fn user_delete_audits_the_authenticated_actor_target_and_request_ip_once()
 #[tokio::test]
 async fn user_delete_denial_and_missing_target_do_not_emit_audit_events() {
     let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
     let target = run_endpoint!(
         runner,
         user_create,
@@ -1858,6 +1863,7 @@ async fn stored_avatar(runner: &TestRunner, user_id: i64) -> Option<Vec<u8>> {
 #[tokio::test]
 async fn avatar_removal_is_owner_only_and_clears_only_the_association() {
     let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
 
     let owner = run_endpoint!(
         runner,
@@ -2055,6 +2061,7 @@ async fn avatar_changes_drop_only_that_users_wws_cache_entry() {
     use redis::AsyncCommands;
 
     let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
     let mut user_ids = Vec::new();
     for (name, email) in [
         ("Avatar Cache Owner", "avatar-cache-owner@example.invalid"),

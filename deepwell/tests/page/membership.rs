@@ -1642,10 +1642,7 @@ async fn membership_email_invitation_create_and_cancel_endpoints_enforce_site_au
     let sent = emails.last().expect("invitation should deliver an email");
     let sent = &sent.email;
     assert_eq!(sent.to_addresses()[0].email(), recipient_email);
-    assert_eq!(
-        sent.subject_line(),
-        format!("Invitation to join {}", site.name),
-    );
+    assert_eq!(sent.subject_line(), format!("{}への参加招待", site.name),);
     let body = sent.text_body_content().expect("invitation email body");
     assert!(body.contains(&created.hash), "email should carry the token");
     assert!(

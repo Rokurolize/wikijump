@@ -494,8 +494,8 @@ pub(super) const MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS: u64 = 10;
 pub(super) const INCLUDE_VARIABLE_OPEN_SENTINEL: &str = "__WIKIJUMP_INCLUDE_VAR_OPEN__";
 pub(super) const INCLUDE_VARIABLE_CLOSE_SENTINEL: &str = "__WIKIJUMP_INCLUDE_VAR_CLOSE__";
 const WIKIDOT_LITERAL_INCLUDE_SENTINEL: &str = "__WIKIJUMP_LITERAL_INCLUDE__";
-const WIKIDOT_DEPTH_BOUND_INCLUDE_SENTINEL: &str =
-    "\u{1f}WIKIJUMP_DEPTH_BOUND_INCLUDE_9f4ac2d851f24f6d\u{1f}";
+pub(super) const WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL: &str =
+    "\u{1f}WIKIJUMP_UNEXPANDED_INCLUDE_9f4ac2d851f24f6d\u{1f}";
 pub(super) const WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX: &str = "WIKIJUMPWIKIDOTCOMPATHTML";
 pub(super) const WIKIDOT_COMPAT_LINK_SENTINEL_PREFIX: &str = "WIKIJUMPWIKIDOTCOMPATLINK";
 pub(super) const WIKIDOT_WIKIPEDIA_LINK_SENTINEL_PREFIX: &str =
@@ -681,7 +681,7 @@ static WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX: LazyLock<Regex> = LazyLock::new(
     ))
     .unwrap()
 });
-static WIKIDOT_INCLUDE_OPEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static WIKIDOT_INCLUDE_OPEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\[\[\s*(?P<keyword>include)(?P<after>\s+|\[!--)").unwrap()
 });
 pub(super) static WIKIDOT_COMPAT_STYLE_BLOCK_REGEX: LazyLock<Regex> =
@@ -1819,7 +1819,7 @@ impl RenderService {
             })
             .await
             .or_raise(make_error)?;
-            restore_depth_bound_include_openings(&mut expansion.wikitext);
+            restore_unexpanded_include_openings(&mut expansion.wikitext);
             if let Some(protected_css) = protected_css {
                 expansion.wikitext = protected_css.restore(&expansion.wikitext);
             }
@@ -3624,7 +3624,7 @@ impl RenderService {
 
             if depth >= MAX_INCLUDE_EXPANSION_DEPTH {
                 Self::unmask_wikidot_literal_include_markers(&mut wikitext);
-                protect_depth_bound_include_openings(&mut wikitext);
+                protect_unexpanded_include_openings(&mut wikitext);
                 charge_include_expansion_residue(
                     &expansion_context.render_cost_budget,
                     compat_text,
@@ -4510,7 +4510,7 @@ impl<'a> IncludeExpansionContext<'a> {
     }
 }
 
-fn protect_depth_bound_include_openings(wikitext: &mut String) {
+fn protect_unexpanded_include_openings(wikitext: &mut String) {
     if !has_include_opening_candidate(wikitext) {
         return;
     }
@@ -4525,13 +4525,13 @@ fn protect_depth_bound_include_openings(wikitext: &mut String) {
         })
         .collect::<Vec<_>>();
     for start in insertions.into_iter().rev() {
-        wikitext.insert_str(start, WIKIDOT_DEPTH_BOUND_INCLUDE_SENTINEL);
+        wikitext.insert_str(start, WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL);
     }
 }
 
-fn restore_depth_bound_include_openings(wikitext: &mut String) {
-    if wikitext.contains(WIKIDOT_DEPTH_BOUND_INCLUDE_SENTINEL) {
-        *wikitext = wikitext.replace(WIKIDOT_DEPTH_BOUND_INCLUDE_SENTINEL, "");
+fn restore_unexpanded_include_openings(wikitext: &mut String) {
+    if wikitext.contains(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL) {
+        *wikitext = wikitext.replace(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL, "");
     }
 }
 
