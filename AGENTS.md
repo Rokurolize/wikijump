@@ -37,6 +37,10 @@ Development happens on this fork, `Rokurolize/wikijump`. Open pull requests agai
 - **PRs and deployment:** GitHub targeted PR checks are the merge gate. `scripts/check-branch-protection.mjs` verifies hosted merge constraints, and `install/standing/promote.py` is the only promotion path.
 - **Launcher environment:** `scripts/preflight.sh` shells out to `cargo`, and the Deepwell test stack spawns `sqlx`; both tools live in `$HOME/.cargo/bin`. Run it from a login shell, or an environment whose PATH includes `$HOME/.cargo/bin`. `preflight.sh` checks for the tools up front and names a missing one.
 - **Compatibility checks:** `install/local/wikidot-verification/compat-checks.json` owns the path-triggered compatibility gates; preflight and targeted CI select them from changed paths.
+- **Deepwell crate boundary:** After the `deepwell-core` / `deepwell` split, export shared items as `pub` (not `pub(crate)`) when the `deepwell` shell crate or its integration tests consume them.
+- **Deepwell integration runner:** Always run Deepwell integration tests via `node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs`, never bare `cargo test --test`.
+- **Deepwell test timeout budget:** Keep each DB-backed `page` integration test well under the 15s `nextest` timeout (split heavy cases rather than stacking them) to avoid Shard 7 promotion blockers.
+- **Standing safety:** Never run `docker compose down -v` or remove protected volumes owned by `install/standing/volume_contract.py`.
 
 ## Content licensing
 
