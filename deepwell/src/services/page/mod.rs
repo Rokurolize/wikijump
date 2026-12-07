@@ -26,10 +26,10 @@ pub(in crate::services) use self::service::foreign_snapshot_exclusion_sql;
 pub use self::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
     EditPageLease, EditPageOutput, GetDeletedPageOutput, GetPageAnyDetails,
-    GetPageLicense, GetPageLicenseOutput, GetPageOutput, GetPageReference,
-    GetPageReferenceDetails, GetPageScoreOutput, GetPageSlug, MovePage, MovePageOutput,
-    PageCreatePermissionOutput, PageDeletePermissionOutput, PageEditPermissionOutput,
-    PageLifecycleIdentity, PageMovePermissionOutput, RestorePage, RestorePageOutput,
-    RollbackPage, SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme,
-    UndoPage,
+    GetPageLicense, GetPageLicenseOutput, GetPageMilestones, GetPageMilestonesOutput,
+    GetPageOutput, GetPageReference, GetPageReferenceDetails, GetPageScoreOutput,
+    GetPageSlug, MovePage, MovePageOutput, PageCreatePermissionOutput,
+    PageDeletePermissionOutput, PageEditPermissionOutput, PageLifecycleIdentity,
+    PageMovePermissionOutput, RestorePage, RestorePageOutput, RollbackPage,
+    SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme, UndoPage,
 };

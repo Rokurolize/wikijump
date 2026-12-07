@@ -19,17 +19,22 @@
  */
 
 use data_encoding::BASE32_NOPAD;
-use deepwell::api::{build_server_at, build_server_state_without_workers};
+use deepwell::api::{ServerState, build_server_at, build_server_state_without_workers};
 use deepwell::config::{Config, Secrets};
 use deepwell::constants::ADMIN_USER_ID;
 use deepwell::error::ErrorType;
 use deepwell::models::audit_log::{Column as AuditLogColumn, Entity as AuditLog};
 use deepwell::models::known_user::Entity as KnownUser;
+use deepwell::models::page::{Column as PageColumn, Entity as PageTable};
+use deepwell::models::page_revision::{
+    Column as PageRevisionColumn, Entity as PageRevisionTable,
+};
 use deepwell::models::session::Entity as SessionTable;
 use deepwell::services::filter::{CreateFilter, FilterService};
 use deepwell::services::forum::{CreateForumCategory, CreateForumGroup};
 use deepwell::services::forum_post::CreateForumPost;
 use deepwell::services::forum_thread::CreateForumThread;
+use deepwell::services::page::{CreatePage, DeletePage, PageService, RestorePage};
 use deepwell::services::session::CreateSession;
 use deepwell::services::user::{UpdateUserBody, UserService};
 use deepwell::services::{
@@ -43,9 +48,11 @@ use sea_orm::{
     Statement, TransactionTrait, Value as SqlValue,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{SystemTime, UNIX_EPOCH};
+use time::format_description::well_known::Rfc3339;
 
 async fn rpc_request(method: &str, params: Value) -> Value {
     let state = build_server_state_without_workers(
@@ -2311,6 +2318,333 @@ async fn production_rpc_rejects_reserved_role_names() {
         deleted["result"]["deleted_at"].is_string(),
         "the probe role should be deleted after the test: {deleted}",
     );
+
+    state
+        .database
+        .execute_unprepared(&format!(
+            "DELETE FROM session WHERE session_token = '{}'",
+            session_token.replace('\'', "''"),
+        ))
+        .await
+        .ok();
+}
+
+async fn cleanup_committed_page_milestone_fixture(state: &ServerState, page_ids: &[i64]) {
+    let transaction = state
+        .database
+        .begin()
+        .await
+        .expect("page milestone fixture cleanup transaction should start");
+
+    let revisions = PageRevisionTable::find()
+        .filter(PageRevisionColumn::PageId.is_in(page_ids.iter().copied()))
+        .all(&transaction)
+        .await
+        .expect("page milestone fixture revisions should load");
+
+    let mut text_hashes = BTreeSet::new();
+    for revision in revisions {
+        text_hashes.insert(revision.wikitext_hash);
+        text_hashes.insert(revision.compiled_body_html_hash);
+        text_hashes.extend(revision.compiled_body_styles_hash);
+        text_hashes.extend(revision.compiled_top_bar_html_hash);
+        text_hashes.extend(revision.compiled_side_bar_html_hash);
+    }
+
+    PageTable::update_many()
+        .col_expr(
+            PageColumn::LatestRevisionId,
+            sea_orm::sea_query::Expr::value(None::<i64>),
+        )
+        .filter(PageColumn::PageId.is_in(page_ids.iter().copied()))
+        .exec(&transaction)
+        .await
+        .expect("page milestone fixture pages should detach revisions");
+
+    for &page_id in page_ids {
+        for sql in [
+            "DELETE FROM moderation_review_item WHERE vandalism_score_id IN (SELECT score_id FROM vandalism_score WHERE page_id = $1)",
+            "DELETE FROM vandalism_score WHERE page_id = $1",
+            "DELETE FROM page_parent WHERE parent_page_id = $1 OR child_page_id = $1",
+            "DELETE FROM page_connection WHERE from_page_id = $1 OR to_page_id = $1",
+            "DELETE FROM page_connection_missing WHERE from_page_id = $1",
+            "DELETE FROM page_link WHERE page_id = $1",
+            "DELETE FROM page_lock WHERE page_id = $1",
+            "DELETE FROM page_vote WHERE page_id = $1",
+            "DELETE FROM text_block WHERE page_id = $1",
+            "DELETE FROM audit_log WHERE page_id = $1",
+        ] {
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    state.database.get_database_backend(),
+                    sql,
+                    [SqlValue::from(page_id)],
+                ))
+                .await
+                .expect("page milestone fixture page references should clear");
+        }
+    }
+
+    PageRevisionTable::delete_many()
+        .filter(PageRevisionColumn::PageId.is_in(page_ids.iter().copied()))
+        .exec(&transaction)
+        .await
+        .expect("page milestone fixture revisions should delete");
+
+    PageTable::delete_many()
+        .filter(PageColumn::PageId.is_in(page_ids.iter().copied()))
+        .exec(&transaction)
+        .await
+        .expect("page milestone fixture pages should delete");
+
+    for hash in text_hashes {
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
+                state.database.get_database_backend(),
+                "DELETE FROM text WHERE hash = $1 AND NOT EXISTS (SELECT 1 FROM page_revision WHERE wikitext_hash = text.hash OR compiled_body_html_hash = text.hash OR compiled_body_styles_hash = text.hash OR compiled_top_bar_html_hash = text.hash OR compiled_side_bar_html_hash = text.hash) AND NOT EXISTS (SELECT 1 FROM message_record WHERE wikitext_hash = text.hash OR compiled_hash = text.hash) AND NOT EXISTS (SELECT 1 FROM message_draft WHERE wikitext_hash = text.hash OR compiled_hash = text.hash) AND NOT EXISTS (SELECT 1 FROM forum_post_revision WHERE wikitext_hash = text.hash OR compiled_html_hash = text.hash)",
+                [SqlValue::from(hash)],
+            ))
+            .await
+            .expect("page milestone fixture text should prune");
+    }
+
+    transaction
+        .commit()
+        .await
+        .expect("page milestone fixture cleanup should commit");
+}
+
+#[tokio::test]
+async fn production_rpc_page_milestones_serialize_across_incarnations() {
+    let state = build_server_state_without_workers(
+        Config::integration_testing(),
+        Secrets::load_for_test(),
+    )
+    .await
+    .expect("page milestone RPC state should build");
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock should be after the Unix epoch")
+        .as_nanos();
+    let slug = format!("rpc-page-milestones-{suffix}");
+
+    let (site_id, first_page_id, second_page_id) = {
+        let site_row = state
+            .database
+            .query_one_raw(Statement::from_sql_and_values(
+                state.database.get_database_backend(),
+                "SELECT site_id FROM site WHERE slug = 'test' AND deleted_at IS NULL",
+                [],
+            ))
+            .await
+            .expect("test site lookup should succeed")
+            .expect("seeded test site should exist");
+        let site_id: i64 = site_row
+            .try_get("", "site_id")
+            .expect("test site id should be an integer");
+
+        let create = async |title: &str| {
+            let txn = state
+                .database
+                .begin()
+                .await
+                .expect("page milestone create transaction should start");
+            let ctx = ServiceContext::new(&state, &txn);
+            let page = PageService::create(
+                &ctx,
+                CreatePage {
+                    site_id,
+                    wikitext: format!("RPC page milestone fixture for {title}."),
+                    title: title.to_owned(),
+                    alt_title: None,
+                    tags: Vec::new(),
+                    slug: slug.clone(),
+                    layout: None,
+                    revision_comments: "create RPC page milestone fixture".to_owned(),
+                    user_id: ADMIN_USER_ID,
+                    bypass_filter: true,
+                    ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                },
+            )
+            .await
+            .expect("RPC page milestone fixture page should be created");
+            txn.commit()
+                .await
+                .expect("page milestone create transaction should commit");
+            page
+        };
+        let delete = async |page_id: i64, last_revision_id: i64| {
+            let txn = state
+                .database
+                .begin()
+                .await
+                .expect("page milestone delete transaction should start");
+            let ctx = ServiceContext::new(&state, &txn);
+            PageService::delete(
+                &ctx,
+                DeletePage {
+                    site_id,
+                    page: Reference::Id(page_id),
+                    last_revision_id,
+                    revision_comments: "delete RPC page milestone fixture".to_owned(),
+                    user_id: ADMIN_USER_ID,
+                    ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                },
+            )
+            .await
+            .expect("RPC page milestone fixture page should be deleted");
+            txn.commit()
+                .await
+                .expect("page milestone delete transaction should commit");
+        };
+
+        let first = create("RPC Milestone First").await;
+        delete(first.page_id, first.revision_id).await;
+        let second = create("RPC Milestone Second").await;
+        delete(second.page_id, second.revision_id).await;
+        let txn = state
+            .database
+            .begin()
+            .await
+            .expect("page milestone restore transaction should start");
+        let ctx = ServiceContext::new(&state, &txn);
+        PageService::restore(
+            &ctx,
+            RestorePage {
+                site_id,
+                page_id: first.page_id,
+                slug: None,
+                revision_comments: "restore RPC page milestone fixture".to_owned(),
+                user_id: ADMIN_USER_ID,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            },
+        )
+        .await
+        .expect("RPC page milestone fixture page should be restored");
+        txn.commit()
+            .await
+            .expect("page milestone restore transaction should commit");
+
+        (site_id, first.page_id, second.page_id)
+    };
+
+    let session_token = {
+        let txn = state
+            .database
+            .begin()
+            .await
+            .expect("page milestone session transaction should start");
+        let ctx = ServiceContext::new(&state, &txn);
+        let token = SessionService::create(
+            &ctx,
+            CreateSession {
+                user_id: ADMIN_USER_ID,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                user_agent: "rpc-page-milestone-probe".to_owned(),
+                restricted: false,
+            },
+        )
+        .await
+        .expect("admin session should be created");
+        txn.commit()
+            .await
+            .expect("page milestone session transaction should commit");
+        token
+    };
+
+    let by_creation = rpc_request_with_session(
+        &session_token,
+        "page_milestones",
+        json!({"site_id": site_id, "slug": slug}),
+    )
+    .await;
+    let by_creation_entries = by_creation["result"].as_array().unwrap_or_else(|| {
+        panic!("page_milestones should return an array: {by_creation}")
+    });
+    assert_eq!(by_creation_entries.len(), 2, "{by_creation}");
+    assert_eq!(by_creation_entries[0]["page_id"], json!(first_page_id));
+    assert_eq!(by_creation_entries[1]["page_id"], json!(second_page_id));
+    assert_eq!(by_creation_entries[0]["site_id"], json!(site_id));
+    assert_eq!(
+        by_creation_entries[0]["title"],
+        json!("RPC Milestone First")
+    );
+    assert_eq!(
+        by_creation_entries[1]["title"],
+        json!("RPC Milestone Second")
+    );
+    assert_eq!(
+        by_creation_entries[0]["page_deleted_at"],
+        Value::Null,
+        "the restored incarnation is live: {by_creation}",
+    );
+    assert!(
+        by_creation_entries[1]["page_deleted_at"].is_string(),
+        "the deleted incarnation serializes its deletion timestamp: {by_creation}",
+    );
+    assert!(
+        by_creation_entries[0]["latest_revision_id"].is_number(),
+        "each milestone serializes its latest revision id: {by_creation}",
+    );
+    let first_created_at = by_creation_entries[0]["page_created_at"]
+        .as_str()
+        .expect("page_created_at should serialize as a string");
+    let second_created_at = by_creation_entries[1]["page_created_at"]
+        .as_str()
+        .expect("page_created_at should serialize as a string");
+    let first_created_at = time::OffsetDateTime::parse(first_created_at, &Rfc3339)
+        .expect("page_created_at should be RFC 3339");
+    let second_created_at = time::OffsetDateTime::parse(second_created_at, &Rfc3339)
+        .expect("page_created_at should be RFC 3339");
+    assert!(
+        first_created_at < second_created_at,
+        "creation order must be ascending: {by_creation}",
+    );
+
+    let by_deletion = rpc_request_with_session(
+        &session_token,
+        "page_milestones",
+        json!({"site_id": site_id, "slug": slug, "sort": "deletion"}),
+    )
+    .await;
+    let by_deletion_entries = by_deletion["result"].as_array().unwrap_or_else(|| {
+        panic!("page_milestones should return an array: {by_deletion}")
+    });
+    assert_eq!(
+        by_deletion_entries
+            .iter()
+            .map(|entry| entry["page_id"].as_i64())
+            .collect::<Vec<_>>(),
+        vec![Some(second_page_id), Some(first_page_id)],
+        "deletion order lists the deleted incarnation first and the live one last: {by_deletion}",
+    );
+
+    let anonymous =
+        rpc_request("page_milestones", json!({"site_id": site_id, "slug": slug})).await;
+    let anonymous_entries = anonymous["result"]
+        .as_array()
+        .unwrap_or_else(|| panic!("page_milestones should return an array: {anonymous}"));
+    assert_eq!(
+        anonymous_entries.len(),
+        1,
+        "anonymous callers must not see the deleted incarnation: {anonymous}",
+    );
+    assert_eq!(anonymous_entries[0]["page_id"], json!(first_page_id));
+    assert_eq!(anonymous_entries[0]["page_deleted_at"], Value::Null);
+
+    let unsupported_sort = rpc_request_with_session(
+        &session_token,
+        "page_milestones",
+        json!({"site_id": site_id, "slug": slug, "sort": "update"}),
+    )
+    .await;
+    assert!(
+        unsupported_sort.get("result").is_none(),
+        "unsupported sort values must fail the DTO: {unsupported_sort}",
+    );
+
+    cleanup_committed_page_milestone_fixture(&state, &[first_page_id, second_page_id])
+        .await;
 
     state
         .database

@@ -53,8 +53,8 @@ use crate::services::{
 };
 use crate::types::Maybe;
 use crate::types::{
-    Action, PageEditLockMode, PageId, PageOrder, PageRevisionChange, PageRevisionType,
-    Reference, RerenderDepth,
+    Action, PageEditLockMode, PageId, PageMilestoneSort, PageOrder, PageRevisionChange,
+    PageRevisionType, Reference, RerenderDepth,
 };
 use crate::utils::now;
 use crate::utils::{get_category_name, trim_default};
@@ -62,12 +62,13 @@ use exn::Frame;
 use pastey::paste;
 use ref_map::OptionRefMap;
 use sea_orm::ActiveValue;
+use sea_orm::query::Order;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait,
     FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set, SqlErr,
     Statement, Value,
 };
-use sea_query::Expr;
+use sea_query::{Expr, NullOrdering};
 use std::net::IpAddr;
 use wikidot_normalize::normalize;
 
@@ -2711,6 +2712,44 @@ WHERE page.site_id = $1
                     Error::new(
                         format!(
                             "failed to get deleted page '{}' in site ID {}",
+                            slug, site_id,
+                        ),
+                        ErrorType::Page,
+                    )
+                })?
+        };
+
+        Ok(pages)
+    }
+
+    /// Every incarnation of a slug, live or deleted, ordered ascending by
+    /// `sort` with live incarnations last when sorting by deletion.
+    pub async fn get_milestones(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        slug: &str,
+        sort: PageMilestoneSort,
+    ) -> Result<Vec<PageModel>> {
+        let txn = ctx.transaction();
+        let pages = {
+            Page::find()
+                .filter(
+                    Condition::all()
+                        .add(page::Column::Slug.eq(trim_default(slug)))
+                        .add(page::Column::SiteId.eq(site_id))
+                        .add(Expr::cust(foreign_snapshot_exclusion_sql(
+                            "page.page_id",
+                            site_id,
+                        ))),
+                )
+                .order_by_with_nulls(sort.into_column(), Order::Asc, NullOrdering::Last)
+                .order_by_asc(page::Column::PageId)
+                .all(txn)
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        format!(
+                            "failed to get milestones for page '{}' in site ID {}",
                             slug, site_id,
                         ),
                         ErrorType::Page,
