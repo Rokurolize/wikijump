@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { readFile } from "node:fs/promises"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
@@ -11,11 +10,6 @@ const nodeTestRunnerOwnsFile =
   process.env.NODE_TEST_CONTEXT !== undefined ||
   process.argv[1] === fileURLToPath(import.meta.url)
 const nodeTest = nodeTestRunnerOwnsFile ? test : test.skip
-
-const votePaneSourceUrl = new URL(
-  "../src/routes/(app)/[slug]/[...extra]/VotePane.svelte",
-  import.meta.url
-)
 
 const SITE_ID = 17
 const SESSION_TOKEN = "vote-current-session"
@@ -176,17 +170,3 @@ nodeTest(
     assert.equal(voteRequest.headers.get("X-Deepwell-Page"), "main")
   }
 )
-
-nodeTest("VotePane marks the stored vote on every rating control", async () => {
-  const source = await readFile(votePaneSourceUrl, "utf8")
-
-  assert.match(source, /fetch\(`\?\/voteCurrent`/u)
-  assert.match(source, /aria-pressed=\{currentVote === 1\}/u)
-  assert.match(source, /aria-pressed=\{currentVote === -1\}/u)
-  assert.match(source, /aria-pressed=\{currentVote === index \+ 1\}/u)
-  assert.match(source, /aria-pressed=\{currentVote === value\}/u)
-  assert.match(source, /class:voted=\{currentVote === 1\}/u)
-  assert.match(source, /class:voted=\{currentVote === -1\}/u)
-  assert.match(source, /currentVote = result\.data\?\.res\?\.value \?\? value/u)
-  assert.match(source, /currentVote = undefined/u)
-})

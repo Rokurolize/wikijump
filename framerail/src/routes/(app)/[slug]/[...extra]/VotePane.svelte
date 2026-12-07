@@ -18,6 +18,7 @@
   let voteMap = new SvelteMap<number, PageVoteModel>()
   let voteRating = $state<number>()
   let currentVote = $state<number>()
+  let currentVoteRequest = 0
   let whoRatedBody = $state<string>("")
 
   async function getWikidotWhoRated() {
@@ -98,6 +99,7 @@
         data: result.data.data
       }
     } else if (result.type === "success") {
+      currentVoteRequest += 1
       currentVote = result.data?.res?.value ?? value
       await fetchVoteRating()
     }
@@ -123,6 +125,7 @@
         data: result.data.data
       }
     } else if (result.type === "success") {
+      currentVoteRequest += 1
       currentVote = undefined
       await fetchVoteRating()
     }
@@ -131,6 +134,7 @@
   async function fetchCurrentVote() {
     const pageId = data.page?.page_id
     if (pageId === undefined) return
+    const request = ++currentVoteRequest
     const res = await fetch(`?/voteCurrent`, {
       method: "POST",
       body: JSON.stringify({
@@ -143,6 +147,8 @@
       { res: Nullable<PageVoteModel> },
       { message: string; code: string; data: Record<string, unknown> }
     >(res)
+
+    if (request !== currentVoteRequest) return
 
     if (result.type === "failure" && result.data?.message) {
       errorPopupState.current = {
@@ -210,17 +216,16 @@
           data-rating={voteRating ?? 0}
         >
           {#each ["Poor", "Fair", "Good", "Very Good", "Excellent"] as title, index (title)}
-            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <!-- svelte-ignore a11y_role_supports_aria_props_implicit -->
-            <img
-              alt={`${index + 1}`}
+            <button
+              class="star-button"
               aria-pressed={currentVote === index + 1}
               class:voted={currentVote === index + 1}
               onclick={() => castVote(index + 1)}
-              src={starAsset(index)}
               {title}
-            />{#if index < 4}&nbsp;{/if}
+              type="button"
+            >
+              <img alt={`${index + 1}`} src={starAsset(index)} />
+            </button>{#if index < 4}&nbsp;{/if}
           {/each}
           <input name="score" type="hidden" />
         </div>
@@ -385,7 +390,15 @@
     box-shadow: inset 0 0 0 2px currentColor;
   }
 
-  .page-rate-widget-start img.voted {
+  .page-rate-widget-start .star-button {
+    padding: 0;
+    color: inherit;
+    cursor: pointer;
+    background: none;
+    border: 0;
+  }
+
+  .page-rate-widget-start .star-button.voted img {
     outline: 2px solid currentColor;
     outline-offset: -2px;
   }
