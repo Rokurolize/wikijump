@@ -5800,6 +5800,15 @@ async fn orphanedpages_module_renders_past_the_former_two_thousand_row_cap() {
     let site_id = site.site.site_id;
 
     let transaction = runner.context().transaction();
+    // These rows exist only to prove OrphanedPages renders past the old
+    // 2,000-row cap, but the shared arbitrary revision text makes the
+    // per-row search-vector trigger dominate the fixture (measured 27.3 s
+    // of 28.2 s alone). Suspend it for the rolled-back fixture transaction;
+    // it indexes nothing this test reads.
+    transaction
+        .execute_unprepared("ALTER TABLE page DISABLE TRIGGER page_search_vector_refresh")
+        .await
+        .expect("bulk orphan fixture trigger suspension should succeed");
     for sql in [
         format!(
             "INSERT INTO page (site_id, page_category_id, slug, from_wikidot) \
@@ -5848,6 +5857,10 @@ async fn orphanedpages_module_renders_past_the_former_two_thousand_row_cap() {
             .await
             .expect("bulk orphan fixture SQL should succeed");
     }
+    transaction
+        .execute_unprepared("ALTER TABLE page ENABLE TRIGGER page_search_vector_refresh")
+        .await
+        .expect("bulk orphan fixture trigger restoration should succeed");
 
     create_listpages_test_page(
         &mut runner,
