@@ -2159,3 +2159,165 @@ async fn production_rpc_forum_post_source_serializes_and_uses_session_view_permi
         state.database.execute_unprepared(&statement).await.ok();
     }
 }
+
+#[tokio::test]
+async fn production_rpc_rejects_reserved_role_names() {
+    let state = build_server_state_without_workers(
+        Config::integration_testing(),
+        Secrets::load_for_test(),
+    )
+    .await
+    .expect("Unable to set up server state");
+
+    let session_token = {
+        let txn = state
+            .database
+            .begin()
+            .await
+            .expect("Unable to start role session transaction");
+        let ctx = ServiceContext::new(&state, &txn);
+        let token = SessionService::create(
+            &ctx,
+            CreateSession {
+                user_id: ADMIN_USER_ID,
+                ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                user_agent: "rpc-boundary-reserved-role-name".to_owned(),
+                restricted: false,
+            },
+        )
+        .await
+        .expect("admin session should be created");
+        txn.commit()
+            .await
+            .expect("role session transaction should commit");
+        token
+    };
+
+    let site = rpc_request("site_get", json!({"site": "scpaiueouiuiuiui"})).await;
+    let site_id = site["result"]["site_id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("seeded editable site should exist: {site}"));
+    let roles = rpc_request("list_site_roles", json!({"site_id": site_id})).await;
+    let parent_role_id = roles["result"]
+        .as_array()
+        .and_then(|roles| roles.iter().find(|role| role["name"] == json!("member")))
+        .and_then(|role| role["role_id"].as_i64())
+        .unwrap_or_else(|| panic!("seeded member role should exist: {roles}"));
+
+    for reserved_name in ["ＡＤＭＩＮ", " page\tauthor "] {
+        let rejected = rpc_request_with_session(
+            &session_token,
+            "role_create",
+            json!({
+                "site_id": site_id,
+                "name": reserved_name,
+                "description": "Reserved role-name RPC probe",
+                "parent_role_id": parent_role_id,
+                "creating_user_id": ADMIN_USER_ID,
+                "ip_address": "192.0.2.10",
+            }),
+        )
+        .await;
+        assert_eq!(
+            rejected["error"]["code"],
+            ErrorType::RoleNameReserved.code(),
+            "reserved role name {reserved_name:?} must be rejected across the RPC boundary: {rejected}",
+        );
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.to_lowercase().contains("reserved")),
+            "the RPC error must identify the reserved namespace: {rejected}",
+        );
+    }
+
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock should be after the UNIX epoch")
+        .as_nanos();
+    let created = rpc_request_with_session(
+        &session_token,
+        "role_create",
+        json!({
+            "site_id": site_id,
+            "name": format!("RPC Boundary Role {suffix}"),
+            "description": "Non-reserved role created across the RPC boundary",
+            "parent_role_id": parent_role_id,
+            "creating_user_id": ADMIN_USER_ID,
+            "ip_address": "192.0.2.10",
+        }),
+    )
+    .await;
+    let role_id = created["result"]["role_id"].as_i64().unwrap_or_else(|| {
+        panic!("non-reserved role creation should succeed: {created}")
+    });
+    let revision = created["result"]["revision"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("created role should carry a revision: {created}"));
+
+    let rejected_rename = rpc_request_with_session(
+        &session_token,
+        "role_update_info",
+        json!({
+            "site_id": site_id,
+            "role_id": role_id,
+            "expected_role_revision": revision,
+            "name": "\tStaff ",
+            "description": "Non-reserved role created across the RPC boundary",
+            "updating_user_id": ADMIN_USER_ID,
+            "ip_address": "192.0.2.10",
+        }),
+    )
+    .await;
+    assert_eq!(
+        rejected_rename["error"]["code"],
+        ErrorType::RoleNameReserved.code(),
+        "renaming into the reserved namespace must be rejected across the RPC boundary: {rejected_rename}",
+    );
+
+    let renamed = rpc_request_with_session(
+        &session_token,
+        "role_update_info",
+        json!({
+            "site_id": site_id,
+            "role_id": role_id,
+            "expected_role_revision": revision,
+            "name": format!("RPC Boundary Renamed {suffix}"),
+            "description": "Renamed role kept outside the reserved namespace",
+            "updating_user_id": ADMIN_USER_ID,
+            "ip_address": "192.0.2.10",
+        }),
+    )
+    .await;
+    assert_eq!(
+        renamed["result"]["name"],
+        json!(format!("RPC Boundary Renamed {suffix}")),
+        "a non-reserved rename must still succeed after the rejection: {renamed}",
+    );
+
+    let deleted = rpc_request_with_session(
+        &session_token,
+        "role_delete",
+        json!({
+            "site_id": site_id,
+            "role_id": role_id,
+            "reparent_children": false,
+            "deleting_user_id": ADMIN_USER_ID,
+            "ip_address": "192.0.2.10",
+        }),
+    )
+    .await;
+    assert!(
+        deleted["result"]["deleted_at"].is_string(),
+        "the probe role should be deleted after the test: {deleted}",
+    );
+
+    state
+        .database
+        .execute_unprepared(&format!(
+            "DELETE FROM session WHERE session_token = '{}'",
+            session_token.replace('\'', "''"),
+        ))
+        .await
+        .ok();
+}
