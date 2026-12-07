@@ -321,6 +321,68 @@ async fn listpages_and_article_view_consume_metadata_overrides() {
 }
 
 #[tokio::test]
+async fn quoted_module_close_does_not_swallow_override_content() {
+    const SLUG: &str = "fixture-metadata-overrides-quoted-close";
+    const SOURCE: &str = "Before paragraph.\n[[module Overrides title=\"Quoted Close Title\" description=\"Quoted close description.\"]]\nMiddle paragraph that must remain visible.\n> [[/module]]\nTrailing text after quoted close.";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist");
+    let site_id = site.site.site_id;
+    let revision = create_listpages_test_page(
+        &mut runner,
+        site_id,
+        SLUG,
+        "Quoted Close Canonical",
+        SOURCE,
+    )
+    .await;
+
+    assert_eq!(
+        overrides_for_test_revision(&runner, revision).await,
+        (
+            Some("Quoted Close Title".to_owned()),
+            Some("Quoted close description.".to_owned()),
+        ),
+    );
+
+    let html = load_listpages_test_compiled_html(&runner, site_id, SLUG).await;
+    assert!(html.contains("Before paragraph."), "{html}");
+    assert!(
+        html.contains("Middle paragraph that must remain visible."),
+        "{html}"
+    );
+    assert!(html.contains("Trailing text after quoted close."), "{html}");
+    assert!(!html.contains("[[module Overrides"), "{html}");
+
+    let article = run_endpoint!(
+        runner,
+        article_view,
+        json!({
+            "site_id": site_id,
+            "session_token": null,
+            "route": {"slug": SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    let GetArticleViewOutput {
+        page: GetPageViewOutput::Found { meta_tags, .. },
+        ..
+    } = article
+    else {
+        panic!("quoted-close override page should produce a Found article view");
+    };
+    assert_eq!(
+        meta_tags
+            .iter()
+            .filter(|tag| tag.name == "description")
+            .map(|tag| tag.content.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Quoted close description."],
+    );
+}
+
+#[tokio::test]
 async fn malformed_metadata_override_modules_fail_closed() {
     const SLUG: &str = "fixture-metadata-overrides-malformed";
     const SOURCE: &str = "Visible body.\n[[module Overrides title=bare description=\"Unsafe hidden value\"]]\n";
