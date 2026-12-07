@@ -918,6 +918,21 @@ export async function pageVoteList(
   )
 }
 
+export async function pageVoteGet(
+  pageId: Optional<number>,
+  userId: number,
+  requestContext: RequestContext
+): Promise<Nullable<PageVoteModel>> {
+  return client.request(
+    "vote_get",
+    {
+      page_id: pageId,
+      user_id: userId
+    },
+    requestContext
+  )
+}
+
 export async function pageVoteCast(
   pageId: Optional<number>,
   value: number,
