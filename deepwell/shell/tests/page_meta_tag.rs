@@ -220,6 +220,90 @@ async fn page_meta_tag_overrides_site_tag_in_effective_reads_and_article_view() 
 }
 
 #[tokio::test]
+async fn noindex_module_supplies_robots_meta_without_duplicating_manual_robots() {
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scpaiueouiuiuiui"}))
+        .expect("editable authoring site should exist")
+        .site;
+    for (label, manual, expected) in [
+        ("plain", None, vec!["noindex"]),
+        (
+            "manual",
+            Some("max-snippet:2"),
+            vec!["noindex,max-snippet:2"],
+        ),
+    ] {
+        let slug = format!("noindex-{label}-{}", cuid());
+        runner.set_request_context(RequestContext {
+            user_id: Some(ADMIN_USER_ID),
+            site_id: Some(site.site_id),
+            page_reference: Some(Reference::Slug(slug.clone().into())),
+            ..Default::default()
+        });
+        let page = run_endpoint!(
+            runner,
+            page_create,
+            json!({
+                "site_id": site.site_id,
+                "wikitext": "before\n[[module NoIndex]]\nafter",
+                "title": "NoIndex fixture",
+                "alt_title": null,
+                "slug": slug,
+                "layout": "wikidot",
+                "revision_comments": "create noindex fixture",
+                "user_id": ADMIN_USER_ID,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        if let Some(content) = manual {
+            set_tag(
+                &runner,
+                site.site_id,
+                page.page_id,
+                "robots",
+                content,
+                false,
+            )
+            .await;
+        }
+        runner.set_request_context(RequestContext {
+            site_id: Some(site.site_id),
+            ..Default::default()
+        });
+        let article = run_endpoint!(
+            runner,
+            article_view,
+            json!({
+                "site_id": site.site_id,
+                "session_token": null,
+                "route": {"slug": slug, "extra": ""},
+                "locales": ["en"],
+            }),
+        );
+        let GetArticleViewOutput {
+            page:
+                GetPageViewOutput::Found {
+                    meta_tags,
+                    compiled_body_html,
+                    ..
+                },
+            ..
+        } = article
+        else {
+            panic!("NoIndex fixture should produce a Found article view");
+        };
+        assert!(!compiled_body_html.contains("NoIndex"));
+        assert!(!compiled_body_html.contains("No such module"));
+        let robots = meta_tags
+            .iter()
+            .filter(|tag| tag.name == "robots")
+            .map(|tag| tag.content.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(robots, expected);
+    }
+}
+
+#[tokio::test]
 async fn page_meta_tag_endpoints_reject_invalid_page_and_values() {
     let mut runner = TestRunner::setup().await;
     let (site_id, _, page) = create_page(&mut runner).await;

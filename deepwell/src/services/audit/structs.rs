@@ -281,6 +281,13 @@ pub enum AuditEvent<'a> {
         revision_id: Option<i64>,
         revision_number: i32,
     },
+    PageUndo {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        revision_id: Option<i64>,
+        revision_number: i32,
+    },
     PageLayoutUpdate {
         user_id: i64,
         site_id: i64,
@@ -1062,6 +1069,24 @@ impl<'a> AuditEvent<'a> {
                 revision_number,
             } => RawAuditEvent {
                 event_type: "page.rollback",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: revision_id,
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: Some(revision_number),
+            },
+            AuditEvent::PageUndo {
+                user_id,
+                site_id,
+                page_id,
+                revision_id,
+                revision_number,
+            } => RawAuditEvent {
+                event_type: "page.undo",
                 ip_address,
                 user_id: Some(user_id),
                 site_id: Some(site_id),

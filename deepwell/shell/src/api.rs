@@ -683,6 +683,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_delete", page_delete);
     register!("page_move", page_move);
     register!("page_rollback", page_rollback);
+    register!("page_undo", page_undo);
     register!("page_rerender", page_rerender);
     register!("page_restore", page_restore);
     register!("page_set_layout", page_set_layout);

@@ -47,7 +47,8 @@ use crate::services::render::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, RenderPageOutput, StageGuard,
 };
 use crate::services::render::{
-    extract_metadata_override_modules, extract_preview_module_metadata,
+    extract_metadata_override_modules, extract_noindex_module,
+    extract_preview_module_metadata,
 };
 use crate::services::score::ScoreValue;
 use crate::services::settings::NavigationPageWikitext;
@@ -1239,6 +1240,8 @@ impl PageRevisionService {
         };
         let inflight_include_wikitext =
             use_inflight_self_include.then(|| wikitext.clone());
+        let noindex_extraction = extract_noindex_module(&wikitext);
+        let wikitext = noindex_extraction.wikitext;
         let wikitext = BlueprintPageService::apply_page_template(
             ctx,
             site_id,

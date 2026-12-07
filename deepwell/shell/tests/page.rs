@@ -36,6 +36,9 @@ mod preview_module;
 #[path = "page/theme_previewer.rs"]
 mod theme_previewer;
 
+#[path = "page/undo.rs"]
+mod undo;
+
 #[path = "page/forum.rs"]
 mod forum;
 

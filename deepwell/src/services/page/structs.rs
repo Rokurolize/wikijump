@@ -279,6 +279,17 @@ pub struct RollbackPage<'a> {
     pub ip_address: IpAddr,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+pub struct UndoPage<'a> {
+    pub site_id: i64,
+    pub page: Reference<'a>,
+    pub last_revision_id: i64,
+    pub revision_number: i32,
+    pub revision_comments: String,
+    pub user_id: i64,
+    pub ip_address: IpAddr,
+}
+
 #[derive(Deserialize, Debug, Copy, Clone)]
 pub struct SetPageLayout {
     pub site_id: i64,

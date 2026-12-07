@@ -163,7 +163,7 @@ fn scan_module_at<'a>(
 /// module and the tail all stay outside it), so it must never pair with a
 /// later unrelated closer.
 fn module_owns_body(name: &str) -> bool {
-    !name.eq_ignore_ascii_case("Members")
+    !name.eq_ignore_ascii_case("Members") && !name.eq_ignore_ascii_case("NoIndex")
 }
 
 /// Finds the first `]]` after an argument-bearing module name whose remaining
