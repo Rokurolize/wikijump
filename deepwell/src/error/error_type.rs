@@ -219,6 +219,7 @@ pub enum ErrorType {
     NotLatestRevisionId,
     PageEditLockConflict,
     PageEditLockMissing,
+    PageUndoConflict,
 
     FileNameEmpty,
     FileNameTooLong {
@@ -499,6 +500,7 @@ impl ErrorType {
             ErrorType::NotLatestRevisionId => 4303,
             ErrorType::PageEditLockConflict => 4304,
             ErrorType::PageEditLockMissing => 4305,
+            ErrorType::PageUndoConflict => 4306,
 
             ErrorType::FileNameEmpty => 4400,
             ErrorType::FileNameTooLong { .. } => 4401,
@@ -771,6 +773,9 @@ impl ErrorType {
             }
             ErrorType::PageEditLockMissing => {
                 "The page edit was rejected because it does not carry an edit lease"
+            }
+            ErrorType::PageUndoConflict => {
+                "The revision cannot be undone cleanly against the latest page state"
             }
 
             ErrorType::FileNameEmpty => "File name cannot be empty",
@@ -1185,6 +1190,7 @@ mod tests {
             (ErrorType::NotLatestRevisionId, 4303),
             (ErrorType::PageEditLockConflict, 4304),
             (ErrorType::PageEditLockMissing, 4305),
+            (ErrorType::PageUndoConflict, 4306),
             (ErrorType::FileNameEmpty, 4400),
             (
                 ErrorType::FileNameTooLong {

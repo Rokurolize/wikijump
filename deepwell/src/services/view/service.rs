@@ -71,7 +71,7 @@ use crate::services::render::{
     has_theme_previewer_no_ui, localized_runtime_module_label,
     render_disabled_rate_module, render_manage_site_page_html,
     replace_rate_modules_with_disabled, view_decisions_for_scanned_pages,
-    wikitext_has_manage_site_page_takeover,
+    wikitext_has_manage_site_page_takeover, wikitext_requests_noindex,
 };
 use crate::services::settings::{
     NavigationPageHtml, PageRatingSettings, PageRatingType, SettingsService,
@@ -1778,6 +1778,34 @@ impl ViewService {
                             all_pages: false,
                         },
                     );
+                }
+                if wikitext_requests_noindex(
+                    &TextService::get(ctx, &page_revision.wikitext_hash)
+                        .await
+                        .or_raise(make_error)?,
+                ) {
+                    let already_noindex = meta_tags
+                        .iter()
+                        .filter(|tag| tag.name.eq_ignore_ascii_case("robots"))
+                        .any(|tag| {
+                            tag.content.split(',').any(|directive| {
+                                directive.trim().eq_ignore_ascii_case("noindex")
+                            })
+                        });
+                    if !already_noindex {
+                        if let Some(tag) = meta_tags
+                            .iter_mut()
+                            .find(|tag| tag.name.eq_ignore_ascii_case("robots"))
+                        {
+                            tag.content = format!("noindex,{}", tag.content);
+                        } else {
+                            meta_tags.push(PageMetaTag {
+                                name: str!("robots"),
+                                content: str!("noindex"),
+                                all_pages: false,
+                            });
+                        }
+                    }
                 }
                 let content_warning_matches =
                     ContentWarningPreferenceService::page_matches(

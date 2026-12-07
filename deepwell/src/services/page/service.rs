@@ -22,7 +22,7 @@ use super::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
     EditPageLease, EditPageOutput, GetPageLicense, GetPageLicenseOutput, MovePage,
     MovePageOutput, PageLifecycleIdentity, RestorePage, RestorePageOutput, RollbackPage,
-    SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme,
+    SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme, UndoPage,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, Result, ResultExt};
 use crate::license::validate_wikidot_license_override;
@@ -2138,6 +2138,223 @@ WHERE page.site_id = $1
         .await
         .or_raise(make_error)?;
 
+        Ok(revision_output)
+    }
+
+    pub async fn undo(
+        ctx: &ServiceContext<'_>,
+        UndoPage {
+            site_id,
+            page,
+            last_revision_id,
+            revision_number,
+            revision_comments: comments,
+            user_id,
+            ip_address,
+        }: UndoPage<'_>,
+    ) -> Result<Option<EditPageOutput>> {
+        let txn = ctx.transaction();
+        let PageModel {
+            page_id,
+            page_category_id: category_id,
+            latest_revision_id,
+            ..
+        } = Self::get(ctx, site_id, page)
+            .await
+            .or_raise(|| Error::new("failed to undo page revision", ErrorType::Page))?;
+        let id = PageId {
+            site_id,
+            category_id,
+            page_id,
+        };
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to undo revision {revision_number} for page ID {page_id}"
+                ),
+                ErrorType::Page,
+            )
+        };
+        let locked_page = Self::get_direct_optional_for_update(ctx, page_id, false)
+            .await
+            .or_raise(make_error)?;
+        if locked_page.is_none() {
+            bail!(Error::new(
+                format!("page ID {page_id} was deleted before the undo could proceed"),
+                ErrorType::Page,
+            ));
+        }
+        PageLockService::require_write_allowed_for_page(
+            ctx,
+            locked_page
+                .as_ref()
+                .expect("locked page presence was checked"),
+            user_id,
+        )
+        .await?;
+
+        if revision_number < 1 {
+            bail!(Error::new(
+                "cannot undo the first page revision".to_owned(),
+                ErrorType::PageUndoConflict,
+            ));
+        }
+        let (target_revision, previous_revision, last_revision) = (
+            PageRevisionService::get(
+                ctx,
+                GetPageRevision {
+                    site_id,
+                    page_id,
+                    revision_number,
+                },
+            )
+            .await,
+            PageRevisionService::get(
+                ctx,
+                GetPageRevision {
+                    site_id,
+                    page_id,
+                    revision_number: revision_number - 1,
+                },
+            )
+            .await,
+            PageRevisionService::get_latest(ctx, site_id, page_id).await,
+        );
+        let target_revision = target_revision.or_raise(make_error)?;
+        let previous_revision = previous_revision.or_raise(make_error)?;
+        let last_revision = last_revision.or_raise(make_error)?;
+        check_last_revision(Some(&last_revision), latest_revision_id, last_revision_id)
+            .or_raise(make_error)?;
+
+        let undo_conflict = |field: &str| {
+            Error::new(
+                format!("revision {revision_number} cannot be undone cleanly: {field}"),
+                ErrorType::PageUndoConflict,
+            )
+        };
+        for field in ["wikitext", "title", "alt_title", "tags", "slug"] {
+            if target_revision.hidden.iter().any(|hidden| hidden == field)
+                || previous_revision
+                    .hidden
+                    .iter()
+                    .any(|hidden| hidden == field)
+                || last_revision.hidden.iter().any(|hidden| hidden == field)
+            {
+                bail!(undo_conflict(field));
+            }
+        }
+        if target_revision.slug != previous_revision.slug {
+            bail!(undo_conflict("slug changes are not reversible by undo"));
+        }
+        if target_revision
+            .changes
+            .iter()
+            .any(|change| change == "parent")
+        {
+            bail!(undo_conflict("parent changes are not reversible by undo"));
+        }
+
+        let target_wikitext = TextService::get(ctx, &target_revision.wikitext_hash)
+            .await
+            .or_raise(make_error)?;
+        let previous_wikitext = TextService::get(ctx, &previous_revision.wikitext_hash)
+            .await
+            .or_raise(make_error)?;
+        let latest_wikitext = TextService::get(ctx, &last_revision.wikitext_hash)
+            .await
+            .or_raise(make_error)?;
+        let merged_wikitext =
+            match diffy::merge(&target_wikitext, &latest_wikitext, &previous_wikitext) {
+                Ok(wikitext) => wikitext,
+                Err(_) => bail!(undo_conflict("wikitext has conflicting later edits")),
+            };
+        check_page_source_length(&merged_wikitext)?;
+
+        macro_rules! undo_scalar {
+            ($field:ident) => {
+                if target_revision.$field != previous_revision.$field {
+                    if last_revision.$field != target_revision.$field {
+                        bail!(undo_conflict(stringify!($field)));
+                    }
+                    Maybe::Set(previous_revision.$field.clone())
+                } else {
+                    Maybe::Set(last_revision.$field.clone())
+                }
+            };
+        }
+        let title = undo_scalar!(title);
+        let alt_title = undo_scalar!(alt_title);
+        let tags = undo_scalar!(tags);
+
+        let revision_input = CreatePageRevision {
+            user_id,
+            revision_type: PageRevisionType::Undo,
+            comments,
+            body: CreatePageRevisionBody {
+                wikitext: Maybe::Set(merged_wikitext),
+                title,
+                alt_title,
+                tags,
+                slug: Maybe::Unset,
+                parent_changed: false,
+            },
+        };
+        let persisted_revision =
+            PageRevisionService::create(ctx, id, revision_input, last_revision)
+                .await
+                .map_err(|error| {
+                    raise_if_revision_insert_conflict(
+                        error,
+                        last_revision_id,
+                        ErrorType::NotLatestRevisionId,
+                    )
+                })
+                .or_raise(make_error)?;
+        if persisted_revision.is_some() {
+            PageEditLockService::kill_conflicting_live(
+                ctx,
+                page_id,
+                PageEditLockMode::Page,
+                None,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
+        let latest_revision_id = match persisted_revision {
+            Some(ref revision) => ActiveValue::Set(Some(revision.output.revision_id)),
+            None => ActiveValue::NotSet,
+        };
+        let page = page::ActiveModel {
+            page_id: Set(page_id),
+            updated_at: Set(Some(now())),
+            latest_revision_id,
+            ..Default::default()
+        }
+        .update(txn)
+        .await
+        .or_raise(make_error)?;
+        assert_latest_revision(&page);
+        let revision_output = match persisted_revision {
+            Some(revision) => Some(
+                PageRevisionService::apply_followups(ctx, id, revision)
+                    .await
+                    .or_raise(make_error)?,
+            ),
+            None => None,
+        };
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PageUndo {
+                site_id,
+                page_id,
+                user_id,
+                revision_id: revision_output.ref_map(|output| output.revision_id),
+                revision_number,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
         Ok(revision_output)
     }
 

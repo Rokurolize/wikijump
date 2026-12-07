@@ -48,7 +48,7 @@ use crate::services::page::{
     GetPageSlug, MovePage, MovePageOutput, PageCreatePermissionOutput,
     PageDeletePermissionOutput, PageEditPermissionOutput, PageLifecycleIdentity,
     PageMovePermissionOutput, RestorePage, RestorePageOutput, RollbackPage,
-    SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme,
+    SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageTheme, UndoPage,
 };
 use crate::services::page_draft::{
     PageDraftContent, PageDraftIdentity, PageDraftService, SavePageDraft,
@@ -1785,6 +1785,36 @@ pub async fn page_rollback(
     PageService::rollback(ctx, input)
         .await
         .or_raise(|| Error::new("failed to rollback page", ErrorType::Page))
+}
+
+pub async fn page_undo(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Option<EditPageOutput>> {
+    let input: UndoPage = parse!(params, Page);
+    let actor_user_id = require_authenticated_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new("failed to authenticate page undo actor", ErrorType::Page)
+        })?;
+    ensure_page_edit_permission_and_log_denial(
+        ctx,
+        input.site_id,
+        input.page.clone(),
+        actor_user_id,
+        input.ip_address,
+        "undo",
+    )
+    .await
+    .or_raise(|| Error::new("failed to check page undo permission", ErrorType::Page))?;
+    check_page_edit_rate_limit(ctx, actor_user_id).await?;
+
+    let output = PageService::undo(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to undo page revision", ErrorType::Page))?;
+    if output.is_some() {
+        record_page_edit(ctx, actor_user_id).await?;
+    }
+    Ok(output)
 }
 
 pub async fn page_set_layout(
