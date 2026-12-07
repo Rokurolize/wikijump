@@ -11,6 +11,7 @@ use super::{
 use crate::services::render::compat::preparation::{
     CssModuleEdit, RuntimeCssInsertion, extract_css_modules,
 };
+use ftml::delayed::DelayedError;
 
 #[cfg(test)]
 pub(in crate::services::render) fn seal_list_pages_delayed_output(
@@ -87,6 +88,13 @@ fn seal_non_delayed_list_output(
 
 pub(super) fn seal_list_pages_delayed_output_with_modes(
     params: SealListPagesDelayedOutputParams<'_>,
+) -> Result<(String, Vec<String>)> {
+    seal_list_pages_delayed_output_with_modes_inner(params, true)
+}
+
+fn seal_list_pages_delayed_output_with_modes_inner(
+    params: SealListPagesDelayedOutputParams<'_>,
+    allow_legacy_generated_projection: bool,
 ) -> Result<(String, Vec<String>)> {
     let SealListPagesDelayedOutputParams {
         mut output,
@@ -183,6 +191,9 @@ pub(super) fn seal_list_pages_delayed_output_with_modes(
         seal_non_delayed_list_output(&output, page_info, &list_settings, page_existence)
     } else {
         let generated_capacity = delayed_occurrences.len();
+        let legacy_projection_source = (allow_legacy_generated_projection
+            && !delayed_occurrences.is_empty())
+        .then(|| (delayed_occurrences.clone(), runtime_text_ranges.clone()));
         let mut occurrences = delayed_occurrences
             .into_iter()
             .map(|(range, value)| {
@@ -266,12 +277,65 @@ pub(super) fn seal_list_pages_delayed_output_with_modes(
                 ErrorType::Render,
             )
         })?;
-        let bound = delayed_tree.bind(&bindings).map_err(|error| {
-            Error::new(
-                format!("failed to bind typed ListPages stream: {error}"),
-                ErrorType::Render,
-            )
-        })?;
+        let bound = match delayed_tree.bind(&bindings) {
+            Ok(bound) => bound,
+            Err(error @ DelayedError::UnresolvedGeneratedOwner) => {
+                let Some((generated, runtime_text_ranges)) = legacy_projection_source
+                else {
+                    return Err(Error::new(
+                        format!("failed to bind typed ListPages stream: {error}"),
+                        ErrorType::Render,
+                    )
+                    .into());
+                };
+                let Some((projected_output, projected_runtime_text_ranges)) =
+                    project_generated_values_to_legacy_source(
+                        &output,
+                        &generated,
+                        &runtime_text_ranges,
+                    )
+                else {
+                    return Err(Error::new(
+                        "failed to project unowned ListPages values to legacy source",
+                        ErrorType::Render,
+                    )
+                    .into());
+                };
+                warn!(
+                    "ListPages output for {}/{} kept {} generated value(s) in a \
+                     legacy text owner instead of a typed element owner",
+                    page_info.site,
+                    page_info.page,
+                    generated.len(),
+                );
+                let (body, projected_styles) =
+                    seal_list_pages_delayed_output_with_modes_inner(
+                        SealListPagesDelayedOutputParams {
+                            output: projected_output,
+                            delayed_occurrences: Vec::new(),
+                            runtime_text_ranges: projected_runtime_text_ranges,
+                            delayed_html_fragments,
+                            page_info,
+                            settings,
+                            compat_html,
+                            block_output,
+                            list_pages_inline,
+                            page_existence,
+                        },
+                        false,
+                    )?;
+                let mut styles = std::mem::take(&mut extracted_styles);
+                styles.extend(projected_styles);
+                return Ok((body, styles));
+            }
+            Err(error) => {
+                return Err(Error::new(
+                    format!("failed to bind typed ListPages stream: {error}"),
+                    ErrorType::Render,
+                )
+                .into());
+            }
+        };
         let sealed = match page_existence {
             Some(page_existence) => bound.render_html_with_page_existence(
                 page_info,
@@ -328,6 +392,88 @@ pub(super) fn seal_list_pages_delayed_output_with_modes(
         compat_html.push_html(sealed_body)
     };
     Ok((sealed_html, extracted_styles))
+}
+
+/// Projects every generated ListPages value to the legacy Wikidot source text
+/// the renderer substituted before typed delayed slots existed, remapping the
+/// surviving runtime-text ranges onto the projected source.
+///
+/// The typed delayed schema can only own a generated value inside an element
+/// list, but Wikidot's extra-bracket single-link recovery rebuilds a
+/// `[[[scheme:...|...]]]` triple link followed by another bracketed link into
+/// one direct link whose label is raw source text, and a triple-link label
+/// never owns a generated token. Sealing such an output reports
+/// `UnresolvedGeneratedOwner`; rebuilding the generated ranges as their legacy
+/// source text reproduces what live Wikidot renders, because live substitutes
+/// the value source before parsing and so also keeps that source as label
+/// text, instead of failing the whole page render.
+fn project_generated_values_to_legacy_source(
+    output: &str,
+    generated: &[(std::ops::Range<usize>, GeneratedValue<'static>)],
+    runtime_text_ranges: &[ListPagesRuntimeTextRange],
+) -> Option<(String, Vec<ListPagesRuntimeTextRange>)> {
+    let mut projected = String::with_capacity(output.len());
+    let mut cursor = 0usize;
+    let mut shifts: Vec<(usize, isize)> = Vec::with_capacity(generated.len());
+    for (range, value) in generated {
+        if range.start < cursor || range.end > output.len() {
+            return None;
+        }
+        projected.push_str(&output[cursor..range.start]);
+        projected.push_str(&generated_legacy_source(value));
+        shifts.push((range.end, projected.len() as isize - range.end as isize));
+        cursor = range.end;
+    }
+    projected.push_str(&output[cursor..]);
+
+    let remap = |position: usize| -> Option<usize> {
+        let mut delta = 0isize;
+        for (old_end, cumulative) in &shifts {
+            if *old_end > position {
+                break;
+            }
+            delta = *cumulative;
+        }
+        usize::try_from(position as isize + delta).ok()
+    };
+    let mut remapped = Vec::with_capacity(runtime_text_ranges.len());
+    for text_range in runtime_text_ranges {
+        remapped.push(ListPagesRuntimeTextRange {
+            source_range: remap(text_range.source_range.start)?
+                ..remap(text_range.source_range.end)?,
+            origin: text_range.origin,
+        });
+    }
+
+    Some((projected, remapped))
+}
+
+/// The Wikidot source text a generated value substitutes to before FTML sees
+/// it, matching the legacy projection FTML applies to recovered owners.
+fn generated_legacy_source(value: &GeneratedValue<'_>) -> String {
+    match value {
+        GeneratedValue::PageLink { page, label } => {
+            let mut target = String::new();
+            if let Some(site) = page.site() {
+                target.push(':');
+                target.push_str(site);
+                target.push(':');
+            }
+            target.push_str(page.page());
+            if let Some(extra) = page.extra() {
+                target.push_str(extra);
+            }
+            format!("[[[{target} | {}]]]", label.replace(['[', ']'], ""))
+        }
+        GeneratedValue::TagLinks { tags, separator } => tags
+            .iter()
+            .map(|tag| {
+                let tag = tag.tag.replace(['[', ']'], "");
+                format!("[/system:page-tags/tag/{tag} {tag}]")
+            })
+            .collect::<Vec<_>>()
+            .join(separator.as_ref()),
+    }
 }
 
 /// Remaps delayed occurrence and runtime-text ranges in place after CSS
