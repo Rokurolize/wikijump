@@ -6,6 +6,7 @@
   import {
     isMirrorFileInventoryReadOnly,
     sortFilesWikidot,
+    wikidotFileDownloadUrl,
     wikidotFileSize,
     wikidotFileTotals,
     wikidotFileTypeDescription,
@@ -215,6 +216,11 @@
         <tbody>
           {#each wikidotFiles as file (file.file_id)}
             {@const fileUrl = `//${data.site_file_domain}/-/file/${data.page?.slug}/${file.name}`}
+            {@const downloadUrl = wikidotFileDownloadUrl(
+              data.site_file_domain,
+              data.page?.slug,
+              file.name
+            )}
             <tr id="file-row-{file.file_id}">
               <td>
                 <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- protocol-relative file-domain URL, not a route -->
@@ -278,6 +284,10 @@
                   >
                     {localized("wiki-page-file-list.history", "History")}
                   </button>
+                  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- protocol-relative file-domain URL, not a route -->
+                  <a class="btn btn-default btn-sm btn-small" href={downloadUrl}>
+                    {localized("download", "Download")}
+                  </a>
                 </td>
               </tr>
             {/if}
@@ -305,6 +315,11 @@
           <div class="file-attribute action"></div>
         </div>
         {#each [...fileMap].sort((a, b) => b[0] - a[0]) as [id, file] (id)}
+          {@const downloadUrl = wikidotFileDownloadUrl(
+            data.site_file_domain,
+            data.page?.slug,
+            file.name
+          )}
           <div class="file-row" data-id={id}>
             <div class="file-attribute file-name">
               <a
@@ -331,6 +346,10 @@
               {file.size}
             </div>
             <div class="file-attribute action">
+              <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- protocol-relative file-domain URL, not a route -->
+              <a class="action-button download-file clickable" href={downloadUrl}>
+                {data.internationalization?.download}
+              </a>
               {#if wikidot}
                 {#if file.revision_type === "delete"}
                   <!-- svelte-ignore a11y_invalid_attribute -->

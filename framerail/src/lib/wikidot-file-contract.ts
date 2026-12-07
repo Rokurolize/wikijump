@@ -37,6 +37,13 @@ export const sortFilesWikidot = <T>(files: readonly T[] | null | undefined): T[]
     return left < right ? -1 : 1
   })
 
+export const wikidotFileDownloadUrl = (
+  siteFileDomain: string,
+  pageSlug: string | null | undefined,
+  fileName: string
+): string =>
+  `//${siteFileDomain}/-/download/${pageSlug ?? ""}/${encodeURIComponent(fileName)}`
+
 export const isMirrorFileInventoryReadOnly = (
   page: { from_wikidot?: unknown } | null | undefined,
   site: { from_wikidot?: unknown } | null | undefined

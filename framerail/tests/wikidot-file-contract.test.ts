@@ -5,6 +5,7 @@ import {
   isMirrorFileInventoryReadOnly,
   sortFilesWikidot,
   wikidotBareMimeType,
+  wikidotFileDownloadUrl,
   wikidotFileSize,
   wikidotFileTotals,
   wikidotFileTypeDescription,
@@ -58,6 +59,33 @@ test("bare MIME strips the analysis cache suffix for display", () => {
   assert.equal(wikidotBareMimeType("image/png"), "image/png")
   assert.equal(wikidotBareMimeType(undefined), "")
   assert.equal(wikidotBareMimeType(""), "")
+})
+
+test("download URLs target the WWS attachment route with an encoded file name", () => {
+  assert.equal(
+    wikidotFileDownloadUrl("scp-wiki.wdfiles.com", "scp-173", "photo.png"),
+    "//scp-wiki.wdfiles.com/-/download/scp-173/photo.png"
+  )
+  assert.equal(
+    wikidotFileDownloadUrl(
+      "scp-wiki.wdfiles.com",
+      "component:betterfootnotes",
+      "my file (1)#?.png"
+    ),
+    "//scp-wiki.wdfiles.com/-/download/component:betterfootnotes/my%20file%20(1)%23%3F.png"
+  )
+  assert.equal(
+    wikidotFileDownloadUrl(
+      "scp-jp.wjfiles.localhost",
+      "scp-173-jp",
+      "日本語 ファイル.txt"
+    ),
+    "//scp-jp.wjfiles.localhost/-/download/scp-173-jp/%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%95%E3%82%A1%E3%82%A4%E3%83%AB.txt"
+  )
+  assert.equal(
+    wikidotFileDownloadUrl("files.example.com", undefined, "a+b&c=d.txt"),
+    "//files.example.com/-/download//a%2Bb%26c%3Dd.txt"
+  )
 })
 
 test("files sort case-insensitively by name like the frozen list", () => {
