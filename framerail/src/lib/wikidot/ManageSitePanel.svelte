@@ -25,7 +25,7 @@
   `manage_site_takeover`; this component is the admin-panel shell.
 -->
 {@html '<a name="page-top"></a>'}
-<div id="header" class="navbar navbar-fixed-top" data-sveltekit-preload-code="hover">
+<div id="header" class="navbar navbar-fixed-top">
   <div class="navbar-inner">
     <div class="container">
       <div class="pull-left wikidot-logo hidden-phone">

@@ -29,7 +29,6 @@
 
 <div
   id="skrollr-body"
-  data-sveltekit-preload-code="hover"
   class:user-color-scheme-light={userColorScheme === "light"}
   class:user-color-scheme-dark={userColorScheme === "dark"}
   class:user-font-open-dyslexic={userFontPreference === "open-dyslexic"}
