@@ -606,6 +606,28 @@ async fn restricted_source_cannot_be_included_and_becomes_includable_after_unres
         "the include should render Wikidot's missing-include message: {compiled_body_html}"
     );
 
+    let host_admin = article_view(
+        &mut runner,
+        &fixture,
+        &fixture.include_host_slug,
+        Some(&fixture.admin_token),
+    )
+    .await;
+    let GetPageViewOutput::Found {
+        compiled_body_html, ..
+    } = &host_admin
+    else {
+        panic!("expected a found include host view");
+    };
+    assert!(
+        !compiled_body_html.contains("RESTRICTED-SOURCE-SENTINEL"),
+        "a restricted source must not be included even for page-lock bypass holders: {compiled_body_html}"
+    );
+    assert!(
+        compiled_body_html.contains("Included page"),
+        "the include refusal does not depend on the viewer's permissions: {compiled_body_html}"
+    );
+
     set_restrictions(&runner, &fixture, false, false).await;
 
     let host_restored = article_view(

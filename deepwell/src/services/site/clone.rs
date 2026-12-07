@@ -45,6 +45,7 @@ use crate::models::role_permission::{self, Entity as RolePermission};
 use crate::models::site::{self, Entity as Site};
 use crate::models::site_icon::{self, Entity as SiteIcon};
 use crate::services::ServiceContext;
+use crate::services::permission::PermissionService;
 use crate::services::relation::{
     CreateSiteMember, RelationService, SiteMemberAccepted, SiteMemberData,
 };
@@ -201,6 +202,9 @@ impl SiteCloneService {
             return Err(Error::new("cannot clone a deleted site", ErrorType::Site).into());
         }
 
+        Self::ensure_actor_may_clone_restricted_pages(ctx, source_site_id, actor_user_id)
+            .await?;
+
         let layout = source.layout.as_deref().map(|value| {
             Layout::from_str(value).expect("Invalid layout value found in database")
         });
@@ -345,6 +349,77 @@ impl SiteCloneService {
             revision_count,
             file_count,
         })
+    }
+
+    /// A clone copies every page's wikitext and whole revision history into a
+    /// site the caller administers, so the caller's source and history access
+    /// must be checked against each restricted source page before anything is
+    /// copied. Cloning a site that contains a source- or history-restricted
+    /// page the caller cannot bypass is refused; the caller's control over the
+    /// clone's permissions cannot make the copied content readable otherwise.
+    async fn ensure_actor_may_clone_restricted_pages(
+        ctx: &ServiceContext<'_>,
+        source_site_id: i64,
+        actor_user_id: i64,
+    ) -> Result<()> {
+        let make_error = || {
+            Error::new(
+                "failed to check restricted pages before cloning",
+                ErrorType::Site,
+            )
+        };
+
+        let restricted_pages = Page::find()
+            .filter(page::Column::SiteId.eq(source_site_id))
+            .filter(
+                Condition::any()
+                    .add(page::Column::SourceRestricted.eq(true))
+                    .add(page::Column::HistoryRestricted.eq(true)),
+            )
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+
+        for page in restricted_pages {
+            if page.source_restricted
+                && !PermissionService::check_user_can_view_page_source(
+                    ctx,
+                    Some(actor_user_id),
+                    &page,
+                )
+                .await
+                .or_raise(make_error)?
+            {
+                return Err(Error::new(
+                    format!(
+                        "cannot clone site ID {source_site_id}: page ID {} has restricted source the actor cannot access",
+                        page.page_id,
+                    ),
+                    ErrorType::PermissionDenied,
+                )
+                .into());
+            }
+            if page.history_restricted
+                && !PermissionService::check_user_can_view_page_history(
+                    ctx,
+                    Some(actor_user_id),
+                    &page,
+                )
+                .await
+                .or_raise(make_error)?
+            {
+                return Err(Error::new(
+                    format!(
+                        "cannot clone site ID {source_site_id}: page ID {} has restricted history the actor cannot access",
+                        page.page_id,
+                    ),
+                    ErrorType::PermissionDenied,
+                )
+                .into());
+            }
+        }
+
+        Ok(())
     }
 
     async fn clone_categories(
