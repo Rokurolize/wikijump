@@ -536,6 +536,80 @@ test("persistent cache instances fail closed when one request identity resolves 
   assert.equal(reloaded.get(url)?.body.toString(), "first");
 });
 
+test("response cache keys unify literal and percent-encoded spellings of one resource", async (t) => {
+  const encoded = "https://scptestwiki.wdfiles.com/local--files/sigma%3Alol/ecw.png";
+  const literal = "https://scptestwiki.wdfiles.com/local--files/sigma:lol/ecw.png";
+
+  await t.test("a retained percent-encoded spelling answers the literal lookup", () => {
+    const responseCache = createBrowserResponseCache({evidenceReplay: true});
+    assert.equal(responseCache.store(encoded, {status: 200, headers: {"content-type": "image/png"}, body: Buffer.from("retained-image")}), true);
+    assert.equal(responseCache.get(literal)?.body.toString(), "retained-image");
+  });
+
+  await t.test("a retained literal spelling answers the percent-encoded lookup", () => {
+    const responseCache = createBrowserResponseCache({evidenceReplay: true});
+    assert.equal(responseCache.store(literal, {status: 200, headers: {"content-type": "image/png"}, body: Buffer.from("retained-image")}), true);
+    assert.equal(responseCache.get(encoded)?.body.toString(), "retained-image");
+  });
+
+  await t.test("host identity still separates otherwise equivalent spellings", () => {
+    const responseCache = createBrowserResponseCache({evidenceReplay: true});
+    assert.equal(responseCache.store(encoded, {status: 200, headers: {"content-type": "image/png"}, body: Buffer.from("retained-image")}), true);
+    assert.equal(responseCache.get("https://scp-wiki.wdfiles.com/local--files/sigma:lol/ecw.png"), null);
+  });
+
+  await t.test("semantic percent-encodings remain distinct keys", () => {
+    for (const [stored, other] of [
+      ["https://cdn.example.test/a%2Fb/image.png", "https://cdn.example.test/a/b/image.png"],
+      ["https://cdn.example.test/a%3Fb/image.png", "https://cdn.example.test/a?b/image.png"],
+      ["https://cdn.example.test/a%23b/image.png", "https://cdn.example.test/a#b/image.png"],
+      ["https://cdn.example.test/image.png?name=a%20b", "https://cdn.example.test/image.png?name=a+b"],
+    ]) {
+      const responseCache = createBrowserResponseCache({evidenceReplay: true});
+      assert.equal(responseCache.store(stored, {status: 200, headers: {"content-type": "image/png"}, body: Buffer.from("retained-image")}), true);
+      assert.equal(responseCache.get(other), null, `${stored} must not answer ${other}`);
+    }
+  });
+});
+
+test("loading a retained manifest merges equivalent key spellings of one resource", async (t) => {
+  const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-encoded-spellings-"));
+  t.after(() => fs.rm(cacheDir, {recursive: true, force: true}));
+  const identity = "candidate-evidence:encoded-spellings";
+  const manifestPath = path.join(cacheDir, "manifest.json");
+  const manifest = (entries) => JSON.stringify({
+    schema: "wikijump_full_parity.browser_response_cache_store.v1",
+    identity,
+    entries,
+  });
+  const entry = (key, body, date) => ({
+    key,
+    status: 200,
+    headers: {"content-type": "text/css", date},
+    body_base64: Buffer.from(body).toString("base64"),
+  });
+  const encoded = "https://scp-wiki.wdfiles.com/local--files/component%3Atheme/x.css";
+  const literal = "https://scp-wiki.wdfiles.com/local--files/component:theme/x.css";
+  const options = {persistentDir: cacheDir, persistentIdentity: identity, evidenceReplay: true};
+
+  await fs.writeFile(manifestPath, manifest([
+    entry(encoded, "retained-css", "Thu, 19 Nov 2026 07:43:21 GMT"),
+    entry(literal, "retained-css", "Thu, 19 Nov 2026 07:43:25 GMT"),
+  ]), {mode: 0o600});
+  const responseCache = createBrowserResponseCache(options);
+  await responseCache.load();
+  assert.equal(responseCache.snapshot().persistent_entries_loaded, 1);
+  assert.equal(responseCache.get(encoded)?.body.toString(), "retained-css");
+  assert.equal(responseCache.get(literal)?.body.toString(), "retained-css");
+
+  await fs.writeFile(manifestPath, manifest([
+    entry(encoded, "retained-css", "Thu, 19 Nov 2026 07:43:21 GMT"),
+    entry(literal, "different-css", "Thu, 19 Nov 2026 07:43:25 GMT"),
+  ]), {mode: 0o600});
+  const conflicting = createBrowserResponseCache(options);
+  await assert.rejects(conflicting.load(), /conflicts with persisted evidence/u);
+});
+
 test("concurrent candidate cache misses abort without external fetch or evidence write", async () => {
   const gate = createBrowserRequestGate({intervalMs: 0});
   const responseCache = createBrowserResponseCache({evidenceReplay: true});

@@ -52,13 +52,59 @@ function canonicalAvatarResponseCacheKey(value) {
     .replace(/\?timestamp=[^&]*$/u, "");
 }
 
+const UNRESERVED_PERCENT_CHARACTER = /^[A-Za-z0-9\-._~]$/u;
+const PATH_PERCENT_CHARACTER = /^[A-Za-z0-9\-._~:]$/u;
+
+/**
+ * Canonicalize the percent-encoding spelling of a URL without changing which
+ * resource it names.
+ *
+ * Wikidot's retained evidence records `sigma%3Alol` where the candidate asks
+ * for `sigma:lol`; both name the same file, so an exact-string key misses.
+ * Decoding is limited to characters that cannot end or subdivide the component
+ * they appear in: unreserved characters everywhere, plus `:` inside the path.
+ * `%2F`, `%3F` and `%23` would restructure the URL, and `%20` versus `+`
+ * differs in query semantics, so those escapes stay encoded and distinct.
+ * Remaining escapes are upper-cased because hex digits are case-insensitive.
+ */
+function decodeEquivalentPercentEscapes(component, isDecodable) {
+  return component.replace(/%([0-9A-Fa-f]{2})/gu, (escape, hex) => {
+    const character = String.fromCharCode(Number.parseInt(hex, 16));
+    return isDecodable(character) ? character : `%${hex.toUpperCase()}`;
+  });
+}
+
+function canonicalUrlResponseCacheKey(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return value;
+  }
+  const href = url.href;
+  const authorityIndex = href.indexOf("://");
+  const pathStart = authorityIndex === -1 ? -1 : href.indexOf("/", authorityIndex + 3);
+  if (pathStart === -1) return value;
+  const fragmentIndex = href.indexOf("#", pathStart);
+  const fragment = fragmentIndex === -1 ? "" : href.slice(fragmentIndex);
+  const beforeFragment = fragmentIndex === -1 ? href : href.slice(0, fragmentIndex);
+  const queryIndex = beforeFragment.indexOf("?", pathStart);
+  const query = queryIndex === -1 ? "" : beforeFragment.slice(queryIndex);
+  const pathname = queryIndex === -1 ? beforeFragment : beforeFragment.slice(0, queryIndex);
+  const decodableQueryCharacter = (character) => UNRESERVED_PERCENT_CHARACTER.test(character);
+  return pathname.slice(0, pathStart) +
+    decodeEquivalentPercentEscapes(pathname.slice(pathStart), (character) => PATH_PERCENT_CHARACTER.test(character)) +
+    decodeEquivalentPercentEscapes(query, decodableQueryCharacter) +
+    decodeEquivalentPercentEscapes(fragment, decodableQueryCharacter);
+}
+
 function responseCacheKey(value) {
-  if (!WIKIDOT_AVATAR_PHP_URL.test(value)) return value;
   const marker = "#__wikijump_evidence_request=";
   const markerIndex = value.indexOf(marker);
   const head = markerIndex === -1 ? value : value.slice(0, markerIndex);
   const tail = markerIndex === -1 ? "" : value.slice(markerIndex);
-  return canonicalAvatarResponseCacheKey(head) + tail;
+  if (WIKIDOT_AVATAR_PHP_URL.test(head)) return canonicalAvatarResponseCacheKey(head) + tail;
+  return canonicalUrlResponseCacheKey(head) + tail;
 }
 
 function isWikidotAvatarImageRequest(url, resourceType) {
@@ -509,10 +555,18 @@ export function createBrowserResponseCache({maxEntries = DEFAULT_RESPONSE_CACHE_
     return JSON.stringify(normalize(left.headers)) === JSON.stringify(normalize(right.headers));
   }
 
+  // Canonical response-cache keys can map two retained spellings of one
+  // resource onto one identity. Captures of the same bytes differ in volatile
+  // response headers (`date`, backend ids), so keep the first capture for that
+  // identity; a status or body disagreement is still a hard conflict.
+  function entriesHaveEqualRetainedContent(left, right) {
+    return left.status === right.status && left.body.equals(right.body);
+  }
+
   function mergeRetainedEntry(identity, value, sourcePath) {
     const existing = entries.get(identity);
     if (existing) {
-      if (!entriesEqual(existing, value)) {
+      if (!entriesEqual(existing, value) && !entriesHaveEqualRetainedContent(existing, value)) {
         throw new Error(`browser response cache retained response conflicts with persisted evidence: ${sourcePath}`);
       }
       return false;
@@ -621,7 +675,6 @@ export function createBrowserResponseCache({maxEntries = DEFAULT_RESPONSE_CACHE_
       }
       for (const entry of manifest.entries) {
         const decoded = decodeManifestEntry(entry, persistentPath);
-        if (entries.has(decoded.key)) throw new Error(`browser response cache entry exceeds limits or is duplicated: ${persistentPath}`);
         mergeRetainedEntry(decoded.key, decoded.value, persistentPath);
         if (decoded.canonicalized) mutationGeneration += 1;
       }

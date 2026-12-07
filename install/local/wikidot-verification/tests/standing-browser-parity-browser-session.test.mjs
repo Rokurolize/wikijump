@@ -651,6 +651,7 @@ test("candidate file redirect acquisition leaves a durable no-refetch barrier af
   const handler = handlers.get("https://scp-wiki.wjfiles.localhost:18449/**");
   const localUrl = "https://scp-wiki.wjfiles.localhost/local--files/theme%3Abasalt/logo.svg";
   const targetUrl = "https://scp-wiki.wdfiles.com/local--files/theme%3Abasalt/logo.svg";
+  const canonicalTargetUrl = "https://scp-wiki.wdfiles.com/local--files/theme:basalt/logo.svg";
   const redirect = {status: () => 302, headers: () => ({location: targetUrl})};
   let targetFetches = 0;
   const makeRoute = () => ({
@@ -679,7 +680,7 @@ test("candidate file redirect acquisition leaves a durable no-refetch barrier af
   assert.equal(externalAdmissions, 1);
   assert.equal(responseCache.snapshot().acquisition_barriers, 1);
   const manifest = JSON.parse(await fs.readFile(path.join(cacheDir, "manifest.json"), "utf8"));
-  assert.deepEqual(manifest.acquisition_barriers, [targetUrl]);
+  assert.deepEqual(manifest.acquisition_barriers, [canonicalTargetUrl]);
 });
 
 test("candidate file public redirects never replay anonymous target evidence for credential-bearing requests", async () => {
