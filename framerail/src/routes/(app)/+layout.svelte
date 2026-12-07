@@ -430,237 +430,231 @@
 {#if isPrinterFriendlyView}
   {@render children?.()}
 {:else if manageSiteTakeover}
-  <div data-sveltekit-preload-code="hover" style="display: contents">
-    <ManageSitePanel
-      siteName={viewData?.site?.name ?? ""}
-      body={viewData?.compiled_body_html ?? ""}
-      loginLabels={wikidotLoginLabels}
-      accountLabels={wikidotAccountLabels}
-      sessionUserName={wikidotSessionUserName}
-    />
-  </div>
+  <ManageSitePanel
+    siteName={viewData?.site?.name ?? ""}
+    body={viewData?.compiled_body_html ?? ""}
+    loginLabels={wikidotLoginLabels}
+    accountLabels={wikidotAccountLabels}
+    sessionUserName={wikidotSessionUserName}
+  />
 {:else if currentLayout === Layout.WIKIDOT}
-  <div data-sveltekit-preload-code="hover" style="display: contents">
-    {#if showTopToolbar}
-      <div id="navi-bar">
-        <a href="http://www.wikidot.com"><span>Wikidot.com</span></a>
-        <div class="new-site">
-          <form action="http://www.wikidot.com/new-site" method="get">
-            <input
-              name="address"
-              class="text empty"
-              type="text"
-              value="site-name"
-            />.wikidot.com
-          </form>
-        </div>
-        <div class="action-buttons">
-          <span>Edit</span>
-          <span>History</span>
-          <span>Tags</span>
-          <span>Source</span>
-        </div>
-        <a class="random-site" href={resolve("random-site.php")}>Explore »</a>
+  {#if showTopToolbar}
+    <div id="navi-bar">
+      <a href="http://www.wikidot.com"><span>Wikidot.com</span></a>
+      <div class="new-site">
+        <form action="http://www.wikidot.com/new-site" method="get">
+          <input
+            name="address"
+            class="text empty"
+            type="text"
+            value="site-name"
+          />.wikidot.com
+        </form>
       </div>
-      <div id="navi-bar-shadow">&nbsp;</div>
-    {/if}
-    <Wikidot
-      {userColorScheme}
-      {userFontPreference}
-      showCloseMenu={!sideBarHasOwnCloseMenu}
-      footerStyle={isImportedWikidotLayout ? WIKIDOT_FOOTER_STYLE : undefined}
-      footerLocale={wikidotLocale}
-      footerAnonymous={!viewData?.user_session}
-    >
-      {#snippet header()}
-        <h1>
-          <a class="active" href={resolve("/(app)")}><span>{wikidotSiteTitle}</span></a>
-        </h1>
-        {#if wikidotSiteTagline}
-          <h2>
-            <span>{wikidotSiteTagline}</span>
-          </h2>
-        {/if}
-        {@html WIKIDOT_SEARCH_CHROME_HTML}
-        {#if useSandboxWikidotChrome && wikidotSessionUserName}
-          <div class="login-status">
-            <div class="btn-group logged-in">
-              <button
-                style:opacity={1}
-                class="btn disabled user-karma-level-5"
-                type="button"
-              >
-                <span class="printuser">{wikidotSessionUserName}</span>
-              </button>
-              {#if viewData?.user_session}
-                <ChromeLocaleSwitcher
-                  userLocales={chromeLocaleUserLocales}
-                  resolvedLocales={chromeLocaleResolvedLocales}
-                  returnTo={chromeLocaleReturnTo}
-                  catalogue={chromeLocaleCatalogue}
-                />
-              {/if}
-            </div>
-          </div>
-        {/if}
-      {/snippet}
-
-      {#snippet topBar()}
-        {#if useSandboxWikidotChrome}
-          <a class="navbar-brand" href={resolve("/(app)")}>Home</a>
-        {/if}
-        {@html viewData?.compiled_top_bar_html ?? ""}
-      {/snippet}
-
-      {#snippet loginStatus()}
-        {#if !useSandboxWikidotChrome && wikidotSessionUserName}
-          <div id="login-status">
-            <ChromeLocaleSwitcher
-              userLocales={chromeLocaleUserLocales}
-              resolvedLocales={chromeLocaleResolvedLocales}
-              returnTo={chromeLocaleReturnTo}
-              catalogue={chromeLocaleCatalogue}
-            />
-            <a id="my-account" href={resolve("-/user")}>{wikidotSessionUserName}</a>
-            <span class="printuser">{wikidotSessionUserName}</span>
-            <!-- svelte-ignore a11y_invalid_attribute -- Wikidot-compatible legacy account toggle -->
-            <a id="account-topbutton" href="javascript:;">&#9660;</a>
-            <div id="account-options">
-              <ul>
-                <li>
-                  <a href={resolve("-/user")}>{wikidotAccountLabels.myAccount}</a>
-                </li>
-                <li>
-                  <a href={resolve("-/settings")}>{wikidotAccountLabels.settings}</a>
-                </li>
-                <li>
-                  <a href={resolve("-/logout")}>{wikidotAccountLabels.signOut}</a>
-                </li>
-              </ul>
-            </div>
-          </div>
-        {:else if !useSandboxWikidotChrome && !viewData?.user_session}
-          <div id="login-status">
-            <a class="login-status-create-account btn" href={resolve("-/register")}>
-              {wikidotLoginLabels.createAccount}
-            </a>
-            <span>{wikidotLoginLabels.or}</span>
-            <a
-              class="login-status-sign-in btn btn-primary"
-              href={resolve("-/login")}
-              onclick={isImportedWikidotLayout ? openWikidotSignIn : undefined}
+      <div class="action-buttons">
+        <span>Edit</span>
+        <span>History</span>
+        <span>Tags</span>
+        <span>Source</span>
+      </div>
+      <a class="random-site" href={resolve("random-site.php")}>Explore »</a>
+    </div>
+    <div id="navi-bar-shadow">&nbsp;</div>
+  {/if}
+  <Wikidot
+    {userColorScheme}
+    {userFontPreference}
+    showCloseMenu={!sideBarHasOwnCloseMenu}
+    footerStyle={isImportedWikidotLayout ? WIKIDOT_FOOTER_STYLE : undefined}
+    footerLocale={wikidotLocale}
+    footerAnonymous={!viewData?.user_session}
+  >
+    {#snippet header()}
+      <h1>
+        <a class="active" href={resolve("/(app)")}><span>{wikidotSiteTitle}</span></a>
+      </h1>
+      {#if wikidotSiteTagline}
+        <h2>
+          <span>{wikidotSiteTagline}</span>
+        </h2>
+      {/if}
+      {@html WIKIDOT_SEARCH_CHROME_HTML}
+      {#if useSandboxWikidotChrome && wikidotSessionUserName}
+        <div class="login-status">
+          <div class="btn-group logged-in">
+            <button
+              style:opacity={1}
+              class="btn disabled user-karma-level-5"
+              type="button"
             >
-              {wikidotLoginLabels.signIn}
-            </a>
-            {#if isImportedWikidotLayout}
-              <WikidotLoginDialog
-                open={wikidotSignInOpen}
-                onclose={() => (wikidotSignInOpen = false)}
+              <span class="printuser">{wikidotSessionUserName}</span>
+            </button>
+            {#if viewData?.user_session}
+              <ChromeLocaleSwitcher
+                userLocales={chromeLocaleUserLocales}
+                resolvedLocales={chromeLocaleResolvedLocales}
+                returnTo={chromeLocaleReturnTo}
+                catalogue={chromeLocaleCatalogue}
               />
             {/if}
           </div>
-        {/if}
-      {/snippet}
+        </div>
+      {/if}
+    {/snippet}
 
-      {#snippet sideBar()}
-        {@html viewData?.compiled_side_bar_html ?? ""}
-      {/snippet}
+    {#snippet topBar()}
+      {#if useSandboxWikidotChrome}
+        <a class="navbar-brand" href={resolve("/(app)")}>Home</a>
+      {/if}
+      {@html viewData?.compiled_top_bar_html ?? ""}
+    {/snippet}
 
-      {#snippet content()}
-        {@render children?.()}
-      {/snippet}
-
-      {#snippet footer()}
-        {#if isImportedWikidotLayout}
-          <!--
-          Wikidot destinations are absolute platform URLs or inert
-          `javascript:;` controls, emitted verbatim in the standard
-          template's markup rather than through `resolve`, which only
-          accepts internal pathnames.
-        -->
-          {@html wikidotFooterHtml}
-        {:else}
-          <!--
-          The same instance-level destinations as the native footer, in this
-          layout's Docs | Terms | Privacy | Security order. They never resolve
-          against the viewed wiki.
-        -->
-          <div class="options">
-            {#each SIGMA_FOOTER_ORDER as key, index (key)}
-              {#if index > 0}|{/if}
-              <a href={nativeFooterHref(key)} rel="external">
-                {viewData?.internationalization?.[key]}
-              </a>
-            {/each}
-          </div>
-          <div class="footer-powered-by">
-            {viewData?.internationalization?.["footer-powered-by"]}
-          </div>
-        {/if}
-      {/snippet}
-      {#snippet license()}
-        {#if useWikidotLicenseHtml}
-          {@html wikidotLicenseHtml}
-        {:else}
-          {@html viewData?.internationalization?.["footer-license-unless"] ?? ""}
-        {/if}
-      {/snippet}
-      {#snippet bottomToolbar()}
-        {#if showBottomToolbar}
-          <WikidotBottomToolbar sites={promotedSites} />
-        {/if}
-      {/snippet}
-    </Wikidot>
-    {#if isImportedWikidotLayout}
-      {@html buildWikidotHovertipContainersHtml(wikidotLocale)}
-    {/if}
-  </div>
-{:else}
-  <div data-sveltekit-preload-code="hover" style="display: contents">
-    <SigmaEsque {userColorScheme} {userFontPreference}>
-      {#snippet header()}
-        <h1 class="header-wordmark">Wikijump</h1>
-      {/snippet}
-
-      {#snippet topBar()}
-        {#if viewData?.user_session}
+    {#snippet loginStatus()}
+      {#if !useSandboxWikidotChrome && wikidotSessionUserName}
+        <div id="login-status">
           <ChromeLocaleSwitcher
             userLocales={chromeLocaleUserLocales}
             resolvedLocales={chromeLocaleResolvedLocales}
             returnTo={chromeLocaleReturnTo}
             catalogue={chromeLocaleCatalogue}
           />
-        {/if}
-        {@html viewData?.compiled_top_bar_html ?? ""}
-      {/snippet}
-
-      {#snippet content()}
-        {@render children?.()}
-      {/snippet}
-
-      {#snippet footer()}
-        <div class="footer-inner">
-          <ul class="footer-items">
-            {#each nativeFooterLinks as link (link.key)}
-              <li class="footer-item">
-                <!--
-                Platform/legal destinations are absolute instance-level URLs.
-                They never resolve against the viewed wiki and never inherit a
-                site origin.
-              -->
-                <a href={link.href} rel="external">
-                  {viewData?.internationalization?.[link.key]}
-                </a>
+          <a id="my-account" href={resolve("-/user")}>{wikidotSessionUserName}</a>
+          <span class="printuser">{wikidotSessionUserName}</span>
+          <!-- svelte-ignore a11y_invalid_attribute -- Wikidot-compatible legacy account toggle -->
+          <a id="account-topbutton" href="javascript:;">&#9660;</a>
+          <div id="account-options">
+            <ul>
+              <li>
+                <a href={resolve("-/user")}>{wikidotAccountLabels.myAccount}</a>
               </li>
-            {/each}
-          </ul>
-          <div class="footer-powered-by">
-            {viewData?.internationalization?.["footer-powered-by"]}
+              <li>
+                <a href={resolve("-/settings")}>{wikidotAccountLabels.settings}</a>
+              </li>
+              <li>
+                <a href={resolve("-/logout")}>{wikidotAccountLabels.signOut}</a>
+              </li>
+            </ul>
           </div>
         </div>
-      {/snippet}
-    </SigmaEsque>
-  </div>
+      {:else if !useSandboxWikidotChrome && !viewData?.user_session}
+        <div id="login-status">
+          <a class="login-status-create-account btn" href={resolve("-/register")}>
+            {wikidotLoginLabels.createAccount}
+          </a>
+          <span>{wikidotLoginLabels.or}</span>
+          <a
+            class="login-status-sign-in btn btn-primary"
+            href={resolve("-/login")}
+            onclick={isImportedWikidotLayout ? openWikidotSignIn : undefined}
+          >
+            {wikidotLoginLabels.signIn}
+          </a>
+          {#if isImportedWikidotLayout}
+            <WikidotLoginDialog
+              open={wikidotSignInOpen}
+              onclose={() => (wikidotSignInOpen = false)}
+            />
+          {/if}
+        </div>
+      {/if}
+    {/snippet}
+
+    {#snippet sideBar()}
+      {@html viewData?.compiled_side_bar_html ?? ""}
+    {/snippet}
+
+    {#snippet content()}
+      {@render children?.()}
+    {/snippet}
+
+    {#snippet footer()}
+      {#if isImportedWikidotLayout}
+        <!--
+        Wikidot destinations are absolute platform URLs or inert
+        `javascript:;` controls, emitted verbatim in the standard
+        template's markup rather than through `resolve`, which only
+        accepts internal pathnames.
+      -->
+        {@html wikidotFooterHtml}
+      {:else}
+        <!--
+        The same instance-level destinations as the native footer, in this
+        layout's Docs | Terms | Privacy | Security order. They never resolve
+        against the viewed wiki.
+      -->
+        <div class="options">
+          {#each SIGMA_FOOTER_ORDER as key, index (key)}
+            {#if index > 0}|{/if}
+            <a href={nativeFooterHref(key)} rel="external">
+              {viewData?.internationalization?.[key]}
+            </a>
+          {/each}
+        </div>
+        <div class="footer-powered-by">
+          {viewData?.internationalization?.["footer-powered-by"]}
+        </div>
+      {/if}
+    {/snippet}
+    {#snippet license()}
+      {#if useWikidotLicenseHtml}
+        {@html wikidotLicenseHtml}
+      {:else}
+        {@html viewData?.internationalization?.["footer-license-unless"] ?? ""}
+      {/if}
+    {/snippet}
+    {#snippet bottomToolbar()}
+      {#if showBottomToolbar}
+        <WikidotBottomToolbar sites={promotedSites} />
+      {/if}
+    {/snippet}
+  </Wikidot>
+  {#if isImportedWikidotLayout}
+    {@html buildWikidotHovertipContainersHtml(wikidotLocale)}
+  {/if}
+{:else}
+  <SigmaEsque {userColorScheme} {userFontPreference}>
+    {#snippet header()}
+      <h1 class="header-wordmark">Wikijump</h1>
+    {/snippet}
+
+    {#snippet topBar()}
+      {#if viewData?.user_session}
+        <ChromeLocaleSwitcher
+          userLocales={chromeLocaleUserLocales}
+          resolvedLocales={chromeLocaleResolvedLocales}
+          returnTo={chromeLocaleReturnTo}
+          catalogue={chromeLocaleCatalogue}
+        />
+      {/if}
+      {@html viewData?.compiled_top_bar_html ?? ""}
+    {/snippet}
+
+    {#snippet content()}
+      {@render children?.()}
+    {/snippet}
+
+    {#snippet footer()}
+      <div class="footer-inner">
+        <ul class="footer-items">
+          {#each nativeFooterLinks as link (link.key)}
+            <li class="footer-item">
+              <!--
+              Platform/legal destinations are absolute instance-level URLs.
+              They never resolve against the viewed wiki and never inherit a
+              site origin.
+            -->
+              <a href={link.href} rel="external">
+                {viewData?.internationalization?.[link.key]}
+              </a>
+            </li>
+          {/each}
+        </ul>
+        <div class="footer-powered-by">
+          {viewData?.internationalization?.["footer-powered-by"]}
+        </div>
+      </div>
+    {/snippet}
+  </SigmaEsque>
 {/if}
 
 <style global lang="scss">

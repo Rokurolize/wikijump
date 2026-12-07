@@ -165,51 +165,49 @@
 
 <div hidden aria-hidden="true">{@html uiSpriteMarkup}</div>
 
-<div data-sveltekit-preload-code="hover" style:display="contents">
-  <SigmaEsque {userColorScheme} {userFontPreference}>
-    {#snippet header()}
-      <h1 class="header-wordmark">Wikijump</h1>
-    {/snippet}
+<SigmaEsque {userColorScheme} {userFontPreference}>
+  {#snippet header()}
+    <h1 class="header-wordmark">Wikijump</h1>
+  {/snippet}
 
-    {#snippet topBar()}
-      {#if viewData?.user_session}
-        <ChromeLocaleSwitcher
-          userLocales={chromeLocaleUserLocales}
-          resolvedLocales={chromeLocaleResolvedLocales}
-          returnTo={chromeLocaleReturnTo}
-          catalogue={chromeLocaleCatalogue}
-        />
-      {/if}
-      {@html viewData?.compiled_top_bar_html ?? ""}
-    {/snippet}
+  {#snippet topBar()}
+    {#if viewData?.user_session}
+      <ChromeLocaleSwitcher
+        userLocales={chromeLocaleUserLocales}
+        resolvedLocales={chromeLocaleResolvedLocales}
+        returnTo={chromeLocaleReturnTo}
+        catalogue={chromeLocaleCatalogue}
+      />
+    {/if}
+    {@html viewData?.compiled_top_bar_html ?? ""}
+  {/snippet}
 
-    {#snippet content()}
-      {@render children?.()}
-    {/snippet}
+  {#snippet content()}
+    {@render children?.()}
+  {/snippet}
 
-    {#snippet footer()}
-      <div class="footer-inner">
-        <ul class="footer-items">
-          {#each nativeFooterLinks as link (link.key)}
-            <li class="footer-item">
-              <!--
-              Platform/legal destinations are absolute instance-level URLs.
-              They never resolve against the viewed wiki and never inherit a
-              site origin.
-            -->
-              <a href={link.href} rel="external">
-                {viewData?.internationalization?.[link.key]}
-              </a>
-            </li>
-          {/each}
-        </ul>
-        <div class="footer-powered-by">
-          {viewData?.internationalization?.["footer-powered-by"]}
-        </div>
+  {#snippet footer()}
+    <div class="footer-inner">
+      <ul class="footer-items">
+        {#each nativeFooterLinks as link (link.key)}
+          <li class="footer-item">
+            <!--
+            Platform/legal destinations are absolute instance-level URLs.
+            They never resolve against the viewed wiki and never inherit a
+            site origin.
+          -->
+            <a href={link.href} rel="external">
+              {viewData?.internationalization?.[link.key]}
+            </a>
+          </li>
+        {/each}
+      </ul>
+      <div class="footer-powered-by">
+        {viewData?.internationalization?.["footer-powered-by"]}
       </div>
-    {/snippet}
-  </SigmaEsque>
-</div>
+    </div>
+  {/snippet}
+</SigmaEsque>
 
 <style global lang="scss">
   @use "../../lib/css/abstracts/variables" as *;
