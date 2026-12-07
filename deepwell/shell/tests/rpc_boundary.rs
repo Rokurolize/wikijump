@@ -336,6 +336,70 @@ async fn production_rpc_binds_local_page_actor_only_to_the_editable_site() {
 }
 
 #[tokio::test]
+async fn production_rpc_rejects_url_page_slugs_before_normalization() {
+    let mut config = Config::integration_testing();
+    config.main_domain_no_dot = "wikijump.localhost".to_owned();
+    let state = build_server_state_without_workers(config, Secrets::load_for_test())
+        .await
+        .expect("URL slug RPC state should build");
+    let (address, handle) =
+        build_server_at(state, SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
+            .await
+            .expect("URL slug RPC server should start");
+    let client = reqwest::Client::new();
+
+    let local_site = rpc_request("site_get", json!({"site": "scpaiueouiuiuiui"})).await;
+    let site_id = local_site["result"]["site_id"]
+        .as_i64()
+        .expect("seeded editable local site should exist");
+    let flattened_slug = "https-scp-wiki-wikidot-com-scp-001";
+
+    let rejected = local_authoring_request(
+        &client,
+        address,
+        site_id,
+        true,
+        1,
+        json!({
+            "site_id": site_id,
+            "wikitext": "URL slug RPC boundary fixture.",
+            "title": "URL slug RPC boundary fixture",
+            "alt_title": null,
+            "tags": [],
+            "slug": "https://scp-wiki.wikidot.com/scp-001",
+            "layout": "wikidot",
+            "revision_comments": "Reject a URL page slug at the RPC boundary",
+            "user_id": -1,
+            "ip_address": "127.0.0.1",
+        }),
+    )
+    .await;
+    assert_eq!(
+        rejected["error"]["code"],
+        ErrorType::PageSlugIsUrl.code(),
+        "a URL slug must fail with the typed error: {rejected}",
+    );
+    assert_eq!(
+        rejected["error"]["message"],
+        ErrorType::PageSlugIsUrl.summary(),
+    );
+
+    let absent = rpc_request(
+        "page_get",
+        json!({"site_id": site_id, "page": flattened_slug}),
+    )
+    .await;
+    assert_eq!(
+        absent["result"],
+        Value::Null,
+        "a rejected URL slug must not create the normalized page: {absent}",
+    );
+
+    handle.stop().expect("URL slug RPC server should stop");
+    handle.stopped().await;
+}
+
+#[tokio::test]
 async fn production_rpc_stack_registers_member_admin_methods() {
     let member_list = rpc_request(
         "member_list",

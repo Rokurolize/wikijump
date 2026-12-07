@@ -214,6 +214,7 @@ pub enum ErrorType {
     SiteSlugEmpty,
 
     PageSlugEmpty,
+    PageSlugIsUrl,
     PageNotDeleted,
     CannotHideLatestRevision,
     NotLatestRevisionId,
@@ -494,6 +495,7 @@ impl ErrorType {
             ErrorType::SiteSlugEmpty => 4200,
 
             ErrorType::PageSlugEmpty => 4300,
+            ErrorType::PageSlugIsUrl => 4306,
             ErrorType::PageNotDeleted => 4301,
             ErrorType::CannotHideLatestRevision => 4302,
             ErrorType::NotLatestRevisionId => 4303,
@@ -759,6 +761,7 @@ impl ErrorType {
             ErrorType::SiteSlugEmpty => "Site slug cannot be empty",
 
             ErrorType::PageSlugEmpty => "Page slug cannot be empty",
+            ErrorType::PageSlugIsUrl => "Page slug cannot be a URL",
             ErrorType::PageNotDeleted => "Cannot restore a non-deleted page",
             ErrorType::CannotHideLatestRevision => {
                 "Cannot hide the wikitext for the latest page revision"
@@ -1180,6 +1183,7 @@ mod tests {
             ),
             (ErrorType::SiteSlugEmpty, 4200),
             (ErrorType::PageSlugEmpty, 4300),
+            (ErrorType::PageSlugIsUrl, 4306),
             (ErrorType::PageNotDeleted, 4301),
             (ErrorType::CannotHideLatestRevision, 4302),
             (ErrorType::NotLatestRevisionId, 4303),
