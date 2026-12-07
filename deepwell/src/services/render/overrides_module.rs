@@ -354,6 +354,22 @@ mod tests {
     }
 
     #[test]
+    fn standalone_overrides_before_quoted_close_keeps_content() {
+        let extraction = extract_metadata_override_modules(
+            "[[module Overrides title=\"Standalone Title\"]]\nVisible paragraph.\n> [[/module]]\nTrailing text.",
+        );
+
+        assert_eq!(
+            extraction.override_title.as_deref(),
+            Some("Standalone Title")
+        );
+        assert_eq!(
+            extraction.wikitext,
+            "\nVisible paragraph.\n> [[/module]]\nTrailing text.",
+        );
+    }
+
+    #[test]
     fn header_module_extracts_and_is_hidden() {
         let extraction = extract_metadata_override_modules(
             "before\n[[module Header main=\"SCP Foundation\" sub=\"Secure, Contain, Protect\"]]\nafter",

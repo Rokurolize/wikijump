@@ -261,6 +261,7 @@ fn find_module_close(
         let position = cursor + offset;
         let end = position + MODULE_CLOSER.len();
         if end <= bytes.len()
+            && (position == 0 || bytes[position - 1] == b'\n')
             && source
                 .get(position..end)
                 .is_some_and(|closer| closer.eq_ignore_ascii_case(MODULE_CLOSER))
@@ -360,6 +361,39 @@ mod tests {
         let blank = tokens("[[module MailForm]]\n\n[[/module]]", &["MailForm"]);
         assert_eq!(blank.len(), 1);
         assert_eq!(blank[0].2, None, "a blank body leaves the closer literal");
+    }
+
+    #[test]
+    fn module_closers_must_start_a_line() {
+        for closer in [
+            "> [[/module]]",
+            "quoted example: [[/module]]",
+            "  [[/module]]",
+        ] {
+            let source = format!("[[module MailForm]]\nBODY\n{closer}\nTAIL");
+            let found = tokens(&source, &["MailForm"]);
+            assert_eq!(found.len(), 1, "{source}");
+            assert_eq!(found[0].2, None, "{source}");
+            assert_eq!(
+                found[0].4,
+                "[[module MailForm]]".len(),
+                "the opener must not own a non-line-start closer: {source}",
+            );
+        }
+    }
+
+    #[test]
+    fn line_start_closers_are_owned_after_crlf() {
+        let found = tokens(
+            "[[module MailForm]]\r\nBODY\r\n[[/module]]\r\nTAIL",
+            &["MailForm"],
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].2.as_deref(), Some("BODY\r\n"));
+        assert_eq!(
+            found[0].4,
+            "[[module MailForm]]\r\nBODY\r\n[[/module]]".len(),
+        );
     }
 
     #[test]
