@@ -300,6 +300,13 @@ pub enum AuditEvent<'a> {
         page_id: i64,
         disabled: bool,
     },
+    PageRestrictionUpdate {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        source_restricted: bool,
+        history_restricted: bool,
+    },
     PageLicenseUpdate {
         user_id: i64,
         site_id: i64,
@@ -1129,6 +1136,32 @@ impl<'a> AuditEvent<'a> {
                 extra_id_2: None,
                 extra_string_1: Some(cow!(if disabled { "disabled" } else { "enabled" })),
                 extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::PageRestrictionUpdate {
+                user_id,
+                site_id,
+                page_id,
+                source_restricted,
+                history_restricted,
+            } => RawAuditEvent {
+                event_type: "page_restriction.update",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: None,
+                extra_id_2: None,
+                extra_string_1: Some(cow!(if source_restricted {
+                    "restricted"
+                } else {
+                    "visible"
+                })),
+                extra_string_2: Some(cow!(if history_restricted {
+                    "restricted"
+                } else {
+                    "visible"
+                })),
                 extra_number: None,
             },
             AuditEvent::PageLicenseUpdate {

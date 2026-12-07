@@ -690,6 +690,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_set_layout", page_set_layout);
     register!("page_set_license", page_set_license);
     register!("page_set_rating_disabled", page_set_rating_disabled);
+    register!("page_set_restrictions", page_set_restrictions);
     register!("page_set_theme", page_set_theme);
 
     // Page edit lock

@@ -43,6 +43,10 @@ pub(super) fn is_reserved_admin_slug(slug: &str) -> bool {
     slug.trim_matches('/').eq_ignore_ascii_case("_admin")
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct GetPageView {
     pub site_id: i64,
@@ -138,6 +142,10 @@ pub enum GetPageViewOutput {
         content_warning_matches: ContentWarningPageMatches,
         #[serde(default)]
         page_lock_status: Option<PageLockStatus>,
+        #[serde(default = "default_true")]
+        can_view_source: bool,
+        #[serde(default = "default_true")]
+        can_view_history: bool,
         #[serde(default)]
         theme_previewer_no_ui: bool,
         #[serde(default)]

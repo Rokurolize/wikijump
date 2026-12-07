@@ -66,6 +66,28 @@ impl PermissionService {
         Self::check_user_can_act_on_page(ctx, user_id, page, Action::View).await
     }
 
+    pub async fn check_user_can_view_page_source(
+        ctx: &ServiceContext<'_>,
+        user_id: Option<i64>,
+        page: &crate::models::page::Model,
+    ) -> Result<bool> {
+        if !page.source_restricted {
+            return Ok(true);
+        }
+        Self::check_user_can_act_on_page(ctx, user_id, page, Action::BypassLock).await
+    }
+
+    pub async fn check_user_can_view_page_history(
+        ctx: &ServiceContext<'_>,
+        user_id: Option<i64>,
+        page: &crate::models::page::Model,
+    ) -> Result<bool> {
+        if !page.history_restricted {
+            return Ok(true);
+        }
+        Self::check_user_can_act_on_page(ctx, user_id, page, Action::BypassLock).await
+    }
+
     /// The canonical per-page permission gate, for any action.
     ///
     /// The reserved `_admin` page is gated on Site/Edit for every action:

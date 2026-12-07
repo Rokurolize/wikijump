@@ -1369,6 +1369,29 @@ export async function pageSetRatingDisabled(
   )
 }
 
+export async function pageSetRestrictions(
+  siteId: number,
+  pageId: number,
+  userId: number,
+  sourceRestricted: boolean,
+  historyRestricted: boolean,
+  userIpAddr: string,
+  reqContext: RequestContext
+): Promise<void> {
+  return client.request(
+    "page_set_restrictions",
+    {
+      site_id: siteId,
+      page_id: pageId,
+      user_id: userId,
+      source_restricted: sourceRestricted,
+      history_restricted: historyRestricted,
+      ip_address: userIpAddr
+    },
+    reqContext
+  )
+}
+
 export interface PageLicense {
   page_id: number
   license: string | null

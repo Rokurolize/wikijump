@@ -68,20 +68,24 @@
   </button>
 </div>
 <div class="action-row other-actions">
-  <button
-    class="action-button button-source clickable"
-    onclick={() => (showSource = true)}
-    type="button"
-  >
-    {data.internationalization?.["wiki-page-view-source"]}
-  </button>
-  <button
-    class="action-button button-history clickable"
-    onclick={() => activatePagePane(PagePane.History)}
-    type="button"
-  >
-    {data.internationalization?.history}
-  </button>
+  {#if !("can_view_source" in data) || data.can_view_source !== false}
+    <button
+      class="action-button button-source clickable"
+      onclick={() => (showSource = true)}
+      type="button"
+    >
+      {data.internationalization?.["wiki-page-view-source"]}
+    </button>
+  {/if}
+  {#if !("can_view_history" in data) || data.can_view_history !== false}
+    <button
+      class="action-button button-history clickable"
+      onclick={() => activatePagePane(PagePane.History)}
+      type="button"
+    >
+      {data.internationalization?.history}
+    </button>
+  {/if}
   <button
     class="action-button button-watchers clickable"
     onclick={() => activatePagePane(PagePane.Watchers)}

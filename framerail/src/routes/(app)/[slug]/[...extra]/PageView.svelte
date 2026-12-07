@@ -150,6 +150,12 @@
   }>()
   let wikidotPageActions = $derived(data.wikidot_page_actions)
   let wikidotPageWatch = $derived(data.wikidot_page_watch)
+  let canViewSource = $derived(
+    !("can_view_source" in data) || data.can_view_source !== false
+  )
+  let canViewHistory = $derived(
+    !("can_view_history" in data) || data.can_view_history !== false
+  )
   let dataFormEditing = $derived(!!data.options?.edit && !!data.data_form)
   let actionAreaHidden = $derived(
     (!showSource && pagePaneState === PagePane.None && !editSection) ||
@@ -320,6 +326,7 @@
   }
 
   function activatePagePane(pane: PagePane) {
+    if (pane === PagePane.History && !canViewHistory) return
     showSource = false
     editSection = undefined
     if (pane === PagePane.File) {
@@ -461,8 +468,11 @@
 
   const legacyActionRuntime = {
     edit: navigateEdit,
-    history: () => activatePagePane(PagePane.History),
+    history: () => {
+      if (canViewHistory) activatePagePane(PagePane.History)
+    },
     source: () => {
+      if (!canViewSource) return
       showSource = true
       pagePaneState = PagePane.None
     },
@@ -607,7 +617,7 @@
       void ensureEditorPane()
     }
 
-    if (data.options?.history) {
+    if (data.options?.history && canViewHistory) {
       pagePaneState = PagePane.History
     }
   })
@@ -883,16 +893,18 @@
             </a>
           {/if}
         {/if}
-        <!-- svelte-ignore a11y_invalid_attribute -->
-        <a
-          id="history-button"
-          class="btn btn-default"
-          href="javascript:;"
-          onclick={() => activatePagePane(PagePane.History)}
-          type={wikidotPageActions ? undefined : "button"}
-        >
-          {wikidotPageActions?.history ?? data.internationalization?.history}
-        </a>
+        {#if canViewHistory}
+          <!-- svelte-ignore a11y_invalid_attribute -->
+          <a
+            id="history-button"
+            class="btn btn-default"
+            href="javascript:;"
+            onclick={() => activatePagePane(PagePane.History)}
+            type={wikidotPageActions ? undefined : "button"}
+          >
+            {wikidotPageActions?.history ?? data.internationalization?.history}
+          </a>
+        {/if}
         <!-- svelte-ignore a11y_invalid_attribute -->
         <a
           id="files-button"
@@ -1020,17 +1032,19 @@
         {wikidotPageActions?.backlinks ??
           data.internationalization?.["wiki-page-action-backlinks"]}
       </a>
-      <!-- svelte-ignore a11y_invalid_attribute -->
-      <a
-        id="view-source-button"
-        class="btn btn-default"
-        href="javascript:;"
-        onclick={() => (showSource = true)}
-        type={wikidotPageActions ? undefined : "button"}
-      >
-        {wikidotPageActions?.viewSource ??
-          data.internationalization?.["wiki-page-view-source"]}
-      </a>
+      {#if canViewSource}
+        <!-- svelte-ignore a11y_invalid_attribute -->
+        <a
+          id="view-source-button"
+          class="btn btn-default"
+          href="javascript:;"
+          onclick={() => (showSource = true)}
+          type={wikidotPageActions ? undefined : "button"}
+        >
+          {wikidotPageActions?.viewSource ??
+            data.internationalization?.["wiki-page-view-source"]}
+        </a>
+      {/if}
       {#if !wikidotPageActions}
         <!-- svelte-ignore a11y_invalid_attribute -->
         <a

@@ -101,6 +101,7 @@ struct IncludeLookupRow {
     site_id: i64,
     slug: String,
     page_category_id: i64,
+    source_restricted: bool,
     page_updated_at: Option<OffsetDateTime>,
     page_deleted_at: Option<OffsetDateTime>,
     revision_created_at: Option<OffsetDateTime>,
@@ -120,6 +121,7 @@ struct ResolvedIncludePage {
     page_id: i64,
     site_id: i64,
     page_category_id: i64,
+    source_restricted: bool,
     page_updated_at: Option<OffsetDateTime>,
     revision_created_at: Option<OffsetDateTime>,
     wikitext: Option<String>,
@@ -345,6 +347,10 @@ impl RenderService {
                         continue;
                     }
                 };
+
+                if page.source_restricted {
+                    return Ok(false);
+                }
 
                 if page
                     .page_updated_at
@@ -603,6 +609,7 @@ async fn load_local_include_pages(
             page.site_id, \
             page.slug, \
             page.page_category_id, \
+            page.source_restricted, \
             page.updated_at AS page_updated_at, \
             page.deleted_at AS page_deleted_at, \
             revision.created_at AS revision_created_at, \
@@ -666,6 +673,7 @@ async fn load_snapshot_include_pages(
             page.site_id, \
             snapshot.source_fullname AS slug, \
             page.page_category_id, \
+            page.source_restricted, \
             page.updated_at AS page_updated_at, \
             page.deleted_at AS page_deleted_at, \
             revision.created_at AS revision_created_at, \
@@ -739,6 +747,7 @@ fn merge_lookup_rows<K: Eq + std::hash::Hash>(
                 page_id: row.page_id,
                 site_id: row.site_id,
                 page_category_id: row.page_category_id,
+                source_restricted: row.source_restricted,
                 page_updated_at: row.page_updated_at,
                 revision_created_at: row.revision_created_at,
                 wikitext: row.wikitext,

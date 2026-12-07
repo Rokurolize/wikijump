@@ -46,9 +46,10 @@ pub async fn page_revision_count(
     let make_error =
         || Error::new("failed to get page revision count", ErrorType::PageRevision);
 
-    let page_id = ensure_page_view_permission(ctx, site_id, reference)
+    let page_id = ensure_page_revision_read_permission(ctx, site_id, reference)
         .await
-        .or_raise(make_error)?;
+        .or_raise(make_error)?
+        .0;
 
     let revision_count =
         PageRevisionService::count(ctx, CountPageRevisions { site_id, page_id })
@@ -66,14 +67,21 @@ pub async fn page_revision_get(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<Option<PageRevisionModelFiltered>> {
-    let GetPageRevisionDetails { input, details } = parse!(params, PageRevision);
+    let GetPageRevisionDetails { input, mut details } = parse!(params, PageRevision);
 
     let make_error =
         || Error::new("failed to get a page revision", ErrorType::PageRevision);
 
-    ensure_page_view_permission(ctx, input.site_id, Reference::Id(input.page_id))
-        .await
-        .or_raise(make_error)?;
+    let (_, can_view_source) = ensure_page_revision_read_permission(
+        ctx,
+        input.site_id,
+        Reference::Id(input.page_id),
+    )
+    .await
+    .or_raise(make_error)?;
+    if !can_view_source {
+        details.wikitext = false;
+    }
 
     let revision = PageRevisionService::get_optional(ctx, input)
         .await
@@ -102,7 +110,7 @@ pub async fn page_revision_get_by_id(
     let GetPageRevisionByIdDetails {
         site_id,
         revision_id,
-        details,
+        mut details,
     } = parse!(params, PageRevision);
     let make_error = || {
         Error::new(
@@ -119,9 +127,16 @@ pub async fn page_revision_get_by_id(
         return Ok(None);
     };
 
-    ensure_page_view_permission(ctx, site_id, Reference::Id(coordinate.page_id))
-        .await
-        .or_raise(make_error)?;
+    let (_, can_view_source) = ensure_page_revision_read_permission(
+        ctx,
+        site_id,
+        Reference::Id(coordinate.page_id),
+    )
+    .await
+    .or_raise(make_error)?;
+    if !can_view_source {
+        details.wikitext = false;
+    }
 
     let revision = PageRevisionService::get_optional(
         ctx,
@@ -182,6 +197,28 @@ pub async fn page_revision_edit(
     .await?;
     PageLockService::require_write_allowed_for_page(ctx, &page, input.user_id).await?;
 
+    let can_view_source = PermissionService::check_user_can_view_page_source(
+        ctx,
+        Some(input.user_id),
+        &page,
+    )
+    .await
+    .or_raise(make_error)?;
+    let can_view_history = PermissionService::check_user_can_view_page_history(
+        ctx,
+        Some(input.user_id),
+        &page,
+    )
+    .await
+    .or_raise(make_error)?;
+    if !can_view_source || !can_view_history {
+        return Err(Error::new(
+            "user does not have permission to access this page revision",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
+
     info!(
         "Editing revision ID {} for page ID {} in site ID {}",
         input.revision_id, input.page_id, input.site_id,
@@ -207,7 +244,7 @@ pub async fn page_revision_range(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<Vec<PageRevisionModelFiltered>> {
-    let GetPageRevisionRangeDetails { input, details } = parse!(params, PageRevision);
+    let GetPageRevisionRangeDetails { input, mut details } = parse!(params, PageRevision);
 
     let make_error = || {
         Error::new(
@@ -216,9 +253,16 @@ pub async fn page_revision_range(
         )
     };
 
-    ensure_page_view_permission(ctx, input.site_id, Reference::Id(input.page_id))
-        .await
-        .or_raise(make_error)?;
+    let (_, can_view_source) = ensure_page_revision_read_permission(
+        ctx,
+        input.site_id,
+        Reference::Id(input.page_id),
+    )
+    .await
+    .or_raise(make_error)?;
+    if !can_view_source {
+        details.wikitext = false;
+    }
 
     let revisions = PageRevisionService::get_range(ctx, input)
         .await
@@ -237,23 +281,34 @@ pub async fn page_revision_diff(
     let make_error =
         || Error::new("failed to compare page revisions", ErrorType::PageRevision);
 
-    ensure_page_view_permission(ctx, input.site_id, Reference::Id(input.page_id))
-        .await
-        .or_raise(make_error)?;
+    let (_, can_view_source) = ensure_page_revision_read_permission(
+        ctx,
+        input.site_id,
+        Reference::Id(input.page_id),
+    )
+    .await
+    .or_raise(make_error)?;
+    if !can_view_source {
+        return Err(Error::new(
+            "user does not have permission to view this page source",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
 
     PageRevisionService::get_diff(ctx, input)
         .await
         .or_raise(make_error)
 }
 
-async fn ensure_page_view_permission(
+async fn ensure_page_revision_read_permission(
     ctx: &ServiceContext<'_>,
     site_id: i64,
     page_reference: Reference<'_>,
-) -> Result<i64> {
+) -> Result<(i64, bool)> {
     let make_error = || {
         Error::new(
-            "failed to check page view permission",
+            "failed to check page revision read permission",
             ErrorType::Permission,
         )
     };
@@ -261,21 +316,37 @@ async fn ensure_page_view_permission(
     let page = PageService::get(ctx, site_id, page_reference)
         .await
         .or_raise(make_error)?;
+    let user_id = ctx.request().user_id;
 
-    let can_view =
-        PermissionService::check_user_can_view_page(ctx, ctx.request().user_id, &page)
-            .await
-            .or_raise(make_error)?;
-
-    if can_view {
-        Ok(page.page_id)
-    } else {
-        Err(Error::new(
+    let can_view = PermissionService::check_user_can_view_page(ctx, user_id, &page)
+        .await
+        .or_raise(make_error)?;
+    if !can_view {
+        return Err(Error::new(
             "user does not have permission to view this page",
             ErrorType::PermissionDenied,
         )
-        .into())
+        .into());
     }
+
+    let can_view_history =
+        PermissionService::check_user_can_view_page_history(ctx, user_id, &page)
+            .await
+            .or_raise(make_error)?;
+    if !can_view_history {
+        return Err(Error::new(
+            "user does not have permission to view this page history",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
+
+    let can_view_source =
+        PermissionService::check_user_can_view_page_source(ctx, user_id, &page)
+            .await
+            .or_raise(make_error)?;
+
+    Ok((page.page_id, can_view_source))
 }
 
 async fn filter_and_populate_revision(

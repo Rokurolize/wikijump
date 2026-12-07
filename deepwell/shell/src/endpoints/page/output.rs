@@ -4,8 +4,14 @@ pub(super) async fn build_page_output(
     ctx: &ServiceContext<'_>,
     page: PageModel,
     details: PageDetails,
+    viewer_user_id: Option<i64>,
 ) -> Result<Option<GetPageOutput>> {
     let make_error = || Error::new("failed to build page output", ErrorType::Page);
+
+    let can_view_source =
+        PermissionService::check_user_can_view_page_source(ctx, viewer_user_id, &page)
+            .await
+            .or_raise(make_error)?;
 
     let revision = PageRevisionService::get_latest(ctx, page.site_id, page.page_id)
         .await
@@ -18,7 +24,7 @@ pub(super) async fn build_page_output(
 
     let (wikitext, compiled_body_html, compiled_body_styles) = join!(
         async {
-            if details.wikitext {
+            if details.wikitext && can_view_source {
                 TextService::get(ctx, &revision.wikitext_hash)
                     .await
                     .map(Some)
