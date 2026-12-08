@@ -55,6 +55,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const BUCKET_REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
+#[cfg(feature = "mailjet")]
 const EMAIL_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub use crate::runtime::ServerState;
@@ -241,13 +242,24 @@ async fn build_server_state_inner(
             api_key,
             secret_key,
         } => {
-            info!("Using Mailjet as the email provider");
-            let client = reqwest_missive::Client::builder()
-                .timeout(EMAIL_REQUEST_TIMEOUT)
-                .build()
-                .or_raise(make_error)?;
+            #[cfg(feature = "mailjet")]
+            {
+                info!("Using Mailjet as the email provider");
+                let client = reqwest_missive::Client::builder()
+                    .timeout(EMAIL_REQUEST_TIMEOUT)
+                    .build()
+                    .or_raise(make_error)?;
 
-            EmailMailer::mailjet(api_key, secret_key, client)
+                EmailMailer::mailjet(api_key, secret_key, client)
+            }
+            #[cfg(not(feature = "mailjet"))]
+            {
+                let _ = (api_key, secret_key, make_error);
+                bail!(Error::new(
+                    "EMAIL_PROVIDER=mailjet requires building deepwell with --features mailjet",
+                    ErrorType::ServerSetup,
+                ));
+            }
         }
     };
 

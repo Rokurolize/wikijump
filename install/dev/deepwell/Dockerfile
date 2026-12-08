@@ -29,7 +29,7 @@ RUN patch /src/deepwell/seeder/sites.json /src/deepwell/seeder/sites.dev.patch
 RUN mkdir .cargo && cargo vendor > .cargo/config.toml
 
 # Build deepwell server
-RUN cargo build --release --package deepwell --bin deepwell
+RUN cargo build --release --package deepwell --bin deepwell --features mailjet
 
 #
 # Final image
