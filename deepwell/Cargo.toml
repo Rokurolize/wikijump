@@ -16,6 +16,9 @@ rust-version = "1.95.0"
 [workspace]
 members = [".", "shell", "relation-impl-derive"]
 
+[features]
+default = []
+mailjet = ["missive/mailjet", "dep:reqwest-missive"]
 
 [dependencies]
 argon2 = "0.6.0-rc.8"
@@ -40,7 +43,7 @@ http = "1.4"
 jsonrpsee = { version = "0.26", features = ["macros", "server"] }
 tower = "0.5"
 log = "0.4"
-missive = { version = "0.7", features = ["local", "mailjet"] }
+missive = { version = "0.7", features = ["local"] }
 pastey = "0.2.3"
 rand = "0.10"
 quick-xml = "0.42"
@@ -48,7 +51,7 @@ redis = { version = "1", features = ["aio", "connection-manager", "tokio-comp", 
 ref-map = "0.2"
 regex = "1"
 reqwest = { version = "0.13", features = ["json", "rustls-no-provider"], default-features = false }
-reqwest-missive = { package = "reqwest", version = "0.12", features = ["rustls-tls"], default-features = false }
+reqwest-missive = { package = "reqwest", version = "0.12", features = ["rustls-tls"], default-features = false, optional = true }
 rsmq_async = "18"
 rust-s3 = { version = "0.39", features = ["with-tokio", "tokio-rustls-tls"], default-features = false }
 rust-otp = "3"

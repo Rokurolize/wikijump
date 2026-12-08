@@ -10,6 +10,8 @@ edition = "2024"
 rust-version = "1.95.0"
 
 [features]
+default = []
+mailjet = ["deepwell-core/mailjet", "dep:reqwest-missive"]
 watch = ["notify"]
 
 [dependencies]
@@ -28,7 +30,7 @@ notify = { version = "9", optional = true }
 redis = { version = "1", features = ["aio", "connection-manager", "tokio-comp", "tokio-rustls-comp"] }
 regex = "1"
 reqwest = { version = "0.13", features = ["json", "rustls-no-provider"], default-features = false }
-reqwest-missive = { package = "reqwest", version = "0.12", features = ["rustls-tls"], default-features = false }
+reqwest-missive = { package = "reqwest", version = "0.12", features = ["rustls-tls"], default-features = false, optional = true }
 rust-s3 = { version = "0.39", features = ["with-tokio", "tokio-rustls-tls"], default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 sea-orm = { version = "2", features = ["sqlx-postgres", "runtime-tokio-rustls", "postgres-array", "stream", "macros", "with-json", "with-time", "with-ipnetwork"], default-features = false }
@@ -45,7 +47,7 @@ ftml = { git = "https://github.com/Rokurolize/ftml", rev = "2378479ac3e198ff085a
 cuid2 = "0.1"
 data-encoding = "2"
 maplit = "1"
-missive = { version = "0.7", features = ["local", "mailjet"] }
+missive = { version = "0.7", features = ["local"] }
 pretty_assertions = "1"
 rand = "0.10"
 rsmq_async = "18"

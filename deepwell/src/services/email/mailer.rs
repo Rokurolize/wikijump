@@ -18,8 +18,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use missive::providers::{LocalMailer, MailjetMailer};
+use missive::providers::LocalMailer;
+#[cfg(feature = "mailjet")]
+use missive::providers::MailjetMailer;
 use missive::{DeliveryResult, Email, EmailClient, MailError, StoredEmail};
+#[cfg(feature = "mailjet")]
 use reqwest_missive::Client as ReqwestClient;
 use std::fmt::{self, Debug};
 
@@ -34,6 +37,7 @@ pub enum EmailMailer {
     Local(LocalMailer),
 
     /// Sends emails for real, using the Mailjet API.
+    #[cfg(feature = "mailjet")]
     Mailjet(MailjetMailer),
 }
 
@@ -42,6 +46,7 @@ impl EmailMailer {
         EmailMailer::Local(LocalMailer::new())
     }
 
+    #[cfg(feature = "mailjet")]
     pub fn mailjet(api_key: String, secret_key: String, client: ReqwestClient) -> Self {
         EmailMailer::Mailjet(MailjetMailer::with_client(api_key, secret_key, client))
     }
@@ -50,6 +55,7 @@ impl EmailMailer {
     pub fn provider_name(&self) -> &'static str {
         match self {
             EmailMailer::Local(_) => "local",
+            #[cfg(feature = "mailjet")]
             EmailMailer::Mailjet(_) => "mailjet",
         }
     }
@@ -58,6 +64,7 @@ impl EmailMailer {
     pub async fn deliver(&self, email: Email) -> Result<DeliveryResult, MailError> {
         match self {
             EmailMailer::Local(mailer) => EmailClient::new(mailer).deliver(email).await,
+            #[cfg(feature = "mailjet")]
             EmailMailer::Mailjet(mailer) => EmailClient::new(mailer).deliver(email).await,
         }
     }
@@ -74,6 +81,7 @@ impl EmailMailer {
                 emails.reverse();
                 Some(emails)
             }
+            #[cfg(feature = "mailjet")]
             EmailMailer::Mailjet(_) => None,
         }
     }
@@ -90,6 +98,7 @@ impl EmailMailer {
                 Some(message) => mailer.set_failure(message),
                 None => mailer.clear_failure(),
             },
+            #[cfg(feature = "mailjet")]
             EmailMailer::Mailjet(_) => {
                 panic!("Cannot simulate delivery failure on a real email provider");
             }
