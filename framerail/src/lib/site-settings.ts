@@ -40,7 +40,7 @@ export const googleAnalyticsHeadHtml = (
 
 const BUILT_IN_THEME: ThemeSetting = { type: "built_in", id: 1 }
 const WIKIDOT_THEME_ASSET_ORIGIN =
-  "http://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--theme"
+  "https://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--theme"
 
 export const BUILT_IN_THEME_ASSET_DIRS: Readonly<Record<number, readonly string[]>> =
   Object.freeze({
@@ -115,12 +115,18 @@ const isOwnFilesThemeUrl = (url: URL, ownFilesAuthority: unknown): boolean => {
 }
 
 const isAllowedExternalThemeUrl = (url: URL, ownFilesAuthority: unknown = null) =>
-  url.protocol === "https:" &&
   !url.username &&
   !url.password &&
-  ((url.port === "" &&
-    (EXTERNAL_THEME_HOSTS.has(url.hostname) || url.hostname.endsWith(".wdfiles.com"))) ||
-    isOwnFilesThemeUrl(url, ownFilesAuthority))
+  ((url.protocol === "https:" &&
+    ((url.port === "" &&
+      (EXTERNAL_THEME_HOSTS.has(url.hostname) ||
+        url.hostname.endsWith(".wdfiles.com"))) ||
+      isOwnFilesThemeUrl(url, ownFilesAuthority))) ||
+    // Legacy Wikidot themes stored as http on wdfiles are upgraded to https
+    // in normalizeThemeSetting; no other http host is admitted.
+    (url.protocol === "http:" &&
+      url.port === "" &&
+      url.hostname.endsWith(".wdfiles.com")))
 
 type ThemeSettingInput =
   { type?: unknown; id?: unknown; url?: unknown; css?: unknown } | null | undefined
@@ -141,6 +147,7 @@ export const normalizeThemeSetting = (
     try {
       const url = new URL(theme.url)
       if (isAllowedExternalThemeUrl(url, ownFilesAuthority)) {
+        url.protocol = "https:"
         return { type: "external", url: url.href }
       }
     } catch {
@@ -178,7 +185,11 @@ export const normalizeModuleThemePreviewUrl = (value: unknown): string | null =>
   if (typeof value !== "string") return null
   try {
     const url = new URL(value)
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null
+    return (url.protocol === "http:" || url.protocol === "https:") &&
+      !url.username &&
+      !url.password
+      ? url.href
+      : null
   } catch {
     return null
   }

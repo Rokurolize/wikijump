@@ -6,7 +6,7 @@ export const localizeWikidotThemeUrl = (
   let parsed: URL
   let localOrigin: URL
   try {
-    parsed = new URL(themeUrl)
+    parsed = new URL(themeUrl.startsWith("//") ? `https:${themeUrl}` : themeUrl)
     localOrigin = new URL(origin)
   } catch {
     return themeUrl

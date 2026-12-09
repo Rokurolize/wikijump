@@ -705,7 +705,9 @@
   {/if}
 {:else if errorData.view === "permissions"}
   <!-- The private/banned blueprint page carries the explanation. -->
-  {@html errorData.compiled_body_html}
+  <div id="page-content">
+    {@html errorData.compiled_body_html}
+  </div>
 {:else}
   {errorData.internationalization?.["error-api.GENERIC"] ??
     "Something went wrong while handling your request."}

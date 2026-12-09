@@ -10,7 +10,7 @@ import {
   normalizeThemeSetting
 } from "../src/lib/site-settings.ts"
 
-const ORIGIN = "http://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--theme"
+const ORIGIN = "https://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--theme"
 const THEME_URL = (dir: string) => `${ORIGIN}/${dir}/css/style.css`
 const builtIn = (id: number) => ({ type: "built_in", id })
 
@@ -62,8 +62,8 @@ test("every mapped id resolves to its exact ordered evidenced stylesheet URLs", 
   }
 
   assert.deepEqual(builtInThemeAssetUrls(builtIn(6651)), [
-    "http://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--theme/base/css/style.css",
-    "http://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--theme/basic/css/style.css"
+    "https://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--theme/base/css/style.css",
+    "https://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--theme/basic/css/style.css"
   ])
 })
 
