@@ -1,5 +1,6 @@
 <script lang="ts">
   import { normalizePublicWebsiteUrl } from "$lib/public-website-url.js"
+  import { toIntlLocales } from "$lib/wikidot/wikidot-locale"
   import type { userEditSchema } from "$lib/server/load/user"
   import type { UserVoteHistoryEntry } from "$lib/server/deepwell/vote"
   import type { InferOutput } from "valibot"
@@ -25,6 +26,12 @@
     vote.rating_system === "stars" || vote.value <= 0
       ? String(vote.value)
       : `+${vote.value}`
+  const formatVoteDate = (createdAt: string): string => {
+    const locales = data.locales?.length ? data.locales : ["en"]
+    return new Date(createdAt).toLocaleString(toIntlLocales(locales), {
+      timeZone: "UTC"
+    })
+  }
 
   $effect(() => {
     let url: string | undefined
@@ -188,7 +195,7 @@
               </td>
               <td class="user-vote-date">
                 <time datetime={vote.created_at}>
-                  {new Date(vote.created_at).toLocaleString()}
+                  {formatVoteDate(vote.created_at)}
                 </time>
               </td>
             </tr>

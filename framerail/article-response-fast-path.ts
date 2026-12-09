@@ -15,10 +15,11 @@ import {
   renewCspNonce
 } from "./src/lib/server/cache/article-response/entry.ts"
 import { applyStaticSecurityHeadersToNodeResponse } from "./src/lib/server/security-headers.ts"
+import { requestHostFromRequest } from "./src/lib/server/wikidot-request-info.ts"
 import {
   FALLBACK_LOCALE,
-  parseAcceptLangHeader,
-  withFallbackLocale
+  limitLocalePreferences,
+  parseAcceptLangHeader
 } from "./src/lib/locales.ts"
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http"
 import { promisify } from "node:util"
@@ -180,16 +181,28 @@ export const getArticleResponseFastPathRequest = (
   if (route === undefined) return null
 
   const siteSlug = singleHeaderValue(request.headers, SITE_SLUG_HEADER)
-  const requestHost = singleHeaderValue(request.headers, "host")?.toLowerCase()
   const siteId = Number.parseInt(
     singleHeaderValue(request.headers, SITE_ID_HEADER) ?? "",
     10
   )
-  if (!siteSlug || !requestHost || !Number.isInteger(siteId) || siteId <= 0) return null
+  if (!siteSlug || !Number.isInteger(siteId) || siteId <= 0) return null
 
   const fetchHeaders = toFetchHeaders(request.headers)
+  if (!fetchHeaders.has("host")) return null
+  let requestHost: string
+  try {
+    requestHost = requestHostFromRequest({
+      headers: fetchHeaders,
+      url: url.href
+    } as Request)
+  } catch {
+    return null
+  }
   const requestLocales = parseAcceptLangHeader({ headers: fetchHeaders } as Request)
-  const backendLocales = withFallbackLocale(requestLocales, FALLBACK_LOCALE)
+  const backendLocales = limitLocalePreferences(
+    [...requestLocales, FALLBACK_LOCALE],
+    [FALLBACK_LOCALE]
+  )
 
   return {
     route,
@@ -645,9 +658,15 @@ export const createArticleResponseFastPathHandler = ({
       fenceCache
     })
     if (cachedEntry) {
-      const renewedEntry = await renewArticleResponseFastPathNonce(request, cachedEntry)
-      writeArticleResponseFastPathHit(request, response, renewedEntry ?? cachedEntry)
-      return
+      try {
+        const renewedEntry = await renewArticleResponseFastPathNonce(request, cachedEntry)
+        if (renewedEntry) {
+          writeArticleResponseFastPathHit(request, response, renewedEntry)
+          return
+        }
+      } catch {
+        if (response.headersSent || response.writableEnded) return
+      }
     }
 
     return handler(request, response)
