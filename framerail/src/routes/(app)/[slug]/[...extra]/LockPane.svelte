@@ -3,6 +3,7 @@
   import { customLicenseSourceForEdit, licenseOptionsFor } from "$lib/admin/admin-license"
   import { errorPopupState, pageLayoutState } from "$lib/layout/stores.svelte"
   import { Layout, PageLockType, PagePane } from "$lib/types"
+  import { resolveLockPermissionDisplay } from "$lib/wikidot/page-lock-permissions"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
 
@@ -678,7 +679,10 @@
         value={PageLockType.PermissionOnly}
         bind:group={$form.lockType}
       />
-      {data.internationalization?.["wiki-page-lock.permission-only-text"]}
+      {resolveLockPermissionDisplay(
+        PageLockType.PermissionOnly,
+        data.internationalization
+      ).description}
     </label>
     <label class="page-lock-field-label" for="page-lock-type-author">
       <input
@@ -688,7 +692,10 @@
         value={PageLockType.AuthorOrPermissionOnly}
         bind:group={$form.lockType}
       />
-      {data.internationalization?.["wiki-page-lock.author-or-permission-only-text"]}
+      {resolveLockPermissionDisplay(
+        PageLockType.AuthorOrPermissionOnly,
+        data.internationalization
+      ).description}
     </label>
   </div>
 
@@ -1072,11 +1079,16 @@
       <div class="lock-history-attr"></div>
     </div>
     {#each lockHistory as lock, index (lock.page_lock_id)}
+      {@const lockDisplay = resolveLockPermissionDisplay(
+        lock.lock_type,
+        data.internationalization
+      )}
       <div class="lock-history-row">
         <div class="lock-history-attr">
-          {data.internationalization?.[
-            `wiki-page-lock.${lock.lock_type}` as keyof typeof data.internationalization
-          ]}
+          <div class="lock-history-type-label">{lockDisplay.label}</div>
+          <div class="lock-history-type-details" data-lock-permission-details>
+            {lockDisplay.description}
+          </div>
         </div>
         <div class="lock-history-attr">{lock.user_id}</div>
         <div class="lock-history-attr">
@@ -1167,6 +1179,15 @@
     .lock-history-header-row .lock-history-attr {
       font-weight: 600;
     }
+  }
+
+  .lock-history-type-label {
+    font-weight: 600;
+  }
+
+  .lock-history-type-details {
+    font-size: 0.85em;
+    opacity: 0.85;
   }
 
   .btn-remove-lock-text {
