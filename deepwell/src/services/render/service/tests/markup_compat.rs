@@ -1171,6 +1171,8 @@ fn localizes_matching_wikidot_local_file_urls() {
         r#"<style>.quoted{background:url('http://scp-wiki.wikidot.com/local--files/scp-9506/BG.png')}</style>"#,
         r#"<style>@import "https://scp-wiki.wdfiles.com/local--code/theme%3Abasalt/1";</style>"#,
         r#"<style>@import url(https://scp-wiki.wdfiles.com/local--code/component:betterfootnotes/1)</style>"#,
+        r#"<style>@import url("https://scp-wiki.wdfiles.com/local--code_/theme%3Apataphysics/1");</style>"#,
+        r#"<style>@import url(https://scp-wiki.wikidot.com/local--code_/credit%3Astyle/1)</style>"#,
         r#"</p>"#,
     );
 
@@ -1186,6 +1188,8 @@ fn localizes_matching_wikidot_local_file_urls() {
             r#"<style>.quoted{background:url('https://scp-wiki-en-corpus-scp9506-slice-v2.wjfiles.localhost/local--files/scp-9506/BG.png')}</style>"#,
             r#"<style>@import "https://scp-wiki-en-corpus-scp9506-slice-v2.wjfiles.localhost/local--code/theme%3Abasalt/1";</style>"#,
             r#"<style>@import url(https://scp-wiki-en-corpus-scp9506-slice-v2.wjfiles.localhost/local--code/component:betterfootnotes/1)</style>"#,
+            r#"<style>@import url("https://scp-wiki-en-corpus-scp9506-slice-v2.wjfiles.localhost/local--code_/theme%3Apataphysics/1");</style>"#,
+            r#"<style>@import url(https://scp-wiki-en-corpus-scp9506-slice-v2.wjfiles.localhost/local--code_/credit%3Astyle/1)</style>"#,
             r#"</p>"#,
         ),
     );
@@ -1547,6 +1551,7 @@ fn localizes_entity_quoted_urls_in_style_attributes() {
     let mut body = concat!(
         r#"<div class="masthead" style="--_img: url(&#39;https://scp-wiki.wdfiles.com/local--files/theme%3Aredtape/scp_trans.png&#39;)">"#,
         r#"<div class="masthead" style="--_img: url(&#39;https://www.wdfiles.com/local--files/files/wikidot_logo_100x30.png&#39;)">"#,
+        r#"<div class="masthead" style="--_img: url(&#39;https://scp-wiki.wdfiles.com/local--code_/credit%3Astyle/1&#39;)">"#,
     )
     .to_owned();
     let mut styles: Vec<String> = vec![];
@@ -1563,6 +1568,7 @@ fn localizes_entity_quoted_urls_in_style_attributes() {
         concat!(
             r#"<div class="masthead" style="--_img: url(&#39;https://scp-wiki.wjfiles.localhost/local--files/theme%3Aredtape/scp_trans.png&#39;)">"#,
             r#"<div class="masthead" style="--_img: url(&#39;https://www.wdfiles.com/local--files/files/wikidot_logo_100x30.png&#39;)">"#,
+            r#"<div class="masthead" style="--_img: url(&#39;https://scp-wiki.wjfiles.localhost/local--code_/credit%3Astyle/1&#39;)">"#,
         ),
     );
 }
