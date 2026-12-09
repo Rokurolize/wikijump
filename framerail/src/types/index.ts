@@ -1132,6 +1132,7 @@ export interface Locales {
   "wiki-page-module-rate-disabled": string
   "wiki-page-missing-title": string
   "wiki-page-create-link": string
+  "wiki-page-no-title": string
 }
 
 export enum Langs {

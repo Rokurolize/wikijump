@@ -1,6 +1,10 @@
 <script lang="ts">
   import { deserialize } from "$app/forms"
   import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
+  import {
+    displayPageTitle,
+    resolveUntitledPageTitleFallback
+  } from "$lib/wikidot/wikidot-page-title"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { Layout } from "$lib/types"
 
@@ -20,6 +24,9 @@
   } = $props()
   const pageLayoutContext = getPageLayoutContext()
   let wikidot = $derived(pageLayoutContext.current === Layout.WIKIDOT)
+  let untitledPageTitle = $derived(
+    resolveUntitledPageTitleFallback(data.internationalization)
+  )
   let state = $state<BacklinksState>({ status: "loading" })
   let requestId = 0
   let requestController: AbortController | undefined
@@ -111,7 +118,11 @@
     {:else}
       <ul>
         {#each state.items as backlink (backlink.slug)}
-          <li><a href={resolveWikidotPageRoute(backlink.slug)}>{backlink.title}</a></li>
+          <li>
+            <a href={resolveWikidotPageRoute(backlink.slug)}>
+              {displayPageTitle(backlink.title, untitledPageTitle)}
+            </a>
+          </li>
         {/each}
       </ul>
     {/if}

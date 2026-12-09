@@ -327,3 +327,4 @@ wiki-page-module-ban-search-sign-in = 禁止検索を利用するにはログイ
 wiki-page-module-ban-search-invalid = ユーザー名を1件だけ入力してください。
 wiki-page-missing-title = このページはまだ存在しません。
 wiki-page-create-link = ページを作成
+wiki-page-no-title = (タイトルなし)
