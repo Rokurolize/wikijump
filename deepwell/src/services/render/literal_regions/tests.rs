@@ -29,6 +29,22 @@ fn indexes_wikidot_and_rendered_html_literal_regions() {
 }
 
 #[test]
+fn syntax_without_comments_excludes_comment_ranges() {
+    let source = concat!(
+        "[[code]]\ncode-example\n[[/code]]\n",
+        "@@escaped-example@@\n",
+        "[!-- comment-example --]\n",
+        "[[html]]\nhtml-example\n[[/html]]\n",
+    );
+    let index = LiteralRegionIndex::new_wikidot_syntax_without_comments(source);
+
+    for needle in ["code-example", "escaped-example", "html-example"] {
+        assert!(index.contains(source.find(needle).unwrap()), "{needle}");
+    }
+    assert!(!index.contains(source.find("comment-example").unwrap()));
+}
+
+#[test]
 fn earlier_block_literal_owns_inline_delimiters() {
     let source = concat!(
         "[[code]]\n@@\n[!--\n[[/code]]\n",

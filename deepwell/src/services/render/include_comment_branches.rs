@@ -19,6 +19,7 @@
  */
 
 use super::compat::text_fragments::CompatTextFragments;
+use super::literal_regions::LiteralRegionIndex;
 
 const UNRESOLVED_BRANCH_OPEN_PREFIX: &str = "[!-- {$";
 const COMMENT_BOUNDARY_MARKER: &str = "[!----]";
@@ -31,15 +32,24 @@ pub(super) fn remove_unresolved_include_comment_branches(wikitext: &mut String) 
 }
 
 pub(super) fn remove_nested_include_boundaries(wikitext: &mut String) {
+    let literal_regions =
+        LiteralRegionIndex::new_wikidot_syntax_without_comments(wikitext);
     let mut output = String::with_capacity(wikitext.len());
     let mut plain_comment_open = false;
+    let mut offset = 0usize;
     for line in wikitext.split_inclusive('\n') {
         let marker = line.trim();
+        let line_start = offset;
+        offset += line.len();
         if plain_comment_open {
             output.push_str(line);
             if marker.contains("--]") {
                 plain_comment_open = false;
             }
+            continue;
+        }
+        if literal_regions.contains(line_start + (line.len() - line.trim_start().len())) {
+            output.push_str(line);
             continue;
         }
         if !is_boundary(marker) && !is_unresolved_branch_open(marker) {
@@ -61,12 +71,17 @@ fn remove_unresolved_include_comment_branches_inner(
     wikitext: &mut String,
     mut fragments: Option<&mut CompatTextFragments>,
 ) {
+    let literal_regions =
+        LiteralRegionIndex::new_wikidot_syntax_without_comments(wikitext);
     let mut output = String::with_capacity(wikitext.len());
     let mut unresolved_branch = None::<UnresolvedBranch>;
     let mut plain_comment_open = false;
+    let mut offset = 0usize;
 
     for line in wikitext.split_inclusive('\n') {
         let marker = line.trim();
+        let line_start = offset;
+        offset += line.len();
 
         if let Some(branch) = unresolved_branch.as_mut() {
             branch.source.push_str(line);
@@ -90,6 +105,11 @@ fn remove_unresolved_include_comment_branches_inner(
             if marker.contains("--]") {
                 plain_comment_open = false;
             }
+            continue;
+        }
+
+        if literal_regions.contains(line_start + (line.len() - line.trim_start().len())) {
+            output.push_str(line);
             continue;
         }
 
@@ -146,6 +166,7 @@ struct UnresolvedBranch {
 
 fn is_unresolved_branch_open(line: &str) -> bool {
     line.starts_with(UNRESOLVED_BRANCH_OPEN_PREFIX)
+        && !line[UNRESOLVED_BRANCH_OPEN_PREFIX.len()..].contains("--]")
 }
 
 fn unresolved_branch_variable(line: &str) -> Option<String> {
@@ -592,5 +613,77 @@ mod tests {
         assert!(restored.contains("[!-- {$inc-animation}]"), "{restored}");
         assert!(restored.contains("Gated body"), "{restored}");
         assert!(restored.contains("ROOT_AFTER\n"), "{restored}");
+    }
+
+    #[test]
+    fn closed_single_line_branch_comment_is_not_an_unresolved_branch() {
+        let original = concat!(
+            "Before\n",
+            "[!-- {$note} --]\n",
+            "Important paragraph\n",
+            "[!-- {$note} --] trailing\n",
+            "[!-- --]\n",
+            "After\n",
+        );
+        let mut wikitext = original.to_owned();
+        remove_unresolved_include_comment_branches(&mut wikitext);
+        assert_eq!(
+            wikitext,
+            "Before\n[!-- {$note} --]\nImportant paragraph\n[!-- {$note} --] trailing\nAfter\n"
+        );
+
+        let mut nested = original.to_owned();
+        remove_nested_include_boundaries(&mut nested);
+        assert!(
+            nested.contains("[!-- {$note} --]\nImportant paragraph\n"),
+            "{nested}"
+        );
+        assert!(!nested.contains("[!-- --]\n"), "{nested}");
+
+        let source_local =
+            "Before\n[!-- {$note} --]\n[[include component:must-expand]]\n";
+        let mut wikitext = source_local.to_owned();
+        let mut fragments = CompatTextFragments::new(source_local);
+        remove_unresolved_include_comment_branches_source_local(
+            &mut wikitext,
+            &mut fragments,
+        );
+        assert!(
+            wikitext.contains("[[include component:must-expand]]"),
+            "{wikitext}"
+        );
+    }
+
+    #[test]
+    fn comment_markers_inside_literal_blocks_are_preserved() {
+        for block in ["code", "html"] {
+            let close = format!("[[/{block}]]");
+            let mut wikitext = format!(
+                "Before\n[[{block}]]\n[!-- {{$show-box}}\nBox content\n[!----]\n[!-- --]\n{close}\nAfter\n"
+            );
+            remove_unresolved_include_comment_branches(&mut wikitext);
+            assert!(
+                wikitext.contains("[!-- {$show-box}\nBox content\n[!----]\n"),
+                "{block}: {wikitext}"
+            );
+            assert!(wikitext.contains("[!-- --]\n"), "{block}: {wikitext}");
+            assert!(wikitext.contains("After\n"), "{block}: {wikitext}");
+
+            let mut nested = format!(
+                "Before\n[[{block}]]\n[!----]\n[!-- --]\n[!-- {{$example}}\n{close}\nAfter\n"
+            );
+            remove_nested_include_boundaries(&mut nested);
+            assert!(
+                nested.contains("[!----]\n[!-- --]\n[!-- {$example}\n"),
+                "{block}: {nested}"
+            );
+        }
+
+        let mut wikitext =
+            "@@[!-- example@@\n[!-- {$hidden}\nHidden\n[!-- --]\nAfter\n".to_owned();
+        remove_unresolved_include_comment_branches(&mut wikitext);
+        assert!(wikitext.contains("@@[!-- example@@\n"), "{wikitext}");
+        assert!(!wikitext.contains("Hidden"), "{wikitext}");
+        assert!(wikitext.contains("After\n"), "{wikitext}");
     }
 }
