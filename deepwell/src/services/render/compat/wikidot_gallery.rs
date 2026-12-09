@@ -565,6 +565,7 @@ fn split_gallery_local_source(value: &str) -> Option<(&str, &str)> {
     let (page_slug, file_name) = value.split_once('/')?;
     if page_slug.is_empty()
         || file_name.is_empty()
+        || file_name.contains('/')
         || !page_slug.chars().all(|character| {
             character.is_ascii_alphanumeric()
                 || matches!(character, '-' | '_' | '.' | ':' | '~')
@@ -603,6 +604,10 @@ fn gallery_link_href(value: &str) -> Option<(String, bool)> {
             _ => Some(("#".to_owned(), target_blank)),
         };
     }
+    if value.starts_with("//") || value.contains('\\') {
+        return Some(("#".to_owned(), target_blank));
+    }
+    let value = value.strip_prefix('/').unwrap_or(value);
     Some((format!("/{value}"), target_blank))
 }
 
@@ -884,6 +889,14 @@ mod tests {
         );
         assert_eq!(split_gallery_local_source("photo.png"), None);
         assert_eq!(split_gallery_local_source("//example.com/photo.png"), None,);
+        assert_eq!(
+            split_gallery_local_source("https://example.com/img.png"),
+            None,
+        );
+        assert_eq!(
+            split_gallery_local_source("*https://example.com/img.png"),
+            None,
+        );
     }
 
     #[test]
@@ -900,6 +913,19 @@ mod tests {
             gallery_link_href("other-page"),
             Some(("/other-page".to_owned(), false)),
         );
+        assert_eq!(
+            gallery_link_href("/other-page"),
+            Some(("/other-page".to_owned(), false)),
+        );
+        assert_eq!(
+            gallery_link_href("//evil.com/x"),
+            Some(("#".to_owned(), false)),
+        );
+        assert_eq!(
+            gallery_link_href(r"\evil.com"),
+            Some(("#".to_owned(), false)),
+        );
+        assert_eq!(gallery_link_href(r"foo\bar"), Some(("#".to_owned(), false)),);
         assert_eq!(
             gallery_link_href("javascript:alert(1)"),
             Some(("#".to_owned(), false)),
