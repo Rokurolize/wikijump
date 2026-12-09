@@ -9948,6 +9948,21 @@ async fn wikidot_gallery_preview_enforces_size_viewer_and_invalid_option_matrix(
             expected_size: "medium",
         },
         RenderCase {
+            case_id: "M1043_SIZE_ORIGINAL",
+            arguments: r#"size="original""#,
+            expected_size: "original",
+        },
+        RenderCase {
+            case_id: "M1043_INVALID_SIZE",
+            arguments: r#"size="large""#,
+            expected_size: "thumbnail",
+        },
+        RenderCase {
+            case_id: "M1043_EMPTY_LAST_SIZE",
+            arguments: r#"size="medium" size="""#,
+            expected_size: "thumbnail",
+        },
+        RenderCase {
             case_id: "M1043_VIEWER_YES",
             arguments: r#"viewer="yes""#,
             expected_size: "thumbnail",
@@ -10040,8 +10055,6 @@ async fn wikidot_gallery_preview_enforces_size_viewer_and_invalid_option_matrix(
     }
 
     for (case_id, arguments) in [
-        ("M1043_INVALID_SIZE", r#"size="large""#),
-        ("M1043_EMPTY_LAST_SIZE", r#"size="medium" size="""#),
         ("M1043_INVALID_ORDER", r#"order="score""#),
         ("M1043_EMPTY_LAST_ORDER", r#"order="name" order="""#),
         ("M1043_INVALID_VIEWER", r#"viewer="maybe""#),
