@@ -383,6 +383,29 @@ mod tests {
     }
 
     #[test]
+    fn quoted_closer_does_not_swallow_intervening_content() {
+        // Issue #4536 exact reproducer (REFCORR29): the quoted closer must
+        // not pair with the standalone opener and swallow the paragraph.
+        for name in ["MailForm", "EmailListSubscribe"] {
+            let source = format!(
+                "[[module {name}]]\nImportant paragraph that must remain visible.\n> [[/module]]\nTrailing text.",
+            );
+            let found = tokens(&source, &[name]);
+            assert_eq!(found.len(), 1, "{source}");
+            assert_eq!(found[0].2, None, "{source}");
+            assert_eq!(
+                found[0].4,
+                format!("[[module {name}]]").len(),
+                "opener must stay standalone: {source}",
+            );
+            assert!(
+                !source[found[0].3..found[0].4].contains("Important paragraph"),
+                "{source}",
+            );
+        }
+    }
+
+    #[test]
     fn line_start_closers_are_owned_after_crlf() {
         let found = tokens(
             "[[module MailForm]]\r\nBODY\r\n[[/module]]\r\nTAIL",
