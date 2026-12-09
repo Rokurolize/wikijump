@@ -2,8 +2,8 @@
 # DEEPWELL build
 #
 
-# Docker Hub has no dated nightly tag; this digest is the nightly-2026-12-03 image
-FROM rustlang/rust:nightly@sha256:f4fbad61f5032af769cbb63f4127e0433e12958b8f4dc127b21637f5c0389af3 AS rust
+# Docker Hub has no dated nightly tag; this digest is the nightly-2026-12-09 image
+FROM rustlang/rust:nightly@sha256:8fbe2885cc1e7177bbc1c5f5614d3f2134d0682c9276f4916ecb793f5c8105dd AS rust
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
@@ -35,7 +35,7 @@ RUN cargo build --release --package deepwell --bin deepwell --features mailjet
 # Final image
 #
 
-FROM debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 ENV LOCALIZATION_PATH="/opt/locales"
 
