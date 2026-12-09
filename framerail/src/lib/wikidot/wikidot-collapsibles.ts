@@ -68,6 +68,8 @@ export function wikidotCollapsibles(node: HTMLElement) {
   node.addEventListener(
     "click",
     (event) => {
+      if (event.defaultPrevented) return
+
       const accordion = accordionControl(node, event.target)
       if (accordion && activateAccordion(accordion)) {
         event.preventDefault()
@@ -85,6 +87,8 @@ export function wikidotCollapsibles(node: HTMLElement) {
   node.addEventListener(
     "keydown",
     (event) => {
+      if (event.defaultPrevented) return
+
       const accordion = accordionControl(node, event.target)
       if (
         accordion &&
