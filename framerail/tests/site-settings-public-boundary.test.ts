@@ -519,7 +519,7 @@ describe("Wikidot site settings public boundaries", () => {
     )
     assert.match(
       variant.head,
-      /<style type="text\/css" id="internal-style">\n@import url\(http:\/\/d3g0gp89917ko0\.cloudfront\.net\/v--7690939296dc\/common--theme\/clean\/css\/style\.css\);\n@import url\(http:\/\/d3g0gp89917ko0\.cloudfront\.net\/v--7690939296dc\/common--theme\/clean-no-side-bar\/css\/style\.css\);\n<\/style>/u
+      /<style type="text\/css" id="internal-style">\n@import url\(https:\/\/d3g0gp89917ko0\.cloudfront\.net\/v--7690939296dc\/common--theme\/clean\/css\/style\.css\);\n@import url\(https:\/\/d3g0gp89917ko0\.cloudfront\.net\/v--7690939296dc\/common--theme\/clean-no-side-bar\/css\/style\.css\);\n<\/style>/u
     )
     assert.doesNotMatch(variant.head, /common--theme\/base\/css/u)
 
