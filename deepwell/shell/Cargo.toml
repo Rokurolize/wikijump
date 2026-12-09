@@ -47,7 +47,7 @@ ftml = { git = "https://github.com/Rokurolize/ftml", rev = "9c3c18f3189c00b6301b
 cuid2 = "0.1"
 data-encoding = "2"
 maplit = "1"
-missive = { version = "0.7", features = ["local"] }
+missive = { version = "0.8", features = ["local"] }
 pretty_assertions = "1"
 rand = "0.10"
 rsmq_async = "18"
