@@ -179,6 +179,7 @@ wiki-page-file-list =
   .move = Di chuyển
   .delete = Xóa
   .history = Lịch sử
+  .edit-description = Chỉnh sửa mô tả
   .upload = Tải tệp lên từ máy tính của bạn
 wiki-page-file-info =
   .title = Thông tin tệp
@@ -189,8 +190,15 @@ wiki-page-file-info =
   .content-type = Loại nội dung:
   .uploaded-by = Người tải lên:
   .upload-date = Ngày tải lên:
+  .description = Mô tả:
+  .no-description = Không có
   .unavailable = Không có
   .close = Đóng
+
+wiki-page-file-description = Chỉnh sửa mô tả tệp
+  .label = Mô tả tệp:
+  .placeholder = Nhập mô tả cho tệp này (để trống để xóa)
+  .toast = Đã cập nhật mô tả tệp.
 
 wiki-page-file-history = Lịch sử tệp
 

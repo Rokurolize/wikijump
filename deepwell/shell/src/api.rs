@@ -780,6 +780,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     // Files
     register!("file_create", file_create);
     register!("file_edit", file_edit);
+    register!("file_set_description", file_set_description);
     register!("file_get", file_get);
     register!("file_delete", file_delete);
     register!("file_move", file_move);
@@ -1114,6 +1115,7 @@ mod tests {
             "page_revision_create",
             "page_revision_edit",
             "parent_set",
+            "file_set_description",
         ] {
             assert!(!is_local_page_mutation_method(method), "{method}");
         }

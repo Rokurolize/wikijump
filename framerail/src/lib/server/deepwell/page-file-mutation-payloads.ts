@@ -46,6 +46,15 @@ interface PageFileRollbackPayloadInput {
   bypassFilter: boolean
 }
 
+interface PageFileSetDescriptionPayloadInput {
+  siteId: number
+  pageId: number
+  userId: number
+  fileId: number
+  description: string | null
+  ipAddress: string
+}
+
 export function withPageFileClientAddress<T>(
   getClientAddress: () => string,
   input: T
@@ -66,6 +75,19 @@ export function buildPageFileCreatePayload(input: PageFileCreatePayloadInput) {
     revision_comments: input.revisionComments,
     ip_address: input.ipAddress,
     bypass_filter: input.bypassFilter
+  }
+}
+
+export function buildPageFileSetDescriptionPayload(
+  input: PageFileSetDescriptionPayloadInput
+) {
+  return {
+    site_id: input.siteId,
+    page_id: input.pageId,
+    user_id: input.userId,
+    file_id: input.fileId,
+    description: input.description,
+    ip_address: input.ipAddress
   }
 }
 

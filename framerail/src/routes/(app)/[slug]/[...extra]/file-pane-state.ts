@@ -1,1 +1,2 @@
-export type FileAction = "upload" | "edit" | "move" | "restore" | "history"
+export type FileAction =
+  "upload" | "edit" | "description" | "move" | "restore" | "history"

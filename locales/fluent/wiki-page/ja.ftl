@@ -68,6 +68,7 @@ wiki-page-file-list =
   .move = 移動
   .delete = 削除
   .history = 履歴
+  .edit-description = 説明を編集
   .upload = コンピューターからファイルをアップロード
 wiki-page-file-info =
   .title = ファイル情報
@@ -78,8 +79,15 @@ wiki-page-file-info =
   .content-type = コンテンツタイプ：
   .uploaded-by = アップロード者：
   .upload-date = アップロード日：
+  .description = 説明：
+  .no-description = なし
   .unavailable = 不明
   .close = 閉じる
+
+wiki-page-file-description = ファイルの説明を編集
+  .label = ファイルの説明：
+  .placeholder = このファイルの説明を入力（空欄でクリア）
+  .toast = ファイルの説明を更新しました。
 
 wiki-page-file-history = ファイル履歴
 

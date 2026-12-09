@@ -179,6 +179,7 @@ wiki-page-file-list =
   .move = 이동
   .delete = 삭제
   .history = 기록
+  .edit-description = 설명 편집
   .upload = 컴퓨터에서 파일 업로드
 wiki-page-file-info =
   .title = 파일 정보
@@ -189,8 +190,15 @@ wiki-page-file-info =
   .content-type = 콘텐츠 형식:
   .uploaded-by = 업로드한 사용자:
   .upload-date = 업로드 날짜:
+  .description = 설명:
+  .no-description = 없음
   .unavailable = 알 수 없음
   .close = 닫기
+
+wiki-page-file-description = 파일 설명 편집
+  .label = 파일 설명:
+  .placeholder = 이 파일의 설명을 입력하세요 (비워 두면 삭제됩니다)
+  .toast = 파일 설명이 업데이트되었습니다.
 
 wiki-page-file-history = 파일 기록
 

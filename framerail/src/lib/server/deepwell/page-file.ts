@@ -12,7 +12,8 @@ import {
   buildPageFileCreatePayload,
   buildPageFileEditPayload,
   buildPageFileRestorePayload,
-  buildPageFileRollbackPayload
+  buildPageFileRollbackPayload,
+  buildPageFileSetDescriptionPayload
 } from "$lib/server/deepwell/page-file-mutation-payloads"
 import { DEEPWELL_PERMISSION_DENIED } from "$lib/server/deepwell/public-error"
 
@@ -37,6 +38,7 @@ export interface PageFile {
   revision_number: number
   revision_user_id: number
   name: string
+  description?: Nullable<string>
   data: Nullable<string>
   mime: string
   size: number
@@ -408,6 +410,37 @@ export async function pageFileRollback(
       revisionComments,
       ipAddress,
       bypassFilter
+    }),
+    requestContext
+  )
+}
+
+export interface PageFileSetDescription {
+  file_id: number
+  description: Nullable<string>
+}
+export interface PageFileSetDescriptionInput {
+  siteId: number
+  pageId: number
+  userId: number
+  fileId: number
+  description: Nullable<string>
+  ipAddress: string
+}
+export async function pageFileSetDescription(
+  input: PageFileSetDescriptionInput,
+  requestContext: RequestContext
+): Promise<PageFileSetDescription> {
+  const { siteId, pageId, userId, fileId, description, ipAddress } = input
+  return client.request(
+    "file_set_description",
+    buildPageFileSetDescriptionPayload({
+      siteId,
+      pageId,
+      userId,
+      fileId,
+      description,
+      ipAddress
     }),
     requestContext
   )

@@ -21,11 +21,13 @@
 mod service;
 mod structs;
 
-pub use self::service::FileService;
 pub(crate) use self::service::normalize_and_validate_file_name;
+pub use self::service::{
+    FileService, MAXIMUM_FILE_DESCRIPTION_LENGTH, normalize_file_description,
+};
 pub use self::structs::{
     CreateFile, CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
     EditFileOutput, GetFile, GetFileDetails, GetFileOutput, GetPageFiles, MoveFile,
-    MoveFileOutput, RestoreFile, RestoreFileOutput, RollbackFile, VisibleFileRow,
-    is_fully_imported_page,
+    MoveFileOutput, RestoreFile, RestoreFileOutput, RollbackFile, SetFileDescription,
+    SetFileDescriptionOutput, VisibleFileRow, is_fully_imported_page,
 };

@@ -463,6 +463,7 @@ pub async fn seed(state: &ServerState) -> Result<()> {
                             site_id,
                             page_id,
                             name: file.name,
+                            description: None,
                             uploaded_blob_id: str!(),
                             direct_upload: Some(data),
                             revision_comments: str!(),

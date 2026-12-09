@@ -13,7 +13,11 @@
   import { untrack } from "svelte"
 
   import type { PageProps } from "./$types"
-  import type { PageFile, PageFileDelete } from "$lib/server/deepwell/page-file"
+  import type {
+    PageFile,
+    PageFileDelete,
+    PageFileSetDescription
+  } from "$lib/server/deepwell/page-file"
   import type { FileAction } from "./file-pane-state"
 
   const FILE_LIST_LOAD_ERROR = "Unable to load files."
@@ -45,11 +49,56 @@
   let fileListLoaded = $state(untrack(() => initialFileList !== null))
   let fileEditId = $state<number>(0)
   let historyRequestId = $state(0)
+  let descriptionDraft = $state("")
+  let descriptionSaving = $state(false)
 
   function openFileHistory(fileId: number) {
     fileEditId = fileId
     activeFileAction = "history"
     historyRequestId += 1
+  }
+
+  function openFileDescription(fileId: number) {
+    fileEditId = fileId
+    descriptionDraft = fileMap.get(fileId)?.description ?? ""
+    activeFileAction = "description"
+  }
+
+  async function saveFileDescription(event: SubmitEvent) {
+    event.preventDefault()
+    if (descriptionSaving) return
+    descriptionSaving = true
+    try {
+      const res = await fetch("?/fileSetDescription", {
+        method: "POST",
+        headers: SVELTEKIT_ACTION_HEADERS,
+        body: JSON.stringify({
+          siteId: data.site.site_id,
+          pageId: data.page?.page_id,
+          fileId: fileEditId,
+          description: descriptionDraft
+        })
+      }).then((res) => res.text())
+
+      const result = deserialize<
+        { res: PageFileSetDescription },
+        { message: string; code: string; data: Record<string, unknown> }
+      >(res)
+
+      if (result.type === "failure" && result.data?.message) {
+        errorPopupState.current = {
+          state: true,
+          message: result.data.message,
+          data: result.data
+        }
+      } else if (result.type === "success" && result.data?.res) {
+        activeFileAction = null
+        descriptionDraft = ""
+        await getFileList()
+      }
+    } finally {
+      descriptionSaving = false
+    }
   }
 
   let fileListRequestId = 0
@@ -324,6 +373,7 @@
     {fileListError}
     {fileListLoaded}
     {openFileHistory}
+    {openFileDescription}
     wikidot={pageLayoutContext.current === Layout.WIKIDOT}
     bind:activeFileAction
     bind:fileEditId
@@ -406,6 +456,71 @@
           </button>
           <button
             class="action-button file-edit-button button-save clickable"
+            type="submit"
+          >
+            {data.internationalization?.save}
+          </button>
+        </div>
+      {/if}
+    </form>
+  {/if}
+
+  {#if activeFileAction === "description"}
+    <form
+      id="file-description-edit"
+      class="file-description-edit"
+      action="?/fileSetDescription"
+      method="POST"
+      onsubmit={saveFileDescription}
+    >
+      <div class="file-form-field">
+        <label for="file-description-input">
+          {data.internationalization?.["wiki-page-file-description.label"] ??
+            "File description:"}
+        </label>
+        <textarea
+          id="file-description-input"
+          name="description"
+          class="file-attribute file-description"
+          maxlength={1000}
+          placeholder={data.internationalization?.[
+            "wiki-page-file-description.placeholder"
+          ] ?? "Enter a description for this file (leave empty to clear)"}
+          bind:value={descriptionDraft}></textarea>
+      </div>
+      {#if pageLayoutContext.current === Layout.WIKIDOT}
+        <div class="buttons">
+          <input
+            class="btn btn-default"
+            onclick={() => {
+              descriptionDraft = ""
+              activeFileAction = null
+            }}
+            type="button"
+            value={data.internationalization?.cancel}
+          />
+          <input
+            class="btn btn-primary"
+            disabled={descriptionSaving}
+            type="submit"
+            value={data.internationalization?.save}
+          />
+        </div>
+      {:else}
+        <div class="action-row file-description-actions">
+          <button
+            class="action-button file-description-button button-cancel clickable"
+            onclick={() => {
+              descriptionDraft = ""
+              activeFileAction = null
+            }}
+            type="button"
+          >
+            {data.internationalization?.cancel}
+          </button>
+          <button
+            class="action-button file-description-button button-save clickable"
+            disabled={descriptionSaving}
             type="submit"
           >
             {data.internationalization?.save}
@@ -555,6 +670,7 @@
 
 <style lang="scss">
   .file-edit,
+  .file-description-edit,
   .file-move,
   .file-restore {
     display: flex;
