@@ -345,11 +345,18 @@ fn decode_raster(
 }
 
 fn rasterize_svg(source: &[u8]) -> Result<DynamicImage, ResizeError> {
-    // The default options resolve no external resources: references to
-    // files or network URLs in the SVG are dropped, only data embedded
-    // in the document itself can render.
+    // Resolve no external resources: drop references to local files or
+    // network URLs in the SVG, and leave fonts unset so only data
+    // embedded in the document itself can render.
     let options = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_data(source, &options)?;
+    let resolvers = resvg::usvg::Resolvers {
+        image_href: resvg::usvg::ImageHrefResolver {
+            resolve_data: resvg::usvg::ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+        ..resvg::usvg::Resolvers::default()
+    };
+    let tree = resvg::usvg::Tree::from_data(source, &options, &resolvers)?;
     let size = tree.size().to_int_size();
     let (width, height) = (size.width(), size.height());
     if width == 0
@@ -1088,6 +1095,22 @@ mod tests {
 
         let oversized = svg(RESIZED_IMAGE_MAX_DIMENSION + 1, 10);
         assert!(super::rasterize_svg(&oversized).is_err());
+    }
+
+    #[test]
+    fn rasterize_svg_drops_external_file_image_references() {
+        let temp_path = std::env::temp_dir()
+            .join(format!("wws-resvg-external-ref-{}.png", std::process::id()));
+        std::fs::write(&temp_path, png(16, 16, 0)).unwrap();
+        let svg_source = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"><image href=\"{}\" width=\"16\" height=\"16\"/></svg>",
+            temp_path.display()
+        );
+        let image = super::rasterize_svg(svg_source.as_bytes()).unwrap();
+        let _ = std::fs::remove_file(&temp_path);
+        // Transparent background flattens to solid white; if the external
+        // PNG had been loaded from disk, pixels would be dark (0, 64, 128).
+        assert_eq!(image.to_rgb8().get_pixel(8, 8).0, [255, 255, 255]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
