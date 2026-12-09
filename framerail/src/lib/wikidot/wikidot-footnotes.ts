@@ -114,9 +114,11 @@ export function wikidotFootnotes(node: HTMLElement) {
       if (!footnoteLink) return
 
       event.preventDefault()
-      const target = Array.from(node.querySelectorAll<HTMLElement>("[id]")).find(
-        (element) => element.id === footnoteLink.targetId
-      )
+      const post = footnoteLink.link.closest(".post")
+      const scopes = post && node.contains(post) ? [post, node] : [node]
+      const target = scopes
+        .flatMap((scope) => Array.from(scope.querySelectorAll<HTMLElement>("[id]")))
+        .find((element) => element.id === footnoteLink.targetId)
       if (target && revealHiddenFootnoteTarget(node, target)) revealFootnoteTarget(target)
     },
     { signal: controller.signal }

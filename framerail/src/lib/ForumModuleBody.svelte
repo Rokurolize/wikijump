@@ -1,5 +1,9 @@
 <script lang="ts">
+  import { wikidotFoldableLists } from "$lib/wikidot/wikidot-foldable-lists"
+  import { wikidotFootnotes } from "$lib/wikidot/wikidot-footnotes"
   import { wikidotForumThread } from "$lib/wikidot/wikidot-forum-thread"
+  import { wikidotTabviews } from "$lib/wikidot/wikidot-tabviews"
+  import { wikidotToc } from "$lib/wikidot/wikidot-toc"
 
   interface Props {
     body: string
@@ -12,7 +16,24 @@
 </script>
 
 {#if threadId === undefined}
-  <div id="page-content">{@html body}</div>
+  <div
+    id="page-content"
+    use:wikidotTabviews
+    use:wikidotFoldableLists
+    use:wikidotToc
+    use:wikidotFootnotes
+  >
+    {@html body}
+  </div>
 {:else}
-  <div id="page-content" use:wikidotForumThread={threadParameters}>{@html body}</div>
+  <div
+    id="page-content"
+    use:wikidotForumThread={threadParameters}
+    use:wikidotTabviews
+    use:wikidotFoldableLists
+    use:wikidotToc
+    use:wikidotFootnotes
+  >
+    {@html body}
+  </div>
 {/if}

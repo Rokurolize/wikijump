@@ -1,5 +1,6 @@
 <script lang="ts">
   import { wikidotCollapsibles } from "$lib/wikidot/wikidot-collapsibles"
+  import { wikidotFoldableLists } from "$lib/wikidot/wikidot-foldable-lists"
   import { wikidotFooterControls } from "$lib/wikidot/wikidot-footer"
   import { wikidotMenu } from "$lib/wikidot/wikidot-menus"
 
@@ -50,7 +51,7 @@
           <div id="header-extra-div-3"><span></span></div>
         </div>
         <div id="content-wrap">
-          <div id="side-bar" use:wikidotMenu>
+          <div id="side-bar" use:wikidotMenu use:wikidotFoldableLists>
             {@render sideBar?.()}
             {#if showCloseMenu}
               <a class="close-menu" href="##">
