@@ -8,7 +8,7 @@ fi
 script_revision=2026-12-04.1
 node_version=26.15.0
 required_rust_version=nightly-2026-12-03
-pnpm_version=12.26.0
+pnpm_version=12.28.0
 trusted_node24_dir=/opt/wikijump/trusted-node24
 
 printf 'Wikijump Claude Cloud maintenance revision %s\n' "$script_revision"

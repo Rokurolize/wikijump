@@ -7,7 +7,7 @@ FROM node:26.15.0-alpine@sha256:38eba8855d314daed6a3d27f7070df4e4f9c6e2762a7c625
 # Install dependencies
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 RUN apk add --no-cache curl && \
-    npm install --global pnpm@12.26.0
+    npm install --global pnpm@12.28.0
 
 # Copy sources
 RUN mkdir /app

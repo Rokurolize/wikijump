@@ -4,7 +4,7 @@ FROM node:26.15.0-alpine@sha256:38eba8855d314daed6a3d27f7070df4e4f9c6e2762a7c625
 
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 RUN apk add --no-cache curl && \
-    npm install --global pnpm@12.26.0
+    npm install --global pnpm@12.28.0
 RUN mkdir /app
 WORKDIR /app
 COPY framerail/package.json framerail/pnpm-lock.yaml framerail/pnpm-workspace.yaml framerail/.npmrc ./
@@ -22,7 +22,7 @@ ENV FRAMERAIL_CSRF_CHECK_ORIGIN=${FRAMERAIL_CSRF_CHECK_ORIGIN}
 
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 RUN apk add --no-cache curl && \
-    npm install --global pnpm@12.26.0
+    npm install --global pnpm@12.28.0
 RUN mkdir /app
 WORKDIR /app
 COPY framerail/package.json framerail/pnpm-lock.yaml framerail/pnpm-workspace.yaml framerail/.npmrc ./

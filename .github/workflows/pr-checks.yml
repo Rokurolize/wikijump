@@ -127,10 +127,10 @@ jobs:
         if: steps.plan.outputs.node == '1'
         run: |
           corepack enable
-          # Both packages pin pnpm@12.26.0; activate exactly that version,
+          # Both packages pin pnpm@12.28.0; activate exactly that version,
           # or Corepack serves its own default and pnpm refuses with
           # ERR_PNPM_BAD_PM_VERSION.
-          corepack prepare pnpm@12.26.0 --activate
+          corepack prepare pnpm@12.28.0 --activate
 
       - name: Agent text policy
         run: |
