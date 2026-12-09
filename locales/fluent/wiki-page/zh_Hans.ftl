@@ -79,6 +79,8 @@ wiki-page-revision-comments = 编辑摘要
 
 wiki-page-revision-rollback = 回滚
 
+wiki-page-revision-edit-comment = 修改编辑摘要
+
 wiki-page-revision-type = 类型
   .create = 创建
   .regular = 编辑

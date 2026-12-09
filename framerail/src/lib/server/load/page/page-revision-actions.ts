@@ -3,7 +3,9 @@ import {
   pageHistory,
   pageRestore,
   pageRevision,
+  pageRevisionById,
   pageRevisionDiff,
+  pageRevisionEdit,
   pageRollback
 } from "$lib/server/deepwell/page"
 import {
@@ -136,6 +138,52 @@ const pageRevisionDiffSchema = object({
   ...pageActionBaseSchema,
   fromRevisionNumber: number(),
   toRevisionNumber: number()
+})
+
+export async function pageRevisionEditAction(event: RequestEvent) {
+  const { request, getClientAddress } = event
+  const ipAddress = getClientAddress()
+  try {
+    const requestData = await readActionJson(request, pageRevisionEditSchema)
+    const { siteId, pageId, revisionId, comments, hidden } = requestData
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "required"
+    })
+    let resolvedHidden = hidden
+    if (resolvedHidden === undefined) {
+      const existingRevision = await pageRevisionById(
+        siteId,
+        revisionId,
+        false,
+        false,
+        context.requestContext
+      )
+      resolvedHidden = existingRevision?.hidden ?? []
+    }
+    const res = await pageRevisionEdit(
+      {
+        siteId,
+        pageId,
+        revisionId,
+        userId: context.sessionUserId,
+        userIpAddr: ipAddress,
+        hidden: resolvedHidden,
+        comments
+      },
+      context.requestContext
+    )
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+const pageRevisionEditSchema = object({
+  ...pageActionBaseSchema,
+  revisionId: number(),
+  comments: string(),
+  hidden: optional(array(string()))
 })
 
 export async function pageRollbackAction(event: RequestEvent) {

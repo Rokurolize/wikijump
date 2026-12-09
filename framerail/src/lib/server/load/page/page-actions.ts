@@ -41,6 +41,7 @@ import {
   pageRestoreAction,
   pageRevisionAction,
   pageRevisionDiffAction,
+  pageRevisionEditAction,
   pageRollbackAction
 } from "$lib/server/load/page/page-revision-actions"
 import {
@@ -119,6 +120,7 @@ export const pageActions = {
   restrictionsSet: pageRestrictionsSetAction,
   revision: pageRevisionAction,
   revisionDiff: pageRevisionDiffAction,
+  revisionEdit: pageRevisionEditAction,
   rollback: pageRollbackAction,
   layout: pageLayoutAction,
   themeSet: pageThemeAction,

@@ -81,6 +81,8 @@ wiki-page-revision-comments = Bình luận
 
 wiki-page-revision-rollback = Lùi sửa
 
+wiki-page-revision-edit-comment = Chỉnh sửa bình luận
+
 wiki-page-revision-type = Loại
   .create = Tạo
   .regular = Chỉnh sửa

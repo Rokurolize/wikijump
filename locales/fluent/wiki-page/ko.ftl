@@ -81,6 +81,8 @@ wiki-page-revision-comments = 코멘트
 
 wiki-page-revision-rollback = 되돌리기
 
+wiki-page-revision-edit-comment = 코멘트 편집
+
 wiki-page-revision-type = 종류
   .create = 생성
   .regular = 편집

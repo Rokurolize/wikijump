@@ -118,6 +118,7 @@ const foundPageTranslateKeys = (
     "wiki-page-revision-created-at": {},
     "wiki-page-revision-user": {},
     "wiki-page-revision-rollback": {},
+    "wiki-page-revision-edit-comment": {},
     "wiki-page-revision-type": {},
     "wiki-page-revision-type.create": {},
     "wiki-page-revision-type.regular": {},

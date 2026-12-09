@@ -81,6 +81,8 @@ wiki-page-revision-comments = Komentarze
 
 wiki-page-revision-rollback = Przywróć
 
+wiki-page-revision-edit-comment = Edytuj komentarz
+
 wiki-page-revision-type = Typ
   .create = Utworzenie
   .regular = Edycja

@@ -109,6 +109,9 @@
   let revisionDiffCompareButton = $state<HTMLButtonElement | undefined>(undefined)
   let revisionDiffRequestId = 0
   let revisionRequestId = 0
+  let editingRevisionId = $state<Optional<number>>(undefined)
+  let editingComments = $state("")
+  let editingRevisionSaving = $state(false)
   let active = true
   let latestRevisionNumber = $derived(Math.max(...revisionMap.keys()))
 
@@ -187,6 +190,9 @@
       const defaultPair = defaultHistoryComparePair(visible)
       fromRevisionNumber = defaultPair?.[0]
       toRevisionNumber = defaultPair?.[1]
+      editingRevisionId = undefined
+      editingComments = ""
+      editingRevisionSaving = false
       clearRevisionDiff()
     }
   }
@@ -438,6 +444,75 @@
       }
     } else if (result.type === "success" && result.data?.res) {
       refreshAll()
+    }
+  }
+
+  function startEditingRevisionComment(entry: PageHistoryEntry) {
+    if (!canEditPage || entry.history_kind !== "page") return
+    editingRevisionId = entry.revision_id
+    editingComments = entry.comments ?? ""
+  }
+
+  function cancelEditingRevisionComment() {
+    editingRevisionId = undefined
+    editingComments = ""
+    editingRevisionSaving = false
+  }
+
+  async function saveRevisionComment(entry: PageHistoryEntry) {
+    if (!canEditPage || entry.history_kind !== "page" || editingRevisionSaving) return
+    editingRevisionSaving = true
+    try {
+      const res = await fetch("?/revisionEdit", {
+        method: "POST",
+        headers: SVELTEKIT_ACTION_HEADERS,
+        body: JSON.stringify({
+          siteId: data.site.site_id,
+          pageId: data.page?.page_id,
+          revisionId: entry.revision_id,
+          comments: editingComments
+        })
+      }).then((response) => response.text())
+
+      const result = deserialize<
+        { res: Optional<PageRevisionModelFiltered> },
+        { message: string; code: string; data: Record<string, unknown> }
+      >(res)
+
+      if (!active) return
+
+      if (result.type === "failure" && result.data?.message) {
+        errorPopupState.current = {
+          state: true,
+          message: result.data.message,
+          data: result.data
+        }
+      } else if (result.type === "success" && result.data?.res) {
+        const updated = result.data.res
+        const existing = revisionMap.get(entry.timeline_number)
+        if (existing) {
+          revisionMap.set(entry.timeline_number, {
+            ...existing,
+            comments: updated.comments,
+            hidden: updated.hidden
+          })
+        }
+        if (revision?.revision_id === entry.revision_id) {
+          revision = {
+            ...revision,
+            comments: updated.comments,
+            hidden: updated.hidden
+          }
+          setRevision(revision)
+          setRevisionContext(updated.comments ?? null)
+        }
+        editingRevisionId = undefined
+        editingComments = ""
+      }
+    } finally {
+      if (active) {
+        editingRevisionSaving = false
+      }
     }
   }
 
@@ -751,6 +826,23 @@
                   R
                 </a>
               {/if}
+              {#if canEditPage && revisionItem.history_kind === "page"}
+                <!-- svelte-ignore a11y_invalid_attribute -->
+                <a
+                  href="javascript:;"
+                  class="revision-edit-comment-trigger"
+                  title={historyInternationalization(
+                    "wiki-page-revision-edit-comment",
+                    "Edit comment"
+                  )}
+                  onclick={(event) => {
+                    event.stopPropagation()
+                    startEditingRevisionComment(revisionItem)
+                  }}
+                >
+                  E
+                </a>
+              {/if}
             </td>
             <td style:width="15em">
               <WikidotRevisionAuthor
@@ -762,7 +854,46 @@
               {#if date}<span class={date.className}>{date.text}</span>{/if}
             </td>
             <td style:font-size="90%">
-              {revisionItem.comments}
+              {#if editingRevisionId === revisionItem.revision_id}
+                <form
+                  class="revision-comment-edit-form"
+                  onsubmit={(event) => {
+                    event.preventDefault()
+                    void saveRevisionComment(revisionItem)
+                  }}
+                >
+                  <input
+                    type="text"
+                    class="revision-comment-edit-input"
+                    aria-label={historyInternationalization(
+                      "wiki-page-revision-edit-comment",
+                      "Edit comment"
+                    )}
+                    placeholder={data.internationalization?.[
+                      "wiki-page-revision-comments"
+                    ]}
+                    bind:value={editingComments}
+                    disabled={editingRevisionSaving}
+                  />
+                  <button
+                    type="submit"
+                    class="btn btn-default btn-sm revision-comment-edit-save"
+                    disabled={editingRevisionSaving}
+                  >
+                    {historyInternationalization("save", "Save")}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-default btn-sm revision-comment-edit-cancel"
+                    disabled={editingRevisionSaving}
+                    onclick={cancelEditingRevisionComment}
+                  >
+                    {historyInternationalization("cancel", "Cancel")}
+                  </button>
+                </form>
+              {:else}
+                {revisionItem.comments}
+              {/if}
             </td>
           </tr>
         {/each}
@@ -853,6 +984,21 @@
               {/if}
             {/if}
           {/if}
+          {#if canEditPage && revisionItem.history_kind === "page"}
+            <button
+              class="action-button revision-edit-comment clickable"
+              onclick={(event) => {
+                event.stopPropagation()
+                startEditingRevisionComment(revisionItem)
+              }}
+              type="button"
+            >
+              {historyInternationalization(
+                "wiki-page-revision-edit-comment",
+                "Edit comment"
+              )}
+            </button>
+          {/if}
         </div>
         <div class="revision-attribute revision-number">
           {revisionItem.revision_number}
@@ -867,7 +1013,44 @@
           <RevisionAuthor author={revisionItem.author} />
         </div>
         <div class="revision-attribute comments">
-          {revisionItem.comments}
+          {#if editingRevisionId === revisionItem.revision_id}
+            <form
+              class="revision-comment-edit-form"
+              onsubmit={(event) => {
+                event.preventDefault()
+                void saveRevisionComment(revisionItem)
+              }}
+            >
+              <input
+                type="text"
+                class="revision-comment-edit-input"
+                aria-label={historyInternationalization(
+                  "wiki-page-revision-edit-comment",
+                  "Edit comment"
+                )}
+                placeholder={data.internationalization?.["wiki-page-revision-comments"]}
+                bind:value={editingComments}
+                disabled={editingRevisionSaving}
+              />
+              <button
+                type="submit"
+                class="action-button clickable revision-comment-edit-save"
+                disabled={editingRevisionSaving}
+              >
+                {historyInternationalization("save", "Save")}
+              </button>
+              <button
+                type="button"
+                class="action-button clickable revision-comment-edit-cancel"
+                disabled={editingRevisionSaving}
+                onclick={cancelEditingRevisionComment}
+              >
+                {historyInternationalization("cancel", "Cancel")}
+              </button>
+            </form>
+          {:else}
+            {revisionItem.comments}
+          {/if}
         </div>
       </div>
     {/each}
@@ -983,6 +1166,18 @@
 
   .revision-diff-panel {
     margin-top: 1rem;
+  }
+
+  .revision-comment-edit-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: center;
+  }
+
+  .revision-comment-edit-input {
+    flex: 1 1 12rem;
+    min-width: 12rem;
   }
 
   .revision-diff-unavailable {
