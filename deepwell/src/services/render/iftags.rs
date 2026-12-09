@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 static IFTAGS_TOKEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?P<open>\[\[iftags(?P<spec>[^\]\r\n]*)\]\])|(?P<close>\[\[/iftags\]\])"#,
+        r#"(?i)(?P<open>\[\[iftags(?P<spec>\s[^\]\r\n]*)?\]\])|(?P<close>\[\[/iftags\]\])"#,
     )
     .unwrap()
 });
@@ -912,6 +912,10 @@ pub(super) fn mark_wikidot_generated_iftags_specs(wikitext: &mut String) {
         if literal_regions.contains(start) {
             continue;
         }
+        let next = wikitext.as_bytes().get(start + "[[iftags".len());
+        if !next.is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b']') {
+            continue;
+        }
         let Some(head_len) = wikidot_iftags_head_len(&wikitext[start..]) else {
             continue;
         };
@@ -1009,6 +1013,11 @@ pub(super) fn wikidot_category_conditions_match(spec: &str, category: &str) -> b
     )
 }
 
+pub(super) fn wikidot_condition_tokens(spec: &str) -> impl Iterator<Item = &str> + '_ {
+    spec.split(|character: char| character == ',' || character.is_whitespace())
+        .filter(|token| !token.is_empty())
+}
+
 fn wikidot_conditions_match(
     spec: &str,
     values: &[Cow<'_, str>],
@@ -1025,11 +1034,9 @@ fn wikidot_conditions_match(
     let mut present = false;
     let mut had_present = false;
     let mut had_condition = false;
-    let mut saw_generated_marker = false;
 
-    for raw_condition in spec.split_whitespace() {
+    for raw_condition in wikidot_condition_tokens(spec) {
         if skip_generated_marker && raw_condition == WIKIDOT_GENERATED_SPEC_MARKER {
-            saw_generated_marker = true;
             continue;
         }
         had_condition = true;
@@ -1043,7 +1050,9 @@ fn wikidot_conditions_match(
             continue;
         }
 
-        let has_value = values.iter().any(|candidate| candidate.as_ref() == value);
+        let has_value = values
+            .iter()
+            .any(|candidate| candidate.as_ref().eq_ignore_ascii_case(value));
         match (operator, positive_mode) {
             ("+", PositiveConditionMode::Required) => required &= has_value,
             ("+", PositiveConditionMode::Present) => {
@@ -1058,7 +1067,7 @@ fn wikidot_conditions_match(
         }
     }
 
-    if saw_generated_marker && !had_condition {
+    if !had_condition {
         return false;
     }
 
@@ -1101,6 +1110,25 @@ mod tests {
         assert!(!wikidot_tag_conditions_match("  ", &tags));
         assert!(!wikidot_tag_conditions_match("", &[]));
         assert!(!wikidot_tag_conditions_match("  ", &[]));
+    }
+
+    #[test]
+    fn comma_separated_and_case_insensitive_conditions_match() {
+        let tags = [Cow::Borrowed("scp"), Cow::Borrowed("safe")];
+        assert!(wikidot_tag_conditions_match("+scp, +safe", &tags));
+        assert!(wikidot_tag_conditions_match("safe,euclid", &tags));
+        assert!(wikidot_tag_conditions_match("+scp,", &tags));
+        assert!(wikidot_tag_conditions_match("+SCP", &tags));
+        assert!(wikidot_tag_conditions_match("-EUCLID", &tags));
+        assert!(!wikidot_tag_conditions_match(",", &tags));
+        assert!(!wikidot_tag_conditions_match(" , ", &tags));
+        assert!(!wikidot_tag_conditions_match("+scp,,+euclid", &tags));
+    }
+
+    #[test]
+    fn opener_without_whitespace_boundary_stays_literal() {
+        let source = "[[iftagsfoo]]VISIBLE[[/iftags]]";
+        assert_eq!(resolve(source, &["foo"], 1), source);
     }
 
     #[test]

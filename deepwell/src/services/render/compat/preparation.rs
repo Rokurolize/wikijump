@@ -19,7 +19,8 @@
  */
 
 use super::super::iftags::{
-    wikidot_category_conditions_match, wikidot_tag_conditions_match,
+    wikidot_category_conditions_match, wikidot_condition_tokens,
+    wikidot_tag_conditions_match,
 };
 use super::super::list_pages::scanner::first_list_pages_module_opening_candidate;
 use super::super::literal_regions::{LiteralRegionIndex, WikidotNativeQuoteIndex};
@@ -418,11 +419,14 @@ fn css_module_show_value(value: &str) -> CssModuleShow {
 }
 
 fn css_module_condition_spec_is_valid(spec: &str) -> bool {
-    !spec.trim().is_empty()
-        && spec.split_whitespace().all(|condition| {
-            usize::from(condition.starts_with('+') || condition.starts_with('-'))
-                < condition.len()
-        })
+    let mut tokens = wikidot_condition_tokens(spec);
+    let Some(first) = tokens.next() else {
+        return false;
+    };
+    std::iter::once(first).chain(tokens).all(|condition| {
+        usize::from(condition.starts_with('+') || condition.starts_with('-'))
+            < condition.len()
+    })
 }
 
 pub(in crate::services::render) fn css_module_arguments_have_conditional_show(
@@ -783,6 +787,8 @@ mod tests {
             ("iftags:alpha -beta", &["alpha"][..], None, true),
             ("iftags:alpha -beta", &["alpha", "beta"][..], None, false),
             ("iftags:+alpha +beta", &["alpha"][..], None, false),
+            ("iftags:+ALPHA,+beta", &["alpha", "beta"][..], None, true),
+            ("iftags:alpha,gamma", &["alpha"][..], None, true),
             ("ifcategory:fragment", &[][..], Some("fragment"), true),
             ("ifcategory:+fragment", &[][..], Some("fragment"), true),
             (
@@ -827,6 +833,7 @@ mod tests {
             "iftags:+",
             "iftags:-",
             "iftags:+alpha -",
+            "iftags:,",
             "ifcategory:",
             "ifcategory:+",
             "ifcategory:fragment -",
