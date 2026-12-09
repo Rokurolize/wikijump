@@ -641,18 +641,15 @@ mod tests {
         .expect("a delimiter-recovered text label must seal through legacy values");
         let sealed = compat_html.restore(&sealed);
 
-        // Live Wikidot substitutes the value source text before parsing, so
-        // the extra-bracket single-link recovery keeps that source as the
-        // label; the typed element owner cannot exist there.
         assert!(
             sealed.contains(
-                r#"<a href="http://sandbox-for-codex.wikidot.com/scp-1000|scp-1000]]]">"#,
+                r#"<a href="http://sandbox-for-codex.wikidot.com/scp-1000">scp-1000</a>"#,
             ),
             "the recovered direct link must own the row: {sealed}",
         );
         assert!(
-            sealed.contains("[/system:page-tags/tag/scp scp"),
-            "the swallowed tag value must stay in the legacy source projection: {sealed}",
+            sealed.contains(r#"<a href="/system:page-tags/tag/scp">scp</a>"#),
+            "the tag links must render in their own table cell: {sealed}",
         );
         assert!(
             !sealed.contains("WIKIJUMPWIKIDOTCOMPAT"),

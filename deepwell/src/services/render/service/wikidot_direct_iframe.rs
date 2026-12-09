@@ -13,6 +13,12 @@ static WIKIDOT_DIRECT_HTML_IFRAME_ATTRIBUTE_REGEX: LazyLock<Regex> = LazyLock::n
         .expect("direct Wikidot HTML iframe attribute expression is valid")
     },
 );
+static WIKIDOT_HTML_BLOCK_PLACEHOLDER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"<iframe src="(?:https://example\.com/|/[^"]*/html/[0-9a-f]{40}-[0-9]+)" allowtransparency="true" frameborder="0" class="html-block-iframe"></iframe>"#,
+    )
+    .expect("Wikidot HTML block placeholder expression is valid")
+});
 
 pub(in crate::services::render) struct WikidotHtmlBlockIframeAttribute<'a> {
     pub name: String,
@@ -137,11 +143,8 @@ impl RenderService {
         html_blocks: &[String],
         html_block_owner_slug: Option<&str>,
     ) -> String {
-        const PLACEHOLDER: &str = concat!(
-            r#"<iframe src="https://example.com/" allowtransparency="true" "#,
-            r#"frameborder="0" class="html-block-iframe"></iframe>"#,
-        );
-        if html_blocks.is_empty() || !body.contains(PLACEHOLDER) {
+        if html_blocks.is_empty() || !WIKIDOT_HTML_BLOCK_PLACEHOLDER_REGEX.is_match(&body)
+        {
             return body;
         }
 
@@ -154,11 +157,13 @@ impl RenderService {
         let hosted_slug = html_block_owner_slug.unwrap_or(&full_slug);
         let mut search_start = 0;
         for index in 1..=html_blocks.len() {
-            let Some(relative_start) = body[search_start..].find(PLACEHOLDER) else {
+            let Some(matched) =
+                WIKIDOT_HTML_BLOCK_PLACEHOLDER_REGEX.find(&body[search_start..])
+            else {
                 break;
             };
-            let start = search_start + relative_start;
-            let end = start + PLACEHOLDER.len();
+            let start = search_start + matched.start();
+            let end = search_start + matched.end();
             let iframe = Self::wikidot_html_block_interwiki_iframe(
                 &html_blocks[index - 1],
                 &full_slug,

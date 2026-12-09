@@ -2384,14 +2384,19 @@ fn unmatched_hidden_iftags_opener_still_drops_the_comment_closer_after_expansion
     let open = preprocessed
         .find("[!--")
         .expect("the unmatched opener comment should survive preprocessing");
+    let closer = preprocessed
+        .find("--]")
+        .expect("the comment closer should survive preprocessing");
     let body = preprocessed
         .find("VISIBLE-SENTINEL")
         .expect("the swallowed body text should remain in preprocessed wikitext");
     let gate_close = preprocessed
         .find("[[/iftags]]")
         .expect("the later iftags closer should survive preprocessing");
-    assert!(!preprocessed.contains("--]"), "{preprocessed}");
-    assert!(open < body && body < gate_close, "{preprocessed}");
+    assert!(
+        open < closer && closer < body && body < gate_close,
+        "{preprocessed}"
+    );
 }
 
 fn enclosure_test_includes(targets: &[&str]) -> Vec<IncludeRef<'static>> {

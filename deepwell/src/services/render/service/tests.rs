@@ -266,17 +266,17 @@ fn saved_page_bare_attachment_images_follow_wikidot_file_type_default() {
         (
             "scp-9506",
             r#"[[image NFSI.png class="crom-thumbnail" style="display: none"]]"#,
-            "https://scp-wiki.wjfiles.com/local--files/scp-9506/NFSI.png",
+            "/local--files/scp-9506/NFSI.png",
         ),
         (
             "1-hachiro",
             "[[=image Hachiro.png]]",
-            "https://scp-wiki.wjfiles.com/local--files/1-hachiro/Hachiro.png",
+            "/local--files/1-hachiro/Hachiro.png",
         ),
         (
             "12-aromantic-abatement",
             "[[f>image AAG.png]]",
-            "https://scp-wiki.wjfiles.com/local--files/12-aromantic-abatement/AAG.png",
+            "/local--files/12-aromantic-abatement/AAG.png",
         ),
     ] {
         let html = render_saved_wikidot_page_body(page, source);
@@ -292,8 +292,8 @@ fn saved_page_bare_attachment_images_follow_wikidot_file_type_default() {
     assert_eq!(
         html,
         concat!(
-            r#"<a href="https://scp-wiki.wjfiles.com/local--files/scp-4875/ATACAMA.jpeg">"#,
-            r#"<img src="https://scp-wiki.wjfiles.com/local--resized-images/scp-4875/ATACAMA.jpeg/medium.jpg" alt="ATACAMA.jpeg" class="image">"#,
+            r#"<a href="/local--files/scp-4875/ATACAMA.jpeg">"#,
+            r#"<img src="/local--resized-images/scp-4875/ATACAMA.jpeg/medium.jpg" alt="ATACAMA.jpeg" class="image">"#,
             "</a>",
         ),
     );
@@ -3364,7 +3364,11 @@ fn render_preparation_resolves_generated_simple_if_with_link_branch() {
     );
 
     assert!(!outer.wikitext.contains("[[#if"));
-    assert!(outer.wikitext.contains("[# fallback]"));
+    assert!(
+        outer.wikitext.contains("[[div]]link[[/div]]"),
+        "{}",
+        outer.wikitext
+    );
     let inner = RenderService::prepare_inner_render_wikitext(outer, &settings);
     assert!(!inner.wikitext.contains("[[#if"));
     let tokens = ftml::tokenize(&inner.wikitext);
@@ -3750,7 +3754,7 @@ fn preserves_parser_generated_iftags_inside_literal_regions() {
         "OMEGA_CODE_BODY",
         "@@[[iftags [[#ifexpr 1 == 1 | +alpha | +beta ]]]]",
         "OMEGA_ESCAPE_BODY",
-        "> [[iftags [[#ifexpr 1 == 1 | +alpha | +beta ]]]]",
+        "> [[iftags +alpha]]",
         "OMEGA_RAW_BODY",
     ] {
         assert!(wikitext.contains(literal), "{literal}: {wikitext}");

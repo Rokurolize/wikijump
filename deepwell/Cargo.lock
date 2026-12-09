@@ -1477,7 +1477,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1653,7 +1653,7 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 [[package]]
 name = "ftml"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=2378479ac3e198ff085aa4a998c87f1d55046809#2378479ac3e198ff085aa4a998c87f1d55046809"
+source = "git+https://github.com/Rokurolize/ftml?rev=03bf8fcf73201d83468b0fde03e2faa6fc9fa014#03bf8fcf73201d83468b0fde03e2faa6fc9fa014"
 dependencies = [
  "built",
  "cfg-if",
@@ -1681,6 +1681,7 @@ dependencies = [
  "serde_json",
  "serde_repr",
  "serde_stacker",
+ "sha1 0.11.0",
  "sha2 0.11.3",
  "str-macro",
  "strum",
@@ -3882,7 +3883,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6024,7 +6025,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
