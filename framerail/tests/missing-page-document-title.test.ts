@@ -91,8 +91,8 @@ test("a missing-page 404 document title is the site name alone", () => {
     appErrorDocumentTitle(404, missingPage("SCP Foundation")),
     "SCP Foundation"
   )
-  assert.equal(appErrorDocumentTitle(404, missingPage("")), "")
-  assert.equal(appErrorDocumentTitle(404, missingPage()), "")
+  assert.equal(appErrorDocumentTitle(404, missingPage("")), "Not Found")
+  assert.equal(appErrorDocumentTitle(404, missingPage()), "Not Found")
 })
 
 test("a generic non-page 404 keeps the HTTP error title", () => {

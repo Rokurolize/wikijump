@@ -343,3 +343,5 @@ wiki-page-module-ban-search-unavailable = Ban search is not available on this si
 wiki-page-module-ban-search-rate-limited = Too many lookups. Try again shortly.
 wiki-page-module-ban-search-sign-in = Sign in to use ban search.
 wiki-page-module-ban-search-invalid = Enter exactly one user name.
+wiki-page-missing-title = The page does not (yet) exist.
+wiki-page-create-link = Create page

@@ -335,3 +335,5 @@ wiki-page-module-ban-search-unavailable = Wyszukiwanie banów jest niedostępne 
 wiki-page-module-ban-search-rate-limited = Zbyt wiele wyszukań. Spróbuj ponownie za chwilę.
 wiki-page-module-ban-search-sign-in = Zaloguj się, aby użyć wyszukiwania banów.
 wiki-page-module-ban-search-invalid = Wpisz dokładnie jedną nazwę użytkownika.
+wiki-page-missing-title = Ta strona jeszcze nie istnieje.
+wiki-page-create-link = Utwórz stronę

@@ -335,3 +335,5 @@ wiki-page-module-ban-search-unavailable = 이 사이트에서는 차단 검색�
 wiki-page-module-ban-search-rate-limited = 조회가 너무 많습니다. 잠시 후 다시 시도하세요.
 wiki-page-module-ban-search-sign-in = 차단 검색을 사용하려면 로그인하세요.
 wiki-page-module-ban-search-invalid = 사용자 이름을 정확히 하나 입력하세요.
+wiki-page-missing-title = 이 페이지는 아직 존재하지 않습니다.
+wiki-page-create-link = 페이지 만들기
