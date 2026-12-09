@@ -539,14 +539,13 @@ fn owned_resized_file_path_prefix(page_slug: &str, file_name: &str) -> String {
     )
 }
 
-fn gallery_size(value: Option<&str>) -> Option<GallerySize> {
+fn gallery_size(value: Option<&str>) -> GallerySize {
     match value {
-        None | Some("thumbnail") => Some(GallerySize::Thumbnail),
-        Some("square") => Some(GallerySize::Square),
-        Some("small") => Some(GallerySize::Small),
-        Some("medium") => Some(GallerySize::Medium),
-        Some("original") => Some(GallerySize::Original),
-        Some(_) => None,
+        Some("square") => GallerySize::Square,
+        Some("small") => GallerySize::Small,
+        Some("medium") => GallerySize::Medium,
+        Some("original") => GallerySize::Original,
+        _ => GallerySize::Thumbnail,
     }
 }
 
@@ -646,7 +645,7 @@ fn apply_gallery_link(image: &mut ResolvedGalleryImage, link: Option<&(String, b
 }
 
 fn gallery_options(arguments: &[GalleryArgument<'_>]) -> Option<GalleryOptions> {
-    let size = gallery_size(gallery_argument(arguments, "size"))?;
+    let size = gallery_size(gallery_argument(arguments, "size"));
     let order = match gallery_argument(arguments, "order") {
         None | Some("name") => GalleryOrder::NameAsc,
         Some("name desc") | Some("nameDesc") | Some("name desc desc") => {
@@ -848,14 +847,12 @@ mod tests {
 
     #[test]
     fn gallery_original_size_uses_the_original_file_url() {
-        assert_eq!(gallery_size(Some("original")), Some(GallerySize::Original),);
+        assert_eq!(gallery_size(Some("original")), GallerySize::Original);
         assert_eq!(GallerySize::Original.css_value(), "original");
-        assert_eq!(
-            gallery_size(Some("thumbnail")),
-            Some(GallerySize::Thumbnail),
-        );
-        assert_eq!(gallery_size(None), Some(GallerySize::Thumbnail));
-        assert_eq!(gallery_size(Some("large")), None);
+        assert_eq!(gallery_size(Some("thumbnail")), GallerySize::Thumbnail);
+        assert_eq!(gallery_size(None), GallerySize::Thumbnail);
+        assert_eq!(gallery_size(Some("large")), GallerySize::Thumbnail);
+        assert_eq!(gallery_size(Some("")), GallerySize::Thumbnail);
         let file = VisibleGalleryFile {
             name: "photo.png".to_owned(),
             original_url: "https://files.test/local--files/page/photo.png".to_owned(),
