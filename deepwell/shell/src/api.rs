@@ -734,6 +734,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
 
     // Page revisions
     register!("page_revision_create", page_revision_edit);
+    register!("page_revision_edit", page_revision_edit);
     register!("page_revision_get", page_revision_get);
     register!("page_revision_get_by_id", page_revision_get_by_id);
     register!("page_revision_count", page_revision_count);
@@ -1111,6 +1112,7 @@ mod tests {
             "page_set_license",
             "page_set_rating_disabled",
             "page_revision_create",
+            "page_revision_edit",
             "parent_set",
         ] {
             assert!(!is_local_page_mutation_method(method), "{method}");

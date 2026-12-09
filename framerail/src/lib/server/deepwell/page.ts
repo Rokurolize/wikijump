@@ -644,6 +644,7 @@ export interface PageHistoryEntry {
   author: Nullable<UserInfo>
   changes: string[]
   comments: Nullable<string>
+  hidden?: string[]
   wikitext: Nullable<string>
   compiled_body_html: Nullable<string>
   compiled_body_styles: Nullable<string[]>
@@ -821,6 +822,52 @@ export async function pageRevisionById(
       details: {
         compiled_html: compiledHtml,
         wikitext
+      }
+    },
+    requestContext
+  )
+}
+
+export interface PageRevisionEditInput {
+  siteId: number
+  pageId: number
+  revisionId: number
+  userId: number
+  userIpAddr: string
+  hidden: string[]
+  comments?: string
+  compiledHtml?: boolean
+  wikitext?: boolean
+}
+
+export async function pageRevisionEdit(
+  input: PageRevisionEditInput,
+  requestContext: RequestContext
+): Promise<Nullable<PageRevisionModelFiltered>> {
+  const {
+    siteId,
+    pageId,
+    revisionId,
+    userId,
+    userIpAddr,
+    hidden,
+    comments,
+    compiledHtml,
+    wikitext
+  } = input
+  return client.request(
+    "page_revision_edit",
+    {
+      site_id: siteId,
+      page_id: pageId,
+      revision_id: revisionId,
+      user_id: userId,
+      ip_address: userIpAddr,
+      hidden,
+      comments,
+      details: {
+        compiled_html: compiledHtml ?? false,
+        wikitext: wikitext ?? false
       }
     },
     requestContext

@@ -168,6 +168,8 @@ wiki-page-revision-comments = コメント
 
 wiki-page-revision-rollback = 差し戻し
 
+wiki-page-revision-edit-comment = コメントを編集
+
 wiki-page-revision-type = 種類
   .create = 作成
   .regular = 編集

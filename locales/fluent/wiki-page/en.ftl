@@ -84,6 +84,8 @@ wiki-page-revision-comments = Comments
 
 wiki-page-revision-rollback = Revert
 
+wiki-page-revision-edit-comment = Edit comment
+
 wiki-page-revision-type = Type
   .create = Create
   .regular = Edit

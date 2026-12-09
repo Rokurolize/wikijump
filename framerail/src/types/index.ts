@@ -758,6 +758,7 @@ export interface Locales {
   "wiki-page-revision-user": string
   "wiki-page-revision-comments": string
   "wiki-page-revision-rollback": string
+  "wiki-page-revision-edit-comment": string
   "wiki-page-revision-type": string
   "wiki-page-revision-type.create": string
   "wiki-page-revision-type.regular": string
