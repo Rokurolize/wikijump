@@ -337,3 +337,4 @@ wiki-page-module-ban-search-sign-in = Zaloguj się, aby użyć wyszukiwania ban�
 wiki-page-module-ban-search-invalid = Wpisz dokładnie jedną nazwę użytkownika.
 wiki-page-missing-title = Ta strona jeszcze nie istnieje.
 wiki-page-create-link = Utwórz stronę
+wiki-page-no-title = (bez tytułu)

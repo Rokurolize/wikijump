@@ -1,5 +1,9 @@
 <script lang="ts">
   import { wikidotRevisionDate } from "$lib/wikidot-history-contract"
+  import {
+    displayPageTitle,
+    resolveUntitledPageTitleFallback
+  } from "$lib/wikidot/wikidot-page-title"
   import type { Nullable, Optional } from "$lib/types"
   import type { PageRevisionModelFiltered } from "$lib/server/deepwell/page"
   import type { PageProps } from "./$types"
@@ -15,6 +19,10 @@
   }
 
   let { data, revision, showRevision, revisionContext, onClose }: Props = $props()
+
+  const untitledPageTitle = $derived(
+    resolveUntitledPageTitleFallback(data.internationalization)
+  )
 
   const localized = (
     key: keyof NonNullable<PageProps["data"]["internationalization"]>,
@@ -46,11 +54,12 @@
         {data.internationalization?.["wiki-page-revision-user"]}:
         <WikidotRevisionAuthor author={revision.author} userId={revision.user_id} />
       </span>
-      {#if revision.title}
-        <span class="revision-banner-attribute">
-          {localized("wiki-page-revision-banner.page", "Page")}: {revision.title}
-        </span>
-      {/if}
+      <span class="revision-banner-attribute">
+        {localized("wiki-page-revision-banner.page", "Page")}: {displayPageTitle(
+          revision.title,
+          untitledPageTitle
+        )}
+      </span>
       {#if revisionContext}
         <span class="revision-banner-attribute">
           {data.internationalization?.["wiki-page-revision-comments"]}: {revisionContext}

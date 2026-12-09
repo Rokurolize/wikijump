@@ -345,3 +345,4 @@ wiki-page-module-ban-search-sign-in = Sign in to use ban search.
 wiki-page-module-ban-search-invalid = Enter exactly one user name.
 wiki-page-missing-title = The page does not (yet) exist.
 wiki-page-create-link = Create page
+wiki-page-no-title = (no title)

@@ -334,3 +334,4 @@ wiki-page-module-ban-search-sign-in = 登录后才能使用封禁查询。
 wiki-page-module-ban-search-invalid = 请只输入一个用户名。
 wiki-page-missing-title = 该页面尚不存在。
 wiki-page-create-link = 创建页面
+wiki-page-no-title = (无标题)

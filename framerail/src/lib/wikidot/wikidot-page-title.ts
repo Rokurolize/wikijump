@@ -20,6 +20,32 @@
  * "muse-probe-title-mix-99x-scp173") as "Muse Probe Title Mix 99x
  * Scp173".
  */
+export const DEFAULT_UNTITLED_PAGE_TITLE = "(no title)"
+
+export const resolveUntitledPageTitleFallback = (
+  internationalization?: Record<string, string> | null
+): string => {
+  const translated = internationalization?.["wiki-page-no-title"]
+  if (
+    typeof translated === "string" &&
+    translated.trim().length > 0 &&
+    translated !== "wiki-page-no-title"
+  ) {
+    return translated
+  }
+  return DEFAULT_UNTITLED_PAGE_TITLE
+}
+
+export const displayPageTitle = (
+  title: string | null | undefined,
+  fallback: string = DEFAULT_UNTITLED_PAGE_TITLE
+): string => {
+  if (typeof title === "string" && title.trim().length > 0) {
+    return title
+  }
+  return fallback
+}
+
 export const defaultPageTitleFromSlug = (slug: string): string => {
   const separator = slug.indexOf(":")
   const name = separator >= 0 ? slug.slice(separator + 1) : slug

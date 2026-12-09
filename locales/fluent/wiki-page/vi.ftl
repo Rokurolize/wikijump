@@ -337,3 +337,4 @@ wiki-page-module-ban-search-sign-in = Đăng nhập để dùng tra cứu lệnh
 wiki-page-module-ban-search-invalid = Nhập đúng một tên người dùng.
 wiki-page-missing-title = Trang này chưa tồn tại.
 wiki-page-create-link = Tạo trang
+wiki-page-no-title = (không có tiêu đề)

@@ -240,6 +240,7 @@ const foundPageTranslateKeys = (
     "wiki-page-move": {},
     "wiki-page-move.new-slug": {},
     "wiki-page-no-render": {},
+    "wiki-page-no-title": {},
     "wiki-page-source": {},
     "wiki-page-view-source": {}
   }

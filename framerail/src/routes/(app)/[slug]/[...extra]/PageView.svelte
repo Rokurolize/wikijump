@@ -52,6 +52,10 @@
   import { wikidotFootnotes } from "$lib/wikidot/wikidot-footnotes"
   import { wikidotEmailObfuscation } from "$lib/wikidot/wikidot-email-obfuscation.js"
   import { resolveWikidotHashMagicPagePane } from "$lib/wikidot/wikidot-hash-magic"
+  import {
+    displayPageTitle,
+    resolveUntitledPageTitleFallback
+  } from "$lib/wikidot/wikidot-page-title"
   import { onMount } from "svelte"
 
   import PageLockStatus from "$lib/component/PageLockStatus.svelte"
@@ -635,11 +639,18 @@
     queueMicrotask(removeWikidotHtmlHydrationMarkers)
   })
 
-  const wikidotBreadcrumbHtml = $derived.by(() =>
-    buildImportedWikidotBreadcrumbHtml(data)
+  const untitledPageTitle = $derived(
+    resolveUntitledPageTitleFallback(data.internationalization)
   )
 
-  function buildImportedWikidotBreadcrumbHtml(source: unknown): string | null {
+  const wikidotBreadcrumbHtml = $derived.by(() =>
+    buildImportedWikidotBreadcrumbHtml(data, untitledPageTitle)
+  )
+
+  function buildImportedWikidotBreadcrumbHtml(
+    source: unknown,
+    fallbackTitle: string
+  ): string | null {
     if (!source || typeof source !== "object") return null
     const record = source as {
       page?: { from_wikidot?: boolean | null } | null
@@ -667,10 +678,10 @@
       .slice(0, -1)
       .map(
         (crumb) =>
-          `<a href="/${escapeWikidotBreadcrumbHtml(encodeWikidotBreadcrumbSlug(crumb.slug))}">${escapeWikidotBreadcrumbHtml(crumb.title)}</a>`
+          `<a href="/${escapeWikidotBreadcrumbHtml(encodeWikidotBreadcrumbSlug(crumb.slug))}">${escapeWikidotBreadcrumbHtml(displayPageTitle(crumb.title, fallbackTitle))}</a>`
       )
       .join(" » ")
-    return `<div id="breadcrumbs"> ${links} » ${escapeWikidotBreadcrumbHtml(current.title)} </div>`
+    return `<div id="breadcrumbs"> ${links} » ${escapeWikidotBreadcrumbHtml(displayPageTitle(current.title, fallbackTitle))} </div>`
   }
 
   function encodeWikidotBreadcrumbSlug(slug: string): string {
@@ -713,10 +724,12 @@
   {#if data.options?.debug}
     <h2 class:hidden={dataFormEditing}>Debug response</h2>
   {:else if showRevision}
-    <div id="page-title" class:hidden={dataFormEditing}>{revision?.title}</div>
+    <div id="page-title" class:hidden={dataFormEditing}>
+      {displayPageTitle(revision?.title, untitledPageTitle)}
+    </div>
   {:else}
     <div id="page-title" class:hidden={dataFormEditing}>
-      {data.page_revision?.title}
+      {displayPageTitle(data.page_revision?.title, untitledPageTitle)}
     </div>
   {/if}
 
@@ -1157,9 +1170,13 @@
   {#if data.options?.debug}
     <h2>Debug response</h2>
   {:else if showRevision}
-    <h2 class="page-title">{revision?.title}</h2>
+    <h2 class="page-title">
+      {displayPageTitle(revision?.title, untitledPageTitle)}
+    </h2>
   {:else}
-    <h2 class="page-title">{data.page_revision?.title}</h2>
+    <h2 class="page-title">
+      {displayPageTitle(data.page_revision?.title, untitledPageTitle)}
+    </h2>
   {/if}
 
   <hr />

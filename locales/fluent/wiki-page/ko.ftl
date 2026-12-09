@@ -337,3 +337,4 @@ wiki-page-module-ban-search-sign-in = 차단 검색을 사용하려면 로그인
 wiki-page-module-ban-search-invalid = 사용자 이름을 정확히 하나 입력하세요.
 wiki-page-missing-title = 이 페이지는 아직 존재하지 않습니다.
 wiki-page-create-link = 페이지 만들기
+wiki-page-no-title = (제목 없음)
