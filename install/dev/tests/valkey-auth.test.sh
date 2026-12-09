@@ -5,7 +5,7 @@ repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../../.." && pwd)
 compose_file="$repo_root/install/dev/docker-compose.yaml"
 project="wikijump-valkey-auth-test-$$"
 password='CodexValkey_420-safe'
-base_image='valkey/valkey:9.2-alpine@sha256:ca8d8948b0cba1138480c813db24b6bdcad15d6e72a506c09905028d200a1ad0'
+base_image='valkey/valkey:9.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a'
 DEEPWELL_RPC_TOKEN='0000000000000000000000000000000000000000000000000000000000000000'
 POSTGRES_PASSWORD='unused-valkey-test-password'
 export DEEPWELL_RPC_TOKEN POSTGRES_PASSWORD

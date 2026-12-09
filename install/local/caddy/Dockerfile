@@ -1,12 +1,12 @@
 # Go 1.27.3 rejects the compromised eMudhra intermediates. Caddy is compiled
 # here with the official builder image so the runtime binary uses a patched Go.
-FROM caddy:2.11.9-builder-alpine@sha256:29f98311e17e583811355fa62cc080f71d6f3aa19cf09a9e1494d30579f8bebf AS builder
+FROM caddy:2.11.9-builder-alpine@sha256:eb9c50343f779a125fd9d5fc3fbafcde2bafb6d61454af0bdad174f3a4eb6ae6 AS builder
 ENV XCADDY_SETCAP=1
 
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle && \
     xcaddy build v2.11.9 --output /usr/bin/caddy
 
-FROM caddy:2.11.9-alpine@sha256:fc9cbc100585871d18d4e451cca7021785c90a7006087427ae5ceb3e4efe6424
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 
 # Install dependencies
