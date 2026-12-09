@@ -67,7 +67,13 @@ test("Rust TLS root bundles and verifiers are pinned to emSign-safe versions", (
     }
     for (const pkg of packages.filter((entry) => entry.name === "webpki-root-certs")) {
       if (pkg.version.startsWith("0.")) {
-        assert.ok(pkg.deps.includes("webpki-root-certs 1.0.10"), `${relative}: webpki-root-certs ${pkg.version} shim must use 1.0.10`);
+        const shimTargets = pkg.deps
+          .map((dep) => dep.match(/^webpki-root-certs (\d+\.\d+\.\d+)$/u)?.[1])
+          .filter(Boolean);
+        assert.ok(
+          shimTargets.length > 0 && shimTargets.every((version) => atLeast(version, "1.0.10")),
+          `${relative}: webpki-root-certs ${pkg.version} shim must use >= 1.0.10`,
+        );
         continue;
       }
       assert.ok(atLeast(pkg.version, "1.0.10"), `${relative}: webpki-root-certs ${pkg.version} still contains the removed root`);
