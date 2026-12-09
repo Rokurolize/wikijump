@@ -37,9 +37,10 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 static CSS_MODULE_OPEN_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?is)\[\[module\s+css[^\]]*\]\]").unwrap());
-static CSS_MODULE_OPEN_HEAD_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?is)^\[\[module\s+css(?P<head>[^\]]*)\]\]$").unwrap());
+    LazyLock::new(|| Regex::new(r"(?is)\[\[module\s+css(?:\s[^\]]*)?\]\]").unwrap());
+static CSS_MODULE_OPEN_HEAD_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)^\[\[module\s+css(?P<head>(?:\s[^\]]*)?)\]\]$").unwrap()
+});
 static MODULE_CLOSE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)\[\[/module\]\]").unwrap());
 static MODULE_OPEN_LINE_REGEX: LazyLock<Regex> =
@@ -113,8 +114,10 @@ fn css_module_body_start(source: &str, open_end: usize) -> Option<usize> {
     }
 }
 
-fn css_module_close_is_line_start(source: &str, start: usize) -> bool {
-    start == 0 || source.as_bytes().get(start - 1) == Some(&b'\n')
+enum CssModuleCloseOwnership<'a> {
+    Owned(usize, regex::Match<'a>),
+    BodyLess(usize),
+    Literal,
 }
 
 /// Whether a nested module opener inside the CSS body before `close_start`
@@ -134,19 +137,18 @@ fn body_contains_nested_module_opener(
         .any(|start| module_owns_close(source, literal_regions, start, close_start))
 }
 
-fn owned_css_module_close<'a>(
+fn css_module_close_ownership<'a>(
     source: &'a str,
     syntax_literal_regions: &LiteralRegionIndex,
     open_end: usize,
-) -> Option<(usize, regex::Match<'a>)> {
-    let body_start = css_module_body_start(source, open_end)?;
+) -> CssModuleCloseOwnership<'a> {
+    let Some(body_start) = css_module_body_start(source, open_end) else {
+        return CssModuleCloseOwnership::Literal;
+    };
     let mut close_cursor = body_start;
-    loop {
-        let candidate = MODULE_CLOSE_REGEX.find_at(source, close_cursor)?;
+    while let Some(candidate) = MODULE_CLOSE_REGEX.find_at(source, close_cursor) {
         close_cursor = candidate.end();
-        if syntax_literal_regions.contains(candidate.start())
-            || !css_module_close_is_line_start(source, candidate.start())
-        {
+        if syntax_literal_regions.contains(candidate.start()) {
             continue;
         }
         if source[body_start..candidate.start()].trim().is_empty()
@@ -157,10 +159,53 @@ fn owned_css_module_close<'a>(
                 candidate.start(),
             )
         {
-            return None;
+            return CssModuleCloseOwnership::BodyLess(body_start);
         }
-        return Some((body_start, candidate));
+        return CssModuleCloseOwnership::Owned(body_start, candidate);
     }
+    CssModuleCloseOwnership::BodyLess(body_start)
+}
+
+/// Strip body-less CSS openers before runtime modules are replaced with
+/// compat markers, which would otherwise hide the nested openers that
+/// decide close ownership and let an unclosed CSS opener swallow the
+/// following body into `<style>`.
+pub(in crate::services::render) fn strip_bodyless_css_module_openers(
+    wikitext: &mut String,
+    settings: &WikitextSettings,
+) {
+    if !settings.enable_page_syntax {
+        return;
+    }
+    let source = wikitext.as_str();
+    let literal_regions = LiteralRegionIndex::new(source);
+    let syntax_literal_regions = LiteralRegionIndex::new_wikidot_syntax(source);
+    let native_quote_lines = WikidotNativeQuoteIndex::new(source);
+    let mut output = String::with_capacity(source.len());
+    let mut cursor = 0;
+    while let Some(open) = CSS_MODULE_OPEN_REGEX.find_at(source, cursor) {
+        if literal_regions.contains(open.start())
+            || native_quote_lines.contains(open.start())
+            || !opens_its_line(source, open.start())
+            || !css_module_head_forms(source, &open)
+        {
+            output.push_str(&source[cursor..open.end()]);
+            cursor = open.end();
+            continue;
+        }
+        match css_module_close_ownership(source, &syntax_literal_regions, open.end()) {
+            CssModuleCloseOwnership::BodyLess(body_start) => {
+                output.push_str(&source[cursor..open.start()]);
+                cursor = body_start;
+            }
+            CssModuleCloseOwnership::Owned(..) | CssModuleCloseOwnership::Literal => {
+                output.push_str(&source[cursor..open.end()]);
+                cursor = open.end();
+            }
+        }
+    }
+    output.push_str(&source[cursor..]);
+    *wikitext = output;
 }
 
 pub(in crate::services::render) fn protect_css_modules_before_first_list_pages(
@@ -195,8 +240,8 @@ pub(in crate::services::render) fn protect_css_modules_before_first_list_pages(
             cursor = open.end();
             continue;
         }
-        let Some((_, close)) =
-            owned_css_module_close(source, &syntax_literal_regions, open.end())
+        let CssModuleCloseOwnership::Owned(_, close) =
+            css_module_close_ownership(source, &syntax_literal_regions, open.end())
         else {
             output.push_str(&source[cursor..open.end()]);
             cursor = open.end();
@@ -253,13 +298,25 @@ pub(in crate::services::render) fn extract_css_modules(
             cursor = open.end();
             continue;
         }
-        let Some((body_start, close)) =
-            owned_css_module_close(source, &syntax_literal_regions, open.end())
-        else {
-            output.push_str(&source[cursor..open.end()]);
-            cursor = open.end();
-            continue;
-        };
+        let (body_start, close) =
+            match css_module_close_ownership(source, &syntax_literal_regions, open.end())
+            {
+                CssModuleCloseOwnership::Owned(body_start, close) => (body_start, close),
+                CssModuleCloseOwnership::BodyLess(body_start) => {
+                    output.push_str(&source[cursor..open.start()]);
+                    edits.push(CssModuleEdit {
+                        range: open.start()..body_start,
+                        replacement_len: 0,
+                    });
+                    cursor = body_start;
+                    continue;
+                }
+                CssModuleCloseOwnership::Literal => {
+                    output.push_str(&source[cursor..open.end()]);
+                    cursor = open.end();
+                    continue;
+                }
+            };
         let body = source[body_start..close.start()].trim_matches('\n');
         let flags = css_module_flags(open.as_str());
         output.push_str(&source[cursor..open.start()]);
@@ -596,6 +653,7 @@ mod tests {
         RuntimeCssInsertion, extract_css_modules,
         extract_css_modules_with_runtime_insertions, neutralize_authored_markers,
         protect_authored_runtime_marker_literals, render_css_module_code_block,
+        strip_bodyless_css_module_openers,
     };
     use crate::services::render::compat::CompatHtmlFragments;
     use crate::services::render::compat::text_fragments::CompatTextFragments;
@@ -960,8 +1018,19 @@ mod tests {
             extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
 
         assert!(styles.is_empty());
-        assert!(edits.is_empty());
-        assert_eq!(wikitext, source);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].replacement_len, 0);
+        assert_eq!(
+            wikitext,
+            concat!(
+                "BEFORE\n",
+                ".unclosed { color: red; }\n",
+                "[[module ListPages]]\n",
+                "%%title%%\n",
+                "[[/module]]\n",
+                "AFTER",
+            )
+        );
     }
 
     #[test]
@@ -986,12 +1055,12 @@ mod tests {
             extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
 
         assert_eq!(styles, [".valid { color: blue; }"]);
-        assert_eq!(edits.len(), 1);
-        assert_eq!(wikitext, format!("{unclosed}\n"));
+        assert_eq!(edits.len(), 2);
+        assert_eq!(wikitext, ".unclosed { color: red; }\n\n");
     }
 
     #[test]
-    fn css_close_must_own_a_nonempty_line_start_body() {
+    fn css_close_ownership_covers_empty_and_inline_closers() {
         let page_info = PageInfo {
             page: Cow::Borrowed("test"),
             category: None,
@@ -1003,22 +1072,66 @@ mod tests {
             language: Cow::Borrowed("en"),
         };
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        for source in [
-            "[[module CSS]]\n\n[[/module]]",
-            "[[module CSS]]\n.empty { content: \"x\"; } text [[/module]]",
-        ] {
-            let mut wikitext = source.to_owned();
-            let mut compat_html = CompatHtmlFragments::new(&wikitext);
-            let (styles, edits) = extract_css_modules(
-                &mut wikitext,
-                &page_info,
-                &settings,
-                &mut compat_html,
-            );
-            assert!(styles.is_empty(), "source: {source}");
-            assert!(edits.is_empty(), "source: {source}");
-            assert_eq!(wikitext, source);
-        }
+        // Empty body: the opener is consumed body-less and the closer
+        // stays literal (R2 module correction).
+        let mut wikitext = "[[module CSS]]\n\n[[/module]]".to_owned();
+        let mut compat_html = CompatHtmlFragments::new(&wikitext);
+        let (styles, edits) =
+            extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
+        assert!(styles.is_empty());
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].replacement_len, 0);
+        assert_eq!(wikitext, "\n[[/module]]");
+
+        // Inline closer: the CSS body is extracted and following text
+        // remains (PHP Module.php:48 closer is not column-anchored).
+        let mut wikitext =
+            "[[module CSS]]\n.empty { content: \"x\"; } text [[/module]]\nAfter"
+                .to_owned();
+        let mut compat_html = CompatHtmlFragments::new(&wikitext);
+        let (styles, edits) =
+            extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
+        assert_eq!(styles, [".empty { content: \"x\"; } text "]);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(wikitext, "\nAfter");
+
+        // Case C: `cssfoo` is an unknown module name, not CSS.
+        let source = "[[module cssfoo]]\nbody { color: red; }\n[[/module]]";
+        let mut wikitext = source.to_owned();
+        let mut compat_html = CompatHtmlFragments::new(&wikitext);
+        let (styles, edits) =
+            extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
+        assert!(styles.is_empty());
+        assert!(edits.is_empty());
+        assert_eq!(wikitext, source);
+    }
+
+    #[test]
+    fn strip_bodyless_openers_run_before_runtime_markers_hide_nested_heads() {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut wikitext = concat!(
+            "[[module CSS]]\n",
+            ".unclosed { color: red; }\n",
+            "[[module Rate]]\n",
+            "Visible body\n",
+            "[[/module]]",
+        )
+        .to_owned();
+        strip_bodyless_css_module_openers(&mut wikitext, &settings);
+        assert_eq!(
+            wikitext,
+            concat!(
+                ".unclosed { color: red; }\n",
+                "[[module Rate]]\n",
+                "Visible body\n",
+                "[[/module]]",
+            )
+        );
+
+        // A well-formed module is left for normal extraction.
+        let mut wikitext = "[[module CSS]]\n.x { color: red; }\n[[/module]]".to_owned();
+        strip_bodyless_css_module_openers(&mut wikitext, &settings);
+        assert_eq!(wikitext, "[[module CSS]]\n.x { color: red; }\n[[/module]]");
     }
 
     #[test]

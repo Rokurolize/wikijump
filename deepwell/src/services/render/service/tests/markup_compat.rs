@@ -430,7 +430,8 @@ fn css_registry_handles_multiple_literal_and_malformed_boundaries() {
     assert!(styles[2].contains(".end { color: white; }"));
     assert!(protected.contains(".comment { color: bad; }"));
     assert!(protected.contains("[[html]]\n[[module css]]\n.html"));
-    assert!(protected.contains("[[module css]]\n.unclosed"));
+    assert!(!protected.contains("[[module css]]\n.unclosed"));
+    assert!(protected.contains(".unclosed { display: none; }"));
     assert!(!protected.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
 }
 

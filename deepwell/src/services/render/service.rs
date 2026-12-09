@@ -65,7 +65,7 @@ use super::compat::preparation::extract_css_modules;
 use super::compat::preparation::{
     RuntimeCssInsertion, extract_css_modules_with_runtime_insertions,
     neutralize_authored_markers, protect_authored_runtime_marker_literals,
-    protect_css_modules_before_first_list_pages,
+    protect_css_modules_before_first_list_pages, strip_bodyless_css_module_openers,
 };
 use super::compat::text_fragments::CompatTextFragments;
 use super::compat::wikidot_iframe::{
@@ -1706,6 +1706,7 @@ impl RenderService {
             );
         }
         let mut wikidot_compat_html = CompatHtmlFragments::new(&wikitext);
+        strip_bodyless_css_module_openers(&mut wikitext, settings);
         wikitext = super::runtime_modules::expand_logged_out_modules(
             wikitext,
             settings,
