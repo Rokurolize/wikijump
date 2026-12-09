@@ -1270,22 +1270,22 @@ fn missing_include_message_rendering_cannot_inject_attributes_or_directives() {
         "x<svg/onload=alert(1)>",
         "x\u{0000}y",
     ] {
-        let mut source = format!("[[include ::{target}]]");
+        let source = format!("[[include ::{target}]]");
+        let mut rewritten = source.clone();
         super::super::include_resolution::expand_malformed_include_targets(
-            &mut source,
+            &mut rewritten,
             "en",
         );
-        let rendered = render_wikidot_page_body_after_compat_restore(&source);
+        assert_eq!(rewritten, source);
+        let rendered = render_wikidot_page_body_after_compat_restore(&rewritten);
         assert!(
-            rendered.contains("<div class=\"error-block\">"),
+            !rendered.contains("<div class=\"error-block\""),
             "{rendered}"
         );
-        assert!(rendered.contains("<a href=\"/x"), "{rendered}");
         assert!(!rendered.contains("class=\"evil"), "{rendered}");
         assert!(!rendered.contains("target=\"_blank"), "{rendered}");
         assert!(!rendered.contains(" onclick=\""), "{rendered}");
         assert!(!rendered.contains("<svg"), "{rendered}");
-        assert!(rendered.contains(">create it now</a>"), "{rendered}");
     }
 
     let mut ordinary = "[[include ::page]]".to_owned();
@@ -1293,8 +1293,13 @@ fn missing_include_message_rendering_cannot_inject_attributes_or_directives() {
         &mut ordinary,
         "en",
     );
+    assert_eq!(ordinary, "[[include ::page]]");
+    let replacement = wikidot_no_such_include_replacement(
+        &PageRef::parse_include("::page").expect("::page parses as a local page"),
+        "en",
+    );
     assert_eq!(
-        render_wikidot_page_body_after_compat_restore(&ordinary),
+        render_wikidot_page_body_after_compat_restore(&replacement),
         r#"<div class="error-block"><p>Included page &quot;page&quot; does not exist (<a href="/page/edit/true">create it now</a>)</p></div>"#,
     );
 }

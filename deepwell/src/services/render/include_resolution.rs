@@ -4,7 +4,7 @@ use super::literal_regions::LiteralRegionIndex;
 use super::service::escape_list_pages_html_attr;
 use crate::error::prelude::{Error, ErrorType, ExnError, Result};
 use crate::utils::locale_is_japanese;
-use ftml::data::{PageRef, canonical_include_site};
+use ftml::data::PageRef;
 use ftml::includes::{FetchedPage, IncludeRef};
 use ftml::prelude::Includer;
 use regex::{Regex, RegexBuilder};
@@ -13,13 +13,12 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
-static EMPTY_INCLUDE_TARGET_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\[\[include[ \t]+\]\]").unwrap());
-static SITE_ONLY_INCLUDE_TARGET_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\[\[include[ \t]+:(?P<site>[^:\]\s]+):[ \t]*\]\]").unwrap()
-});
-static EMPTY_SITE_INCLUDE_TARGET_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\[\[include[ \t]+::(?P<page>[^:\]\s]+)[ \t]*\]\]").unwrap()
+static EMPTY_INCLUDE_TARGET_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    RegexBuilder::new(r"^[ \t]*(?P<opening>\[\[include[ \t]+\]\])[ \t]*(?:\r?\n|$)")
+        .case_insensitive(true)
+        .multi_line(true)
+        .build()
+        .unwrap()
 });
 static INCLUDE_TARGET_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     RegexBuilder::new(r"^[ \t]*(?P<opening>\[\[[ \t\n]*include\s+(?P<target>[^\s|\]]+))")
@@ -116,6 +115,7 @@ pub(super) fn collect_include_display_pages(
             .strip_prefix(':')
             .and_then(|value| value.split_once(':'))
         {
+            Some((site, page)) if page.is_empty() && !site.is_empty() => site,
             Some((_site, page)) => page,
             None => target,
         };
@@ -420,40 +420,19 @@ fn strip_trailing_colon_include_target(target: &str) -> Option<String> {
 
 pub(super) fn expand_malformed_include_targets(wikitext: &mut String, language: &str) {
     normalize_trailing_colon_include_targets(wikitext);
-    if !EMPTY_INCLUDE_TARGET_REGEX.is_match(wikitext)
-        && !SITE_ONLY_INCLUDE_TARGET_REGEX.is_match(wikitext)
-        && !EMPTY_SITE_INCLUDE_TARGET_REGEX.is_match(wikitext)
-    {
+    if !EMPTY_INCLUDE_TARGET_REGEX.is_match(wikitext) {
         return;
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
     let mut replacements = EMPTY_INCLUDE_TARGET_REGEX
-        .find_iter(wikitext)
-        .filter(|matched| {
-            !matched.as_str().eq_ignore_ascii_case("[[include ]]")
-                && !literal_regions.contains(matched.start())
+        .captures_iter(wikitext)
+        .filter_map(|captures| captures.name("opening"))
+        .filter(|opening| {
+            !opening.as_str().eq_ignore_ascii_case("[[include ]]")
+                && !literal_regions.contains(opening.start())
         })
-        .map(|matched| (matched.range(), missing_include_source("", None, language)))
+        .map(|opening| (opening.range(), missing_include_source("", None, language)))
         .collect::<Vec<_>>();
-    for captures in SITE_ONLY_INCLUDE_TARGET_REGEX.captures_iter(wikitext) {
-        let matched = captures.get(0).expect("include capture has a full match");
-        if !literal_regions.contains(matched.start()) {
-            let site = canonical_include_site(&captures["site"]);
-            replacements.push((
-                matched.range(),
-                missing_include_source(&site, None, language),
-            ));
-        }
-    }
-    for captures in EMPTY_SITE_INCLUDE_TARGET_REGEX.captures_iter(wikitext) {
-        let matched = captures.get(0).expect("include capture has a full match");
-        if !literal_regions.contains(matched.start()) {
-            replacements.push((
-                matched.range(),
-                missing_include_source(&captures["page"], None, language),
-            ));
-        }
-    }
     replacements.sort_by_key(|(range, _)| range.start);
     for (range, replacement) in replacements.into_iter().rev() {
         wikitext.replace_range(range, &replacement);
@@ -575,13 +554,49 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_cross_site_targets_fall_back_to_local_page_names() {
-        let mut source = "[[include :scp-wiki:]]\n[[include ::page]]".to_owned();
-        expand_malformed_include_targets(&mut source, "en");
-        assert!(source.contains("Included page \"scp-wiki\" does not exist"));
-        assert!(source.contains("href=\"/scp-wiki/edit/true\""));
-        assert!(source.contains("Included page \"page\" does not exist"));
-        assert!(source.contains("href=\"/page/edit/true\""));
+    fn incomplete_cross_site_targets_are_left_for_ftml_resolution() {
+        let source = "[[include :scp-wiki:]]\n[[include ::page]]\n[[include :page:]]";
+        let mut rewritten = source.to_owned();
+        expand_malformed_include_targets(&mut rewritten, "en");
+        assert_eq!(rewritten, source);
+        let pages = collect_include_display_pages(source);
+        assert_eq!(
+            pages
+                .get(&PageRef::page_only("scp-wiki"))
+                .and_then(|values| values.front())
+                .map(String::as_str),
+            Some("scp-wiki"),
+        );
+        assert_eq!(
+            pages
+                .get(&PageRef::page_only("page"))
+                .and_then(|values| values.front())
+                .map(String::as_str),
+            Some("page"),
+        );
+    }
+
+    #[test]
+    fn malformed_include_targets_stay_literal_outside_line_start() {
+        for source in [
+            "Inline: see [[include ::existing-page]] here.",
+            "> [[include :scp-wiki:]]",
+            "[[include :scp-jp.wikidot.com:]]",
+            "[[include ::foo.bar]]",
+            "x [[include  ]] y",
+            "> [[include  ]]",
+            "[[include  ]] trailing",
+        ] {
+            let mut rewritten = source.to_owned();
+            expand_malformed_include_targets(&mut rewritten, "en");
+            assert_eq!(rewritten, source, "shape must stay literal: {source}");
+        }
+        let mut indented = "  [[include  ]]\n".to_owned();
+        expand_malformed_include_targets(&mut indented, "en");
+        assert!(
+            indented.starts_with("  [[div class=\"error-block\"]]"),
+            "{indented}"
+        );
     }
 
     #[test]
@@ -646,19 +661,21 @@ mod tests {
     }
 
     #[test]
-    fn site_only_include_targets_canonicalize_host_form_sites() {
-        let mut source = "[[include :scp-jp.wikidot.com:]]".to_owned();
-        expand_malformed_include_targets(&mut source, "en");
-        assert!(
-            source.contains("Included page \"scp-jp\" does not exist"),
-            "{source}",
-        );
-        assert!(source.contains("href=\"/scp-jp/edit/true\""), "{source}");
-        let mut dashed = "[[include :scp-jp-wikidot-com:]]".to_owned();
-        expand_malformed_include_targets(&mut dashed, "en");
-        assert!(
-            dashed.contains("Included page \"scp-jp-wikidot-com\" does not exist"),
-            "{dashed}",
+    fn site_only_include_targets_are_left_for_ftml_resolution() {
+        for target in [":scp-jp.wikidot.com:", ":scp-jp-wikidot-com:"] {
+            let source = format!("[[include {target}]]");
+            let mut rewritten = source.clone();
+            expand_malformed_include_targets(&mut rewritten, "en");
+            assert_eq!(rewritten, source, "target must be delegated: {target}");
+        }
+        assert!(PageRef::parse_include(":scp-jp.wikidot.com:").is_err());
+        let dashed = collect_include_display_pages("[[include :scp-jp-wikidot-com:]]");
+        assert_eq!(
+            dashed
+                .get(&PageRef::page_only("scp-jp-wikidot-com"))
+                .and_then(|values| values.front())
+                .map(String::as_str),
+            Some("scp-jp-wikidot-com"),
         );
     }
 
@@ -863,15 +880,12 @@ mod tests {
     }
 
     #[test]
-    fn empty_site_include_with_quote_cannot_break_the_edit_link() {
-        let mut source = "[[include ::x\"y]]".to_owned();
-        expand_malformed_include_targets(&mut source, "en");
-        assert!(
-            source.contains("Included page \"x&#34;y\" does not exist"),
-            "{source}"
-        );
-        assert!(source.contains("href=\"/x&#34;y/edit/true\""), "{source}");
-        assert!(!source.contains("/x\"y/"), "{source}");
+    fn empty_site_include_with_quote_stays_literal() {
+        let source = "[[include ::x\"y]]";
+        let mut rewritten = source.to_owned();
+        expand_malformed_include_targets(&mut rewritten, "en");
+        assert_eq!(rewritten, source);
+        assert!(PageRef::parse_include("::x\"y").is_err());
     }
 
     #[test]
