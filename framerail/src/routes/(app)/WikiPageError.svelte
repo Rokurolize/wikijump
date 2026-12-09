@@ -7,7 +7,7 @@
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { pageMutationDestinationSlug } from "$lib/page-mutation-destination"
-  import { createPageDeniedMessage } from "$lib/wikidot/wikidot-locale"
+  import { createPageDeniedMessage, toIntlLocales } from "$lib/wikidot/wikidot-locale"
   import { defaultPageTitleFromSlug } from "$lib/wikidot/wikidot-page-title"
   import {
     currentEditorLabels,
@@ -306,9 +306,27 @@
     clearTimeout(draftDebounce)
   })
   const canRestore = $derived(errorData.restore_available === true)
+  const formatDefaultMissingMessage = (html: string): string => {
+    if (html.trim() === "") return html
+    if (/\bid=["']404-message["']/iu.test(html)) return html
+    const leadingParagraph = /^\s*<p(\s[^>]*)?>/iu.exec(html)
+    if (leadingParagraph && !/\bid\s*=/iu.test(leadingParagraph[1] ?? "")) {
+      return html.replace(/^(\s*<p)(\s|>)/iu, '$1 id="404-message"$2')
+    }
+    return `<div id="404-message">${html}</div>`
+  }
   const defaultMissingMessage = $derived(
-    errorData.compiled_body_html.replace(/^\s*<p>/, '<p id="404-message">')
+    formatDefaultMissingMessage(errorData.compiled_body_html)
   )
+  const formatUtcTimestamp = (value: string): string => {
+    const rawLocales = Array.isArray(page.data?.locales)
+      ? (page.data.locales as string[])
+      : []
+    return new Date(value).toLocaleString(
+      toIntlLocales(rawLocales.length > 0 ? rawLocales : ["en"]),
+      { timeZone: "UTC" }
+    )
+  }
 
   function handlePageTemplateChange() {
     if (
@@ -602,7 +620,7 @@
                   </span>
                   ) - {errorData.internationalization?.["wiki-page-deleted"]?.replace(
                     "{$datetime}",
-                    new Date(deletedPage.page_deleted_at).toLocaleString()
+                    formatUtcTimestamp(deletedPage.page_deleted_at)
                   )}
                 </label>
                 <br />
@@ -671,7 +689,7 @@
                   "wiki-page-deleted"
                 ]?.replace(
                   "{$datetime}",
-                  new Date(deletedPage.page_deleted_at).toLocaleString()
+                  formatUtcTimestamp(deletedPage.page_deleted_at)
                 )}
               </label>
               <br />

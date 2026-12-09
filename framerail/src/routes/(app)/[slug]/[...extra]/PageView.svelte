@@ -667,10 +667,14 @@
       .slice(0, -1)
       .map(
         (crumb) =>
-          `<a href="/${escapeWikidotBreadcrumbHtml(crumb.slug)}">${escapeWikidotBreadcrumbHtml(crumb.title)}</a>`
+          `<a href="/${escapeWikidotBreadcrumbHtml(encodeWikidotBreadcrumbSlug(crumb.slug))}">${escapeWikidotBreadcrumbHtml(crumb.title)}</a>`
       )
       .join(" » ")
     return `<div id="breadcrumbs"> ${links} » ${escapeWikidotBreadcrumbHtml(current.title)} </div>`
+  }
+
+  function encodeWikidotBreadcrumbSlug(slug: string): string {
+    return encodeURIComponent(slug).replaceAll("%3A", ":")
   }
 
   function escapeWikidotBreadcrumbHtml(value: string): string {

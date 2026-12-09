@@ -236,22 +236,19 @@ const splitAbsoluteHttpUrl = (rawUrl: unknown): { host: string; rest: string } |
   if (typeof rawUrl !== "string") return null
   const trimmed = rawUrl.trim()
   if (trimmed === "") return null
-  const withoutProtocol = trimmed.startsWith("//")
-    ? trimmed.slice(2)
-    : trimmed.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u, "")
-  if (withoutProtocol === trimmed && !trimmed.includes("://")) return null
-  const scheme = trimmed.startsWith("//")
-    ? "https:"
-    : `${trimmed.slice(0, trimmed.indexOf("://")).toLowerCase()}:`
-  if (scheme !== "http:" && scheme !== "https:") return null
-  const authority = withoutProtocol.split("/", 1)[0]
-  if (authority === "" || authority.includes("@") || authority.includes(":")) {
+  const candidate = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed
+  let parsed: URL
+  try {
+    parsed = new URL(candidate)
+  } catch {
     return null
   }
-  const host = authority.toLowerCase()
-  const rest = withoutProtocol.slice(authority.length)
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null
+  if (parsed.username !== "" || parsed.password !== "") return null
+  if (parsed.port !== "") return null
+  const rest = `${parsed.pathname}${parsed.search}${parsed.hash}`
   if (!rest.startsWith("/")) return null
-  return { host, rest }
+  return { host: parsed.hostname.toLowerCase(), rest }
 }
 
 const wdfilesAttachmentSiteSlug = (host: string): string | null => {

@@ -124,18 +124,18 @@ test("imported fragment SSR emits one parent breadcrumb", () => {
   assert.doesNotMatch(body, /<a[^>]*href="\/fragment:2117-1"/u)
 })
 
-test("breadcrumb titles and slugs are escaped and category slugs stay literal", () => {
+test("breadcrumb titles are escaped and slug hrefs are URL-encoded while category colons stay literal", () => {
   const body = renderWikidotPage({
     ...foundPageData,
     wikidot_breadcrumbs: [
-      { slug: 'component:theme&"x"', title: "Tom & <Jerry>" },
+      { slug: 'component:theme&"x"?q=1#top', title: "Tom & <Jerry>" },
       { slug: "breadcrumb-child", title: "Child & Co" }
     ]
   })
 
   assert.match(
     body,
-    /<div id="breadcrumbs"> <a href="\/component:theme&amp;&quot;x&quot;">Tom &amp; &lt;Jerry&gt;<\/a> » Child &amp; Co <\/div>/u
+    /<div id="breadcrumbs"> <a href="\/component:theme%26%22x%22%3Fq%3D1%23top">Tom &amp; &lt;Jerry&gt;<\/a> » Child &amp; Co <\/div>/u
   )
 })
 
