@@ -57,7 +57,7 @@ test("local Docker development pins tools and keeps Rust caches scoped", () => {
   assert.match(deepwellDockerfile, /FROM rustlang\/rust:nightly@sha256:[0-9a-f]{64}/u);
   assert.match(wwsDockerfile, /FROM rustlang\/rust:nightly@sha256:[0-9a-f]{64}/u);
   assert.match(framerailDockerfile, /FROM node:26\.15\.0-alpine@sha256:[0-9a-f]{64}/u);
-  assert.match(framerailDockerfile, /npm install --global pnpm@12\.26\.0/u);
+  assert.match(framerailDockerfile, /npm install --global pnpm@12\.28\.0/u);
   assert.doesNotMatch(`${deepwellDockerfile}\n${wwsDockerfile}\n${framerailDockerfile}`, /:latest\b/u);
   assert.match(compose, /CARGO_BUILD_JOBS=\$\{CARGO_BUILD_JOBS:-2\}/gu);
   assert.equal((compose.match(/CARGO_BUILD_JOBS=\$\{CARGO_BUILD_JOBS:-2\}/gu) ?? []).length, 2);
