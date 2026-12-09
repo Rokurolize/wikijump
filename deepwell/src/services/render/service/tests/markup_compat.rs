@@ -430,7 +430,10 @@ fn css_registry_handles_multiple_literal_and_malformed_boundaries() {
     assert!(styles[2].contains(".end { color: white; }"));
     assert!(protected.contains(".comment { color: bad; }"));
     assert!(protected.contains("[[html]]\n[[module css]]\n.html"));
-    assert!(protected.contains("[[module css]]\n.unclosed"));
+    // #4531: the trailing unclosed opener is a body-less token, so only
+    // its opener line is stripped; the would-be body stays as wikitext.
+    assert!(!protected.contains("[[module css]]\n.unclosed"));
+    assert!(protected.contains(".unclosed { display: none; }"));
     assert!(!protected.contains(WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX));
 }
 
@@ -1213,6 +1216,29 @@ fn localizes_wikidot_page_code_routes_and_double_slash_code_urls_in_stylesheets(
             r#"<style>@import url(https://scp-wiki-en-corpus.wjfiles.localhost/local--code/theme:much-cool/1);</style>"#,
             r#"<link href="https://scp-wiki-en-corpus.wjfiles.localhost/local--code/theme%3Amuch-cool/2">"#,
             r#"<style>@import url(https://scp-wiki-en-corpus.wjfiles.localhost/local--code/theme%3Abasalt/3);</style>"#,
+        ),
+    );
+}
+
+#[test]
+fn localizes_underscore_local_code_urls_like_local_code_in_all_url_shapes() {
+    // #4529: `/local--code_/` is the spelling real themes use in @imports.
+    let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
+    let mut config = Config::integration_testing();
+    config.files_domain = ".wjfiles.localhost".to_owned();
+    config.files_domain_no_dot = "wjfiles.localhost".to_owned();
+    let html = concat!(
+        r#"<style>@import url("https://scp-wiki.wdfiles.com/local--code_/theme%3Apataphysics/1");</style>"#,
+        r#"<link href="https://scp-wiki.wikidot.com/local--code_/credit%3Astyle/1">"#,
+        r#"<div style="--x: url(&#39;https://scp-wiki.wdfiles.com/local--code_/theme%3Apataphysics/1&#39;)">"#,
+    );
+
+    assert_eq!(
+        RenderService::localize_wikidot_local_file_urls(html, Some(&site), &config),
+        concat!(
+            r#"<style>@import url("https://scp-wiki-en-corpus.wjfiles.localhost/local--code_/theme%3Apataphysics/1");</style>"#,
+            r#"<link href="https://scp-wiki-en-corpus.wjfiles.localhost/local--code_/credit%3Astyle/1">"#,
+            r#"<div style="--x: url(&#39;https://scp-wiki-en-corpus.wjfiles.localhost/local--code_/theme%3Apataphysics/1&#39;)">"#,
         ),
     );
 }

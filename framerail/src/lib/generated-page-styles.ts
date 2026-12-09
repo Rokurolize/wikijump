@@ -1,4 +1,9 @@
-const escapeStyleRawText = (css: string) => css.replaceAll("<", "\\3C ")
+// Escape only a `<` that could open markup in a raw-text `<style>` element
+// (tag name, `/`, `!`, or `?` follows), keeping `</style>` breakout
+// neutralized case-insensitively while preserving Media/Container Queries
+// range operators (`width <= 767px`, `width<40rem`) whose `<` is followed
+// by whitespace, `=`, or a digit (#4528).
+const escapeStyleRawText = (css: string) => css.replace(/<(?=[A-Za-z/!?])/g, "\\3C ")
 
 const cjkUnifiedIdeograph =
   /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3134f}\u{2f800}-\u{2fa1f}]/u

@@ -38,9 +38,10 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 static CSS_MODULE_OPEN_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?is)\[\[module\s+css[^\]]*\]\]").unwrap());
-static CSS_MODULE_OPEN_HEAD_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?is)^\[\[module\s+css(?P<head>[^\]]*)\]\]$").unwrap());
+    LazyLock::new(|| Regex::new(r"(?is)\[\[module\s+css(?:\s[^\]]*|\s*)\]\]").unwrap());
+static CSS_MODULE_OPEN_HEAD_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)^\[\[module\s+css(?P<head>(?:\s[^\]]*|\s*))\]\]$").unwrap()
+});
 static MODULE_CLOSE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)\[\[/module\]\]").unwrap());
 static MODULE_OPEN_LINE_REGEX: LazyLock<Regex> =
@@ -114,25 +115,42 @@ fn css_module_body_start(source: &str, open_end: usize) -> Option<usize> {
     }
 }
 
-fn css_module_close_is_line_start(source: &str, start: usize) -> bool {
-    start == 0 || source.as_bytes().get(start - 1) == Some(&b'\n')
-}
-
 /// Whether a nested module opener inside the CSS body before `close_start`
 /// owns that close. A head that leaves the close raw (a whitespace-only body)
 /// or whose kind never reads a body does not own it, so the enclosing CSS
-/// module keeps it.
+/// module keeps it. A runtime marker left by an already-expanded module
+/// counts the same way when other body text surrounds it (#4531 Case A):
+/// the expansion hid the nested opener, but the visible text after it means
+/// the close is not this CSS module's. A sole marker (a projected runtime
+/// CSS insertion) or markers amid whitespace alone do not count.
 fn body_contains_nested_module_opener(
     source: &str,
     literal_regions: &LiteralRegionIndex,
     body_start: usize,
     close_start: usize,
 ) -> bool {
-    MODULE_OPEN_LINE_REGEX
+    if MODULE_OPEN_LINE_REGEX
         .find_iter(&source[body_start..close_start])
         .map(|nested| body_start + nested.start())
         .filter(|start| !literal_regions.contains(*start))
         .any(|start| module_owns_close(source, literal_regions, start, close_start))
+    {
+        return true;
+    }
+    let body = &source[body_start..close_start];
+    let mut cursor = 0;
+    let mut saw_marker = false;
+    for marker in AUTHORED_RUNTIME_MARKER_REGEX.find_iter(body) {
+        if literal_regions.contains(body_start + marker.start()) {
+            continue;
+        }
+        saw_marker = true;
+        if !body[cursor..marker.start()].trim().is_empty() {
+            return true;
+        }
+        cursor = marker.end();
+    }
+    saw_marker && !body[cursor..].trim().is_empty()
 }
 
 fn owned_css_module_close<'a>(
@@ -145,9 +163,10 @@ fn owned_css_module_close<'a>(
     loop {
         let candidate = MODULE_CLOSE_REGEX.find_at(source, close_cursor)?;
         close_cursor = candidate.end();
-        if syntax_literal_regions.contains(candidate.start())
-            || !css_module_close_is_line_start(source, candidate.start())
-        {
+        // Live's module grammar does not anchor the closer to column 0
+        // (#4531 Case B): an inline closer still ends the CSS body. Only
+        // closers inside syntax literals stay skipped.
+        if syntax_literal_regions.contains(candidate.start()) {
             continue;
         }
         if source[body_start..candidate.start()].trim().is_empty()
@@ -257,8 +276,26 @@ pub(in crate::services::render) fn extract_css_modules(
         let Some((body_start, close)) =
             owned_css_module_close(source, &syntax_literal_regions, open.end())
         else {
-            output.push_str(&source[cursor..open.end()]);
-            cursor = open.end();
+            // No owned close (unclosed, empty body, or a nested module owns
+            // the later close): live emits a body-less CSS token, so strip
+            // only the completed opener line and leave the rest as wikitext
+            // instead of letting FTML cross-consume to a later closer
+            // (#4531 Case A). An opener line that never completes (EOF or a
+            // same-line tail on an argument head) stays literal.
+            match css_module_body_start(source, open.end()) {
+                Some(opener_line_end) => {
+                    output.push_str(&source[cursor..open.start()]);
+                    edits.push(CssModuleEdit {
+                        range: open.start()..opener_line_end,
+                        replacement_len: 0,
+                    });
+                    cursor = opener_line_end;
+                }
+                None => {
+                    output.push_str(&source[cursor..open.end()]);
+                    cursor = open.end();
+                }
+            }
             continue;
         };
         let body = source[body_start..close.start()].trim_matches('\n');
@@ -525,7 +562,29 @@ fn render_css_module_code_block(
 }
 
 fn escape_css_module_body(body: &str) -> String {
-    body.replace('<', r"\3C ")
+    // Escape only a `<` that could open markup in a raw-text `<style>`
+    // element (a tag name, `/`, `!`, or `?` follows), which keeps
+    // `</style>` breakout neutralized case-insensitively. Media/container
+    // range operators (`width <= 767px`, `width<40rem`, `width < 40rem`)
+    // have whitespace, `=`, or a digit after `<` and stay intact (#4528).
+    let bytes = body.as_bytes();
+    let mut escaped = String::with_capacity(body.len());
+    let mut start = 0;
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte == b'<'
+            && matches!(
+                bytes.get(index + 1),
+                Some(next)
+                    if next.is_ascii_alphabetic() || matches!(next, b'/' | b'!' | b'?')
+            )
+        {
+            escaped.push_str(&body[start..index]);
+            escaped.push_str(r"\3C ");
+            start = index + 1;
+        }
+    }
+    escaped.push_str(&body[start..]);
+    escaped
 }
 
 pub(in crate::services::render) fn neutralize_authored_markers(wikitext: &mut String) {
@@ -966,9 +1025,23 @@ mod tests {
         let (styles, edits) =
             extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
 
+        // #4531 Case A: the unclosed opener is a body-less token, so only
+        // its opener line is stripped and the intervening module and body
+        // stay visible instead of being cross-consumed to the later close.
         assert!(styles.is_empty());
-        assert!(edits.is_empty());
-        assert_eq!(wikitext, source);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].replacement_len, 0);
+        assert_eq!(
+            wikitext,
+            concat!(
+                "BEFORE\n",
+                ".unclosed { color: red; }\n",
+                "[[module ListPages]]\n",
+                "%%title%%\n",
+                "[[/module]]\n",
+                "AFTER",
+            )
+        );
     }
 
     #[test]
@@ -993,12 +1066,12 @@ mod tests {
             extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
 
         assert_eq!(styles, [".valid { color: blue; }"]);
-        assert_eq!(edits.len(), 1);
-        assert_eq!(wikitext, format!("{unclosed}\n"));
+        assert_eq!(edits.len(), 2);
+        assert_eq!(wikitext, ".unclosed { color: red; }\n\n");
     }
 
     #[test]
-    fn css_close_must_own_a_nonempty_line_start_body() {
+    fn css_close_is_not_anchored_and_empty_body_leaves_it_literal() {
         let page_info = PageInfo {
             page: Cow::Borrowed("test"),
             category: None,
@@ -1010,10 +1083,42 @@ mod tests {
             language: Cow::Borrowed("en"),
         };
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        for source in [
-            "[[module CSS]]\n\n[[/module]]",
-            "[[module CSS]]\n.empty { content: \"x\"; } text [[/module]]",
-        ] {
+
+        // #4531 Case B: an inline closer ends the CSS body.
+        let mut wikitext =
+            "[[module CSS]]\nbody { color: red; }[[/module]]\nAfter".to_owned();
+        let mut compat_html = CompatHtmlFragments::new(&wikitext);
+        let (styles, edits) =
+            extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
+        assert_eq!(styles, ["body { color: red; }"]);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(wikitext, "\nAfter");
+
+        // An empty body owns no close: the opener line is stripped as a
+        // body-less token and the literal closer stays in the wikitext.
+        let mut wikitext = "[[module CSS]]\n\n[[/module]]".to_owned();
+        let mut compat_html = CompatHtmlFragments::new(&wikitext);
+        let (styles, edits) =
+            extract_css_modules(&mut wikitext, &page_info, &settings, &mut compat_html);
+        assert!(styles.is_empty());
+        assert_eq!(edits.len(), 1);
+        assert_eq!(wikitext, "\n[[/module]]");
+    }
+
+    #[test]
+    fn css_prefixes_ranges_and_expanded_markers_follow_issue_4531_and_4528() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test"),
+            category: None,
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let extract = |source: &str| {
             let mut wikitext = source.to_owned();
             let mut compat_html = CompatHtmlFragments::new(&wikitext);
             let (styles, edits) = extract_css_modules(
@@ -1022,10 +1127,66 @@ mod tests {
                 &settings,
                 &mut compat_html,
             );
-            assert!(styles.is_empty(), "source: {source}");
-            assert!(edits.is_empty(), "source: {source}");
-            assert_eq!(wikitext, source);
+            (wikitext, styles, edits)
+        };
+
+        // #4531 Case C: `cssfoo`/`css-foo` are other module names, not CSS.
+        for name in ["cssfoo", "css-foo", "css/bar"] {
+            let source =
+                format!("[[module {name}]]\nbody {{ color: red; }}\n[[/module]]");
+            let (wikitext, styles, edits) = extract(&source);
+            assert!(styles.is_empty(), "{name}");
+            assert!(edits.is_empty(), "{name}");
+            assert_eq!(wikitext, source, "{name}");
         }
+
+        // #4528: range operators survive; tag/comment breakouts do not.
+        let source = concat!(
+            "[[module CSS]]\n",
+            "@media (width <= 767px) { .a { color: red; } }\n",
+            "@container (width < 40rem) { .b { color: blue; } }\n",
+            ".x::after { content: \"</STYLE><!--<meta>\"; }\n",
+            "[[/module]]",
+        );
+        let (_, styles, _) = extract(source);
+        assert_eq!(styles.len(), 1);
+        assert!(styles[0].contains("(width <= 767px)"), "{}", styles[0]);
+        assert!(styles[0].contains("(width < 40rem)"), "{}", styles[0]);
+        assert!(styles[0].contains(r"\3C /STYLE>"), "{}", styles[0]);
+        assert!(styles[0].contains(r"\3C !--"), "{}", styles[0]);
+        assert!(styles[0].contains(r"\3C meta>"), "{}", styles[0]);
+        assert!(!styles[0].to_ascii_lowercase().contains("</style"));
+
+        // #4531 Case A (raw openers): Rate/ListPages stay outside the CSS.
+        let source = concat!(
+            "[[module CSS]]\n",
+            "[[module Rate]]\n",
+            "Visible body\n",
+            "[[module ListPages range=\".\"]]\n",
+            "> %%title_linked%%\n",
+            "[[/module]]",
+        );
+        let (wikitext, styles, edits) = extract(source);
+        assert!(styles.is_empty());
+        assert_eq!(edits.len(), 1);
+        assert!(wikitext.starts_with("[[module Rate]]"), "{wikitext}");
+        assert!(wikitext.contains("Visible body"), "{wikitext}");
+
+        // #4531 Case A (already-expanded markers): same outcome, while a
+        // sole projection marker still extracts as the CSS body.
+        let marker = format!("WIKIJUMPWIKIDOTCOMPATHTML{}X", "a".repeat(32));
+        let source =
+            format!("[[module CSS]]\n{marker}\nVisible body\n[[/module]]\nAFTER");
+        let (wikitext, styles, _) = extract(&source);
+        assert!(styles.is_empty());
+        assert!(wikitext.contains(&marker), "{wikitext}");
+        assert!(wikitext.contains("Visible body"), "{wikitext}");
+
+        let source = format!("[[module CSS]]\n{marker}\n[[/module]]");
+        let (wikitext, styles, edits) = extract(&source);
+        assert_eq!(styles, [marker.as_str()]);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(wikitext, "");
     }
 
     #[test]
