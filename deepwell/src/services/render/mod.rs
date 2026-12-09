@@ -59,7 +59,6 @@ mod module_tokens;
 mod native_list_context;
 mod new_page_module;
 mod next_previous_page;
-mod noindex_module;
 mod overrides_module;
 mod page_preview;
 mod page_tree;
@@ -117,9 +116,6 @@ pub(crate) use self::mail_form_module::{
     MailFormDefinition, mail_form_error_message, validate_mail_form_submission,
 };
 pub use self::membership_actions::{MembershipActionKind, MembershipActionRegistry};
-pub(crate) use self::noindex_module::{
-    extract_noindex_module, wikitext_requests_noindex,
-};
 pub(crate) use self::overrides_module::extract_metadata_override_modules;
 pub(crate) use self::preview_module::extract_preview_module_metadata;
 pub use self::rate_actions::{

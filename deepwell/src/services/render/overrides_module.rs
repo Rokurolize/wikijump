@@ -26,14 +26,18 @@ pub(crate) struct MetadataOverridesExtraction {
     pub(crate) override_description: Option<String>,
     pub(crate) override_header_main: Option<String>,
     pub(crate) override_header_sub: Option<String>,
+    pub(crate) override_noindex: bool,
 }
 
 pub(crate) fn extract_metadata_override_modules(
     wikitext: &str,
 ) -> MetadataOverridesExtraction {
     let literals = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
-    let modules =
-        scan_source_modules(wikitext, &literals, &["Overrides", "Description", "Header"]);
+    let modules = scan_source_modules(
+        wikitext,
+        &literals,
+        &["Overrides", "Description", "Header", "NoIndex"],
+    );
     if modules.is_empty() {
         return MetadataOverridesExtraction {
             wikitext: wikitext.to_owned(),
@@ -41,6 +45,7 @@ pub(crate) fn extract_metadata_override_modules(
             override_description: None,
             override_header_main: None,
             override_header_sub: None,
+            override_noindex: false,
         };
     }
 
@@ -50,6 +55,7 @@ pub(crate) fn extract_metadata_override_modules(
     let mut override_description = None;
     let mut override_header_main = None;
     let mut override_header_sub = None;
+    let mut override_noindex = false;
     let mut title_claimed = false;
     let mut description_claimed = false;
     let mut header_main_claimed = false;
@@ -60,6 +66,7 @@ pub(crate) fn extract_metadata_override_modules(
             module_description,
             module_header_main,
             module_header_sub,
+            module_noindex,
             remove_end,
         ) = if module.name.eq_ignore_ascii_case("overrides") {
             if module.body.is_some() || module.blank_body_close_end.is_some() {
@@ -69,7 +76,7 @@ pub(crate) fn extract_metadata_override_modules(
             else {
                 continue;
             };
-            (title, description, None, None, module.end)
+            (title, description, None, None, false, module.end)
         } else if module.name.eq_ignore_ascii_case("header") {
             if module.body.is_some() || module.blank_body_close_end.is_some() {
                 continue;
@@ -77,7 +84,15 @@ pub(crate) fn extract_metadata_override_modules(
             let Some((main, sub)) = parse_header_arguments(module.head) else {
                 continue;
             };
-            (None, None, main, sub, module.end)
+            (None, None, main, sub, false, module.end)
+        } else if module.name.eq_ignore_ascii_case("noindex") {
+            if !module.head.trim().is_empty()
+                || module.body.is_some()
+                || module.blank_body_close_end.is_some()
+            {
+                continue;
+            }
+            (None, None, None, None, true, module.end)
         } else {
             if !module.head.trim().is_empty() {
                 continue;
@@ -91,9 +106,9 @@ pub(crate) fn extract_metadata_override_modules(
                 let Some(description) = description else {
                     continue;
                 };
-                (None, Some(description), None, None, module.end)
+                (None, Some(description), None, None, false, module.end)
             } else if let Some(close_end) = module.blank_body_close_end {
-                (None, Some(String::new()), None, None, close_end)
+                (None, Some(String::new()), None, None, false, close_end)
             } else {
                 continue;
             }
@@ -103,6 +118,7 @@ pub(crate) fn extract_metadata_override_modules(
             && module_description.is_none()
             && module_header_main.is_none()
             && module_header_sub.is_none()
+            && !module_noindex
         {
             continue;
         }
@@ -124,6 +140,9 @@ pub(crate) fn extract_metadata_override_modules(
             header_sub_claimed = true;
             override_header_sub = Some(sub);
         }
+        if module_noindex {
+            override_noindex = true;
+        }
     }
     if cursor == 0 {
         return MetadataOverridesExtraction {
@@ -132,6 +151,7 @@ pub(crate) fn extract_metadata_override_modules(
             override_description: None,
             override_header_main: None,
             override_header_sub: None,
+            override_noindex: false,
         };
     }
     output.push_str(&wikitext[cursor..]);
@@ -142,6 +162,7 @@ pub(crate) fn extract_metadata_override_modules(
         override_description,
         override_header_main,
         override_header_sub,
+        override_noindex,
     }
 }
 
@@ -350,6 +371,7 @@ mod tests {
             assert_eq!(extraction.override_description, None, "{source}");
             assert_eq!(extraction.override_header_main, None, "{source}");
             assert_eq!(extraction.override_header_sub, None, "{source}");
+            assert!(!extraction.override_noindex, "{source}");
         }
     }
 
@@ -421,5 +443,66 @@ mod tests {
         let extraction = extract_metadata_override_modules("[[module Header sub=\"\"]]");
         assert_eq!(extraction.wikitext, "");
         assert_eq!(extraction.override_header_sub.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn noindex_module_extracts_case_insensitively_and_strips_all_occurrences() {
+        let extraction = extract_metadata_override_modules(
+            "before\n[[module NoIndex]]\nmiddle\n[[module noindex   ]]\n[[module nOiNdEx]]\nafter",
+        );
+
+        assert!(extraction.override_noindex);
+        assert_eq!(extraction.wikitext, "before\n\nmiddle\n\n\nafter");
+        assert_eq!(extraction.override_title, None);
+        assert_eq!(extraction.override_description, None);
+        assert_eq!(extraction.override_header_main, None);
+        assert_eq!(extraction.override_header_sub, None);
+    }
+
+    #[test]
+    fn noindex_module_coexists_with_other_metadata_overrides() {
+        let extraction = extract_metadata_override_modules(
+            "[[module Overrides title=\"Hidden Title\"]]\n[[module NoIndex]]\n[[module Header main=\"Site\"]]\nbody",
+        );
+
+        assert!(extraction.override_noindex);
+        assert_eq!(extraction.override_title.as_deref(), Some("Hidden Title"));
+        assert_eq!(extraction.override_header_main.as_deref(), Some("Site"));
+        assert_eq!(extraction.wikitext, "\n\n\nbody");
+    }
+
+    #[test]
+    fn bodiless_noindex_leaves_following_text_and_stray_closer_intact() {
+        let extraction =
+            extract_metadata_override_modules("[[module NoIndex]]\nbody\n[[/module]]");
+
+        assert!(extraction.override_noindex);
+        assert_eq!(extraction.wikitext, "\nbody\n[[/module]]");
+    }
+
+    #[test]
+    fn noindex_inside_layout_block_is_extracted_while_literal_and_nested_module_bodies_are_shielded()
+     {
+        let inside_div =
+            extract_metadata_override_modules("[[div]]\n[[module NoIndex]]\n[[/div]]");
+        assert!(inside_div.override_noindex);
+        assert_eq!(inside_div.wikitext, "[[div]]\n\n[[/div]]");
+
+        for shielded in [
+            "x [[module NoIndex]]",
+            "[[module NoIndex yes=\"true\"]]",
+            "[[module NoIndex nofollow=\"true\"]]",
+            "[[code]]\n[[module NoIndex]]\n[[/code]]",
+            "[[html]]\n[[module NoIndex]]\n[[/html]]",
+            "@@[[module NoIndex]]@@",
+            "[!--\n[[module NoIndex]]\n--]",
+            "<!--\n[[module NoIndex]]\n-->",
+            "[[module CSS]]\n[[module NoIndex]]\n[[/module]]",
+            "[[module Description]]\n[[module NoIndex]]\n[[/module]]",
+        ] {
+            let extraction = extract_metadata_override_modules(shielded);
+            assert!(!extraction.override_noindex, "{shielded}");
+            assert_eq!(extraction.wikitext, shielded, "{shielded}");
+        }
     }
 }

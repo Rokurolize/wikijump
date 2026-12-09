@@ -47,8 +47,7 @@ use crate::services::render::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, RenderPageOutput, StageGuard,
 };
 use crate::services::render::{
-    extract_metadata_override_modules, extract_noindex_module,
-    extract_preview_module_metadata,
+    extract_metadata_override_modules, extract_preview_module_metadata,
 };
 use crate::services::score::ScoreValue;
 use crate::services::settings::NavigationPageWikitext;
@@ -208,6 +207,7 @@ struct PageRevisionDraft {
     override_description: Option<String>,
     override_header_main: Option<String>,
     override_header_sub: Option<String>,
+    override_noindex: bool,
     hidden: Vec<String>,
     title: String,
     alt_title: Option<String>,
@@ -244,6 +244,7 @@ impl PageRevisionDraft {
             override_description,
             override_header_main,
             override_header_sub,
+            override_noindex,
             hidden,
             mut title,
             mut alt_title,
@@ -311,6 +312,7 @@ impl PageRevisionDraft {
             override_description,
             override_header_main,
             override_header_sub,
+            override_noindex,
             hidden,
             title,
             alt_title,
@@ -371,6 +373,7 @@ impl PageRevisionDraft {
         self.override_description = output.override_description;
         self.override_header_main = output.override_header_main;
         self.override_header_sub = output.override_header_sub;
+        self.override_noindex = output.override_noindex;
         Ok(())
     }
 
@@ -405,6 +408,7 @@ impl PageRevisionDraft {
             override_description: Set(self.override_description),
             override_header_main: Set(self.override_header_main),
             override_header_sub: Set(self.override_header_sub),
+            override_noindex: Set(self.override_noindex),
             comments: Set(comments),
             hidden: Set(self.hidden),
             title: Set(self.title),
@@ -778,6 +782,7 @@ impl PageRevisionService {
             override_description,
             override_header_main,
             override_header_sub,
+            override_noindex,
         } = Self::render_and_update_links(
             ctx,
             id,
@@ -809,6 +814,7 @@ impl PageRevisionService {
             override_description: Set(override_description),
             override_header_main: Set(override_header_main),
             override_header_sub: Set(override_header_sub),
+            override_noindex: Set(override_noindex),
             comments: Set(comments),
             hidden: Set(vec![]),
             title: Set(title),
@@ -905,6 +911,7 @@ impl PageRevisionService {
             override_description,
             override_header_main,
             override_header_sub,
+            override_noindex,
             title,
             alt_title,
             slug,
@@ -948,6 +955,7 @@ impl PageRevisionService {
             override_description: Set(override_description),
             override_header_main: Set(override_header_main),
             override_header_sub: Set(override_header_sub),
+            override_noindex: Set(override_noindex),
             comments: Set(comments),
             hidden: Set(vec![]),
             title: Set(title),
@@ -1077,6 +1085,7 @@ impl PageRevisionService {
             override_description,
             override_header_main,
             override_header_sub,
+            override_noindex,
         } = Self::render_and_update_links(
             ctx,
             PageId {
@@ -1131,6 +1140,7 @@ impl PageRevisionService {
             override_description: Set(override_description),
             override_header_main: Set(override_header_main),
             override_header_sub: Set(override_header_sub),
+            override_noindex: Set(override_noindex),
             comments: Set(comments),
             hidden: Set(hidden),
             title: Set(title),
@@ -1240,8 +1250,6 @@ impl PageRevisionService {
         };
         let inflight_include_wikitext =
             use_inflight_self_include.then(|| wikitext.clone());
-        let noindex_extraction = extract_noindex_module(&wikitext);
-        let wikitext = noindex_extraction.wikitext;
         let wikitext = BlueprintPageService::apply_page_template(
             ctx,
             site_id,
@@ -1293,6 +1301,7 @@ impl PageRevisionService {
         output.override_description = overrides_extraction.override_description;
         output.override_header_main = overrides_extraction.override_header_main;
         output.override_header_sub = overrides_extraction.override_header_sub;
+        output.override_noindex = overrides_extraction.override_noindex;
 
         output
             .html_output
@@ -1557,6 +1566,7 @@ impl PageRevisionService {
             override_description,
             override_header_main,
             override_header_sub,
+            override_noindex,
         } = Self::render_revision(ctx, id, &revision, allow_corpus_dense_includes, trace)
             .await
             .or_raise(make_error)?
@@ -1600,6 +1610,7 @@ impl PageRevisionService {
                     override_description: Set(override_description),
                     override_header_main: Set(override_header_main),
                     override_header_sub: Set(override_header_sub),
+                    override_noindex: Set(override_noindex),
                     ..Default::default()
                 }
             }
@@ -1618,6 +1629,7 @@ impl PageRevisionService {
                 override_description: Set(override_description),
                 override_header_main: Set(override_header_main),
                 override_header_sub: Set(override_header_sub),
+                override_noindex: Set(override_noindex),
                 ..Default::default()
             },
         };

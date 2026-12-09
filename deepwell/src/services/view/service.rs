@@ -71,7 +71,7 @@ use crate::services::render::{
     has_theme_previewer_no_ui, localized_runtime_module_label,
     render_disabled_rate_module, render_manage_site_page_html,
     replace_rate_modules_with_disabled, view_decisions_for_scanned_pages,
-    wikitext_has_manage_site_page_takeover, wikitext_requests_noindex,
+    wikitext_has_manage_site_page_takeover,
 };
 use crate::services::settings::{
     NavigationPageHtml, PageRatingSettings, PageRatingType, SettingsService,
@@ -1819,33 +1819,8 @@ impl ViewService {
                         },
                     );
                 }
-                if wikitext_requests_noindex(
-                    &TextService::get(ctx, &page_revision.wikitext_hash)
-                        .await
-                        .or_raise(make_error)?,
-                ) {
-                    let already_noindex = meta_tags
-                        .iter()
-                        .filter(|tag| tag.name.eq_ignore_ascii_case("robots"))
-                        .any(|tag| {
-                            tag.content.split(',').any(|directive| {
-                                directive.trim().eq_ignore_ascii_case("noindex")
-                            })
-                        });
-                    if !already_noindex {
-                        if let Some(tag) = meta_tags
-                            .iter_mut()
-                            .find(|tag| tag.name.eq_ignore_ascii_case("robots"))
-                        {
-                            tag.content = format!("noindex,{}", tag.content);
-                        } else {
-                            meta_tags.push(PageMetaTag {
-                                name: str!("robots"),
-                                content: str!("noindex"),
-                                all_pages: false,
-                            });
-                        }
-                    }
+                if page_revision.override_noindex {
+                    apply_noindex_meta_tag(&mut meta_tags);
                 }
                 let content_warning_matches =
                     ContentWarningPreferenceService::page_matches(
@@ -2731,5 +2706,100 @@ mod imported_english_license_locale_tests {
             License::CcBySa30.url(),
             "https://creativecommons.org/licenses/by-sa/3.0/"
         );
+    }
+}
+
+fn apply_noindex_meta_tag(meta_tags: &mut Vec<PageMetaTag>) {
+    let already_noindex = meta_tags
+        .iter()
+        .filter(|tag| tag.name.eq_ignore_ascii_case("robots"))
+        .any(|tag| {
+            tag.content
+                .split(',')
+                .any(|directive| directive.trim().eq_ignore_ascii_case("noindex"))
+        });
+    if already_noindex {
+        return;
+    }
+    if let Some(tag) = meta_tags
+        .iter_mut()
+        .find(|tag| tag.name.eq_ignore_ascii_case("robots"))
+    {
+        if tag.content.trim().is_empty() {
+            tag.content = str!("noindex");
+        } else {
+            tag.content = format!("noindex,{}", tag.content);
+        }
+    } else {
+        meta_tags.push(PageMetaTag {
+            name: str!("robots"),
+            content: str!("noindex"),
+            all_pages: false,
+        });
+    }
+}
+
+#[cfg(test)]
+mod noindex_meta_tag_overlay_tests {
+    use super::apply_noindex_meta_tag;
+    use crate::services::page_meta_tag::PageMetaTag;
+    use str_macro::str;
+
+    fn tag(name: &str, content: &str) -> PageMetaTag {
+        PageMetaTag {
+            name: name.to_owned(),
+            content: content.to_owned(),
+            all_pages: false,
+        }
+    }
+
+    #[test]
+    fn adds_robots_noindex_when_missing_without_disturbing_other_tags() {
+        let mut meta_tags = vec![tag("description", "Page summary")];
+        apply_noindex_meta_tag(&mut meta_tags);
+
+        assert_eq!(
+            meta_tags,
+            vec![tag("description", "Page summary"), tag("robots", "noindex"),]
+        );
+    }
+
+    #[test]
+    fn prepends_noindex_to_existing_robots_directives() {
+        for (initial_name, initial_content, expected) in [
+            ("robots", "max-snippet:2", "noindex,max-snippet:2"),
+            ("robots", "nofollow", "noindex,nofollow"),
+            ("Robots", "noarchive", "noindex,noarchive"),
+            ("robots", "", "noindex"),
+            ("robots", "   ", "noindex"),
+        ] {
+            let mut meta_tags = vec![tag(initial_name, initial_content)];
+            apply_noindex_meta_tag(&mut meta_tags);
+
+            assert_eq!(meta_tags.len(), 1, "{initial_content}");
+            assert_eq!(meta_tags[0].name, initial_name, "{initial_content}");
+            assert_eq!(meta_tags[0].content, expected, "{initial_content}");
+        }
+    }
+
+    #[test]
+    fn does_not_duplicate_existing_noindex_directive() {
+        for existing in [
+            "noindex",
+            "NOINDEX",
+            "noindex, nofollow",
+            "follow, noindex",
+            "max-snippet:2, NoIndex",
+        ] {
+            let mut meta_tags = vec![PageMetaTag {
+                name: str!("robots"),
+                content: existing.to_owned(),
+                all_pages: false,
+            }];
+            apply_noindex_meta_tag(&mut meta_tags);
+
+            assert_eq!(meta_tags.len(), 1, "{existing}");
+            assert_eq!(meta_tags[0].content, existing, "{existing}");
+        }
     }
 }

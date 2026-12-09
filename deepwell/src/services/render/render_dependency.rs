@@ -267,7 +267,7 @@ fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClass
 
         if matches!(
             name.as_str(),
-            "preview" | "overrides" | "description" | "header"
+            "preview" | "overrides" | "description" | "header" | "noindex"
         ) {
             continue;
         }
@@ -370,6 +370,7 @@ mod tests {
             "[[module Overrides title=\"Display title\" description=\"Description\"]]",
             "[[module Description]]\nPlaintext description.\n[[/module]]",
             "[[module Header main=\"SCP Foundation\" sub=\"Secure, Contain, Protect\"]]",
+            "[[module NoIndex]]",
         ] {
             let classes = classify_render_dependencies(source);
 
