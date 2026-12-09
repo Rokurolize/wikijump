@@ -43,6 +43,7 @@ enum GallerySize {
     Thumbnail,
     Small,
     Medium,
+    Original,
 }
 
 impl GallerySize {
@@ -52,6 +53,7 @@ impl GallerySize {
             Self::Thumbnail => "thumbnail",
             Self::Small => "small",
             Self::Medium => "medium",
+            Self::Original => "original",
         }
     }
 }
@@ -343,11 +345,7 @@ async fn resolve_current_page_gallery(
             .map(|file| ResolvedGalleryImage {
                 alt: String::new(),
                 target_blank: false,
-                image_url: format!(
-                    "{}{}.jpg",
-                    file.resized_url_prefix,
-                    options.size.css_value(),
-                ),
+                image_url: gallery_file_image_url(&file, options.size),
                 original_url: file.original_url,
             })
             .collect(),
@@ -367,9 +365,8 @@ async fn resolve_explicit_gallery(
     }
     let mut images = Vec::new();
     for entry in entries {
-        if gallery_argument(entry.arguments(), "link").is_some() {
-            continue;
-        }
+        let link_href =
+            gallery_argument(entry.arguments(), "link").and_then(gallery_link_href);
         let alt = gallery_argument(entry.arguments(), "alt")
             .unwrap_or_default()
             .to_owned();
@@ -402,30 +399,37 @@ async fn resolve_explicit_gallery(
                 }
             }
             GalleryEntrySource::File(source) => {
-                let Some(page_id) = current_page_id else {
-                    continue;
-                };
                 let (name, target_blank) = starred_gallery_source(source);
-                let Some(page_files) = loader.by_id(page_id).await? else {
-                    continue;
-                };
                 let Some(file) =
-                    page_files.files.into_iter().find(|file| file.name == name)
+                    gallery_local_file(loader, name, current_page_id).await?
                 else {
                     continue;
                 };
-                images.push(ResolvedGalleryImage {
+                let mut image = ResolvedGalleryImage {
                     alt,
                     target_blank,
-                    image_url: format!(
-                        "{}{}.jpg",
-                        file.resized_url_prefix,
-                        size.css_value(),
-                    ),
-                    original_url: file.original_url,
-                });
+                    image_url: gallery_file_image_url(&file, size),
+                    original_url: file.original_url.clone(),
+                };
+                apply_gallery_link(&mut image, link_href.as_ref());
+                images.push(image);
             }
             GalleryEntrySource::Inert(source) => {
+                // Categorized cross-page references (containing ':')
+                // classify as inert in FTML but still name a local file.
+                let (name, target_blank) = starred_gallery_source(source);
+                let file = gallery_local_file(loader, name, current_page_id).await?;
+                if let Some(file) = file {
+                    let mut image = ResolvedGalleryImage {
+                        alt,
+                        target_blank,
+                        image_url: gallery_file_image_url(&file, size),
+                        original_url: file.original_url.clone(),
+                    };
+                    apply_gallery_link(&mut image, link_href.as_ref());
+                    images.push(image);
+                    continue;
+                }
                 let Some((url, target_blank)) = inert_gallery_url(source) else {
                     continue;
                 };
@@ -535,14 +539,114 @@ fn owned_resized_file_path_prefix(page_slug: &str, file_name: &str) -> String {
     )
 }
 
+fn gallery_size(value: Option<&str>) -> Option<GallerySize> {
+    match value {
+        None | Some("thumbnail") => Some(GallerySize::Thumbnail),
+        Some("square") => Some(GallerySize::Square),
+        Some("small") => Some(GallerySize::Small),
+        Some("medium") => Some(GallerySize::Medium),
+        Some("original") => Some(GallerySize::Original),
+        Some(_) => None,
+    }
+}
+
+fn gallery_file_image_url(file: &VisibleGalleryFile, size: GallerySize) -> String {
+    match size {
+        GallerySize::Original => file.original_url.clone(),
+        _ => format!("{}{}.jpg", file.resized_url_prefix, size.css_value()),
+    }
+}
+
+fn split_gallery_local_source(value: &str) -> Option<(&str, &str)> {
+    let value = value.strip_prefix('/').unwrap_or(value);
+    if value.starts_with('/') {
+        return None;
+    }
+    let (page_slug, file_name) = value.split_once('/')?;
+    if page_slug.is_empty()
+        || file_name.is_empty()
+        || file_name.contains('/')
+        || !page_slug.chars().all(|character| {
+            character.is_ascii_alphanumeric()
+                || matches!(character, '-' | '_' | '.' | ':' | '~')
+        })
+    {
+        return None;
+    }
+    Some((page_slug, file_name))
+}
+
+fn gallery_link_href(value: &str) -> Option<(String, bool)> {
+    let (value, target_blank) = starred_gallery_source(value);
+    // Browsers strip ASCII tab/newline anywhere in a URL and trim
+    // leading C0 controls, so scheme checks must run on the form a
+    // browser would parse, never on the raw authored bytes.
+    let normalized: String = value
+        .chars()
+        .filter(|character| !matches!(character, '\t' | '\n' | '\r'))
+        .collect();
+    let value = normalized.trim_matches(|character: char| character <= ' ');
+    if value.is_empty() {
+        return None;
+    }
+    let lower = value.to_ascii_lowercase();
+    if lower.starts_with("javascript:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("data:")
+    {
+        return Some(("#".to_owned(), target_blank));
+    }
+    if value.contains("://") {
+        return match Url::parse(value) {
+            Ok(url) if matches!(url.scheme(), "http" | "https") => {
+                Some((url.to_string(), target_blank))
+            }
+            _ => Some(("#".to_owned(), target_blank)),
+        };
+    }
+    if value.starts_with("//") || value.contains('\\') {
+        return Some(("#".to_owned(), target_blank));
+    }
+    let value = value.strip_prefix('/').unwrap_or(value);
+    Some((format!("/{value}"), target_blank))
+}
+
+async fn gallery_local_file(
+    loader: &mut VisibleFileLoader<'_, '_>,
+    name: &str,
+    current_page_id: Option<i64>,
+) -> Result<Option<VisibleGalleryFile>> {
+    // A source containing '/' names another page's file; resolve it
+    // through the viewability-checked loader before the current page.
+    if let Some((page_slug, file_name)) = split_gallery_local_source(name)
+        && let Some(page_files) = loader.by_slug(page_slug).await?
+        && let Some(file) = page_files
+            .files
+            .into_iter()
+            .find(|file| file.name == file_name)
+    {
+        return Ok(Some(file));
+    }
+    match current_page_id {
+        Some(page_id) => match loader.by_id(page_id).await? {
+            Some(page_files) => {
+                Ok(page_files.files.into_iter().find(|file| file.name == name))
+            }
+            None => Ok(None),
+        },
+        None => Ok(None),
+    }
+}
+
+fn apply_gallery_link(image: &mut ResolvedGalleryImage, link: Option<&(String, bool)>) {
+    if let Some((href, target_blank)) = link {
+        image.original_url.clone_from(href);
+        image.target_blank |= *target_blank;
+    }
+}
+
 fn gallery_options(arguments: &[GalleryArgument<'_>]) -> Option<GalleryOptions> {
-    let size = match gallery_argument(arguments, "size") {
-        None | Some("thumbnail") => GallerySize::Thumbnail,
-        Some("square") => GallerySize::Square,
-        Some("small") => GallerySize::Small,
-        Some("medium") => GallerySize::Medium,
-        Some(_) => return None,
-    };
+    let size = gallery_size(gallery_argument(arguments, "size"))?;
     let order = match gallery_argument(arguments, "order") {
         None | Some("name") => GalleryOrder::NameAsc,
         Some("name desc") | Some("nameDesc") | Some("name desc desc") => {
@@ -740,6 +844,114 @@ mod tests {
             ),
         );
         assert!(!html.contains("with-lb"));
+    }
+
+    #[test]
+    fn gallery_original_size_uses_the_original_file_url() {
+        assert_eq!(gallery_size(Some("original")), Some(GallerySize::Original),);
+        assert_eq!(GallerySize::Original.css_value(), "original");
+        assert_eq!(
+            gallery_size(Some("thumbnail")),
+            Some(GallerySize::Thumbnail),
+        );
+        assert_eq!(gallery_size(None), Some(GallerySize::Thumbnail));
+        assert_eq!(gallery_size(Some("large")), None);
+        let file = VisibleGalleryFile {
+            name: "photo.png".to_owned(),
+            original_url: "https://files.test/local--files/page/photo.png".to_owned(),
+            resized_url_prefix:
+                "https://files.test/local--resized-images/page/photo.png/".to_owned(),
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+        };
+        assert_eq!(
+            gallery_file_image_url(&file, GallerySize::Original),
+            file.original_url,
+        );
+        assert_eq!(
+            gallery_file_image_url(&file, GallerySize::Small),
+            "https://files.test/local--resized-images/page/photo.png/small.jpg",
+        );
+    }
+
+    #[test]
+    fn gallery_local_source_splits_cross_page_references() {
+        assert_eq!(
+            split_gallery_local_source("other-page/photo.png"),
+            Some(("other-page", "photo.png")),
+        );
+        assert_eq!(
+            split_gallery_local_source("/other-page/photo.png"),
+            Some(("other-page", "photo.png")),
+        );
+        assert_eq!(
+            split_gallery_local_source("category:page/photo.png"),
+            Some(("category:page", "photo.png")),
+        );
+        assert_eq!(split_gallery_local_source("photo.png"), None);
+        assert_eq!(split_gallery_local_source("//example.com/photo.png"), None,);
+        assert_eq!(
+            split_gallery_local_source("https://example.com/img.png"),
+            None,
+        );
+        assert_eq!(
+            split_gallery_local_source("*https://example.com/img.png"),
+            None,
+        );
+    }
+
+    #[test]
+    fn gallery_link_href_resolves_urls_pages_and_dangerous_schemes() {
+        assert_eq!(
+            gallery_link_href("https://example.org/"),
+            Some(("https://example.org/".to_owned(), false)),
+        );
+        assert_eq!(
+            gallery_link_href("*https://example.org/"),
+            Some(("https://example.org/".to_owned(), true)),
+        );
+        assert_eq!(
+            gallery_link_href("other-page"),
+            Some(("/other-page".to_owned(), false)),
+        );
+        assert_eq!(
+            gallery_link_href("/other-page"),
+            Some(("/other-page".to_owned(), false)),
+        );
+        assert_eq!(
+            gallery_link_href("//evil.com/x"),
+            Some(("#".to_owned(), false)),
+        );
+        assert_eq!(
+            gallery_link_href(r"\evil.com"),
+            Some(("#".to_owned(), false)),
+        );
+        assert_eq!(gallery_link_href(r"foo\bar"), Some(("#".to_owned(), false)),);
+        assert_eq!(
+            gallery_link_href("javascript:alert(1)"),
+            Some(("#".to_owned(), false)),
+        );
+        // Tab/control-obfuscated schemes must not slip past the check:
+        // browsers strip tabs/newlines and leading C0 controls.
+        for obfuscated in [
+            "jav\tascript://alert(1)",
+            "jav\tascript:alert(1)",
+            "java\nscript:alert(1)",
+            "\u{1}javascript:alert(1)",
+            "  javascript:alert(1)",
+            "file:///etc/passwd",
+            "ftp://example.com/x.png",
+        ] {
+            assert_eq!(
+                gallery_link_href(obfuscated),
+                Some(("#".to_owned(), false)),
+                "{obfuscated:?}",
+            );
+        }
+        assert_eq!(
+            gallery_link_href("HTTPS://example.org/"),
+            Some(("https://example.org/".to_owned(), false)),
+        );
+        assert_eq!(gallery_link_href(""), None);
     }
 
     #[test]
