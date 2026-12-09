@@ -2,7 +2,7 @@
 # Framerail build
 #
 
-FROM node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
+FROM node:26.15.0-alpine@sha256:38eba8855d314daed6a3d27f7070df4e4f9c6e2762a7c625f9212da9fa342f3a
 
 # Install dependencies
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle

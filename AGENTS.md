@@ -35,7 +35,7 @@ Development happens on this fork, `Rokurolize/wikijump`, with `develop` as the d
 - **Persistent data:** `install/standing/volume_contract.py` owns durable and protected volume identity; `install/standing/tests/test_deployment_policy.py` enforces the active topology and temporary-resource expiry boundary.
 - **Credentials:** Never commit or disclose credentials or private actor data.
 - **PRs and deployment:** GitHub targeted PR checks are the merge gate. `scripts/check-branch-protection.mjs` verifies hosted merge constraints, and `install/standing/promote.py` is the only promotion path.
-- **Toolchain and package manager:** Use `pnpm` `12.26.0` (never `npm` or `yarn`), Node `26.14.0`, and Rust `nightly` (edition `2024`, MSRV `1.95.0` per `rust-toolchain.toml`). There is no PHP runtime in this repository.
+- **Toolchain and package manager:** Use `pnpm` `12.26.0` (never `npm` or `yarn`), Node `26.15.0`, and Rust `nightly` (edition `2024`, MSRV `1.95.0` per `rust-toolchain.toml`). There is no PHP runtime in this repository.
 - **Launcher environment:** `scripts/preflight.sh` shells out to `cargo`, `sqlx`, and (with `--final`) `cargo-nextest` and `cargo-machete`, all under `$HOME/.cargo/bin`. Run it from a login shell, or an environment whose PATH includes `$HOME/.cargo/bin`. `preflight.sh` checks for the tools up front and names a missing one.
 - **Compatibility checks:** `install/local/wikidot-verification/compat-checks.json` owns the path-triggered compatibility gates; preflight and targeted CI select them from changed paths.
 - **Deepwell crate boundary:** After the `deepwell-core` / `deepwell` split, export shared items as `pub` (not `pub(crate)`) when the `deepwell` shell crate or its integration tests consume them.
