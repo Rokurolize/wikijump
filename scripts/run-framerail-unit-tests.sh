@@ -27,4 +27,4 @@ else
   set -- "${normalized[@]}"
 fi
 
-exec node --test "$@"
+exec node --test --test-concurrency=8 "$@"
