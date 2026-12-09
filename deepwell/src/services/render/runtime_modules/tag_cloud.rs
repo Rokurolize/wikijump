@@ -264,11 +264,14 @@ fn parse_tag_cloud_color(value: &str) -> Option<TagCloudColor> {
 }
 
 fn tag_cloud_path(arguments: &TagCloudArguments, tag: &str) -> String {
+    // Wikidot normalizes the target's leading/trailing slashes and the
+    // caller attribute-escapes the finished href exactly once, so the
+    // target and prefix stay raw here.
     let mut path = String::from("/");
-    path.push_str(&escape_list_pages_html_attr(&arguments.target));
+    path.push_str(arguments.target.trim_matches('/'));
     path.push('/');
     if let Some(prefix) = &arguments.url_attr_prefix {
-        path.push_str(&escape_list_pages_html_attr(prefix));
+        path.push_str(prefix);
         path.push('_');
     }
     path.push_str("tag/");
@@ -278,7 +281,7 @@ fn tag_cloud_path(arguments: &TagCloudArguments, tag: &str) -> String {
     {
         path.push('/');
         if let Some(prefix) = &arguments.url_attr_prefix {
-            path.push_str(&escape_list_pages_html_attr(prefix));
+            path.push_str(prefix);
             path.push('_');
         }
         path.push_str("category/");
@@ -620,7 +623,7 @@ impl RenderService {
 mod tests {
     use super::{
         TagCloudAggregateCache, default_tag_cloud_arguments, displayed_tag_cloud_tags,
-        parse_tag_cloud_arguments,
+        parse_tag_cloud_arguments, render_tag_cloud_module, tag_cloud_path,
     };
 
     #[test]
@@ -695,6 +698,63 @@ mod tests {
             let head = format!(" limit=\"{value}\"");
             let arguments = parse_tag_cloud_arguments(&head).expect("arguments parse");
             assert_eq!(arguments.limit, 50, "limit=\"{value}\"");
+        }
+    }
+
+    #[test]
+    fn tag_cloud_target_slashes_are_normalized() {
+        for target in ["/system:page-tags", "system:page-tags/", "system:page-tags"] {
+            let head = format!(" target=\"{target}\"");
+            let arguments = parse_tag_cloud_arguments(&head).expect("arguments parse");
+            assert_eq!(
+                tag_cloud_path(&arguments, "mytag"),
+                "/system:page-tags/tag/mytag",
+                "target={target}",
+            );
+        }
+    }
+
+    #[test]
+    fn tag_cloud_href_is_attribute_escaped_once() {
+        let arguments = parse_tag_cloud_arguments(" target=\"system:page-tags&x=1\"")
+            .expect("arguments parse");
+        let html = render_tag_cloud_module(&arguments, &[("mytag".to_owned(), 1)]);
+        assert!(
+            html.contains(r#"href="/system:page-tags&amp;x=1/tag/mytag""#),
+            "{html}",
+        );
+        assert!(!html.contains("&amp;amp;"), "{html}");
+    }
+
+    #[test]
+    fn tag_cloud_limit_applies_to_alphabetical_slice_like_live() {
+        // Live artifact tagcloud-module-live.json (limit-two): the
+        // alphabetical slice alpha/beta wins over most-frequent shared.
+        let mut arguments = default_tag_cloud_arguments();
+        arguments.limit = 2;
+        let tags = displayed_tag_cloud_tags(
+            &[
+                ("shared".to_owned(), 3),
+                ("alpha".to_owned(), 1),
+                ("beta".to_owned(), 2),
+            ],
+            &arguments,
+        );
+        let names = tags.iter().map(|tag| tag.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names, ["alpha", "beta"]);
+    }
+
+    #[test]
+    fn tag_cloud_show_hidden_nonempty_values_enable_hidden_tags() {
+        // Live artifact tagcloud-module-edge-live.json (show-false/show-no):
+        // any non-empty value enables hidden tags; empty does not.
+        for (head, expected) in [
+            (" showHidden=\"false\"", true),
+            (" showHidden=\"no\"", true),
+            (" showHidden=\"\"", false),
+        ] {
+            let arguments = parse_tag_cloud_arguments(head).expect("arguments parse");
+            assert_eq!(arguments.show_hidden, expected, "{head}");
         }
     }
 

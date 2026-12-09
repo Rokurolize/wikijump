@@ -47,13 +47,22 @@ const BROKEN_REDIRECTS_MODULE_QUERY_LIMIT: usize =
     MAX_BROKEN_REDIRECTS_MODULE_SOURCE_ROWS + 1;
 
 pub(super) static ORPHANED_PAGES_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)\[\[module\s+OrphanedPages(?P<head>[^\]]*)\]\]").unwrap()
+    Regex::new(
+        r"(?im)^(?P<module>\[\[module[\t ]+OrphanedPages(?P<head>(?:[\t ]+[^\]\r\n]*)?)\]\])[\t ]*\r?$",
+    )
+    .unwrap()
 });
 pub(super) static WANTED_PAGES_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)\[\[module\s+WantedPages(?P<head>[^\]]*)\]\]").unwrap()
+    Regex::new(
+        r"(?im)^(?P<module>\[\[module[\t ]+WantedPages(?P<head>(?:[\t ]+[^\]\r\n]*)?)\]\])[\t ]*\r?$",
+    )
+    .unwrap()
 });
 pub(super) static BROKEN_REDIRECTS_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)\[\[module\s+BrokenRedirects(?P<head>(?:\s[^\]]*)?)\]\]").unwrap()
+    Regex::new(
+        r"(?im)^(?P<module>\[\[module[\t ]+BrokenRedirects(?P<head>(?:[\t ]+[^\]\r\n]*)?)\]\])[\t ]*\r?$",
+    )
+    .unwrap()
 });
 
 #[derive(Debug, FromQueryResult)]
@@ -866,7 +875,8 @@ mod tests {
     use super::{
         BROKEN_REDIRECTS_MODULE_REGEX, BrokenRedirectsModuleTarget, LinkModulePage,
         LinkModulePagesCache, MAX_BROKEN_REDIRECTS_MODULE_SOURCE_ROWS,
-        MAX_WANTED_PAGES_MODULE_SOURCE_ROWS, WantedPagesModuleTarget,
+        MAX_WANTED_PAGES_MODULE_SOURCE_ROWS, ORPHANED_PAGES_MODULE_REGEX,
+        WANTED_PAGES_MODULE_REGEX, WantedPagesModuleTarget,
         broken_redirects_scan_exceeded, orphaned_pages_module_sql,
         push_wanted_pages_pager, render_broken_redirects_module_box,
         render_orphaned_pages_module_box, render_wanted_pages_module_box,
@@ -921,7 +931,6 @@ mod tests {
             "[[module BrokenRedirects]]",
             "[[module brokenredirects]]",
             "[[module BrokenRedirects unexpected=\"yes\"]]",
-            "[[module BrokenRedirects\n]]",
         ] {
             assert!(BROKEN_REDIRECTS_MODULE_REGEX.is_match(source), "{source}",);
         }
@@ -931,8 +940,38 @@ mod tests {
             "[[module BrokenRedirects/extra]]",
             "[[module BrokenRedirects!]]",
             "[[moduleBrokenRedirects]]",
+            "[[module BrokenRedirects\n]]",
         ] {
             assert!(!BROKEN_REDIRECTS_MODULE_REGEX.is_match(source), "{source}",);
+        }
+    }
+
+    #[test]
+    fn link_listing_modules_require_line_start_exact_name_and_line_end() {
+        let regexes = [
+            &ORPHANED_PAGES_MODULE_REGEX,
+            &WANTED_PAGES_MODULE_REGEX,
+            &BROKEN_REDIRECTS_MODULE_REGEX,
+        ];
+        let names = ["OrphanedPages", "WantedPages", "BrokenRedirects"];
+        for (regex, name) in regexes.iter().zip(names) {
+            for valid in [
+                format!("[[module {name}]]"),
+                format!("[[module {name} arg=\"x\"]]\nnext"),
+                format!("before\n[[module {name}]]  \nnext"),
+                format!("[[module {name}]]\r\nnext"),
+            ] {
+                assert!(regex.is_match(&valid), "{valid}");
+            }
+            for invalid in [
+                format!("See [[module {name}]] here."),
+                format!(" [[module {name}]]"),
+                format!("[[module {name}]] trailing"),
+                format!("[[module {name}Foo]]"),
+                format!("[[module{name}]]"),
+            ] {
+                assert!(!regex.is_match(&invalid), "{invalid}");
+            }
         }
     }
 
