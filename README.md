@@ -16,13 +16,11 @@ This repository is Rokurolize's fork of [scpwiki/wikijump](https://github.com/sc
 
 See [install/local/README.md](install/local/README.md) for running a local instance, the [Wikijump Glossary](docs/glossary.md) for terminology, and [contributing.md](docs/contributing.md) for contributing to the project.
 
-## Sponsors
+## Architecture and toolchain
 
-Wikijump would like to thank the following organizations for graciously permitting us to use their services for free:
+The default integration branch on `Rokurolize/wikijump` is `develop`. The repository contains `deepwell/` (`deepwell-core`, `deepwell/shell/`, and `relation-impl-derive`), `framerail/` (SvelteKit frontend), `wws/` (Wikijump Web Services), `locales/` (including `locales/validator`), and `install/` (local and standing deployment tooling).
 
-* [Atlassian](https://scuttle.atlassian.net/) ([info](https://www.atlassian.com/software/views/open-source-license-request))
-* [JetBrains](https://www.jetbrains.com/phpstorm/) ([info](https://www.jetbrains.com/community/opensource/#support))
-* [Datadog](https://www.datadoghq.com/) ([info](https://www.datadoghq.com/partner/open-source/))
+Pinned toolchains: Rust `nightly` (`rust-toolchain.toml`, edition `2024`, MSRV `1.95.0`), Node `26.14.0`, and `pnpm` `12.26.0` (`framerail/package.json`). There is no PHP runtime in this repository; `framerail/src/routes/(app)/ajax-module-connector.php` and `xml-rpc-api.php` are SvelteKit TypeScript route directories emulating Wikidot endpoints. Run `scripts/preflight.sh` (or `scripts/preflight.sh --final` for full validation) from a login shell or environment with `$HOME/.cargo/bin` on `PATH`.
 
 ## License
 
