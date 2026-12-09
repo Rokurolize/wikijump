@@ -32,6 +32,18 @@ test("keeps CSS in raw-text context when content attempts to close or forge a st
   assert(html.includes('\\3C style data-forged="99">'))
 })
 
+test("preserves media and container range operators while neutralizing style breakout", () => {
+  const html = buildGeneratedPageStylesHead([
+    "@media (width <= 767px) { .a { color: red; } } @container (width < 40rem) { .b { color: blue; } }",
+    '.x::after { content: "</STYLE><!--"; }'
+  ])
+
+  assert(html.includes("@media (width <= 767px)"))
+  assert(html.includes("@container (width < 40rem)"))
+  assert(html.includes("\\3C /STYLE>\\3C !--"))
+  assert(!html.toLowerCase().includes("</style><!--"))
+})
+
 test("preloads the CJK font selected by the document locale when rendered content needs it", () => {
   assert.equal(
     getCjkFontPreloadHref("en", ["これは日本語です"]),
