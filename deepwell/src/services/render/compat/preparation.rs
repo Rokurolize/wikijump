@@ -521,7 +521,22 @@ fn render_css_module_code_block(
 }
 
 fn escape_css_module_body(body: &str) -> String {
-    body.replace('<', r"\3C ")
+    let bytes = body.as_bytes();
+    let mut escaped = String::with_capacity(body.len());
+    let mut copied = 0;
+    for index in 0..bytes.len() {
+        if bytes[index] == b'<'
+            && bytes.get(index + 1).is_some_and(|next| {
+                next.is_ascii_alphabetic() || matches!(next, b'/' | b'!')
+            })
+        {
+            escaped.push_str(&body[copied..index]);
+            escaped.push_str(r"\3C ");
+            copied = index + 1;
+        }
+    }
+    escaped.push_str(&body[copied..]);
+    escaped
 }
 
 pub(in crate::services::render) fn neutralize_authored_markers(wikitext: &mut String) {

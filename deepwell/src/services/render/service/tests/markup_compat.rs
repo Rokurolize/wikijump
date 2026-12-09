@@ -408,6 +408,37 @@ fn escapes_css_module_style_end_tags() {
 }
 
 #[test]
+fn css_module_escaping_keeps_range_syntax_and_neutralizes_tag_openers() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let mut source = concat!(
+        "[[module css]]\n",
+        "@media (width<=767px) { .a { color: red; } }\n",
+        "@container (width < 40rem) { .b { color: blue; } }\n",
+        "@media (width>=480px) and (width<=580px) { .c { color: green; } }\n",
+        ".d::before { content: \"</sTyLe>\"; }\n",
+        "[[/module]]\n",
+    )
+    .to_owned();
+
+    let styles = extract_wikidot_css_modules(&mut source, &settings);
+
+    assert_eq!(styles.len(), 1);
+    assert!(styles[0].contains("@media (width<=767px)"), "{}", styles[0]);
+    assert!(
+        styles[0].contains("@container (width < 40rem)"),
+        "{}",
+        styles[0]
+    );
+    assert!(
+        styles[0].contains("(width>=480px) and (width<=580px)"),
+        "{}",
+        styles[0]
+    );
+    assert!(!styles[0].contains("</sTyLe>"), "{}", styles[0]);
+    assert!(styles[0].contains(r"\3C /sTyLe>"), "{}", styles[0]);
+}
+
+#[test]
 fn css_registry_handles_multiple_literal_and_malformed_boundaries() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let source = concat!(

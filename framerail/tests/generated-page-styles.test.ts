@@ -32,6 +32,21 @@ test("keeps CSS in raw-text context when content attempts to close or forge a st
   assert(html.includes('\\3C style data-forged="99">'))
 })
 
+test("keeps MQ4 and container range delimiters while escaping tag openers", () => {
+  const html = buildGeneratedPageStylesHead([
+    "@media (width<=767px) { .a { color: red; } } " +
+      "@container (width < 40rem) { .b { color: blue; } } " +
+      '@media (width>=480px) and (width<=580px) { .c::before { content: "</sTyLe>"; } }'
+  ])
+
+  assert(html.includes("@media (width<=767px)"))
+  assert(html.includes("@container (width < 40rem)"))
+  assert(html.includes("(width>=480px) and (width<=580px)"))
+  assert(!html.includes("</sTyLe>"))
+  assert(html.includes("\\3C /sTyLe>"))
+  assert.equal(html.match(/<\/style>/g)?.length, 1)
+})
+
 test("preloads the CJK font selected by the document locale when rendered content needs it", () => {
   assert.equal(
     getCjkFontPreloadHref("en", ["これは日本語です"]),

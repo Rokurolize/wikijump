@@ -1,4 +1,5 @@
-const escapeStyleRawText = (css: string) => css.replaceAll("<", "\\3C ")
+const escapeStyleRawText = (css: string) =>
+  css.replace(/<(?=[A-Za-z/!])/g, "\\3C ")
 
 const cjkUnifiedIdeograph =
   /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3134f}\u{2f800}-\u{2fa1f}]/u
