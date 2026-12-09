@@ -1401,16 +1401,40 @@ fn renders_wikidot_no_match_error_for_an_unsupported_embed_payload() {
 
 #[test]
 fn typed_embedvideo_markers_must_match_requirements_exactly_once() {
-    let source = concat!(
-        "[[embedvideo]]\n",
+    use sha2::Digest;
+
+    let payload = concat!(
+        "\n",
         r#"<iframe width="560" height="315" src="https://www.youtube.com/embed/dQw4w9WgXcQ" frameborder="0" allowfullscreen></iframe>"#,
-        "\n[[/embedvideo]]",
+        "\n",
     );
+    let source = format!("[[embedvideo]]{payload}[[/embedvideo]]");
     let page_info = fallback_test_page_info("embedvideo", "EmbedVideo");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let tokenization = ftml::tokenize(source);
-    let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+    let tokenization = ftml::tokenize(&source);
+    let (parsed_tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
     assert!(errors.is_empty(), "{errors:#?}");
+    let parsed_output = HtmlRender.render(&parsed_tree, &page_info, &settings);
+    assert!(
+        parsed_output
+            .body
+            .contains("https://www.youtube.com/embed/dQw4w9WgXcQ"),
+        "{}",
+        parsed_output.body
+    );
+
+    let empty_tokens = ftml::tokenize("");
+    let (mut tree, _) = ftml::parse(&empty_tokens, &page_info, &settings).into();
+    let digest = hex::encode(sha2::Sha256::digest(source.as_bytes()));
+    let embed_video: ftml::tree::EmbedVideo<'static> =
+        serde_json::from_value(serde_json::json!({
+            "source": source,
+            "payload": payload,
+            "source-sha256": digest,
+        }))
+        .expect("valid EmbedVideo payload");
+    tree.elements
+        .push(ftml::tree::Element::EmbedVideo(embed_video));
     let output = HtmlRender.render(&tree, &page_info, &settings);
     let id = output
         .resource_requirements

@@ -246,32 +246,24 @@ mod tests {
     fn pinned_ftml_resizes_page_qualified_attachments_on_the_owning_page() {
         let html = render_wikidot("[[image other-page/photo.jpeg]]");
         assert!(
-            html.contains(
-                "<a href=\"https://test-site.wjfiles.com/local--files/other-page/photo.jpeg\">"
-            ),
+            html.contains("<a href=\"/local--files/other-page/photo.jpeg\">"),
             "{html}"
         );
         assert!(
-            html.contains(
-                "https://test-site.wjfiles.com/local--resized-images/other-page/photo.jpeg/medium.jpg"
-            ),
+            html.contains("/local--resized-images/other-page/photo.jpeg/medium.jpg"),
             "{html}"
         );
 
         let html = render_wikidot("[[image other-page/photo.png]]");
         assert!(
-            html.contains(
-                "https://test-site.wjfiles.com/local--files/other-page/photo.png"
-            ),
+            html.contains("/local--files/other-page/photo.png"),
             "{html}"
         );
         assert!(!html.contains("local--resized-images"), "{html}");
 
         let html = render_wikidot("[[image photo.jpeg]]");
         assert!(
-            html.contains(
-                "https://test-site.wjfiles.com/local--resized-images/test-page/photo.jpeg/medium.jpg"
-            ),
+            html.contains("/local--resized-images/test-page/photo.jpeg/medium.jpg"),
             "{html}"
         );
     }

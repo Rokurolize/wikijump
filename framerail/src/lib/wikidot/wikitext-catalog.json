@@ -308,7 +308,7 @@
       "names": [
         "embedvideo"
       ],
-      "newlines": false,
+      "newlines": true,
       "score": false,
       "special": "",
       "star": false
@@ -1533,7 +1533,7 @@
       "src/parsing/rule/impls/comment.rs"
     ],
     "repository": "https://github.com/Rokurolize/ftml",
-    "revision": "2378479ac3e198ff085aa4a998c87f1d55046809"
+    "revision": "03bf8fcf73201d83468b0fde03e2faa6fc9fa014"
   },
   "syntax": [
     {

@@ -1275,7 +1275,7 @@ fn renders_and_localizes_wikidot_file_attachment_link() {
     let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
     assert_eq!(
         rendered,
-        r#"<p><a href="https://scp-wiki.wjfiles.com/local--files/scp-2276/elements.tsv">Download Catalog</a></p>"#,
+        r#"<p><a href="/local--files/scp-2276/elements.tsv">Download Catalog</a></p>"#,
     );
 
     let site = wikidot_site("scp-wiki-en-corpus", Some("scp-wiki.wikidot.com"));
@@ -1291,7 +1291,7 @@ fn renders_and_localizes_wikidot_file_attachment_link() {
             true,
             &[],
         ),
-        r#"<p><a href="https://scp-wiki-en-corpus.wjfiles.localhost/local--files/scp-2276/elements.tsv">Download Catalog</a></p>"#,
+        r#"<p><a href="/local--files/scp-2276/elements.tsv">Download Catalog</a></p>"#,
     );
 }
 

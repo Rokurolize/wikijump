@@ -18,8 +18,8 @@ pub(in crate::services::render) struct CompatTextFragments {
 impl CompatTextFragments {
     pub(in crate::services::render) fn new(untrusted_source: &str) -> Self {
         let namespace = loop {
-            let candidate =
-                format!("{COMPAT_TEXT_MARKER_PREFIX}{}I", Uuid::new_v4().as_simple());
+            let uuid = Uuid::new_v4().as_simple().to_string();
+            let candidate = format!("{COMPAT_TEXT_MARKER_PREFIX}{}I", &uuid[..16]);
             if !untrusted_source.contains(&candidate) {
                 break candidate;
             }
