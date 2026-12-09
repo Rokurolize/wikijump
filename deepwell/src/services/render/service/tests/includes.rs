@@ -3734,6 +3734,64 @@ fn include_expansion_cache_key_separates_distinct_module_shapes() {
 }
 
 #[test]
+fn include_expansion_cache_key_separates_argument_order() {
+    let page_info = fallback_test_page_info("consumer", "Consumer");
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = AuthorizedIncludeSource::for_test(
+        "scp-wiki".to_owned(),
+        "tpl".to_owned(),
+        "{$a}\n".to_owned(),
+        None,
+    );
+    let context = IncludeExpansionContext {
+        current_site_id: 1,
+        current_site_slug: "scp-wiki".to_owned(),
+        imported_source_site: None,
+        attachment_owner: None,
+        page_info: &page_info,
+        settings: &settings,
+        omit_iftags_branches: false,
+        expand_wikidot_image_blocks: false,
+        max_total_includes: 32,
+        render_cost_budget: RenderCostBudget::new_default(),
+        raw_zone: false,
+    };
+    let scope = context.scope_key();
+    let target = PageRef::page_only("tpl");
+    let variables: VariableMap<'static> = [
+        (Cow::Borrowed("a"), Cow::Borrowed("{$b}")),
+        (Cow::Borrowed("b"), Cow::Borrowed("VAL")),
+    ]
+    .into_iter()
+    .collect();
+    let no_owners = AttachmentVariableOwners::new();
+    let key = |arguments: IncludeArguments<'static>| {
+        RenderService::include_expansion_key(
+            &IncludeRef::with_arguments(target.clone(), variables.clone(), arguments),
+            &no_owners,
+            &source,
+            &scope,
+            false,
+            0,
+        )
+    };
+    let forward: IncludeArguments<'static> = [
+        (Cow::Borrowed("a"), Cow::Borrowed("{$b}")),
+        (Cow::Borrowed("b"), Cow::Borrowed("VAL")),
+    ]
+    .into_iter()
+    .collect();
+    let reverse: IncludeArguments<'static> = [
+        (Cow::Borrowed("b"), Cow::Borrowed("VAL")),
+        (Cow::Borrowed("a"), Cow::Borrowed("{$b}")),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(key(forward.clone()), key(forward.clone()));
+    assert_ne!(key(forward), key(reverse));
+}
+
+#[test]
 fn include_expansion_scope_key_uses_semantic_page_context() {
     let settings_a = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let settings_b = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

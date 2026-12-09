@@ -4505,12 +4505,11 @@ impl RenderService {
             .map(|(name, value)| format!("{name}\u{1f}{value}"))
             .collect::<Vec<_>>();
         variable_parts.sort_unstable();
-        let mut argument_parts = include
+        let argument_parts = include
             .arguments()
             .iter()
             .map(|(name, value)| format!("{name}\u{1f}{value}"))
             .collect::<Vec<_>>();
-        argument_parts.sort_unstable();
         let mut owner_parts = owners
             .iter()
             .map(|(name, owner)| format!("{name}\u{1f}{owner:?}"))
