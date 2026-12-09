@@ -9,9 +9,9 @@ use std::sync::LazyLock;
 static TOKEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?ix)
-        (?P<dynamic_open>\[\[ift\{\$(?P<open_name>[A-Za-z0-9_-]+)\}gs(?P<spec>\s[^\]\r\n]*)?\]\])
+        (?P<dynamic_open>\[\[ift\{\$(?P<open_name>[A-Za-z0-9_-]+)\}gs(?P<spec>[^\S\r\n][^\]\r\n]*)?\]\])
         |(?P<dynamic_close>\[\[/ift\{\$(?P<close_name>[A-Za-z0-9_-]+)\}gs\]\])
-        |(?P<ordinary_open>\[\[iftags(?P<ordinary_spec>\s[^\]\r\n]*)?\]\])
+        |(?P<ordinary_open>\[\[iftags(?P<ordinary_spec>[^\S\r\n][^\]\r\n]*)?\]\])
         |(?P<ordinary_close>\[\[/iftags\]\])
         "#,
     )

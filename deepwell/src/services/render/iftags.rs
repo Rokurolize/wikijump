@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 static IFTAGS_TOKEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)(?P<open>\[\[iftags(?P<spec>\s[^\]\r\n]*)?\]\])|(?P<close>\[\[/iftags\]\])"#,
+        r#"(?i)(?P<open>\[\[iftags(?P<spec>[^\S\r\n][^\]\r\n]*)?\]\])|(?P<close>\[\[/iftags\]\])"#,
     )
     .unwrap()
 });
@@ -912,8 +912,13 @@ pub(super) fn mark_wikidot_generated_iftags_specs(wikitext: &mut String) {
         if literal_regions.contains(start) {
             continue;
         }
-        let next = wikitext.as_bytes().get(start + "[[iftags".len());
-        if !next.is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b']') {
+        let rest = &wikitext[start + "[[iftags".len()..];
+        if !(rest.starts_with("]]")
+            || rest
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_whitespace() && !matches!(c, '\r' | '\n')))
+        {
             continue;
         }
         let Some(head_len) = wikidot_iftags_head_len(&wikitext[start..]) else {
@@ -1129,6 +1134,17 @@ mod tests {
     fn opener_without_whitespace_boundary_stays_literal() {
         let source = "[[iftagsfoo]]VISIBLE[[/iftags]]";
         assert_eq!(resolve(source, &["foo"], 1), source);
+    }
+
+    #[test]
+    fn opener_with_line_break_boundary_stays_literal() {
+        for source in [
+            "[[iftags\n+a]]VISIBLE[[/iftags]]",
+            "[[iftags\r+a]]VISIBLE[[/iftags]]",
+            "[[iftags\r\n+a]]VISIBLE[[/iftags]]",
+        ] {
+            assert_eq!(resolve(source, &["a"], 1), source, "source: {source:?}");
+        }
     }
 
     #[test]
