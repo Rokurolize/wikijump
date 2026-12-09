@@ -11,12 +11,12 @@
 #     not cached as a snapshot (later sessions then re-run it)
 # The preinstalled image already provides Node 20/21/22, pnpm, Rust,
 # Docker, PostgreSQL 16 and Redis 7. This script adds what Wikijump
-# pins on top: Node 26.14.0, Rust nightly-2026-12-03, pnpm 12.26.0, and dependency
+# pins on top: Node 26.15.0, Rust nightly-2026-12-03, pnpm 12.26.0, and dependency
 # prefetches so sessions start warm.
 set -Eeuo pipefail
 
 script_revision=2026-12-04.1
-node_version=26.14.0
+node_version=26.15.0
 required_rust_version=nightly-2026-12-03
 pnpm_version=12.26.0
 trusted_node24_dir=/opt/wikijump/trusted-node24

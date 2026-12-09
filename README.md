@@ -20,7 +20,7 @@ See [install/local/README.md](install/local/README.md) for running a local insta
 
 The default integration branch on `Rokurolize/wikijump` is `develop`. The repository contains `deepwell/` (`deepwell-core`, `deepwell/shell/`, and `relation-impl-derive`), `framerail/` (SvelteKit frontend), `wws/` (Wikijump Web Services), `locales/` (including `locales/validator`), and `install/` (local and standing deployment tooling).
 
-Pinned toolchains: Rust `nightly` (`rust-toolchain.toml`, edition `2024`, MSRV `1.95.0`), Node `26.14.0`, and `pnpm` `12.26.0` (`framerail/package.json`). There is no PHP runtime in this repository; `framerail/src/routes/(app)/ajax-module-connector.php` and `xml-rpc-api.php` are SvelteKit TypeScript route directories emulating Wikidot endpoints. Run `scripts/preflight.sh` (or `scripts/preflight.sh --final` for full validation) from a login shell or environment with `$HOME/.cargo/bin` on `PATH`.
+Pinned toolchains: Rust `nightly` (`rust-toolchain.toml`, edition `2024`, MSRV `1.95.0`), Node `26.15.0`, and `pnpm` `12.26.0` (`framerail/package.json`). There is no PHP runtime in this repository; `framerail/src/routes/(app)/ajax-module-connector.php` and `xml-rpc-api.php` are SvelteKit TypeScript route directories emulating Wikidot endpoints. Run `scripts/preflight.sh` (or `scripts/preflight.sh --final` for full validation) from a login shell or environment with `$HOME/.cargo/bin` on `PATH`.
 
 ## License
 
