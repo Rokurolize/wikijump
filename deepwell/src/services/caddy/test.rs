@@ -254,6 +254,14 @@ fn generated_caddyfile_routes_exact_default_code_path_to_files_domain() {
 
     assert_eq!(code_paths, ["/*/code", "/*/code/*"]);
     assert!(
+        serve_main.contains("path /local--code/*"),
+        "@redirect must include the plain local--code path"
+    );
+    assert!(
+        serve_main.contains("path /local--code_/*"),
+        "@redirect must include the underscore local--code_ path"
+    );
+    assert!(
         serve_main.contains("redir @redirect https://{vars.site_slug}.wjfiles.test{uri}"),
         "exact code path must use the files-domain redirect",
     );

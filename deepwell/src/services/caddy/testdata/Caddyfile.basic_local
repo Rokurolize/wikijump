@@ -89,6 +89,7 @@
 		path /*/download/*
 		path /local--files/*
 		path /local--code/*
+		path /local--code_/*
 		path /local--html/*
 		path /-/files/*
 		path /-/file/*
