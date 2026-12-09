@@ -335,3 +335,5 @@ wiki-page-module-ban-search-unavailable = Tra cứu lệnh cấm không khả d�
 wiki-page-module-ban-search-rate-limited = Có quá nhiều lượt tra cứu. Hãy thử lại sau ít phút.
 wiki-page-module-ban-search-sign-in = Đăng nhập để dùng tra cứu lệnh cấm.
 wiki-page-module-ban-search-invalid = Nhập đúng một tên người dùng.
+wiki-page-missing-title = Trang này chưa tồn tại.
+wiki-page-create-link = Tạo trang

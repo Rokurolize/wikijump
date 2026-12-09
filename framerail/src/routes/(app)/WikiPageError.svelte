@@ -327,6 +327,24 @@
       { timeZone: "UTC" }
     )
   }
+  const permissionsFallback = $derived.by(() => {
+    const isBanned = (errorData as { banned?: unknown }).banned === true
+    const raw = isBanned
+      ? (errorData.internationalization?.["wiki-page-banned"] ??
+        errorData.internationalization?.["wiki-page-private"])
+      : (errorData.internationalization?.["wiki-page-private"] ??
+        errorData.internationalization?.["wiki-page-banned"])
+    const fallbackText =
+      raw ??
+      errorData.internationalization?.["error-api.FORBIDDEN"] ??
+      "You do not have permission to access this resource."
+    const trimmed = fallbackText.trim()
+    const match = /^\+\s+([^\n]+)\n+([\s\S]+)$/u.exec(trimmed)
+    if (match) {
+      return { heading: match[1].trim(), body: match[2].trim() }
+    }
+    return { heading: null, body: trimmed }
+  })
 
   function handlePageTemplateChange() {
     if (
@@ -535,7 +553,10 @@
         {@html errorData.compiled_body_html}
       </div>
     {:else}
-      <div id="page-title">The page does not (yet) exist.</div>
+      <div id="page-title">
+        {errorData.internationalization?.["wiki-page-missing-title"] ??
+          "The page does not (yet) exist."}
+      </div>
       <div id="page-content">
         {@html defaultMissingMessage}
         <ul id="create-it-now-link">
@@ -544,7 +565,7 @@
               href={resolveWikidotPageRoute(`${missingPageSlug}/edit/true`)}
               onclick={startCreate}
             >
-              Create page
+              {errorData.internationalization?.["wiki-page-create-link"] ?? "Create page"}
             </a>
           </li>
         </ul>
@@ -724,7 +745,14 @@
 {:else if errorData.view === "permissions"}
   <!-- The private/banned blueprint page carries the explanation. -->
   <div id="page-content">
-    {@html errorData.compiled_body_html}
+    {#if errorData.compiled_body_html.trim().length > 0}
+      {@html errorData.compiled_body_html}
+    {:else}
+      {#if permissionsFallback.heading}
+        <h1>{permissionsFallback.heading}</h1>
+      {/if}
+      <p>{permissionsFallback.body}</p>
+    {/if}
   </div>
 {:else}
   {errorData.internationalization?.["error-api.GENERIC"] ??

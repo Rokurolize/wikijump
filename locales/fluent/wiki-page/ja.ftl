@@ -323,3 +323,5 @@ wiki-page-module-ban-search-unavailable = このサイトでは禁止検索を�
 wiki-page-module-ban-search-rate-limited = 検索回数が多すぎます。しばらくしてから再試行してください。
 wiki-page-module-ban-search-sign-in = 禁止検索を利用するにはログインしてください。
 wiki-page-module-ban-search-invalid = ユーザー名を1件だけ入力してください。
+wiki-page-missing-title = このページはまだ存在しません。
+wiki-page-create-link = ページを作成
