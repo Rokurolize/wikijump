@@ -79,6 +79,21 @@ impl LiteralRegionIndex {
         Self::build(source, false)
     }
 
+    pub(super) fn new_wikidot_syntax_without_comments(source: &str) -> Self {
+        let index = Self::build(source, false);
+        Self {
+            ranges: index
+                .ranges
+                .into_iter()
+                .filter(|range| {
+                    !source
+                        .get(range.start..)
+                        .is_some_and(|text| text.starts_with("[!--"))
+                })
+                .collect(),
+        }
+    }
+
     pub(super) fn new_wikidot_monospace_syntax(source: &str) -> Self {
         Self {
             ranges: collect_monospace_owner_ranges(source),
