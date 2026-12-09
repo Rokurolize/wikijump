@@ -68,11 +68,15 @@ pub(super) fn scan_source_modules<'a>(
             .map_or(bytes.len(), |offset| line_start + offset + 1);
         if source[line_start..].starts_with(MODULE_OPENER)
             && !literals.contains(line_start)
-            && let Some(module) =
-                scan_module_at(source, bytes, literals, line_start, names)
+            && let Some(module) = parse_module_at(source, bytes, literals, line_start)
         {
             let end = module.end;
-            modules.push(module);
+            if names
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(module.name))
+            {
+                modules.push(module);
+            }
             line_start = end.max(next_line);
             continue;
         }
@@ -87,20 +91,6 @@ pub(super) fn wikitext_has_source_module(
     names: &[&str],
 ) -> bool {
     !scan_source_modules(source, literals, names).is_empty()
-}
-
-fn scan_module_at<'a>(
-    source: &'a str,
-    bytes: &[u8],
-    literals: &LiteralRegionIndex,
-    start: usize,
-    names: &[&str],
-) -> Option<WikidotSourceModule<'a>> {
-    let module = parse_module_at(source, bytes, literals, start)?;
-    names
-        .iter()
-        .any(|candidate| candidate.eq_ignore_ascii_case(module.name))
-        .then_some(module)
 }
 
 /// Whether the module opener at `opener_start` owns the `[[/module]]` that
@@ -274,6 +264,27 @@ fn find_module_close(
     None
 }
 
+fn module_name_after_opener<'a>(
+    source: &'a str,
+    bytes: &[u8],
+    after_opener: usize,
+) -> Option<&'a str> {
+    let mut cursor = after_opener;
+    if !matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+        return None;
+    }
+    while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
+        cursor += 1;
+    }
+    let name_start = cursor;
+    while bytes.get(cursor).is_some_and(|byte| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'/')
+    }) {
+        cursor += 1;
+    }
+    (cursor > name_start).then_some(&source[name_start..cursor])
+}
+
 fn contains_nested_module_opener(
     source: &str,
     literals: &LiteralRegionIndex,
@@ -285,7 +296,9 @@ fn contains_nested_module_opener(
     while let Some(offset) = source[cursor..body_end].find(MODULE_OPENER) {
         let position = cursor + offset;
         let after = position + MODULE_OPENER.len();
-        if matches!(bytes.get(after), Some(b' ' | b'\t')) && !literals.contains(position)
+        if !literals.contains(position)
+            && module_name_after_opener(source, bytes, after)
+                .is_some_and(module_owns_body)
         {
             return true;
         }

@@ -54,6 +54,7 @@ pub struct Model {
     pub override_header_main: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub override_header_sub: Option<String>,
+    pub override_noindex: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
