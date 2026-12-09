@@ -437,23 +437,62 @@ test("reads the frame-policy environment at call time", () => {
     process.env.FRAMERAIL_ENV = "prod"
     const productionResponse = new Response("")
     applyStaticSecurityHeaders(productionResponse, "/-/wikidot-interwiki/styleFrame.html")
-    assert.equal(productionResponse.headers.get("x-frame-options"), "DENY")
+    assert.equal(productionResponse.headers.get("x-frame-options"), "SAMEORIGIN")
   } finally {
     if (previousFramerailEnvironment === undefined) delete process.env.FRAMERAIL_ENV
     else process.env.FRAMERAIL_ENV = previousFramerailEnvironment
   }
 })
 
-test("keeps styleFrame unframeable outside local deployments", () => {
-  const response = new Response("")
-  applyStaticSecurityHeaders(
-    response,
+test("permits styleFrame framing in dev and prod with its tight CSP", () => {
+  for (const deploymentEnvironment of ["dev", "prod"] as const) {
+    const response = new Response("")
+    applyStaticSecurityHeaders(
+      response,
+      "/-/wikidot-interwiki/styleFrame.html",
+      undefined,
+      deploymentEnvironment
+    )
+    assert.equal(response.headers.get("x-frame-options"), "SAMEORIGIN")
+    const policy = response.headers.get("content-security-policy") ?? ""
+    assert.match(policy, /script-src 'sha256-/u)
+    assert.match(policy, /frame-ancestors 'self'/u)
+  }
+  const headers = new Map<string, string>()
+  applyStaticSecurityHeadersToNodeResponse(
+    {
+      setHeader(name: string, value: string) {
+        headers.set(name, value)
+      },
+      removeHeader(name: string) {
+        headers.delete(name)
+      }
+    },
     "/-/wikidot-interwiki/styleFrame.html",
-    undefined,
     "prod"
   )
-  assert.equal(response.headers.get("x-frame-options"), "DENY")
-  assert.equal(response.headers.get("content-security-policy"), null)
+  assert.equal(headers.get("x-frame-options"), "SAMEORIGIN")
+})
+
+test("keeps standard and lookalike paths unframeable in every environment", () => {
+  const paths = [
+    "/",
+    "/api/pages",
+    "/scp-9506",
+    "/styleFrame.html.bak",
+    "/x/styleFrame.html/y",
+    "/-/wikidot-interwiki/styleFrame.html.bak",
+    "/-/wikidot-interwiki/styleFrame.html/extra",
+    "/-/wikidot-interwiki/styleframe.html"
+  ]
+  for (const deploymentEnvironment of ["local", "dev", "prod"] as const) {
+    for (const pathname of paths) {
+      const response = new Response("")
+      applyStaticSecurityHeaders(response, pathname, undefined, deploymentEnvironment)
+      assert.equal(response.headers.get("x-frame-options"), "DENY", pathname)
+      assert.equal(response.headers.get("content-security-policy"), null, pathname)
+    }
+  }
 })
 
 test("interwiki frame admits both local mirror file origins on the default port", () => {

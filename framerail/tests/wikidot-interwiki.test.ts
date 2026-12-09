@@ -454,6 +454,71 @@ test("localizes Wikidot local file and code theme URLs to the local file host", 
   )
 })
 
+test("localizes non-EN branch themes on non-localhost and custom-port origins", () => {
+  const branches: [string, string, string][] = [
+    ["scp-jp.wikidot.com", "https://scp-jp.wikijump.com", "scp-jp.wjfiles.com"],
+    [
+      "scpfoundation.net",
+      "https://scpfoundation.wikijump.com",
+      "scpfoundation.wjfiles.com"
+    ],
+    [
+      "scp-wiki-cn.wdfiles.com",
+      "https://scp-wiki-cn.wikijump.dev:8443",
+      "scp-wiki-cn.wjfiles.dev:8443"
+    ],
+    [
+      "fondationscp.wikidot.com",
+      "https://fondationscp.wikijump.com",
+      "fondationscp.wjfiles.com"
+    ],
+    [
+      "scpko.wikidot.com",
+      "https://scpko.wikijump.localhost:18443",
+      "scpko.wjfiles.localhost:18443"
+    ],
+    ["scp-zh-tr.wikidot.com", "https://scp-zh-tr.wikijump.com", "scp-zh-tr.wjfiles.com"]
+  ]
+  for (const [host, origin, files] of branches) {
+    const theme = `https://${host}/local--code/theme:x/1`
+    assert.equal(
+      localizeWikidotThemeUrl(theme, origin),
+      `https://${files}/local--code/theme:x/1`
+    )
+  }
+})
+
+test("does not localize themes for malformed or untrusted origins or hosts", () => {
+  const theme = "https://scp-jp.wikidot.com/local--code/theme:x/1"
+  const origins: (string | null | undefined)[] = [
+    null,
+    undefined,
+    "",
+    "not a url",
+    "data:text/html,hi",
+    "ftp://scp-jp.wikijump.com",
+    "http://scp-jp.wikijump.com",
+    "https://evil.example",
+    "https://scp-jp.wikijump.evil.com",
+    "https://scp-jp.wikijump.localhost.evil.com",
+    "https://wikijump.com"
+  ]
+  for (const origin of origins) {
+    assert.equal(localizeWikidotThemeUrl(theme, origin), theme)
+  }
+  const hosts = [
+    "https://evil.example/local--code/theme:x/1",
+    "https://scp-jp.wikidot.com.evil.com/local--code/theme:x/1",
+    "https://a.b.wikidot.com/local--code/theme:x/1",
+    "https://scp-jp.wikidot.com/other/theme:x/1",
+    "https://u:p@scp-jp.wikidot.com/local--code/theme:x/1",
+    "not a url"
+  ]
+  for (const bad of hosts) {
+    assert.equal(localizeWikidotThemeUrl(bad, "https://scp-jp.wikijump.com"), bad)
+  }
+})
+
 test("holds the side block until pulled themes load, then releases it once", () => {
   const frameWindow = fakeFrameWindow({
     siblings: [styleFrame("?priority=2&theme=https://cdn.scpwiki.com/theme.css")]

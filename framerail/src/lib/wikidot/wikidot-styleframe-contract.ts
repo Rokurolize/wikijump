@@ -12,20 +12,31 @@ export const localizeWikidotThemeUrl = (
     return themeUrl
   }
 
+  const isBranchHost =
+    /^(?:[a-z0-9]+(?:-[a-z0-9]+)*\.(?:wikidot\.com|wdfiles\.com)|scpfoundation\.net)$/u.test(
+      parsed.hostname
+    )
+  const isHttp = (protocol: string) => protocol === "https:" || protocol === "http:"
   if (
-    !["scp-wiki.wikidot.com", "scp-wiki.wdfiles.com"].includes(parsed.hostname) ||
-    !parsed.pathname.startsWith("/local--")
+    !isBranchHost ||
+    !parsed.pathname.startsWith("/local--") ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    !isHttp(parsed.protocol) ||
+    localOrigin.protocol !== "https:"
   ) {
     return themeUrl
   }
 
-  const localHost = localOrigin.hostname.replace(
-    /\.wikijump\.((?:[a-z0-9-]+\.)*localhost)$/u,
-    ".wjfiles.$1"
-  )
-  if (localHost === localOrigin.hostname) return themeUrl
+  const match =
+    /^([a-z0-9]+(?:-[a-z0-9]+)*)\.wikijump\.(com|dev|(?:[a-z0-9]+(?:-[a-z0-9]+)*\.)*localhost)$/u.exec(
+      localOrigin.hostname
+    )
+  const slug = match?.[1]
+  const suffix = match?.[2]
+  if (slug === undefined || suffix === undefined) return themeUrl
   parsed.protocol = "https:"
-  parsed.hostname = localHost
+  parsed.hostname = `${slug}.wjfiles.${suffix}`
   parsed.port = localOrigin.port
   return parsed.toString()
 }
