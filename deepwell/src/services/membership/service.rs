@@ -12,16 +12,17 @@
 
 use super::structs::{
     AcceptMembershipEmailInvitation, AgeRequirementBanReevaluationResult,
-    AgeRequirementBanUpdate, AgeRequirementBanView, CreateMembershipEmailInvitation,
-    JoinActorState, JoinMembership, JoinModuleState, ListSiteMembers,
-    MembershipApplicationData, MembershipApplicationOutcome,
+    AgeRequirementBanUpdate, AgeRequirementBanView, ApplicationPreviousAttemptView,
+    ApplicationPreviousUsernameView, ApplicationRevocationView, ApplicationSiteBanView,
+    CreateMembershipEmailInvitation, JoinActorState, JoinMembership, JoinModuleState,
+    ListSiteMembers, MembershipApplicationData, MembershipApplicationOutcome,
     MembershipApplicationReviewDecision, MembershipApplicationStatus,
-    MembershipApplicationView, MembershipEmailInvitationListView,
-    MembershipEmailInvitationOutcome, MembershipEmailInvitationView,
-    MembershipHistoryEntry, MembershipHistoryView, MembershipJoinOutcome,
-    MembershipPasswordOutcome, MembershipPolicy, PromoteSiteMember,
-    PromoteSiteMemberOutput, ReviewMembershipApplication, SiteMemberListView,
-    SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
+    MembershipApplicationUserHistory, MembershipApplicationView,
+    MembershipEmailInvitationListView, MembershipEmailInvitationOutcome,
+    MembershipEmailInvitationView, MembershipHistoryEntry, MembershipHistoryView,
+    MembershipJoinOutcome, MembershipPasswordOutcome, MembershipPolicy,
+    PromoteSiteMember, PromoteSiteMemberOutput, ReviewMembershipApplication,
+    SiteMemberListView, SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
     SubmitMembershipPassword,
 };
 use crate::constants::{ADMIN_USER_ID, SYSTEM_IP_ADDRESS, SYSTEM_USER_ID};
@@ -1371,6 +1372,7 @@ WHERE invitation_id = $1 AND accepted = FALSE
             reviewed_by: data.reviewed_by,
             previously_banned: data.previously_banned,
             prior_ban_count: data.prior_ban_count,
+            history: MembershipApplicationUserHistory::default(),
         }))
     }
 
@@ -1487,6 +1489,7 @@ WHERE invitation_id = $1 AND accepted = FALSE
         let mut listed = Vec::new();
         let mut applicant_ids = std::collections::BTreeSet::new();
         for relation in relations {
+            let relation_id = relation.relation_id;
             let metadata: MembershipApplicationData =
                 serde_json::from_value(relation.metadata).or_raise(|| {
                     Error::new(
@@ -1511,15 +1514,22 @@ WHERE invitation_id = $1 AND accepted = FALSE
                 }
             }
             applicant_ids.insert(relation.from_id);
-            listed.push((relation.from_id, metadata));
+            listed.push((relation_id, relation.from_id, metadata));
         }
 
         let identities = UserService::get_public_identities(ctx, &applicant_ids).await?;
         let mut applications = Vec::with_capacity(listed.len());
-        for (user_id, metadata) in listed {
+        for (current_relation_id, user_id, metadata) in listed {
             let Some(identity) = identities.get(&user_id) else {
                 continue;
             };
+            let history = Self::get_application_user_history(
+                ctx,
+                site_id,
+                user_id,
+                Some(current_relation_id),
+            )
+            .await?;
             applications.push(MembershipApplicationView {
                 user_id,
                 user_name: identity.user_name.to_string(),
@@ -1531,6 +1541,7 @@ WHERE invitation_id = $1 AND accepted = FALSE
                 reviewed_by: metadata.reviewed_by,
                 previously_banned: metadata.previously_banned,
                 prior_ban_count: metadata.prior_ban_count,
+                history,
             });
         }
         Ok(applications)
@@ -1658,6 +1669,179 @@ WHERE invitation_id = $1 AND accepted = FALSE
             unchanged_user_ids,
             missing_birthday_user_ids,
         })
+    }
+
+    pub async fn get_application_user_history(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+        exclude_application_relation_id: Option<i64>,
+    ) -> Result<MembershipApplicationUserHistory> {
+        let app_relations = RelationService::get_history(
+            ctx,
+            RelationType::SiteApplication,
+            RelationObject::Site(site_id),
+            RelationObject::User(user_id),
+        )
+        .await?;
+        let previous_applications = Self::extract_previous_applications(
+            &app_relations,
+            exclude_application_relation_id,
+        );
+
+        let member_relations = RelationService::get_history(
+            ctx,
+            RelationType::SiteMember,
+            RelationObject::Site(site_id),
+            RelationObject::User(user_id),
+        )
+        .await?;
+        let previous_revocations =
+            Self::extract_previous_revocations(&member_relations, user_id);
+
+        let ban_relations = RelationService::get_history(
+            ctx,
+            RelationType::SiteBan,
+            RelationObject::Site(site_id),
+            RelationObject::User(user_id),
+        )
+        .await?;
+        let previous_site_bans =
+            Self::extract_previous_site_bans(&ban_relations, crate::utils::now());
+
+        let rename_audit_rows = crate::models::audit_log::Entity::find()
+            .filter(crate::models::audit_log::Column::EventType.eq("user.update"))
+            .filter(crate::models::audit_log::Column::UserId.eq(user_id))
+            .order_by_asc(crate::models::audit_log::Column::CreatedAt)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to load username history for user ID {user_id}"),
+                    ErrorType::SiteMembership,
+                )
+            })?;
+        let previous_usernames = Self::extract_previous_usernames(&rename_audit_rows);
+
+        Ok(MembershipApplicationUserHistory {
+            previous_applications,
+            previous_revocations,
+            previous_site_bans,
+            previous_usernames,
+        })
+    }
+
+    pub(crate) fn extract_previous_applications(
+        relations: &[crate::models::relation::Model],
+        exclude_relation_id: Option<i64>,
+    ) -> Vec<ApplicationPreviousAttemptView> {
+        let mut attempts = Vec::new();
+        for relation in relations {
+            if exclude_relation_id == Some(relation.relation_id) {
+                continue;
+            }
+            let Ok(metadata) = serde_json::from_value::<MembershipApplicationData>(
+                relation.metadata.clone(),
+            ) else {
+                continue;
+            };
+            attempts.push(ApplicationPreviousAttemptView {
+                relation_id: relation.relation_id,
+                status: metadata.status,
+                comment: metadata.comment,
+                reply: metadata.reply,
+                submitted_at: relation.created_at,
+            });
+        }
+        attempts
+    }
+
+    pub(crate) fn extract_previous_revocations(
+        relations: &[crate::models::relation::Model],
+        user_id: i64,
+    ) -> Vec<ApplicationRevocationView> {
+        let mut revocations = Vec::new();
+        for relation in relations {
+            let Some(deleted_at) = relation.deleted_at else {
+                continue;
+            };
+            let stored = serde_json::from_value::<SiteMemberStoredMetadata>(
+                relation.metadata.clone(),
+            )
+            .ok();
+            let removal_kind = Self::infer_removal_kind(
+                stored.as_ref().and_then(|meta| meta.removed_kind),
+                user_id,
+                relation.deleted_by,
+            );
+            if removal_kind == SiteMemberRemovalKind::Revoked {
+                revocations.push(ApplicationRevocationView {
+                    relation_id: relation.relation_id,
+                    revoked_at: deleted_at,
+                    revoked_by_user_id: relation.deleted_by,
+                    reason: stored.and_then(|meta| meta.removed_reason),
+                });
+            }
+        }
+        revocations
+    }
+
+    pub(crate) fn extract_previous_site_bans(
+        relations: &[crate::models::relation::Model],
+        reference_time: time::OffsetDateTime,
+    ) -> Vec<ApplicationSiteBanView> {
+        let mut bans = Vec::new();
+        for relation in relations {
+            let Ok(data) =
+                serde_json::from_value::<SiteBanData>(relation.metadata.clone())
+            else {
+                continue;
+            };
+            let lifted_at = relation.deleted_at.or(relation.overwritten_at);
+            let expired = data
+                .banned_until
+                .is_some_and(|expiration| expiration <= reference_time.date());
+            let is_active = lifted_at.is_none() && !expired;
+            bans.push(ApplicationSiteBanView {
+                relation_id: relation.relation_id,
+                created_at: relation.created_at,
+                lifted_at,
+                expiration: data.banned_until,
+                public_reason: data.public_reason,
+                private_reason: data.private_reason,
+                is_active,
+            });
+        }
+        bans
+    }
+
+    pub(crate) fn extract_previous_usernames(
+        audit_rows: &[crate::models::audit_log::Model],
+    ) -> Vec<ApplicationPreviousUsernameView> {
+        let mut names = Vec::new();
+        for row in audit_rows {
+            let Some(previous_json) = row.extra_string_1.as_deref() else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(previous_json)
+            else {
+                continue;
+            };
+            let Some(previous_name) =
+                value.get("name").and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            let trimmed = previous_name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            names.push(ApplicationPreviousUsernameView {
+                previous_name: trimmed.to_owned(),
+                changed_at: row.created_at,
+            });
+        }
+        names
     }
 
     async fn search_member_relation_ids(
@@ -2314,6 +2498,8 @@ mod tests {
             max_image_file_size_bytes: None,
             max_image_width: None,
             max_image_height: None,
+            forum_summary_wrap_length: None,
+            forum_post_wrap_length: None,
             membership_by_password: by_password,
             membership_password_hash: None,
             membership_application_passcode: None,
@@ -2640,6 +2826,7 @@ mod tests {
             reviewed_by: None,
             previously_banned: false,
             prior_ban_count: 0,
+            history: MembershipApplicationUserHistory::default(),
         })
         .expect("pending view should serialize");
         assert!(pending_view.get("reply").is_none());
@@ -2655,6 +2842,7 @@ mod tests {
             reviewed_by: None,
             previously_banned: true,
             prior_ban_count: 2,
+            history: MembershipApplicationUserHistory::default(),
         })
         .expect("declined view should serialize");
         assert_eq!(
@@ -2863,5 +3051,130 @@ mod tests {
         assert_eq!(normalize_promotion_role_name("ADMIN").unwrap(), "admin");
         assert_eq!(normalize_promotion_role_name("staff").unwrap(), "staff");
         assert!(normalize_promotion_role_name("   ").is_err());
+    }
+
+    #[test]
+    fn application_history_extractors_collect_prior_apps_revocations_bans_and_names() {
+        use crate::models::{audit_log, relation};
+        use crate::types::{RelationObjectType, RelationType};
+        use sea_orm::prelude::IpNetwork;
+        use std::net::{IpAddr, Ipv4Addr};
+
+        let now_ts = time::OffsetDateTime::UNIX_EPOCH + time::Duration::days(100);
+        let make_rel = |id: i64,
+                        rel_type: RelationType,
+                        metadata: serde_json::Value,
+                        deleted_at: Option<time::OffsetDateTime>,
+                        deleted_by: Option<i64>| relation::Model {
+            relation_id: id,
+            relation_type: rel_type,
+            dest_type: RelationObjectType::Site,
+            dest_id: 1,
+            from_type: RelationObjectType::User,
+            from_id: 42,
+            metadata,
+            created_at: time::OffsetDateTime::UNIX_EPOCH + time::Duration::days(id),
+            created_by: 42,
+            overwritten_at: None,
+            overwritten_by: None,
+            deleted_at,
+            deleted_by,
+        };
+
+        let app_rows = vec![
+            make_rel(
+                10,
+                RelationType::SiteApplication,
+                serde_json::json!({"status": "declined", "comment": "first try", "reply": "no passcode"}),
+                None,
+                None,
+            ),
+            make_rel(
+                11,
+                RelationType::SiteApplication,
+                serde_json::json!({"status": "pending", "comment": "second try", "reply": null}),
+                None,
+                None,
+            ),
+        ];
+        let prev_apps =
+            MembershipService::extract_previous_applications(&app_rows, Some(11));
+        assert_eq!(prev_apps.len(), 1);
+        assert_eq!(prev_apps[0].relation_id, 10);
+        assert_eq!(prev_apps[0].status, MembershipApplicationStatus::Declined);
+
+        let member_rows = vec![
+            make_rel(
+                20,
+                RelationType::SiteMember,
+                serde_json::json!({"accepted": {"cause": "accepted", "user_id": 99}, "removed_kind": "left"}),
+                Some(now_ts),
+                Some(42),
+            ),
+            make_rel(
+                21,
+                RelationType::SiteMember,
+                serde_json::json!({"accepted": {"cause": "accepted", "user_id": 99}, "removed_kind": "revoked", "removed_reason": "Rule violation"}),
+                Some(now_ts),
+                Some(99),
+            ),
+        ];
+        let revocations =
+            MembershipService::extract_previous_revocations(&member_rows, 42);
+        assert_eq!(revocations.len(), 1);
+        assert_eq!(revocations[0].relation_id, 21);
+        assert_eq!(revocations[0].revoked_by_user_id, Some(99));
+        assert_eq!(revocations[0].reason.as_deref(), Some("Rule violation"));
+
+        let ban_rows = vec![make_rel(
+            30,
+            RelationType::SiteBan,
+            serde_json::json!({
+                "public_reason": "Spam",
+                "private_reason": "Repeat offense",
+                "banned_until": null
+            }),
+            Some(now_ts),
+            Some(99),
+        )];
+        let bans = MembershipService::extract_previous_site_bans(&ban_rows, now_ts);
+        assert_eq!(bans.len(), 1);
+        assert!(!bans[0].is_active);
+        assert_eq!(bans[0].public_reason, "Spam");
+        assert_eq!(bans[0].private_reason, "Repeat offense");
+
+        let audit_rows = vec![
+            audit_log::Model {
+                event_id: 1,
+                event_type: "user.update".to_owned(),
+                created_at: now_ts,
+                ip_address: IpNetwork::from(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                user_id: Some(42),
+                site_id: None,
+                page_id: None,
+                extra_id_1: None,
+                extra_id_2: None,
+                extra_string_1: Some(r#"{"name":"OldHandle"}"#.to_owned()),
+                extra_string_2: Some(r#"{"name":"NewHandle"}"#.to_owned()),
+                extra_number: None,
+            },
+            audit_log::Model {
+                event_id: 2,
+                event_type: "user.update".to_owned(),
+                created_at: now_ts,
+                ip_address: IpNetwork::from(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                user_id: Some(42),
+                site_id: None,
+                page_id: None,
+                extra_id_1: None,
+                extra_id_2: None,
+                extra_string_1: Some(r#"{"email":"old@example.com"}"#.to_owned()),
+                extra_string_2: Some(r#"{"email":"new@example.com"}"#.to_owned()),
+                extra_number: None,
+            },
+        ];
+        let names = MembershipService::extract_previous_usernames(&audit_rows);
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].previous_name, "OldHandle");
     }
 }

@@ -1114,6 +1114,38 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("forum_post_lock_create", forum_post_lock_create);
     register!("forum_post_lock_remove", forum_post_lock_remove);
     register!("forum_post_lock_get", forum_post_lock_get);
+
+    // Forum tags
+    register!("forum_thread_tags_get", forum_thread_tags_get);
+    register!("forum_thread_tags_set", forum_thread_tags_set);
+    register!("forum_thread_tag_add", forum_thread_tag_add);
+    register!("forum_thread_tag_remove", forum_thread_tag_remove);
+    register!("forum_threads_by_tag", forum_threads_by_tag);
+    register!("forum_post_tags_get", forum_post_tags_get);
+    register!("forum_post_tags_set", forum_post_tags_set);
+    register!("forum_post_tag_add", forum_post_tag_add);
+    register!("forum_post_tag_remove", forum_post_tag_remove);
+
+    // Forum critique & greenlights
+    register!(
+        "forum_critique_workflow_upsert",
+        forum_critique_workflow_upsert
+    );
+    register!("forum_critique_workflow_list", forum_critique_workflow_list);
+    register!("forum_critique_get", forum_critique_get);
+    register!(
+        "forum_critique_greenlight_grant",
+        forum_critique_greenlight_grant
+    );
+    register!(
+        "forum_critique_greenlight_revoke",
+        forum_critique_greenlight_revoke
+    );
+    register!(
+        "forum_critique_advance_to_draft",
+        forum_critique_advance_to_draft
+    );
+    register!("forum_critique_set_stage", forum_critique_set_stage);
     register!("forum_structure_get", forum_structure_get);
 
     // Forum posts
@@ -1299,6 +1331,9 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("contact_request_cancel", contact_request_cancel);
     register!("contact_list", contact_list);
     register!("contact_remove", contact_remove);
+    register!("user_follow_create", user_follow_create);
+    register!("user_follow_remove", user_follow_remove);
+    register!("user_follow_list", user_follow_list);
 
     // Bot user
     register!("bot_user_create", bot_user_create);
@@ -1327,6 +1362,9 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("message_warrant_revoke", message_warrant_revoke);
     register!("message_warrant_log_list", message_warrant_log_list);
     register!("message_recipient_resolve", message_recipient_resolve);
+    register!("message_staff_notice_send", message_staff_notice_send);
+    register!("message_staff_notice_list", message_staff_notice_list);
+    register!("message_staff_notice_get", message_staff_notice_get);
 
     // Notifications
     register!("notification_list", notification_list);

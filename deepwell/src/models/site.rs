@@ -87,6 +87,8 @@ pub struct Model {
     pub max_image_file_size_bytes: Option<i64>,
     pub max_image_width: Option<i32>,
     pub max_image_height: Option<i32>,
+    pub forum_summary_wrap_length: Option<i32>,
+    pub forum_post_wrap_length: Option<i32>,
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,

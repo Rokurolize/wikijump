@@ -266,5 +266,7 @@ pub struct UpdateSiteBody {
     pub max_image_file_size_bytes: Maybe<Option<i64>>,
     pub max_image_width: Maybe<Option<i32>>,
     pub max_image_height: Maybe<Option<i32>>,
+    pub forum_summary_wrap_length: Maybe<Option<i32>>,
+    pub forum_post_wrap_length: Maybe<Option<i32>>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

@@ -24,12 +24,13 @@ pub use self::service::{
 };
 pub use self::structs::{
     AcceptMembershipEmailInvitation, AgeRequirementBanReevaluationResult,
-    AgeRequirementBanUpdate, AgeRequirementBanView, CreateMembershipEmailInvitation,
-    GetMembershipHistory, GetMyMembershipApplication, JoinActorState, JoinMembership,
-    JoinModuleState, ListMembershipApplications, ListSiteMembers,
-    MembershipApplicationData, MembershipApplicationOutcome,
+    AgeRequirementBanUpdate, AgeRequirementBanView, ApplicationPreviousAttemptView,
+    ApplicationPreviousUsernameView, ApplicationRevocationView, ApplicationSiteBanView,
+    CreateMembershipEmailInvitation, GetMembershipHistory, GetMyMembershipApplication,
+    JoinActorState, JoinMembership, JoinModuleState, ListMembershipApplications,
+    ListSiteMembers, MembershipApplicationData, MembershipApplicationOutcome,
     MembershipApplicationReviewDecision, MembershipApplicationStatus,
-    MembershipApplicationView, MembershipBrowserAction,
+    MembershipApplicationUserHistory, MembershipApplicationView, MembershipBrowserAction,
     MembershipEmailInvitationCreation, MembershipEmailInvitationListView,
     MembershipEmailInvitationOutcome, MembershipEmailInvitationView,
     MembershipHistoryEntry, MembershipHistoryView, MembershipJoinOutcome,

@@ -74,6 +74,43 @@ export interface SiteMemberListView {
   limit: number
 }
 
+export interface ApplicationPreviousAttemptView {
+  relation_id: number
+  status: MembershipApplicationStatus
+  comment: string
+  reply?: string
+  submitted_at: string
+}
+
+export interface ApplicationRevocationView {
+  relation_id: number
+  revoked_at: string
+  revoked_by_user_id: number | null
+  reason?: string
+}
+
+export interface ApplicationSiteBanView {
+  relation_id: number
+  created_at: string
+  lifted_at: string | null
+  expiration: string | null
+  public_reason: string
+  private_reason: string
+  is_active: boolean
+}
+
+export interface ApplicationPreviousUsernameView {
+  previous_name: string
+  changed_at: string
+}
+
+export interface MembershipApplicationUserHistory {
+  previous_applications: ApplicationPreviousAttemptView[]
+  previous_revocations: ApplicationRevocationView[]
+  previous_site_bans: ApplicationSiteBanView[]
+  previous_usernames: ApplicationPreviousUsernameView[]
+}
+
 export interface MembershipApplicationView {
   user_id: number
   user_name: string
@@ -85,6 +122,7 @@ export interface MembershipApplicationView {
   reviewed_by?: number
   previously_banned?: boolean
   prior_ban_count?: number
+  history?: MembershipApplicationUserHistory
 }
 
 export interface AgeRequirementBanView {

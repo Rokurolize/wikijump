@@ -518,7 +518,7 @@ impl RelationService {
         .await
     }
 
-    async fn local_contact_users(
+    pub(super) async fn local_contact_users(
         ctx: &ServiceContext<'_>,
         user_ids: &[i64],
     ) -> Result<BTreeMap<i64, UserModel>> {
@@ -526,7 +526,7 @@ impl RelationService {
         Self::contact_users_by_id(ctx, ids).await
     }
 
-    async fn contact_users_by_id(
+    pub(super) async fn contact_users_by_id(
         ctx: &ServiceContext<'_>,
         user_ids: BTreeSet<i64>,
     ) -> Result<BTreeMap<i64, UserModel>> {
@@ -542,7 +542,7 @@ impl RelationService {
         Ok(users.into_iter().map(|user| (user.user_id, user)).collect())
     }
 
-    async fn imported_user_exists(
+    pub(super) async fn imported_user_exists(
         ctx: &ServiceContext<'_>,
         user_id: i64,
     ) -> Result<bool> {
@@ -568,7 +568,7 @@ fn counterpart_user_id(relation: &RelationModel, actor_user_id: i64) -> i64 {
     }
 }
 
-fn contact_user_view(
+pub(super) fn contact_user_view(
     users: &BTreeMap<i64, UserModel>,
     user_id: i64,
 ) -> Result<UserContactUserView> {
@@ -583,4 +583,48 @@ fn contact_user_view(
         name: user.name.clone(),
         slug: user.slug.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contact_user_view_never_exposes_email_field() {
+        let view = UserContactView {
+            relation_id: 99,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            user: UserContactUserView {
+                user_id: 12,
+                name: "Alice".to_owned(),
+                slug: "alice".to_owned(),
+            },
+        };
+        let json = serde_json::to_value(&view).expect("UserContactView should serialize");
+        assert_eq!(json["user"]["user_id"], 12);
+        assert_eq!(json["user"]["name"], "Alice");
+        assert_eq!(json["user"]["slug"], "alice");
+        assert!(json["user"].get("email").is_none());
+    }
+
+    #[test]
+    fn counterpart_user_id_resolves_both_directions() {
+        let relation = RelationModel {
+            relation_id: 1,
+            relation_type: RelationType::UserContact,
+            dest_type: RelationObjectType::User,
+            dest_id: 10,
+            from_type: RelationObjectType::User,
+            from_id: 20,
+            metadata: serde_json::json!({}),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            created_by: 10,
+            overwritten_at: None,
+            overwritten_by: None,
+            deleted_at: None,
+            deleted_by: None,
+        };
+        assert_eq!(counterpart_user_id(&relation, 10), 20);
+        assert_eq!(counterpart_user_id(&relation, 20), 10);
+    }
 }

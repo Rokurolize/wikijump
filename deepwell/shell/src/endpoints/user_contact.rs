@@ -20,7 +20,8 @@
 
 use super::prelude::*;
 use crate::services::relation::{
-    UserContactListView, UserContactRequestView, UserContactView,
+    UserContactListView, UserContactRequestView, UserContactView, UserFollowListView,
+    UserFollowView,
 };
 
 #[derive(Deserialize, Debug, Copy, Clone)]
@@ -80,4 +81,27 @@ pub async fn contact_remove(
 ) -> Result<bool> {
     let input: ContactRelationInput = parse!(params, Relation);
     RelationService::remove_user_contact(ctx, input.relation_id).await
+}
+
+pub async fn user_follow_create(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<UserFollowView> {
+    let input: ContactTargetInput = parse!(params, Relation);
+    RelationService::follow_user(ctx, input.user_id).await
+}
+
+pub async fn user_follow_remove(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<bool> {
+    let input: ContactTargetInput = parse!(params, Relation);
+    RelationService::unfollow_user(ctx, input.user_id).await
+}
+
+pub async fn user_follow_list(
+    ctx: &ServiceContext<'_>,
+    _params: Params<'static>,
+) -> Result<UserFollowListView> {
+    RelationService::list_user_follows(ctx).await
 }

@@ -7,7 +7,7 @@ use crate::models::forum_reply_notification::{
     self, Entity as ForumReplyNotification, Model as ForumReplyNotificationModel,
 };
 use crate::models::user::Entity as User;
-use crate::services::ServiceContext;
+use crate::services::{RelationService, ServiceContext};
 use crate::utils::now;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter,
@@ -119,6 +119,20 @@ pub async fn record_reply_notification(
             replier_user_id,
             recipient.notify_forum_replies,
         )
+    {
+        return Ok(None);
+    }
+
+    if RelationService::recipient_blocks_site(ctx, site_id, parent_author_id)
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!(
+                    "failed to check site block before notifying user ID {parent_author_id}"
+                ),
+                ErrorType::ForumPost,
+            )
+        })?
     {
         return Ok(None);
     }

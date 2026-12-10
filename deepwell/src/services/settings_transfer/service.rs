@@ -477,6 +477,8 @@ impl SettingsTransferService {
             max_image_file_size_bytes: site.max_image_file_size_bytes,
             max_image_width: site.max_image_width,
             max_image_height: site.max_image_height,
+            forum_summary_wrap_length: site.forum_summary_wrap_length,
+            forum_post_wrap_length: site.forum_post_wrap_length,
         }
     }
 
@@ -2472,6 +2474,8 @@ ON CONFLICT (site_id, email) DO UPDATE SET
             max_image_file_size_bytes: Maybe::Set(general.max_image_file_size_bytes),
             max_image_width: Maybe::Set(general.max_image_width),
             max_image_height: Maybe::Set(general.max_image_height),
+            forum_summary_wrap_length: Maybe::Set(general.forum_summary_wrap_length),
+            forum_post_wrap_length: Maybe::Set(general.forum_post_wrap_length),
             ..Default::default()
         };
 

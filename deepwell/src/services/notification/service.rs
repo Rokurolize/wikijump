@@ -11,8 +11,8 @@ use crate::models::notification::{
 use crate::models::site::{self, Entity as Site};
 use crate::models::user::{self, Entity as User};
 use crate::services::PermissionService;
-use crate::services::ServiceContext;
 use crate::services::permission::CheckPermissionContext;
+use crate::services::{RelationService, ServiceContext};
 use crate::types::{Action, Permission, Resource};
 use crate::utils::now;
 use sea_orm::{
@@ -59,6 +59,10 @@ pub fn should_notify_forum_reply(
         && recipient_user_id != actor_user_id
         && recipient_user_id != ANONYMOUS_USER_ID
         && recipient_user_id > 0
+}
+
+pub fn should_deliver_site_notification(site_is_blocked: bool) -> bool {
+    !site_is_blocked
 }
 
 #[derive(Debug)]
@@ -148,6 +152,14 @@ impl NotificationService {
             actor_user_id,
             recipient.notify_forum_replies,
         ) {
+            return Ok(None);
+        }
+
+        let site_is_blocked =
+            RelationService::recipient_blocks_site(ctx, site_id, recipient.user_id)
+                .await
+                .or_raise(make_error)?;
+        if !should_deliver_site_notification(site_is_blocked) {
             return Ok(None);
         }
 
@@ -492,6 +504,12 @@ mod tests {
         assert!(!should_notify_forum_reply(ANONYMOUS_USER_ID, 20, true));
         assert!(!should_notify_forum_reply(0, 20, true));
         assert!(!should_notify_forum_reply(-5, 20, true));
+    }
+
+    #[test]
+    fn site_notification_delivery_is_suppressed_when_site_is_blocked() {
+        assert!(should_deliver_site_notification(false));
+        assert!(!should_deliver_site_notification(true));
     }
 
     #[test]

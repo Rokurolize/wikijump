@@ -4201,6 +4201,8 @@ fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteModel {
         max_image_file_size_bytes: None,
         max_image_width: None,
         max_image_height: None,
+        forum_summary_wrap_length: None,
+        forum_post_wrap_length: None,
         membership_by_password: false,
         membership_password_hash: None,
         membership_application_passcode: None,

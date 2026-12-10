@@ -256,3 +256,25 @@ impl RelationService {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn site_block_view_serializes_site_identity_and_relation_id() {
+        let view = SiteBlockView {
+            relation_id: 42,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            site: SiteBlockSiteView {
+                site_id: 7,
+                name: "Example Wiki".to_owned(),
+                slug: "example-wiki".to_owned(),
+            },
+        };
+        let json = serde_json::to_value(&view).expect("SiteBlockView should serialize");
+        assert_eq!(json["relation_id"], 42);
+        assert_eq!(json["site"]["site_id"], 7);
+        assert_eq!(json["site"]["slug"], "example-wiki");
+    }
+}

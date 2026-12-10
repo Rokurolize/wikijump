@@ -862,6 +862,9 @@ impl MessageService {
             reply_to: Set(draft.reply_to.clone()),
             forwarded_from: Set(draft.forwarded_from.clone()),
             compose_key: Set(draft.compose_key.clone()),
+            sender_site_id: Set(sender_site_id),
+            delivered_by_user_id: Set(None),
+            is_official_staff_notice: Set(false),
             ..Default::default()
         };
         let record_model = if draft.compose_key.is_some() {

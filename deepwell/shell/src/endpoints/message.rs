@@ -352,3 +352,27 @@ pub async fn message_recipient_resolve(
             )
         })
 }
+
+pub async fn message_staff_notice_send(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::message::StaffNoticeView> {
+    let input: crate::services::message::SendStaffNotice = parse!(params, Message);
+    crate::services::message::StaffNoticeService::send(ctx, input).await
+}
+
+pub async fn message_staff_notice_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::message::StaffNoticeListView> {
+    let input: crate::services::message::ListStaffNotices = parse!(params, Message);
+    crate::services::message::StaffNoticeService::list(ctx, input).await
+}
+
+pub async fn message_staff_notice_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::message::StaffNoticeView> {
+    let input: crate::services::message::GetStaffNotice = parse!(params, Message);
+    crate::services::message::StaffNoticeService::get(ctx, input).await
+}
