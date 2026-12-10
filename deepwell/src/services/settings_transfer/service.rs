@@ -450,6 +450,7 @@ impl SettingsTransferService {
             block_cross_site_includes: site.block_cross_site_includes,
             enable_legacy_includes: site.enable_legacy_includes,
             allow_ad_hoc_tags: site.allow_ad_hoc_tags,
+            initial_score: site.initial_score,
         }
     }
 
@@ -2403,6 +2404,7 @@ ON CONFLICT (site_id, email) DO UPDATE SET
             block_cross_site_includes: Maybe::Set(general.block_cross_site_includes),
             enable_legacy_includes: Maybe::Set(general.enable_legacy_includes),
             allow_ad_hoc_tags: Maybe::Set(general.allow_ad_hoc_tags),
+            initial_score: Maybe::Set(general.initial_score),
             ..Default::default()
         };
 

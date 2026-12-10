@@ -18,17 +18,21 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::missing_files;
 use super::resolver::{
     PageExistenceSnapshot, resolve_connection_counts, resolve_page_existence,
 };
 use super::structs::{
     GetConnectionsFromOutput, GetLinksExternalFromOutput, GetLinksExternalToOutput,
-    GetLinksFromOutput, GetLinksToMissingOutput, GetLinksToOutput, ToExternalLink,
+    GetLinksFromOutput, GetLinksToMissingOutput, GetLinksToOutput,
+    GetMissingFilesFromOutput, GetMissingFilesToOutput, GetSiteMissingFilesOutput,
+    ToExternalLink,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page;
 use crate::models::page_connection::{self, Entity as PageConnection};
 use crate::models::page_connection_missing::{self, Entity as PageConnectionMissing};
+use crate::models::page_file_missing::{self, Entity as PageFileMissing};
 use crate::models::page_link::{self, Entity as PageLink, Model as PageLinkModel};
 use crate::services::PageService;
 use crate::services::ServiceContext;
@@ -385,6 +389,95 @@ impl LinkService {
         raise_multiple!(result1, result2, result3; make_error);
 
         Ok(())
+    }
+
+    pub async fn update_missing_files(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+        site_slug: &str,
+        rendered_html: &str,
+    ) -> Result<()> {
+        missing_files::update_missing_files(
+            ctx,
+            site_id,
+            page_id,
+            site_slug,
+            rendered_html,
+        )
+        .await
+    }
+
+    pub async fn clear_missing_file_target(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_slug: &str,
+        file_name: &str,
+    ) -> Result<()> {
+        missing_files::clear_missing_file_target(ctx, site_id, page_slug, file_name).await
+    }
+
+    pub async fn get_missing_files_from(
+        ctx: &ServiceContext<'_>,
+        page_id: i64,
+    ) -> Result<GetMissingFilesFromOutput> {
+        let files = PageFileMissing::find()
+            .filter(page_file_missing::Column::FromPageId.eq(page_id))
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to get missing files from page ID {page_id}"),
+                    ErrorType::PageLink,
+                )
+            })?;
+        Ok(GetMissingFilesFromOutput { files })
+    }
+
+    pub async fn get_missing_files_to(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_slug: &str,
+        file_name: Option<&str>,
+    ) -> Result<GetMissingFilesToOutput> {
+        let mut normalized_slug = page_slug.to_owned();
+        wikidot_normalize::normalize(&mut normalized_slug);
+        let mut condition = Condition::all()
+            .add(page_file_missing::Column::ToSiteId.eq(site_id))
+            .add(page_file_missing::Column::ToPageSlug.eq(normalized_slug));
+        if let Some(file_name) = file_name {
+            condition = condition.add(page_file_missing::Column::FileName.eq(file_name));
+        }
+        let files = PageFileMissing::find()
+            .filter(condition)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "failed to get missing files referencing {page_slug} on site ID {site_id}"
+                    ),
+                    ErrorType::PageLink,
+                )
+            })?;
+        Ok(GetMissingFilesToOutput { files })
+    }
+
+    pub async fn get_missing_files_for_site(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+    ) -> Result<GetSiteMissingFilesOutput> {
+        let files = PageFileMissing::find()
+            .filter(page_file_missing::Column::ToSiteId.eq(site_id))
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to get missing files for site ID {site_id}"),
+                    ErrorType::PageLink,
+                )
+            })?;
+        Ok(GetSiteMissingFilesOutput { files })
     }
 }
 

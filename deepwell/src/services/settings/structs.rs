@@ -120,6 +120,8 @@ pub struct SiteSettings {
     pub block_cross_site_includes: bool,
     pub enable_legacy_includes: bool,
     pub allow_ad_hoc_tags: bool,
+    #[serde(default)]
+    pub initial_score: i64,
 }
 
 impl Default for SiteSettings {
@@ -138,6 +140,7 @@ impl Default for SiteSettings {
             block_cross_site_includes: false,
             enable_legacy_includes: true,
             allow_ad_hoc_tags: true,
+            initial_score: 0,
         }
     }
 }
@@ -352,6 +355,8 @@ pub struct PageRatingSettings {
     pub permission: PageRatingPermission,
     pub visibility: PageRatingVisibility,
     pub rating_type: PageRatingType,
+    #[serde(default)]
+    pub initial_score: i64,
 }
 
 impl Default for PageRatingSettings {
@@ -361,6 +366,7 @@ impl Default for PageRatingSettings {
             permission: PageRatingPermission::Registered,
             visibility: PageRatingVisibility::Visible,
             rating_type: PageRatingType::PlusMinus,
+            initial_score: 0,
         }
     }
 }
@@ -389,6 +395,7 @@ mod tests {
         assert_eq!(defaults.permission, PageRatingPermission::Registered);
         assert_eq!(defaults.visibility, PageRatingVisibility::Visible);
         assert_eq!(defaults.rating_type, PageRatingType::PlusMinus);
+        assert_eq!(defaults.initial_score, 0);
 
         for (stored, value) in [
             ("registered", PageRatingPermission::Registered),
@@ -432,6 +439,7 @@ mod tests {
                 block_cross_site_includes: false,
                 enable_legacy_includes: true,
                 allow_ad_hoc_tags: true,
+                initial_score: 0,
             }
         );
     }

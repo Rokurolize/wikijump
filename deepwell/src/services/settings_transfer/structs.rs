@@ -135,6 +135,8 @@ pub struct GeneralSettingsDocument {
     pub enable_legacy_includes: bool,
     #[serde(default = "default_true")]
     pub allow_ad_hoc_tags: bool,
+    #[serde(default)]
+    pub initial_score: i64,
 }
 
 const fn default_true() -> bool {

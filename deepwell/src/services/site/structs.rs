@@ -243,5 +243,6 @@ pub struct UpdateSiteBody {
     pub block_cross_site_includes: Maybe<bool>,
     pub enable_legacy_includes: Maybe<bool>,
     pub allow_ad_hoc_tags: Maybe<bool>,
+    pub initial_score: Maybe<i64>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

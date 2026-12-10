@@ -130,7 +130,7 @@ fn effective_score_ordering_sql() -> String {
     "(CASE \
         WHEN COALESCE(score_category.rating_type, score_default_category.rating_type, 'plus_minus') = 'stars' \
         THEN COALESCE(score_vote_totals.stars_average, 0)::real \
-        ELSE (COALESCE(score_snapshot.imported_rating, 0) + COALESCE(CASE \
+        ELSE (score_site.initial_score + COALESCE(score_snapshot.imported_rating, 0) + COALESCE(CASE \
             WHEN score_snapshot.imported_rating IS NULL \
             THEN score_vote_totals.points_sum_unconditional \
             ELSE score_vote_totals.native_points_sum \
@@ -173,6 +173,14 @@ fn add_score_join(query: &mut Select<Page>, site_id: i64) {
             Alias::new("effective_score"),
         )
         .from(Alias::new("page").into_table_ref().alias("scored_page"))
+        .join(
+            JoinType::InnerJoin,
+            Alias::new("site").into_table_ref().alias("score_site"),
+            Expr::col((Alias::new("score_site"), Alias::new("site_id"))).eq(Expr::col((
+                Alias::new("scored_page"),
+                Alias::new("site_id"),
+            ))),
+        )
         .join(
             JoinType::LeftJoin,
             Alias::new("page_category")

@@ -1,0 +1,54 @@
+use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq, Serialize, Deserialize)]
+#[sea_orm(table_name = "page_file_missing")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub from_page_id: i64,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub to_site_id: i64,
+    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
+    pub to_page_slug: String,
+    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
+    pub file_name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: TimeDateTimeWithTimeZone,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub updated_at: Option<TimeDateTimeWithTimeZone>,
+    pub count: i32,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::page::Entity",
+        from = "Column::FromPageId",
+        to = "super::page::Column::PageId",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    Page,
+    #[sea_orm(
+        belongs_to = "super::site::Entity",
+        from = "Column::ToSiteId",
+        to = "super::site::Column::SiteId",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    Site,
+}
+
+impl Related<super::page::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Page.def()
+    }
+}
+
+impl Related<super::site::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Site.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}

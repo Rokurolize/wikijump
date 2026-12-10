@@ -135,6 +135,7 @@ mod tests {
             block_cross_site_includes: false,
             enable_legacy_includes,
             allow_ad_hoc_tags: true,
+            initial_score: 0,
             membership_password_hash: None,
             membership_application_passcode: None,
             membership_application_decline_message: None,

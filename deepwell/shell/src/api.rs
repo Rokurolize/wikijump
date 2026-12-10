@@ -710,6 +710,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_restore", page_restore);
     register!("page_set_layout", page_set_layout);
     register!("page_set_license", page_set_license);
+    register!("page_get_bot_access", page_get_bot_access);
+    register!("page_set_bot_access", page_set_bot_access);
     register!("page_set_rating_disabled", page_set_rating_disabled);
     register!("page_set_restrictions", page_set_restrictions);
     register!("page_set_theme", page_set_theme);
@@ -754,6 +756,9 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_get_links_from", page_links_from_get);
     register!("page_get_links_to", page_links_to_get);
     register!("page_get_links_to_missing", page_links_to_missing_get);
+    register!("page_get_missing_files_from", page_missing_files_from_get);
+    register!("page_get_missing_files_to", page_missing_files_to_get);
+    register!("site_get_missing_files", site_missing_files_get);
     register!("page_get_urls_from", page_links_external_from);
     register!("page_get_urls_to", page_links_external_to);
 

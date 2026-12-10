@@ -23,7 +23,9 @@ use crate::models::page::Model as PageModel;
 use crate::services::link::{
     GetLinksExternalFrom, GetLinksExternalFromOutput, GetLinksExternalTo,
     GetLinksExternalToOutput, GetLinksFrom, GetLinksFromOutput, GetLinksTo,
-    GetLinksToMissing, GetLinksToMissingOutput, GetLinksToOutput,
+    GetLinksToMissing, GetLinksToMissingOutput, GetLinksToOutput, GetMissingFilesFrom,
+    GetMissingFilesFromOutput, GetMissingFilesTo, GetMissingFilesToOutput,
+    GetSiteMissingFiles, GetSiteMissingFilesOutput,
 };
 use crate::services::permission::PermissionService;
 use crate::services::render::RenderService;
@@ -237,5 +239,76 @@ pub async fn page_links_external_to(
     )
     .await?;
     output.links.retain(|row| viewable.contains(&row.page_id));
+    Ok(output)
+}
+
+pub async fn page_missing_files_from_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<GetMissingFilesFromOutput> {
+    let GetMissingFilesFrom {
+        site_id,
+        page: reference,
+    } = parse!(params, Page);
+
+    let make_error =
+        || Error::new("failed to get missing files from page", ErrorType::Page);
+
+    let page = viewable_subject_page(ctx, site_id, reference).await?;
+    LinkService::get_missing_files_from(ctx, page.page_id)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn page_missing_files_to_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<GetMissingFilesToOutput> {
+    let GetMissingFilesTo {
+        site_id,
+        page_slug,
+        file_name,
+    } = parse!(params, Page);
+
+    let make_error =
+        || Error::new("failed to get missing files to page", ErrorType::Page);
+
+    let mut output =
+        LinkService::get_missing_files_to(ctx, site_id, &page_slug, file_name.as_deref())
+            .await
+            .or_raise(make_error)?;
+    let viewable = viewable_counterpart_ids(
+        ctx,
+        site_id,
+        output.files.iter().map(|row| row.from_page_id),
+    )
+    .await?;
+    output
+        .files
+        .retain(|row| viewable.contains(&row.from_page_id));
+    Ok(output)
+}
+
+pub async fn site_missing_files_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<GetSiteMissingFilesOutput> {
+    let GetSiteMissingFiles { site_id } = parse!(params, Site);
+
+    let make_error =
+        || Error::new("failed to get missing files for site", ErrorType::Site);
+
+    let mut output = LinkService::get_missing_files_for_site(ctx, site_id)
+        .await
+        .or_raise(make_error)?;
+    let viewable = viewable_counterpart_ids(
+        ctx,
+        site_id,
+        output.files.iter().map(|row| row.from_page_id),
+    )
+    .await?;
+    output
+        .files
+        .retain(|row| viewable.contains(&row.from_page_id));
     Ok(output)
 }

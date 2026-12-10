@@ -20,10 +20,11 @@
 
 use super::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
-    EditPageLease, EditPageOutput, GetPageLicense, GetPageLicenseOutput, MovePage,
-    MovePageOutput, PageLifecycleIdentity, RestorePage, RestorePageOutput, RollbackPage,
-    SetPageLayout, SetPageLicense, SetPageRatingDisabled, SetPageRestrictions,
-    SetPageTheme, UndoPage,
+    EditPageLease, EditPageOutput, GetPageBotAccess, GetPageBotAccessOutput,
+    GetPageLicense, GetPageLicenseOutput, MovePage, MovePageOutput,
+    PageLifecycleIdentity, RestorePage, RestorePageOutput, RollbackPage,
+    SetPageBotAccess, SetPageLayout, SetPageLicense, SetPageRatingDisabled,
+    SetPageRestrictions, SetPageTheme, UndoPage,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, Result, ResultExt};
 use crate::license::validate_wikidot_license_override;
@@ -54,8 +55,8 @@ use crate::services::{
 };
 use crate::types::Maybe;
 use crate::types::{
-    Action, PageEditLockMode, PageId, PageMilestoneSort, PageOrder, PageRevisionChange,
-    PageRevisionType, Reference, RerenderDepth,
+    Action, BotAccessPolicy, PageEditLockMode, PageId, PageMilestoneSort, PageOrder,
+    PageRevisionChange, PageRevisionType, Reference, RerenderDepth,
 };
 use crate::utils::now;
 use crate::utils::{get_category_name, is_url_slug, trim_default};
@@ -2545,6 +2546,98 @@ WHERE page.site_id = $1
         .or_raise(make_error)?;
 
         Ok(())
+    }
+
+    pub async fn get_bot_access(
+        ctx: &ServiceContext<'_>,
+        GetPageBotAccess { site_id, page_id }: GetPageBotAccess,
+    ) -> Result<GetPageBotAccessOutput> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to get bot access label for page ID {} in site ID {}",
+                    page_id, site_id,
+                ),
+                ErrorType::Page,
+            )
+        };
+
+        let page = Self::get(ctx, site_id, Reference::Id(page_id))
+            .await
+            .or_raise(make_error)?;
+        let policy = match page.bot_access.as_deref() {
+            Some(raw) => Some(BotAccessPolicy::parse(raw).or_raise(make_error)?),
+            None => None,
+        };
+
+        Ok(GetPageBotAccessOutput {
+            page_id,
+            bot_access: page.bot_access,
+            policy,
+        })
+    }
+
+    pub async fn set_bot_access(
+        ctx: &ServiceContext<'_>,
+        SetPageBotAccess {
+            site_id,
+            page_id,
+            bot_access,
+            user_id,
+            ip_address,
+        }: SetPageBotAccess,
+    ) -> Result<GetPageBotAccessOutput> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to set bot access label for page ID {} in site ID {}, performed by user ID {}",
+                    page_id, site_id, user_id,
+                ),
+                ErrorType::Page,
+            )
+        };
+
+        let policy = match bot_access.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() => Some(BotAccessPolicy::parse(raw)?),
+            _ => None,
+        };
+        let canonical = policy.as_ref().map(BotAccessPolicy::canonical_string);
+
+        let page = Self::get(ctx, site_id, Reference::Id(page_id))
+            .await
+            .or_raise(make_error)?;
+        PageLockService::require_write_allowed_for_page(ctx, &page, user_id).await?;
+
+        ctx.defer_public_content_cache_invalidate_site(site_id)
+            .or_raise(make_error)?;
+
+        let txn = ctx.transaction();
+        let model = page::ActiveModel {
+            page_id: Set(page_id),
+            bot_access: Set(canonical.clone()),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        };
+        model.update(txn).await.or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PageBotAccessUpdate {
+                user_id,
+                site_id,
+                page_id,
+                bot_access: canonical.as_deref(),
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(GetPageBotAccessOutput {
+            page_id,
+            bot_access: canonical,
+            policy,
+        })
     }
 
     pub async fn set_license(

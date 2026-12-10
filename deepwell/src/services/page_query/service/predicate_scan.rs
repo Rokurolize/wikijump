@@ -233,7 +233,7 @@ pub(super) fn combined_predicate_condition(
             ", CASE \
                 WHEN COALESCE(score_category.rating_type, score_default_category.rating_type, 'plus_minus') = 'stars' \
                 THEN COALESCE(score_vote_totals.stars_average, 0) \
-                ELSE COALESCE(score_snapshot.imported_rating, 0) + COALESCE(CASE \
+                ELSE score_site.initial_score + COALESCE(score_snapshot.imported_rating, 0) + COALESCE(CASE \
                     WHEN score_snapshot.imported_rating IS NULL \
                     THEN score_vote_totals.points_sum_unconditional \
                     ELSE score_vote_totals.native_points_sum \
@@ -248,6 +248,8 @@ pub(super) fn combined_predicate_condition(
                 SELECT computed.page_id FROM (\
                     SELECT scored_page.page_id{score_column}{votes_column} \
                     FROM page scored_page \
+                    JOIN site score_site \
+                        ON score_site.site_id = scored_page.site_id \
                     JOIN page_category score_category \
                         ON score_category.category_id = scored_page.page_category_id \
                     LEFT JOIN page_category score_default_category \

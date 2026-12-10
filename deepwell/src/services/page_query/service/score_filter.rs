@@ -331,13 +331,15 @@ fn site_wide_score_filter_sql(
                 CASE \
                     WHEN COALESCE(score_category.rating_type, score_default_category.rating_type, 'plus_minus') = 'stars' \
                     THEN COALESCE(score_vote_totals.stars_average, 0) \
-                    ELSE COALESCE(score_snapshot.imported_rating, 0) + COALESCE(CASE \
+                    ELSE score_site.initial_score + COALESCE(score_snapshot.imported_rating, 0) + COALESCE(CASE \
                         WHEN score_snapshot.imported_rating IS NULL \
                         THEN score_vote_totals.points_sum_unconditional \
                         ELSE score_vote_totals.native_points_sum \
                     END, 0) \
                 END AS effective_score \
             FROM page scored_page \
+            JOIN site score_site \
+                ON score_site.site_id = scored_page.site_id \
             JOIN page_category score_category \
                 ON score_category.category_id = scored_page.page_category_id \
             LEFT JOIN page_category score_default_category \
@@ -399,9 +401,11 @@ pub(super) fn score_selectors_condition(
                             SELECT CASE \
                                 WHEN COALESCE(score_category.rating_type, score_default_category.rating_type, 'plus_minus') = 'stars' \
                                 THEN COALESCE(AVG(score_vote.value) FILTER (WHERE score_vote.rating_system = 'stars'), 0) \
-                                ELSE COALESCE(score_snapshot.imported_rating, 0) + COALESCE(SUM(score_vote.value) FILTER (WHERE score_vote.rating_system = 'points' AND (score_snapshot.imported_rating IS NULL OR score_vote.from_wikidot = FALSE)), 0) \
+                                ELSE score_site.initial_score + COALESCE(score_snapshot.imported_rating, 0) + COALESCE(SUM(score_vote.value) FILTER (WHERE score_vote.rating_system = 'points' AND (score_snapshot.imported_rating IS NULL OR score_vote.from_wikidot = FALSE)), 0) \
                             END AS effective_score \
                             FROM page scored_page \
+                            JOIN site score_site \
+                                ON score_site.site_id = scored_page.site_id \
                             JOIN page_category score_category \
                                 ON score_category.category_id = scored_page.page_category_id \
                             LEFT JOIN page_category score_default_category \
@@ -414,7 +418,7 @@ pub(super) fn score_selectors_condition(
                                 AND score_vote.deleted_at IS NULL \
                                 AND score_vote.disabled_at IS NULL \
                             WHERE scored_page.page_id = page.page_id \
-                            GROUP BY scored_page.page_id, score_snapshot.imported_rating, score_category.rating_type, score_default_category.rating_type\
+                            GROUP BY scored_page.page_id, score_site.initial_score, score_snapshot.imported_rating, score_category.rating_type, score_default_category.rating_type\
                         ) filtered_score \
                         WHERE {conditions}\
                     )"
