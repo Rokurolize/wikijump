@@ -1033,6 +1033,31 @@ pub async fn create_audit_monitor(
     monitor_view(model)
 }
 
+/// Executes a saved audit monitor's persisted query directly, returning matching audit log events.
+pub async fn run_audit_monitor(
+    ctx: &ServiceContext<'_>,
+    monitor_id: i64,
+    cursor: Option<i64>,
+    limit: Option<u64>,
+) -> Result<AuditLogListView> {
+    let existing = get_active_monitor(ctx, monitor_id).await?;
+    authorize_monitor_scope(ctx, existing.site_id, "run an audit monitor").await?;
+    let mut query: AuditLogQuery =
+        serde_json::from_value(existing.query).or_raise(|| {
+            Error::new(
+                "failed to deserialize audit monitor query",
+                ErrorType::BadRequest,
+            )
+        })?;
+    if let Some(c) = cursor {
+        query.cursor = Some(c);
+    }
+    if let Some(l) = limit {
+        query.limit = Some(l);
+    }
+    list_audit_events(ctx, query).await
+}
+
 pub async fn list_audit_monitors(
     ctx: &ServiceContext<'_>,
     scope: AuditQueryScope,

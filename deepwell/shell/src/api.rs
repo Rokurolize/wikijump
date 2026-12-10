@@ -496,6 +496,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("audit_monitor_list", audit_monitor_list);
     register!("audit_monitor_update", audit_monitor_update);
     register!("audit_monitor_delete", audit_monitor_delete);
+    register!("audit_monitor_run", audit_monitor_run);
 
     // Platform Settings & Registration Passcodes
     register!("platform_settings_get", platform_settings_get);
@@ -1035,6 +1036,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("forum_thread_create", forum_thread_create);
     register!("forum_thread_list", forum_thread_list);
     register!("forum_thread_necropost_check", forum_thread_necropost_check);
+    register!("forum_thread_soft_delete", forum_thread_soft_delete);
+    register!("forum_thread_hard_delete", forum_thread_hard_delete);
 
     // Forum tier locks
     register!("forum_category_lock_create", forum_category_lock_create);
@@ -1174,6 +1177,53 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("wikidot_bridge_status", wikidot_bridge_status);
     register!("wikidot_bridge_unlink", wikidot_bridge_unlink);
     register!("wikidot_bridge_list", wikidot_bridge_list);
+
+    // User activity timeline & direct user blocking
+    register!("user_activity_timeline", user_activity_timeline);
+    register!("user_block_set", user_block_set);
+    register!("user_block_remove", user_block_remove);
+    register!("user_block_status", user_block_status);
+    register!("user_block_list", user_block_list);
+
+    // Anonymous / pseudonymous posting with staff reveal audit
+    register!("pseudonym_register", pseudonym_register);
+    register!("pseudonym_public_get", pseudonym_public_get);
+    register!("pseudonym_resolve", pseudonym_resolve);
+    register!("pseudonym_reveal_logs_list", pseudonym_reveal_logs_list);
+
+    // CheckUser ("unmask") sockpuppet investigation tool
+    register!("checkuser_grant_create", checkuser_grant_create);
+    register!("checkuser_grant_revoke", checkuser_grant_revoke);
+    register!("checkuser_grants_list", checkuser_grants_list);
+    register!("checkuser_unmask_user", checkuser_unmask_user);
+    register!("checkuser_unmask_ip", checkuser_unmask_ip);
+    register!("checkuser_public_log_list", checkuser_public_log_list);
+
+    // Mass rollback of user changes within a time window
+    register!("mass_rollback_preview", mass_rollback_preview);
+    register!("mass_rollback_execute", mass_rollback_execute);
+    register!("mass_rollback_undo", mass_rollback_undo);
+
+    // Invite-only site creation policy & tokens
+    register!("site_creation_policy_get", site_creation_policy_get);
+    register!("site_creation_policy_set", site_creation_policy_set);
+    register!("site_creation_invite_issue", site_creation_invite_issue);
+    register!("site_creation_invite_list", site_creation_invite_list);
+    register!("site_creation_invite_revoke", site_creation_invite_revoke);
+
+    // Denied page-edit vandalism-target metrics
+    register!("page_edit_denied_metrics_get", page_edit_denied_metrics_get);
+    register!(
+        "page_edit_denied_attempts_list",
+        page_edit_denied_attempts_list
+    );
+
+    // Privacy-preserving hashed & CIDR IP bans
+    register!("ip_ban_create_hashed", ip_ban_create_hashed);
+    register!("ip_ban_create_cidr", ip_ban_create_cidr);
+    register!("ip_ban_revoke", ip_ban_revoke);
+    register!("ip_ban_list", ip_ban_list);
+    register!("ip_ban_check", ip_ban_check);
 
     // Contacts
     register!("contact_request_send", contact_request_send);

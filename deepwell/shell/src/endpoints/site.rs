@@ -33,18 +33,58 @@ use crate::services::site::{
 };
 use crate::types::{Action, AliasType, Bytes, Permission, Reference, Resource};
 
+#[derive(Deserialize, Debug)]
+struct CreateSiteRpcInput {
+    #[serde(flatten)]
+    site: CreateSite,
+    #[serde(default)]
+    invite_token: Option<String>,
+}
+
 pub async fn site_create(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<CreateSiteOutput> {
-    let input: CreateSite = parse!(params, Site);
+    let rpc_input: CreateSiteRpcInput = parse!(params, Site);
+    let input = rpc_input.site;
     let actor_user_id =
         MutationAuthorization::require_authenticated(ctx, "create a site")?;
+
+    let consumed_invite_id =
+        if crate::services::SiteCreationInviteService::is_invite_only(ctx).await?
+            && actor_user_id != crate::constants::ADMIN_USER_ID
+        {
+            let raw_token = rpc_input.invite_token.as_deref().ok_or_else(|| {
+            Error::new(
+                "site creation on this instance is invite-only; a valid invite_token is required",
+                ErrorType::PermissionDenied,
+            )
+        })?;
+            Some(
+                crate::services::SiteCreationInviteService::consume_token(
+                    ctx,
+                    raw_token,
+                    actor_user_id,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
 
     let ip_address = input.ip_address;
     let output = SiteService::create(ctx, input, Some(actor_user_id))
         .await
         .or_raise(|| Error::new("failed to create site", ErrorType::Site))?;
+
+    if let Some(invite_id) = consumed_invite_id {
+        crate::services::SiteCreationInviteService::link_created_site(
+            ctx,
+            invite_id,
+            output.site_id,
+        )
+        .await?;
+    }
 
     SiteService::bootstrap_site(
         ctx,

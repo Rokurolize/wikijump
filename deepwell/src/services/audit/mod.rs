@@ -25,7 +25,7 @@ mod structs;
 pub use self::read::{
     AuditEventView, AuditLogListView, AuditLogQuery, AuditMonitorView, AuditQueryScope,
     create_audit_monitor, delete_audit_monitor, get_audit_event, list_audit_events,
-    list_audit_monitors, update_audit_monitor,
+    list_audit_monitors, run_audit_monitor, update_audit_monitor,
 };
 pub use self::service::AuditService;
 pub use self::structs::{

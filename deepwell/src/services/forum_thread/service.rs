@@ -865,6 +865,171 @@ impl ForumThreadService {
         })
     }
 
+    /// Soft-deletes a forum thread (default normal operation).
+    pub async fn soft_delete(
+        ctx: &ServiceContext<'_>,
+        input: super::structs::ForumThreadSoftDeleteInput,
+    ) -> Result<()> {
+        let txn = ctx.transaction();
+        let thread = ForumThread::find_by_id(input.forum_thread_id)
+            .one(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load forum thread for soft delete",
+                    ErrorType::DatabaseQuery,
+                )
+            })?
+            .ok_or_else(|| {
+                Error::new("forum thread not found", ErrorType::ForumThreadNotFound)
+            })?;
+
+        if thread.deleted_at.is_some() {
+            return Ok(());
+        }
+        let mut active: forum_thread::ActiveModel = thread.into();
+        active.deleted_at = Set(Some(now()));
+        active.deleted_by = Set(Some(input.actor_user_id));
+        active.update(txn).await.or_raise(|| {
+            Error::new(
+                "failed to soft-delete forum thread",
+                ErrorType::DatabaseQuery,
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Permanently hard-deletes a forum thread and all its posts after verifying the molly guard
+    /// (`confirm_hard_delete == true` and `confirmation_phrase` matches thread title or `DELETE <id>`).
+    pub async fn hard_delete(
+        ctx: &ServiceContext<'_>,
+        input: super::structs::ForumThreadHardDeleteInput,
+    ) -> Result<super::structs::ForumThreadHardDeleteOutput> {
+        let reason = input.reason.trim();
+        if reason.len() < 3 || reason.len() > 1000 {
+            bail!(Error::new(
+                "hard-delete reason must be between 3 and 1000 characters",
+                ErrorType::BadRequest,
+            ));
+        }
+
+        let txn = ctx.transaction();
+        let thread = ForumThread::find_by_id(input.forum_thread_id)
+            .one(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load forum thread for hard delete",
+                    ErrorType::DatabaseQuery,
+                )
+            })?
+            .ok_or_else(|| {
+                Error::new("forum thread not found", ErrorType::ForumThreadNotFound)
+            })?;
+
+        validate_hard_delete_molly_guard(
+            thread.forum_thread_id,
+            &thread.title,
+            input.confirm_hard_delete,
+            &input.confirmation_phrase,
+        )?;
+
+        let posts = crate::models::forum_post::Entity::find()
+            .filter(
+                crate::models::forum_post::Column::ForumThreadId
+                    .eq(thread.forum_thread_id),
+            )
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to list posts for hard-deleted thread",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+        let deleted_post_count = posts.len() as i64;
+
+        if let Some(page_id) = thread.page_id
+            && let Some(page_model) = crate::models::page::Entity::find_by_id(page_id)
+                .one(txn)
+                .await
+                .or_raise(|| {
+                    Error::new("failed to load linked page", ErrorType::DatabaseQuery)
+                })?
+            && page_model.discussion_thread_id == Some(thread.forum_thread_id)
+        {
+            let mut page_active: crate::models::page::ActiveModel = page_model.into();
+            page_active.discussion_thread_id = Set(None);
+            page_active.update(txn).await.or_raise(|| {
+                Error::new(
+                    "failed to clear page discussion_thread_id",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+        }
+
+        crate::models::forum_thread_lock::Entity::delete_many()
+            .filter(
+                crate::models::forum_thread_lock::Column::ForumThreadId
+                    .eq(thread.forum_thread_id),
+            )
+            .exec(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to delete forum thread locks",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+
+        crate::models::forum_post::Entity::delete_many()
+            .filter(
+                crate::models::forum_post::Column::ForumThreadId
+                    .eq(thread.forum_thread_id),
+            )
+            .exec(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to hard-delete forum thread posts",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+
+        let site_id = thread.site_id;
+        let title = thread.title.clone();
+        let thread_id = thread.forum_thread_id;
+        ForumThread::delete_by_id(thread_id)
+            .exec(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to hard-delete forum thread",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+
+        crate::services::AuditService::log(
+            ctx,
+            input.ip_address,
+            crate::services::audit::AuditEvent::ForumThreadHardDeleted {
+                site_id,
+                forum_thread_id: thread_id,
+                actor_user_id: input.actor_user_id,
+                reason,
+                deleted_post_count,
+            },
+        )
+        .await?;
+
+        Ok(super::structs::ForumThreadHardDeleteOutput {
+            forum_thread_id: thread_id,
+            site_id,
+            title,
+            deleted_post_count,
+        })
+    }
+
     fn deleted_condition(
         include_deleted: bool,
         column: impl ColumnTrait,
@@ -875,6 +1040,36 @@ impl ForumThreadService {
             Some(column.is_null())
         }
     }
+}
+
+/// Validates the molly guard for hard-deleting a forum thread: requires `confirm_hard_delete == true`
+/// and `confirmation_phrase` matching either the thread's title (case-insensitive) or `DELETE <id>`.
+pub fn validate_hard_delete_molly_guard(
+    forum_thread_id: i64,
+    thread_title: &str,
+    confirm_hard_delete: bool,
+    confirmation_phrase: &str,
+) -> Result<()> {
+    if !confirm_hard_delete {
+        bail!(Error::new(
+            "hard deletion of a forum thread requires confirm_hard_delete = true",
+            ErrorType::BadRequest,
+        ));
+    }
+    let phrase = confirmation_phrase.trim();
+    let expected_token = format!("DELETE {forum_thread_id}");
+    let matches_title = !thread_title.trim().is_empty()
+        && phrase.eq_ignore_ascii_case(thread_title.trim());
+    let matches_token = phrase.eq_ignore_ascii_case(&expected_token);
+    if !matches_title && !matches_token {
+        bail!(Error::new(
+            format!(
+                "molly-guard confirmation mismatch: enter the thread title or '{expected_token}'"
+            ),
+            ErrorType::BadRequest,
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -953,5 +1148,28 @@ mod tests {
             Some(ForumThreadOrder::StickyUpdatedAtDesc)
         );
         assert_eq!(ForumThreadOrder::parse_module_order("invalid"), None);
+    }
+
+    #[test]
+    fn molly_guard_rejects_unconfirmed_or_mismatched_hard_delete() {
+        assert!(
+            validate_hard_delete_molly_guard(42, "Spam Thread", false, "DELETE 42")
+                .is_err()
+        );
+        assert!(
+            validate_hard_delete_molly_guard(42, "Spam Thread", true, "wrong").is_err()
+        );
+        assert!(
+            validate_hard_delete_molly_guard(42, "Spam Thread", true, "DELETE 99")
+                .is_err()
+        );
+        assert!(
+            validate_hard_delete_molly_guard(42, "Spam Thread", true, "DELETE 42")
+                .is_ok()
+        );
+        assert!(
+            validate_hard_delete_molly_guard(42, "Spam Thread", true, "spam thread")
+                .is_ok()
+        );
     }
 }

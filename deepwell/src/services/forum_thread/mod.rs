@@ -21,8 +21,12 @@
 mod service;
 mod structs;
 
-pub use self::service::{ForumThreadService, normalize_thread_list_pagination};
+pub use self::service::{
+    ForumThreadService, normalize_thread_list_pagination,
+    validate_hard_delete_molly_guard,
+};
 pub use self::structs::{
-    CreateForumThread, ForumThreadOrder, ForumThreadSummary, GetForumThread,
+    CreateForumThread, ForumThreadHardDeleteInput, ForumThreadHardDeleteOutput,
+    ForumThreadOrder, ForumThreadSoftDeleteInput, ForumThreadSummary, GetForumThread,
     ListSiteForumThreads, ListSiteForumThreadsOutput, TouchForumThread,
 };

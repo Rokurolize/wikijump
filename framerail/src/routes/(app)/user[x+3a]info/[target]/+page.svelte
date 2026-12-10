@@ -121,6 +121,34 @@
           {/if}
         {/if}
 
+        {#if data.blockControl?.canBlock}
+          {#if data.blockControl.blockedByMe}
+            <form method="POST" action="?/unblockUser" style:display="inline">
+              <input type="hidden" name="targetUserId" value={data.user.userId} />
+              <button
+                class="btn btn-default btn-xs"
+                type="submit"
+                data-action="unblock-user"
+                data-target-user-id={data.user.userId}
+              >
+                Unblock user
+              </button>
+            </form>
+          {:else}
+            <form method="POST" action="?/blockUser" style:display="inline">
+              <input type="hidden" name="targetUserId" value={data.user.userId} />
+              <button
+                class="btn btn-warning btn-xs"
+                type="submit"
+                data-action="block-user"
+                data-target-user-id={data.user.userId}
+              >
+                Block user
+              </button>
+            </form>
+          {/if}
+        {/if}
+
         <!-- svelte-ignore a11y_invalid_attribute -->
         <a
           class="btn btn-danger btn-xs pull-right"

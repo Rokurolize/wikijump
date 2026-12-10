@@ -150,3 +150,20 @@ pub async fn site_shared_ip_alerts(
     )
     .await
 }
+
+#[derive(Deserialize, Debug)]
+struct AuditMonitorRunInput {
+    monitor_id: i64,
+    #[serde(default)]
+    cursor: Option<i64>,
+    #[serde(default)]
+    limit: Option<u64>,
+}
+
+pub async fn audit_monitor_run(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<AuditLogListView> {
+    let input: AuditMonitorRunInput = parse!(params, BadRequest);
+    audit::run_audit_monitor(ctx, input.monitor_id, input.cursor, input.limit).await
+}

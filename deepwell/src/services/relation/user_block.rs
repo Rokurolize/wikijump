@@ -22,10 +22,13 @@ use super::RelationService;
 use super::structs::{RelationDirection, RelationObject, RelationReference};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::relation::Model as RelationModel;
-use crate::services::ServiceContext;
+use crate::services::audit::AuditEvent;
+use crate::services::{AuditService, ServiceContext};
 use crate::types::RelationType;
 use deepwell_relation_impl_derive::impl_relation;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde::Serialize;
+use std::net::IpAddr;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct UserBlockData {
@@ -41,6 +44,135 @@ impl_relation! {
 }
 
 impl RelationService {
+    /// Directly blocks `blocked_user_id` on behalf of `blocking_user_id`.
+    pub async fn user_block_set(
+        ctx: &ServiceContext<'_>,
+        blocking_user_id: i64,
+        blocked_user_id: i64,
+        reason: String,
+        ip_address: IpAddr,
+    ) -> Result<()> {
+        if blocking_user_id == blocked_user_id {
+            bail!(Error::new(
+                "users cannot block themselves",
+                ErrorType::BadRequest,
+            ));
+        }
+        let trimmed_reason = reason.trim().to_owned();
+        let metadata = UserBlockData {
+            reason: trimmed_reason.clone(),
+        };
+        Self::create_user_block_inner(
+            ctx,
+            CreateUserBlockInner {
+                blocked_user: blocked_user_id,
+                blocking_user: blocking_user_id,
+                metadata: &metadata,
+                created_by: blocking_user_id,
+            },
+        )
+        .await?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::UserBlockCreated {
+                blocking_user_id,
+                blocked_user_id,
+                reason: &trimmed_reason,
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Directly unblocks `blocked_user_id` on behalf of `blocking_user_id`.
+    pub async fn user_block_remove(
+        ctx: &ServiceContext<'_>,
+        blocking_user_id: i64,
+        blocked_user_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<bool> {
+        let existing = Self::get_optional_user_block(
+            ctx,
+            GetUserBlock {
+                blocked_user: blocked_user_id,
+                blocking_user: blocking_user_id,
+            },
+        )
+        .await?;
+        if existing.is_none() {
+            return Ok(false);
+        }
+        Self::remove_user_block(
+            ctx,
+            RemoveUserBlock {
+                blocked_user: blocked_user_id,
+                blocking_user: blocking_user_id,
+                removed_by: blocking_user_id,
+            },
+        )
+        .await?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::UserBlockRemoved {
+                blocking_user_id,
+                blocked_user_id,
+            },
+        )
+        .await?;
+        Ok(true)
+    }
+
+    /// Returns whether `blocking_user_id` has blocked `target_user_id` (and whether the reverse holds).
+    pub async fn user_block_status(
+        ctx: &ServiceContext<'_>,
+        blocking_user_id: i64,
+        target_user_id: i64,
+    ) -> Result<(bool, bool)> {
+        let blocked_by_me = Self::user_block_exists(
+            ctx,
+            GetUserBlock {
+                blocked_user: target_user_id,
+                blocking_user: blocking_user_id,
+            },
+        )
+        .await?;
+        let blocked_by_them = Self::user_block_exists(
+            ctx,
+            GetUserBlock {
+                blocked_user: blocking_user_id,
+                blocking_user: target_user_id,
+            },
+        )
+        .await?;
+        Ok((blocked_by_me, blocked_by_them))
+    }
+
+    /// Lists all active user IDs currently blocked by `blocking_user_id`.
+    pub async fn user_block_list_ids(
+        ctx: &ServiceContext<'_>,
+        blocking_user_id: i64,
+    ) -> Result<Vec<i64>> {
+        let txn = ctx.transaction();
+        let rows = crate::models::relation::Entity::find()
+            .filter(
+                crate::models::relation::Column::RelationType.eq(RelationType::UserBlock),
+            )
+            .filter(crate::models::relation::Column::FromId.eq(blocking_user_id))
+            .filter(crate::models::relation::Column::DeletedAt.is_null())
+            .filter(crate::models::relation::Column::OverwrittenAt.is_null())
+            .order_by_desc(crate::models::relation::Column::CreatedAt)
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new("failed to list blocked users", ErrorType::DatabaseQuery)
+            })?;
+        Ok(rows.into_iter().map(|r| r.dest_id).collect())
+    }
+
     pub async fn check_user_block(
         ctx: &ServiceContext<'_>,
         user_id_1: i64,

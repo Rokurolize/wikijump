@@ -25,6 +25,7 @@ use crate::models::forum_group::Model as ForumGroupModel;
 use crate::models::forum_group_lock::Model as ForumGroupLockModel;
 use crate::models::forum_thread::Model as ForumThreadModel;
 use crate::services::ForumAccessService;
+use crate::services::MutationAuthorization;
 use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum::{
     CreateForumCategory, CreateForumGroup, ForumService, GetForumStructure,
@@ -32,8 +33,8 @@ use crate::services::forum::{
 use crate::services::forum_lock::ForumLockService;
 use crate::services::forum_post::{ForumPostService, NecropostCheckOutput};
 use crate::services::forum_thread::{
-    CreateForumThread, ForumThreadOrder, ForumThreadService, ListSiteForumThreads,
-    ListSiteForumThreadsOutput,
+    CreateForumThread, ForumThreadOrder, ForumThreadService, GetForumThread,
+    ListSiteForumThreads, ListSiteForumThreadsOutput,
 };
 use crate::services::moderation_review::{ContentFlagWarning, ModerationReviewService};
 use crate::services::permission::{CheckPermissionContext, PermissionService};
@@ -472,4 +473,72 @@ pub async fn forum_thread_list(
         },
     )
     .await
+}
+
+pub async fn forum_thread_soft_delete(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let mut input: crate::services::forum_thread::ForumThreadSoftDeleteInput =
+        parse!(params, BadRequest);
+    let actor =
+        MutationAuthorization::require_authenticated(ctx, "soft-delete forum thread")?;
+    let thread = ForumThreadService::get(
+        ctx,
+        GetForumThread {
+            forum_thread_id: input.forum_thread_id,
+            include_deleted: true,
+        },
+    )
+    .await?;
+    if actor != crate::constants::ADMIN_USER_ID {
+        let allowed = PermissionService::check_user_can_access_admin(
+            ctx,
+            Some(actor),
+            thread.site_id,
+        )
+        .await?;
+        if !allowed {
+            bail!(Error::new(
+                "soft-deleting a forum thread requires site moderator/admin privileges",
+                ErrorType::PermissionDenied,
+            ));
+        }
+    }
+    input.actor_user_id = actor;
+    ForumThreadService::soft_delete(ctx, input).await
+}
+
+pub async fn forum_thread_hard_delete(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::forum_thread::ForumThreadHardDeleteOutput> {
+    let mut input: crate::services::forum_thread::ForumThreadHardDeleteInput =
+        parse!(params, BadRequest);
+    let actor =
+        MutationAuthorization::require_authenticated(ctx, "hard-delete forum thread")?;
+    let thread = ForumThreadService::get(
+        ctx,
+        GetForumThread {
+            forum_thread_id: input.forum_thread_id,
+            include_deleted: true,
+        },
+    )
+    .await?;
+    if actor != crate::constants::ADMIN_USER_ID {
+        let allowed = PermissionService::check_user_can_access_admin(
+            ctx,
+            Some(actor),
+            thread.site_id,
+        )
+        .await?;
+        if !allowed {
+            bail!(Error::new(
+                "hard-deleting a forum thread requires site administrator privileges",
+                ErrorType::PermissionDenied,
+            ));
+        }
+    }
+    input.actor_user_id = actor;
+    ForumThreadService::hard_delete(ctx, input).await
 }
