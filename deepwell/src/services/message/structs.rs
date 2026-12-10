@@ -187,6 +187,14 @@ pub struct MessageDraftListView {
     pub limit: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvedMessageRecipient {
+    pub user_id: i64,
+    pub name: String,
+    pub slug: String,
+    pub resolved_via_previous_name: bool,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct DraftRecipients {
     #[serde(rename = "r")]

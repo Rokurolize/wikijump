@@ -70,6 +70,7 @@ pub mod mirror_scope;
 pub mod moderation_review;
 mod mutation_authorization;
 pub mod notification;
+pub mod oauth2;
 pub mod openapi;
 pub mod outdate;
 pub mod page;
@@ -95,6 +96,7 @@ pub mod render;
 pub mod report;
 pub mod revert_monitor;
 pub mod role;
+pub mod saml;
 pub mod score;
 pub mod search;
 pub mod session;
@@ -117,6 +119,7 @@ pub mod user_merge;
 pub mod vandalism;
 pub mod view;
 pub mod vote;
+pub mod wikidot_bridge;
 pub mod wikigrep;
 
 pub use self::action_throttle::ActionThrottleService;
@@ -168,6 +171,7 @@ pub use self::mirror_scope::MirrorScopeService;
 pub use self::moderation_review::ModerationReviewService;
 pub use self::mutation_authorization::MutationAuthorization;
 pub use self::notification::NotificationService;
+pub use self::oauth2::OAuth2Service;
 pub use self::outdate::OutdateService;
 pub use self::page::PageService;
 pub use self::page_draft::{
@@ -198,6 +202,7 @@ pub use self::revert_monitor::{
     REVERT_MONITOR_SETTING_KEY, RevertMonitorConfig, RevertMonitorService,
 };
 pub use self::role::RoleService;
+pub use self::saml::SamlService;
 pub use self::score::ScoreService;
 pub use self::session::SessionService;
 pub use self::settings::{SettingsService, ThemeSetting};
@@ -229,4 +234,5 @@ pub use self::vandalism::{
 };
 pub use self::view::ViewService;
 pub use self::vote::VoteService;
+pub use self::wikidot_bridge::WikidotBridgeService;
 pub use self::wikigrep::WikigrepService;

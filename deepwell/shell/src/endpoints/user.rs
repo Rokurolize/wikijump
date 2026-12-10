@@ -825,3 +825,33 @@ pub async fn user_contributions_list(
     let input: ListUserContributionsInput = parse!(params, User);
     UserContributionsService::list(ctx, input).await
 }
+
+#[derive(Debug, Deserialize)]
+struct UserUsernameHistoryParam {
+    user: Reference<'static>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResolveUsernameParam {
+    username: String,
+}
+
+pub async fn user_username_history(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<crate::services::user::UsernameChangeRecord>> {
+    let UserUsernameHistoryParam { user } = parse!(params, User);
+    let resolved = UserService::get_real(ctx, user).await.or_raise(|| {
+        Error::new("failed to load user for username history", ErrorType::User)
+    })?;
+    crate::services::user::UsernameHistoryService::list_for_user(ctx, resolved.user_id)
+        .await
+}
+
+pub async fn user_resolve_username(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::user::UsernameResolution> {
+    let ResolveUsernameParam { username } = parse!(params, User);
+    crate::services::user::UsernameHistoryService::resolve_username(ctx, &username).await
+}

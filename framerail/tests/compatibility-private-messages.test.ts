@@ -6,8 +6,11 @@ import { createTestViteServer } from "./vite-test-server.ts"
 import {
   compatibilityPrivateMessageDestination,
   parseCompatibilityMessageRecipientId,
+  parseCompatibilityMessageRecipientUsername,
   parseCompatibilityNewMessageHash,
-  parseCompatibilityNewMessagePrefill
+  parseCompatibilityNewMessagePrefill,
+  parseCompatibilityNewMessageTarget,
+  privateMessageComposeByUsernamePath
 } from "../src/lib/wikidot/private-message-destination.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
@@ -38,8 +41,10 @@ let client: any
 let originalClientRequest: any
 let accountRoute: any
 let recipientRoute: any
+let composeByUsernameRoute: any
 let render: any
 let accountPage: any
+let composeByUsernamePage: any
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -53,9 +58,15 @@ before(async () => {
   recipientRoute = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/messages/compose/recipient/+server.ts"
   )
+  composeByUsernameRoute = await vite.ssrLoadModule(
+    "/src/routes/(native)/[x+2d]/messages/compose/to/[username]/+page.server.ts"
+  )
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ default: accountPage } = await vite.ssrLoadModule(
     "/src/routes/(app)/account/messages/+page.svelte"
+  ))
+  ;({ default: composeByUsernamePage } = await vite.ssrLoadModule(
+    "/src/routes/(native)/[x+2d]/messages/compose/to/[username]/+page.svelte"
   ))
 })
 
@@ -246,4 +257,81 @@ test("the recipient endpoint rejects anonymous malformed missing sentinel and de
     calls.some(({ params }) => params.user === 9002),
     true
   )
+})
+
+test("username private-message helpers parse username targets and build compose paths", () => {
+  assert.equal(
+    privateMessageComposeByUsernamePath("Dr. Clef"),
+    "/-/messages/compose/to/Dr.%20Clef"
+  )
+  assert.equal(
+    parseCompatibilityMessageRecipientUsername("alice-example"),
+    "alice-example"
+  )
+  assert.equal(parseCompatibilityMessageRecipientUsername("Dr.%20Clef"), "Dr. Clef")
+  assert.equal(parseCompatibilityMessageRecipientUsername(""), null)
+  assert.equal(parseCompatibilityMessageRecipientUsername("bad/path"), null)
+
+  assert.deepEqual(parseCompatibilityNewMessageTarget("#/new/987658"), {
+    kind: "userId",
+    userId: 987658
+  })
+  assert.deepEqual(parseCompatibilityNewMessageTarget("#/new/alice-example"), {
+    kind: "username",
+    username: "alice-example"
+  })
+  assert.equal(parseCompatibilityNewMessageTarget("#/new/0"), null)
+})
+
+test("the recipient endpoint and username compose route resolve a recipient by username", async () => {
+  client.request = async (method: string, params: any) => {
+    if (method === "translate") return translations(params)
+    if (method === "user_get") {
+      if (params.user === "alice-example" || params.user === "Alice Example") {
+        return {
+          user_id: 77,
+          user_type: "regular",
+          name: "Alice Example",
+          slug: "alice-example",
+          deleted_at: null,
+          is_deleted: false
+        }
+      }
+      return null
+    }
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const endpointRes = await recipientRoute.GET({
+    url: new URL(
+      "https://wikijump.test/-/messages/compose/recipient?username=Alice%20Example"
+    ),
+    locals
+  })
+  assert.equal(endpointRes.status, 200)
+  assert.deepEqual(await endpointRes.json(), { recipient: "alice-example" })
+
+  const foundData = await composeByUsernameRoute.load({
+    parent: async () => authenticatedParentData,
+    locals,
+    params: { username: "Alice Example" }
+  })
+  assert.equal(foundData.compose?.recipient, "alice-example")
+  assert.equal(foundData.missingRecipient, null)
+  const foundBody = render(composeByUsernamePage, {
+    props: { data: foundData, form: null }
+  }).body
+  assert.match(foundBody, /value="alice-example"/u)
+
+  const missingData = await composeByUsernameRoute.load({
+    parent: async () => authenticatedParentData,
+    locals,
+    params: { username: "ghost-user" }
+  })
+  assert.equal(missingData.compose, null)
+  assert.equal(missingData.missingRecipient, "ghost-user")
+  const missingBody = render(composeByUsernamePage, {
+    props: { data: missingData, form: null }
+  }).body
+  assert.match(missingBody, /private-messages\.error-recipient-missing/u)
 })

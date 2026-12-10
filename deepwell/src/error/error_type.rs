@@ -106,6 +106,9 @@ pub enum ErrorType {
     SlugQuarantine,
     PagePart,
     ContentRule,
+    OAuth2,
+    Saml,
+    WikidotBridge,
 
     AliasNotFound,
     RelationNotFound,
@@ -141,6 +144,9 @@ pub enum ErrorType {
     SlugQuarantineNotFound,
     PagePartNotFound,
     ContentRuleNotFound,
+    OAuth2ClientNotFound,
+    SamlProviderNotFound,
+    WikidotBridgeNotFound,
 
     UserExists,
     UserMfaExists,
@@ -456,6 +462,9 @@ impl ErrorType {
             ErrorType::SlugQuarantine => 1335,
             ErrorType::PagePart => 1336,
             ErrorType::ContentRule => 1337,
+            ErrorType::OAuth2 => 1338,
+            ErrorType::Saml => 1339,
+            ErrorType::WikidotBridge => 1340,
 
             ErrorType::AliasNotFound => 2001,
             ErrorType::RelationNotFound => 2002,
@@ -489,6 +498,9 @@ impl ErrorType {
             ErrorType::SlugQuarantineNotFound => 2029,
             ErrorType::PagePartNotFound => 2031,
             ErrorType::ContentRuleNotFound => 2032,
+            ErrorType::OAuth2ClientNotFound => 2033,
+            ErrorType::SamlProviderNotFound => 2034,
+            ErrorType::WikidotBridgeNotFound => 2035,
 
             ErrorType::UserExists => 2100,
             ErrorType::UserMfaExists => 2101,
@@ -713,6 +725,9 @@ impl ErrorType {
             ErrorType::SlugQuarantine => "Slug quarantine operation failed",
             ErrorType::PagePart => "Page part operation failed",
             ErrorType::ContentRule => "Content rule operation failed",
+            ErrorType::OAuth2 => "OAuth2 operation failed",
+            ErrorType::Saml => "SAML SSO operation failed",
+            ErrorType::WikidotBridge => "Wikidot user bridge operation failed",
 
             ErrorType::AliasNotFound => "Alias does not exist",
             ErrorType::RelationNotFound => "Relation value does not exist",
@@ -748,6 +763,9 @@ impl ErrorType {
             ErrorType::SlugQuarantineNotFound => "Slug quarantine entry does not exist",
             ErrorType::PagePartNotFound => "Page part does not exist",
             ErrorType::ContentRuleNotFound => "Content rule does not exist",
+            ErrorType::OAuth2ClientNotFound => "OAuth2 client does not exist",
+            ErrorType::SamlProviderNotFound => "SAML identity provider does not exist",
+            ErrorType::WikidotBridgeNotFound => "Wikidot user bridge does not exist",
 
             ErrorType::UserExists => "Cannot perform, user already exists",
             ErrorType::UserMfaExists => "Cannot set up user MFA, already set up",

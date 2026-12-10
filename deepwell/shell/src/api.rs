@@ -1067,6 +1067,37 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     );
     register!("gdpr_requests_list", gdpr_requests_list);
     register!("gdpr_retention_purge", gdpr_retention_purge);
+    register!("user_username_history", user_username_history);
+    register!("user_resolve_username", user_resolve_username);
+
+    // OAuth2
+    register!("oauth2_client_register", oauth2_client_register);
+    register!("oauth2_client_list", oauth2_client_list);
+    register!("oauth2_client_revoke", oauth2_client_revoke);
+    register!("oauth2_authorize", oauth2_authorize);
+    register!("oauth2_token_exchange", oauth2_token_exchange);
+    register!("oauth2_token_refresh", oauth2_token_refresh);
+    register!("oauth2_token_introspect", oauth2_token_introspect);
+    register!("oauth2_token_revoke", oauth2_token_revoke);
+    register!("oauth2_userinfo", oauth2_userinfo);
+
+    // SAML SSO
+    register!("saml_provider_create", saml_provider_create);
+    register!("saml_provider_list", saml_provider_list);
+    register!("saml_provider_update", saml_provider_update);
+    register!("saml_provider_delete", saml_provider_delete);
+    register!("saml_authn_start", saml_authn_start);
+    register!("saml_assertion_consume", saml_assertion_consume);
+    register!("saml_user_link", saml_user_link);
+    register!("saml_user_link_list", saml_user_link_list);
+    register!("saml_user_unlink", saml_user_unlink);
+
+    // Active Wikidot/Wikijump user bridge
+    register!("wikidot_bridge_link", wikidot_bridge_link);
+    register!("wikidot_bridge_sync", wikidot_bridge_sync);
+    register!("wikidot_bridge_status", wikidot_bridge_status);
+    register!("wikidot_bridge_unlink", wikidot_bridge_unlink);
+    register!("wikidot_bridge_list", wikidot_bridge_list);
 
     // Contacts
     register!("contact_request_send", contact_request_send);
@@ -1102,6 +1133,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("message_warrant_execute", message_warrant_execute);
     register!("message_warrant_revoke", message_warrant_revoke);
     register!("message_warrant_log_list", message_warrant_log_list);
+    register!("message_recipient_resolve", message_recipient_resolve);
 
     // Notifications
     register!("notification_list", notification_list);

@@ -328,3 +328,27 @@ pub async fn message_media_proxy_verify(
     MediaProxyService::verify_url(ctx, &url, &signature)
         .or_raise(|| Error::new("failed to verify media proxy URL", ErrorType::Message))
 }
+
+#[derive(Debug, Deserialize)]
+struct ResolveMessageRecipientParam {
+    username: String,
+}
+
+pub async fn message_recipient_resolve(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Option<crate::services::message::ResolvedMessageRecipient>> {
+    let ResolveMessageRecipientParam { username } = parse!(params, Message);
+    MutationAuthorization::require_authenticated(
+        ctx,
+        "resolve a private message recipient by username",
+    )?;
+    MessageService::resolve_recipient_by_username(ctx, &username)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to resolve private message recipient by username",
+                ErrorType::Message,
+            )
+        })
+}
