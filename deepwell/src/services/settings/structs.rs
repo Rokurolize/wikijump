@@ -118,6 +118,8 @@ pub struct SiteSettings {
     pub mailto_enabled: bool,
     pub forum_signatures_enabled: bool,
     pub block_cross_site_includes: bool,
+    pub enable_legacy_includes: bool,
+    pub allow_ad_hoc_tags: bool,
 }
 
 impl Default for SiteSettings {
@@ -134,6 +136,8 @@ impl Default for SiteSettings {
             mailto_enabled: true,
             forum_signatures_enabled: true,
             block_cross_site_includes: false,
+            enable_legacy_includes: true,
+            allow_ad_hoc_tags: true,
         }
     }
 }
@@ -426,6 +430,8 @@ mod tests {
                 mailto_enabled: true,
                 forum_signatures_enabled: true,
                 block_cross_site_includes: false,
+                enable_legacy_includes: true,
+                allow_ad_hoc_tags: true,
             }
         );
     }

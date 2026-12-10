@@ -74,6 +74,8 @@ impl SettingsService {
             mailto_enabled: site.mailto_enabled,
             forum_signatures_enabled: site.forum_signatures_enabled,
             block_cross_site_includes: site.block_cross_site_includes,
+            enable_legacy_includes: site.enable_legacy_includes,
+            allow_ad_hoc_tags: site.allow_ad_hoc_tags,
         }
     }
 

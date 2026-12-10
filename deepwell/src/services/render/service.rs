@@ -1640,10 +1640,17 @@ impl RenderService {
                 super::overrides_module::extract_metadata_override_modules(&wikitext)
                     .wikitext;
         }
+        let enable_legacy_includes = match current_site_id {
+            Some(site_id) => SiteService::get_optional(ctx, Reference::Id(site_id))
+                .await?
+                .map(|site| site.enable_legacy_includes)
+                .unwrap_or(true),
+            None => true,
+        };
         let mut wikidot_compat_text = CompatTextFragments::new(&wikitext);
         let mut included_pages = {
             let _stage = StageGuard::new(trace, CorpusRenderStage::ImagePrelude);
-            if settings.enable_page_syntax {
+            if settings.enable_page_syntax && enable_legacy_includes {
                 Self::expand_wikidot_image_block_includes(&mut wikitext, page_info, None)
             } else {
                 Vec::new()
@@ -1666,6 +1673,7 @@ impl RenderService {
                     source_attachment_owner: None,
                     source_cache: &mut include_source_cache,
                     compat_text: &mut wikidot_compat_text,
+                    enable_legacy_includes,
                     expand_wikidot_image_blocks: true,
                     omit_iftags_branches: preview_omit_iftags,
                     budget: include_budget,
@@ -3395,6 +3403,7 @@ impl RenderService {
             source_attachment_owner,
             source_cache,
             compat_text,
+            enable_legacy_includes,
             expand_wikidot_image_blocks,
             omit_iftags_branches,
             budget,
@@ -3408,7 +3417,7 @@ impl RenderService {
             });
         };
 
-        if !settings.enable_page_syntax {
+        if !settings.enable_page_syntax || !enable_legacy_includes {
             return Ok(IncludeExpansion {
                 wikitext,
                 included_pages: Vec::new(),
@@ -4362,6 +4371,7 @@ pub(super) struct IncludeExpansionOptions<'a> {
     pub(super) source_attachment_owner: Option<AttachmentOwner>,
     pub(super) source_cache: &'a mut IncludeSourceCache,
     pub(super) compat_text: &'a mut CompatTextFragments,
+    pub(super) enable_legacy_includes: bool,
     pub(super) expand_wikidot_image_blocks: bool,
     pub(super) omit_iftags_branches: bool,
     pub(super) budget: IncludeExpansionBudget,

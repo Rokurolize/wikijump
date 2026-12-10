@@ -658,6 +658,15 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_meta_tags", page_meta_tags);
     register!("page_meta_tag_set", page_meta_tag_set);
     register!("page_meta_tag_delete", page_meta_tag_delete);
+    register!("site_tag_get", site_tag_get);
+    register!("site_tag_list", site_tag_list);
+    register!("site_tag_create", site_tag_create);
+    register!("site_tag_update", site_tag_update);
+    register!("site_tag_delete", site_tag_delete);
+    register!("site_tag_relations", site_tag_relations);
+    register!("site_tag_relation_add", site_tag_relation_add);
+    register!("site_tag_relation_remove", site_tag_relation_remove);
+    register!("site_tag_check_application", site_tag_check_application);
     register!("page_get_direct", page_get_direct);
     register!("page_get_deleted", page_get_deleted);
     register!("page_milestones", page_milestones);

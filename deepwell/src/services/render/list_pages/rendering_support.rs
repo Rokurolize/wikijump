@@ -653,6 +653,13 @@ pub(in crate::services::render) async fn expand_list_pages_generated_includes(
         render_cost_budget,
         initial_remaining_include_expansions,
     } = args;
+    let enable_legacy_includes = crate::services::SiteService::get_optional(
+        ctx,
+        crate::types::Reference::Id(current_site_id),
+    )
+    .await?
+    .map(|site| site.enable_legacy_includes)
+    .unwrap_or(true);
     let IncludeExpansion {
         wikitext,
         included_pages,
@@ -668,6 +675,7 @@ pub(in crate::services::render) async fn expand_list_pages_generated_includes(
             source_attachment_owner: None,
             source_cache: include_source_cache,
             compat_text,
+            enable_legacy_includes,
             expand_wikidot_image_blocks: true,
             // ListPages generated-include expansion keeps the historical
             // preview omission: row conditions resolve later against each

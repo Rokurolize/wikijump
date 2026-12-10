@@ -241,5 +241,7 @@ pub struct UpdateSiteBody {
     pub mailto_enabled: Maybe<bool>,
     pub forum_signatures_enabled: Maybe<bool>,
     pub block_cross_site_includes: Maybe<bool>,
+    pub enable_legacy_includes: Maybe<bool>,
+    pub allow_ad_hoc_tags: Maybe<bool>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

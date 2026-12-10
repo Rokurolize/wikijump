@@ -1,0 +1,198 @@
+/*
+ * services/render/parser_settings.rs
+ *
+ * DEEPWELL - Wikijump API provider and database manager
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+use crate::models::site::Model as SiteModel;
+use ftml::layout::Layout;
+use ftml::settings::{WikitextMode, WikitextSettings};
+use serde::{Deserialize, Serialize};
+
+const DEFAULT_ENABLE_LEGACY_INCLUDES: bool = true;
+
+const fn default_enable_legacy_includes() -> bool {
+    DEFAULT_ENABLE_LEGACY_INCLUDES
+}
+
+/// Wikijump-side FTML parser settings bridge.
+///
+/// Wraps FTML's `WikitextSettings` with site-scoped parser toggles owned by
+/// Deepwell's render bridge, such as whether legacy Wikidot `[[include]]`
+/// directives are accepted by the includer.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct ParserBridgeSettings {
+    pub wikitext: WikitextSettings,
+
+    /// Whether legacy Wikidot `[[include ...]]` directives are expanded by
+    /// Deepwell's include bridge.
+    ///
+    /// Defaults to `true` for modes with `enable_page_syntax = true` so
+    /// existing Wikidot wikitext continues to expand `[[include]]` without
+    /// change, while allowing sites or callers to disable legacy includes
+    /// independently of other page syntax.
+    #[serde(default = "default_enable_legacy_includes")]
+    pub enable_legacy_includes: bool,
+}
+
+impl ParserBridgeSettings {
+    pub fn from_mode(mode: WikitextMode, layout: Layout) -> Self {
+        let wikitext = WikitextSettings::from_mode(mode, layout);
+        let enable_legacy_includes = wikitext.enable_page_syntax;
+        Self {
+            wikitext,
+            enable_legacy_includes,
+        }
+    }
+
+    pub fn for_site(mode: WikitextMode, layout: Layout, site: &SiteModel) -> Self {
+        let wikitext = WikitextSettings::from_mode(mode, layout);
+        let enable_legacy_includes =
+            wikitext.enable_page_syntax && site.enable_legacy_includes;
+        Self {
+            wikitext,
+            enable_legacy_includes,
+        }
+    }
+
+    pub fn with_legacy_includes(mut self, enabled: bool) -> Self {
+        self.enable_legacy_includes = enabled;
+        self
+    }
+
+    pub const fn should_expand_legacy_includes(&self) -> bool {
+        self.wikitext.enable_page_syntax && self.enable_legacy_includes
+    }
+}
+
+impl From<WikitextSettings> for ParserBridgeSettings {
+    fn from(wikitext: WikitextSettings) -> Self {
+        let enable_legacy_includes = wikitext.enable_page_syntax;
+        Self {
+            wikitext,
+            enable_legacy_includes,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{AccessPolicy, License};
+    use time::OffsetDateTime;
+
+    fn sample_site(enable_legacy_includes: bool) -> SiteModel {
+        SiteModel {
+            site_id: 1,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: None,
+            from_wikidot: true,
+            access_policy: AccessPolicy::Open,
+            slug: String::from("test-site"),
+            name: String::from("Test Site"),
+            tagline: String::new(),
+            description: String::new(),
+            locale: String::from("en"),
+            default_page: String::from("start"),
+            top_bar_page: String::from("nav:top"),
+            side_bar_page: String::from("nav:side"),
+            preferred_domain: None,
+            layout: None,
+            license: License::CcBySa30,
+            forum_max_nest_level: 8,
+            favicon_source: None,
+            ios_icon_source: None,
+            windows_tile_source: None,
+            settings_revision: 1,
+            welcome_page: String::from("system:welcome"),
+            google_analytics_enabled: false,
+            google_analytics_profile: None,
+            show_top_toolbar: true,
+            show_bottom_toolbar: true,
+            promote_on_other_sites: true,
+            membership_by_application: false,
+            membership_by_password: false,
+            ban_search_enabled: false,
+            forum_enabled: true,
+            mailto_enabled: true,
+            forum_signatures_enabled: true,
+            block_cross_site_includes: false,
+            enable_legacy_includes,
+            allow_ad_hoc_tags: true,
+            membership_password_hash: None,
+            membership_application_passcode: None,
+            membership_application_decline_message: None,
+            master_admin_user_id: None,
+            educational: false,
+            educational_organization: None,
+            educational_purpose: None,
+        }
+    }
+
+    #[test]
+    fn mode_defaults_follow_page_syntax() {
+        let page = ParserBridgeSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        assert!(page.wikitext.enable_page_syntax);
+        assert!(page.enable_legacy_includes);
+        assert!(page.should_expand_legacy_includes());
+
+        let forum =
+            ParserBridgeSettings::from_mode(WikitextMode::ForumPost, Layout::Wikidot);
+        assert!(!forum.wikitext.enable_page_syntax);
+        assert!(!forum.enable_legacy_includes);
+        assert!(!forum.should_expand_legacy_includes());
+    }
+
+    #[test]
+    fn site_toggle_disables_legacy_includes_without_disabling_page_syntax() {
+        let disabled_site = sample_site(false);
+        let settings = ParserBridgeSettings::for_site(
+            WikitextMode::Page,
+            Layout::Wikidot,
+            &disabled_site,
+        );
+        assert!(settings.wikitext.enable_page_syntax);
+        assert!(!settings.enable_legacy_includes);
+        assert!(!settings.should_expand_legacy_includes());
+
+        let enabled_site = sample_site(true);
+        let settings = ParserBridgeSettings::for_site(
+            WikitextMode::Page,
+            Layout::Wikidot,
+            &enabled_site,
+        );
+        assert!(settings.should_expand_legacy_includes());
+    }
+
+    #[test]
+    fn builder_and_serde_default_enable_legacy_includes() {
+        let overridden =
+            ParserBridgeSettings::from_mode(WikitextMode::Page, Layout::Wikijump)
+                .with_legacy_includes(false);
+        assert!(!overridden.should_expand_legacy_includes());
+
+        let json = serde_json::json!({
+            "wikitext": WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+        });
+        let deserialized: ParserBridgeSettings =
+            serde_json::from_value(json).expect("deserialize ParserBridgeSettings");
+        assert!(deserialized.enable_legacy_includes);
+        assert!(deserialized.should_expand_legacy_includes());
+    }
+}

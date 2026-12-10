@@ -2431,6 +2431,10 @@ pub struct SiteFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub block_cross_site_includes: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub enable_legacy_includes: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub allow_ad_hoc_tags: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub mailto_enabled: Maybe<bool>,

@@ -131,6 +131,14 @@ pub struct GeneralSettingsDocument {
     pub mailto_enabled: bool,
     pub forum_signatures_enabled: bool,
     pub block_cross_site_includes: bool,
+    #[serde(default = "default_true")]
+    pub enable_legacy_includes: bool,
+    #[serde(default = "default_true")]
+    pub allow_ad_hoc_tags: bool,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
