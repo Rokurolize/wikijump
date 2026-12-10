@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
 import {
+  DEFAULT_ECHO_LOCALE,
+  isDefaultEchoLocale,
   limitLocalePreferences,
   MAX_LOCALE_LENGTH,
   MAX_LOCALE_PREFERENCES
@@ -43,5 +45,16 @@ describe("limitLocalePreferences", () => {
       limitLocalePreferences(["en", ...preferences, "site"], ["site", "en"]),
       ["en", ...preferences.slice(0, MAX_LOCALE_PREFERENCES - 2), "site"]
     )
+  })
+})
+
+describe("isDefaultEchoLocale", () => {
+  it("matches the default echo locale case-insensitively", () => {
+    assert.equal(isDefaultEchoLocale(DEFAULT_ECHO_LOCALE), true)
+    assert.equal(isDefaultEchoLocale(" DEFAULT "), true)
+    assert.equal(isDefaultEchoLocale("en"), false)
+    assert.equal(isDefaultEchoLocale(""), false)
+    assert.equal(isDefaultEchoLocale(null), false)
+    assert.equal(isDefaultEchoLocale(undefined), false)
   })
 })

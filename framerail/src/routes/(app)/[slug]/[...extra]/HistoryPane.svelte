@@ -558,69 +558,83 @@
             )}
           </td>
           <td>
-            <input
-              class="checkbox"
-              type="checkbox"
-              id="rev-type-all"
-              bind:checked={filterAll}
-            />&nbsp;{historyInternationalization(
-              "wiki-page-revision-filter.all",
-              "ALL"
-            )}<br />
-            <input
-              class="checkbox"
-              type="checkbox"
-              id="rev-type-source"
-              bind:checked={filterSource}
-            />&nbsp;{historyInternationalization(
-              "wiki-page-revision-filter.source",
-              "source changes"
-            )}<br />
-            <input
-              class="checkbox"
-              type="checkbox"
-              id="rev-type-title"
-              bind:checked={filterTitle}
-            />&nbsp;{historyInternationalization(
-              "wiki-page-revision-filter.title",
-              "title changes"
-            )}<br />
-            <input
-              class="checkbox"
-              type="checkbox"
-              id="rev-type-move"
-              bind:checked={filterMove}
-            />&nbsp;{historyInternationalization(
-              "wiki-page-revision-filter.move",
-              "page name changes"
-            )}<br />
-            <input
-              class="checkbox"
-              type="checkbox"
-              id="rev-type-tags"
-              bind:checked={filterTags}
-            />&nbsp;{historyInternationalization(
-              "wiki-page-revision-filter.tags",
-              "tags changes"
-            )}<br />
-            <input
-              class="checkbox"
-              type="checkbox"
-              id="rev-type-meta"
-              bind:checked={filterMeta}
-            />&nbsp;{historyInternationalization(
-              "wiki-page-revision-filter.meta",
-              "metadata changes"
-            )}<br />
-            <input
-              class="checkbox"
-              type="checkbox"
-              id="rev-type-files"
-              bind:checked={filterFiles}
-            />&nbsp;{historyInternationalization(
-              "wiki-page-revision-filter.files",
-              "files changes"
-            )}
+            <label for="rev-type-all">
+              <input
+                class="checkbox"
+                type="checkbox"
+                id="rev-type-all"
+                bind:checked={filterAll}
+              />&nbsp;{historyInternationalization(
+                "wiki-page-revision-filter.all",
+                "ALL"
+              )}
+            </label><br />
+            <label for="rev-type-source">
+              <input
+                class="checkbox"
+                type="checkbox"
+                id="rev-type-source"
+                bind:checked={filterSource}
+              />&nbsp;{historyInternationalization(
+                "wiki-page-revision-filter.source",
+                "source changes"
+              )}
+            </label><br />
+            <label for="rev-type-title">
+              <input
+                class="checkbox"
+                type="checkbox"
+                id="rev-type-title"
+                bind:checked={filterTitle}
+              />&nbsp;{historyInternationalization(
+                "wiki-page-revision-filter.title",
+                "title changes"
+              )}
+            </label><br />
+            <label for="rev-type-move">
+              <input
+                class="checkbox"
+                type="checkbox"
+                id="rev-type-move"
+                bind:checked={filterMove}
+              />&nbsp;{historyInternationalization(
+                "wiki-page-revision-filter.move",
+                "page name changes"
+              )}
+            </label><br />
+            <label for="rev-type-tags">
+              <input
+                class="checkbox"
+                type="checkbox"
+                id="rev-type-tags"
+                bind:checked={filterTags}
+              />&nbsp;{historyInternationalization(
+                "wiki-page-revision-filter.tags",
+                "tags changes"
+              )}
+            </label><br />
+            <label for="rev-type-meta">
+              <input
+                class="checkbox"
+                type="checkbox"
+                id="rev-type-meta"
+                bind:checked={filterMeta}
+              />&nbsp;{historyInternationalization(
+                "wiki-page-revision-filter.meta",
+                "metadata changes"
+              )}
+            </label><br />
+            <label for="rev-type-files">
+              <input
+                class="checkbox"
+                type="checkbox"
+                id="rev-type-files"
+                bind:checked={filterFiles}
+              />&nbsp;{historyInternationalization(
+                "wiki-page-revision-filter.files",
+                "files changes"
+              )}
+            </label>
           </td>
         </tr>
         <tr>
