@@ -339,6 +339,7 @@ pub enum ErrorType {
     PageAttributionRelation,
     PageStarRelation,
     PageWatchRelation,
+    PageTranslationRelation,
 
     UserBlockedUser,
     SiteBannedUser,
@@ -621,6 +622,7 @@ impl ErrorType {
             ErrorType::PageAttributionRelation => 6030,
             ErrorType::PageStarRelation => 6031,
             ErrorType::PageWatchRelation => 6032,
+            ErrorType::PageTranslationRelation => 6033,
 
             ErrorType::UserBlockedUser => 6100,
             ErrorType::SiteBannedUser => 6101,
@@ -982,6 +984,9 @@ impl ErrorType {
             }
             ErrorType::PageStarRelation => "Failed to act on a page star",
             ErrorType::PageWatchRelation => "Failed to act on a page watch",
+            ErrorType::PageTranslationRelation => {
+                "Failed to act on a cross-wiki page translation relation"
+            }
 
             ErrorType::UserBlockedUser => {
                 "Cannot perform this action because you are blocked by the user"
@@ -1444,6 +1449,7 @@ mod tests {
             (ErrorType::PageAttributionRelation, 6030),
             (ErrorType::PageStarRelation, 6031),
             (ErrorType::PageWatchRelation, 6032),
+            (ErrorType::PageTranslationRelation, 6033),
             (ErrorType::UserBlockedUser, 6100),
             (ErrorType::SiteBannedUser, 6101),
             (ErrorType::SiteBlockMember, 6102),

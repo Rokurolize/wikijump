@@ -80,6 +80,7 @@ pub mod all {
     pub use super::page_part::*;
     pub use super::page_query::*;
     pub use super::page_revision::*;
+    pub use super::page_translation::*;
     pub use super::parent::*;
     pub use super::platform_settings::*;
     pub use super::read_later::*;
@@ -154,6 +155,7 @@ pub mod page_meta_tag;
 pub mod page_part;
 pub mod page_query;
 pub mod page_revision;
+pub mod page_translation;
 pub mod parent;
 pub mod platform_settings;
 pub mod read_later;

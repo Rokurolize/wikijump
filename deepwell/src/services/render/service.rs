@@ -2036,6 +2036,17 @@ impl RenderService {
             )
             .await
             .or_raise(make_error)?;
+            wikitext = Self::expand_interwiki_modules(
+                ctx,
+                wikitext,
+                settings,
+                current_site_id,
+                current_page_id,
+                page_preview,
+                runtime_module_expansion_state.compat_html,
+            )
+            .await
+            .or_raise(make_error)?;
         }
         wikitext = {
             let _stage = StageGuard::new(trace, CorpusRenderStage::ChildPages);

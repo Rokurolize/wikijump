@@ -57,6 +57,7 @@ pub mod include_mode;
 mod include_resolution;
 mod include_variable_iftags;
 mod include_variables;
+mod interwiki;
 mod legacy_actions;
 mod link_modules;
 mod list_pages;

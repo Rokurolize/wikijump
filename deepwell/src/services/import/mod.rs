@@ -20,6 +20,7 @@
 
 mod admin_bridge;
 mod attribution;
+mod bridge;
 mod discussion;
 mod discussion_structs;
 mod service;
@@ -35,6 +36,12 @@ pub use self::attribution::{
     ParsedAttributionMetadataRow, ParsedCromAttribution, parse_attribution_date,
     parse_attribution_kind, parse_attribution_metadata_page, parse_crom_attributions,
     validate_imported_attributions,
+};
+pub use self::bridge::{
+    BridgeEntityKind, BridgeEventStatus, BridgeItemOutcome, BridgeTranslationLink,
+    ConfigureWikidotBridge, WikidotBridgeBatch, WikidotBridgeCursorView,
+    WikidotBridgeEventView, WikidotBridgeIngestReport, WikidotBridgeService,
+    bridge_entity_enabled, compute_bridge_content_hash, summarize_bridge_outcomes,
 };
 pub use self::discussion_structs::{
     ActorProfileGap, DiscussionActor, DiscussionBodyUser, DiscussionCategory,

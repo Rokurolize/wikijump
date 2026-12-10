@@ -1176,6 +1176,14 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
         import_wikidot_wikicomma_page
     );
     register!("import_wikidot_admin_bridge", import_wikidot_admin_bridge);
+    register!("wikidot_bridge_configure", wikidot_bridge_configure);
+    register!("wikidot_bridge_status", wikidot_bridge_status);
+    register!("wikidot_bridge_ingest", wikidot_bridge_ingest);
+    register!("wikidot_bridge_events", wikidot_bridge_events);
+    register!("page_translation_get", page_translation_get);
+    register!("page_translation_set", page_translation_set);
+    register!("page_translation_remove", page_translation_remove);
+    register!("wiki_operations_status", wiki_operations_status);
     register!("mirror_scope_get", mirror_scope_get);
     register!("mirror_scope_set", mirror_scope_set);
     register!("mirror_scope_reconcile", mirror_scope_reconcile);

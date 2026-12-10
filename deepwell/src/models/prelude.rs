@@ -77,5 +77,7 @@ pub use super::user_role::Entity as UserRole;
 pub use super::vandalism_action::Entity as VandalismAction;
 pub use super::vandalism_score::Entity as VandalismScore;
 pub use super::vandalism_user_restriction::Entity as VandalismUserRestriction;
+pub use super::wikidot_bridge_cursor::Entity as WikidotBridgeCursor;
+pub use super::wikidot_bridge_event::Entity as WikidotBridgeEvent;
 pub use super::wikidot_claim_token::Entity as WikidotClaimToken;
 pub use super::wikidot_user::Entity as WikidotUser;

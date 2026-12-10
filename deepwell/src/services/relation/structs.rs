@@ -147,6 +147,7 @@ impl RelationType {
             RelationType::PageStar => t!(Page, User),
             RelationType::PageWatch => t!(Page, User),
             RelationType::PageAttribution => t!(Page, User),
+            RelationType::PageTranslation => t!(Page, Page),
             RelationType::UserFollow => t!(User, User),
             RelationType::UserContact => t!(User, User),
             RelationType::UserContactRequest => t!(User, User),
