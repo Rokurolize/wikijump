@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import test from "node:test"
+import { after, before, test } from "node:test"
 
 import { pageActionEvent, startPageActionHarness } from "./page-action-test-harness.ts"
 
@@ -31,9 +31,19 @@ const formEvent = (action: any, fields: any) => {
   }
 }
 
+let harness: Awaited<ReturnType<typeof startPageActionHarness>>
+
+before(async () => {
+  harness = await startPageActionHarness()
+})
+
+after(async () => {
+  if (harness) await harness.close()
+})
+
 test("file edit, restore, and rollback actions forward getClientAddress through Deepwell", async () => {
-  const harness = await startPageActionHarness()
   const { client, actions } = harness
+  const originalRequest = client.request
   try {
     const calls: any[] = []
     client.request = async (method: any, params: any, context: any) => {
@@ -107,13 +117,13 @@ test("file edit, restore, and rollback actions forward getClientAddress through 
       ]
     )
   } finally {
-    await harness.close()
+    client.request = originalRequest
   }
 })
 
 test("file delete and move actions bind the actor and routed page context", async () => {
-  const harness = await startPageActionHarness()
   const { client, actions } = harness
+  const originalRequest = client.request
   try {
     const calls: any[] = []
     client.request = async (method: any, params: any, context: any) => {
@@ -182,13 +192,13 @@ test("file delete and move actions bind the actor and routed page context", asyn
       ]
     )
   } finally {
-    await harness.close()
+    client.request = originalRequest
   }
 })
 
 test("file revision reads forward the routed request context to Deepwell", async () => {
-  const harness = await startPageActionHarness()
   const { client, actions } = harness
+  const originalRequest = client.request
   try {
     const calls: any[] = []
     client.request = async (method: any, params: any, context: any) => {
@@ -234,6 +244,6 @@ test("file revision reads forward the routed request context to Deepwell", async
     assert.equal(spoofed.status, 403)
     assert.deepEqual(calls, [])
   } finally {
-    await harness.close()
+    client.request = originalRequest
   }
 })

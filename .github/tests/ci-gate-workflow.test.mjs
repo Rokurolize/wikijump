@@ -380,11 +380,13 @@ test("Framerail unit and browser scripts remain available for local validation",
   const pkg = JSON.parse(read("framerail/package.json"))
   const playwright = read("framerail/playwright.config.ts")
   const unitRunner = read("scripts/run-framerail-unit-tests.sh")
+  const unitRunnerScript = read("framerail/tests/unit-test-runner.ts")
 
   assert.equal(pkg.scripts["test:unit"], "../scripts/run-framerail-unit-tests.sh")
   assert.match(unitRunner, /run-test-no-external-network\.sh/u)
   assert.match(unitRunner, /svelte-kit sync/u)
-  assert.match(unitRunner, /node --test/u)
+  assert.match(unitRunner, /exec node tests\/unit-test-runner\.ts/u)
+  assert.match(unitRunnerScript, /from "node:test"/u)
   assert.doesNotMatch(pkg.scripts["test:unit"], /\.spec\.(?:js|ts)/u)
   assert.equal(
     pkg.scripts.test,

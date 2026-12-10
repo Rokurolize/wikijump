@@ -28,7 +28,9 @@ if (!frontendGitCommit) {
 }
 
 const testCacheDir =
-  process.env.NODE_TEST_CONTEXT || process.env.FRAMERAIL_VITE_TEST_CACHE
+  process.env.NODE_TEST_CONTEXT ||
+  process.env.FRAMERAIL_VITE_TEST_CACHE ||
+  process.env.FRAMERAIL_SHARED_VITE_SERVER
     ? resolve(tmpdir(), `wikijump-framerail-vite-test-${process.pid}`)
     : null
 
