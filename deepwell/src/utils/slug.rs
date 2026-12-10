@@ -68,6 +68,140 @@ pub fn confusable_skeleton(value: &str) -> String {
     skeleton
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SlugScript {
+    Latin,
+    Cyrillic,
+    Greek,
+    Armenian,
+    Cherokee,
+    Cjk,
+    OtherNonLatin,
+}
+
+fn classify_char_script(ch: char) -> Option<SlugScript> {
+    if !ch.is_alphabetic() {
+        return None;
+    }
+    let cp = ch as u32;
+    Some(match cp {
+        0x0041..=0x007A
+        | 0x00C0..=0x024F
+        | 0x1E00..=0x1EFF
+        | 0x2C60..=0x2C7F
+        | 0xA720..=0xA7FF => SlugScript::Latin,
+        0x0400..=0x052F | 0x2DE0..=0x2DFF | 0xA640..=0xA69F => SlugScript::Cyrillic,
+        0x0370..=0x03FF | 0x1F00..=0x1FFF => SlugScript::Greek,
+        0x0530..=0x058F => SlugScript::Armenian,
+        0x13A0..=0x13FF | 0xAB70..=0xABBF => SlugScript::Cherokee,
+        0x3040..=0x30FF
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xAC00..=0xD7AF
+        | 0xF900..=0xFAFF
+        | 0xFF66..=0xFF9D => SlugScript::Cjk,
+        _ => SlugScript::OtherNonLatin,
+    })
+}
+
+pub fn detect_slug_scripts(value: &str) -> Vec<SlugScript> {
+    let mut scripts = Vec::new();
+    for ch in value.chars() {
+        if let Some(script) = classify_char_script(ch)
+            && !scripts.contains(&script)
+        {
+            scripts.push(script);
+        }
+    }
+    scripts
+}
+
+/// Returns true when two distinct non-empty slugs share the same UTS #39 confusable skeleton.
+pub fn are_slugs_confusable(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() || a == b {
+        return false;
+    }
+    confusable_skeleton(a) == confusable_skeleton(b)
+}
+
+/// Returns true when a slug mixes homoglyph-prone scripts (Latin with Cyrillic, Greek,
+/// Armenian, or Cherokee, or two of those non-Latin scripts with each other).
+pub fn is_mixed_script_confusable(value: &str) -> bool {
+    let scripts = detect_slug_scripts(value);
+    let homoglyph_script_count = scripts
+        .iter()
+        .filter(|script| {
+            matches!(
+                script,
+                SlugScript::Latin
+                    | SlugScript::Cyrillic
+                    | SlugScript::Greek
+                    | SlugScript::Armenian
+                    | SlugScript::Cherokee
+            )
+        })
+        .count();
+    homoglyph_script_count >= 2
+}
+
+/// Returns true when a slug contains non-ASCII letters whose confusable skeleton collapses
+/// entirely to ASCII, which can spoof an ASCII Latin slug even within a single script.
+pub fn is_whole_script_ascii_confusable(value: &str) -> bool {
+    let has_non_ascii_alpha =
+        value.chars().any(|ch| !ch.is_ascii() && ch.is_alphabetic());
+    if !has_non_ascii_alpha {
+        return false;
+    }
+    let skeleton = confusable_skeleton(value);
+    !skeleton.is_empty() && skeleton.is_ascii()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfusableSlugAssessment {
+    pub slug: String,
+    pub skeleton: String,
+    pub scripts: Vec<SlugScript>,
+    pub mixed_script_suspicious: bool,
+    pub whole_script_ascii_confusable: bool,
+    pub confusable_with: Vec<String>,
+    pub requires_quarantine: bool,
+}
+
+pub fn assess_slug_confusability<'a, I>(
+    slug: &str,
+    existing_slugs: I,
+) -> ConfusableSlugAssessment
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let skeleton = confusable_skeleton(slug);
+    let scripts = detect_slug_scripts(slug);
+    let mixed_script_suspicious = is_mixed_script_confusable(slug);
+    let whole_script_ascii_confusable = is_whole_script_ascii_confusable(slug);
+    let mut confusable_with = Vec::new();
+
+    if !slug.is_empty() {
+        for existing in existing_slugs {
+            if existing != slug && confusable_skeleton(existing) == skeleton {
+                confusable_with.push(existing.to_string());
+            }
+        }
+    }
+
+    let requires_quarantine = !confusable_with.is_empty() || mixed_script_suspicious;
+
+    ConfusableSlugAssessment {
+        slug: slug.to_string(),
+        skeleton,
+        scripts,
+        mixed_script_suspicious,
+        whole_script_ascii_confusable,
+        confusable_with,
+        requires_quarantine,
+    }
+}
+
 #[test]
 fn confusable_skeleton_maps_cyrillic_and_greek_lookalikes() {
     assert_eq!(confusable_skeleton("sectest-\u{435}ve"), "sectest-eve");
@@ -107,6 +241,52 @@ fn confusable_skeleton_leaves_other_characters_alone() {
     assert_eq!(confusable_skeleton("PLAIN"), "plain");
     assert_eq!(confusable_skeleton("\u{434}mitry"), "\u{434}mitry");
     assert_eq!(confusable_skeleton(""), "");
+}
+
+#[test]
+fn are_slugs_confusable_detects_homoglyph_impersonation() {
+    assert!(are_slugs_confusable("jane", "j\u{430}ne"));
+    assert!(are_slugs_confusable("scp-001", "scp-oo1"));
+    assert!(!are_slugs_confusable("jane", "jane"));
+    assert!(!are_slugs_confusable("jane", "john"));
+    assert!(!are_slugs_confusable("", ""));
+}
+
+#[test]
+fn mixed_script_confusable_flags_latin_cyrillic_and_allows_benign_cjk() {
+    assert!(is_mixed_script_confusable("j\u{430}ne"));
+    assert!(is_mixed_script_confusable("scp-\u{3b1}lpha"));
+    assert!(!is_mixed_script_confusable("jane"));
+    assert!(!is_mixed_script_confusable("scp-\u{8ca1}\u{56e3}"));
+    assert!(!is_mixed_script_confusable(
+        "\u{441}\u{442}\u{430}\u{442}\u{44c}\u{44f}"
+    ));
+}
+
+#[test]
+fn whole_script_ascii_confusable_detects_all_cyrillic_ascii_spoof() {
+    assert!(is_whole_script_ascii_confusable(
+        "\u{440}\u{430}\u{441}\u{435}"
+    ));
+    assert!(!is_whole_script_ascii_confusable("pace"));
+    assert!(!is_whole_script_ascii_confusable(
+        "\u{441}\u{442}\u{430}\u{442}\u{44c}\u{44f}"
+    ));
+}
+
+#[test]
+fn assess_slug_confusability_aggregates_collisions_and_quarantine_flag() {
+    let assessment = assess_slug_confusability("j\u{430}ne", ["jane", "admin", "bob"]);
+    assert_eq!(assessment.skeleton, "jane");
+    assert!(assessment.mixed_script_suspicious);
+    assert!(assessment.whole_script_ascii_confusable);
+    assert_eq!(assessment.confusable_with, vec!["jane".to_string()]);
+    assert!(assessment.requires_quarantine);
+
+    let clean = assess_slug_confusability("scp-173", ["scp-001", "scp-682"]);
+    assert!(!clean.mixed_script_suspicious);
+    assert!(clean.confusable_with.is_empty());
+    assert!(!clean.requires_quarantine);
 }
 
 /// Resolve only the page URL aliases observed in Wikidot's public router.

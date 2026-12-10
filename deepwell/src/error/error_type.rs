@@ -102,6 +102,9 @@ pub enum ErrorType {
     Vandalism,
     SlugRule,
     Notification,
+    SiteFamily,
+    SlugQuarantine,
+    PagePart,
 
     AliasNotFound,
     RelationNotFound,
@@ -132,6 +135,10 @@ pub enum ErrorType {
     ModerationReviewNotFound,
     SlugRuleNotFound,
     NotificationNotFound,
+    SiteFamilyNotFound,
+    SiteFamilyMemberNotFound,
+    SlugQuarantineNotFound,
+    PagePartNotFound,
 
     UserExists,
     UserMfaExists,
@@ -149,6 +156,9 @@ pub enum ErrorType {
         reason: String,
     },
     SlugRuleExists,
+    SiteFamilyExists,
+    SiteFamilyMemberExists,
+    PagePartExists,
 
     InvalidAuthentication,
     InvalidSessionToken,
@@ -270,6 +280,8 @@ pub enum ErrorType {
         threshold_days: i32,
         days_since_last_post: i64,
     },
+    SlugQuarantined,
+    MassOperationLockMismatch,
 
     BlobNotUploaded,
     BlobTooBig,
@@ -422,6 +434,9 @@ impl ErrorType {
             ErrorType::Vandalism => 1331,
             ErrorType::SlugRule => 1332,
             ErrorType::Notification => 1333,
+            ErrorType::SiteFamily => 1334,
+            ErrorType::SlugQuarantine => 1335,
+            ErrorType::PagePart => 1336,
 
             ErrorType::AliasNotFound => 2001,
             ErrorType::RelationNotFound => 2002,
@@ -450,6 +465,10 @@ impl ErrorType {
             ErrorType::ModerationReviewNotFound => 2024,
             ErrorType::SlugRuleNotFound => 2025,
             ErrorType::NotificationNotFound => 2026,
+            ErrorType::SiteFamilyNotFound => 2027,
+            ErrorType::SiteFamilyMemberNotFound => 2028,
+            ErrorType::SlugQuarantineNotFound => 2029,
+            ErrorType::PagePartNotFound => 2031,
 
             ErrorType::UserExists => 2100,
             ErrorType::UserMfaExists => 2101,
@@ -462,6 +481,9 @@ impl ErrorType {
             ErrorType::PageLockExists => 2108,
             ErrorType::PageHoldActive { .. } => 2109,
             ErrorType::SlugRuleExists => 2110,
+            ErrorType::SiteFamilyExists => 2111,
+            ErrorType::SiteFamilyMemberExists => 2112,
+            ErrorType::PagePartExists => 2113,
 
             ErrorType::InvalidAuthentication => 3000,
             ErrorType::InvalidSessionToken => 3001,
@@ -534,6 +556,8 @@ impl ErrorType {
             ErrorType::SlugRuleRegexInvalid { .. } => 5103,
             ErrorType::PageSlugRuleBlocked => 5104,
             ErrorType::ForumNecropostBlocked { .. } => 5105,
+            ErrorType::SlugQuarantined => 5106,
+            ErrorType::MassOperationLockMismatch => 5107,
 
             ErrorType::BlobNotUploaded => 5200,
             ErrorType::BlobTooBig => 5202,
@@ -657,6 +681,9 @@ impl ErrorType {
             ErrorType::Vandalism => "Vandalism scoring operation failed",
             ErrorType::SlugRule => "Slug rule operation failed",
             ErrorType::Notification => "Notification operation failed",
+            ErrorType::SiteFamily => "Site family operation failed",
+            ErrorType::SlugQuarantine => "Slug quarantine operation failed",
+            ErrorType::PagePart => "Page part operation failed",
 
             ErrorType::AliasNotFound => "Alias does not exist",
             ErrorType::RelationNotFound => "Relation value does not exist",
@@ -687,6 +714,10 @@ impl ErrorType {
             }
             ErrorType::SlugRuleNotFound => "Slug rule does not exist",
             ErrorType::NotificationNotFound => "Notification does not exist",
+            ErrorType::SiteFamilyNotFound => "Site family does not exist",
+            ErrorType::SiteFamilyMemberNotFound => "Site family member does not exist",
+            ErrorType::SlugQuarantineNotFound => "Slug quarantine entry does not exist",
+            ErrorType::PagePartNotFound => "Page part does not exist",
 
             ErrorType::UserExists => "Cannot perform, user already exists",
             ErrorType::UserMfaExists => "Cannot set up user MFA, already set up",
@@ -701,6 +732,11 @@ impl ErrorType {
             ErrorType::PageLockExists => "Cannot perform, page lock already exists",
             ErrorType::PageHoldActive { .. } => "Cannot perform, page has an active hold",
             ErrorType::SlugRuleExists => "Cannot perform, slug rule already exists",
+            ErrorType::SiteFamilyExists => "Cannot perform, site family already exists",
+            ErrorType::SiteFamilyMemberExists => {
+                "Cannot perform, site is already a member of a site family"
+            }
+            ErrorType::PagePartExists => "Cannot perform, page part already exists",
 
             ErrorType::InvalidAuthentication => {
                 "Invalid username, password, or TOTP code"
@@ -834,6 +870,12 @@ impl ErrorType {
             }
             ErrorType::ForumNecropostBlocked { .. } => {
                 "Cannot reply to this thread because it exceeds the site necropost threshold"
+            }
+            ErrorType::SlugQuarantined => {
+                "Cannot perform, slug is quarantined pending manual approval"
+            }
+            ErrorType::MassOperationLockMismatch => {
+                "Mass operation lock mismatch; previewed targets changed before apply"
             }
 
             ErrorType::BlobNotUploaded => "Blob not uploaded",
