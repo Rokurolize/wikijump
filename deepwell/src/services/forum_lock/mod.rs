@@ -23,7 +23,8 @@ mod structs;
 
 pub use self::service::ForumLockService;
 pub use self::structs::{
-    CreateForumCategoryLockInput, CreateForumGroupLockInput, ForumTierLockStatus,
-    LockForumCategoryRpcInput, LockForumGroupRpcInput, UnlockForumCategoryRpcInput,
-    UnlockForumGroupRpcInput,
+    CreateForumCategoryLockInput, CreateForumGroupLockInput, CreateForumPostLockInput,
+    ForumPostLockType, ForumTierLockStatus, GetForumPostLockRpcInput,
+    LockForumCategoryRpcInput, LockForumGroupRpcInput, LockForumPostRpcInput,
+    UnlockForumCategoryRpcInput, UnlockForumGroupRpcInput, UnlockForumPostRpcInput,
 };

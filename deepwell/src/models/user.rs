@@ -43,6 +43,8 @@ pub struct Model {
     pub no_redirect: bool,
     pub desktop_notifications_enabled: bool,
     pub notify_forum_replies: bool,
+    #[sea_orm(column_type = "Text")]
+    pub message_email_forwarding: String,
     #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
     pub avatar_s3_hash: Option<Vec<u8>>,
     #[sea_orm(column_type = "Text", nullable)]

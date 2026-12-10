@@ -641,6 +641,35 @@ pub enum AuditEvent<'a> {
         forum_group_lock_id: i64,
         lock_type: String,
     },
+    ForumPostLockCreate {
+        user_id: i64,
+        site_id: i64,
+        forum_post_id: i64,
+        forum_post_lock_id: i64,
+        lock_type: String,
+    },
+    ForumPostLockRemove {
+        user_id: i64,
+        site_id: i64,
+        forum_post_id: i64,
+        forum_post_lock_id: i64,
+        lock_type: String,
+    },
+    MessageWarrantCreate {
+        user_id: i64,
+        message_warrant_id: i64,
+        disciplinary_item_id: Option<i64>,
+        disciplinary_reference: &'a str,
+    },
+    MessageWarrantExecute {
+        user_id: i64,
+        message_warrant_id: i64,
+        matched_message_count: i64,
+    },
+    MessageWarrantRevoke {
+        user_id: i64,
+        message_warrant_id: i64,
+    },
     AuthorizationTokenCreate {
         user_id: i64,
         object_type: AuthorizedObject,
@@ -2288,6 +2317,92 @@ impl<'a> AuditEvent<'a> {
                 extra_string_2: None,
                 extra_number: None,
             },
+            AuditEvent::ForumPostLockCreate {
+                user_id,
+                site_id,
+                forum_post_id,
+                forum_post_lock_id,
+                ref lock_type,
+            } => RawAuditEvent {
+                event_type: "forum_post_lock.create",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: None,
+                extra_id_1: Some(forum_post_id),
+                extra_id_2: Some(forum_post_lock_id),
+                extra_string_1: Some(Cow::Owned(lock_type.clone())),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::ForumPostLockRemove {
+                user_id,
+                site_id,
+                forum_post_id,
+                forum_post_lock_id,
+                ref lock_type,
+            } => RawAuditEvent {
+                event_type: "forum_post_lock.remove",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: None,
+                extra_id_1: Some(forum_post_id),
+                extra_id_2: Some(forum_post_lock_id),
+                extra_string_1: Some(Cow::Owned(lock_type.clone())),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::MessageWarrantCreate {
+                user_id,
+                message_warrant_id,
+                disciplinary_item_id,
+                disciplinary_reference,
+            } => RawAuditEvent {
+                event_type: "message_warrant.create",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(message_warrant_id),
+                extra_id_2: disciplinary_item_id,
+                extra_string_1: Some(Cow::Borrowed(disciplinary_reference)),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::MessageWarrantExecute {
+                user_id,
+                message_warrant_id,
+                matched_message_count,
+            } => RawAuditEvent {
+                event_type: "message_warrant.execute",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(message_warrant_id),
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: Some(
+                    i32::try_from(matched_message_count).unwrap_or(i32::MAX),
+                ),
+            },
+            AuditEvent::MessageWarrantRevoke {
+                user_id,
+                message_warrant_id,
+            } => RawAuditEvent {
+                event_type: "message_warrant.revoke",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(message_warrant_id),
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
             AuditEvent::AuthorizationTokenCreate {
                 user_id,
                 object_type,
@@ -2568,6 +2683,8 @@ pub struct UserFields<'a> {
     pub desktop_notifications_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub notify_forum_replies: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub message_email_forwarding: Maybe<String>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub avatar: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
@@ -3718,5 +3835,57 @@ mod tests {
         assert_eq!(raw.user_id, Some(99));
         assert_eq!(raw.extra_id_1, Some(100));
         assert_eq!(raw.extra_id_2, Some(35));
+    }
+
+    #[test]
+    fn extracts_forum_post_lock_and_message_warrant_events() {
+        let raw = extract(AuditEvent::ForumPostLockCreate {
+            user_id: 90,
+            site_id: 91,
+            forum_post_id: 92,
+            forum_post_lock_id: 93,
+            lock_type: "staff_only".to_owned(),
+        });
+        assert_event_type(&raw, "forum_post_lock.create");
+        assert_eq!(raw.extra_id_1, Some(92));
+        assert_eq!(raw.extra_id_2, Some(93));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("staff_only"));
+
+        let raw = extract(AuditEvent::ForumPostLockRemove {
+            user_id: 90,
+            site_id: 91,
+            forum_post_id: 92,
+            forum_post_lock_id: 93,
+            lock_type: "moderator_only".to_owned(),
+        });
+        assert_event_type(&raw, "forum_post_lock.remove");
+        assert_eq!(raw.extra_string_1.as_deref(), Some("moderator_only"));
+
+        let raw = extract(AuditEvent::MessageWarrantCreate {
+            user_id: 1,
+            message_warrant_id: 10,
+            disciplinary_item_id: Some(44),
+            disciplinary_reference: "CASE-44",
+        });
+        assert_event_type(&raw, "message_warrant.create");
+        assert_eq!(raw.extra_id_1, Some(10));
+        assert_eq!(raw.extra_id_2, Some(44));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("CASE-44"));
+
+        let raw = extract(AuditEvent::MessageWarrantExecute {
+            user_id: 1,
+            message_warrant_id: 10,
+            matched_message_count: 3,
+        });
+        assert_event_type(&raw, "message_warrant.execute");
+        assert_eq!(raw.extra_id_1, Some(10));
+        assert_eq!(raw.extra_number, Some(3));
+
+        let raw = extract(AuditEvent::MessageWarrantRevoke {
+            user_id: 1,
+            message_warrant_id: 10,
+        });
+        assert_event_type(&raw, "message_warrant.revoke");
+        assert_eq!(raw.extra_id_1, Some(10));
     }
 }

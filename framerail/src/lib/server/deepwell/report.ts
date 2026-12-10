@@ -57,3 +57,34 @@ export async function reportUserFlagRetract(
     requestContext
   )
 }
+
+export interface MessageReportFlagOutput {
+  flagged: boolean
+}
+
+export interface MessageReportFlagRetractOutput {
+  retracted: boolean
+}
+
+export async function reportMessageFlagGet(
+  recordId: string,
+  requestContext: RequestContext = {}
+): Promise<MessageReportFlagOutput> {
+  return client.request(
+    "report_message_flag_get",
+    { record_id: recordId },
+    requestContext
+  )
+}
+
+export async function reportMessageFlagRetract(
+  recordId: string,
+  ipAddress: string,
+  requestContext: RequestContext = {}
+): Promise<MessageReportFlagRetractOutput> {
+  return client.request(
+    "report_message_flag_retract",
+    { record_id: recordId, ip_address: ipAddress },
+    requestContext
+  )
+}

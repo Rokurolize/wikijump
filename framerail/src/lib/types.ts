@@ -141,6 +141,7 @@ export interface UserModel {
   no_redirect?: boolean
   desktop_notifications_enabled?: boolean
   notify_forum_replies?: boolean
+  message_email_forwarding?: "disabled" | "all" | "direct_only"
   avatar_s3_hash: Nullable<number[]>
   forum_signature: Nullable<string>
   real_name: Nullable<string>

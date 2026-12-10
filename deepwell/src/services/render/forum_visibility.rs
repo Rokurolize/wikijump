@@ -187,6 +187,24 @@ impl<'a, 'ctx> ForumPageVisibility<'a, 'ctx> {
         })
     }
 
+    pub(super) async fn forum_post_is_deletable(&self, site_id: i64) -> Result<bool> {
+        let Some(viewer_user_id) = self.viewer_user_id else {
+            return Ok(false);
+        };
+        PermissionService::check_user_can_access_admin(
+            self.ctx,
+            Some(viewer_user_id),
+            site_id,
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to check forum post delete permission",
+                ErrorType::Render,
+            )
+        })
+    }
+
     // DIVERGENCE (forum post #3869): the render path loads all candidate threads
     // in one query, while compat_query checks each post's thread and page in a loop.
     // Pin only: unifying waits on live Wikidot evidence.

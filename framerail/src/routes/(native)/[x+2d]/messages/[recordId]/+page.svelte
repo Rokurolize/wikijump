@@ -2,7 +2,7 @@
   import { resolve } from "$app/paths"
   import type { PageProps } from "./$types"
 
-  let { data }: PageProps = $props()
+  let { data, form }: PageProps = $props()
 </script>
 
 <div id="page-content">
@@ -56,5 +56,27 @@
         {data.internationalization?.["private-messages.reply"]}
       </a>
     </p>
+    {#if data.message.flag_inbox}
+      <section class="private-message-report">
+        {#if form?.reported}
+          <p class="private-message-report-status">Message reported to administration.</p>
+        {:else}
+          <form method="POST" action="?/reportMessage">
+            <label for="report-reason">Report reason</label>
+            <select id="report-reason" name="reason">
+              <option value="abusive">Abusive or harassing</option>
+              <option value="spam">Spam</option>
+              <option value="other">Other</option>
+            </select>
+            <label for="report-body">Details (optional)</label>
+            <textarea id="report-body" name="body" rows="3" maxlength="2000"></textarea>
+            {#if form?.reportError}
+              <p class="error-block">{form.reportError}</p>
+            {/if}
+            <button type="submit">Report message</button>
+          </form>
+        {/if}
+      </section>
+    {/if}
   {/if}
 </div>

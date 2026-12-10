@@ -19,7 +19,8 @@
  */
 
 use super::structs::{
-    CreateForumCategoryLockInput, CreateForumGroupLockInput, ForumTierLockStatus,
+    CreateForumCategoryLockInput, CreateForumGroupLockInput, CreateForumPostLockInput,
+    ForumPostLockType, ForumTierLockStatus,
 };
 use crate::constants::SYSTEM_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
@@ -31,12 +32,37 @@ use crate::models::forum_group::Entity as ForumGroup;
 use crate::models::forum_group_lock::{
     self, Entity as ForumGroupLock, Model as ForumGroupLockModel,
 };
+use crate::models::forum_post::{self, Entity as ForumPost};
+use crate::models::forum_post_lock::{
+    self, Entity as ForumPostLock, Model as ForumPostLockModel,
+};
 use crate::services::PermissionService;
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
+use crate::services::role::{
+    GetUserRolesInput, RoleService, normalize_role_name_for_reservation,
+};
 use crate::utils::now;
 use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
 use std::net::IpAddr;
+use std::str::FromStr;
+
+const MAX_POST_LOCK_ANCESTOR_DEPTH: usize = 64;
+
+pub(crate) fn post_lock_permits_actor(
+    lock_type: ForumPostLockType,
+    is_system_user: bool,
+    is_moderator: bool,
+    is_staff: bool,
+) -> bool {
+    if is_system_user || is_moderator {
+        return true;
+    }
+    match lock_type {
+        ForumPostLockType::StaffOnly => is_staff,
+        ForumPostLockType::ModeratorOnly => false,
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ForumLockService;
@@ -441,5 +467,353 @@ impl ForumLockService {
         } else {
             Ok(None)
         }
+    }
+
+    async fn user_has_staff_role(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+    ) -> Result<bool> {
+        let roles = RoleService::get_all_roles_for_user_and_site(
+            ctx,
+            GetUserRolesInput {
+                site_id,
+                user_id: Some(user_id),
+                page_reference: None,
+            },
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to check staff role for forum post lock",
+                ErrorType::Permission,
+            )
+        })?;
+        Ok(roles.iter().any(|role| {
+            !role.is_virtual && normalize_role_name_for_reservation(&role.name) == "staff"
+        }))
+    }
+
+    async fn can_satisfy_post_lock(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+        lock_type: ForumPostLockType,
+    ) -> Result<bool> {
+        if user_id == SYSTEM_USER_ID {
+            return Ok(true);
+        }
+        let is_moderator = Self::can_bypass_forum_lock(ctx, site_id, user_id).await?;
+        if is_moderator {
+            return Ok(true);
+        }
+        let is_staff = match lock_type {
+            ForumPostLockType::StaffOnly => {
+                Self::user_has_staff_role(ctx, site_id, user_id).await?
+            }
+            ForumPostLockType::ModeratorOnly => false,
+        };
+        Ok(post_lock_permits_actor(
+            lock_type,
+            false,
+            is_moderator,
+            is_staff,
+        ))
+    }
+
+    pub async fn active_post_lock(
+        ctx: &ServiceContext<'_>,
+        forum_post_id: i64,
+    ) -> Result<Option<ForumPostLockModel>> {
+        let txn = ctx.transaction();
+        let lock = ForumPostLock::find()
+            .filter(
+                Condition::all()
+                    .add(forum_post_lock::Column::ForumPostId.eq(forum_post_id))
+                    .add(forum_post_lock::Column::DeletedAt.is_null())
+                    .add(
+                        Condition::any()
+                            .add(forum_post_lock::Column::ExpiresAt.gt(now()))
+                            .add(forum_post_lock::Column::ExpiresAt.is_null()),
+                    ),
+            )
+            .one(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "failed to fetch active forum post lock for post ID {}",
+                        forum_post_id
+                    ),
+                    ErrorType::ForumPost,
+                )
+            })?;
+        Ok(lock)
+    }
+
+    /// Check whether replying to `parent_post_id` is permitted considering active
+    /// locks on the post itself and any cascading locks on its ancestor chain.
+    pub async fn check_post_reply_allowed(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        parent_post_id: i64,
+        user_id: i64,
+    ) -> Result<ForumTierLockStatus> {
+        let mut current_post_id = Some(parent_post_id);
+        let mut depth = 0usize;
+        let mut checking_direct_parent = true;
+
+        while let Some(post_id) = current_post_id {
+            if depth >= MAX_POST_LOCK_ANCESTOR_DEPTH {
+                break;
+            }
+            depth += 1;
+
+            if let Some(lock) = Self::active_post_lock(ctx, post_id).await?
+                && (checking_direct_parent || lock.cascading)
+            {
+                let lock_type = ForumPostLockType::from_str(&lock.lock_type)
+                    .unwrap_or(ForumPostLockType::ModeratorOnly);
+                let allowed =
+                    Self::can_satisfy_post_lock(ctx, site_id, user_id, lock_type).await?;
+                if !allowed {
+                    return Ok(ForumTierLockStatus {
+                        locked: true,
+                        can_post: false,
+                    });
+                }
+            }
+
+            let post = ForumPost::find_by_id(post_id)
+                .filter(forum_post::Column::DeletedAt.is_null())
+                .one(ctx.transaction())
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        format!(
+                            "failed to load forum post ID {post_id} while checking locks"
+                        ),
+                        ErrorType::ForumPost,
+                    )
+                })?;
+            current_post_id = post.and_then(|p| p.parent_post_id);
+            checking_direct_parent = false;
+        }
+
+        Ok(ForumTierLockStatus::unlocked())
+    }
+
+    pub async fn lock_post(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+        forum_post_id: i64,
+        input: CreateForumPostLockInput,
+        ip_address: IpAddr,
+    ) -> Result<ForumPostLockModel> {
+        let txn = ctx.transaction();
+        let make_error = || {
+            Error::new(
+                format!("failed to lock forum post ID {forum_post_id}"),
+                ErrorType::ForumPost,
+            )
+        };
+        let post = ForumPost::find_by_id(forum_post_id)
+            .filter(forum_post::Column::DeletedAt.is_null())
+            .one(txn)
+            .await
+            .or_raise(make_error)?
+            .ok_or_else(|| Error::new("forum post not found", ErrorType::ForumPost))?;
+        if post.site_id != site_id {
+            bail!(Error::new(
+                "forum post does not belong to site",
+                ErrorType::ForumPost
+            ));
+        }
+        if !Self::can_satisfy_post_lock(ctx, site_id, user_id, input.lock_type).await? {
+            bail!(Error::new("permission denied", ErrorType::PermissionDenied));
+        }
+        if let Some(existing) = Self::active_post_lock(ctx, forum_post_id).await? {
+            let existing_type = ForumPostLockType::from_str(&existing.lock_type)
+                .unwrap_or(ForumPostLockType::ModeratorOnly);
+            if !Self::can_satisfy_post_lock(ctx, site_id, user_id, existing_type).await? {
+                bail!(Error::new("permission denied", ErrorType::PermissionDenied));
+            }
+            let mut am: forum_post_lock::ActiveModel = existing.clone().into();
+            am.deleted_at = Set(Some(now()));
+            am.updated_at = Set(Some(now()));
+            am.update(txn).await.or_raise(make_error)?;
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::ForumPostLockRemove {
+                    user_id,
+                    site_id,
+                    forum_post_id,
+                    forum_post_lock_id: existing.forum_post_lock_id,
+                    lock_type: existing.lock_type,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+        }
+        let lock_type = input.lock_type.to_string();
+        let model = forum_post_lock::ActiveModel {
+            forum_post_id: Set(forum_post_id),
+            user_id: Set(user_id),
+            reason: Set(input.reason),
+            lock_type: Set(lock_type.clone()),
+            expires_at: Set(input.expires_at),
+            cascading: Set(input.cascading),
+            created_at: Set(now()),
+            ..Default::default()
+        };
+        let lock = model.insert(txn).await.or_raise(make_error)?;
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::ForumPostLockCreate {
+                user_id,
+                site_id,
+                forum_post_id,
+                forum_post_lock_id: lock.forum_post_lock_id,
+                lock_type,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+        Ok(lock)
+    }
+
+    pub async fn unlock_post(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+        forum_post_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<Option<ForumPostLockModel>> {
+        let txn = ctx.transaction();
+        let make_error = || {
+            Error::new(
+                format!("failed to unlock forum post ID {forum_post_id}"),
+                ErrorType::ForumPost,
+            )
+        };
+        let post = ForumPost::find_by_id(forum_post_id)
+            .filter(forum_post::Column::DeletedAt.is_null())
+            .one(txn)
+            .await
+            .or_raise(make_error)?
+            .ok_or_else(|| Error::new("forum post not found", ErrorType::ForumPost))?;
+        if post.site_id != site_id {
+            bail!(Error::new(
+                "forum post does not belong to site",
+                ErrorType::ForumPost
+            ));
+        }
+        if let Some(existing) = Self::active_post_lock(ctx, forum_post_id).await? {
+            let existing_type = ForumPostLockType::from_str(&existing.lock_type)
+                .unwrap_or(ForumPostLockType::ModeratorOnly);
+            if !Self::can_satisfy_post_lock(ctx, site_id, user_id, existing_type).await? {
+                bail!(Error::new("permission denied", ErrorType::PermissionDenied));
+            }
+            let mut am: forum_post_lock::ActiveModel = existing.clone().into();
+            am.deleted_at = Set(Some(now()));
+            am.updated_at = Set(Some(now()));
+            let updated = am.update(txn).await.or_raise(make_error)?;
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::ForumPostLockRemove {
+                    user_id,
+                    site_id,
+                    forum_post_id,
+                    forum_post_lock_id: existing.forum_post_lock_id,
+                    lock_type: existing.lock_type,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+            Ok(Some(updated))
+        } else {
+            if !Self::can_satisfy_post_lock(
+                ctx,
+                site_id,
+                user_id,
+                ForumPostLockType::StaffOnly,
+            )
+            .await?
+            {
+                bail!(Error::new("permission denied", ErrorType::PermissionDenied));
+            }
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ForumPostLockType, post_lock_permits_actor};
+    use std::str::FromStr;
+
+    #[test]
+    fn forum_post_lock_type_distinguishes_staff_only_and_moderator_only() {
+        assert_eq!(
+            ForumPostLockType::from_str("staff_only"),
+            Ok(ForumPostLockType::StaffOnly)
+        );
+        assert_eq!(
+            ForumPostLockType::from_str("moderator_only"),
+            Ok(ForumPostLockType::ModeratorOnly)
+        );
+        assert!(ForumPostLockType::from_str("everyone").is_err());
+
+        // Regular member is blocked by both lock types.
+        assert!(!post_lock_permits_actor(
+            ForumPostLockType::StaffOnly,
+            false,
+            false,
+            false
+        ));
+        assert!(!post_lock_permits_actor(
+            ForumPostLockType::ModeratorOnly,
+            false,
+            false,
+            false
+        ));
+
+        // Staff-only member can bypass StaffOnly, but NOT ModeratorOnly.
+        assert!(post_lock_permits_actor(
+            ForumPostLockType::StaffOnly,
+            false,
+            false,
+            true
+        ));
+        assert!(!post_lock_permits_actor(
+            ForumPostLockType::ModeratorOnly,
+            false,
+            false,
+            true
+        ));
+
+        // Moderator/admin and system user can bypass both.
+        assert!(post_lock_permits_actor(
+            ForumPostLockType::StaffOnly,
+            false,
+            true,
+            false
+        ));
+        assert!(post_lock_permits_actor(
+            ForumPostLockType::ModeratorOnly,
+            false,
+            true,
+            false
+        ));
+        assert!(post_lock_permits_actor(
+            ForumPostLockType::ModeratorOnly,
+            true,
+            false,
+            false
+        ));
     }
 }

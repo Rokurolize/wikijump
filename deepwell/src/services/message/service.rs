@@ -37,6 +37,7 @@ use crate::models::message_record::{
     self, Entity as MessageRecord, Model as MessageRecordModel,
 };
 use crate::services::ServiceContext;
+use crate::services::email::{EmailSender, EmailService, SendEmail};
 use crate::services::filter::{
     FilterClass, FilterFlag, FilterService, FilterSummary, FilterType,
     normalize_substring_text,
@@ -47,6 +48,7 @@ use crate::services::render::{RenderOutput, RenderService};
 use crate::services::role::{
     GetUserRolesInput, RoleService, normalize_role_name_for_reservation,
 };
+use crate::services::user::MessageEmailForwarding;
 use crate::services::user::User;
 use crate::services::{
     AuthenticationAttemptService, RelationService, TextService, UserService,
@@ -69,6 +71,7 @@ use sea_orm::{
 };
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::str::FromStr;
 
 const MESSAGE_REVIEW_EXCERPT_CHARS: usize = 240;
 // Live Wikidot send caps were not measured; these house fallback values mirror contact requests.
@@ -965,10 +968,82 @@ impl MessageService {
         .await
         .or_raise(make_error)?;
 
+        Self::forward_messages_to_email(
+            ctx,
+            &sender_user.name,
+            &record_model,
+            &wikitext,
+            &recipients,
+            &added_user_ids,
+        )
+        .await;
+
         Ok(SendMessageOutput {
             message: record_model,
             content_flags,
         })
+    }
+
+    async fn forward_messages_to_email(
+        ctx: &ServiceContext<'_>,
+        sender_name: &str,
+        record: &MessageRecordModel,
+        wikitext: &str,
+        recipients: &DraftRecipients,
+        delivered_user_ids: &[i64],
+    ) {
+        let compiled_html = TextService::get(ctx, &record.compiled_hash).await.ok();
+        let email_subject = format!(
+            "[Wikijump] Direct message from {}: {}",
+            sender_name, record.subject
+        );
+        let email_text = format!(
+            "You received a direct message from {sender_name}.\n\nSubject: {}\n\n{wikitext}",
+            record.subject
+        );
+
+        for &recipient_user_id in delivered_user_ids {
+            let recipient_type = if recipients.regular.contains(&recipient_user_id) {
+                MessageRecipientType::Regular
+            } else if recipients.carbon_copy.contains(&recipient_user_id) {
+                MessageRecipientType::Cc
+            } else {
+                MessageRecipientType::Bcc
+            };
+
+            let Ok(Some(User::Wikijump(recipient))) =
+                UserService::get_optional(ctx, Reference::Id(recipient_user_id)).await
+            else {
+                continue;
+            };
+            if recipient.deleted_at.is_some() || recipient.email.trim().is_empty() {
+                continue;
+            }
+            let forwarding =
+                MessageEmailForwarding::from_str(&recipient.message_email_forwarding)
+                    .unwrap_or_default();
+            if !forwarding.should_forward_message(recipient_type) {
+                continue;
+            }
+
+            if let Err(err) = EmailService::send(
+                ctx,
+                SendEmail {
+                    sender: EmailSender::Notification,
+                    recipient: &recipient.email,
+                    subject: &email_subject,
+                    text_body: &email_text,
+                    html_body: compiled_html.as_deref(),
+                },
+            )
+            .await
+            {
+                warn!(
+                    "Failed to forward direct message {} to email for user ID {}: {:?}",
+                    record.external_id, recipient_user_id, err
+                );
+            }
+        }
     }
 
     pub async fn get_message_optional(

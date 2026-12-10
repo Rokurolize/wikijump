@@ -66,6 +66,7 @@ pub(super) async fn load(
     let can_post = visibility
         .forum_category_is_postable(site_id, forum_category_id)
         .await?;
+    let can_delete_posts = visibility.forum_post_is_deletable(site_id).await?;
     let max_nest_level =
         SettingsService::get_forum_max_nest_level(ctx, site_id, Some(forum_category_id))
             .await?;
@@ -86,6 +87,7 @@ pub(super) async fn load(
             root_count,
             order,
             can_post,
+            can_delete_posts,
             hide_form,
             max_nest_level,
         ),
@@ -287,12 +289,14 @@ fn build_comment_nodes(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_comments(
     thread_id: i64,
     comments: &[ForumCommentNode],
     root_count: u64,
     order: ForumCommentsOrder,
     can_post: bool,
+    can_delete_posts: bool,
     hide_form: bool,
     max_nest_level: i16,
 ) -> String {
@@ -337,9 +341,14 @@ fn render_comments(
         "<div style=\"display:none\" id=\"post-options-template\">",
         "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPermalink(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Permanent Link</a> ",
         "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPostSource(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">View source</a> ",
-        "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.editPost(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Edit</a> ",
-        "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.deletePost(event,'%POST_ID%')\" class=\"btn btn-danger btn-small btn-sm\">Delete</a></div>",
+        "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.editPost(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Edit</a>",
     ));
+    if can_delete_posts {
+        output.push_str(
+            " <a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.deletePost(event,'%POST_ID%')\" class=\"btn btn-danger btn-small btn-sm\">Delete</a>",
+        );
+    }
+    output.push_str("</div>");
     output
 }
 
@@ -531,5 +540,36 @@ mod tests {
             push_pager(&mut output, 1, page_count);
             assert_eq!(output, "");
         }
+    }
+
+    #[test]
+    fn comments_post_options_hides_delete_button_without_permission() {
+        use super::{ForumCommentsOrder, render_comments};
+        let without_delete = render_comments(
+            100,
+            &[],
+            0,
+            ForumCommentsOrder::Forward,
+            true,
+            false,
+            true,
+            5,
+        );
+        assert!(!without_delete.contains("deletePost("));
+        assert!(!without_delete.contains(">Delete</a>"));
+        assert!(without_delete.contains("editPost("));
+
+        let with_delete = render_comments(
+            100,
+            &[],
+            0,
+            ForumCommentsOrder::Forward,
+            true,
+            true,
+            true,
+            5,
+        );
+        assert!(with_delete.contains("deletePost("));
+        assert!(with_delete.contains(">Delete</a>"));
     }
 }
