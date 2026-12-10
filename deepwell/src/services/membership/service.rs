@@ -50,6 +50,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 const EMAIL_INVITATION_TOKEN_HEX_LENGTH: usize = 20;
+pub const MAX_MEMBERSHIP_APPLICATION_COMMENT_CHARS: usize = 2_000;
+pub const MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS: usize = 2_000;
 
 #[derive(Debug, FromQueryResult)]
 struct EmailInvitationRow {
@@ -761,6 +763,38 @@ WHERE invitation_id = $1 AND accepted = FALSE
         Ok(MembershipPasswordOutcome::Joined)
     }
 
+    pub fn validate_application_comment(comment: &str) -> Result<Option<&str>> {
+        let trimmed = comment.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let char_count = trimmed.chars().count();
+        if char_count > MAX_MEMBERSHIP_APPLICATION_COMMENT_CHARS {
+            return Err(Error::new(
+                format!(
+                    "membership application comment is {char_count} characters, which exceeds the maximum of {MAX_MEMBERSHIP_APPLICATION_COMMENT_CHARS} characters"
+                ),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        Ok(Some(trimmed))
+    }
+
+    pub fn validate_application_reply(reply: &str) -> Result<&str> {
+        let char_count = reply.chars().count();
+        if char_count > MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS {
+            return Err(Error::new(
+                format!(
+                    "membership application reply is {char_count} characters, which exceeds the maximum of {MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS} characters"
+                ),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        Ok(reply)
+    }
+
     pub async fn submit_application(
         ctx: &ServiceContext<'_>,
         input: SubmitMembershipApplication,
@@ -800,10 +834,9 @@ WHERE invitation_id = $1 AND accepted = FALSE
         {
             return Err(Self::denied().into());
         }
-        let comment = input.comment.trim();
-        if comment.is_empty() {
+        let Some(comment) = Self::validate_application_comment(&input.comment)? else {
             return Ok(MembershipApplicationOutcome::NoText);
-        }
+        };
         match Self::current_application_status(ctx, site_id, actor_user_id).await? {
             Some(MembershipApplicationStatus::Pending)
             | Some(MembershipApplicationStatus::Accepted) => {
@@ -833,6 +866,7 @@ WHERE invitation_id = $1 AND accepted = FALSE
         input: ReviewMembershipApplication,
         reviewer_user_id: i64,
     ) -> Result<MembershipApplicationStatus> {
+        let reply = Self::validate_application_reply(&input.reply)?;
         let reference = RelationReference::Relationship {
             relation_type: RelationType::SiteApplication,
             dest: RelationObject::Site(input.site_id),
@@ -898,7 +932,7 @@ WHERE invitation_id = $1 AND accepted = FALSE
             &MembershipApplicationData {
                 status,
                 comment: current.comment,
-                reply: Some(input.reply),
+                reply: Some(reply.to_owned()),
             },
         )
         .await?;
@@ -1397,5 +1431,84 @@ mod tests {
                 expected,
             );
         }
+    }
+
+    #[test]
+    fn application_comment_validation_enforces_character_limit() {
+        assert_eq!(
+            MembershipService::validate_application_comment("")
+                .expect("empty comment should return None"),
+            None
+        );
+        assert_eq!(
+            MembershipService::validate_application_comment("  \n\t  ")
+                .expect("whitespace-only comment should return None"),
+            None
+        );
+
+        let exact_ascii = "a".repeat(MAX_MEMBERSHIP_APPLICATION_COMMENT_CHARS);
+        assert_eq!(
+            MembershipService::validate_application_comment(&exact_ascii)
+                .expect("comment at exact character limit should pass"),
+            Some(exact_ascii.as_str())
+        );
+
+        let padded_exact = format!("  {exact_ascii}\n");
+        assert_eq!(
+            MembershipService::validate_application_comment(&padded_exact)
+                .expect("trimmed comment at exact character limit should pass"),
+            Some(exact_ascii.as_str())
+        );
+
+        let exact_multibyte = "\u{3042}".repeat(MAX_MEMBERSHIP_APPLICATION_COMMENT_CHARS);
+        assert_eq!(
+            MembershipService::validate_application_comment(&exact_multibyte)
+                .expect("multibyte comment at exact character limit should pass"),
+            Some(exact_multibyte.as_str())
+        );
+
+        let over_ascii = "a".repeat(MAX_MEMBERSHIP_APPLICATION_COMMENT_CHARS + 1);
+        let err = MembershipService::validate_application_comment(&over_ascii)
+            .expect_err("comment over ASCII character limit should fail");
+        assert_eq!(err.error_type, ErrorType::BadRequest);
+
+        let over_multibyte =
+            "\u{3042}".repeat(MAX_MEMBERSHIP_APPLICATION_COMMENT_CHARS + 1);
+        let err = MembershipService::validate_application_comment(&over_multibyte)
+            .expect_err("comment over multibyte character limit should fail");
+        assert_eq!(err.error_type, ErrorType::BadRequest);
+
+        let oversized_300kb = "x".repeat(300 * 1024);
+        let err = MembershipService::validate_application_comment(&oversized_300kb)
+            .expect_err("300KB application body should be rejected");
+        assert_eq!(err.error_type, ErrorType::BadRequest);
+    }
+
+    #[test]
+    fn application_reply_validation_enforces_character_limit() {
+        assert_eq!(
+            MembershipService::validate_application_reply("")
+                .expect("empty reply should pass"),
+            ""
+        );
+
+        let exact_ascii = "r".repeat(MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS);
+        assert_eq!(
+            MembershipService::validate_application_reply(&exact_ascii)
+                .expect("reply at exact limit should pass"),
+            exact_ascii.as_str()
+        );
+
+        let exact_multibyte = "\u{3044}".repeat(MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS);
+        assert_eq!(
+            MembershipService::validate_application_reply(&exact_multibyte)
+                .expect("multibyte reply at exact limit should pass"),
+            exact_multibyte.as_str()
+        );
+
+        let over_limit = "r".repeat(MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS + 1);
+        let err = MembershipService::validate_application_reply(&over_limit)
+            .expect_err("reply over limit should fail");
+        assert_eq!(err.error_type, ErrorType::BadRequest);
     }
 }
