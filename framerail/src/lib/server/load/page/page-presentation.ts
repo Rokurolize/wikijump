@@ -75,6 +75,9 @@ const foundPageTranslateKeys = (
     "parents": {},
     "options": {},
     "confirm": {},
+    "share": {},
+    "share.copied": {},
+    "share.failed": {},
     "wiki-page-revision": {
       revision: response.data.page_revision.revision_number
     },
