@@ -82,6 +82,11 @@ test("format grammar covers names, padding, escapes and relative time", () => {
   assert.equal(formatOdateTimestamp(1454705501, "%_d", 1454705501, 0), " 5")
   assert.equal(formatOdateTimestamp(1454705501, "%-m", 1454705501, 0), "2")
   assert.equal(formatOdateTimestamp(TIMESTAMP, "%O", TIMESTAMP + 90, 0), "1 minute")
+  assert.equal(formatOdateTimestamp(TIMESTAMP, "%u", TIMESTAMP, 0), String(TIMESTAMP))
+  assert.equal(
+    formatOdateTimestamp(TIMESTAMP, "ts=%u", TIMESTAMP, 540),
+    `ts=${TIMESTAMP}`
+  )
   assert.equal(formatOdateTimestamp(TIMESTAMP, "%Z", TIMESTAMP, 540), null)
   assert.equal(formatOdateTimestamp(TIMESTAMP, "%z", TIMESTAMP, 330), null)
 })

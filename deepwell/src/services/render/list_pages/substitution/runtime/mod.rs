@@ -17,13 +17,13 @@ use self::value_safety::{
 };
 use super::super::presentation::render_list_pages_updated_by_linked;
 use super::{
-    BTreeMap, BTreeSet, CompatHtmlFragments, CompatTextFragments, Cow, FoundPageRow,
-    LISTPAGES_VARIABLE_REGEX, ListPagesContentGeometry, ListPagesDataFormDefinition,
-    ListPagesGeneratedSlot, ListPagesParentDisplay, ListPagesRuntimeDisplay,
-    ListPagesRuntimeTextRange, ListPagesSnapshotDisplay, RenderService,
-    WikidotCompatLinkTitleMap, WikidotUserDisplay, collect_list_pages_html_body_ranges,
-    collect_list_pages_html_escape_ranges, escape_html_text,
-    format_list_pages_created_at, format_list_pages_rating, ftml,
+    BTreeMap, BTreeSet, CompatHtmlFragments, CompatTextFragments, ContentSectionSelector,
+    Cow, FoundPageRow, LISTPAGES_VARIABLE_REGEX, ListPagesContentGeometry,
+    ListPagesDataFormDefinition, ListPagesGeneratedSlot, ListPagesParentDisplay,
+    ListPagesRuntimeDisplay, ListPagesRuntimeTextRange, ListPagesSnapshotDisplay,
+    RenderService, WikidotCompatLinkTitleMap, WikidotUserDisplay,
+    collect_list_pages_html_body_ranges, collect_list_pages_html_escape_ranges,
+    escape_html_text, format_list_pages_created_at, format_list_pages_rating, ftml,
     is_list_pages_hidden_tag, is_list_pages_visible_tag,
     list_pages_content_occurrence_is_block, list_pages_created_by_slug,
     list_pages_first_paragraph, list_pages_plain_text, list_pages_preview,
@@ -40,7 +40,8 @@ use super::{
     render_list_pages_wikidot_user, sanitize_list_pages_title,
     substitute_list_pages_form_data, substitute_list_pages_form_hint,
     substitute_list_pages_form_label, substitute_list_pages_form_raw,
-    wikidot_content_section, wikidot_empty_imported_title_label,
+    wikidot_content_section, wikidot_content_section_by_selector,
+    wikidot_empty_imported_title_label,
 };
 #[cfg(test)]
 use super::{
@@ -63,7 +64,7 @@ pub(in crate::services::render) struct ListPagesSubstitutionContext<'a> {
     pub(in crate::services::render) page_wikitext: Option<&'a str>,
     pub(in crate::services::render) content_geometry: ListPagesContentGeometry,
     pub(in crate::services::render) page_block_content:
-        Option<&'a BTreeMap<Option<usize>, String>>,
+        Option<&'a BTreeMap<Option<ContentSectionSelector>, String>>,
     pub(in crate::services::render) page_rendered_content: Option<&'a str>,
     pub(in crate::services::render) page_rendered_summary: Option<&'a str>,
     pub(in crate::services::render) page_rendered_summary_is_block: bool,
@@ -809,7 +810,7 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                     // (LISTPAGES-DEEP D7, #3774/#3803).
                     let section = captures
                         .name("argument")
-                        .and_then(|matched| matched.as_str().parse().ok());
+                        .and_then(|matched| ContentSectionSelector::parse(matched.as_str()));
                     let block_html = context
                         .page_block_content
                         .filter(|_| {
@@ -817,7 +818,7 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                                 template,
                                 matched.start(),
                                 &captures["name"].to_ascii_lowercase(),
-                                section,
+                                section.as_ref(),
                                 &context.content_geometry,
                             )
                         })
@@ -832,7 +833,10 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                         context
                             .page_wikitext
                             .map(|wikitext| {
-                                let content = wikidot_content_section(wikitext, section);
+                                let content = wikidot_content_section_by_selector(
+                                    wikitext,
+                                    section.as_ref(),
+                                );
                                 if let Some(bytes) = raw_content_bytes.as_deref_mut() {
                                     *bytes += content.len();
                                 }

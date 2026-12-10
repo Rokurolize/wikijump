@@ -124,7 +124,9 @@ use super::super::service::{
     MAX_LISTPAGES_RENDER_SCAN_ROWS, RenderService, format_list_pages_rating,
     native_numbered_list_content,
 };
-use super::content_sections::wikidot_content_section;
+use super::content_sections::{
+    ContentSectionSelector, wikidot_content_section, wikidot_content_section_by_selector,
+};
 use super::data_forms::{
     ListPagesDataFormDefinition, substitute_list_pages_form_data,
     substitute_list_pages_form_hint, substitute_list_pages_form_label,
@@ -210,6 +212,7 @@ pub(in crate::services::render) struct ListPagesArguments {
     pub(in crate::services::render) link_to: Vec<Cow<'static, str>>,
     pub(in crate::services::render) unsupported_score_filter: bool,
     pub(in crate::services::render) unsupported_count_pages_filter: bool,
+    pub(in crate::services::render) sites: Vec<Cow<'static, str>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -400,6 +403,7 @@ pub(in crate::services::render) fn parse_list_pages_arguments_with_url(
     let mut votes_equals_current_page = false;
     let mut canonical_name_selector = None;
     let mut alias_name_selector = None;
+    let mut sites: Vec<Cow<'static, str>> = Vec::new();
     let mut data_form_fields = Vec::new();
     let mut prepend_line = None;
     let mut append_line = None;
@@ -1105,6 +1109,18 @@ pub(in crate::services::render) fn parse_list_pages_arguments_with_url(
                     _ => {}
                 }
             }
+            "site" | "sites" => {
+                unsupported_count_pages_filter = true;
+                sites.clear();
+                for token in split_list_pages_values(value) {
+                    let normalized = token.trim().to_ascii_lowercase();
+                    if !normalized.is_empty()
+                        && !sites.iter().any(|existing| existing.as_ref() == normalized)
+                    {
+                        sites.push(Cow::Owned(normalized));
+                    }
+                }
+            }
             "skipcurrent" | "skip_current" => {
                 if raw_key != "skipCurrent" || !double_quoted_assignment {
                     continue;
@@ -1486,5 +1502,6 @@ pub(in crate::services::render) fn parse_list_pages_arguments_with_url(
         link_to,
         unsupported_score_filter,
         unsupported_count_pages_filter,
+        sites,
     })
 }

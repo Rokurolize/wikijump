@@ -1177,7 +1177,7 @@ impl RenderService {
             tabs.push((title, current_body));
         }
 
-        if tabs.is_empty() || !prelude.trim().is_empty() {
+        if !prelude.trim().is_empty() {
             return None;
         }
 

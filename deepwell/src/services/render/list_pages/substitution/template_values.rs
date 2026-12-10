@@ -17,6 +17,7 @@ use crate::services::render::service::{
 };
 use std::collections::BTreeSet;
 
+use super::super::content_sections::ContentSectionSelector;
 use super::super::template::{
     LISTPAGES_VARIABLE_REGEX, list_pages_variable_capture_has_unknown_name,
     list_pages_variable_capture_is_valid,
@@ -189,7 +190,7 @@ pub(in crate::services::render) fn list_pages_content_occurrence_is_block(
     template: &str,
     start: usize,
     name: &str,
-    section: Option<usize>,
+    section: Option<&ContentSectionSelector>,
     geometry: &ListPagesContentGeometry,
 ) -> bool {
     if name != "content" {
@@ -203,7 +204,7 @@ pub(in crate::services::render) fn list_pages_content_occurrence_is_block(
     let line_prefix = template[..start].rsplit('\n').next().unwrap_or_default();
     if line_prefix.trim().is_empty() {
         return match section {
-            Some(1) => geometry.fullname_selection,
+            Some(ContentSectionSelector::Index(1)) => geometry.fullname_selection,
             _ => true,
         };
     }
@@ -230,7 +231,7 @@ pub(in crate::services::render) fn list_pages_content_occurrence_is_block(
 pub(in crate::services::render) fn list_pages_content_block_sections(
     body: &str,
     mut geometry: ListPagesContentGeometry,
-) -> BTreeSet<Option<usize>> {
+) -> BTreeSet<Option<ContentSectionSelector>> {
     let (has_section_variable, has_non_content_variable) =
         list_pages_content_body_traits(body);
     geometry.body_has_section_variable = has_section_variable;
@@ -246,12 +247,12 @@ pub(in crate::services::render) fn list_pages_content_block_sections(
         };
         let section = captures
             .name("argument")
-            .and_then(|argument| argument.as_str().parse().ok());
+            .and_then(|argument| ContentSectionSelector::parse(argument.as_str()));
         if list_pages_content_occurrence_is_block(
             body,
             matched.start(),
             &name,
-            section,
+            section.as_ref(),
             &geometry,
         ) {
             sections.insert(section);

@@ -22,6 +22,7 @@ import { resolveCookieSessionToken } from "$lib/server/auth/get-session"
 import { storeRequestContext } from "$lib/server/request-context"
 import { loadSiteInfo } from "$lib/server/load/site-info"
 import { applyStaticSecurityHeaders } from "$lib/server/security-headers"
+import { canonicalizeRequestUrl } from "$lib/server/url-hygiene"
 import {
   injectWikidotRequestInfo,
   requestHostFromRequest
@@ -155,6 +156,16 @@ export const handle: Handle = async ({ event, resolve }) => {
 
   if (SITE_CONTEXT_EXEMPT_PATHS.has(event.url.pathname)) {
     const response = await resolveWithWikidotRequestInfo()
+    applyStaticSecurityHeaders(response, event.url.pathname)
+    return response
+  }
+
+  const canonicalTarget = canonicalizeRequestUrl(event.url, request.method)
+  if (canonicalTarget !== null) {
+    const response = new Response(null, {
+      status: 308,
+      headers: { location: canonicalTarget }
+    })
     applyStaticSecurityHeaders(response, event.url.pathname)
     return response
   }

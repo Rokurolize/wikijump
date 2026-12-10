@@ -1,5 +1,6 @@
 use super::compat::text_fragments::CompatTextFragments;
 use super::include_attachment_owners::wikidot_include_directive_ranges;
+use super::list_pages::content_sections::ContentSectionSelector;
 use super::literal_regions::LiteralRegionIndex;
 use super::service::escape_list_pages_html_attr;
 use crate::error::prelude::{Error, ErrorType, ExnError, Result};
@@ -87,6 +88,68 @@ fn missing_include_message(page: &str, site: Option<&str>, language: &str) -> St
             "Included page \"{page}\" does not exist ([[a href=\"{edit_url}\"]]create it now[[/a]])"
         )
     }
+}
+
+pub(super) fn split_include_target_section(
+    target: &str,
+) -> Option<(&str, ContentSectionSelector)> {
+    let (base_target, raw_selector) = target.strip_suffix('}')?.rsplit_once('{')?;
+    if base_target.is_empty() {
+        return None;
+    }
+    let selector = ContentSectionSelector::parse(raw_selector)?;
+    PageRef::parse_include(base_target).ok()?;
+    Some((base_target, selector))
+}
+
+pub(super) fn extract_include_section_selectors(
+    wikitext: String,
+) -> (String, Vec<Option<ContentSectionSelector>>) {
+    if !wikitext.contains('{') {
+        return (wikitext, Vec::new());
+    }
+    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(&wikitext);
+    let directive_starts = wikidot_include_directive_ranges(&wikitext)
+        .into_iter()
+        .map(|range| range.start)
+        .collect::<std::collections::HashSet<_>>();
+    let mut selectors = Vec::new();
+    let mut replacements = Vec::<(std::ops::Range<usize>, String)>::new();
+
+    for captures in INCLUDE_TARGET_REGEX.captures_iter(&wikitext) {
+        let opening = captures
+            .name("opening")
+            .expect("include capture has an opening");
+        if !directive_starts.contains(&opening.start())
+            || literal_regions.contains(opening.start())
+        {
+            continue;
+        }
+        let target_match = captures
+            .name("target")
+            .expect("include capture has a target");
+        let target = target_match.as_str();
+        if let Some((base_target, selector)) = split_include_target_section(target) {
+            replacements.push((target_match.range(), base_target.to_owned()));
+            selectors.push(Some(selector));
+        } else if PageRef::parse_include(target).is_ok() {
+            selectors.push(None);
+        }
+    }
+
+    if replacements.is_empty() {
+        return (wikitext, Vec::new());
+    }
+
+    let mut rewritten = String::with_capacity(wikitext.len());
+    let mut cursor = 0usize;
+    for (range, replacement) in replacements {
+        rewritten.push_str(&wikitext[cursor..range.start]);
+        rewritten.push_str(&replacement);
+        cursor = range.end;
+    }
+    rewritten.push_str(&wikitext[cursor..]);
+    (rewritten, selectors)
 }
 
 pub(super) fn collect_include_display_pages(
@@ -1017,5 +1080,27 @@ mod tests {
                 "{arguments:?}",
             );
         }
+    }
+
+    #[test]
+    fn extracts_positional_and_named_include_section_selectors() {
+        let source = concat!(
+            "[[include :scp-wiki:component:box{2} | title=Hello]]\n",
+            "[[include component:plain]]\n",
+            "[[include :scp-wiki:component:box{license}]]\n",
+            "[[code]]\n[[include component:ignored{1}]]\n[[/code]]\n",
+        );
+        let (rewritten, selectors) = extract_include_section_selectors(source.to_owned());
+        assert_eq!(
+            selectors,
+            vec![
+                Some(ContentSectionSelector::Index(2)),
+                None,
+                Some(ContentSectionSelector::Named("license".to_owned())),
+            ]
+        );
+        assert!(rewritten.contains("[[include :scp-wiki:component:box | title=Hello]]"));
+        assert!(rewritten.contains("[[include :scp-wiki:component:box]]"));
+        assert!(rewritten.contains("[[include component:ignored{1}]]"));
     }
 }

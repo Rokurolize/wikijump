@@ -939,6 +939,83 @@ impl PageQueryService {
                 )
             })
     }
+
+    /// Executes a `PageQuery` across multiple target sites and merges the
+    /// resulting rows using the requested ordering.
+    pub async fn query_cross_site(
+        ctx: &ServiceContext<'_>,
+        query: &PageQuery<'_>,
+        site_ids: &[i64],
+        limit: usize,
+    ) -> Result<FoundPages> {
+        let mut merged = Vec::new();
+        let mut seen_sites = HashSet::new();
+        for &site_id in site_ids {
+            if !seen_sites.insert(site_id) {
+                continue;
+            }
+            let mut site_query = query.clone();
+            site_query.queried_site_id = Some(site_id);
+            let found = Self::find(ctx, site_query).await?;
+            merged.extend(found.pages);
+        }
+        Ok(merge_cross_site_found_pages(
+            merged,
+            query.order.as_ref(),
+            limit,
+        ))
+    }
+}
+
+/// Merges and deterministically orders `FoundPageRow` items collected across
+/// multiple sites according to `order`, truncating to `limit`.
+pub fn merge_cross_site_found_pages(
+    mut pages: Vec<FoundPageRow>,
+    order: Option<&OrderBySelector>,
+    limit: usize,
+) -> FoundPages {
+    if let Some(order) = order {
+        pages.sort_by(|left, right| {
+            let cmp = match order.property {
+                OrderProperty::CreatedAt => left.created_at.cmp(&right.created_at),
+                OrderProperty::UpdatedAt => left.updated_at.cmp(&right.updated_at),
+                OrderProperty::Title => left
+                    .title
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .cmp(&right.title.as_deref().unwrap_or("").to_ascii_lowercase()),
+                OrderProperty::PageSlug | OrderProperty::FullSlug => left
+                    .slug
+                    .as_deref()
+                    .unwrap_or("")
+                    .cmp(right.slug.as_deref().unwrap_or("")),
+                OrderProperty::Score => left
+                    .score
+                    .unwrap_or(0.0)
+                    .partial_cmp(&right.score.unwrap_or(0.0))
+                    .unwrap_or(Ordering::Equal),
+                OrderProperty::Revisions => {
+                    left.revision_count.cmp(&right.revision_count)
+                }
+                _ => left.page_id.cmp(&right.page_id),
+            };
+            let directed = if order.ascending { cmp } else { cmp.reverse() };
+            directed
+                .then_with(|| left.site_id.cmp(&right.site_id))
+                .then_with(|| left.page_id.cmp(&right.page_id))
+        });
+    } else {
+        pages.sort_by(|left, right| {
+            right
+                .created_at
+                .cmp(&left.created_at)
+                .then_with(|| left.site_id.cmp(&right.site_id))
+                .then_with(|| left.page_id.cmp(&right.page_id))
+        });
+    }
+    pages.truncate(limit);
+    FoundPages { pages }
 }
 
 #[cfg(test)]

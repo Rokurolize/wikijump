@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { legacyReferenceTargetId } from "../src/lib/wikidot/wikidot-footnotes.ts"
+import {
+  isFootnoteDefinitionId,
+  legacyReferenceTargetId,
+  PersistentFootnoteState
+} from "../src/lib/wikidot/wikidot-footnotes.ts"
 
 test("accepts footnote and footnoteref scroll targets", () => {
   assert.equal(
@@ -58,4 +62,24 @@ test("rejects handlers and targets outside the reference families", () => {
     ),
     null
   )
+})
+
+test("PersistentFootnoteState toggles, opens, and closes pinned footnotes", () => {
+  const state = new PersistentFootnoteState()
+  assert.equal(isFootnoteDefinitionId("footnote-1"), true)
+  assert.equal(isFootnoteDefinitionId("footnoteref-1"), false)
+
+  assert.equal(state.toggle("footnote-1"), true)
+  assert.equal(state.isOpen("footnote-1"), true)
+  assert.deepEqual(state.openIds(), ["footnote-1"])
+
+  state.open("footnote-2")
+  assert.deepEqual(state.openIds(), ["footnote-1", "footnote-2"])
+
+  assert.equal(state.toggle("footnote-1"), false)
+  assert.equal(state.isOpen("footnote-1"), false)
+  assert.deepEqual(state.openIds(), ["footnote-2"])
+
+  state.closeAll()
+  assert.deepEqual(state.openIds(), [])
 })

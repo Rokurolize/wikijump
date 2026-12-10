@@ -441,7 +441,12 @@ pub(in crate::services::render) fn format_list_pages_created_at(
         };
         return format_wikidot_list_pages_date(created_at, fmt);
     }
-    let text = format_wikidot_list_pages_date(created_at, SERVER_FORMAT);
+    let server_format = if format.contains("%u") {
+        format.split('|').next().unwrap_or(format)
+    } else {
+        SERVER_FORMAT
+    };
+    let text = format_wikidot_list_pages_date(created_at, server_format);
     let mut normalized_format = String::with_capacity(format.len());
     let mut previous_was_space = false;
     for character in format.chars() {

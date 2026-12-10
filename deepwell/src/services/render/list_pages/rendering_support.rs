@@ -752,7 +752,8 @@ pub(in crate::services::render) struct ListPagesContentCache {
 pub(in crate::services::render) struct ListPagesContentSectionKey {
     pub(in crate::services::render) page_id: i64,
     pub(in crate::services::render) page_revision_id: Option<i64>,
-    pub(in crate::services::render) section: Option<usize>,
+    pub(in crate::services::render) section:
+        Option<super::content_sections::ContentSectionSelector>,
     pub(in crate::services::render) section_source_hash: TextHash,
     pub(in crate::services::render) selected_page_hash: TextHash,
     pub(in crate::services::render) render_inputs_hash: TextHash,
@@ -1854,12 +1855,13 @@ mod tests {
 
     #[test]
     fn content_section_keys_separate_section_source_revision_and_inputs() {
+        use super::super::content_sections::ContentSectionSelector;
         use crate::hash::k12_hash;
 
         let base = ListPagesContentSectionKey {
             page_id: 7,
             page_revision_id: Some(11),
-            section: Some(1),
+            section: Some(ContentSectionSelector::Index(1)),
             section_source_hash: k12_hash(b"first section"),
             selected_page_hash: k12_hash(b"selected page"),
             render_inputs_hash: k12_hash(b"render inputs"),
@@ -1877,7 +1879,7 @@ mod tests {
                 ..base.clone()
             },
             ListPagesContentSectionKey {
-                section: Some(2),
+                section: Some(ContentSectionSelector::Index(2)),
                 ..base.clone()
             },
             ListPagesContentSectionKey {

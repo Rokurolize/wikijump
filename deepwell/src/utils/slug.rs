@@ -34,6 +34,69 @@ pub fn normalize_page_slug<S: Into<String>>(name: S) -> String {
     slug
 }
 
+/// Canonicalizes a URL path by collapsing consecutive `/` runs into a single
+/// `/` and stripping trailing `/` characters (preserving root `"/"`).
+pub fn normalize_url_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut prev_slash = false;
+    for ch in path.chars() {
+        if ch == '/' {
+            if !prev_slash {
+                out.push('/');
+                prev_slash = true;
+            }
+        } else {
+            out.push(ch);
+            prev_slash = false;
+        }
+    }
+    while out.len() > 1 && out.ends_with('/') {
+        out.pop();
+    }
+    out
+}
+
+/// Canonicalizes a full HTTP(S) URL or path by collapsing repeated `/` runs
+/// and stripping trailing `/` from the path component while preserving scheme,
+/// authority, query string, and fragment.
+pub fn normalize_wiki_url(url: &str) -> String {
+    let (before_frag, frag) = match url.find('#') {
+        Some(idx) => (&url[..idx], Some(&url[idx..])),
+        None => (url, None),
+    };
+    let (before_query, query) = match before_frag.find('?') {
+        Some(idx) => (&before_frag[..idx], Some(&before_frag[idx..])),
+        None => (before_frag, None),
+    };
+
+    let normalized_base = if let Some(scheme_end) = before_query.find("://") {
+        let authority_start = scheme_end + 3;
+        if let Some(rel_path) = before_query[authority_start..].find('/') {
+            let path_start = authority_start + rel_path;
+            let prefix = &before_query[..path_start];
+            let path = normalize_url_path(&before_query[path_start..]);
+            if path == "/" {
+                prefix.to_owned()
+            } else {
+                format!("{prefix}{path}")
+            }
+        } else {
+            before_query.to_owned()
+        }
+    } else {
+        normalize_url_path(before_query)
+    };
+
+    let mut result = normalized_base;
+    if let Some(q) = query {
+        result.push_str(q);
+    }
+    if let Some(f) = frag {
+        result.push_str(f);
+    }
+    result
+}
+
 /// Whether a user-supplied page slug is a full URL rather than a page name.
 ///
 /// Wikidot normalization flattens a pasted URL into an ordinary-looking slug
@@ -461,6 +524,30 @@ fn regular_slug_replaces_category_separator() {
 #[test]
 fn page_slug_preserves_category_separator() {
     assert_eq!(normalize_page_slug("forum:staff"), "forum:staff");
+}
+
+#[test]
+fn normalize_url_path_strips_trailing_and_collapses_repeated_slashes() {
+    assert_eq!(normalize_url_path("/"), "/");
+    assert_eq!(normalize_url_path("///"), "/");
+    assert_eq!(normalize_url_path("/scp-1000/"), "/scp-1000");
+    assert_eq!(normalize_url_path("//scp-1000//"), "/scp-1000");
+    assert_eq!(
+        normalize_url_path("/scp-1000///offset//2/"),
+        "/scp-1000/offset/2"
+    );
+    assert_eq!(
+        normalize_wiki_url("http://www.scpwiki.com//scp-1000//?x=1#top"),
+        "http://www.scpwiki.com/scp-1000?x=1#top"
+    );
+    assert_eq!(
+        normalize_wiki_url("http://scp-wiki.net/scp-1000/"),
+        "http://scp-wiki.net/scp-1000"
+    );
+    assert_eq!(
+        normalize_wiki_url("https://example.com///"),
+        "https://example.com"
+    );
 }
 
 #[test]

@@ -39,8 +39,10 @@ pub mod blueprint;
 pub mod caddy;
 pub mod captcha;
 pub mod category;
+pub mod category_policy;
 pub mod checkuser;
 pub mod collaborative_edit;
+pub mod collaborative_page;
 pub mod component_deprecation;
 pub mod content_rule;
 pub mod content_warning;
@@ -115,6 +117,7 @@ pub mod settings_transfer;
 pub mod shared_ip_registration;
 pub mod short_link;
 pub mod site;
+pub mod site_alias;
 pub mod site_creation_invite;
 pub mod site_family;
 pub mod site_username_rule;
@@ -148,8 +151,10 @@ pub use self::blueprint::BlueprintPageService;
 pub use self::caddy::CaddyService;
 pub use self::captcha::CaptchaService;
 pub use self::category::CategoryService;
+pub use self::category_policy::CategoryPolicyService;
 pub use self::checkuser::CheckUserService;
 pub use self::collaborative_edit::CollaborativeEditService;
+pub use self::collaborative_page::CollaborativePageService;
 pub use self::component_deprecation::ComponentDeprecationService;
 pub use self::content_rule::ContentRuleService;
 pub use self::content_warning::ContentWarningPreferenceService;
@@ -236,6 +241,7 @@ pub use self::short_link::ShortLinkService;
 pub use self::site::{
     CloneSite, CloneSiteOutput, SiteBackupService, SiteCloneService, SiteService,
 };
+pub use self::site_alias::SiteAliasService;
 pub use self::site_creation_invite::SiteCreationInviteService;
 pub use self::site_family::SiteFamilyService;
 pub use self::site_username_rule::{
