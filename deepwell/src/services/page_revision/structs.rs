@@ -19,6 +19,7 @@
  */
 
 use crate::services::moderation_review::ContentFlagWarning;
+use crate::services::render::ContentLintDiagnostic;
 use crate::types::Maybe;
 use crate::types::{FetchDirection, PageDetails, PageId, PageRevisionType};
 use ftml::data::UserInfo;
@@ -44,6 +45,7 @@ pub struct CreatePageRevisionBody {
     pub wikitext: Maybe<String>,
     pub title: Maybe<String>,
     pub alt_title: Maybe<Option<String>>,
+    pub secondary_title: Maybe<Option<String>>,
     pub slug: Maybe<String>,
     pub tags: Maybe<Vec<String>>,
     #[serde(skip)]
@@ -57,6 +59,8 @@ pub struct CreateFirstPageRevision {
     pub wikitext: String,
     pub title: String,
     pub alt_title: Option<String>,
+    #[serde(default)]
+    pub secondary_title: Option<String>,
 
     #[serde(default)]
     pub tags: Vec<String>,
@@ -88,6 +92,8 @@ pub struct CreatePageRevisionOutput {
     pub parser_errors: Option<Vec<ParseError>>,
     pub lock_recreated: bool,
     pub content_flags: Vec<ContentFlagWarning>,
+    #[serde(default)]
+    pub lint_diagnostics: Vec<ContentLintDiagnostic>,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -249,6 +255,7 @@ pub struct PageRevisionModelFiltered {
     pub hidden: Vec<String>,
     pub title: Option<String>,
     pub alt_title: Option<String>,
+    pub secondary_title: Option<String>,
     pub slug: Option<String>,
     pub tags: Option<Vec<String>>,
 }

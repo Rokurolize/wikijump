@@ -772,7 +772,7 @@
     <div id="page-title" class:hidden={dataFormEditing}>
       {displayPageTitle(revision?.title, untitledPageTitle)}
     </div>
-  {:else}
+  {:else if !data.has_inline_title_block}
     <div id="page-title" class:hidden={dataFormEditing}>
       {displayPageTitle(data.page_revision?.title, untitledPageTitle)}
     </div>
@@ -1249,7 +1249,7 @@
     <h2 class="page-title">
       {displayPageTitle(revision?.title, untitledPageTitle)}
     </h2>
-  {:else}
+  {:else if !data.has_inline_title_block}
     <h2 class="page-title">
       {displayPageTitle(data.page_revision?.title, untitledPageTitle)}
     </h2>

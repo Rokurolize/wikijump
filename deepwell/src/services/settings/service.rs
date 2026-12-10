@@ -113,6 +113,9 @@ impl SettingsService {
             delete_fragments_with_parent: site.delete_fragments_with_parent,
             hide_individual_votes: site.hide_individual_votes,
             karma_enabled: site.karma_enabled,
+            max_image_file_size_bytes: site.max_image_file_size_bytes,
+            max_image_width: site.max_image_width,
+            max_image_height: site.max_image_height,
         }
     }
 

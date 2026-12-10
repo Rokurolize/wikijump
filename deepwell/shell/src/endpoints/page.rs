@@ -2444,6 +2444,35 @@ fn require_matching_mutation_actor(
     }
 }
 
+#[derive(Deserialize, Debug)]
+struct PageLintWikitextInput {
+    site_id: i64,
+    wikitext: String,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct PageLintWikitextOutput {
+    pub diagnostics: Vec<crate::services::render::ContentLintDiagnostic>,
+}
+
+pub async fn page_check_duplicate_titles(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::page::DuplicateTitleCheckOutput> {
+    let input: crate::services::page::CheckDuplicateTitles = parse!(params, Page);
+    PageService::check_duplicate_titles(ctx, input).await
+}
+
+pub async fn page_lint_wikitext(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageLintWikitextOutput> {
+    let input: PageLintWikitextInput = parse!(params, Page);
+    let diagnostics =
+        PageService::lint_wikitext(ctx, input.site_id, &input.wikitext).await?;
+    Ok(PageLintWikitextOutput { diagnostics })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

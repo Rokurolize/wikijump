@@ -428,6 +428,7 @@ async fn filter_and_populate_revision(
         hidden,
         title,
         mut alt_title,
+        mut secondary_title,
         slug,
         tags,
         preview: _,
@@ -476,6 +477,9 @@ async fn filter_and_populate_revision(
     }
     if parsed_hidden.alt_title {
         alt_title = None;
+    }
+    if parsed_hidden.secondary_title {
+        secondary_title = None;
     }
     if parsed_hidden.slug {
         slug = None;
@@ -587,6 +591,7 @@ async fn filter_and_populate_revision(
         hidden,
         title,
         alt_title,
+        secondary_title,
         slug,
         tags,
     })

@@ -109,6 +109,8 @@ pub enum ErrorType {
     OAuth2,
     Saml,
     WikidotBridge,
+    SlotRange,
+    ContentGate,
 
     AliasNotFound,
     RelationNotFound,
@@ -148,6 +150,8 @@ pub enum ErrorType {
     OAuth2ClientNotFound,
     SamlProviderNotFound,
     WikidotBridgeNotFound,
+    SlotRangeNotFound,
+    ContentGateNotFound,
 
     UserExists,
     UserMfaExists,
@@ -314,6 +318,20 @@ pub enum ErrorType {
     InsecureHttpAssetDisallowed {
         urls: Vec<String>,
     },
+    ImageSizeLimitExceeded {
+        reasons: Vec<String>,
+    },
+    NoAvailableSlotInRange,
+    RedirectRestricted {
+        is_offsite: bool,
+    },
+    RedirectConfirmationRequired {
+        destination: String,
+        is_offsite: bool,
+    },
+    ContentGateRoleRestricted {
+        tag: String,
+    },
 
     BlobNotUploaded,
     BlobTooBig,
@@ -475,6 +493,8 @@ impl ErrorType {
             ErrorType::OAuth2 => 1338,
             ErrorType::Saml => 1339,
             ErrorType::WikidotBridge => 1340,
+            ErrorType::SlotRange => 1341,
+            ErrorType::ContentGate => 1342,
 
             ErrorType::AliasNotFound => 2001,
             ErrorType::RelationNotFound => 2002,
@@ -512,6 +532,8 @@ impl ErrorType {
             ErrorType::OAuth2ClientNotFound => 2033,
             ErrorType::SamlProviderNotFound => 2034,
             ErrorType::WikidotBridgeNotFound => 2035,
+            ErrorType::SlotRangeNotFound => 2036,
+            ErrorType::ContentGateNotFound => 2037,
 
             ErrorType::UserExists => 2100,
             ErrorType::UserMfaExists => 2101,
@@ -612,6 +634,11 @@ impl ErrorType {
             ErrorType::ForumStaffPostRestricted { .. } => 5114,
             ErrorType::ForumSelfReplyNotAllowed => 5114,
             ErrorType::InsecureHttpAssetDisallowed { .. } => 5115,
+            ErrorType::ImageSizeLimitExceeded { .. } => 5116,
+            ErrorType::NoAvailableSlotInRange => 5117,
+            ErrorType::RedirectRestricted { .. } => 5118,
+            ErrorType::RedirectConfirmationRequired { .. } => 5119,
+            ErrorType::ContentGateRoleRestricted { .. } => 5120,
 
             ErrorType::BlobNotUploaded => 5200,
             ErrorType::BlobTooBig => 5202,
@@ -744,6 +771,8 @@ impl ErrorType {
             ErrorType::OAuth2 => "OAuth2 operation failed",
             ErrorType::Saml => "SAML SSO operation failed",
             ErrorType::WikidotBridge => "Wikidot user bridge operation failed",
+            ErrorType::SlotRange => "Slot range operation failed",
+            ErrorType::ContentGate => "Content gate operation failed",
 
             ErrorType::AliasNotFound => "Alias does not exist",
             ErrorType::RelationNotFound => "Relation value does not exist",
@@ -783,6 +812,8 @@ impl ErrorType {
             ErrorType::OAuth2ClientNotFound => "OAuth2 client does not exist",
             ErrorType::SamlProviderNotFound => "SAML identity provider does not exist",
             ErrorType::WikidotBridgeNotFound => "Wikidot user bridge does not exist",
+            ErrorType::SlotRangeNotFound => "Slot range does not exist",
+            ErrorType::ContentGateNotFound => "Content gate does not exist",
 
             ErrorType::UserExists => "Cannot perform, user already exists",
             ErrorType::UserMfaExists => "Cannot set up user MFA, already set up",
@@ -971,6 +1002,21 @@ impl ErrorType {
             ErrorType::InsecureHttpAssetDisallowed { .. } => {
                 "Page content contains insecure http:// asset URLs; use https:// instead"
             }
+            ErrorType::ImageSizeLimitExceeded { .. } => {
+                "Image exceeds this site's configured image size or dimension limits"
+            }
+            ErrorType::NoAvailableSlotInRange => {
+                "No available slots remain in the selected slot range"
+            }
+            ErrorType::RedirectRestricted { .. } => {
+                "Redirect modules are restricted in this category"
+            }
+            ErrorType::RedirectConfirmationRequired { .. } => {
+                "Explicit confirmation is required before saving a redirect module"
+            }
+            ErrorType::ContentGateRoleRestricted { .. } => {
+                "Your role is not permitted to modify this content gate tag on pages"
+            }
 
             ErrorType::BlobNotUploaded => "Blob not uploaded",
             ErrorType::BlobTooBig => "Uploaded blob is too big for this operation",
@@ -1130,6 +1176,22 @@ impl ErrorType {
             }),
             ErrorType::InsecureHttpAssetDisallowed { urls } => json!({
                 "urls": urls,
+            }),
+            ErrorType::ImageSizeLimitExceeded { reasons } => json!({
+                "reasons": reasons,
+            }),
+            ErrorType::RedirectRestricted { is_offsite } => json!({
+                "is_offsite": is_offsite,
+            }),
+            ErrorType::RedirectConfirmationRequired {
+                destination,
+                is_offsite,
+            } => json!({
+                "destination": destination,
+                "is_offsite": is_offsite,
+            }),
+            ErrorType::ContentGateRoleRestricted { tag } => json!({
+                "tag": tag,
             }),
             ErrorType::BlobSizeMismatch { expected, actual } => json!({
                 "expected": expected,

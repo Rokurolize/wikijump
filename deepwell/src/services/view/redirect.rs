@@ -16,9 +16,204 @@ use crate::utils::trim_default;
 use ftml::data::PageRef;
 use ftml::layout::Layout;
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 const MAX_REDIRECT_DESTINATION_BYTES: usize = 8 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RedirectPolicy {
+    #[default]
+    AllowAll,
+    DisableAll,
+    RestrictOffsite,
+    RestrictAll,
+}
+
+impl RedirectPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AllowAll => "allow_all",
+            Self::DisableAll => "disable_all",
+            Self::RestrictOffsite => "restrict_offsite",
+            Self::RestrictAll => "restrict_all",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Self {
+        match value {
+            "disable_all" => Self::DisableAll,
+            "restrict_offsite" => Self::RestrictOffsite,
+            "restrict_all" => Self::RestrictAll,
+            _ => Self::AllowAll,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoryRedirectPolicy {
+    pub policy: RedirectPolicy,
+    pub redirect_allowed_role_ids: Vec<i64>,
+    pub offsite_redirect_allowed_role_ids: Vec<i64>,
+    pub require_redirect_confirmation: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedirectModuleInfo {
+    pub destination: String,
+    pub location: String,
+    pub same_page: bool,
+    pub is_offsite: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RedirectPolicyDecision {
+    Allowed,
+    ConfirmationRequired {
+        destination: String,
+        is_offsite: bool,
+    },
+    Denied {
+        reason: String,
+        is_offsite: bool,
+    },
+}
+
+pub fn is_offsite_redirect_location(location: &str, site_domains: &[String]) -> bool {
+    let lower = location.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return false;
+    }
+    let Ok(parsed) = reqwest::Url::parse(location) else {
+        return true;
+    };
+    let Some(host) = parsed.host_str() else {
+        return true;
+    };
+    let host_lower = host.to_ascii_lowercase();
+    !site_domains.iter().any(|domain| {
+        domain
+            .trim()
+            .trim_start_matches("http://")
+            .trim_start_matches("https://")
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case(&host_lower)
+    })
+}
+
+pub fn inspect_redirect_module(
+    source: &str,
+    current_slug: &str,
+    site_domains: &[String],
+) -> Option<RedirectModuleInfo> {
+    let module = wikidot_redirect_module(source, current_slug)?;
+    let is_offsite = is_offsite_redirect_location(&module.location, site_domains);
+    Some(RedirectModuleInfo {
+        destination: module.destination,
+        location: module.location,
+        same_page: module.same_page,
+        is_offsite,
+    })
+}
+
+pub fn evaluate_redirect_policy(
+    info: Option<&RedirectModuleInfo>,
+    policy: &CategoryRedirectPolicy,
+    actor_role_ids: &[i64],
+    actor_is_admin: bool,
+    confirm_redirect: bool,
+) -> RedirectPolicyDecision {
+    let Some(info) = info else {
+        return RedirectPolicyDecision::Allowed;
+    };
+
+    let has_any_role = |allowed: &[i64]| {
+        actor_is_admin
+            || actor_role_ids
+                .iter()
+                .any(|role_id| allowed.contains(role_id))
+    };
+
+    match policy.policy {
+        RedirectPolicy::AllowAll => {}
+        RedirectPolicy::DisableAll => {
+            return RedirectPolicyDecision::Denied {
+                reason: String::from("Redirect modules are disabled in this category."),
+                is_offsite: info.is_offsite,
+            };
+        }
+        RedirectPolicy::RestrictOffsite => {
+            if info.is_offsite && !has_any_role(&policy.offsite_redirect_allowed_role_ids)
+            {
+                return RedirectPolicyDecision::Denied {
+                    reason: String::from(
+                        "Off-site redirects are restricted to permitted roles in this category.",
+                    ),
+                    is_offsite: true,
+                };
+            }
+        }
+        RedirectPolicy::RestrictAll => {
+            if !has_any_role(&policy.redirect_allowed_role_ids) {
+                return RedirectPolicyDecision::Denied {
+                    reason: String::from(
+                        "Redirect modules are restricted to permitted roles in this category.",
+                    ),
+                    is_offsite: info.is_offsite,
+                };
+            }
+            if info.is_offsite
+                && !policy.offsite_redirect_allowed_role_ids.is_empty()
+                && !has_any_role(&policy.offsite_redirect_allowed_role_ids)
+            {
+                return RedirectPolicyDecision::Denied {
+                    reason: String::from(
+                        "Off-site redirects are restricted to permitted roles in this category.",
+                    ),
+                    is_offsite: true,
+                };
+            }
+        }
+    }
+
+    let role_limited_syntax = matches!(policy.policy, RedirectPolicy::RestrictAll)
+        || (policy.policy == RedirectPolicy::RestrictOffsite && info.is_offsite);
+
+    if (policy.require_redirect_confirmation || role_limited_syntax) && !confirm_redirect
+    {
+        return RedirectPolicyDecision::ConfirmationRequired {
+            destination: info.destination.clone(),
+            is_offsite: info.is_offsite,
+        };
+    }
+
+    RedirectPolicyDecision::Allowed
+}
+
+pub fn wikidot_redirect_restricted_body_html(
+    source: &str,
+    current_slug: &str,
+    compiled_body_html: String,
+    reason: &str,
+) -> String {
+    let Some(module) = wikidot_redirect_module(source, current_slug) else {
+        return compiled_body_html;
+    };
+    let escaped_module_source = escape_wikidot_html_text(&module.module_source);
+    let paragraph = format!("<p>{escaped_module_source}</p>");
+    let notice = format!(
+        "<div class=\"error-block\">\n\t{}\n</div>",
+        escape_wikidot_html_text(reason),
+    );
+    if compiled_body_html.contains(&paragraph) {
+        compiled_body_html.replacen(&paragraph, &notice, 1)
+    } else if compiled_body_html.contains(&escaped_module_source) {
+        compiled_body_html.replacen(&escaped_module_source, &notice, 1)
+    } else {
+        format!("{notice}\n{compiled_body_html}")
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WikidotRedirectModule {
@@ -327,12 +522,110 @@ pub(crate) fn escape_wikidot_html_text(value: &str) -> String {
 mod tests {
     use super::super::options::PageOptions;
     use super::{
-        WikidotRedirectModule, escape_wikidot_html_text,
-        replace_preserved_redirect_module_html, wikidot_redirect_connection_page_ref,
-        wikidot_redirect_location, wikidot_redirect_location_for_options,
-        wikidot_redirect_module_active, wikidot_redirect_notice_body_html,
+        CategoryRedirectPolicy, RedirectPolicy, RedirectPolicyDecision,
+        WikidotRedirectModule, escape_wikidot_html_text, evaluate_redirect_policy,
+        inspect_redirect_module, replace_preserved_redirect_module_html,
+        wikidot_redirect_connection_page_ref, wikidot_redirect_location,
+        wikidot_redirect_location_for_options, wikidot_redirect_module_active,
+        wikidot_redirect_notice_body_html, wikidot_redirect_restricted_body_html,
         wikidot_redirect_same_page_module,
     };
+
+    #[test]
+    fn redirect_policy_enforces_disable_all_and_offsite_role_restrictions() {
+        let offsite_src =
+            "[[module Redirect destination=\"https://evil.example.com/phish\"]]";
+        let onsite_src =
+            "[[module Redirect destination=\"https://scp-wiki.wikidot.com/scp-173\"]]";
+        let domains = vec!["scp-wiki.wikidot.com".to_owned()];
+
+        let offsite_info =
+            inspect_redirect_module(offsite_src, "test", &domains).unwrap();
+        assert!(offsite_info.is_offsite);
+        let onsite_info = inspect_redirect_module(onsite_src, "test", &domains).unwrap();
+        assert!(!onsite_info.is_offsite);
+
+        let disable_policy = CategoryRedirectPolicy {
+            policy: RedirectPolicy::DisableAll,
+            ..Default::default()
+        };
+        assert!(matches!(
+            evaluate_redirect_policy(
+                Some(&onsite_info),
+                &disable_policy,
+                &[],
+                true,
+                true
+            ),
+            RedirectPolicyDecision::Denied {
+                is_offsite: false,
+                ..
+            }
+        ));
+
+        let offsite_policy = CategoryRedirectPolicy {
+            policy: RedirectPolicy::RestrictOffsite,
+            offsite_redirect_allowed_role_ids: vec![7],
+            ..Default::default()
+        };
+        // Regular user denied for off-site, allowed for on-site
+        assert!(matches!(
+            evaluate_redirect_policy(
+                Some(&offsite_info),
+                &offsite_policy,
+                &[1],
+                false,
+                true
+            ),
+            RedirectPolicyDecision::Denied {
+                is_offsite: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            evaluate_redirect_policy(
+                Some(&onsite_info),
+                &offsite_policy,
+                &[1],
+                false,
+                false
+            ),
+            RedirectPolicyDecision::Allowed
+        );
+        // Permitted role must confirm before saving
+        assert!(matches!(
+            evaluate_redirect_policy(
+                Some(&offsite_info),
+                &offsite_policy,
+                &[7],
+                false,
+                false
+            ),
+            RedirectPolicyDecision::ConfirmationRequired {
+                is_offsite: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            evaluate_redirect_policy(
+                Some(&offsite_info),
+                &offsite_policy,
+                &[7],
+                false,
+                true
+            ),
+            RedirectPolicyDecision::Allowed
+        );
+
+        let rendered = wikidot_redirect_restricted_body_html(
+            offsite_src,
+            "test",
+            format!("<p>{}</p>", offsite_src.replace('"', "&quot;")),
+            "Off-site redirects are restricted.",
+        );
+        assert!(rendered.contains("error-block"));
+        assert!(rendered.contains("Off-site redirects are restricted."));
+    }
     use serde::Deserialize;
 
     const ABOUT_REDIRECT_SOURCE: &str =

@@ -51,6 +51,11 @@ pub use self::reading_time::{
     estimate_reading_time_from_html_segments,
     estimate_reading_time_from_wikitext_segments,
 };
+pub use self::redirect::{
+    CategoryRedirectPolicy, RedirectModuleInfo, RedirectPolicy, RedirectPolicyDecision,
+    evaluate_redirect_policy, inspect_redirect_module,
+    wikidot_redirect_restricted_body_html,
+};
 pub use self::service::ViewService;
 pub use self::site_tools::{
     GetSiteToolsPages, SiteToolsPageView, SiteToolsWantedPageView,

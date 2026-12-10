@@ -41,6 +41,8 @@ pub struct Model {
     pub title: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub alt_title: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub secondary_title: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub slug: String,
     pub tags: Vec<String>,

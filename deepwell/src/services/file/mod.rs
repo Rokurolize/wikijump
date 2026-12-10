@@ -18,9 +18,16 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+pub mod image_limits;
 mod service;
 mod structs;
 
+pub use self::image_limits::{
+    EmbeddedImageRef, ExternalImageMetadata, ImageDimensions, ImageSizeLimits,
+    ImageSizeViolation, check_embedded_image_limits, enforce_embedded_image_limits,
+    extract_embedded_images, is_image_mime_type, parse_image_dimensions,
+    validate_uploaded_image,
+};
 pub(crate) use self::service::normalize_and_validate_file_name;
 pub use self::service::{
     FileService, MAXIMUM_FILE_ALT_TEXT_LENGTH, MAXIMUM_FILE_AUTHOR_ATTRIBUTION_LENGTH,

@@ -3717,6 +3717,12 @@ pub struct SiteFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub karma_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub max_image_file_size_bytes: Maybe<Option<i64>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub max_image_width: Maybe<Option<i32>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub max_image_height: Maybe<Option<i32>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub mailto_enabled: Maybe<bool>,

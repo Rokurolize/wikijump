@@ -20,6 +20,7 @@
 
 use crate::error::prelude::{Error, ErrorType, Result};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +157,110 @@ pub fn check_no_insecure_http_assets(
         ));
     }
     Ok(refs)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchedTitleField {
+    Title,
+    AltTitle,
+    SecondaryTitle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuplicateTitleMatch {
+    pub site_id: i64,
+    pub site_slug: String,
+    pub site_name: String,
+    pub page_id: i64,
+    pub slug: String,
+    pub title: String,
+    pub alt_title: Option<String>,
+    pub secondary_title: Option<String>,
+    pub matched_field: MatchedTitleField,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuplicateTitleCheckOutput {
+    pub same_site_matches: Vec<DuplicateTitleMatch>,
+    pub other_site_matches: Vec<DuplicateTitleMatch>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CheckDuplicateTitles {
+    pub site_id: i64,
+    pub title: String,
+    #[serde(default)]
+    pub alt_title: Option<String>,
+    #[serde(default)]
+    pub secondary_title: Option<String>,
+    #[serde(default)]
+    pub exclude_page_id: Option<i64>,
+    #[serde(default = "default_true_policy")]
+    pub include_other_sites: bool,
+}
+
+fn default_true_policy() -> bool {
+    true
+}
+
+pub fn normalize_title_for_match(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_lowercase())
+}
+
+pub fn collect_normalized_proposed_titles(
+    title: &str,
+    alt_title: Option<&str>,
+    secondary_title: Option<&str>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for candidate in [Some(title), alt_title, secondary_title]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(norm) = normalize_title_for_match(candidate)
+            && !out.contains(&norm)
+        {
+            out.push(norm);
+        }
+    }
+    out
+}
+
+pub fn classify_duplicate_title_matches(
+    current_site_id: i64,
+    exclude_page_id: Option<i64>,
+    candidates: Vec<DuplicateTitleMatch>,
+) -> DuplicateTitleCheckOutput {
+    let mut same_site_matches = Vec::new();
+    let mut other_site_matches = Vec::new();
+
+    for m in candidates {
+        if exclude_page_id == Some(m.page_id) {
+            continue;
+        }
+        if m.site_id == current_site_id {
+            same_site_matches.push(m);
+        } else {
+            other_site_matches.push(m);
+        }
+    }
+
+    DuplicateTitleCheckOutput {
+        same_site_matches,
+        other_site_matches,
+    }
+}
+
+pub fn effective_secondary_title<'a>(
+    primary_title: &'a str,
+    secondary_title: Option<&'a str>,
+) -> &'a str {
+    secondary_title
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(primary_title)
 }
 
 pub fn check_new_category_creation_allowed(
@@ -363,5 +468,69 @@ mod tests {
             err.error_type,
             ErrorType::InsecureHttpAssetDisallowed { ref urls } if urls.len() == 3
         ));
+    }
+
+    #[test]
+    fn duplicate_title_helpers_normalize_classify_and_exclude_self() {
+        let proposed = collect_normalized_proposed_titles(
+            "  The Sculpture  ",
+            Some("the sculpture"),
+            Some("SCP-173"),
+        );
+        assert_eq!(proposed, vec!["the sculpture", "scp-173"]);
+
+        let result = classify_duplicate_title_matches(
+            1,
+            Some(100),
+            vec![
+                DuplicateTitleMatch {
+                    site_id: 1,
+                    site_slug: "scp-wiki".to_owned(),
+                    site_name: "SCP Wiki".to_owned(),
+                    page_id: 100,
+                    slug: "scp-173".to_owned(),
+                    title: "SCP-173".to_owned(),
+                    alt_title: Some("The Sculpture".to_owned()),
+                    secondary_title: None,
+                    matched_field: MatchedTitleField::Title,
+                },
+                DuplicateTitleMatch {
+                    site_id: 1,
+                    site_slug: "scp-wiki".to_owned(),
+                    site_name: "SCP Wiki".to_owned(),
+                    page_id: 101,
+                    slug: "tale-sculpture".to_owned(),
+                    title: "The Sculpture".to_owned(),
+                    alt_title: None,
+                    secondary_title: None,
+                    matched_field: MatchedTitleField::Title,
+                },
+                DuplicateTitleMatch {
+                    site_id: 2,
+                    site_slug: "scp-jp".to_owned(),
+                    site_name: "SCP-JP".to_owned(),
+                    page_id: 200,
+                    slug: "scp-173".to_owned(),
+                    title: "SCP-173".to_owned(),
+                    alt_title: None,
+                    secondary_title: Some("The Sculpture".to_owned()),
+                    matched_field: MatchedTitleField::SecondaryTitle,
+                },
+            ],
+        );
+        assert_eq!(result.same_site_matches.len(), 1);
+        assert_eq!(result.same_site_matches[0].page_id, 101);
+        assert_eq!(result.other_site_matches.len(), 1);
+        assert_eq!(result.other_site_matches[0].site_id, 2);
+    }
+
+    #[test]
+    fn effective_secondary_title_falls_back_to_primary() {
+        assert_eq!(effective_secondary_title("SCP-173", None), "SCP-173");
+        assert_eq!(effective_secondary_title("SCP-173", Some("   ")), "SCP-173");
+        assert_eq!(
+            effective_secondary_title("SCP-173", Some("The Sculpture")),
+            "The Sculpture"
+        );
     }
 }

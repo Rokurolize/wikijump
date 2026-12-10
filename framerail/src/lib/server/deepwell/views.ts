@@ -171,6 +171,7 @@ interface PageViewFound {
     content_warning_matches?: ContentWarningPageMatches
     reading_time?: ArticleLengthEstimate | null
     component_deprecations?: ComponentDeprecationNotice[]
+    has_inline_title_block?: boolean
     page_lock_status?: PageLockStatus | null
     can_view_source?: boolean
     can_view_history?: boolean

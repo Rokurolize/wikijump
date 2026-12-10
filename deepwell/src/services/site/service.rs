@@ -396,6 +396,9 @@ impl SiteService {
             delete_fragments_with_parent: Set(false),
             hide_individual_votes: Set(false),
             karma_enabled: Set(true),
+            max_image_file_size_bytes: Set(None),
+            max_image_width: Set(None),
+            max_image_height: Set(None),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -988,6 +991,19 @@ impl SiteService {
                 previous_fields.karma_enabled = Maybe::Set(site.karma_enabled);
                 changed_fields.karma_enabled = Maybe::Set(value);
             }
+            if let Maybe::Set(value) = input.max_image_file_size_bytes {
+                previous_fields.max_image_file_size_bytes =
+                    Maybe::Set(site.max_image_file_size_bytes);
+                changed_fields.max_image_file_size_bytes = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = input.max_image_width {
+                previous_fields.max_image_width = Maybe::Set(site.max_image_width);
+                changed_fields.max_image_width = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = input.max_image_height {
+                previous_fields.max_image_height = Maybe::Set(site.max_image_height);
+                changed_fields.max_image_height = Maybe::Set(value);
+            }
 
             if let Maybe::Set(value) = input.mailto_enabled {
                 previous_fields.mailto_enabled = Maybe::Set(site.mailto_enabled);
@@ -1297,6 +1313,15 @@ impl SiteService {
         }
         if let Maybe::Set(karma_enabled) = input.karma_enabled {
             model.karma_enabled = Set(karma_enabled);
+        }
+        if let Maybe::Set(max_image_file_size_bytes) = input.max_image_file_size_bytes {
+            model.max_image_file_size_bytes = Set(max_image_file_size_bytes);
+        }
+        if let Maybe::Set(max_image_width) = input.max_image_width {
+            model.max_image_width = Set(max_image_width);
+        }
+        if let Maybe::Set(max_image_height) = input.max_image_height {
+            model.max_image_height = Set(max_image_height);
         }
 
         if let Maybe::Set(mailto_enabled) = input.mailto_enabled {

@@ -73,6 +73,7 @@ pub mod incremental_parser;
 mod interwiki;
 mod legacy_actions;
 mod link_modules;
+pub mod lint;
 mod list_pages;
 mod list_revisions;
 mod list_threads;
@@ -124,6 +125,7 @@ mod structs;
 pub mod stylesheet_links;
 pub mod svg_block;
 pub mod timer_module;
+pub mod title_block;
 pub(crate) mod transaction;
 pub mod unicode_identifiers;
 mod unified_conditionals;
@@ -207,6 +209,7 @@ pub use self::incremental_parser::{
 pub use self::legacy_actions::{
     LegacyActionDescriptor, LegacyActionRegistry, LegacyBrowserAction,
 };
+pub use self::lint::{ContentLintDiagnostic, LintCode, LintSeverity, lint_wikitext};
 pub use self::list_pages::user_vote::{
     ListPagesUserVoteFilter, UserVoteComparison, format_list_pages_user_vote_placeholder,
     parse_list_pages_user_vote_filter,
@@ -288,6 +291,7 @@ pub use self::structs::{
     WikidotListPagesFeedOutput,
 };
 pub use self::stylesheet_links::{PageStylesheetLink, validate_stylesheet_href};
+pub use self::title_block::body_has_inline_title_block;
 pub use self::unicode_identifiers::{
     UnicodeToken, UnicodeTokenKind, extract_unicode_identifiers,
     is_unicode_identifier_continue, is_unicode_identifier_start,

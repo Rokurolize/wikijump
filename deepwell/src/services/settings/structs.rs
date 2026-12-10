@@ -203,6 +203,12 @@ pub struct SiteSettings {
     pub hide_individual_votes: bool,
     #[serde(default = "default_true")]
     pub karma_enabled: bool,
+    #[serde(default)]
+    pub max_image_file_size_bytes: Option<i64>,
+    #[serde(default)]
+    pub max_image_width: Option<i32>,
+    #[serde(default)]
+    pub max_image_height: Option<i32>,
 }
 
 const fn default_true() -> bool {
@@ -244,6 +250,9 @@ impl Default for SiteSettings {
             delete_fragments_with_parent: false,
             hide_individual_votes: false,
             karma_enabled: true,
+            max_image_file_size_bytes: None,
+            max_image_width: None,
+            max_image_height: None,
         }
     }
 }
@@ -577,6 +586,9 @@ mod tests {
                 delete_fragments_with_parent: false,
                 hide_individual_votes: false,
                 karma_enabled: true,
+                max_image_file_size_bytes: None,
+                max_image_width: None,
+                max_image_height: None,
             }
         );
     }

@@ -29,6 +29,7 @@ use crate::models::site::Model as SiteModel;
 use crate::models::user::Model as WikijumpUserModel;
 use crate::services::DataFormEditor;
 use crate::services::component_deprecation::ComponentDeprecationNotice;
+use crate::services::content_gate::ContentGateEvaluation;
 use crate::services::content_warning::ContentWarningPageMatches;
 use crate::services::membership::MembershipBrowserAction;
 use crate::services::page_lock::PageLockStatus;
@@ -167,6 +168,10 @@ pub enum GetPageViewOutput {
         reading_time: Option<ArticleLengthEstimate>,
         #[serde(default)]
         component_deprecations: Vec<ComponentDeprecationNotice>,
+        #[serde(default)]
+        content_gate: Option<ContentGateEvaluation>,
+        #[serde(default)]
+        has_inline_title_block: bool,
         #[serde(default)]
         page_lock_status: Option<PageLockStatus>,
         #[serde(default = "default_true")]

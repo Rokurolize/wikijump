@@ -126,6 +126,8 @@ struct ListRevisionsRow {
     changes: Vec<String>,
     comments: String,
     title: String,
+    #[allow(dead_code)]
+    secondary_title: Option<String>,
     slug: String,
     tags: Vec<String>,
     preview: Option<String>,
@@ -712,7 +714,7 @@ fn build_list_revisions_query(
     let cursor_filter = filters[cursor_filter_index].clone();
     let sql = format!(
         "SELECT pr.revision_id, pr.revision_type, pr.created_at, pr.revision_number, \
-                pr.page_id, pr.site_id, pr.user_id, pr.changes, pr.comments, pr.title, \
+                pr.page_id, pr.site_id, pr.user_id, pr.changes, pr.comments, pr.title, pr.secondary_title, \
                 pr.slug, pr.tags, pr.preview, pr.override_title, pr.override_description, \
                 pr.override_header_main, pr.override_header_sub, pr.override_noindex, \
                 pr.override_primary_image, \

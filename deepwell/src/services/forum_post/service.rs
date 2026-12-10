@@ -684,6 +684,32 @@ impl ForumPostService {
                 }
             }
 
+            let site = SiteService::get(ctx, Reference::Id(thread.site_id))
+                .await
+                .or_raise(make_error)?;
+            let image_limits = crate::services::file::ImageSizeLimits {
+                max_file_size_bytes: site.max_image_file_size_bytes,
+                max_width: site.max_image_width,
+                max_height: site.max_image_height,
+            };
+            if image_limits.is_configured() {
+                let actor_is_moderator = user_id == crate::constants::ADMIN_USER_ID
+                    || user_id == crate::constants::SYSTEM_USER_ID
+                    || PermissionService::check_user_can_access_admin(
+                        ctx,
+                        Some(user_id),
+                        thread.site_id,
+                    )
+                    .await
+                    .or_raise(make_error)?;
+                crate::services::file::enforce_embedded_image_limits(
+                    &wikitext,
+                    image_limits,
+                    &std::collections::HashMap::new(),
+                    false,
+                    actor_is_moderator,
+                )?;
+            }
             let actor = (user_id != ANONYMOUS_USER_ID).then_some(user_id);
             let necropost =
                 Self::check_necropost(ctx, thread.site_id, thread.forum_thread_id, actor)

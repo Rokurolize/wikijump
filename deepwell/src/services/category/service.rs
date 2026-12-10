@@ -576,4 +576,36 @@ impl CategoryService {
 
         Ok(categories)
     }
+
+    pub async fn set_redirect_policy(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        reference: Reference<'_>,
+        policy: crate::services::view::CategoryRedirectPolicy,
+    ) -> Result<PageCategoryModel> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to update redirect policy for category in site ID {site_id}"
+                ),
+                ErrorType::PageCategory,
+            )
+        };
+        let category = Self::get(ctx, site_id, reference)
+            .await
+            .or_raise(make_error)?;
+        let mut active = category.into_active_model();
+        active.redirect_policy = Set(policy.policy.as_str().to_owned());
+        active.redirect_allowed_role_ids = Set(policy.redirect_allowed_role_ids);
+        active.offsite_redirect_allowed_role_ids =
+            Set(policy.offsite_redirect_allowed_role_ids);
+        active.require_redirect_confirmation = Set(policy.require_redirect_confirmation);
+        active.updated_at = Set(Some(now()));
+        let updated = active
+            .update(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+        ctx.invalidate_category_read_cache(site_id);
+        Ok(updated)
+    }
 }
