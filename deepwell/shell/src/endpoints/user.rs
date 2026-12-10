@@ -41,6 +41,14 @@ use crate::services::user::{
     WikidotClaimService, WikidotProfileChallengeVerifier, WikidotProofKind,
     WikijumpUserOutput,
 };
+use crate::services::user_contributions::{
+    ListUserContributionsInput, ListUserContributionsOutput, UserContributionsService,
+};
+use crate::services::user_merge::{
+    GetUserMergeHistoryInput, MergeUserAccountsInput, MergeUserAccountsOutput,
+    ResolveCanonicalUserInput, ResolveCanonicalUserOutput, UserMergeHistoryOutput,
+    UserMergeService,
+};
 use crate::services::{
     AuthenticationAttemptService, AuthenticationService, MutationAuthorization,
     PasswordService, PlatformSettingsService, RegistrationChallengeService,
@@ -769,4 +777,51 @@ pub async fn user_custodian_list(
         ));
     }
     RelationService::get_custodians_for_user(ctx, input.managed_user_id).await
+}
+
+pub async fn user_merge_accounts(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MergeUserAccountsOutput> {
+    let actor_user_id =
+        MutationAuthorization::require_platform_staff(ctx, "merge user accounts")?;
+    let mut input: MergeUserAccountsInput = parse!(params, User);
+    input.actor_user_id = actor_user_id;
+    UserMergeService::merge_accounts(ctx, input).await
+}
+
+pub async fn user_merge_history(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<UserMergeHistoryOutput> {
+    let input: GetUserMergeHistoryInput = parse!(params, User);
+    let actor = ctx.request().user_id.ok_or_else(|| {
+        Error::new(
+            "viewing user merge history requires authentication",
+            ErrorType::NotAuthenticated,
+        )
+    })?;
+    if actor != ADMIN_USER_ID && actor != input.user_id {
+        bail!(Error::new(
+            "user does not have permission to view merge history for this account",
+            ErrorType::PermissionDenied,
+        ));
+    }
+    UserMergeService::get_history(ctx, input).await
+}
+
+pub async fn user_resolve_canonical(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ResolveCanonicalUserOutput> {
+    let input: ResolveCanonicalUserInput = parse!(params, User);
+    UserMergeService::resolve_canonical(ctx, input).await
+}
+
+pub async fn user_contributions_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ListUserContributionsOutput> {
+    let input: ListUserContributionsInput = parse!(params, User);
+    UserContributionsService::list(ctx, input).await
 }

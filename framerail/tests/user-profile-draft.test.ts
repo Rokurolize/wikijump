@@ -7,7 +7,7 @@ const persistedUser = {
   name: "Rokurokubi",
   real_name: "Roku",
   email: "roku@example.invalid",
-  gender: "",
+  pronouns: "they/them",
   birthday: "",
   location: "",
   website: "",
@@ -22,6 +22,7 @@ test("accepted snapshot mirrors the persisted account, with locales as one strin
   assert.equal(accepted.name, "Rokurokubi")
   assert.equal(accepted.realName, "Roku")
   assert.equal(accepted.email, "roku@example.invalid")
+  assert.equal(accepted.pronouns, "they/them")
   assert.equal(accepted.locales, "en ja")
   assert.equal(acceptedSnapshot(null).email, "")
 })

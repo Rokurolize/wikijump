@@ -879,7 +879,7 @@ async fn basic_update() {
     assert_eq!(user.locales.len(), 1);
     assert_eq!(&user.locales[0], "en_GB");
     assert!(user.real_name.is_none());
-    assert!(user.gender.is_none());
+    assert!(user.pronouns.is_none());
     assert!(user.birthday.is_none());
     assert!(user.location.is_none());
     assert!(user.biography.is_none());
@@ -893,7 +893,7 @@ async fn basic_update() {
             "user": user_id,
             "real_name": "Jane H. Doe",
             "user_page": "https://example.net",
-            "gender": "she/they",
+            "pronouns": "she/they",
             "birthday": "1986-02-01",
             "location": "Edinburgh, Scotland",
             "ip_address": common::IP_ADDRESS,
@@ -912,7 +912,7 @@ async fn basic_update() {
     let birthday = Date::from_calendar_date(1986, Month::February, 1).unwrap();
     assert_eq!(user, last_user);
     assert_str_eq!(user.real_name, Some("Jane H. Doe"));
-    assert_str_eq!(user.gender, Some("she/they"));
+    assert_str_eq!(user.pronouns, Some("she/they"));
     assert_eq!(user.birthday, Some(birthday));
     assert_str_eq!(user.location, Some("Edinburgh, Scotland"));
     assert!(user.biography.is_none());
@@ -1813,7 +1813,7 @@ async fn wikidot_user() {
     assert_str_eq!(user.email, Some("bob@wikijump"));
     assert_eq!(user.locales, ["en-AU", "en"]);
     assert_str_eq!(user.real_name, Some("Bob Smith"));
-    assert_str_eq!(user.gender, Some("male"));
+    assert_str_eq!(user.pronouns, Some("male"));
     assert!(user.birthday.is_none());
     assert!(user.location.is_none());
 

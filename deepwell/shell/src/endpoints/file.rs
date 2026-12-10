@@ -22,10 +22,10 @@ use super::prelude::*;
 use crate::models::file::Model as FileModel;
 use crate::models::file_revision::Model as FileRevisionModel;
 use crate::services::file::{
-    CreateFile, CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileOutput,
-    GetFile, GetFileDetails, GetFileOutput, MoveFile, MoveFileOutput, RestoreFile,
-    RestoreFileOutput, RollbackFile, SetFileDescription, SetFileDescriptionOutput,
-    is_fully_imported_page,
+    CreateFile, CreateFileBatch, CreateFileBatchOutput, CreateFileOutput, DeleteFile,
+    DeleteFileOutput, EditFile, EditFileOutput, GetFile, GetFileDetails, GetFileOutput,
+    MoveFile, MoveFileOutput, RestoreFile, RestoreFileOutput, RollbackFile,
+    SetFileDescription, SetFileDescriptionOutput, is_fully_imported_page,
 };
 use crate::services::file_revision::GetFileRevisionRange;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
@@ -120,6 +120,58 @@ pub async fn file_create(
     FileService::create(ctx, input)
         .await
         .or_raise(|| Error::new("failed to create file", ErrorType::File))
+}
+
+pub async fn file_create_batch(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<CreateFileBatchOutput> {
+    let input: CreateFileBatch = parse!(params, File);
+
+    info!(
+        "Creating {} files on page ID {} in site ID {}",
+        input.files.len(),
+        input.page_id,
+        input.site_id,
+    );
+
+    let actor_user_id = require_authenticated_file_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new(
+                "failed to authenticate batch file create actor",
+                ErrorType::File,
+            )
+        })?;
+    ensure_parent_page_permission(
+        ctx,
+        input.site_id,
+        input.page_id,
+        Some(actor_user_id),
+        Action::Edit,
+        "edit this file's parent page",
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check batch file create permission",
+            ErrorType::File,
+        )
+    })?;
+
+    if input.bypass_filter {
+        crate::services::MutationAuthorization::require_filter_bypass_authority(
+            ctx,
+            input.site_id,
+            "bypass file filters",
+        )
+        .await?;
+    }
+    ensure_page_not_fully_imported(ctx, input.site_id, input.page_id, "create files")
+        .await?;
+
+    FileService::create_batch(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to create batch files", ErrorType::File))
 }
 
 pub async fn file_edit(

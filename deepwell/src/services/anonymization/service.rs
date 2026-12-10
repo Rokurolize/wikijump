@@ -297,7 +297,7 @@ impl AnonymizationService {
 
         User::update_many()
             .col_expr(user::Column::RealName, Expr::value(Option::<String>::None))
-            .col_expr(user::Column::Gender, Expr::value(Option::<String>::None))
+            .col_expr(user::Column::Pronouns, Expr::value(Option::<String>::None))
             .col_expr(
                 user::Column::Birthday,
                 Expr::value(Option::<time::Date>::None),

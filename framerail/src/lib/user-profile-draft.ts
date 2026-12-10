@@ -2,7 +2,7 @@ export type ProfileFields = {
   name: string
   realName: string
   email: string
-  gender: string
+  pronouns: string
   birthday: string
   location: string
   website: string
@@ -17,7 +17,7 @@ export function acceptedSnapshot(
         name?: string | null
         real_name?: string | null
         email?: string | null
-        gender?: string | null
+        pronouns?: string | null
         birthday?: string | null
         location?: string | null
         website?: string | null
@@ -32,7 +32,7 @@ export function acceptedSnapshot(
     name: user?.name ?? "",
     realName: user?.real_name ?? "",
     email: user?.email ?? "",
-    gender: user?.gender ?? "",
+    pronouns: user?.pronouns ?? "",
     birthday: user?.birthday ?? "",
     location: user?.location ?? "",
     website: user?.website ?? "",

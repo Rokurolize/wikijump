@@ -125,7 +125,8 @@ pub struct User {
     pub password: Option<String>,
     pub locales: Vec<String>,
     pub real_name: Option<String>,
-    pub gender: Option<String>,
+    #[serde(alias = "gender")]
+    pub pronouns: Option<String>,
     pub birthday: Option<Date>,
     pub location: Option<String>,
     pub biography: Option<String>,

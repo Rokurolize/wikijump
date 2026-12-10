@@ -52,6 +52,34 @@ pub struct CreateFile {
 pub type CreateFileOutput = CreateFirstFileRevisionOutput;
 
 #[derive(Deserialize, Debug, Clone)]
+pub struct CreateFileBatchItem {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub uploaded_blob_id: String,
+    #[serde(default)]
+    pub revision_comments: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct CreateFileBatch {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub user_id: i64,
+    pub files: Vec<CreateFileBatchItem>,
+    #[serde(default)]
+    pub revision_comments: String,
+    #[serde(default)]
+    pub bypass_filter: bool,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct CreateFileBatchOutput {
+    pub uploaded: Vec<CreateFileOutput>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
 pub struct GetFile<'a> {
     pub site_id: i64,
     pub page_id: i64,

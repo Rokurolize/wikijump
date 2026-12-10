@@ -165,7 +165,7 @@ fn update_body() -> UpdateUserBody {
         avatar_uploaded_blob_id: Maybe::Unset,
         forum_signature: Maybe::Unset,
         real_name: Maybe::Unset,
-        gender: Maybe::Unset,
+        pronouns: Maybe::Unset,
         birthday: Maybe::Unset,
         location: Maybe::Unset,
         biography: Maybe::Unset,
@@ -203,7 +203,7 @@ fn full_record_body(stored: &user::Model, expected_revision: i64) -> UpdateUserB
     body.font_preference = Maybe::Set(stored.font_preference);
     body.forum_signature = Maybe::Set(stored.forum_signature.clone());
     body.real_name = Maybe::Set(stored.real_name.clone());
-    body.gender = Maybe::Set(stored.gender.clone());
+    body.pronouns = Maybe::Set(stored.pronouns.clone());
     body.birthday = Maybe::Set(stored.birthday);
     body.location = Maybe::Set(stored.location.clone());
     body.biography = Maybe::Set(stored.biography.clone());

@@ -70,12 +70,12 @@
     </div>
   {/if}
 
-  {#if userData?.gender}
-    <div class="user-attribute gender">
+  {#if userData?.pronouns}
+    <div class="user-attribute pronouns">
       <span class="user-attribute-label">
-        {data.internationalization?.["user-profile-info.gender"]}
+        {data.internationalization?.["user-profile-info.pronouns"]}
       </span>
-      <span class="user-attribute-value">{userData.gender}</span>
+      <span class="user-attribute-value">{userData.pronouns}</span>
     </div>
   {/if}
 

@@ -52,6 +52,7 @@ pub mod forum_lock;
 pub mod forum_post;
 pub mod forum_post_revision;
 pub mod forum_thread;
+pub mod gdpr;
 pub mod import;
 pub mod job;
 pub mod legacy_action;
@@ -84,6 +85,7 @@ pub mod password;
 pub mod permission;
 pub mod platform_settings;
 pub mod public_cache;
+pub mod read_later;
 pub mod registration_challenge;
 pub mod registration_spike;
 pub mod relation;
@@ -104,6 +106,8 @@ pub mod tag;
 pub mod text;
 pub mod text_block;
 pub mod user;
+pub mod user_contributions;
+pub mod user_merge;
 pub mod vandalism;
 pub mod view;
 pub mod vote;
@@ -139,6 +143,7 @@ pub use self::forum_lock::ForumLockService;
 pub use self::forum_post::ForumPostService;
 pub use self::forum_post_revision::ForumPostRevisionService;
 pub use self::forum_thread::ForumThreadService;
+pub use self::gdpr::GdprService;
 pub use self::import::ImportService;
 pub use self::job::JobService;
 pub use self::legacy_action::LegacyActionService;
@@ -173,6 +178,7 @@ pub use self::password::PasswordService;
 pub use self::permission::PermissionService;
 pub use self::platform_settings::{PlatformSettingsService, RegistrationMode};
 pub use self::public_cache::PublicContentCache;
+pub use self::read_later::ReadLaterService;
 pub use self::registration_challenge::RegistrationChallengeService;
 pub use self::registration_spike::{
     RegistrationSpikeConfig, RegistrationSpikeEvaluation, RegistrationSpikeService,
@@ -196,6 +202,8 @@ pub use self::tag::TagService;
 pub use self::text::TextService;
 pub use self::text_block::TextBlockService;
 pub use self::user::UserService;
+pub use self::user_contributions::UserContributionsService;
+pub use self::user_merge::UserMergeService;
 pub use self::vandalism::{
     VandalismConfig, VandalismConfigService, VandalismScoreView, VandalismScoringService,
     VandalismWeights,

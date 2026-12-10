@@ -439,12 +439,15 @@ mod user_session_tests {
             tinyavatar_s3_hash: None,
             forum_signature: None,
             real_name: None,
-            gender: None,
+            pronouns: None,
             birthday: None,
             location: None,
             biography: None,
             website: None,
             user_page: None,
+            analytics_opt_out: false,
+            data_processing_consent_at: None,
+            privacy_policy_version: None,
         }
     }
 

@@ -1,7 +1,13 @@
 <script lang="ts">
+  import {
+    formatFileSize,
+    MAX_MULTI_FILE_UPLOAD,
+    mergeQueuedFiles,
+    removeQueuedFile
+  } from "$lib/file-upload-batch"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { untrack } from "svelte"
-  import { fileProxy, superForm } from "sveltekit-superforms"
+  import { filesProxy, superForm } from "sveltekit-superforms"
 
   import type { PageProps } from "./$types"
   import type { FileAction } from "./file-pane-state"
@@ -36,6 +42,8 @@
       onResult: async ({ result }) => {
         if (result.type === "success" && result.data) {
           uploadReset()
+          queuedFiles = []
+          dropNotice = null
           activeFileAction = null
           await getFileList()
         }
@@ -49,7 +57,38 @@
       }
     }
   )
-  const uploadFile = fileProxy(uploadForm, "file")
+  const uploadFiles = filesProxy(uploadForm, "files")
+  let queuedFiles = $state<File[]>([])
+  let isDragging = $state(false)
+  let dropNotice = $state<string | null>(null)
+
+  function syncFilesProxy(nextFiles: File[]) {
+    queuedFiles = nextFiles
+    const dt = new DataTransfer()
+    for (const entry of nextFiles) {
+      dt.items.add(entry)
+    }
+    uploadFiles.set(dt.files)
+  }
+
+  function addIncomingFiles(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return
+    const merged = mergeQueuedFiles(queuedFiles, Array.from(fileList))
+    syncFilesProxy(merged.files)
+    if (merged.overflowCount > 0) {
+      dropNotice = `Up to ${MAX_MULTI_FILE_UPLOAD} files can be uploaded at once.`
+    } else if (merged.skippedDuplicates.length > 0) {
+      dropNotice = `Skipped duplicate file(s): ${merged.skippedDuplicates.join(", ")}`
+    } else {
+      dropNotice = null
+    }
+  }
+
+  function handleDrop(event: DragEvent) {
+    event.preventDefault()
+    isDragging = false
+    addIncomingFiles(event.dataTransfer?.files ?? null)
+  }
 </script>
 
 {#if activeFileAction === "upload"}
@@ -65,27 +104,71 @@
       <label for="file-upload-file-input">
         {data.internationalization?.["wiki-page-file-upload.select"]}
       </label>
-      <input
-        id="file-upload-file-input"
-        name="file"
-        class="file-attribute file"
-        type="file"
-        bind:files={$uploadFile}
-      />
+      <div
+        class="file-dropzone"
+        class:dragging={isDragging}
+        role="region"
+        aria-label="File upload dropzone"
+        ondragover={(event) => {
+          event.preventDefault()
+          isDragging = true
+        }}
+        ondragleave={() => {
+          isDragging = false
+        }}
+        ondrop={handleDrop}
+      >
+        <input
+          id="file-upload-file-input"
+          name="files"
+          class="file-attribute file"
+          multiple
+          onchange={(event) => {
+            const input = event.currentTarget
+            addIncomingFiles(input.files)
+          }}
+          type="file"
+        />
+        <p class="file-dropzone-hint">
+          Drag and drop one or more files here, or choose up to {MAX_MULTI_FILE_UPLOAD} files.
+        </p>
+      </div>
+      {#if dropNotice}
+        <p class="file-dropzone-notice" role="status">{dropNotice}</p>
+      {/if}
+      {#if queuedFiles.length > 0}
+        <ul class="file-upload-queue">
+          {#each queuedFiles as entry, idx (entry.name)}
+            <li class="file-upload-queue-item">
+              <span class="file-upload-queue-name">{entry.name}</span>
+              <span class="file-upload-queue-size">{formatFileSize(entry.size)}</span>
+              <button
+                class="file-upload-queue-remove"
+                onclick={() => syncFilesProxy(removeQueuedFile(queuedFiles, idx))}
+                type="button"
+              >
+                ×
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
     </div>
-    <div class="file-form-field">
-      <label for="file-upload-name-input">
-        {data.internationalization?.["wiki-page-file-upload.name"]}
-      </label>
-      <input
-        id="file-upload-name-input"
-        name="name"
-        class="file-attribute file-name"
-        placeholder={$uploadFile?.[0]?.name}
-        type="text"
-        bind:value={$uploadForm.name}
-      />
-    </div>
+    {#if queuedFiles.length <= 1}
+      <div class="file-form-field">
+        <label for="file-upload-name-input">
+          {data.internationalization?.["wiki-page-file-upload.name"]}
+        </label>
+        <input
+          id="file-upload-name-input"
+          name="name"
+          class="file-attribute file-name"
+          placeholder={queuedFiles[0]?.name}
+          type="text"
+          bind:value={$uploadForm.name}
+        />
+      </div>
+    {/if}
     <textarea
       name="comments"
       class="file-form-field file-comments"
@@ -97,6 +180,8 @@
           class="btn btn-default"
           onclick={() => {
             uploadReset()
+            queuedFiles = []
+            dropNotice = null
             activeFileAction = null
           }}
           type="button"
@@ -114,6 +199,8 @@
           class="action-button file-upload-button button-cancel clickable"
           onclick={() => {
             uploadReset()
+            queuedFiles = []
+            dropNotice = null
             activeFileAction = null
           }}
           type="button"
@@ -143,5 +230,56 @@
 
   .file-upload .file-attribute {
     max-width: 100%;
+  }
+
+  .file-dropzone {
+    border: 2px dashed var(--border-color, #999);
+    border-radius: 6px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .file-dropzone.dragging {
+    border-color: var(--accent-color, #2b6cb0);
+    background-color: rgba(43, 108, 176, 0.08);
+  }
+
+  .file-dropzone-hint {
+    margin: 0;
+    font-size: 0.9em;
+    opacity: 0.85;
+  }
+
+  .file-dropzone-notice {
+    margin: 4px 0 0;
+    font-size: 0.9em;
+  }
+
+  .file-upload-queue {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .file-upload-queue-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .file-upload-queue-name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .file-upload-queue-size {
+    font-size: 0.85em;
+    opacity: 0.75;
   }
 </style>

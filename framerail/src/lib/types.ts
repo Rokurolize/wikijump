@@ -145,12 +145,15 @@ export interface UserModel {
   avatar_s3_hash: Nullable<number[]>
   forum_signature: Nullable<string>
   real_name: Nullable<string>
-  gender: Nullable<string>
+  pronouns: Nullable<string>
   birthday: Nullable<string>
   location: Nullable<string>
   biography: Nullable<string>
   website: Nullable<string>
   user_page: Nullable<string>
+  analytics_opt_out?: boolean
+  data_processing_consent_at?: Nullable<string>
+  privacy_policy_version?: Nullable<string>
 }
 
 export interface WikidotUserModel {

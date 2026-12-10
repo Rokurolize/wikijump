@@ -104,7 +104,7 @@ interface UserEditParams {
   removeAvatar?: boolean
   forumSignature?: Optional<Nullable<string>>
   realName?: Optional<Nullable<string>>
-  gender?: Optional<Nullable<string>>
+  pronouns?: Optional<Nullable<string>>
   birthday?: Optional<Nullable<string>>
   location?: Optional<Nullable<string>>
   biography?: Optional<Nullable<string>>
@@ -129,7 +129,7 @@ const directUserEditFields = [
 const nullableUserEditFields = [
   ["forumSignature", "forum_signature"],
   ["realName", "real_name"],
-  ["gender", "gender"],
+  ["pronouns", "pronouns"],
   ["location", "location"],
   ["biography", "biography"],
   ["website", "website"],

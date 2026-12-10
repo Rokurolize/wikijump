@@ -170,13 +170,17 @@
         {data.internationalization?.["user-profile-info.keep-avatar"]}
       </button>
     {/if}
-    <label for="gender">{data.internationalization?.["user-profile-info.gender"]}</label>
+    <label for="pronouns">
+      {data.internationalization?.["user-profile-info.pronouns"]}
+    </label>
     <input
-      id="gender"
-      name="gender"
-      class="user-attribute gender"
+      id="pronouns"
+      name="pronouns"
+      class="user-attribute pronouns"
+      maxlength="99"
+      placeholder="they/them"
       type="text"
-      bind:value={$form.gender}
+      bind:value={$form.pronouns}
     />
     <label for="birthday">
       {data.internationalization?.["user-profile-info.birthday"]}

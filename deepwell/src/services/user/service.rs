@@ -556,11 +556,14 @@ impl UserService {
             avatar_s3_hash: Set(None),
             tinyavatar_s3_hash: Set(None),
             real_name: Set(None),
-            gender: Set(None),
+            pronouns: Set(None),
             birthday: Set(None),
             biography: Set(None),
             website: Set(None),
             user_page: Set(None),
+            analytics_opt_out: Set(false),
+            data_processing_consent_at: Set(None),
+            privacy_policy_version: Set(None),
             created_at: Set(now()),
             updated_at: Set(None),
             deleted_at: Set(None),
@@ -759,7 +762,7 @@ impl UserService {
                 forum_signature: Maybe::Unset,
 
                 real_name: Maybe::Set(real_name),
-                gender: Maybe::Set(gender),
+                pronouns: Maybe::Set(gender),
                 birthday: Maybe::Set(birthday),
                 location: Maybe::Set(location),
                 biography: Maybe::Set(biography),
@@ -1152,7 +1155,7 @@ impl UserService {
                     Maybe::Set(value.as_str().to_owned());
             }
             add_changed_field!(ref real_name);
-            add_changed_field!(ref gender);
+            add_changed_field!(ref pronouns);
             add_changed_field!(move birthday);
             add_changed_field!(ref location);
             add_changed_field!(ref biography);
@@ -1398,8 +1401,8 @@ impl UserService {
             model.real_name = Set(real_name);
         }
 
-        if let Maybe::Set(gender) = input.gender {
-            model.gender = Set(gender);
+        if let Maybe::Set(pronouns) = input.pronouns {
+            model.pronouns = Set(normalize_pronouns(pronouns)?);
         }
 
         if let Maybe::Set(birthday) = input.birthday {
@@ -2575,6 +2578,25 @@ fn should_check_filter(
     !matches!(user_type, UserType::Site | UserType::System)
 }
 
+pub const MAX_PRONOUNS_LENGTH: usize = 99;
+
+pub fn normalize_pronouns(pronouns: Option<String>) -> Result<Option<String>> {
+    let Some(raw) = pronouns else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_PRONOUNS_LENGTH {
+        bail!(Error::new(
+            format!("pronouns must be at most {MAX_PRONOUNS_LENGTH} characters"),
+            ErrorType::BadRequest,
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameChangeAllowance {
     AllowedByToken,
@@ -2626,6 +2648,26 @@ mod name_change_tests {
             now_ts,
         );
         assert_eq!(allowance, NameChangeAllowance::AllowedByToken);
+    }
+
+    #[test]
+    fn normalize_pronouns_trims_clears_blank_and_enforces_length() {
+        assert_eq!(normalize_pronouns(None).unwrap(), None);
+        assert_eq!(normalize_pronouns(Some("   ".to_owned())).unwrap(), None);
+        assert_eq!(
+            normalize_pronouns(Some("  they/them  ".to_owned())).unwrap(),
+            Some("they/them".to_owned()),
+        );
+        assert_eq!(
+            normalize_pronouns(Some("a".repeat(MAX_PRONOUNS_LENGTH))).unwrap(),
+            Some("a".repeat(MAX_PRONOUNS_LENGTH)),
+        );
+        assert_eq!(
+            normalize_pronouns(Some("a".repeat(MAX_PRONOUNS_LENGTH + 1)))
+                .unwrap_err()
+                .error_type,
+            ErrorType::BadRequest,
+        );
     }
 
     #[test]
