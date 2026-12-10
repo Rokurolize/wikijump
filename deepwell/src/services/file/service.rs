@@ -19,7 +19,8 @@
  */
 
 use super::structs::{
-    CreateFile, CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
+    CreateFile, CreateFileBatch, CreateFileBatchItem, CreateFileBatchOutput,
+    CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
     EditFileOutput, GetFile, MoveFile, MoveFileOutput, RestoreFile, RestoreFileOutput,
     RollbackFile, SetFileDescription, SetFileDescriptionOutput, VisibleFileRow,
     is_fully_imported_page,
@@ -1685,6 +1686,83 @@ fn check_last_revision(
     Ok(())
 }
 
+pub const MAX_BATCH_FILE_UPLOAD_COUNT: usize = 25;
+
+pub fn validate_file_batch_items(items: &[CreateFileBatchItem]) -> Result<()> {
+    if items.is_empty() {
+        bail!(Error::new(
+            "batch file upload requires at least one file",
+            ErrorType::BadRequest,
+        ));
+    }
+    if items.len() > MAX_BATCH_FILE_UPLOAD_COUNT {
+        bail!(Error::new(
+            format!(
+                "cannot upload more than {MAX_BATCH_FILE_UPLOAD_COUNT} files in one batch"
+            ),
+            ErrorType::BadRequest,
+        ));
+    }
+    let mut seen_names = std::collections::HashSet::with_capacity(items.len());
+    for item in items {
+        let trimmed = item.name.trim();
+        if trimmed.is_empty() {
+            bail!(Error::new(
+                "batch file upload contains an empty file name",
+                ErrorType::BadRequest,
+            ));
+        }
+        if item.uploaded_blob_id.trim().is_empty() {
+            bail!(Error::new(
+                format!("batch file '{trimmed}' is missing uploaded_blob_id"),
+                ErrorType::BadRequest,
+            ));
+        }
+        if !seen_names.insert(trimmed.to_lowercase()) {
+            bail!(Error::new(
+                format!("duplicate file name '{trimmed}' in batch upload"),
+                ErrorType::BadRequest,
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl FileService {
+    pub async fn create_batch(
+        ctx: &ServiceContext<'_>,
+        input: CreateFileBatch,
+    ) -> Result<CreateFileBatchOutput> {
+        validate_file_batch_items(&input.files)?;
+
+        let mut uploaded = Vec::with_capacity(input.files.len());
+        for item in input.files {
+            let revision_comments = item
+                .revision_comments
+                .unwrap_or_else(|| input.revision_comments.clone());
+            let created = Self::create(
+                ctx,
+                CreateFile {
+                    site_id: input.site_id,
+                    page_id: input.page_id,
+                    name: item.name,
+                    description: item.description,
+                    uploaded_blob_id: item.uploaded_blob_id,
+                    revision_comments,
+                    user_id: input.user_id,
+                    bypass_filter: input.bypass_filter,
+                    ip_address: input.ip_address,
+                    direct_upload: None,
+                },
+            )
+            .await?;
+            uploaded.push(created);
+        }
+
+        Ok(CreateFileBatchOutput { uploaded })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1748,5 +1826,65 @@ mod tests {
 
         let too_long = "a".repeat(MAXIMUM_FILE_DESCRIPTION_LENGTH + 1);
         assert!(normalize_file_description(Some(too_long)).is_err());
+    }
+
+    #[test]
+    fn validate_file_batch_items_rejects_empty_oversized_and_duplicates() {
+        assert_eq!(
+            validate_file_batch_items(&[]).unwrap_err().error_type,
+            ErrorType::BadRequest,
+        );
+
+        let valid = vec![
+            CreateFileBatchItem {
+                name: "alpha.png".to_owned(),
+                description: None,
+                uploaded_blob_id: "blob-1".to_owned(),
+                revision_comments: None,
+            },
+            CreateFileBatchItem {
+                name: "beta.jpg".to_owned(),
+                description: Some("Caption".to_owned()),
+                uploaded_blob_id: "blob-2".to_owned(),
+                revision_comments: Some("Second file".to_owned()),
+            },
+        ];
+        assert!(validate_file_batch_items(&valid).is_ok());
+
+        let duplicate = vec![
+            CreateFileBatchItem {
+                name: "Photo.PNG".to_owned(),
+                description: None,
+                uploaded_blob_id: "blob-1".to_owned(),
+                revision_comments: None,
+            },
+            CreateFileBatchItem {
+                name: "photo.png".to_owned(),
+                description: None,
+                uploaded_blob_id: "blob-2".to_owned(),
+                revision_comments: None,
+            },
+        ];
+        assert_eq!(
+            validate_file_batch_items(&duplicate)
+                .unwrap_err()
+                .error_type,
+            ErrorType::BadRequest,
+        );
+
+        let oversized: Vec<CreateFileBatchItem> = (0..=MAX_BATCH_FILE_UPLOAD_COUNT)
+            .map(|i| CreateFileBatchItem {
+                name: format!("file-{i}.txt"),
+                description: None,
+                uploaded_blob_id: format!("blob-{i}"),
+                revision_comments: None,
+            })
+            .collect();
+        assert_eq!(
+            validate_file_batch_items(&oversized)
+                .unwrap_err()
+                .error_type,
+            ErrorType::BadRequest,
+        );
     }
 }

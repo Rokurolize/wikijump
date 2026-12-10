@@ -26,7 +26,8 @@ pub use self::service::{
     FileService, MAXIMUM_FILE_DESCRIPTION_LENGTH, normalize_file_description,
 };
 pub use self::structs::{
-    CreateFile, CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
+    CreateFile, CreateFileBatch, CreateFileBatchItem, CreateFileBatchOutput,
+    CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
     EditFileOutput, GetFile, GetFileDetails, GetFileOutput, GetPageFiles, MoveFile,
     MoveFileOutput, RestoreFile, RestoreFileOutput, RollbackFile, SetFileDescription,
     SetFileDescriptionOutput, VisibleFileRow, is_fully_imported_page,

@@ -176,7 +176,7 @@ pub async fn seed(state: &ServerState) -> Result<()> {
             UpdateUserBody {
                 email_verified: Maybe::Set(true),
                 real_name: Maybe::Set(user.real_name),
-                gender: Maybe::Set(user.gender),
+                pronouns: Maybe::Set(user.pronouns),
                 birthday: Maybe::Set(user.birthday),
                 location: Maybe::Set(user.location),
                 biography: Maybe::Set(user.biography),

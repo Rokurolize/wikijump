@@ -12,7 +12,7 @@
     name: data.user?.name ?? "",
     realName: data.user?.real_name ?? "",
     email: data.user?.email ?? "",
-    gender: data.user?.gender ?? "",
+    pronouns: data.user?.pronouns ?? "",
     birthday: data.user?.birthday ?? "",
     location: data.user?.location ?? "",
     website: data.user?.website ?? "",

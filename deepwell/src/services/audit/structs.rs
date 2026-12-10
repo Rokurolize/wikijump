@@ -184,6 +184,22 @@ pub enum AuditEvent<'a> {
         user_id: i64,
         actor_user_id: i64,
     },
+    UserMerge {
+        source_user_id: i64,
+        target_user_id: i64,
+        actor_user_id: i64,
+        reason: &'a str,
+    },
+    GdprExport {
+        user_id: i64,
+        actor_user_id: i64,
+    },
+    GdprErasure {
+        user_id: i64,
+        actor_user_id: i64,
+        anonymize_revisions: bool,
+        reason: &'a str,
+    },
     SiteBanSyncSet {
         target_site_id: i64,
         source_site_id: i64,
@@ -882,6 +898,59 @@ impl<'a> AuditEvent<'a> {
                 extra_id_2: None,
                 extra_string_1: None,
                 extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::UserMerge {
+                source_user_id,
+                target_user_id,
+                actor_user_id,
+                reason,
+            } => RawAuditEvent {
+                event_type: "user.merge",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(source_user_id),
+                extra_id_2: Some(target_user_id),
+                extra_string_1: Some(Cow::Borrowed(reason)),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::GdprExport {
+                user_id,
+                actor_user_id,
+            } => RawAuditEvent {
+                event_type: "user.gdpr_export",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(user_id),
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::GdprErasure {
+                user_id,
+                actor_user_id,
+                anonymize_revisions,
+                reason,
+            } => RawAuditEvent {
+                event_type: "user.gdpr_erasure",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(user_id),
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(reason)),
+                extra_string_2: Some(Cow::Borrowed(if anonymize_revisions {
+                    "anonymize-revisions"
+                } else {
+                    "retain-revisions"
+                })),
                 extra_number: None,
             },
             AuditEvent::SiteBanSyncSet {
@@ -2692,7 +2761,7 @@ pub struct UserFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub real_name: Maybe<Option<&'a str>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
-    pub gender: Maybe<Option<&'a str>>,
+    pub pronouns: Maybe<Option<&'a str>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub birthday: Maybe<Option<Date>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]

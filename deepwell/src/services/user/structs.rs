@@ -335,12 +335,16 @@ pub struct WikijumpUserOutput {
     pub tinyavatar_s3_hash: Option<Vec<u8>>,
     pub forum_signature: Option<String>,
     pub real_name: Option<String>,
-    pub gender: Option<String>,
+    pub pronouns: Option<String>,
     pub birthday: Option<Date>,
     pub location: Option<String>,
     pub biography: Option<String>,
     pub website: Option<String>,
     pub user_page: Option<String>,
+    pub analytics_opt_out: bool,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub data_processing_consent_at: Option<OffsetDateTime>,
+    pub privacy_policy_version: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub content_flags: Vec<ContentFlagWarning>,
 }
@@ -388,12 +392,15 @@ impl WikijumpUserOutput {
             tinyavatar_s3_hash: user.tinyavatar_s3_hash,
             forum_signature: user.forum_signature,
             real_name: user.real_name,
-            gender: user.gender,
+            pronouns: user.pronouns,
             birthday: user.birthday,
             location: user.location,
             biography: user.biography,
             website: user.website,
             user_page: user.user_page,
+            analytics_opt_out: user.analytics_opt_out,
+            data_processing_consent_at: user.data_processing_consent_at,
+            privacy_policy_version: user.privacy_policy_version,
             content_flags: Vec::new(),
         }
     }
@@ -584,12 +591,15 @@ fn output_test_user() -> WikijumpUserModel {
         tinyavatar_s3_hash: None,
         forum_signature: None,
         real_name: None,
-        gender: None,
+        pronouns: None,
         birthday: None,
         location: None,
         biography: None,
         website: None,
         user_page: None,
+        analytics_opt_out: false,
+        data_processing_consent_at: None,
+        privacy_policy_version: None,
     }
 }
 
@@ -724,7 +734,8 @@ pub struct UpdateUserBody {
     pub avatar_uploaded_blob_id: Maybe<Option<String>>,
     pub forum_signature: Maybe<Option<String>>,
     pub real_name: Maybe<Option<String>>,
-    pub gender: Maybe<Option<String>>,
+    #[serde(alias = "gender")]
+    pub pronouns: Maybe<Option<String>>,
     pub birthday: Maybe<Option<Date>>,
     pub location: Maybe<Option<String>>,
     pub biography: Maybe<Option<String>>,
@@ -915,12 +926,15 @@ fn user_serialization() {
             tinyavatar_s3_hash: None,
             forum_signature: None,
             real_name: None,
-            gender: None,
+            pronouns: None,
             birthday: Some(date!(1970 - 01 - 01)),
             location: Some(str!("Earth")),
             biography: Some(str!("Root platform administrator")),
             website: None,
             user_page: Some(str!("https://wikijump.com/-/admin")),
+            analytics_opt_out: false,
+            data_processing_consent_at: None,
+            privacy_policy_version: None,
         })),
         r#"
 {
@@ -956,12 +970,15 @@ fn user_serialization() {
   "tinyavatar_s3_hash": null,
   "forum_signature": null,
   "real_name": null,
-  "gender": null,
+  "pronouns": null,
   "birthday": "1970-01-01",
   "location": "Earth",
   "biography": "Root platform administrator",
   "website": null,
-  "user_page": "https://wikijump.com/-/admin"
+  "user_page": "https://wikijump.com/-/admin",
+  "analytics_opt_out": false,
+  "data_processing_consent_at": null,
+  "privacy_policy_version": null
 }"#,
     );
 
@@ -997,12 +1014,15 @@ fn user_serialization() {
             tinyavatar_s3_hash: None,
             forum_signature: None,
             real_name: None,
-            gender: None,
+            pronouns: None,
             birthday: None,
             location: None,
             biography: None,
             website: None,
             user_page: None,
+            analytics_opt_out: false,
+            data_processing_consent_at: None,
+            privacy_policy_version: None,
         })),
         r#"
 {
@@ -1038,12 +1058,15 @@ fn user_serialization() {
   "tinyavatar_s3_hash": null,
   "forum_signature": null,
   "real_name": null,
-  "gender": null,
+  "pronouns": null,
   "birthday": null,
   "location": null,
   "biography": null,
   "website": null,
-  "user_page": null
+  "user_page": null,
+  "analytics_opt_out": false,
+  "data_processing_consent_at": null,
+  "privacy_policy_version": null
 }"#,
     );
 
@@ -1084,12 +1107,15 @@ fn user_serialization() {
             tinyavatar_s3_hash: None,
             forum_signature: None,
             real_name: Some(str!("Bot McMuffin")),
-            gender: Some(str!("sans genre")),
+            pronouns: Some(str!("they/them")),
             birthday: Some(date!(2005 - 05 - 05)),
             location: Some(str!("France")),
             biography: None,
             website: Some(str!("https://somebot.fakesite")),
             user_page: None,
+            analytics_opt_out: false,
+            data_processing_consent_at: None,
+            privacy_policy_version: None,
         })),
         r#"
 {
@@ -1136,12 +1162,15 @@ fn user_serialization() {
   "tinyavatar_s3_hash": null,
   "forum_signature": null,
   "real_name": "Bot McMuffin",
-  "gender": "sans genre",
+  "pronouns": "they/them",
   "birthday": "2005-05-05",
   "location": "France",
   "biography": null,
   "website": "https://somebot.fakesite",
-  "user_page": null
+  "user_page": null,
+  "analytics_opt_out": false,
+  "data_processing_consent_at": null,
+  "privacy_policy_version": null
 }"#,
     );
 }

@@ -54,7 +54,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub real_name: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
-    pub gender: Option<String>,
+    pub pronouns: Option<String>,
     pub birthday: Option<TimeDate>,
     #[sea_orm(column_type = "Text", nullable)]
     pub location: Option<String>,
@@ -64,6 +64,11 @@ pub struct Model {
     pub website: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub user_page: Option<String>,
+    pub analytics_opt_out: bool,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub data_processing_consent_at: Option<TimeDateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub privacy_policy_version: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

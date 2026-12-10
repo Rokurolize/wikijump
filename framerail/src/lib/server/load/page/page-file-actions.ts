@@ -23,7 +23,8 @@ import {
 import { fail } from "@sveltejs/kit"
 import { superValidate, withFiles } from "sveltekit-superforms"
 import { valibot } from "sveltekit-superforms/adapters"
-import { boolean, file, nullable, number, object, optional, string } from "valibot"
+import { array, boolean, file, nullable, number, object, optional, string } from "valibot"
+import { MAX_MULTI_FILE_UPLOAD } from "$lib/file-upload-batch"
 
 import type { RequestEvent } from "@sveltejs/kit"
 
@@ -118,24 +119,55 @@ export async function pageFileUploadAction(event: RequestEvent) {
   }
 
   try {
-    const { siteId, pageId, file, name, comments } = form.data
+    const {
+      siteId,
+      pageId,
+      file: singleFile,
+      files: multiFiles,
+      name,
+      comments
+    } = form.data
+    const uploadList = [
+      ...(multiFiles ?? []),
+      ...(singleFile ? [singleFile] : [])
+    ].filter((entry) => entry.size > 0 || entry.name.length > 0)
+
+    if (uploadList.length === 0) {
+      return withFiles(
+        fail(400, { form, message: "Select at least one file to upload." })
+      )
+    }
+    if (uploadList.length > MAX_MULTI_FILE_UPLOAD) {
+      return withFiles(
+        fail(400, {
+          form,
+          message: `Cannot upload more than ${MAX_MULTI_FILE_UPLOAD} files at once.`
+        })
+      )
+    }
+
     const context = await resolvePageActionRequestContext(event, {
       submittedSiteId: siteId,
       session: "required"
     })
-    const res = await pageFileCreate(
-      withPageFileClientAddress(getClientAddress, {
-        siteId,
-        pageId,
-        userId: context.sessionUserId,
-        name: name === "" ? undefined : name,
-        file,
-        revisionComments: comments
-      }),
-      context.requestContext
-    )
+    const results = []
+    for (const currentFile of uploadList) {
+      const explicitName = uploadList.length === 1 && name !== "" ? name : undefined
+      const created = await pageFileCreate(
+        withPageFileClientAddress(getClientAddress, {
+          siteId,
+          pageId,
+          userId: context.sessionUserId,
+          name: explicitName,
+          file: currentFile,
+          revisionComments: comments
+        }),
+        context.requestContext
+      )
+      results.push(created)
+    }
 
-    return withFiles({ form, res })
+    return withFiles({ form, res: results[0], results })
   } catch (error) {
     return withFiles(failForActionError(error, { form }))
   }
@@ -143,7 +175,8 @@ export async function pageFileUploadAction(event: RequestEvent) {
 
 export const pageFileUploadSchema = object({
   ...pageMutationBaseSchema,
-  file: file(),
+  file: optional(file()),
+  files: optional(array(file())),
   name: string(),
   comments: string()
 })

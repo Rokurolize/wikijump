@@ -855,6 +855,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
 
     // Files
     register!("file_create", file_create);
+    register!("file_create_batch", file_create_batch);
     register!("file_edit", file_edit);
     register!("file_set_description", file_set_description);
     register!("file_get", file_get);
@@ -981,6 +982,27 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
         user_content_warning_tag_delete
     );
     register!("user_add_name_change", user_add_name_change);
+    register!("user_merge_accounts", user_merge_accounts);
+    register!("user_merge_history", user_merge_history);
+    register!("user_resolve_canonical", user_resolve_canonical);
+    register!("user_contributions_list", user_contributions_list);
+
+    // Read-later list
+    register!("read_later_list", read_later_list);
+    register!("read_later_add", read_later_add);
+    register!("read_later_remove", read_later_remove);
+    register!("read_later_reorder", read_later_reorder);
+    register!("read_later_move", read_later_move);
+
+    // GDPR / CCPA compliance
+    register!("gdpr_export_user_data", gdpr_export_user_data);
+    register!("gdpr_erase_user_data", gdpr_erase_user_data);
+    register!(
+        "gdpr_privacy_preferences_update",
+        gdpr_privacy_preferences_update
+    );
+    register!("gdpr_requests_list", gdpr_requests_list);
+    register!("gdpr_retention_purge", gdpr_retention_purge);
 
     // Contacts
     register!("contact_request_send", contact_request_send);
