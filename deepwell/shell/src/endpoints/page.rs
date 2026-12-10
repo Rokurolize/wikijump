@@ -1508,11 +1508,16 @@ pub async fn page_get_score(
         .await
         .or_raise(make_error)?;
 
-    let score = ScoreService::score(ctx, page_id)
+    let reported = ScoreService::reported_score(ctx, page_id)
         .await
         .or_raise(make_error)?;
 
-    Ok(GetPageScoreOutput { page_id, score })
+    Ok(GetPageScoreOutput {
+        page_id,
+        score: reported.score,
+        score_hidden: reported.score_hidden,
+        score_hidden_until: reported.score_hidden_until,
+    })
 }
 
 pub async fn page_get_files(

@@ -24,7 +24,7 @@ export interface SiteTagDefinition {
   created_by: number | null
   created_at: string
   updated_at: string
-  usage_count?: number
+  usage_count?: number | null
 }
 
 export interface SiteTagRelation {
@@ -142,11 +142,95 @@ export interface AdvancedTagSearchOutput {
   expanded_tags: string[]
 }
 
+export async function siteTagGet(
+  siteId: number,
+  name: string,
+  requestContext: RequestContext = {}
+): Promise<SiteTagDefinition | null> {
+  return client.request("site_tag_get", { site_id: siteId, name }, requestContext)
+}
+
 export async function siteTagList(
   siteId: number,
   requestContext: RequestContext = {}
 ): Promise<SiteTagDefinition[]> {
   return client.request("site_tag_list", { site_id: siteId }, requestContext)
+}
+
+export async function siteTagListApplicable(
+  siteId: number,
+  requestContext: RequestContext = {}
+): Promise<SiteTagDefinition[]> {
+  return client.request("site_tag_list_applicable", { site_id: siteId }, requestContext)
+}
+
+export async function siteTagCreate(
+  input: {
+    site_id: number
+    name: string
+    description_wikitext?: string
+    lock_start_at?: string | null
+    lock_end_at?: string | null
+    locked_role_ids?: number[]
+  },
+  requestContext: RequestContext = {}
+): Promise<SiteTagDefinition> {
+  return client.request("site_tag_create", input, requestContext)
+}
+
+export async function siteTagUpdate(
+  input: {
+    site_id: number
+    site_tag_id?: number
+    name?: string
+    description_wikitext?: string
+    lock_start_at?: string | null
+    lock_end_at?: string | null
+    locked_role_ids?: number[]
+  },
+  requestContext: RequestContext = {}
+): Promise<SiteTagDefinition> {
+  return client.request("site_tag_update", input, requestContext)
+}
+
+export async function siteTagDelete(
+  input: { site_id: number; site_tag_id?: number; name?: string },
+  requestContext: RequestContext = {}
+): Promise<null> {
+  return client.request("site_tag_delete", input, requestContext)
+}
+
+export async function siteTagRelations(
+  siteId: number,
+  requestContext: RequestContext = {}
+): Promise<SiteTagRelation[]> {
+  return client.request("site_tag_relations", { site_id: siteId }, requestContext)
+}
+
+export async function siteTagRelationAdd(
+  input: {
+    site_id: number
+    source_tag: string
+    target_tag: string
+    relation_type: TagRelationType
+    note?: string
+  },
+  requestContext: RequestContext = {}
+): Promise<SiteTagRelation> {
+  return client.request("site_tag_relation_add", input, requestContext)
+}
+
+export async function siteTagRelationRemove(
+  input: {
+    site_id: number
+    site_tag_relation_id?: number
+    source_tag?: string
+    target_tag?: string
+    relation_type?: TagRelationType
+  },
+  requestContext: RequestContext = {}
+): Promise<null> {
+  return client.request("site_tag_relation_remove", input, requestContext)
 }
 
 export async function siteTagCheckApplication(
@@ -157,6 +241,7 @@ export async function siteTagCheckApplication(
     proposed_tags: string[]
     user_role_ids?: number[]
     can_override_locks?: boolean
+    now?: string | null
   },
   requestContext: RequestContext = {}
 ): Promise<TagApplicationCheckResult> {

@@ -301,6 +301,18 @@ WHERE page.site_id = $1
         .await
         .or_raise(make_error)?;
 
+        if !tags.is_empty() {
+            crate::services::TagService::enforce_for_page_actor(
+                ctx,
+                site_id,
+                user_id,
+                &[],
+                &tags,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
+
         let category_slug = str!(get_category_name(&slug));
         Self::ensure_category_creation_allowed(ctx, site_id, &category_slug, user_id)
             .await
@@ -637,6 +649,21 @@ WHERE page.site_id = $1
 
         check_last_revision(Some(&last_revision), latest_revision_id, last_revision_id)
             .or_raise(make_error)?;
+
+        if !system_writer
+            && let Maybe::Set(ref proposed_tags) = tags
+            && proposed_tags != &last_revision.tags
+        {
+            crate::services::TagService::enforce_for_page_actor(
+                ctx,
+                site_id,
+                user_id,
+                &last_revision.tags,
+                proposed_tags,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
 
         let revision_input = CreatePageRevision {
             user_id,

@@ -31,6 +31,7 @@ pub struct Model {
     pub rating_visibility: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub rating_type: Option<String>,
+    pub rating_hide_duration_seconds: Option<i64>,
     pub per_page_discussion: Option<bool>,
     pub settings_revision: i64,
     #[sea_orm(column_type = "Text")]

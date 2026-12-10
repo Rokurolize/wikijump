@@ -136,7 +136,8 @@ export async function categoryRatingUpdate(
   permission: Nullable<PageRatingPermission>,
   visibility: Nullable<PageRatingVisibility>,
   ratingType: Nullable<PageRatingType>,
-  requestContext: SiteUpdateRequestContext
+  requestContext: SiteUpdateRequestContext,
+  hideDurationSeconds?: Nullable<number>
 ): Promise<PageCategoryModel> {
   return client.request(
     "category_update",
@@ -149,6 +150,9 @@ export async function categoryRatingUpdate(
       rating_permission: permission,
       rating_visibility: visibility,
       rating_type: ratingType,
+      ...(hideDurationSeconds !== undefined
+        ? { rating_hide_duration_seconds: hideDurationSeconds }
+        : {}),
       ip_address: userIpAddr
     },
     requestContext

@@ -940,7 +940,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
               ...requestContext,
               page: pageId
             })
-            if (score !== 0) {
+            if (score !== null && score !== 0) {
               return { status: "ok", body: renderWikidotWhoRatedUnavailable() }
             }
           } catch {}

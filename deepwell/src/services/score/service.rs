@@ -20,7 +20,7 @@
 
 use super::impls::{MeanScorer, SumScorer};
 use super::scorer::Scorer;
-use super::structs::{ScoreType, VoteMap, VoteType, VoteValue};
+use super::structs::{ReportedPageScore, ScoreType, VoteMap, VoteType, VoteValue};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page_vote::{self, Entity as PageVote};
 use crate::services::ServiceContext;
@@ -35,6 +35,46 @@ use sea_orm::{
 };
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
+use time::{Duration, OffsetDateTime};
+
+/// Compute the timestamp until which a page's score should remain hidden, if active.
+pub fn score_hidden_until(
+    page_created_at: OffsetDateTime,
+    hide_duration_seconds: Option<i64>,
+    now: OffsetDateTime,
+) -> Option<OffsetDateTime> {
+    let seconds = hide_duration_seconds.filter(|seconds| *seconds > 0)?;
+    let hidden_until = page_created_at.checked_add(Duration::seconds(seconds))?;
+    if now < hidden_until {
+        Some(hidden_until)
+    } else {
+        None
+    }
+}
+
+/// Evaluate whether a page's score should be suppressed or reported.
+pub fn evaluate_score_visibility(
+    page_created_at: OffsetDateTime,
+    hide_duration_seconds: Option<i64>,
+    now: OffsetDateTime,
+    raw_score: ScoreValue,
+) -> ReportedPageScore {
+    if let Some(hidden_until) =
+        score_hidden_until(page_created_at, hide_duration_seconds, now)
+    {
+        ReportedPageScore {
+            score: None,
+            score_hidden: true,
+            score_hidden_until: Some(hidden_until),
+        }
+    } else {
+        ReportedPageScore {
+            score: Some(raw_score),
+            score_hidden: false,
+            score_hidden_until: None,
+        }
+    }
+}
 
 #[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
 pub struct VoteExclusionPolicy {
@@ -234,6 +274,49 @@ impl ScoreService {
             None => local_score,
         };
         Self::apply_initial_score(scorer.score_type(), initial_score, score)
+    }
+
+    /// Return the page's reported score, suppressing the numeric value as `None`
+    /// (`null` in JSON) with `score_hidden = true` when the category's score-hiding
+    /// window is still active.
+    pub async fn reported_score(
+        ctx: &ServiceContext<'_>,
+        page_id: i64,
+    ) -> Result<ReportedPageScore> {
+        let make_error = || {
+            Error::new(
+                format!("failed to evaluate reported score for page ID {}", page_id),
+                ErrorType::PageVote,
+            )
+        };
+        let page = PageService::get_direct(ctx, page_id, true)
+            .await
+            .or_raise(make_error)?;
+        let settings = SettingsService::get_page_rating_settings(
+            ctx,
+            page.site_id,
+            page.page_category_id,
+        )
+        .await
+        .or_raise(make_error)?;
+        let now = OffsetDateTime::now_utc();
+        if let Some(hidden_until) = score_hidden_until(
+            page.created_at,
+            settings.rating_hide_duration_seconds,
+            now,
+        ) {
+            return Ok(ReportedPageScore {
+                score: None,
+                score_hidden: true,
+                score_hidden_until: Some(hidden_until),
+            });
+        }
+        let score = Self::score(ctx, page_id).await?;
+        Ok(ReportedPageScore {
+            score: Some(score),
+            score_hidden: false,
+            score_hidden_until: None,
+        })
     }
 
     async fn get_scorer_and_baseline(
@@ -678,5 +761,57 @@ mod tests {
         assert!(filtered_sql.contains("excluded_ban"));
         assert!(filtered_sql.contains("departed_old"));
         assert!(filtered_sql.contains("departed_active"));
+    }
+
+    #[test]
+    fn score_visibility_hides_during_window_and_reveals_after() {
+        let created_at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let during = created_at + Duration::seconds(1_800);
+        let at_expiry = created_at + Duration::seconds(3_600);
+        let after = created_at + Duration::seconds(7_200);
+
+        let disabled =
+            evaluate_score_visibility(created_at, None, during, ScoreValue::Integer(42));
+        assert_eq!(disabled.score, Some(ScoreValue::Integer(42)));
+        assert!(!disabled.score_hidden);
+        assert_eq!(disabled.score_hidden_until, None);
+
+        let zero = evaluate_score_visibility(
+            created_at,
+            Some(0),
+            during,
+            ScoreValue::Integer(42),
+        );
+        assert_eq!(zero.score, Some(ScoreValue::Integer(42)));
+        assert!(!zero.score_hidden);
+
+        let hidden = evaluate_score_visibility(
+            created_at,
+            Some(3_600),
+            during,
+            ScoreValue::Integer(42),
+        );
+        assert_eq!(hidden.score, None);
+        assert!(hidden.score_hidden);
+        assert_eq!(hidden.score_hidden_until, Some(at_expiry));
+
+        let revealed_at_boundary = evaluate_score_visibility(
+            created_at,
+            Some(3_600),
+            at_expiry,
+            ScoreValue::Integer(42),
+        );
+        assert_eq!(revealed_at_boundary.score, Some(ScoreValue::Integer(42)));
+        assert!(!revealed_at_boundary.score_hidden);
+        assert_eq!(revealed_at_boundary.score_hidden_until, None);
+
+        let revealed_after = evaluate_score_visibility(
+            created_at,
+            Some(3_600),
+            after,
+            ScoreValue::Integer(42),
+        );
+        assert_eq!(revealed_after.score, Some(ScoreValue::Integer(42)));
+        assert!(!revealed_after.score_hidden);
     }
 }

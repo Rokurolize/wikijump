@@ -58,6 +58,7 @@ export interface PageCategoryModel {
   rating_permission: Nullable<PageRatingPermission>
   rating_visibility: Nullable<PageRatingVisibility>
   rating_type: Nullable<PageRatingType>
+  rating_hide_duration_seconds?: Nullable<number>
   per_page_discussion: Nullable<boolean>
   settings_revision: number
   theme_kind: "inherit" | "built_in" | "external" | "custom"

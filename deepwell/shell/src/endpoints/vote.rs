@@ -405,10 +405,12 @@ pub async fn wikidot_legacy_rate(
     if changed {
         defer_vote_page_refresh(ctx, &page)?;
     }
-    let score = ScoreService::score(ctx, page.page_id).await?;
+    let reported = ScoreService::reported_score(ctx, page.page_id).await?;
     Ok(GetPageScoreOutput {
         page_id: page.page_id,
-        score,
+        score: reported.score,
+        score_hidden: reported.score_hidden,
+        score_hidden_until: reported.score_hidden_until,
     })
 }
 

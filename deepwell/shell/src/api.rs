@@ -722,6 +722,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("site_meta_tag_delete", site_meta_tag_delete);
     register!("site_tag_get", site_tag_get);
     register!("site_tag_list", site_tag_list);
+    register!("site_tag_list_applicable", site_tag_list_applicable);
     register!("site_tag_create", site_tag_create);
     register!("site_tag_update", site_tag_update);
     register!("site_tag_delete", site_tag_delete);

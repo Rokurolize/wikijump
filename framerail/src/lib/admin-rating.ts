@@ -11,6 +11,7 @@ export type RatingCategory = {
   rating_permission: PageRatingPermission | null
   rating_visibility: PageRatingVisibility | null
   rating_type: PageRatingType | null
+  rating_hide_duration_seconds?: number | null
 }
 
 const WIKIDOT_RATING_DEFAULTS: {
@@ -35,7 +36,8 @@ export const ratingFormValues = (
     category.rating_enabled === null &&
     category.rating_permission === null &&
     category.rating_visibility === null &&
-    category.rating_type === null,
+    category.rating_type === null &&
+    (category.rating_hide_duration_seconds ?? null) === null,
   enabled:
     category.rating_enabled ??
     defaultCategory?.rating_enabled ??
@@ -51,5 +53,9 @@ export const ratingFormValues = (
   ratingType:
     category.rating_type ??
     defaultCategory?.rating_type ??
-    WIKIDOT_RATING_DEFAULTS.ratingType
+    WIKIDOT_RATING_DEFAULTS.ratingType,
+  hideDurationSeconds:
+    category.rating_hide_duration_seconds ??
+    defaultCategory?.rating_hide_duration_seconds ??
+    null
 })
