@@ -202,6 +202,7 @@ pub enum ErrorType {
         length: usize,
         minimum: usize,
     },
+    UserPasswordTooCommon,
     UserRevisionConflict {
         expected_revision: i64,
         current_revision: i64,
@@ -500,6 +501,7 @@ impl ErrorType {
             ErrorType::ExpectedWikijumpUser { .. } => 4107,
             ErrorType::ExpectedWikidotUser { .. } => 4108,
             ErrorType::UserPasswordTooShort { .. } => 4109,
+            ErrorType::UserPasswordTooCommon => 4116,
             ErrorType::UserRevisionConflict { .. } => 4112,
 
             ErrorType::SiteSlugEmpty => 4200,
@@ -767,6 +769,7 @@ impl ErrorType {
             }
             ErrorType::Email => "Email service error",
             ErrorType::UserPasswordTooShort { .. } => "The user's password is too short",
+            ErrorType::UserPasswordTooCommon => "The user's password is too common",
             ErrorType::UserRevisionConflict { .. } => {
                 "The user record changed since this edit was loaded"
             }
@@ -1205,6 +1208,7 @@ mod tests {
                 },
                 4109,
             ),
+            (ErrorType::UserPasswordTooCommon, 4116),
             (
                 ErrorType::UserRevisionConflict {
                     expected_revision: 2,

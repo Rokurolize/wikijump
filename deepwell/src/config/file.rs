@@ -22,12 +22,13 @@ use super::Config;
 use crate::error::prelude::*;
 use femme::LevelFilter;
 use ftml::layout::Layout;
+use std::collections::HashSet;
 use std::convert::TryFrom;
 use std::fs::File;
 use std::io::Read;
 use std::net::SocketAddr;
 use std::num::{NonZeroU16, NonZeroU64};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration as StdDuration;
 use time::Duration as TimeDuration;
 
@@ -101,6 +102,10 @@ fn default_database_statement_cache_capacity() -> u32 {
 #[serde(rename_all = "kebab-case")]
 struct Security {
     authentication_fail_delay_ms: u64,
+    #[serde(default)]
+    password_blacklist: Vec<String>,
+    #[serde(default)]
+    password_blacklist_path: Option<PathBuf>,
     session: Session,
     mfa: Mfa,
 }
@@ -405,7 +410,24 @@ impl ConfigFile {
         let mut contents = String::new();
         file.read_to_string(&mut contents).or_raise(make_error)?;
 
-        let config = toml::from_str(&contents).or_raise(make_error)?;
+        let mut config: ConfigFile = toml::from_str(&contents).or_raise(make_error)?;
+        if let Some(ref blacklist_path) = config.security.password_blacklist_path
+            && !blacklist_path.as_os_str().is_empty()
+        {
+            let resolved_path = resolve_relative_path(&path, blacklist_path);
+            let mut blacklist_file = File::open(&resolved_path).or_raise(make_error)?;
+            let mut blacklist_contents = String::new();
+            blacklist_file
+                .read_to_string(&mut blacklist_contents)
+                .or_raise(make_error)?;
+            for line in blacklist_contents.lines() {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                    config.security.password_blacklist.push(trimmed.to_owned());
+                }
+            }
+        }
+
         let extra = ExtraConfig {
             raw_toml: contents,
             raw_toml_path: path,
@@ -453,6 +475,8 @@ impl ConfigFile {
             security:
                 Security {
                     authentication_fail_delay_ms,
+                    password_blacklist,
+                    password_blacklist_path: _,
                     session:
                         Session {
                             token_prefix,
@@ -628,6 +652,18 @@ impl ConfigFile {
             pid_file = None;
         }
 
+        let password_blacklist = password_blacklist
+            .into_iter()
+            .filter_map(|entry| {
+                let normalized = entry.trim().to_lowercase();
+                if normalized.is_empty() {
+                    None
+                } else {
+                    Some(normalized)
+                }
+            })
+            .collect::<HashSet<_>>();
+
         Config {
             raw_toml,
             raw_toml_path,
@@ -655,6 +691,7 @@ impl ConfigFile {
             authentication_fail_delay: StdDuration::from_millis(
                 authentication_fail_delay_ms,
             ),
+            password_blacklist,
             session_token_prefix: token_prefix,
             session_token_length: token_length,
             normal_session_duration: time_duration!(
@@ -801,6 +838,18 @@ fn prefix_domain(domain: String) -> (String, String) {
     }
 }
 
+fn resolve_relative_path(config_path: &Path, target: &Path) -> PathBuf {
+    if target.is_absolute() {
+        target.to_path_buf()
+    } else if let Some(parent) = config_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        parent.join(target)
+    } else {
+        target.to_path_buf()
+    }
+}
+
 #[test]
 fn test_prefix_domain() {
     macro_rules! check {
@@ -842,6 +891,8 @@ mod tests {
             },
             security: Security {
                 authentication_fail_delay_ms: 250,
+                password_blacklist: Vec::new(),
+                password_blacklist_path: None,
                 session: Session {
                     token_prefix: str!("wj:"),
                     token_length: 48,
@@ -1387,5 +1438,63 @@ mod tests {
         config_file.email.one_time_code_expiry_minutes = 1441;
 
         config_file.into_config(extra_config());
+    }
+
+    #[test]
+    fn security_password_blacklist_defaults_empty_and_normalizes_entries() {
+        let mut config_file = sample_config_file();
+        assert!(
+            config_file
+                .clone()
+                .into_config(extra_config())
+                .password_blacklist
+                .is_empty()
+        );
+
+        config_file.security.password_blacklist = vec![
+            str!("  CustomBlockedPassphrase  "),
+            str!(""),
+            str!("   "),
+            str!("ANOTHER-BLOCKED-ENTRY"),
+        ];
+        let config = config_file.into_config(extra_config());
+        assert_eq!(config.password_blacklist.len(), 2);
+        assert!(
+            config
+                .password_blacklist
+                .contains("customblockedpassphrase")
+        );
+        assert!(config.password_blacklist.contains("another-blocked-entry"));
+    }
+
+    #[test]
+    fn security_password_blacklist_path_loads_relative_wordlist() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "deepwell-password-blacklist-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let wordlist_path = temp_dir.join("denylist.txt");
+        std::fs::write(
+            &wordlist_path,
+            "# comment line\n\n  FileBlockedPassword123  \nSecondBlockedEntry\n",
+        )
+        .unwrap();
+
+        let mut config_file = sample_config_file();
+        config_file.security.password_blacklist = vec![str!("InlineBlockedPassword")];
+        config_file.security.password_blacklist_path =
+            Some(PathBuf::from("denylist.txt"));
+        let config_path = temp_dir.join("deepwell.toml");
+        std::fs::write(&config_path, toml::to_string(&config_file).unwrap()).unwrap();
+
+        let (loaded, extra) = ConfigFile::load(config_path).unwrap();
+        let config = loaded.into_config(extra);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        assert!(config.password_blacklist.contains("inlineblockedpassword"));
+        assert!(config.password_blacklist.contains("fileblockedpassword123"));
+        assert!(config.password_blacklist.contains("secondblockedentry"));
+        assert_eq!(config.password_blacklist.len(), 3);
     }
 }

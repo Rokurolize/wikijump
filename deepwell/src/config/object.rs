@@ -22,6 +22,7 @@ use super::file::ConfigFile;
 use crate::error::prelude::*;
 use femme::LevelFilter;
 use ftml::layout::Layout;
+use std::collections::HashSet;
 use std::env;
 use std::net::SocketAddr;
 use std::num::{NonZeroU16, NonZeroU64};
@@ -70,6 +71,8 @@ pub struct Config {
     pub localization_path: PathBuf,
 
     pub authentication_fail_delay: StdDuration,
+
+    pub password_blacklist: HashSet<String>,
 
     pub session_token_prefix: String,
 
@@ -290,6 +293,7 @@ impl Config {
                 "/../locales"
             )),
             authentication_fail_delay: StdDuration::from_millis(1),
+            password_blacklist: HashSet::new(),
             session_token_prefix: str!("wj:"),
             session_token_length: 64,
             normal_session_duration: time::Duration::minutes(30),

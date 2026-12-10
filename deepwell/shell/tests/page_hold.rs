@@ -57,7 +57,7 @@ async fn create_member_with_lock_permission(
             name: format!("Hold Staff {label} {n}"),
             email: format!("hold-staff-{label}-{n}@email.com"),
             locales: vec!["en".to_owned()],
-            password: "hold-staff-test-password".to_owned(),
+            password: common::generate_test_password(),
             bypass_filter: true,
             bypass_email_verification: true,
             override_user_id: None,

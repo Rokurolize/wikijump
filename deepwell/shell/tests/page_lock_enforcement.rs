@@ -70,7 +70,7 @@ async fn create_plain_member(runner: &TestRunner, site_id: i64, label: &str) -> 
             name: format!("Persistent Lock {label} {n}"),
             email: format!("persistent-lock-{label}-{n}@email.com"),
             locales: vec!["en".to_owned()],
-            password: "persistent-lock-test-password".to_owned(),
+            password: common::generate_test_password(),
             bypass_filter: true,
             bypass_email_verification: true,
             override_user_id: None,
