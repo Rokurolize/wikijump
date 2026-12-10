@@ -83,7 +83,7 @@ test("maintained local test entrypoints are network-hermetic", () => {
   assert.equal(framerail.scripts["test:unit"], "../scripts/run-framerail-unit-tests.sh")
   assert.match(unitRunner, /run-test-no-external-network\.sh/u)
   assert.match(unitRunner, /svelte-kit sync/u)
-  assert.match(unitRunner, /node --test/u)
+  assert.match(unitRunner, /exec node tests\/unit-test-runner\.ts/u)
   for (const name of ["test", "test:browser-support"]) {
     assert.match(framerail.scripts[name], /run-browser-test-no-external-network\.sh/u, name)
   }
