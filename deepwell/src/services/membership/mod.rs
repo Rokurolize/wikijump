@@ -13,7 +13,10 @@
 mod service;
 mod structs;
 
-pub use self::service::MembershipService;
+pub use self::service::{
+    MAX_MEMBERSHIP_APPLICATION_COMMENT_CHARS, MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS,
+    MembershipService,
+};
 pub use self::structs::{
     AcceptMembershipEmailInvitation, CreateMembershipEmailInvitation, JoinActorState,
     JoinMembership, JoinModuleState, ListMembershipApplications, ListSiteMembers,
