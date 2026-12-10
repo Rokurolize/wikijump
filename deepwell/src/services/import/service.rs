@@ -2428,6 +2428,150 @@ impl ImportService {
             removed,
         })
     }
+
+    pub async fn import_wikicomma_page(
+        ctx: &ServiceContext<'_>,
+        dump: super::wikicomma::WikicommaPageDump,
+    ) -> Result<super::wikicomma::ImportWikicommaPageOutput> {
+        let ordered_revisions =
+            super::wikicomma::normalize_and_validate_wikicomma_page_dump(&dump)
+                .map_err(|detail| Error::new(detail, ErrorType::DatabaseImport))?;
+
+        let txn = ctx.transaction();
+        let site_id = dump.site_id;
+        let page_id = dump.page_id;
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to import WikiComma page '{}' (ID {} in site ID {})",
+                    dump.slug, page_id, site_id,
+                ),
+                ErrorType::DatabaseImport,
+            )
+        };
+
+        let existing_page = Page::find()
+            .filter(page::Column::SiteId.eq(site_id))
+            .filter(page::Column::PageId.eq(page_id))
+            .one(txn)
+            .await
+            .or_raise(make_error)?;
+
+        let (page_created, meta_tags_stored) = match existing_page {
+            None => {
+                let meta_count = dump.meta_tags.len();
+                Self::add_page(
+                    ctx,
+                    ImportPage {
+                        page_id,
+                        site_id,
+                        created_at: dump.created_at,
+                        slug: dump.slug.clone(),
+                        locked: dump.locked,
+                        discussion_thread_id: dump.discussion_thread_id,
+                        ip_address: dump.ip_address,
+                        meta_tags: dump.meta_tags.clone(),
+                    },
+                )
+                .await?;
+                (true, meta_count)
+            }
+            Some(existing) if existing.from_wikidot => {
+                let stored = if dump.meta_tags.is_empty() {
+                    0
+                } else {
+                    Self::add_page_meta_tags(
+                        ctx,
+                        ImportPageMetaTags {
+                            site_id,
+                            page_id,
+                            meta_tags: dump.meta_tags.clone(),
+                        },
+                    )
+                    .await?
+                    .stored
+                };
+                (false, stored)
+            }
+            Some(_) => {
+                bail!(Error::new(
+                    format!(
+                        "failed to import WikiComma page ID {page_id} in site ID {site_id}: page already exists as a local-origin page"
+                    ),
+                    ErrorType::DatabaseImport,
+                ));
+            }
+        };
+
+        let existing_revision_numbers: HashSet<i32> = PageRevision::find()
+            .filter(page_revision::Column::SiteId.eq(site_id))
+            .filter(page_revision::Column::PageId.eq(page_id))
+            .all(txn)
+            .await
+            .or_raise(make_error)?
+            .into_iter()
+            .map(|row| row.revision_number)
+            .collect();
+
+        let mut revisions_imported = 0usize;
+        let mut revisions_skipped = 0usize;
+        for rev in ordered_revisions {
+            let already_present =
+                existing_revision_numbers.contains(&rev.revision_number);
+            Self::add_page_revision(
+                ctx,
+                ImportPageRevision {
+                    revision_id: rev.revision_id,
+                    revision_type: rev.revision_type,
+                    created_at: rev.created_at,
+                    updated_at: rev.updated_at,
+                    revision_number: rev.revision_number,
+                    page_id,
+                    site_id,
+                    user_id: rev.user_id,
+                    anonymous_ip: rev.anonymous_ip,
+                    wikitext: rev.wikitext,
+                    comments: rev.comments,
+                    title: rev.title,
+                    slug: rev.slug,
+                    tags: rev.tags,
+                },
+            )
+            .await?;
+            if already_present {
+                revisions_skipped += 1;
+            } else {
+                revisions_imported += 1;
+            }
+        }
+
+        let votes_inserted = match dump.votes {
+            Some(votes) => {
+                Self::add_page_votes(
+                    ctx,
+                    ImportPageVotes {
+                        site_id,
+                        page_id,
+                        rating_system: votes.rating_system,
+                        votes: votes.votes,
+                    },
+                )
+                .await?
+                .inserted
+            }
+            None => 0,
+        };
+
+        Ok(super::wikicomma::ImportWikicommaPageOutput {
+            site_id,
+            page_id,
+            page_created,
+            revisions_imported,
+            revisions_skipped,
+            meta_tags_stored,
+            votes_inserted,
+        })
+    }
 }
 
 fn validate_imported_votes(

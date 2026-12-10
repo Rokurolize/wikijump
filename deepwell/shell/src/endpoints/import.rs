@@ -27,7 +27,8 @@ use crate::services::import::{
     ImportPageMetaTags, ImportPageMetaTagsOutput, ImportPageOutput, ImportPageRevision,
     ImportPageRevisionOutput, ImportPageVotes, ImportPageVotesOutput, ImportService,
     ImportSite, ImportSiteOutput, ImportSiteRoster, ImportSiteRosterOutput, ImportUser,
-    ImportUserOutput, PromoteObservedIdentity, PromoteObservedIdentityOutput,
+    ImportUserOutput, ImportWikicommaPageOutput, PromoteObservedIdentity,
+    PromoteObservedIdentityOutput, WikicommaPageDump,
 };
 
 pub async fn import_wikidot_discussion(
@@ -233,6 +234,25 @@ pub async fn import_wikidot_page_attributions(
         .or_raise(|| {
             Error::new(
                 "failed to import wikidot page attributions",
+                ErrorType::DatabaseImport,
+            )
+        })
+}
+
+pub async fn import_wikidot_wikicomma_page(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ImportWikicommaPageOutput> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "import WikiComma page dump data",
+    )?;
+    let input: WikicommaPageDump = parse!(params, DatabaseImport);
+    ImportService::import_wikicomma_page(ctx, input)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to import wikidot wikicomma page",
                 ErrorType::DatabaseImport,
             )
         })
