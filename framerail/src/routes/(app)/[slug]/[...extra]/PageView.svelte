@@ -1049,6 +1049,18 @@
         {wikidotPageActions?.backlinks ??
           data.internationalization?.["wiki-page-action-backlinks"]}
       </a>
+      {#if !wikidotPageActions}
+        <!-- svelte-ignore a11y_invalid_attribute -->
+        <a
+          id="children-button"
+          class="btn btn-default"
+          href="javascript:;"
+          onclick={() => activatePagePane(PagePane.Children)}
+          type="button"
+        >
+          {data.internationalization?.["wiki-page-children"] ?? "Children"}
+        </a>
+      {/if}
       {#if canViewSource}
         <!-- svelte-ignore a11y_invalid_attribute -->
         <a

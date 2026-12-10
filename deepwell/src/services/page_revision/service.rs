@@ -208,6 +208,7 @@ struct PageRevisionDraft {
     override_header_main: Option<String>,
     override_header_sub: Option<String>,
     override_noindex: bool,
+    override_primary_image: Option<String>,
     hidden: Vec<String>,
     title: String,
     alt_title: Option<String>,
@@ -245,6 +246,7 @@ impl PageRevisionDraft {
             override_header_main,
             override_header_sub,
             override_noindex,
+            override_primary_image,
             hidden,
             mut title,
             mut alt_title,
@@ -313,6 +315,7 @@ impl PageRevisionDraft {
             override_header_main,
             override_header_sub,
             override_noindex,
+            override_primary_image,
             hidden,
             title,
             alt_title,
@@ -374,6 +377,7 @@ impl PageRevisionDraft {
         self.override_header_main = output.override_header_main;
         self.override_header_sub = output.override_header_sub;
         self.override_noindex = output.override_noindex;
+        self.override_primary_image = output.override_primary_image;
         Ok(())
     }
 
@@ -409,6 +413,7 @@ impl PageRevisionDraft {
             override_header_main: Set(self.override_header_main),
             override_header_sub: Set(self.override_header_sub),
             override_noindex: Set(self.override_noindex),
+            override_primary_image: Set(self.override_primary_image),
             comments: Set(comments),
             hidden: Set(self.hidden),
             title: Set(self.title),
@@ -783,6 +788,7 @@ impl PageRevisionService {
             override_header_main,
             override_header_sub,
             override_noindex,
+            override_primary_image,
         } = Self::render_and_update_links(
             ctx,
             id,
@@ -815,6 +821,7 @@ impl PageRevisionService {
             override_header_main: Set(override_header_main),
             override_header_sub: Set(override_header_sub),
             override_noindex: Set(override_noindex),
+            override_primary_image: Set(override_primary_image),
             comments: Set(comments),
             hidden: Set(vec![]),
             title: Set(title),
@@ -912,6 +919,7 @@ impl PageRevisionService {
             override_header_main,
             override_header_sub,
             override_noindex,
+            override_primary_image,
             title,
             alt_title,
             slug,
@@ -956,6 +964,7 @@ impl PageRevisionService {
             override_header_main: Set(override_header_main),
             override_header_sub: Set(override_header_sub),
             override_noindex: Set(override_noindex),
+            override_primary_image: Set(override_primary_image),
             comments: Set(comments),
             hidden: Set(vec![]),
             title: Set(title),
@@ -1086,6 +1095,7 @@ impl PageRevisionService {
             override_header_main,
             override_header_sub,
             override_noindex,
+            override_primary_image,
         } = Self::render_and_update_links(
             ctx,
             PageId {
@@ -1141,6 +1151,7 @@ impl PageRevisionService {
             override_header_main: Set(override_header_main),
             override_header_sub: Set(override_header_sub),
             override_noindex: Set(override_noindex),
+            override_primary_image: Set(override_primary_image),
             comments: Set(comments),
             hidden: Set(hidden),
             title: Set(title),
@@ -1302,6 +1313,7 @@ impl PageRevisionService {
         output.override_header_main = overrides_extraction.override_header_main;
         output.override_header_sub = overrides_extraction.override_header_sub;
         output.override_noindex = overrides_extraction.override_noindex;
+        output.override_primary_image = overrides_extraction.override_primary_image;
 
         output
             .html_output
@@ -1576,6 +1588,7 @@ impl PageRevisionService {
             override_header_main,
             override_header_sub,
             override_noindex,
+            override_primary_image,
         } = Self::render_revision(ctx, id, &revision, allow_corpus_dense_includes, trace)
             .await
             .or_raise(make_error)?
@@ -1620,6 +1633,7 @@ impl PageRevisionService {
                     override_header_main: Set(override_header_main),
                     override_header_sub: Set(override_header_sub),
                     override_noindex: Set(override_noindex),
+                    override_primary_image: Set(override_primary_image),
                     ..Default::default()
                 }
             }
@@ -1639,6 +1653,7 @@ impl PageRevisionService {
                 override_header_main: Set(override_header_main),
                 override_header_sub: Set(override_header_sub),
                 override_noindex: Set(override_noindex),
+                override_primary_image: Set(override_primary_image),
                 ..Default::default()
             },
         };

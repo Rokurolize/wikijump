@@ -524,6 +524,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("article_view_cache_metadata", article_view_cache_metadata);
     register!("page_view", page_view);
     register!("page_backlinks_view", page_backlinks_view);
+    register!("page_children_tree_view", page_children_tree_view);
     register!("page_draft_save", page_draft_save);
     register!("page_draft_get", page_draft_get);
     register!("page_draft_exists", page_draft_exists);
@@ -885,6 +886,10 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("slug_rule_list", slug_rule_list);
     register!("slug_rule_create", slug_rule_create);
     register!("slug_rule_delete", slug_rule_delete);
+    register!("content_rule_list", content_rule_list);
+    register!("content_rule_create", content_rule_create);
+    register!("content_rule_delete", content_rule_delete);
+    register!("content_rule_check", content_rule_check);
 
     // Moderation review
     register!("moderation_review_list", moderation_review_list);

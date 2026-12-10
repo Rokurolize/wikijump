@@ -18,9 +18,15 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod policy;
 mod service;
 mod structs;
 
+pub use self::policy::{
+    check_new_category_creation_allowed, deletion_message_recipients,
+    format_deletion_message_subject, format_deletion_message_wikitext,
+    should_show_deletion_message, validate_deletion_message,
+};
 pub use self::service::PageService;
 pub(in crate::services) use self::service::foreign_snapshot_exclusion_sql;
 pub use self::structs::{

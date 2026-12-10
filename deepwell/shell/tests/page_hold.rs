@@ -306,6 +306,7 @@ async fn page_hold_blocks_delete_until_lifted_by_other_staff() {
             user_id: staff_b,
             revision_comments: "attempt delete while held".to_owned(),
             ip_address: common::IP_ADDRESS,
+            deletion_message: None,
         },
     )
     .await
@@ -358,6 +359,7 @@ async fn page_hold_blocks_delete_until_lifted_by_other_staff() {
             user_id: staff_b,
             revision_comments: "delete after hold lifted".to_owned(),
             ip_address: common::IP_ADDRESS,
+            deletion_message: None,
         },
     )
     .await;

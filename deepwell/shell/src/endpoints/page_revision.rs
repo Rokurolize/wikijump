@@ -387,6 +387,7 @@ async fn filter_and_populate_revision(
         override_header_main: _,
         override_header_sub: _,
         override_noindex: _,
+        override_primary_image: _,
     } = model;
 
     let author = match (author, anonymous_author_ip) {

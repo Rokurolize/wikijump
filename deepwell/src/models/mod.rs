@@ -6,6 +6,7 @@ pub mod audit_monitor;
 pub mod authorization_token;
 pub mod blob_blacklist;
 pub mod blob_pending;
+pub mod content_rule;
 pub mod email_token;
 pub mod file;
 pub mod file_revision;

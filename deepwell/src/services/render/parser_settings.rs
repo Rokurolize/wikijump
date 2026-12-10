@@ -139,6 +139,8 @@ mod tests {
             forum_allow_self_delete: false,
             forum_necropost_threshold_days: None,
             forum_necropost_block: false,
+            require_deletion_message: false,
+            restrict_new_category_creation: false,
             membership_password_hash: None,
             membership_application_passcode: None,
             membership_application_decline_message: None,

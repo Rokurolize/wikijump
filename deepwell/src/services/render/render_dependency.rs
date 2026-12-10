@@ -272,7 +272,12 @@ fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClass
 
         if matches!(
             name.as_str(),
-            "preview" | "overrides" | "description" | "header" | "noindex"
+            "preview"
+                | "overrides"
+                | "description"
+                | "header"
+                | "noindex"
+                | "primaryimage"
         ) {
             continue;
         }

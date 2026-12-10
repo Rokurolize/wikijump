@@ -1,6 +1,7 @@
 import {
   pageBacklinksView,
   pageChildrenGet,
+  pageChildrenTreeView,
   pageParentGet,
   pageParentTrace,
   pageParentUpdate,
@@ -120,6 +121,21 @@ export async function pageBacklinksAction(event: RequestEvent) {
   try {
     const context = await resolvePageActionRequestContext(event)
     const res = await pageBacklinksView(
+      context.siteId,
+      params.slug ?? "",
+      context.requestContext
+    )
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+export async function pageChildrenTreeAction(event: RequestEvent) {
+  const { params } = event
+  try {
+    const context = await resolvePageActionRequestContext(event)
+    const res = await pageChildrenTreeView(
       context.siteId,
       params.slug ?? "",
       context.requestContext

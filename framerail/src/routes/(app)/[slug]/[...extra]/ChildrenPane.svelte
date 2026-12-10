@@ -3,20 +3,36 @@
   import { Layout } from "$lib/types"
   import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
 
-  import { fetchChildren } from "./children-data"
-  import type { ChildPage } from "./children-data"
+  import { fetchChildrenTree } from "./children-data"
+  import type { ChildTreeNode } from "./children-data"
 
-  let children = $state<ChildPage[]>([])
+  let children = $state<ChildTreeNode[]>([])
   let { data } = $props()
   const pageLayoutContext = getPageLayoutContext()
   let wikidot = $derived(pageLayoutContext.current === Layout.WIKIDOT)
 
   $effect(() => {
-    void fetchChildren(fetch, data.page?.page_id, data.page?.slug).then((result) => {
+    void fetchChildrenTree(fetch, data.page?.page_id, data.page?.slug).then((result) => {
       if (result !== null) children = result
     })
   })
 </script>
+
+{#snippet renderTree(nodes: ChildTreeNode[], isRoot: boolean)}
+  <ul
+    id={isRoot ? "page-children" : undefined}
+    class={isRoot ? "page-children" : "page-children-nested"}
+  >
+    {#each nodes as child (child.slug)}
+      <li class="page-child">
+        <a href={resolveWikidotPageRoute(child.slug)}>{child.title || child.slug}</a>
+        {#if child.children.length}
+          {@render renderTree(child.children, false)}
+        {/if}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
 
 {#if wikidot}
   <h1 class="page-children-header">
@@ -28,13 +44,7 @@
   </h2>
 {/if}
 {#if children.length}
-  <ul id="page-children" class="page-children">
-    {#each children as child (child.slug)}
-      <li class="page-child">
-        <a href={resolveWikidotPageRoute(child.slug)}>{child.title || child.slug}</a>
-      </li>
-    {/each}
-  </ul>
+  {@render renderTree(children, true)}
 {:else}
   <div class="page-children-message">
     {data.internationalization?.["wiki-page-children.no-children"]}

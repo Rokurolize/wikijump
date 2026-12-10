@@ -20,6 +20,7 @@
 
 mod article_cache;
 mod backlinks;
+mod children_tree;
 mod iframe_sandbox;
 mod module_arguments;
 mod module_render;
@@ -31,6 +32,9 @@ mod site_tools;
 mod structs;
 
 pub use self::backlinks::{GetPageBacklinksView, PageBacklinkView};
+pub use self::children_tree::{
+    GetPageChildrenTreeView, PageChildrenTreeNode, PageChildrenTreeView,
+};
 pub(crate) use self::module_render::{
     VIEWER_SAFE_TIMEOUT_FALLBACK_HTML, viewer_safe_compiled_body,
     viewer_safe_compiled_body_with_budget,

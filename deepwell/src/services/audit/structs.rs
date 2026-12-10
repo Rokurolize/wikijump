@@ -2771,6 +2771,10 @@ pub struct SiteFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub allow_ad_hoc_tags: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub require_deletion_message: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub restrict_new_category_creation: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub mailto_enabled: Maybe<bool>,

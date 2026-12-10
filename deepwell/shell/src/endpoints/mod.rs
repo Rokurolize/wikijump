@@ -43,6 +43,7 @@ pub mod all {
     pub use super::blob::*;
     pub use super::category::*;
     pub use super::component_usage::*;
+    pub use super::content_rule::*;
     pub use super::content_warning::*;
     pub use super::diagnostics::*;
     pub use super::domain::*;
@@ -108,6 +109,7 @@ pub mod basic_error;
 pub mod blob;
 pub mod category;
 pub mod component_usage;
+pub mod content_rule;
 pub mod content_warning;
 pub mod diagnostics;
 pub mod domain;

@@ -198,6 +198,36 @@ export async function pageBacklinksView(
   )
 }
 
+export interface PageChildrenTreeNode {
+  page_id: number
+  slug: string
+  title: string
+  children: PageChildrenTreeNode[]
+}
+
+export interface PageChildrenTreeView {
+  root_page_id: number
+  root_slug: string
+  root_title: string
+  children: PageChildrenTreeNode[]
+  rendered_html: string
+}
+
+export async function pageChildrenTreeView(
+  siteId: number,
+  page: number | string,
+  requestContext: RequestContext = {}
+): Promise<PageChildrenTreeView> {
+  return client.request(
+    "page_children_tree_view",
+    {
+      site_id: siteId,
+      page
+    },
+    requestContext
+  )
+}
+
 export interface SiteToolsPageView {
   slug: string
   title: string

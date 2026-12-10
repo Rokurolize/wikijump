@@ -22,10 +22,11 @@ use super::prelude::*;
 use crate::services::page_draft::PageDraftView;
 use crate::services::view::{
     GetAdminView, GetAdminViewOutput, GetArticleViewCacheMetadataOutput,
-    GetArticleViewOutput, GetPageBacklinksView, GetPageRedirectStatus, GetPageView,
-    GetPageViewOutput, GetPreloadView, GetPreloadViewOutput, GetSiteToolsPages,
-    GetUserView, GetUserViewOutput, PageBacklinkView, PageRedirectStatusOutput,
-    SiteToolsPageView, SiteToolsWantedPageView, ViewType,
+    GetArticleViewOutput, GetPageBacklinksView, GetPageChildrenTreeView,
+    GetPageRedirectStatus, GetPageView, GetPageViewOutput, GetPreloadView,
+    GetPreloadViewOutput, GetSiteToolsPages, GetUserView, GetUserViewOutput,
+    PageBacklinkView, PageChildrenTreeView, PageRedirectStatusOutput, SiteToolsPageView,
+    SiteToolsWantedPageView, ViewType,
 };
 
 pub async fn page_backlinks_view(
@@ -34,6 +35,14 @@ pub async fn page_backlinks_view(
 ) -> Result<Vec<PageBacklinkView>> {
     let input: GetPageBacklinksView<'_> = parse!(params, Page);
     ViewService::backlinks(ctx, input).await
+}
+
+pub async fn page_children_tree_view(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageChildrenTreeView> {
+    let input: GetPageChildrenTreeView<'_> = parse!(params, Page);
+    ViewService::children_tree(ctx, input).await
 }
 
 pub async fn site_tools_orphaned_pages(

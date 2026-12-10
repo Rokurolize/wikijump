@@ -1827,6 +1827,18 @@ impl ViewService {
                 if page_revision.override_noindex {
                     apply_noindex_meta_tag(&mut meta_tags);
                 }
+                if let Some((primary_image, is_explicit_override)) =
+                    crate::services::render::primary_image::resolve_primary_image(
+                        page_revision.override_primary_image.as_deref(),
+                        &compiled_body_html,
+                    )
+                {
+                    crate::services::render::primary_image::apply_primary_image_meta_tags(
+                        &mut meta_tags,
+                        &primary_image,
+                        is_explicit_override,
+                    );
+                }
                 let content_warning_matches =
                     ContentWarningPreferenceService::page_matches(
                         ctx,

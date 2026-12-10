@@ -105,6 +105,7 @@ pub enum ErrorType {
     SiteFamily,
     SlugQuarantine,
     PagePart,
+    ContentRule,
 
     AliasNotFound,
     RelationNotFound,
@@ -139,6 +140,7 @@ pub enum ErrorType {
     SiteFamilyMemberNotFound,
     SlugQuarantineNotFound,
     PagePartNotFound,
+    ContentRuleNotFound,
 
     UserExists,
     UserMfaExists,
@@ -283,6 +285,14 @@ pub enum ErrorType {
     },
     SlugQuarantined,
     MassOperationLockMismatch,
+    PageCategoryCreationRestricted,
+    PageDeletionMessageRequired,
+    ContentRuleRegexInvalid {
+        regex: String,
+    },
+    PageContentRuleViolation {
+        missing: Vec<String>,
+    },
 
     BlobNotUploaded,
     BlobTooBig,
@@ -438,6 +448,7 @@ impl ErrorType {
             ErrorType::SiteFamily => 1334,
             ErrorType::SlugQuarantine => 1335,
             ErrorType::PagePart => 1336,
+            ErrorType::ContentRule => 1337,
 
             ErrorType::AliasNotFound => 2001,
             ErrorType::RelationNotFound => 2002,
@@ -470,6 +481,7 @@ impl ErrorType {
             ErrorType::SiteFamilyMemberNotFound => 2028,
             ErrorType::SlugQuarantineNotFound => 2029,
             ErrorType::PagePartNotFound => 2031,
+            ErrorType::ContentRuleNotFound => 2032,
 
             ErrorType::UserExists => 2100,
             ErrorType::UserMfaExists => 2101,
@@ -560,6 +572,10 @@ impl ErrorType {
             ErrorType::ForumNecropostBlocked { .. } => 5105,
             ErrorType::SlugQuarantined => 5106,
             ErrorType::MassOperationLockMismatch => 5107,
+            ErrorType::PageCategoryCreationRestricted => 5108,
+            ErrorType::PageDeletionMessageRequired => 5109,
+            ErrorType::ContentRuleRegexInvalid { .. } => 5110,
+            ErrorType::PageContentRuleViolation { .. } => 5111,
 
             ErrorType::BlobNotUploaded => 5200,
             ErrorType::BlobTooBig => 5202,
@@ -686,6 +702,7 @@ impl ErrorType {
             ErrorType::SiteFamily => "Site family operation failed",
             ErrorType::SlugQuarantine => "Slug quarantine operation failed",
             ErrorType::PagePart => "Page part operation failed",
+            ErrorType::ContentRule => "Content rule operation failed",
 
             ErrorType::AliasNotFound => "Alias does not exist",
             ErrorType::RelationNotFound => "Relation value does not exist",
@@ -720,6 +737,7 @@ impl ErrorType {
             ErrorType::SiteFamilyMemberNotFound => "Site family member does not exist",
             ErrorType::SlugQuarantineNotFound => "Slug quarantine entry does not exist",
             ErrorType::PagePartNotFound => "Page part does not exist",
+            ErrorType::ContentRuleNotFound => "Content rule does not exist",
 
             ErrorType::UserExists => "Cannot perform, user already exists",
             ErrorType::UserMfaExists => "Cannot set up user MFA, already set up",
@@ -880,6 +898,18 @@ impl ErrorType {
             ErrorType::MassOperationLockMismatch => {
                 "Mass operation lock mismatch; previewed targets changed before apply"
             }
+            ErrorType::PageCategoryCreationRestricted => {
+                "Cannot perform, creating pages in new categories is restricted to moderators"
+            }
+            ErrorType::PageDeletionMessageRequired => {
+                "A deletion message to the page author(s) is required by this site"
+            }
+            ErrorType::ContentRuleRegexInvalid { .. } => {
+                "The proposed content rule has an invalid regular expression"
+            }
+            ErrorType::PageContentRuleViolation { .. } => {
+                "Page content does not satisfy required site content rules"
+            }
 
             ErrorType::BlobNotUploaded => "Blob not uploaded",
             ErrorType::BlobTooBig => "Uploaded blob is too big for this operation",
@@ -1010,7 +1040,8 @@ impl ErrorType {
                 "failed_count": failed.len(),
             }),
             ErrorType::FilterRegexInvalid { regex }
-            | ErrorType::SlugRuleRegexInvalid { regex } => json!({
+            | ErrorType::SlugRuleRegexInvalid { regex }
+            | ErrorType::ContentRuleRegexInvalid { regex } => json!({
                 "regex": regex,
             }),
             ErrorType::ForumNecropostBlocked {
@@ -1019,6 +1050,9 @@ impl ErrorType {
             } => json!({
                 "threshold_days": threshold_days,
                 "days_since_last_post": days_since_last_post,
+            }),
+            ErrorType::PageContentRuleViolation { missing } => json!({
+                "missing": missing,
             }),
             ErrorType::BlobSizeMismatch { expected, actual } => json!({
                 "expected": expected,

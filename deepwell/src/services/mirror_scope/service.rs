@@ -393,6 +393,7 @@ impl MirrorScopeService {
                     user_id: actor_user_id,
                     revision_comments: delete.revision_comments,
                     ip_address: input.ip_address,
+                    deletion_message: None,
                 },
             )
             .await

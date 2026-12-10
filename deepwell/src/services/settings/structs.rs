@@ -125,6 +125,8 @@ pub struct SiteSettings {
     pub allow_ad_hoc_tags: bool,
     #[serde(default)]
     pub initial_score: i64,
+    pub require_deletion_message: bool,
+    pub restrict_new_category_creation: bool,
 }
 
 impl Default for SiteSettings {
@@ -147,6 +149,8 @@ impl Default for SiteSettings {
             enable_legacy_includes: true,
             allow_ad_hoc_tags: true,
             initial_score: 0,
+            require_deletion_message: false,
+            restrict_new_category_creation: false,
         }
     }
 }
@@ -449,6 +453,8 @@ mod tests {
                 enable_legacy_includes: true,
                 allow_ad_hoc_tags: true,
                 initial_score: 0,
+                require_deletion_message: false,
+                restrict_new_category_creation: false,
             }
         );
     }

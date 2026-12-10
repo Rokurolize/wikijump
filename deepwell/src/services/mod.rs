@@ -38,6 +38,7 @@ pub mod blob;
 pub mod blueprint;
 pub mod caddy;
 pub mod category;
+pub mod content_rule;
 pub mod content_warning;
 pub mod data_form;
 pub mod domain;
@@ -118,6 +119,7 @@ pub use self::blob::BlobService;
 pub use self::blueprint::BlueprintPageService;
 pub use self::caddy::CaddyService;
 pub use self::category::CategoryService;
+pub use self::content_rule::ContentRuleService;
 pub use self::content_warning::ContentWarningPreferenceService;
 pub use self::context::{PostCommitActions, RequestContext, ServiceContext};
 pub use self::data_form::{
