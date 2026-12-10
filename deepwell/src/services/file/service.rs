@@ -21,14 +21,17 @@
 use super::structs::{
     CreateFile, CreateFileBatch, CreateFileBatchItem, CreateFileBatchOutput,
     CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
-    EditFileOutput, GetFile, MoveFile, MoveFileOutput, RestoreFile, RestoreFileOutput,
-    RollbackFile, SetFileDescription, SetFileDescriptionOutput, SetFileLicense,
-    SetFileLicenseOutput, VisibleFileRow, is_fully_imported_page,
+    EditFileOutput, FileBlobUsage, GetFile, HardDeleteFileOutput, MoveFile,
+    MoveFileOutput, RestoreFile, RestoreFileOutput, RollbackFile, SetFileDescription,
+    SetFileDescriptionOutput, SetFileLicense, SetFileLicenseOutput, VisibleFileRow,
+    is_fully_imported_page,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, OptionExt, Result, ResultExt};
-use crate::hash::slice_to_blob_hash;
+use crate::hash::{blob_hash_to_hex, slice_to_blob_hash};
 use crate::models::file::{self, Entity as File, Model as FileModel};
-use crate::models::file_revision::Model as FileRevisionModel;
+use crate::models::file_revision::{
+    self, Entity as FileRevision, Model as FileRevisionModel,
+};
 use crate::models::page::Entity as Page;
 use crate::models::site::Entity as Site;
 use crate::services::ServiceContext;
@@ -725,6 +728,139 @@ impl FileService {
         input: DeleteFile<'_>,
     ) -> Result<DeleteFileOutput> {
         Self::delete_inner(ctx, input, true).await
+    }
+
+    /// Permanently removes a file record, its revisions, and its stored S3
+    /// blobs after verifying that none of the file's blobs are referenced by
+    /// any other file. If any other file references the same blob(s), hard
+    /// deletion is denied and `blocking_usages` lists every external use.
+    pub async fn hard_delete(
+        ctx: &ServiceContext<'_>,
+        DeleteFile {
+            last_revision_id,
+            revision_comments: _,
+            site_id,
+            page_id,
+            file: reference,
+            user_id,
+        }: DeleteFile<'_>,
+    ) -> Result<HardDeleteFileOutput> {
+        let txn = ctx.transaction();
+        let FileModel { file_id, .. } = Self::get(
+            ctx,
+            GetFile {
+                site_id,
+                page_id,
+                file: reference,
+            },
+        )
+        .await
+        .or_raise(|| Error::new("failed to hard delete file", ErrorType::File))?;
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to hard delete file ID {file_id} on page ID {page_id} in site ID {site_id} by user ID {user_id}",
+                ),
+                ErrorType::File,
+            )
+        };
+
+        let file = Self::lock_file_for_revision_mutation(ctx, site_id, page_id, file_id)
+            .await
+            .or_raise(make_error)?;
+
+        PageLockService::require_write_allowed(ctx, site_id, page_id, user_id).await?;
+        let _ =
+            Self::validate_file_revision_mutation(ctx, &file, page_id, last_revision_id)
+                .await
+                .or_raise(make_error)?;
+
+        let target_revisions = FileRevision::find()
+            .filter(file_revision::Column::FileId.eq(file_id))
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+
+        let mut blob_hashes: Vec<Vec<u8>> = Vec::new();
+        for rev in &target_revisions {
+            if !rev.s3_hash.is_empty() && !blob_hashes.contains(&rev.s3_hash) {
+                blob_hashes.push(rev.s3_hash.clone());
+            }
+        }
+
+        let mut external_file_ids: Vec<i64> = Vec::new();
+        if !blob_hashes.is_empty() {
+            let other_refs = FileRevision::find()
+                .filter(file_revision::Column::FileId.ne(file_id))
+                .filter(file_revision::Column::S3Hash.is_in(blob_hashes.clone()))
+                .all(txn)
+                .await
+                .or_raise(make_error)?;
+            for rev in other_refs {
+                if !external_file_ids.contains(&rev.file_id) {
+                    external_file_ids.push(rev.file_id);
+                }
+            }
+        }
+
+        if !external_file_ids.is_empty() {
+            let external_files = File::find()
+                .filter(file::Column::FileId.is_in(external_file_ids))
+                .all(txn)
+                .await
+                .or_raise(make_error)?;
+            let blocking_usages = filter_blocking_hard_delete_usages(
+                file_id,
+                external_files
+                    .into_iter()
+                    .map(|other| FileBlobUsage {
+                        file_id: other.file_id,
+                        site_id: other.site_id,
+                        page_id: other.page_id,
+                        file_name: other.name,
+                    })
+                    .collect(),
+            );
+            if !blocking_usages.is_empty() {
+                return Ok(HardDeleteFileOutput {
+                    file_id,
+                    deleted: false,
+                    erased_blob_hashes: Vec::new(),
+                    blocking_usages,
+                });
+            }
+        }
+
+        FileRevision::delete_many()
+            .filter(file_revision::Column::FileId.eq(file_id))
+            .exec(txn)
+            .await
+            .or_raise(make_error)?;
+        File::delete_by_id(file_id)
+            .exec(txn)
+            .await
+            .or_raise(make_error)?;
+
+        let mut erased_blob_hashes = Vec::with_capacity(blob_hashes.len());
+        for hash in &blob_hashes {
+            BlobService::hard_delete(ctx, hash)
+                .await
+                .or_raise(make_error)?;
+            if let Some(fixed) = crate::hash::try_slice_to_blob_hash(hash) {
+                erased_blob_hashes.push(blob_hash_to_hex(&fixed).to_string());
+            }
+        }
+
+        ctx.defer_public_content_cache_invalidate_site(site_id)
+            .or_raise(make_error)?;
+
+        Ok(HardDeleteFileOutput {
+            file_id,
+            deleted: true,
+            erased_blob_hashes,
+            blocking_usages: Vec::new(),
+        })
     }
 
     async fn delete_inner(
@@ -1864,6 +2000,16 @@ impl FileService {
     }
 }
 
+fn filter_blocking_hard_delete_usages(
+    target_file_id: i64,
+    usages: Vec<FileBlobUsage>,
+) -> Vec<FileBlobUsage> {
+    usages
+        .into_iter()
+        .filter(|usage| usage.file_id != target_file_id)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1987,5 +2133,31 @@ mod tests {
                 .error_type,
             ErrorType::BadRequest,
         );
+    }
+
+    #[test]
+    fn file_deletion_mode_defaults_to_soft_and_filters_external_usages() {
+        assert_eq!(
+            super::super::structs::FileDeletionMode::default(),
+            super::super::structs::FileDeletionMode::Soft,
+        );
+        let usages = vec![
+            FileBlobUsage {
+                file_id: 10,
+                site_id: 1,
+                page_id: 2,
+                file_name: "self.png".to_owned(),
+            },
+            FileBlobUsage {
+                file_id: 20,
+                site_id: 1,
+                page_id: 5,
+                file_name: "other.png".to_owned(),
+            },
+        ];
+        let blocking = filter_blocking_hard_delete_usages(10, usages);
+        assert_eq!(blocking.len(), 1);
+        assert_eq!(blocking[0].file_id, 20);
+        assert_eq!(blocking[0].file_name, "other.png");
     }
 }

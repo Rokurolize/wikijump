@@ -87,7 +87,7 @@ use super::cross_site_files::{
     collect_cross_site_wdfiles_attachment_keys, cross_site_local_file_is_held,
     install_cross_site_file_gate,
 };
-use super::date_defaults::normalize_empty_date_blocks;
+use super::date_defaults::{expand_plaintext_date_blocks, normalize_empty_date_blocks};
 use super::diagnostics::{
     CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace,
     StageGuard,
@@ -2281,6 +2281,7 @@ impl RenderService {
             &mut expanded.wikidot_compat_html,
         );
         normalize_empty_date_blocks(&mut expanded.wikitext, settings.layout);
+        expand_plaintext_date_blocks(&mut expanded.wikitext);
         timings.outer_protection_us = elapsed_micros(started);
 
         observer(CorpusReplayPreparationStage::FallbackCheck);
@@ -4328,6 +4329,21 @@ pub(super) fn format_wikidot_list_pages_date(
         "", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
         "Dec",
     ][created_at.month() as usize];
+    let full_month = [
+        "",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ][created_at.month() as usize];
     let mut output = String::new();
     let mut chars = format.chars();
     while let Some(ch) = chars.next() {
@@ -4339,10 +4355,13 @@ pub(super) fn format_wikidot_list_pages_date(
             Some('d') => output.push_str(&format!("{:02}", created_at.day())),
             Some('e') => output.push_str(&created_at.day().to_string()),
             Some('b') => output.push_str(month),
+            Some('B') => output.push_str(full_month),
             Some('m') => output.push_str(&format!("{:02}", created_at.month() as u8)),
             Some('Y') => output.push_str(&created_at.year().to_string()),
             Some('H') => output.push_str(&format!("{:02}", created_at.hour())),
             Some('M') => output.push_str(&format!("{:02}", created_at.minute())),
+            Some('S') => output.push_str(&format!("{:02}", created_at.second())),
+            Some('s') => output.push_str(&created_at.unix_timestamp().to_string()),
             Some('R') => output.push_str(&format!(
                 "{:02}:{:02}",
                 created_at.hour(),

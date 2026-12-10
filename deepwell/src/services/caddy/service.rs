@@ -40,6 +40,7 @@ use std::collections::{HashMap, HashSet};
 struct CaddyTemplate<'a> {
     debug: bool,
     local: bool,
+    enable_hsts: bool,
     http_port: Option<u16>,
     https_port: Option<u16>,
     https_only: bool,
@@ -220,6 +221,7 @@ impl CaddyService {
         let template = CaddyTemplate {
             debug: *debug,
             local: *local,
+            enable_hsts: config.enable_hsts && !*local,
             http_port: *http_port,
             https_port: *https_port,
             https_only: *https_only,

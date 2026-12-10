@@ -21,8 +21,11 @@
 mod compat_select;
 mod count_pages;
 mod list_pages_diagnostics;
+mod select;
 mod service;
 mod structs;
+#[cfg(test)]
+mod test;
 
 pub use self::compat_select::{SelectPageTags, SelectPages};
 pub use self::count_pages::{
@@ -33,6 +36,7 @@ pub use self::count_pages::{
 pub use self::list_pages_diagnostics::{
     ListPagesRenderDiagnosticsInput, list_pages_render_diagnostics,
 };
+pub use self::select::{SelectedFields, SelectedPage, SelectedPages};
 pub use self::service::PageQueryService;
 pub(crate) use self::service::{PageQueryScoreFilterCache, PageQueryScoreFilterSession};
 pub(crate) use self::structs::MAX_PAGE_QUERY_SCORE_SELECTORS;

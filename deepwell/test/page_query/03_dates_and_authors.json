@@ -1,0 +1,90 @@
+{
+  "description": "Tests creation_date, update_date resolutions/operators, and AuthorSelector including Wikidot author name normalization.",
+  "pages": [
+    {
+      "page_id": 20,
+      "slug": "early-page",
+      "title": "Early Page",
+      "created_at": "2023-06-15T10:30:00Z",
+      "updated_at": "2024-01-10T08:00:00Z",
+      "created_by": 101,
+      "author_name": "Dr_Bright"
+    },
+    {
+      "page_id": 21,
+      "slug": "mid-page",
+      "title": "Mid Page",
+      "created_at": "2024-06-20T14:45:00Z",
+      "updated_at": "2024-07-01T12:00:00Z",
+      "created_by": 102,
+      "author_name": "Agent Clef"
+    },
+    {
+      "page_id": 22,
+      "slug": "anon-page",
+      "title": "Anon Page",
+      "created_at": "2025-01-05T00:00:00Z"
+    }
+  ],
+  "cases": [
+    {
+      "name": "created_in_year_2024",
+      "query": {
+        "creation_date": {
+          "timestamp": "2024-01-01T00:00:00Z",
+          "resolution": "year",
+          "op": "="
+        }
+      },
+      "select": { "slug": true, "created_by": true },
+      "expected": {
+        "pages": [
+          { "page_id": 21, "site_id": 1, "slug": "mid-page", "created_by": 102 }
+        ]
+      }
+    },
+    {
+      "name": "updated_after_march_2024",
+      "query": {
+        "update_date": {
+          "timestamp": "2024-03-01T00:00:00Z",
+          "resolution": "month",
+          "op": ">"
+        }
+      },
+      "select": { "slug": true, "updated_at": true },
+      "expected": {
+        "pages": [
+          { "page_id": 21, "site_id": 1, "slug": "mid-page", "updated_at": "2024-07-01T12:00:00Z" }
+        ]
+      }
+    },
+    {
+      "name": "author_any_normalized_name",
+      "query": {
+        "author": {
+          "mode": "any",
+          "names": [" dr bright "]
+        }
+      },
+      "select": { "slug": true, "created_by": true },
+      "expected": {
+        "pages": [
+          { "page_id": 20, "site_id": 1, "slug": "early-page", "created_by": 101 }
+        ]
+      }
+    },
+    {
+      "name": "author_none",
+      "query": {
+        "author": { "mode": "none" }
+      },
+      "select": { "slug": true },
+      "expected": {
+        "pages": [
+          { "page_id": 22, "site_id": 1, "slug": "anon-page" }
+        ]
+      }
+    }
+  ]
+}

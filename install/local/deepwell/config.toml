@@ -19,6 +19,7 @@ max-lifetime-secs = 1800
 
 [security]
 authentication-fail-delay-ms = 100
+enable-hsts = false
 
 [security.session]
 token-prefix = "wj:"

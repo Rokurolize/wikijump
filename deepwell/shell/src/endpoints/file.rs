@@ -394,6 +394,84 @@ pub async fn file_delete(
         .or_raise(|| Error::new("failed to delete file", ErrorType::File))
 }
 
+pub async fn file_hard_delete(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::file::HardDeleteFileOutput> {
+    let input: DeleteFile = parse!(params, File);
+
+    info!(
+        "Hard deleting file {:?} in page ID {} in site ID {}",
+        input.file, input.page_id, input.site_id,
+    );
+
+    let actor_user_id = require_authenticated_file_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new(
+                "failed to authenticate file hard delete actor",
+                ErrorType::File,
+            )
+        })?;
+    ensure_parent_page_permission(
+        ctx,
+        input.site_id,
+        input.page_id,
+        Some(actor_user_id),
+        Action::Edit,
+        "edit this file's parent page",
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check file hard delete permission",
+            ErrorType::File,
+        )
+    })?;
+
+    ensure_page_not_fully_imported(
+        ctx,
+        input.site_id,
+        input.page_id,
+        "hard delete a file",
+    )
+    .await?;
+
+    let existing_file = FileService::get_optional(
+        ctx,
+        GetFile {
+            site_id: input.site_id,
+            page_id: input.page_id,
+            file: input.file.clone(),
+        },
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to load file for hard delete ownership check",
+            ErrorType::File,
+        )
+    })?;
+    if let Some(file) = existing_file {
+        ensure_file_mutation_ownership(
+            ctx,
+            &file,
+            actor_user_id,
+            "hard delete this file",
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to check file hard delete ownership",
+                ErrorType::File,
+            )
+        })?;
+    }
+
+    FileService::hard_delete(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to hard delete file", ErrorType::File))
+}
+
 pub async fn file_move(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,

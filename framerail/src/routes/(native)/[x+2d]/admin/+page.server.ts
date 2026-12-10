@@ -48,6 +48,8 @@ import {
   roleDeleteAction,
   rolePermissionsUpdateAction,
   roleUpdateInfoAction,
+  siteMetaTagDeleteAction,
+  siteMetaTagSetAction,
   themeAction,
   toolbarAction,
   templateAction
@@ -108,5 +110,7 @@ export const actions = {
   blockRemove: blockRemoveAction,
   platformSettingUpdate: platformSettingUpdateAction,
   registrationPasscodeIssue: registrationPasscodeIssueAction,
-  registrationPasscodeRevoke: registrationPasscodeRevokeAction
+  registrationPasscodeRevoke: registrationPasscodeRevokeAction,
+  siteMetaTagSet: siteMetaTagSetAction,
+  siteMetaTagDelete: siteMetaTagDeleteAction
 }

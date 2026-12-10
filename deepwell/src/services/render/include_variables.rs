@@ -30,15 +30,25 @@ use crate::error::prelude::{Error, ErrorType, Result};
 use ftml::data::PageInfo;
 use ftml::includes::IncludeRef;
 use ftml::{self};
+use regex::Regex;
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 pub(super) const MAX_INCLUDE_VARIABLE_EXPANDED_BYTES: usize = 4 * 1024 * 1024;
+
+static INCLUDE_DEFAULT_VARIABLE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\{\$(?P<name>[A-Za-z0-9_-]+)(?:\||:-)(?P<default>[^}]*)\}")
+        .expect("include default variable regex is valid")
+});
 
 pub(in crate::services::render) fn apply_include_variables(
     content: &mut String,
     include: &IncludeRef<'_>,
 ) -> Result<()> {
     let arguments = include.arguments();
+    apply_include_variable_defaults(content, arguments)?;
+
     let names = arguments
         .iter()
         .map(|(key, _)| key.as_ref())
@@ -57,6 +67,55 @@ pub(in crate::services::render) fn apply_include_variables(
     for (key, value) in arguments {
         let placeholder = format!("{{${key}}}");
         replace_include_variable_within_budget(content, &placeholder, value)?;
+    }
+
+    Ok(())
+}
+
+fn apply_include_variable_defaults(
+    content: &mut String,
+    arguments: &[(Cow<'_, str>, Cow<'_, str>)],
+) -> Result<()> {
+    if !content.contains("{$") || (!content.contains('|') && !content.contains(":-")) {
+        return Ok(());
+    }
+
+    let mut provided: HashMap<&str, &str> = HashMap::with_capacity(arguments.len());
+    for (key, value) in arguments {
+        provided.insert(key.as_ref(), value.as_ref());
+    }
+
+    let mut out = String::with_capacity(content.len());
+    let mut last_end = 0;
+    let mut changed = false;
+
+    for capture in INCLUDE_DEFAULT_VARIABLE_REGEX.captures_iter(content) {
+        let Some(full) = capture.get(0) else {
+            continue;
+        };
+        changed = true;
+        out.push_str(&content[last_end..full.start()]);
+        let name = capture.name("name").map_or("", |m| m.as_str());
+        let default_val = capture.name("default").map_or("", |m| m.as_str());
+        let replacement = provided.get(name).copied().unwrap_or(default_val);
+        let protected = protect_injected_include_openings(replacement);
+        if out
+            .len()
+            .checked_add(protected.len())
+            .is_none_or(|len| len > MAX_INCLUDE_VARIABLE_EXPANDED_BYTES)
+        {
+            return Err(include_variable_expansion_error().into());
+        }
+        out.push_str(protected.as_ref());
+        last_end = full.end();
+    }
+
+    if changed {
+        out.push_str(&content[last_end..]);
+        if out.len() > MAX_INCLUDE_VARIABLE_EXPANDED_BYTES {
+            return Err(include_variable_expansion_error().into());
+        }
+        *content = out;
     }
 
     Ok(())
@@ -513,5 +572,36 @@ mod tests {
         }
         assert!(rejected);
         assert_eq!(expanded_nodes, 8);
+    }
+
+    #[test]
+    fn default_include_parameters_substitute_provided_or_fallback_values() {
+        let inc = include(&[("color", "crimson"), ("empty", "")]);
+        let mut content = concat!(
+            "Color={$color|blue}; ",
+            "Size={$size|12px}; ",
+            "Alt={$alt:-fallback}; ",
+            "EmptyProvided={$empty|unused}; ",
+            "EmptyDefault={$missing|}; ",
+            "PlainUnset={$unset}",
+        )
+        .to_owned();
+
+        apply_include_variables(&mut content, &inc).expect("default expansion succeeds");
+
+        assert_eq!(
+            content,
+            "Color=crimson; Size=12px; Alt=fallback; EmptyProvided=; EmptyDefault=; PlainUnset={$unset}"
+        );
+    }
+
+    #[test]
+    fn default_include_parameters_protect_injected_include_directives() {
+        let inc = include(&[]);
+        let mut content = "Body: {$payload|[[include evil]]}".to_owned();
+
+        apply_include_variables(&mut content, &inc).expect("default expansion succeeds");
+
+        assert!(content.contains(WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL));
     }
 }

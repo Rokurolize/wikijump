@@ -1,0 +1,64 @@
+{
+  "description": "Tests DataFormSelector, ordering (including revisions and data form fields), offset, limit, and reversed.",
+  "pages": [
+    {
+      "page_id": 40,
+      "slug": "item-c",
+      "title": "Item C",
+      "wikitext": "status: open\npriority: '3'\n",
+      "created_at": "2024-04-01T00:00:00Z",
+      "revisions": [{ "revision_id": 401 }]
+    },
+    {
+      "page_id": 41,
+      "slug": "item-a",
+      "title": "Item A",
+      "wikitext": "status: open\npriority: '1'\n",
+      "created_at": "2024-04-02T00:00:00Z",
+      "revisions": [{ "revision_id": 411 }, { "revision_id": 412 }, { "revision_id": 413 }]
+    },
+    {
+      "page_id": 42,
+      "slug": "item-b",
+      "title": "Item B",
+      "wikitext": "status: closed\npriority: '2'\n",
+      "created_at": "2024-04-03T00:00:00Z",
+      "revisions": [{ "revision_id": 421 }, { "revision_id": 422 }]
+    }
+  ],
+  "cases": [
+    {
+      "name": "data_form_filter_and_form_ordering",
+      "query": {
+        "data_form_fields": [
+          { "field": "status", "value": "open", "negated": false }
+        ],
+        "order_by": "form:priority",
+        "ascending": true
+      },
+      "select": { "slug": true, "revision_count": true },
+      "expected": {
+        "pages": [
+          { "page_id": 41, "site_id": 1, "slug": "item-a", "revision_count": 3 },
+          { "page_id": 40, "site_id": 1, "slug": "item-c", "revision_count": 1 }
+        ]
+      }
+    },
+    {
+      "name": "order_by_revisions_with_offset_limit_reversed",
+      "query": {
+        "order_by": "revisions",
+        "ascending": true,
+        "reversed": true,
+        "offset": 1,
+        "limit": 1
+      },
+      "select": { "slug": true, "revision_count": true, "page_revision_id": true },
+      "expected": {
+        "pages": [
+          { "page_id": 42, "site_id": 1, "slug": "item-b", "page_revision_id": 422, "revision_count": 2 }
+        ]
+      }
+    }
+  ]
+}

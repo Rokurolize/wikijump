@@ -23,6 +23,7 @@
   import RatingSettings from "./RatingSettings.svelte"
   import SiteIconSettings from "./SiteIconSettings.svelte"
   import SiteSettings from "./SiteSettings.svelte"
+  import MetaTagSettings from "./MetaTagSettings.svelte"
   import TemplateSettings from "./TemplateSettings.svelte"
   import ThemeSettings from "./ThemeSettings.svelte"
   import ToolbarSettings from "./ToolbarSettings.svelte"
@@ -39,6 +40,7 @@
 <AccessPolicySettings {data} />
 <LayoutSettings {data} />
 <AnalyticsSettings {data} />
+<MetaTagSettings {data} />
 <ThemeSettings {data} />
 <ToolbarSettings {data} />
 <MembershipSettings {data} />

@@ -20,8 +20,8 @@
 
 use super::locale::validate_locales;
 use super::structs::{
-    ActivateUserFromWikidot, CreateUser, CreateUserOutput, PasswordChangeOutcome,
-    UpdateUserBody, UpdateUserOutput, User,
+    ActivateUserFromWikidot, AdminResetPasswordOutcome, CreateUser, CreateUserOutput,
+    PasswordChangeOutcome, UpdateUserBody, UpdateUserOutput, User,
 };
 use crate::config::Config;
 use crate::error::exn_any_error;
@@ -1580,6 +1580,65 @@ impl UserService {
         })
     }
 
+    pub fn require_platform_admin_actor(actor_user_id: i64) -> Result<()> {
+        if actor_user_id != crate::constants::ADMIN_USER_ID {
+            bail!(Error::new(
+                "resetting another user's password requires platform administrator privileges",
+                ErrorType::PermissionDenied,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Allows a platform administrator (not a site-level admin) to reset
+    /// another user's password when the user cannot complete self-service
+    /// recovery, revoking all active sessions for that account.
+    pub async fn admin_reset_password(
+        ctx: &ServiceContext<'_>,
+        actor_user_id: i64,
+        target_user: Reference<'_>,
+        new_password: String,
+        ip_address: IpAddr,
+    ) -> Result<AdminResetPasswordOutcome> {
+        Self::require_platform_admin_actor(actor_user_id)?;
+        PasswordService::validate_account_password_with_config(
+            ctx.config(),
+            &new_password,
+        )?;
+
+        let make_error = || {
+            Error::new(
+                "failed to reset user password as platform administrator",
+                ErrorType::User,
+            )
+        };
+
+        let user = Self::get_real_for_update(ctx, target_user)
+            .await
+            .or_raise(make_error)?;
+
+        Self::update(
+            ctx,
+            Reference::Id(user.user_id),
+            ip_address,
+            UpdateUserBody {
+                password: Maybe::Set(new_password),
+                ..Default::default()
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        let sessions_revoked = SessionService::invalidate_all(ctx, user.user_id)
+            .await
+            .or_raise(make_error)?;
+
+        Ok(AdminResetPasswordOutcome {
+            user_id: user.user_id,
+            sessions_revoked,
+        })
+    }
+
     async fn check_slug_confusable(
         ctx: &ServiceContext<'_>,
         slug: &str,
@@ -2734,5 +2793,16 @@ mod name_change_tests {
         let ts = datetime!(2026-12-10 00:00:00 UTC);
         let allowance = evaluate_name_change_allowance(0, Some(ts), ts, None, ts);
         assert_eq!(allowance, NameChangeAllowance::Exhausted);
+    }
+
+    #[test]
+    fn platform_admin_password_reset_requires_platform_admin_actor() {
+        assert!(
+            UserService::require_platform_admin_actor(crate::constants::ADMIN_USER_ID)
+                .is_ok()
+        );
+        let err = UserService::require_platform_admin_actor(42)
+            .expect_err("non-platform admin must be rejected");
+        assert_eq!(err.error_type, ErrorType::PermissionDenied);
     }
 }

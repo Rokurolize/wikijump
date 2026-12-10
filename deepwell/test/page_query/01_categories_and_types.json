@@ -1,0 +1,85 @@
+{
+  "description": "Tests PageTypeSelector (all, normal, hidden) and CategoriesSelector (included, excluded).",
+  "pages": [
+    {
+      "page_id": 1,
+      "slug": "scp-001",
+      "category": "_default",
+      "page_category_id": 1,
+      "hidden": false,
+      "title": "SCP-001",
+      "created_at": "2024-01-01T00:00:00Z"
+    },
+    {
+      "page_id": 2,
+      "slug": "_template",
+      "category": "_default",
+      "page_category_id": 1,
+      "hidden": true,
+      "title": "Default Template",
+      "created_at": "2024-01-02T00:00:00Z"
+    },
+    {
+      "page_id": 3,
+      "slug": "alpha",
+      "category": "tale",
+      "page_category_id": 2,
+      "hidden": false,
+      "title": "Alpha Tale",
+      "created_at": "2024-01-03T00:00:00Z"
+    },
+    {
+      "page_id": 4,
+      "slug": "topbar",
+      "category": "nav",
+      "page_category_id": 3,
+      "hidden": false,
+      "title": "Top Navigation",
+      "created_at": "2024-01-04T00:00:00Z"
+    }
+  ],
+  "cases": [
+    {
+      "name": "normal_pages_only",
+      "query": {
+        "page_type": "normal",
+        "order_by": "created_at",
+        "ascending": true
+      },
+      "select": { "slug": true, "category": true },
+      "expected": {
+        "pages": [
+          { "page_id": 1, "site_id": 1, "slug": "scp-001", "category": "_default" },
+          { "page_id": 3, "site_id": 1, "slug": "alpha", "category": "tale" },
+          { "page_id": 4, "site_id": 1, "slug": "topbar", "category": "nav" }
+        ]
+      }
+    },
+    {
+      "name": "hidden_pages_only",
+      "query": {
+        "page_type": "hidden"
+      },
+      "select": { "slug": true, "title": true },
+      "expected": {
+        "pages": [
+          { "page_id": 2, "site_id": 1, "slug": "_template", "title": "Default Template" }
+        ]
+      }
+    },
+    {
+      "name": "include_and_exclude_categories",
+      "query": {
+        "page_type": "all",
+        "categories_included": ["_default", "tale"],
+        "categories_excluded": ["_default"]
+      },
+      "select": { "slug": true, "category": true },
+      "expected": {
+        "pages": [
+          { "page_id": 3, "site_id": 1, "slug": "alpha", "category": "tale" }
+        ]
+      }
+    }
+  ]
+}

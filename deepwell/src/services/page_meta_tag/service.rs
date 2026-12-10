@@ -31,10 +31,85 @@ const META_TAG_QUERY_LIMIT: u64 = MAX_META_TAGS_PER_SCOPE as u64 + 1;
 const MAX_META_TAG_NAME_CHARS: usize = 255;
 const MAX_META_TAG_CONTENT_CHARS: usize = 4096;
 
+pub const DEFAULT_VIEWPORT_META_NAME: &str = "viewport";
+pub const DEFAULT_VIEWPORT_META_CONTENT: &str = "width=device-width, initial-scale=1.0";
+
 #[derive(Debug)]
 pub struct PageMetaTagService;
 
 impl PageMetaTagService {
+    /// Ensures the default `<meta name="viewport" content="width=device-width, initial-scale=1.0"/>`
+    /// tag is present unless explicitly overridden by a site-wide or page-level
+    /// `viewport` tag.
+    pub fn with_default_viewport(mut tags: Vec<PageMetaTag>) -> Vec<PageMetaTag> {
+        let has_viewport = tags
+            .iter()
+            .any(|tag| tag.name.eq_ignore_ascii_case(DEFAULT_VIEWPORT_META_NAME));
+        if !has_viewport {
+            tags.insert(
+                0,
+                PageMetaTag {
+                    name: DEFAULT_VIEWPORT_META_NAME.to_owned(),
+                    content: DEFAULT_VIEWPORT_META_CONTENT.to_owned(),
+                    all_pages: true,
+                },
+            );
+        }
+        tags
+    }
+
+    pub async fn site_tags(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+    ) -> Result<Vec<PageMetaTag>> {
+        let rows = Self::scope_rows(ctx, site_id, None).await?;
+        let tags = rows
+            .into_iter()
+            .map(|model| PageMetaTag {
+                name: model.name,
+                content: model.content,
+                all_pages: true,
+            })
+            .collect();
+        Ok(Self::with_default_viewport(tags))
+    }
+
+    pub async fn set_site_tag(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        name: String,
+        content: String,
+    ) -> Result<()> {
+        Self::set(
+            ctx,
+            SetPageMetaTag {
+                site_id,
+                page_id: 0,
+                name,
+                content,
+                all_pages: true,
+            },
+        )
+        .await
+    }
+
+    pub async fn delete_site_tag(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        name: String,
+    ) -> Result<()> {
+        Self::delete(
+            ctx,
+            DeletePageMetaTag {
+                site_id,
+                page_id: 0,
+                name,
+                all_pages: true,
+            },
+        )
+        .await
+    }
+
     pub async fn effective(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -47,7 +122,7 @@ impl PageMetaTagService {
             .map(|model| model.name.clone())
             .collect::<BTreeSet<_>>();
 
-        Ok(site_tags
+        let effective = site_tags
             .into_iter()
             .filter(|model| !page_names.contains(&model.name))
             .chain(page_tags)
@@ -56,7 +131,8 @@ impl PageMetaTagService {
                 content: model.content,
                 all_pages: model.all_pages,
             })
-            .collect())
+            .collect();
+        Ok(Self::with_default_viewport(effective))
     }
 
     /// Store one (name, content) pair in a scope. Meta tags are
@@ -250,5 +326,26 @@ mod tests {
         for content in ["", "   ", "bad\0content", "bad\ncontent"] {
             assert!(PageMetaTagService::validate_content(content).is_err());
         }
+    }
+
+    #[test]
+    fn default_viewport_meta_tag_is_injected_unless_overridden() {
+        let defaulted = PageMetaTagService::with_default_viewport(Vec::new());
+        assert_eq!(defaulted.len(), 1);
+        assert_eq!(defaulted[0].name, "viewport");
+        assert_eq!(
+            defaulted[0].content,
+            "width=device-width, initial-scale=1.0"
+        );
+        assert!(defaulted[0].all_pages);
+
+        let custom = vec![super::PageMetaTag {
+            name: "viewport".to_owned(),
+            content: "width=1024".to_owned(),
+            all_pages: true,
+        }];
+        let preserved = PageMetaTagService::with_default_viewport(custom);
+        assert_eq!(preserved.len(), 1);
+        assert_eq!(preserved[0].content, "width=1024");
     }
 }

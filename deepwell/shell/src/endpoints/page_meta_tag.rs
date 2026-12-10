@@ -31,6 +31,81 @@ struct GetPageMetaTags {
     page_id: i64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GetSiteMetaTags {
+    site_id: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetSiteMetaTagInput {
+    site_id: i64,
+    name: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteSiteMetaTagInput {
+    site_id: i64,
+    name: String,
+}
+
+pub async fn site_meta_tags(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<PageMetaTag>> {
+    let input: GetSiteMetaTags = parse!(params, Page);
+    PageMetaTagService::site_tags(ctx, input.site_id)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn site_meta_tag_set(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let input: SetSiteMetaTagInput = parse!(params, Page);
+    MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        None,
+        Permission {
+            resource_type: Resource::Site,
+            resource_category: None,
+            action: Action::Edit,
+        },
+        "edit site metadata tags",
+    )
+    .await?;
+    PageMetaTagService::set_site_tag(ctx, input.site_id, input.name, input.content)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn site_meta_tag_delete(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let input: DeleteSiteMetaTagInput = parse!(params, Page);
+    MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        None,
+        Permission {
+            resource_type: Resource::Site,
+            resource_category: None,
+            action: Action::Edit,
+        },
+        "delete site metadata tags",
+    )
+    .await?;
+    PageMetaTagService::delete_site_tag(ctx, input.site_id, input.name)
+        .await
+        .or_raise(make_error)
+}
+
 pub async fn page_meta_tags(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,

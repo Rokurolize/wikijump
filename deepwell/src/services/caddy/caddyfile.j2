@@ -148,7 +148,7 @@ deploy{{ files_domain }} {
 	# Special routes
 	respond /-/health-check/caddy ✅ 200
 	respond /-/teapot             🫖 418
-	{%- if https_only %}
+	{%- if enable_hsts || https_only %}
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	{%- endif %}
 
@@ -245,7 +245,7 @@ deploy{{ files_domain }} {
 	# Special routes
 	respond /-/health-check/caddy ✅ 200
 	respond /-/teapot             🫖 418
-	{%- if https_only %}
+	{%- if enable_hsts || https_only %}
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	{%- endif %}
 
