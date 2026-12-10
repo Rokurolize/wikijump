@@ -146,8 +146,9 @@ pub(crate) use self::preview_module::extract_preview_module_metadata;
 pub use self::rate_actions::{
     RateActionRegistry, RateBrowserAction, RateBrowserActionRegistry,
 };
+pub use self::rate_module::format_score_value_with_easter_egg;
 pub(crate) use self::rate_module::{
-    format_score_value, render_disabled_rate_module, replace_rate_modules_with_disabled,
+    render_disabled_rate_module, replace_rate_modules_with_disabled,
 };
 pub(crate) use self::render_budget::SharedRenderCostBudget;
 pub use self::render_dependency::{

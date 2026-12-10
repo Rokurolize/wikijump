@@ -182,6 +182,11 @@ pub(super) async fn build_page_file_output(
         revision_user_id: revision.user_id,
         name: file.name,
         description: file.description,
+        license: file
+            .license
+            .as_deref()
+            .and_then(|value| crate::types::FileLicense::from_storage(value).ok()),
+        license_note: file.license_note,
         data: None,
         mime: revision.mime,
         size: revision.size,

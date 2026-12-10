@@ -18,6 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use std::net::IpAddr;
+use time::OffsetDateTime;
+
 pub type VoteValue = i16;
 
 #[derive(Deserialize, Debug, Copy, Clone)]
@@ -67,10 +70,36 @@ pub struct CountVoteHistory {
     pub site_id: Option<i64>,
 }
 
-#[derive(Deserialize, Debug, Copy, Clone)]
+#[derive(Deserialize, Debug, Clone)]
 pub struct VoteAction {
     pub page_id: i64,
     pub user_id: i64,
     pub enable: bool,
     pub acting_user_id: i64,
+    pub reason: String,
+    #[serde(default)]
+    pub ip_address: Option<IpAddr>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct BatchVoteAction {
+    pub site_id: i64,
+    pub user_id: i64,
+    pub enable: bool,
+    pub acting_user_id: i64,
+    pub reason: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub since: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub until: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub ip_address: Option<IpAddr>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct BatchVoteActionOutput {
+    pub affected_votes: u64,
+    pub affected_page_ids: Vec<i64>,
+    pub enabled: bool,
+    pub reason: String,
 }

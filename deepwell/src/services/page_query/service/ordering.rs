@@ -140,6 +140,11 @@ fn effective_score_ordering_sql() -> String {
 }
 
 fn add_score_join(query: &mut Select<Page>, site_id: i64) {
+    let exclusion_sql =
+        crate::services::score::ScoreService::vote_exclusion_sql_predicate(
+            "vote_page",
+            "vote_site",
+        );
     let vote_totals = Query::select()
         .column((Alias::new("vote_page"), Alias::new("page_id")))
         .expr_as(
@@ -161,8 +166,21 @@ fn add_score_join(query: &mut Select<Page>, site_id: i64) {
             Alias::new("native_points_sum"),
         )
         .from(Alias::new("page_vote").into_table_ref().alias("vote_page"))
+        .join(
+            JoinType::InnerJoin,
+            Alias::new("page").into_table_ref().alias("vote_target_page"),
+            Expr::col((Alias::new("vote_target_page"), Alias::new("page_id")))
+                .eq(Expr::col((Alias::new("vote_page"), Alias::new("page_id")))),
+        )
+        .join(
+            JoinType::InnerJoin,
+            Alias::new("site").into_table_ref().alias("vote_site"),
+            Expr::col((Alias::new("vote_site"), Alias::new("site_id")))
+                .eq(Expr::col((Alias::new("vote_target_page"), Alias::new("site_id")))),
+        )
         .and_where(Expr::col((Alias::new("vote_page"), Alias::new("deleted_at"))).is_null())
         .and_where(Expr::col((Alias::new("vote_page"), Alias::new("disabled_at"))).is_null())
+        .and_where(Expr::cust(exclusion_sql))
         .add_group_by([Expr::col((Alias::new("vote_page"), Alias::new("page_id")))])
         .to_owned();
 

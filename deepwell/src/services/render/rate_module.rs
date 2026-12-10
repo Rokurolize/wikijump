@@ -22,12 +22,22 @@ use super::LegacyActionDescriptor;
 use super::service::{escape_list_pages_html_attr, escape_list_pages_html_text};
 use crate::services::settings::PageRatingType;
 
+#[cfg(test)]
 pub(super) fn render_read_only_rate_module(
     score: ftml::data::ScoreValue,
     language: &str,
     rating_type: PageRatingType,
 ) -> String {
-    let score = format_score_value(score);
+    render_read_only_rate_module_with_easter_egg(score, language, rating_type, false)
+}
+
+pub(super) fn render_read_only_rate_module_with_easter_egg(
+    score: ftml::data::ScoreValue,
+    language: &str,
+    rating_type: PageRatingType,
+    nice_score_easter_egg: bool,
+) -> String {
+    let score = format_score_value_with_easter_egg(score, nice_score_easter_egg);
     let labels = wikidot_rate_module_labels(language);
     let downvote = if rating_type == PageRatingType::PlusMinus {
         render_rate_control(
@@ -39,11 +49,16 @@ pub(super) fn render_read_only_rate_module(
     } else {
         String::new()
     };
+    let nice_attr = if nice_score_easter_egg {
+        " data-nice-easter-egg=\"1\""
+    } else {
+        ""
+    };
 
     format!(
         concat!(
             "<div class=\"page-rate-widget-box\">",
-            "<span class=\"rate-points\">{}",
+            "<span class=\"rate-points\"{}>{}",
             "<span class=\"number prw54353\">{}</span>",
             "</span>",
             "{}",
@@ -51,6 +66,7 @@ pub(super) fn render_read_only_rate_module(
             "{}",
             "</div>"
         ),
+        nice_attr,
         labels.rating_prefix,
         score,
         render_rate_control(
@@ -273,8 +289,11 @@ fn is_japanese_wikidot_locale(language: &str) -> bool {
     matches!(language.as_str(), "ja" | "jp") || language.starts_with("ja-")
 }
 
-pub(crate) fn format_score_value(score: ftml::data::ScoreValue) -> String {
-    match score {
+pub fn format_score_value_with_easter_egg(
+    score: ftml::data::ScoreValue,
+    nice_score_easter_egg: bool,
+) -> String {
+    let formatted = match score {
         ftml::data::ScoreValue::Integer(value) if value > 0 => format!("+{value}"),
         ftml::data::ScoreValue::Integer(value) => value.to_string(),
         ftml::data::ScoreValue::Float(value) if value > 0.0 && value.fract() == 0.0 => {
@@ -285,6 +304,17 @@ pub(crate) fn format_score_value(score: ftml::data::ScoreValue) -> String {
             format!("{value:.0}")
         }
         ftml::data::ScoreValue::Float(value) => value.to_string(),
+    };
+    let is_nice = nice_score_easter_egg
+        && match score {
+            ftml::data::ScoreValue::Integer(69) => true,
+            ftml::data::ScoreValue::Float(value) => value == 69.0,
+            _ => false,
+        };
+    if is_nice {
+        format!("{formatted} (nice)")
+    } else {
+        formatted
     }
 }
 
@@ -335,5 +365,54 @@ mod tests {
             &render_disabled_rate_module("Rating is disabled for this page."),
         );
         assert_eq!(replaced, html);
+    }
+
+    #[test]
+    fn nice_score_easter_egg_formats_69_only_when_enabled() {
+        assert_eq!(
+            format_score_value_with_easter_egg(
+                ftml::data::ScoreValue::Integer(69),
+                false
+            ),
+            "+69"
+        );
+        assert_eq!(
+            format_score_value_with_easter_egg(ftml::data::ScoreValue::Integer(69), true),
+            "+69 (nice)"
+        );
+        assert_eq!(
+            format_score_value_with_easter_egg(ftml::data::ScoreValue::Integer(68), true),
+            "+68"
+        );
+        assert_eq!(
+            format_score_value_with_easter_egg(
+                ftml::data::ScoreValue::Integer(-69),
+                true
+            ),
+            "-69"
+        );
+
+        let rendered_off = render_read_only_rate_module_with_easter_egg(
+            ftml::data::ScoreValue::Integer(69),
+            "en",
+            PageRatingType::PlusMinus,
+            false,
+        );
+        assert!(rendered_off.contains("<span class=\"number prw54353\">+69</span>"));
+        assert!(!rendered_off.contains("data-nice-easter-egg"));
+
+        let rendered_on = render_read_only_rate_module_with_easter_egg(
+            ftml::data::ScoreValue::Integer(69),
+            "en",
+            PageRatingType::PlusMinus,
+            true,
+        );
+        assert!(
+            rendered_on
+                .contains("<span class=\"rate-points\" data-nice-easter-egg=\"1\">")
+        );
+        assert!(
+            rendered_on.contains("<span class=\"number prw54353\">+69 (nice)</span>")
+        );
     }
 }

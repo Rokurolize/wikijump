@@ -324,6 +324,11 @@ fn site_wide_score_filter_sql(
     let values = std::iter::once(Value::BigInt(Some(site_id)))
         .chain(selectors.iter().map(score_selector_value))
         .collect::<Vec<_>>();
+    let exclusion_sql =
+        crate::services::score::ScoreService::vote_exclusion_sql_predicate(
+            "vote_page",
+            "vote_site",
+        );
     let sql = format!(
         "SELECT filtered_score.page_id \
         FROM (\
@@ -353,8 +358,11 @@ fn site_wide_score_filter_sql(
                     SUM(vote_page.value) FILTER (WHERE vote_page.rating_system = 'points') AS points_sum_unconditional, \
                     SUM(vote_page.value) FILTER (WHERE vote_page.rating_system = 'points' AND vote_page.from_wikidot = FALSE) AS native_points_sum \
                 FROM page_vote vote_page \
+                JOIN page vote_target_page ON vote_target_page.page_id = vote_page.page_id \
+                JOIN site vote_site ON vote_site.site_id = vote_target_page.site_id \
                 WHERE vote_page.deleted_at IS NULL \
                     AND vote_page.disabled_at IS NULL \
+                    AND {exclusion_sql} \
                 GROUP BY vote_page.page_id\
             ) score_vote_totals \
                 ON score_vote_totals.page_id = scored_page.page_id \
@@ -393,6 +401,11 @@ pub(super) fn score_selectors_condition(
                 .iter()
                 .map(score_selector_value)
                 .collect::<Vec<_>>();
+            let exclusion_sql =
+                crate::services::score::ScoreService::vote_exclusion_sql_predicate(
+                    "score_vote",
+                    "score_site",
+                );
             Expr::cust_with_values(
                 format!(
                     "EXISTS (\
@@ -417,6 +430,7 @@ pub(super) fn score_selectors_condition(
                                 ON score_vote.page_id = scored_page.page_id \
                                 AND score_vote.deleted_at IS NULL \
                                 AND score_vote.disabled_at IS NULL \
+                                AND {exclusion_sql} \
                             WHERE scored_page.page_id = page.page_id \
                             GROUP BY scored_page.page_id, score_site.initial_score, score_snapshot.imported_rating, score_category.rating_type, score_default_category.rating_type\
                         ) filtered_score \

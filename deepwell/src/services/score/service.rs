@@ -28,12 +28,20 @@ use crate::services::settings::PageRatingType;
 use crate::services::{PageService, SettingsService};
 use ftml::data::ScoreValue;
 use sea_orm::Statement;
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait,
     FromQueryResult, QueryFilter, QuerySelect,
 };
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
+
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
+pub struct VoteExclusionPolicy {
+    pub exclude_deleted_users: bool,
+    pub exclude_banned_users: bool,
+    pub exclude_departed_users: bool,
+}
 
 #[derive(Debug)]
 pub struct ScoreService;
@@ -108,6 +116,7 @@ impl ScoreService {
             .map(|(index, page_id)| format!("({}, {})", page_id, index))
             .collect::<Vec<_>>()
             .join(", ");
+        let exclusion_sql = Self::vote_exclusion_sql_predicate("vote", "site");
         let statement = if Self::imported_rating_table_exists(ctx).await? {
             Statement::from_string(
                 txn.get_database_backend(),
@@ -123,6 +132,7 @@ impl ScoreService {
                        AND vote.deleted_at IS NULL \
                        AND vote.disabled_at IS NULL \
                        AND (snapshot.imported_rating IS NULL OR vote.from_wikidot = false) \
+                       AND {exclusion_sql} \
                      GROUP BY input.page_id, input.ordinal, site.initial_score, snapshot.imported_rating \
                      ORDER BY input.ordinal",
                 ),
@@ -140,6 +150,7 @@ impl ScoreService {
                        AND vote.rating_system = 'points' \
                        AND vote.deleted_at IS NULL \
                        AND vote.disabled_at IS NULL \
+                       AND {exclusion_sql} \
                      GROUP BY input.page_id, input.ordinal, site.initial_score \
                      ORDER BY input.ordinal",
                 ),
@@ -196,9 +207,10 @@ impl ScoreService {
             )
         };
 
-        let (scorer, initial_score) = Self::get_scorer_and_baseline(ctx, page_id)
-            .await
-            .or_raise(make_error)?;
+        let (site_id, scorer, initial_score, exclusions) =
+            Self::get_scorer_and_baseline(ctx, page_id)
+                .await
+                .or_raise(make_error)?;
         let imported_rating = if scorer.score_type() == ScoreType::Mean {
             None
         } else {
@@ -208,8 +220,10 @@ impl ScoreService {
         };
         let condition = Self::build_condition(
             page_id,
+            site_id,
             imported_rating.is_some(),
             scorer.vote_store_key(),
+            exclusions,
         );
         let local_score = scorer.score(txn, condition).await.or_raise(make_error)?;
 
@@ -225,7 +239,7 @@ impl ScoreService {
     async fn get_scorer_and_baseline(
         ctx: &ServiceContext<'_>,
         page_id: i64,
-    ) -> Result<(ConfiguredScorer, i64)> {
+    ) -> Result<(i64, ConfiguredScorer, i64, VoteExclusionPolicy)> {
         let page = PageService::get_direct(ctx, page_id, true).await?;
         let settings = SettingsService::get_page_rating_settings(
             ctx,
@@ -239,7 +253,12 @@ impl ScoreService {
                 ConfiguredScorer::Sum(SumScorer)
             }
         };
-        Ok((scorer, settings.initial_score))
+        let exclusions = VoteExclusionPolicy {
+            exclude_deleted_users: settings.exclude_deleted_user_votes,
+            exclude_banned_users: settings.exclude_banned_user_votes,
+            exclude_departed_users: settings.exclude_departed_user_votes,
+        };
+        Ok((page.site_id, scorer, settings.initial_score, exclusions))
     }
 
     async fn category_scorer(
@@ -442,10 +461,52 @@ impl ScoreService {
         }
     }
 
+    pub fn vote_exclusion_sql_predicate(vote_alias: &str, site_alias: &str) -> String {
+        format!(
+            "(NOT {site_alias}.exclude_deleted_user_votes OR NOT EXISTS (\
+                SELECT 1 FROM \"user\" excluded_u \
+                WHERE excluded_u.user_id = {vote_alias}.user_id \
+                  AND excluded_u.deleted_at IS NOT NULL\
+             )) \
+             AND (NOT {site_alias}.exclude_banned_user_votes OR NOT EXISTS (\
+                SELECT 1 FROM relation excluded_ban \
+                WHERE excluded_ban.dest_type = 'site' \
+                  AND excluded_ban.dest_id = {site_alias}.site_id \
+                  AND excluded_ban.from_type = 'user' \
+                  AND excluded_ban.from_id = {vote_alias}.user_id \
+                  AND excluded_ban.relation_type IN ('ban', 'site-ban') \
+                  AND excluded_ban.deleted_at IS NULL \
+                  AND excluded_ban.overwritten_at IS NULL\
+             )) \
+             AND (NOT {site_alias}.exclude_departed_user_votes OR NOT (\
+                EXISTS (\
+                    SELECT 1 FROM relation departed_old \
+                    WHERE departed_old.dest_type = 'site' \
+                      AND departed_old.dest_id = {site_alias}.site_id \
+                      AND departed_old.from_type = 'user' \
+                      AND departed_old.from_id = {vote_alias}.user_id \
+                      AND departed_old.relation_type IN ('member', 'site-member') \
+                      AND departed_old.deleted_at IS NOT NULL\
+                ) AND NOT EXISTS (\
+                    SELECT 1 FROM relation departed_active \
+                    WHERE departed_active.dest_type = 'site' \
+                      AND departed_active.dest_id = {site_alias}.site_id \
+                      AND departed_active.from_type = 'user' \
+                      AND departed_active.from_id = {vote_alias}.user_id \
+                      AND departed_active.relation_type IN ('member', 'site-member') \
+                      AND departed_active.deleted_at IS NULL \
+                      AND departed_active.overwritten_at IS NULL\
+                )\
+             ))"
+        )
+    }
+
     fn build_condition(
         page_id: i64,
+        site_id: i64,
         local_votes_only: bool,
         rating_system: &str,
+        exclusions: VoteExclusionPolicy,
     ) -> Condition {
         let mut condition = Condition::all()
             .add(page_vote::Column::PageId.eq(page_id))
@@ -455,6 +516,47 @@ impl ScoreService {
 
         if local_votes_only {
             condition = condition.add(page_vote::Column::FromWikidot.eq(false));
+        }
+
+        if exclusions.exclude_deleted_users {
+            condition = condition.add(Expr::cust(
+                "NOT EXISTS (SELECT 1 FROM \"user\" excluded_u \
+                 WHERE excluded_u.user_id = page_vote.user_id \
+                   AND excluded_u.deleted_at IS NOT NULL)",
+            ));
+        }
+        if exclusions.exclude_banned_users {
+            condition = condition.add(Expr::cust_with_values(
+                "NOT EXISTS (SELECT 1 FROM relation excluded_ban \
+                 WHERE excluded_ban.dest_type = 'site' \
+                   AND excluded_ban.dest_id = $1 \
+                   AND excluded_ban.from_type = 'user' \
+                   AND excluded_ban.from_id = page_vote.user_id \
+                   AND excluded_ban.relation_type IN ('ban', 'site-ban') \
+                   AND excluded_ban.deleted_at IS NULL \
+                   AND excluded_ban.overwritten_at IS NULL)",
+                [site_id],
+            ));
+        }
+        if exclusions.exclude_departed_users {
+            condition = condition.add(Expr::cust_with_values(
+                "NOT (EXISTS (SELECT 1 FROM relation departed_old \
+                 WHERE departed_old.dest_type = 'site' \
+                   AND departed_old.dest_id = $1 \
+                   AND departed_old.from_type = 'user' \
+                   AND departed_old.from_id = page_vote.user_id \
+                   AND departed_old.relation_type IN ('member', 'site-member') \
+                   AND departed_old.deleted_at IS NOT NULL) \
+                 AND NOT EXISTS (SELECT 1 FROM relation departed_active \
+                 WHERE departed_active.dest_type = 'site' \
+                   AND departed_active.dest_id = $2 \
+                   AND departed_active.from_type = 'user' \
+                   AND departed_active.from_id = page_vote.user_id \
+                   AND departed_active.relation_type IN ('member', 'site-member') \
+                   AND departed_active.deleted_at IS NULL \
+                   AND departed_active.overwritten_at IS NULL))",
+                [site_id, site_id],
+            ));
         }
 
         condition
@@ -527,5 +629,54 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("overflowed"));
+    }
+
+    #[test]
+    fn builds_vote_exclusion_sql_predicate_for_deleted_banned_and_departed_users() {
+        let sql = ScoreService::vote_exclusion_sql_predicate("vote", "site");
+        assert!(sql.contains("site.exclude_deleted_user_votes"));
+        assert!(sql.contains("site.exclude_banned_user_votes"));
+        assert!(sql.contains("site.exclude_departed_user_votes"));
+        assert!(sql.contains("excluded_u.user_id = vote.user_id"));
+        assert!(sql.contains("relation_type IN ('ban', 'site-ban')"));
+        assert!(sql.contains("relation_type IN ('member', 'site-member')"));
+    }
+
+    #[test]
+    fn build_condition_adds_exclusion_clauses_only_when_enabled() {
+        use sea_orm::{DatabaseBackend, QueryTrait};
+
+        let default_sql = PageVote::find()
+            .filter(ScoreService::build_condition(
+                10,
+                1,
+                false,
+                "points",
+                VoteExclusionPolicy::default(),
+            ))
+            .build(DatabaseBackend::Postgres)
+            .to_string();
+        assert!(!default_sql.contains("excluded_u"));
+        assert!(!default_sql.contains("excluded_ban"));
+        assert!(!default_sql.contains("departed_old"));
+
+        let filtered_sql = PageVote::find()
+            .filter(ScoreService::build_condition(
+                10,
+                1,
+                false,
+                "points",
+                VoteExclusionPolicy {
+                    exclude_deleted_users: true,
+                    exclude_banned_users: true,
+                    exclude_departed_users: true,
+                },
+            ))
+            .build(DatabaseBackend::Postgres)
+            .to_string();
+        assert!(filtered_sql.contains("excluded_u"));
+        assert!(filtered_sql.contains("excluded_ban"));
+        assert!(filtered_sql.contains("departed_old"));
+        assert!(filtered_sql.contains("departed_active"));
     }
 }

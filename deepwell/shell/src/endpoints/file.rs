@@ -25,13 +25,15 @@ use crate::services::file::{
     CreateFile, CreateFileBatch, CreateFileBatchOutput, CreateFileOutput, DeleteFile,
     DeleteFileOutput, EditFile, EditFileOutput, GetFile, GetFileDetails, GetFileOutput,
     MoveFile, MoveFileOutput, RestoreFile, RestoreFileOutput, RollbackFile,
-    SetFileDescription, SetFileDescriptionOutput, is_fully_imported_page,
+    SetFileDescription, SetFileDescriptionOutput, SetFileLicense, SetFileLicenseOutput,
+    is_fully_imported_page,
 };
 use crate::services::file_revision::GetFileRevisionRange;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::{BlobService, FileRevisionService};
 use crate::types::{
-    Action, Bytes, FetchDirection, FileDetails, Permission, Reference, Resource,
+    Action, Bytes, FetchDirection, FileDetails, FileLicense, Permission, Reference,
+    Resource,
 };
 
 pub async fn file_get(
@@ -278,6 +280,61 @@ pub async fn file_set_description(
     )
     .await
     .or_raise(|| Error::new("failed to set file description", ErrorType::File))
+}
+
+pub async fn file_set_license(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SetFileLicenseOutput> {
+    let input: SetFileLicense = parse!(params, File);
+
+    info!(
+        "Setting license for file ID {} in page ID {} in site ID {}",
+        input.file_id, input.page_id, input.site_id,
+    );
+
+    let actor_user_id = require_authenticated_file_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new(
+                "failed to authenticate file license edit actor",
+                ErrorType::File,
+            )
+        })?;
+    crate::services::MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::BypassLock,
+        },
+        "edit file license",
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check file license edit permission",
+            ErrorType::File,
+        )
+    })?;
+    ensure_page_not_fully_imported(
+        ctx,
+        input.site_id,
+        input.page_id,
+        "edit a file license",
+    )
+    .await?;
+
+    FileService::set_license(
+        ctx,
+        SetFileLicense {
+            user_id: actor_user_id,
+            ..input
+        },
+    )
+    .await
+    .or_raise(|| Error::new("failed to set file license", ErrorType::File))
 }
 
 pub async fn file_delete(
@@ -828,6 +885,11 @@ async fn build_file_response(
         revision_user_id: revision.user_id,
         name: file.name,
         description: file.description,
+        license: file
+            .license
+            .as_deref()
+            .and_then(|value| FileLicense::from_storage(value).ok()),
+        license_note: file.license_note,
         data: data.map(Bytes::from),
         mime: revision.mime,
         size: revision.size,

@@ -13,6 +13,8 @@ pub struct Model {
     #[serde(with = "time::serde::rfc3339::option")]
     pub disabled_at: Option<TimeDateTimeWithTimeZone>,
     pub disabled_by: Option<i64>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub disabled_reason: Option<String>,
     pub from_wikidot: bool,
     pub page_id: i64,
     pub user_id: i64,

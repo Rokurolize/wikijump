@@ -386,6 +386,10 @@ impl SiteService {
             initial_score: Set(0),
             require_deletion_message: Set(false),
             restrict_new_category_creation: Set(false),
+            exclude_deleted_user_votes: Set(false),
+            exclude_banned_user_votes: Set(false),
+            exclude_departed_user_votes: Set(false),
+            nice_score_easter_egg: Set(false),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -952,6 +956,26 @@ impl SiteService {
                 previous_fields.initial_score = Maybe::Set(site.initial_score);
                 changed_fields.initial_score = Maybe::Set(value);
             }
+            if let Maybe::Set(value) = input.exclude_deleted_user_votes {
+                previous_fields.exclude_deleted_user_votes =
+                    Maybe::Set(site.exclude_deleted_user_votes);
+                changed_fields.exclude_deleted_user_votes = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = input.exclude_banned_user_votes {
+                previous_fields.exclude_banned_user_votes =
+                    Maybe::Set(site.exclude_banned_user_votes);
+                changed_fields.exclude_banned_user_votes = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = input.exclude_departed_user_votes {
+                previous_fields.exclude_departed_user_votes =
+                    Maybe::Set(site.exclude_departed_user_votes);
+                changed_fields.exclude_departed_user_votes = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = input.nice_score_easter_egg {
+                previous_fields.nice_score_easter_egg =
+                    Maybe::Set(site.nice_score_easter_egg);
+                changed_fields.nice_score_easter_egg = Maybe::Set(value);
+            }
 
             if let Maybe::Set(value) = input.forum_allow_self_delete {
                 previous_fields.forum_allow_self_delete =
@@ -1211,6 +1235,19 @@ impl SiteService {
 
         if let Maybe::Set(initial_score) = input.initial_score {
             model.initial_score = Set(initial_score);
+        }
+        if let Maybe::Set(exclude_deleted_user_votes) = input.exclude_deleted_user_votes {
+            model.exclude_deleted_user_votes = Set(exclude_deleted_user_votes);
+        }
+        if let Maybe::Set(exclude_banned_user_votes) = input.exclude_banned_user_votes {
+            model.exclude_banned_user_votes = Set(exclude_banned_user_votes);
+        }
+        if let Maybe::Set(exclude_departed_user_votes) = input.exclude_departed_user_votes
+        {
+            model.exclude_departed_user_votes = Set(exclude_departed_user_votes);
+        }
+        if let Maybe::Set(nice_score_easter_egg) = input.nice_score_easter_egg {
+            model.nice_score_easter_egg = Set(nice_score_easter_egg);
         }
 
         if let Maybe::Set(forum_allow_self_delete) = input.forum_allow_self_delete {

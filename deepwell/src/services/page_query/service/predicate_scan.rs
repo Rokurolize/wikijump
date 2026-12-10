@@ -242,6 +242,11 @@ pub(super) fn combined_predicate_condition(
         )
     };
 
+    let exclusion_sql =
+        crate::services::score::ScoreService::vote_exclusion_sql_predicate(
+            "vote_page",
+            "vote_site",
+        );
     Expr::cust_with_values(
         format!(
             "page.page_id IN (\
@@ -265,8 +270,11 @@ pub(super) fn combined_predicate_condition(
                             COUNT(*) FILTER (WHERE vote_page.from_wikidot = TRUE) AS wikidot_vote_count, \
                             COUNT(*) FILTER (WHERE vote_page.from_wikidot = FALSE) AS native_vote_count \
                         FROM page_vote vote_page \
+                        JOIN page vote_target_page ON vote_target_page.page_id = vote_page.page_id \
+                        JOIN site vote_site ON vote_site.site_id = vote_target_page.site_id \
                         WHERE vote_page.deleted_at IS NULL \
                             AND vote_page.disabled_at IS NULL \
+                            AND {exclusion_sql} \
                         GROUP BY vote_page.page_id\
                     ) score_vote_totals \
                         ON score_vote_totals.page_id = scored_page.page_id \

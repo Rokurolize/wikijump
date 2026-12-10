@@ -22,8 +22,8 @@ use super::structs::{
     CreateFile, CreateFileBatch, CreateFileBatchItem, CreateFileBatchOutput,
     CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
     EditFileOutput, GetFile, MoveFile, MoveFileOutput, RestoreFile, RestoreFileOutput,
-    RollbackFile, SetFileDescription, SetFileDescriptionOutput, VisibleFileRow,
-    is_fully_imported_page,
+    RollbackFile, SetFileDescription, SetFileDescriptionOutput, SetFileLicense,
+    SetFileLicenseOutput, VisibleFileRow, is_fully_imported_page,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, OptionExt, Result, ResultExt};
 use crate::hash::slice_to_blob_hash;
@@ -45,7 +45,10 @@ use crate::services::{
     AuditService, BlobService, FileRevisionService, FilterService, PageLockService,
     PageService,
 };
-use crate::types::{Action, FileOrder, FileRevisionType, Permission, Resource};
+use crate::types::{
+    Action, FileLicense, FileOrder, FileRevisionType, Permission, Resource,
+    normalize_file_license_note,
+};
 use crate::types::{Maybe, Reference};
 use crate::utils::now;
 use crate::utils::trim_spaces_in_place;
@@ -101,6 +104,8 @@ impl FileService {
             page_id,
             mut name,
             description,
+            license,
+            license_note,
             uploaded_blob_id,
             direct_upload,
             revision_comments,
@@ -126,6 +131,9 @@ impl FileService {
 
         normalize_and_validate_file_name(&mut name).or_raise(make_error)?;
         let description = normalize_file_description(description).or_raise(make_error)?;
+        let license_storage = license.map(|value| value.as_storage().to_owned());
+        let license_note =
+            normalize_file_license_note(license_note).or_raise(make_error)?;
 
         PageLockService::require_write_allowed(ctx, site_id, page_id, user_id).await?;
 
@@ -140,6 +148,8 @@ impl FileService {
         let model = file::ActiveModel {
             name: Set(name.clone()),
             description: Set(description),
+            license: Set(license_storage),
+            license_note: Set(license_note),
             site_id: Set(site_id),
             page_id: Set(page_id),
             ..Default::default()
@@ -515,6 +525,95 @@ impl FileService {
         Ok(SetFileDescriptionOutput {
             file_id,
             description: normalized_description,
+        })
+    }
+
+    pub async fn set_license(
+        ctx: &ServiceContext<'_>,
+        SetFileLicense {
+            site_id,
+            page_id,
+            file_id,
+            user_id,
+            license,
+            license_note,
+            ip_address,
+        }: SetFileLicense,
+    ) -> Result<SetFileLicenseOutput> {
+        info!(
+            "Setting license for file ID {} on page ID {} in site ID {} by user ID {}",
+            file_id, page_id, site_id, user_id,
+        );
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to set license for file ID {} on page ID {} in site ID {} by user ID {}",
+                    file_id, page_id, site_id, user_id,
+                ),
+                ErrorType::File,
+            )
+        };
+
+        let normalized_note =
+            normalize_file_license_note(license_note).or_raise(make_error)?;
+        let license_storage = license.map(|value| value.as_storage().to_owned());
+
+        let txn = ctx.transaction();
+        let file = Self::lock_file_for_revision_mutation(ctx, site_id, page_id, file_id)
+            .await
+            .or_raise(make_error)?;
+
+        if file.page_id != page_id || file.deleted_at.is_some() {
+            bail!(Error::new(
+                format!(
+                    "file ID {} does not exist on page ID {} in site ID {}",
+                    file_id, page_id, site_id,
+                ),
+                ErrorType::FileNotFound,
+            ));
+        }
+
+        PageLockService::require_write_allowed(ctx, site_id, page_id, user_id).await?;
+
+        if file.license == license_storage && file.license_note == normalized_note {
+            return Ok(SetFileLicenseOutput {
+                file_id,
+                license,
+                license_note: normalized_note,
+            });
+        }
+
+        let model = file::ActiveModel {
+            file_id: Set(file_id),
+            license: Set(license_storage),
+            license_note: Set(normalized_note.clone()),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        };
+        model.update(txn).await.or_raise(make_error)?;
+
+        ctx.defer_public_content_cache_invalidate_site(site_id)
+            .or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::FileSetLicense {
+                user_id,
+                site_id,
+                page_id,
+                file_id,
+                license: license.map(FileLicense::as_storage),
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(SetFileLicenseOutput {
+            file_id,
+            license,
+            license_note: normalized_note,
         })
     }
 
@@ -1753,6 +1852,8 @@ impl FileService {
                     bypass_filter: input.bypass_filter,
                     ip_address: input.ip_address,
                     direct_upload: None,
+                    license: None,
+                    license_note: None,
                 },
             )
             .await?;

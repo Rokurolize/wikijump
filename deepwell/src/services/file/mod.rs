@@ -30,5 +30,6 @@ pub use self::structs::{
     CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
     EditFileOutput, GetFile, GetFileDetails, GetFileOutput, GetPageFiles, MoveFile,
     MoveFileOutput, RestoreFile, RestoreFileOutput, RollbackFile, SetFileDescription,
-    SetFileDescriptionOutput, VisibleFileRow, is_fully_imported_page,
+    SetFileDescriptionOutput, SetFileLicense, SetFileLicenseOutput, VisibleFileRow,
+    is_fully_imported_page,
 };

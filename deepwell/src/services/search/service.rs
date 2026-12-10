@@ -19,12 +19,18 @@
  */
 
 use super::grammar::{Field, Filter, parse};
-use super::structs::{SNIPPET_END_SQL, SNIPPET_START_SQL, SearchResult};
+use super::structs::{
+    ForumSearchResult, SNIPPET_END_SQL, SNIPPET_START_SQL, SearchOrder, SearchResult,
+    build_fuzzy_prefix_tsquery, format_forum_post_search_url,
+};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
-use crate::services::{PermissionService, ServiceContext};
+use crate::services::score::ScoreService;
+use crate::services::{PermissionService, ServiceContext, SiteService};
+use crate::types::Reference;
 use sea_orm::{ConnectionTrait, FromQueryResult, Statement, Value};
 use std::collections::BTreeMap;
+use time::OffsetDateTime;
 
 #[derive(Debug)]
 pub struct SearchService;
@@ -38,6 +44,21 @@ struct SearchRow {
     title: String,
     snippet: String,
     rank: f32,
+    effective_score: Option<i64>,
+    created_at: OffsetDateTime,
+    updated_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct ForumSearchRow {
+    forum_post_id: i64,
+    forum_thread_id: i64,
+    forum_category_id: i64,
+    thread_title: String,
+    post_title: String,
+    snippet: String,
+    rank: f32,
+    created_at: OffsetDateTime,
 }
 
 #[derive(Debug, FromQueryResult)]
@@ -199,6 +220,27 @@ impl SearchService {
         query: &str,
         limit: i64,
     ) -> Result<Vec<SearchResult>> {
+        Self::search_pages_with_options(
+            ctx,
+            user_id,
+            site_id,
+            query,
+            SearchOrder::Relevance,
+            limit,
+            0,
+        )
+        .await
+    }
+
+    pub async fn search_pages_with_options(
+        ctx: &ServiceContext<'_>,
+        user_id: Option<i64>,
+        site_id: i64,
+        query: &str,
+        order: SearchOrder,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<SearchResult>> {
         let grammar = parse(query)?;
         if grammar.no_results {
             return Ok(Vec::new());
@@ -217,7 +259,9 @@ impl SearchService {
         }
 
         let limit = limit.clamp(1, Self::MAX_LIMIT);
+        let offset = offset.max(0);
         let scan_limit = limit
+            .saturating_add(offset)
             .saturating_mul(Self::SCAN_MULTIPLIER)
             .min(Self::MAX_SCAN_LIMIT);
         let txn = ctx.transaction();
@@ -301,6 +345,31 @@ impl SearchService {
         } else {
             format!("AND {}", conditions.join("\nAND "))
         };
+        let order_sql = order.page_order_sql();
+        let (score_select_sql, score_join_sql) = if order.requires_score() {
+            let exclusion_sql =
+                ScoreService::vote_exclusion_sql_predicate("sv", "score_site");
+            (
+                "(score_site.initial_score + COALESCE(score_totals.points_sum, 0))::BIGINT AS effective_score"
+                    .to_owned(),
+                format!(
+                    "JOIN site score_site ON score_site.site_id = p.site_id
+                   LEFT JOIN (
+                       SELECT sv.page_id, COALESCE(SUM(sv.value), 0) AS points_sum
+                         FROM page_vote sv
+                         JOIN page sv_p ON sv_p.page_id = sv.page_id
+                         JOIN site score_site ON score_site.site_id = sv_p.site_id
+                        WHERE sv.rating_system = 'points'
+                          AND sv.deleted_at IS NULL
+                          AND sv.disabled_at IS NULL
+                          AND {exclusion_sql}
+                        GROUP BY sv.page_id
+                   ) score_totals ON score_totals.page_id = p.page_id"
+                ),
+            )
+        } else {
+            ("NULL::BIGINT AS effective_score".to_owned(), String::new())
+        };
 
         let statement = Statement::from_sql_and_values(
             txn.get_database_backend(),
@@ -313,6 +382,7 @@ impl SearchService {
                            p.page_category_id,
                            p.slug,
                            p.created_at,
+                           p.updated_at,
                            p.search_vector,
                            p.latest_revision_id
                       FROM page p
@@ -328,14 +398,18 @@ impl SearchService {
                                     coalesce(t.contents, ''),
                                     {rank_source},
                                     'StartSel={start}, StopSel={stop}, MaxFragments=1, MaxWords=30, MinWords=10') AS snippet,
-                        ts_rank_cd(p.search_vector, {rank_source}) AS rank
+                        ts_rank_cd(p.search_vector, {rank_source}) AS rank,
+                        {score_select_sql},
+                        p.created_at,
+                        p.updated_at
                    FROM site_pages p
                    JOIN page_revision pr ON pr.revision_id = p.latest_revision_id
                    LEFT JOIN text t ON t.hash = pr.wikitext_hash
+                   {score_join_sql}
                    CROSS JOIN search_query
                   WHERE {match_condition}
                     {condition_sql}
-                  ORDER BY rank DESC, p.page_id DESC
+                  ORDER BY {order_sql}
                   LIMIT {limit_parameter}",
                 start = SNIPPET_START_SQL,
                 stop = SNIPPET_END_SQL,
@@ -371,6 +445,7 @@ impl SearchService {
             .into_iter()
             .zip(decisions)
             .filter_map(|(row, can_view)| can_view.then_some(row))
+            .skip(offset as usize)
             .take(limit as usize)
             .map(|row| SearchResult {
                 page_id: row.page_id,
@@ -378,6 +453,143 @@ impl SearchService {
                 title: row.title,
                 snippet: row.snippet,
                 rank: row.rank,
+                score: row.effective_score,
+                created_at: Some(row.created_at),
+                updated_at: row.updated_at,
+            })
+            .collect())
+    }
+
+    pub async fn search_forum_posts(
+        ctx: &ServiceContext<'_>,
+        user_id: Option<i64>,
+        site_id: i64,
+        query: &str,
+        order: SearchOrder,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<ForumSearchResult>> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let site_visible = PermissionService::site_allows_view(ctx, user_id, site_id)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to check site forum search visibility",
+                    ErrorType::Permission,
+                )
+            })?;
+        if !site_visible {
+            return Ok(Vec::new());
+        }
+
+        let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
+        if !site.forum_enabled {
+            return Ok(Vec::new());
+        }
+
+        let limit = limit.clamp(1, Self::MAX_LIMIT);
+        let offset = offset.max(0);
+        let prefix_tsquery = build_fuzzy_prefix_tsquery(trimmed).unwrap_or_default();
+        let like_pattern =
+            format!("%{}%", trimmed.replace('%', "\\%").replace('_', "\\_"));
+        let order_sql = order.forum_order_sql();
+        let txn = ctx.transaction();
+
+        let statement = Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            format!(
+                "WITH search_query AS (
+                    SELECT websearch_to_tsquery('english'::regconfig, $2) AS tsq,
+                           CASE
+                               WHEN $3 <> '' THEN to_tsquery('english'::regconfig, $3)
+                               ELSE websearch_to_tsquery('english'::regconfig, $2)
+                           END AS prefix_tsq
+                 )
+                 SELECT fp.forum_post_id,
+                        fp.forum_thread_id,
+                        fp.forum_category_id,
+                        ft.title AS thread_title,
+                        fpr.title AS post_title,
+                        ts_headline('english'::regconfig,
+                                    coalesce(t.contents, ''),
+                                    search_query.tsq,
+                                    'StartSel={start}, StopSel={stop}, MaxFragments=1, MaxWords=30, MinWords=10') AS snippet,
+                        GREATEST(
+                            ts_rank_cd(
+                                to_tsvector('english'::regconfig,
+                                    coalesce(ft.title, '') || ' ' || coalesce(fpr.title, '') || ' ' || coalesce(t.contents, '')
+                                ),
+                                search_query.tsq
+                            ),
+                            ts_rank_cd(
+                                to_tsvector('english'::regconfig,
+                                    coalesce(ft.title, '') || ' ' || coalesce(fpr.title, '') || ' ' || coalesce(t.contents, '')
+                                ),
+                                search_query.prefix_tsq
+                            ) * 0.75
+                        )::REAL AS rank,
+                        fp.created_at
+                   FROM forum_post fp
+                   JOIN forum_thread ft ON ft.forum_thread_id = fp.forum_thread_id
+                   JOIN forum_post_revision fpr ON fpr.forum_post_revision_id = fp.latest_revision_id
+                   LEFT JOIN text t ON t.hash = fpr.wikitext_hash
+                   CROSS JOIN search_query
+                  WHERE fp.site_id = $1
+                    AND fp.deleted_at IS NULL
+                    AND ft.deleted_at IS NULL
+                    AND (
+                        to_tsvector('english'::regconfig,
+                            coalesce(ft.title, '') || ' ' || coalesce(fpr.title, '') || ' ' || coalesce(t.contents, '')
+                        ) @@ search_query.tsq
+                        OR to_tsvector('english'::regconfig,
+                            coalesce(ft.title, '') || ' ' || coalesce(fpr.title, '') || ' ' || coalesce(t.contents, '')
+                        ) @@ search_query.prefix_tsq
+                        OR fpr.title ILIKE $4
+                        OR ft.title ILIKE $4
+                        OR coalesce(t.contents, '') ILIKE $4
+                    )
+                  ORDER BY {order_sql}
+                  LIMIT $5
+                  OFFSET $6",
+                start = SNIPPET_START_SQL,
+                stop = SNIPPET_END_SQL,
+            ),
+            vec![
+                Value::from(site_id),
+                Value::from(trimmed.to_owned()),
+                Value::from(prefix_tsquery),
+                Value::from(like_pattern),
+                Value::from(limit),
+                Value::from(offset),
+            ],
+        );
+
+        let rows = ForumSearchRow::find_by_statement(statement)
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new("failed to search site forum posts", ErrorType::PageQuery)
+            })?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| ForumSearchResult {
+                post_url: format_forum_post_search_url(
+                    row.forum_thread_id,
+                    row.forum_post_id,
+                ),
+                forum_post_id: row.forum_post_id,
+                forum_thread_id: row.forum_thread_id,
+                forum_category_id: row.forum_category_id,
+                thread_title: row.thread_title,
+                post_title: row.post_title,
+                snippet: row.snippet,
+                rank: row.rank,
+                created_at: row.created_at,
             })
             .collect())
     }

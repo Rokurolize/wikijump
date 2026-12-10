@@ -253,5 +253,9 @@ pub struct UpdateSiteBody {
     pub initial_score: Maybe<i64>,
     pub require_deletion_message: Maybe<bool>,
     pub restrict_new_category_creation: Maybe<bool>,
+    pub exclude_deleted_user_votes: Maybe<bool>,
+    pub exclude_banned_user_votes: Maybe<bool>,
+    pub exclude_departed_user_votes: Maybe<bool>,
+    pub nice_score_easter_egg: Maybe<bool>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

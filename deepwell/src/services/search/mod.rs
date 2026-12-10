@@ -23,4 +23,9 @@ mod service;
 mod structs;
 
 pub use self::service::SearchService;
-pub use self::structs::{SearchResult, render_search_results_html};
+pub use self::structs::{
+    ForumSearchResult, SearchOrder, SearchResult, SearchScope,
+    build_fuzzy_prefix_tsquery, format_forum_post_search_url,
+    render_combined_search_results_html, render_forum_search_results_html,
+    render_search_results_html,
+};

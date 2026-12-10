@@ -2092,19 +2092,22 @@ impl RenderService {
                 &mut wikidot_compat_html,
             );
             let has_rate_module = RATE_MODULE_REGEX.is_match(&wikitext);
-            let rating_type =
+            let (rating_type, nice_score_easter_egg) =
                 match (has_rate_module, current_site_id, current_category_id) {
                     (true, Some(site_id), Some(category_id)) => {
-                        SettingsService::get_page_rating_settings(
+                        let rating_settings = SettingsService::get_page_rating_settings(
                             ctx,
                             site_id,
                             category_id,
                         )
                         .await
-                        .or_raise(make_error)?
-                        .rating_type
+                        .or_raise(make_error)?;
+                        (
+                            rating_settings.rating_type,
+                            rating_settings.nice_score_easter_egg,
+                        )
                     }
-                    _ => PageRatingType::PlusMinus,
+                    _ => (PageRatingType::PlusMinus, false),
                 };
             let rate_score = match (has_rate_module, current_page_id, page_preview) {
                 (true, Some(page_id), false) => ScoreService::score(ctx, page_id)
@@ -2128,6 +2131,7 @@ impl RenderService {
                     rating_type,
                     score: rate_score,
                     rating_votes,
+                    nice_score_easter_egg,
                 },
                 &mut wikidot_compat_html,
                 &mut wikidot_compat_text,

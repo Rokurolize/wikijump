@@ -20,12 +20,15 @@
  */
 
 use super::structs::{
-    CountVoteHistory, CreateVote, GetVote, GetVoteHistory, VoteHistoryKind,
+    BatchVoteAction, BatchVoteActionOutput, CountVoteHistory, CreateVote, GetVote,
+    GetVoteHistory, VoteHistoryKind,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page::{self, Model as PageModel};
 use crate::models::page_vote::{self, Entity as PageVote, Model as PageVoteModel};
+use crate::services::AuditService;
 use crate::services::ServiceContext;
+use crate::services::audit::AuditEvent;
 use crate::types::{PageId, RerenderDepth};
 use crate::utils::now;
 use pastey::paste;
@@ -35,9 +38,47 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
 };
+use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr};
+use time::OffsetDateTime;
 
 const MAX_CURRENT_PAGE_VOTES: usize = 16_384;
 const CURRENT_PAGE_VOTE_QUERY_LIMIT: u64 = MAX_CURRENT_PAGE_VOTES as u64 + 1;
+pub const MAXIMUM_VOTE_INVALIDATION_REASON_LENGTH: usize = 1000;
+
+pub fn normalize_vote_invalidation_reason(reason: &str) -> Result<String> {
+    let trimmed = reason.trim();
+    if trimmed.is_empty() {
+        bail!(Error::new(
+            "a reason is required when invalidating or restoring votes",
+            ErrorType::BadRequest,
+        ));
+    }
+    if trimmed.chars().count() > MAXIMUM_VOTE_INVALIDATION_REASON_LENGTH {
+        bail!(Error::new(
+            format!(
+                "vote invalidation reason exceeds maximum length of {MAXIMUM_VOTE_INVALIDATION_REASON_LENGTH} characters"
+            ),
+            ErrorType::BadRequest,
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub fn validate_batch_vote_window(
+    since: Option<OffsetDateTime>,
+    until: Option<OffsetDateTime>,
+) -> Result<()> {
+    if let (Some(since), Some(until)) = (since, until)
+        && since > until
+    {
+        bail!(Error::new(
+            "batch vote invalidation time window start must not be after its end",
+            ErrorType::BadRequest,
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug)]
 pub struct VoteService;
@@ -194,6 +235,7 @@ impl VoteService {
         rating_system: &str,
         enable: bool,
         acting_user_id: i64,
+        reason: &str,
     ) -> Result<PageVoteModel> {
         info!(
             "{} vote on {:?} (performed by user ID {})",
@@ -214,20 +256,41 @@ impl VoteService {
             )
         };
 
+        let normalized_reason =
+            normalize_vote_invalidation_reason(reason).or_raise(make_error)?;
+
         let txn = ctx.transaction();
         let model = Self::get(ctx, key, rating_system)
             .await
             .or_raise(make_error)?;
+
+        let already_in_target_state = if enable {
+            model.disabled_at.is_none()
+        } else {
+            model.disabled_at.is_some()
+        };
+        if already_in_target_state {
+            return Ok(model);
+        }
 
         let (disabled_at, disabled_by) = if enable {
             (None, None)
         } else {
             (Some(now()), Some(acting_user_id))
         };
+        let disabled_reason = if enable {
+            None
+        } else {
+            Some(normalized_reason)
+        };
 
         let result = PageVote::update_many()
             .col_expr(page_vote::Column::DisabledAt, Expr::value(disabled_at))
             .col_expr(page_vote::Column::DisabledBy, Expr::value(disabled_by))
+            .col_expr(
+                page_vote::Column::DisabledReason,
+                Expr::value(disabled_reason),
+            )
             .filter(
                 Condition::all()
                     .add(page_vote::Column::PageVoteId.eq(model.page_vote_id))
@@ -246,6 +309,140 @@ impl VoteService {
             .await
             .or_raise(make_error)?;
         Ok(model)
+    }
+
+    pub async fn batch_action_user_votes(
+        ctx: &ServiceContext<'_>,
+        BatchVoteAction {
+            site_id,
+            user_id,
+            enable,
+            acting_user_id,
+            reason,
+            since,
+            until,
+            ip_address,
+        }: BatchVoteAction,
+    ) -> Result<BatchVoteActionOutput> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to batch {} votes for user ID {} on site ID {} (performed by user ID {})",
+                    if enable { "enable" } else { "disable" },
+                    user_id,
+                    site_id,
+                    acting_user_id,
+                ),
+                ErrorType::PageVote,
+            )
+        };
+
+        let normalized_reason = normalize_vote_invalidation_reason(&reason)?;
+        validate_batch_vote_window(since, until)?;
+
+        let txn = ctx.transaction();
+        let site_pages_subquery = Query::select()
+            .column(page::Column::PageId)
+            .from(page::Entity)
+            .and_where(page::Column::SiteId.eq(site_id))
+            .to_owned();
+
+        let mut condition = Condition::all()
+            .add(page_vote::Column::UserId.eq(user_id))
+            .add(page_vote::Column::DeletedAt.is_null())
+            .add(page_vote::Column::PageId.in_subquery(site_pages_subquery));
+
+        condition = if enable {
+            condition.add(page_vote::Column::DisabledAt.is_not_null())
+        } else {
+            condition.add(page_vote::Column::DisabledAt.is_null())
+        };
+
+        if let Some(since) = since {
+            condition = condition.add(page_vote::Column::CreatedAt.gte(since));
+        }
+        if let Some(until) = until {
+            condition = condition.add(page_vote::Column::CreatedAt.lte(until));
+        }
+
+        let matching = PageVote::find()
+            .filter(condition)
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+
+        if matching.is_empty() {
+            return Ok(BatchVoteActionOutput {
+                affected_votes: 0,
+                affected_page_ids: Vec::new(),
+                enabled: enable,
+                reason: normalized_reason,
+            });
+        }
+
+        let vote_ids = matching
+            .iter()
+            .map(|vote| vote.page_vote_id)
+            .collect::<Vec<_>>();
+        let affected_page_ids = matching
+            .iter()
+            .map(|vote| vote.page_id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+
+        let (disabled_at, disabled_by, disabled_reason) = if enable {
+            (None, None, None)
+        } else {
+            (
+                Some(now()),
+                Some(acting_user_id),
+                Some(normalized_reason.clone()),
+            )
+        };
+
+        let result = PageVote::update_many()
+            .col_expr(page_vote::Column::DisabledAt, Expr::value(disabled_at))
+            .col_expr(page_vote::Column::DisabledBy, Expr::value(disabled_by))
+            .col_expr(
+                page_vote::Column::DisabledReason,
+                Expr::value(disabled_reason),
+            )
+            .filter(page_vote::Column::PageVoteId.is_in(vote_ids))
+            .exec(txn)
+            .await
+            .or_raise(make_error)?;
+
+        let pages = page::Entity::find()
+            .filter(page::Column::PageId.is_in(affected_page_ids.clone()))
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+        for page in &pages {
+            Self::defer_page_refresh(ctx, page).or_raise(make_error)?;
+        }
+
+        AuditService::log(
+            ctx,
+            ip_address.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            AuditEvent::PageVoteBatchAction {
+                acting_user_id,
+                target_user_id: user_id,
+                site_id,
+                enable,
+                affected_votes: i32::try_from(result.rows_affected).unwrap_or(i32::MAX),
+                reason: &normalized_reason,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(BatchVoteActionOutput {
+            affected_votes: result.rows_affected,
+            affected_page_ids,
+            enabled: enable,
+            reason: normalized_reason,
+        })
     }
 
     pub async fn remove(
@@ -447,5 +644,37 @@ impl VoteService {
         str_write!(&mut message, ", starting at vote ID {}", start_id);
 
         Error::new(message, ErrorType::PageVote)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::Duration;
+
+    #[test]
+    fn normalize_vote_invalidation_reason_requires_non_blank_text() {
+        assert!(normalize_vote_invalidation_reason("").is_err());
+        assert!(normalize_vote_invalidation_reason("   \n\t ").is_err());
+        assert_eq!(
+            normalize_vote_invalidation_reason("  Brigading confirmed  ").unwrap(),
+            "Brigading confirmed"
+        );
+        let exact = "x".repeat(MAXIMUM_VOTE_INVALIDATION_REASON_LENGTH);
+        assert_eq!(normalize_vote_invalidation_reason(&exact).unwrap(), exact);
+        let too_long = "x".repeat(MAXIMUM_VOTE_INVALIDATION_REASON_LENGTH + 1);
+        assert!(normalize_vote_invalidation_reason(&too_long).is_err());
+    }
+
+    #[test]
+    fn validate_batch_vote_window_rejects_inverted_bounds() {
+        let t1 = now();
+        let t2 = t1 + Duration::hours(1);
+        assert!(validate_batch_vote_window(None, None).is_ok());
+        assert!(validate_batch_vote_window(Some(t1), None).is_ok());
+        assert!(validate_batch_vote_window(None, Some(t2)).is_ok());
+        assert!(validate_batch_vote_window(Some(t1), Some(t1)).is_ok());
+        assert!(validate_batch_vote_window(Some(t1), Some(t2)).is_ok());
+        assert!(validate_batch_vote_window(Some(t2), Some(t1)).is_err());
     }
 }

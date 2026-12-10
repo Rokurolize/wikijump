@@ -535,6 +535,32 @@ test("a Rate action updates the live hidden star score after the server response
   assert.equal(score.value, "4")
 })
 
+test("updateWikidotRateWidget appends (nice) for score 69 only when enabled", () => {
+  const points = { textContent: "+68" }
+  let niceAttr: string | null = "1"
+  const ratePoints = {
+    getAttribute: (name: string) => (name === "data-nice-easter-egg" ? niceAttr : null)
+  }
+  const widget = {
+    querySelector: (selector: any) => {
+      if (selector === ".rate-points .number") return points
+      if (selector === ".rate-points") return ratePoints
+      return null
+    }
+  }
+  const element = { closest: () => widget }
+
+  updateWikidotRateWidget(element as any, 69)
+  assert.equal(points.textContent, "+69 (nice)")
+
+  updateWikidotRateWidget(element as any, 70)
+  assert.equal(points.textContent, "+70")
+
+  niceAttr = null
+  updateWikidotRateWidget(element as any, 69)
+  assert.equal(points.textContent, "+69")
+})
+
 test("unsupported sidecar actions fail closed without calling authored names", async () => {
   let called = false
   const handled = await performWikidotLegacyAction(

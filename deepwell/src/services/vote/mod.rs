@@ -21,8 +21,11 @@
 mod service;
 mod structs;
 
-pub use self::service::VoteService;
+pub use self::service::{
+    MAXIMUM_VOTE_INVALIDATION_REASON_LENGTH, VoteService,
+    normalize_vote_invalidation_reason, validate_batch_vote_window,
+};
 pub use self::structs::{
-    CountVoteHistory, CreateVote, GetVote, GetVoteHistory, VoteAction, VoteHistoryKind,
-    VoteValue,
+    BatchVoteAction, BatchVoteActionOutput, CountVoteHistory, CreateVote, GetVote,
+    GetVoteHistory, VoteAction, VoteHistoryKind, VoteValue,
 };

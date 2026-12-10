@@ -466,6 +466,29 @@ pub enum AuditEvent<'a> {
         page_id: i64,
         file_id: i64,
     },
+    FileSetLicense {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        file_id: i64,
+        license: Option<&'static str>,
+    },
+    PageVoteAction {
+        acting_user_id: i64,
+        target_user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        enable: bool,
+        reason: &'a str,
+    },
+    PageVoteBatchAction {
+        acting_user_id: i64,
+        target_user_id: i64,
+        site_id: i64,
+        enable: bool,
+        affected_votes: i32,
+        reason: &'a str,
+    },
     FileUndelete {
         user_id: i64,
         site_id: i64,
@@ -1809,6 +1832,70 @@ impl<'a> AuditEvent<'a> {
                 extra_string_1: None,
                 extra_string_2: None,
                 extra_number: None,
+            },
+            AuditEvent::FileSetLicense {
+                user_id,
+                site_id,
+                page_id,
+                file_id,
+                license,
+            } => RawAuditEvent {
+                event_type: "file.set_license",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: Some(file_id),
+                extra_id_2: None,
+                extra_string_1: license.map(Cow::Borrowed),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::PageVoteAction {
+                acting_user_id,
+                target_user_id,
+                site_id,
+                page_id,
+                enable,
+                reason,
+            } => RawAuditEvent {
+                event_type: if enable {
+                    "page.vote_enable"
+                } else {
+                    "page.vote_disable"
+                },
+                ip_address,
+                user_id: Some(acting_user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: Some(target_user_id),
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(reason)),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::PageVoteBatchAction {
+                acting_user_id,
+                target_user_id,
+                site_id,
+                enable,
+                affected_votes,
+                reason,
+            } => RawAuditEvent {
+                event_type: if enable {
+                    "page.vote_batch_enable"
+                } else {
+                    "page.vote_batch_disable"
+                },
+                ip_address,
+                user_id: Some(acting_user_id),
+                site_id: Some(site_id),
+                page_id: None,
+                extra_id_1: Some(target_user_id),
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(reason)),
+                extra_string_2: None,
+                extra_number: Some(affected_votes),
             },
             AuditEvent::FileUndelete {
                 user_id,
@@ -3183,6 +3270,14 @@ pub struct SiteFields<'a> {
     pub educational: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub initial_score: Maybe<i64>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub exclude_deleted_user_votes: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub exclude_banned_user_votes: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub exclude_departed_user_votes: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub nice_score_easter_egg: Maybe<bool>,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
