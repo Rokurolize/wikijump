@@ -50,3 +50,13 @@ emails-invitation =
   .intro = { $sender_name } has invited you to join { $site_name }.
   .action = Accept the invitation
   .outro = If you were not expecting this invitation, you can ignore this email.
+
+emails-one-time-code =
+  .subject = Your One-Time Verification Code
+  .greeting = Your one-time verification code
+  .intro = Enter the one-time code below to continue signing in to your account.
+  .expires = This code will expire in { $count ->
+    [1] 1 minute.
+    *[other] { $count } minutes.
+  }
+  .outro = If you did not request this code, you can ignore this email and review your account security.

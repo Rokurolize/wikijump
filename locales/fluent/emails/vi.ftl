@@ -50,3 +50,13 @@ emails-invitation =
   .intro = { $sender_name } đã mời bạn tham gia { $site_name }.
   .action = Chấp nhận lời mời
   .outro = Nếu bạn không mong đợi lời mời này, bạn có thể bỏ qua email này.
+
+emails-one-time-code =
+  .subject = Mã xác minh một lần của bạn
+  .greeting = Mã xác minh một lần của bạn
+  .intro = Nhập mã một lần bên dưới để tiếp tục đăng nhập vào tài khoản của bạn.
+  .expires = Mã này sẽ hết hạn sau { $count ->
+    [1] 1 phút.
+    *[other] { $count } phút.
+  }
+  .outro = Nếu bạn không yêu cầu mã này, bạn có thể bỏ qua email này và kiểm tra bảo mật tài khoản.

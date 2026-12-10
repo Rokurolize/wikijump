@@ -415,6 +415,18 @@ notification-address = "notifications@wikijump.com"
 # Expected to be seldom used.
 newsletter-address = "newsletter@wikijump.com"
 
+# Length of random alphanumeric email verification codes (32..=256).
+verification-code-length = 64
+
+# Lifetime of email verification codes in minutes (1..=1440, max 24 hours).
+verification-code-expiry-minutes = 1440
+
+# Number of decimal digits for emailed one-time codes (6..=16 per NIST SP 800-63-4).
+one-time-code-digits = 6
+
+# Lifetime of emailed one-time codes in minutes (1..=1440, max 24 hours per NIST SP 800-63-4).
+one-time-code-expiry-minutes = 10
+
 [file]
 
 # The length of paths used for S3 presigned URLs.

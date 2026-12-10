@@ -22,11 +22,12 @@ mod email_token;
 mod mailer;
 mod service;
 mod structs;
+mod template;
 
 pub use email_token::{
     EmailTokenPurpose, EmailTokenService, GrantTokenPurpose, IssueEmailToken,
-    IssueEmailTokenOutcome, IssuedEmailToken, LinkTokenPurpose, RedeemedEmailToken,
-    RedeemedGrantToken, RedeemedLinkToken,
+    IssueEmailTokenOutcome, IssuedEmailToken, LinkTokenPurpose, OneTimeCodeAuthority,
+    RedeemedEmailToken, RedeemedGrantToken, RedeemedLinkToken, RedeemedOneTimeCode,
 };
 pub use mailer::EmailMailer;
 pub use service::EmailService;
@@ -34,4 +35,8 @@ pub(crate) use service::check_email_nfkc;
 pub use structs::{
     EmailClassification, EmailSender, EmailValidationOutput, InvitationEmail,
     MailFormMessage, SendEmail, SendEmailOutput,
+};
+pub use template::{
+    DEFAULT_SERVICE_NAME, EmailAction, EmailNotificationView, EmailUnsubscribe,
+    RenderedEmail, render_mjml,
 };

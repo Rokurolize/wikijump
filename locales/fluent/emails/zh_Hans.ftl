@@ -48,3 +48,13 @@ emails-invitation =
   .intro = { $sender_name } 邀请您加入 { $site_name }。
   .action = 接受邀请
   .outro = 如果您并未收到此邀请，则无需理会本邮件。
+
+emails-one-time-code =
+  .subject = 您的一次性验证码
+  .greeting = 您的一次性验证码
+  .intro = 请输入下方的一次性验证码以继续登录您的账号。
+  .expires = 此验证码将于 { $count ->
+    [1] 1 分钟后过期。
+    *[other] { $count } 分钟后过期。
+  }
+  .outro = 如果您并未请求此验证码，可以忽略本邮件并检查您的账号安全。

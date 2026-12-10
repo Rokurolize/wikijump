@@ -23,17 +23,25 @@ use super::structs::{
     InvitationEmail, MailCheckFailureResponse, MailCheckResponse,
     MailCheckSuccessResponse, MailFormMessage,
 };
+use super::template::{
+    DEFAULT_SERVICE_NAME, EmailAction, EmailNotificationView, RenderedEmail,
+};
 use super::{
     EmailSender, EmailTokenPurpose, IssuedEmailToken, SendEmail, SendEmailOutput,
 };
+use crate::config::Config;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::locales::Localizations;
 use crate::runtime::ServerState;
-use crate::services::{DomainService, ServiceContext};
+use crate::services::user::UpdateUserBody;
+use crate::services::{DomainService, ServiceContext, UserService};
+use crate::types::{Maybe, Reference};
 use crate::utils::{
     contains_invisible_format_characters, parse_locales, strip_fluent_control_chars,
 };
 use fluent::{FluentArgs, FluentValue};
 use missive::{Address, DeliveryResult, Email};
+use std::net::IpAddr;
 use unic_langid::LanguageIdentifier;
 use unicode_normalization::is_nfkc;
 
@@ -278,25 +286,24 @@ impl EmailService {
         issued: &IssuedEmailToken,
         locales: &[String],
     ) {
-        let (subject, body) =
-            match Self::token_email_content(ctx, purpose, issued, locales) {
-                Ok(content) => content,
-                Err(error) => {
-                    warn!(
-                        "Failed to compose {} token email for '{}': {error:?}",
-                        purpose.as_str(),
-                        to_email,
-                    );
-                    return;
-                }
-            };
+        let rendered = match Self::token_email_content(ctx, purpose, issued, locales) {
+            Ok(content) => content,
+            Err(error) => {
+                warn!(
+                    "Failed to compose {} token email for '{}': {error:?}",
+                    purpose.as_str(),
+                    to_email,
+                );
+                return;
+            }
+        };
 
         let email = SendEmail {
             sender: EmailSender::Automation,
             recipient: to_email,
-            subject: &subject,
-            text_body: &body,
-            html_body: None,
+            subject: &rendered.subject,
+            text_body: &rendered.text_body,
+            html_body: Some(&rendered.html_body),
         };
 
         if let Err(error) = Self::send(ctx, email).await {
@@ -308,29 +315,83 @@ impl EmailService {
         }
     }
 
+    pub async fn send_one_time_code_email(
+        ctx: &ServiceContext<'_>,
+        to_email: &str,
+        issued: &IssuedEmailToken,
+        locales: &[String],
+    ) {
+        Self::send_token_email(
+            ctx,
+            to_email,
+            EmailTokenPurpose::OneTimeCode,
+            issued,
+            locales,
+        )
+        .await;
+    }
+
+    pub async fn verify_user_email(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<()> {
+        UserService::update(
+            ctx,
+            Reference::Id(user_id),
+            ip_address,
+            UpdateUserBody {
+                email_verified: Maybe::Set(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .or_raise(|| Error::new("failed to mark email verified", ErrorType::User))?;
+        Ok(())
+    }
+
+    pub async fn send_notification_email(
+        ctx: &ServiceContext<'_>,
+        sender: EmailSender,
+        recipient: &str,
+        view: &EmailNotificationView,
+    ) -> Result<SendEmailOutput> {
+        let rendered = view.render()?;
+        Self::send(
+            ctx,
+            SendEmail {
+                sender,
+                recipient,
+                subject: &rendered.subject,
+                text_body: &rendered.text_body,
+                html_body: Some(&rendered.html_body),
+            },
+        )
+        .await
+    }
+
     pub async fn send_invitation_email(
         ctx: &ServiceContext<'_>,
         invitation: InvitationEmail<'_>,
         locales: &[String],
     ) {
-        let (subject, body) =
-            match Self::invitation_email_content(ctx, &invitation, locales) {
-                Ok(content) => content,
-                Err(error) => {
-                    warn!(
-                        "Failed to compose invitation email for '{}': {error:?}",
-                        invitation.recipient_email,
-                    );
-                    return;
-                }
-            };
+        let rendered = match Self::invitation_email_content(ctx, &invitation, locales) {
+            Ok(content) => content,
+            Err(error) => {
+                warn!(
+                    "Failed to compose invitation email for '{}': {error:?}",
+                    invitation.recipient_email,
+                );
+                return;
+            }
+        };
 
         let email = SendEmail {
             sender: EmailSender::Automation,
             recipient: invitation.recipient_email,
-            subject: &subject,
-            text_body: &body,
-            html_body: None,
+            subject: &rendered.subject,
+            text_body: &rendered.text_body,
+            html_body: Some(&rendered.html_body),
         };
 
         if let Err(error) = Self::send(ctx, email).await {
@@ -345,8 +406,20 @@ impl EmailService {
         ctx: &ServiceContext<'_>,
         invitation: &InvitationEmail<'_>,
         locales: &[String],
-    ) -> Result<(String, String)> {
+    ) -> Result<RenderedEmail> {
+        Self::render_invitation_email(ctx.localization(), invitation, locales)
+    }
+
+    pub fn render_invitation_email(
+        localization: &Localizations,
+        invitation: &InvitationEmail<'_>,
+        locales: &[String],
+    ) -> Result<RenderedEmail> {
         let languages = Self::token_locales(locales)?;
+        let lang = languages
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| str!("en"));
         let mut args = FluentArgs::new();
         args.set(
             "recipient_name",
@@ -357,7 +430,7 @@ impl EmailService {
 
         let translate = |attribute: &str| -> Result<String> {
             let key = format!("emails-invitation.{attribute}");
-            let value = ctx.localization().translate(&languages, &key, &args)?;
+            let value = localization.translate(&languages, &key, &args)?;
             Ok(Self::plain_text(&value))
         };
 
@@ -366,19 +439,27 @@ impl EmailService {
         let intro = translate("intro")?;
         let action = translate("action")?;
         let outro = translate("outro")?;
+        let copy_hint = Self::translate_copy_hint(localization, &languages, &action);
 
-        let mut body = format!("{greeting}\n\n{intro}\n\n");
         let message = invitation.message.trim();
-        if !message.is_empty() {
-            body.push_str(message);
-            body.push_str("\n\n");
-        }
-        body.push_str(&action);
-        body.push('\n');
-        body.push_str(invitation.url);
-        body.push_str("\n\n");
-        body.push_str(&outro);
-        Ok((subject, body))
+        let view = EmailNotificationView {
+            lang,
+            service_name: str!(DEFAULT_SERVICE_NAME),
+            subject,
+            greeting,
+            intro,
+            message: (!message.is_empty()).then(|| message.to_owned()),
+            code: None,
+            action: Some(EmailAction {
+                label: action,
+                url: invitation.url.to_owned(),
+                copy_hint,
+            }),
+            expires: None,
+            outro,
+            unsubscribe: None,
+        };
+        view.render()
     }
 
     fn token_email_content(
@@ -386,24 +467,54 @@ impl EmailService {
         purpose: EmailTokenPurpose,
         issued: &IssuedEmailToken,
         locales: &[String],
-    ) -> Result<(String, String)> {
-        let (key, path, expiry_minutes) = match purpose {
+    ) -> Result<RenderedEmail> {
+        Self::render_token_email(
+            ctx.localization(),
+            ctx.config(),
+            purpose,
+            issued,
+            locales,
+        )
+    }
+
+    pub fn render_token_email(
+        localization: &Localizations,
+        config: &Config,
+        purpose: EmailTokenPurpose,
+        issued: &IssuedEmailToken,
+        locales: &[String],
+    ) -> Result<RenderedEmail> {
+        let (key, path, include_code, expiry_minutes) = match purpose {
             EmailTokenPurpose::VerifyEmail => {
-                ("emails-verify-email", Some("/-/verify-email/"), None)
+                ("emails-verify-email", Some("/-/verify-email/"), false, None)
             }
             EmailTokenPurpose::ResetPassword => (
                 "emails-reset-password",
                 Some("/-/reset/"),
-                Some(purpose.ttl().whole_minutes()),
+                false,
+                Some(purpose.ttl_for_config(config).whole_minutes()),
             ),
-            EmailTokenPurpose::DeleteConfirm => {
-                ("emails-delete-account", Some("/-/delete-account/"), None)
-            }
-            EmailTokenPurpose::ResetGrant => ("emails-reset-grant", None, None),
-            EmailTokenPurpose::DeleteGrant => ("emails-delete-grant", None, None),
+            EmailTokenPurpose::DeleteConfirm => (
+                "emails-delete-account",
+                Some("/-/delete-account/"),
+                false,
+                None,
+            ),
+            EmailTokenPurpose::ResetGrant => ("emails-reset-grant", None, false, None),
+            EmailTokenPurpose::DeleteGrant => ("emails-delete-grant", None, false, None),
+            EmailTokenPurpose::OneTimeCode => (
+                "emails-one-time-code",
+                None,
+                true,
+                Some(purpose.ttl_for_config(config).whole_minutes()),
+            ),
         };
 
         let languages = Self::token_locales(locales)?;
+        let lang = languages
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| str!("en"));
         let mut args = FluentArgs::new();
         if let Some(minutes) = expiry_minutes {
             args.set("count", FluentValue::from(minutes));
@@ -411,7 +522,7 @@ impl EmailService {
 
         let translate = |attribute: &str| -> Result<String> {
             let key = format!("{key}.{attribute}");
-            let value = ctx.localization().translate(&languages, &key, &args)?;
+            let value = localization.translate(&languages, &key, &args)?;
             Ok(Self::plain_text(&value))
         };
 
@@ -419,36 +530,53 @@ impl EmailService {
         let greeting = translate("greeting")?;
         let intro = translate("intro")?;
         let outro = translate("outro")?;
-        let action = translate("action").ok();
+        let action_label = translate("action").ok();
         let expires = translate("expires").ok();
 
-        let mut body = String::new();
-        body.push_str(&greeting);
-        body.push_str("\n\n");
-        body.push_str(&intro);
-        body.push_str("\n\n");
+        let action = match (action_label, path) {
+            (Some(label), Some(path)) => {
+                let origin = DomainService::preferred_https_origin_for_domain(
+                    config,
+                    &config.main_domain_no_dot,
+                );
+                let copy_hint =
+                    Self::translate_copy_hint(localization, &languages, &label);
+                Some(EmailAction {
+                    label,
+                    url: format!("{origin}{path}{}", issued.token),
+                    copy_hint,
+                })
+            }
+            _ => None,
+        };
 
-        if let (Some(action), Some(path)) = (action, path) {
-            let config = ctx.config();
-            let origin = DomainService::preferred_https_origin_for_domain(
-                config,
-                &config.main_domain_no_dot,
-            );
-            body.push_str(&action);
-            body.push('\n');
-            body.push_str(&origin);
-            body.push_str(path);
-            body.push_str(&issued.token);
-            body.push_str("\n\n");
-        }
+        let view = EmailNotificationView {
+            lang,
+            service_name: str!(DEFAULT_SERVICE_NAME),
+            subject,
+            greeting,
+            intro,
+            message: None,
+            code: include_code.then(|| issued.token.clone()),
+            action,
+            expires,
+            outro,
+            unsubscribe: None,
+        };
+        view.render()
+    }
 
-        if let Some(expires) = expires {
-            body.push_str(&expires);
-            body.push_str("\n\n");
-        }
-
-        body.push_str(&outro);
-        Ok((subject, body))
+    fn translate_copy_hint(
+        localization: &Localizations,
+        languages: &[LanguageIdentifier],
+        action_label: &str,
+    ) -> Option<String> {
+        let mut args = FluentArgs::new();
+        args.set("action", FluentValue::from(action_label));
+        localization
+            .translate(languages, "emails-unsubscribe.copy", &args)
+            .ok()
+            .map(|value| Self::plain_text(&value))
     }
 
     fn token_locales(locales: &[String]) -> Result<Vec<LanguageIdentifier>> {
@@ -688,5 +816,92 @@ mod tests {
         assert!(!verdict("someone@disposable.com").valid);
         assert!(!verdict("someone@invalid.com").valid);
         assert!(!verdict("someone@spam.xxx").valid);
+    }
+
+    #[tokio::test]
+    async fn localized_mjml_token_and_one_time_code_emails_render() {
+        let config = Config::integration_testing();
+        let localization = Localizations::open(&config.localization_path)
+            .await
+            .expect("locales should load");
+
+        let verify_token = IssuedEmailToken {
+            token: str!("verify-token-example"),
+            expires_at: crate::utils::now() + time::Duration::hours(24),
+        };
+        let verify_en = EmailService::render_token_email(
+            &localization,
+            &config,
+            EmailTokenPurpose::VerifyEmail,
+            &verify_token,
+            &[str!("en")],
+        )
+        .expect("en verify email should render");
+        assert_eq!(verify_en.subject, "Verify Email Address");
+        assert!(
+            verify_en
+                .text_body
+                .contains("https://wikijump.com/-/verify-email/verify-token-example")
+        );
+        assert!(verify_en.html_body.contains("<!doctype html>"));
+        assert!(
+            verify_en
+                .html_body
+                .contains("https://wikijump.com/-/verify-email/verify-token-example")
+        );
+
+        let otp_token = IssuedEmailToken {
+            token: str!("739204"),
+            expires_at: crate::utils::now() + time::Duration::minutes(10),
+        };
+        for (locale, expected_subject) in [
+            ("en", "Your One-Time Verification Code"),
+            ("ja", "ワンタイム認証コード"),
+            ("ko", "일회용 인증 코드"),
+            ("pl", "Twój jednorazowy kod weryfikacyjny"),
+            ("vi", "Mã xác minh một lần của bạn"),
+            ("zh-Hans", "您的一次性验证码"),
+        ] {
+            let rendered = EmailService::render_token_email(
+                &localization,
+                &config,
+                EmailTokenPurpose::OneTimeCode,
+                &otp_token,
+                &[locale.to_owned()],
+            )
+            .unwrap_or_else(|err| {
+                panic!("one-time code email failed for {locale}: {err:?}")
+            });
+            assert_eq!(rendered.subject, expected_subject, "locale {locale}");
+            assert!(rendered.text_body.contains("739204"), "locale {locale}");
+            assert!(rendered.html_body.contains("739204"), "locale {locale}");
+            assert!(
+                rendered.html_body.contains("<!doctype html>"),
+                "locale {locale}"
+            );
+            assert!(!rendered.text_body.contains("/-/"), "locale {locale}");
+        }
+
+        let invitation = InvitationEmail {
+            recipient_email: "invitee@example.invalid",
+            recipient_name: "Invitee",
+            sender_name: "Admin",
+            site_name: "SCP-JP",
+            message: "Welcome aboard!",
+            url: "https://scp-jp.wikijump.com/-/invite/tok",
+        };
+        let rendered_invite = EmailService::render_invitation_email(
+            &localization,
+            &invitation,
+            &[str!("ja")],
+        )
+        .expect("ja invitation email should render");
+        assert!(rendered_invite.subject.contains("SCP-JP"));
+        assert!(rendered_invite.text_body.contains("Welcome aboard!"));
+        assert!(
+            rendered_invite
+                .html_body
+                .contains("href=\"https://scp-jp.wikijump.com/-/invite/tok\"")
+        );
     }
 }
