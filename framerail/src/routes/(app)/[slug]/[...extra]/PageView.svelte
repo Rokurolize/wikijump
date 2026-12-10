@@ -51,6 +51,12 @@
   import { wikidotToc } from "$lib/wikidot/wikidot-toc"
   import { wikidotFootnotes } from "$lib/wikidot/wikidot-footnotes"
   import { wikidotEmailObfuscation } from "$lib/wikidot/wikidot-email-obfuscation.js"
+  import {
+    createBrowserOfflineOffsetStore,
+    installOfflineOffsetNavigation,
+    parseOffsetFromPath,
+    preloadPageOffsetsForOfflineReading
+  } from "$lib/wikidot/offline-page-offsets"
   import { resolveWikidotHashMagicPagePane } from "$lib/wikidot/wikidot-hash-magic"
   import {
     displayPageTitle,
@@ -594,6 +600,43 @@
   let siteChangesActionParameters = $derived({ pageId: data.page.page_id })
 
   onMount(() => listenForBanSearch(document.body, data.internationalization ?? {}))
+
+  onMount(() => {
+    if (data.options?.edit || data.options?.debug || data.options?.no_render) {
+      return
+    }
+    const pageContent = document.getElementById("page-content")
+    if (!pageContent) return
+
+    const slug = routedPage.slug
+    const baseOrigin = window.location.origin
+    const currentOffset =
+      parseOffsetFromPath(window.location.pathname, slug, baseOrigin) ?? 0
+    const store = createBrowserOfflineOffsetStore()
+    const controller = new AbortController()
+
+    void preloadPageOffsetsForOfflineReading({
+      slug,
+      currentOffset,
+      currentTitle: document.title,
+      currentHtml: pageContent.innerHTML,
+      baseOrigin,
+      store,
+      signal: controller.signal
+    })
+
+    const uninstallNavigation = installOfflineOffsetNavigation({
+      root: pageContent,
+      slug,
+      baseOrigin,
+      store
+    })
+
+    return () => {
+      controller.abort()
+      uninstallNavigation()
+    }
+  })
 
   onMount(() => {
     if (pageLayoutContext.current !== Layout.WIKIDOT || data.options?.edit) {

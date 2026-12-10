@@ -23,6 +23,7 @@ mod discussion;
 mod discussion_structs;
 mod service;
 mod structs;
+mod wikicomma;
 
 pub use self::attribution::{
     ParsedAttributionMetadataRow, ParsedCromAttribution, parse_attribution_date,
@@ -46,4 +47,10 @@ pub use self::structs::{
     ImportSiteOutput, ImportSiteRoster, ImportSiteRosterOutput, ImportUser,
     ImportUserOutput, ImportedSiteRole, ImportedUserType, ObservedUserProfile,
     PromoteObservedIdentity, PromoteObservedIdentityOutput,
+};
+pub use self::wikicomma::{
+    ImportWikicommaPageOutput, WikicommaFileDigest, WikicommaPageDigest,
+    WikicommaPageDump, WikicommaPageVotesDump, WikicommaRevisionDump, WikicommaSyncDiff,
+    WikicommaSyncManifest, compute_wikicomma_sync_diff,
+    normalize_and_validate_wikicomma_page_dump,
 };
