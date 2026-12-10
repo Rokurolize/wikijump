@@ -155,6 +155,14 @@ pub struct GeneralSettingsDocument {
     pub require_deletion_message: bool,
     #[serde(default)]
     pub restrict_new_category_creation: bool,
+    #[serde(default)]
+    pub exclude_deleted_user_votes: bool,
+    #[serde(default)]
+    pub exclude_banned_user_votes: bool,
+    #[serde(default)]
+    pub exclude_departed_user_votes: bool,
+    #[serde(default)]
+    pub nice_score_easter_egg: bool,
 }
 
 const fn default_true() -> bool {

@@ -64,7 +64,7 @@ use super::new_page_module::{
 use super::percent_encoding::percent_encode_path_segment;
 use super::rate_actions::RateActionRegistry;
 use super::rate_module::{
-    render_read_only_rate_module, render_read_only_star_rate_module,
+    render_read_only_rate_module_with_easter_egg, render_read_only_star_rate_module,
 };
 use super::runtime_page_queries::find_viewable_list_pages_rows_with_batch_floor;
 use super::search_feed::{expand_search_feed_modules, site_search_query};
@@ -483,6 +483,7 @@ pub(super) struct RateModuleContext {
     pub(super) rating_type: PageRatingType,
     pub(super) score: ftml::data::ScoreValue,
     pub(super) rating_votes: Option<i64>,
+    pub(super) nice_score_easter_egg: bool,
 }
 
 #[derive(Clone, Debug)]

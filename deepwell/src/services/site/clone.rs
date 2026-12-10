@@ -282,6 +282,10 @@ impl SiteCloneService {
         site.initial_score = Set(source.initial_score);
         site.require_deletion_message = Set(source.require_deletion_message);
         site.restrict_new_category_creation = Set(source.restrict_new_category_creation);
+        site.exclude_deleted_user_votes = Set(source.exclude_deleted_user_votes);
+        site.exclude_banned_user_votes = Set(source.exclude_banned_user_votes);
+        site.exclude_departed_user_votes = Set(source.exclude_departed_user_votes);
+        site.nice_score_easter_egg = Set(source.nice_score_easter_egg);
         site.membership_password_hash = Set(source.membership_password_hash);
         site.membership_application_passcode =
             Set(source.membership_application_passcode);

@@ -22,7 +22,7 @@ use crate::services::blob::ContentTypeDescriptor;
 use crate::services::file_revision::{
     CreateFileRevisionOutput, CreateFirstFileRevisionOutput,
 };
-use crate::types::{Bytes, FileDetails, FileRevisionType, Maybe, Reference};
+use crate::types::{Bytes, FileDetails, FileLicense, FileRevisionType, Maybe, Reference};
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
@@ -33,6 +33,10 @@ pub struct CreateFile {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub license: Option<FileLicense>,
+    #[serde(default)]
+    pub license_note: Option<String>,
     pub uploaded_blob_id: String,
     pub revision_comments: String,
     pub user_id: i64,
@@ -120,6 +124,10 @@ pub struct GetFileOutput {
     pub revision_user_id: i64,
     pub name: String,
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<FileLicense>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_note: Option<String>,
     pub data: Option<Bytes<'static>>,
     pub mime: String,
     pub size: i64,
@@ -203,6 +211,25 @@ pub struct SetFileDescription {
 pub struct SetFileDescriptionOutput {
     pub file_id: i64,
     pub description: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SetFileLicense {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub file_id: i64,
+    pub user_id: i64,
+    pub license: Option<FileLicense>,
+    #[serde(default)]
+    pub license_note: Option<String>,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SetFileLicenseOutput {
+    pub file_id: i64,
+    pub license: Option<FileLicense>,
+    pub license_note: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]

@@ -22,7 +22,9 @@ use super::prelude::*;
 use crate::constants::SYSTEM_USER_ID;
 use crate::models::page::Model as PageModel;
 use crate::models::page_vote::Model as PageVoteModel;
+use crate::services::AuditService;
 use crate::services::MutationAuthorization;
+use crate::services::audit::AuditEvent;
 use crate::services::page::GetPageScoreOutput;
 use crate::services::relation::{GetSiteMember, RelationService};
 use crate::services::render::LegacyActionDescriptor;
@@ -30,11 +32,13 @@ use crate::services::settings::{
     PageRatingPermission, PageRatingSettings, PageRatingType, PageRatingVisibility,
 };
 use crate::services::vote::{
-    CountVoteHistory, CreateVote, GetVote, GetVoteHistory, VoteAction, VoteValue,
+    BatchVoteAction, BatchVoteActionOutput, CountVoteHistory, CreateVote, GetVote,
+    GetVoteHistory, VoteAction, VoteValue, normalize_vote_invalidation_reason,
 };
 use crate::types::{Action, Permission, Reference, Resource};
 use sea_orm::entity::prelude::TimeDateTimeWithTimeZone;
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr};
 
 #[derive(Deserialize)]
 struct SetVoteInput {
@@ -417,6 +421,8 @@ pub async fn vote_action(
         user_id,
         enable,
         acting_user_id,
+        reason,
+        ip_address,
     } = parse!(params, PageVote);
     let actor_user_id =
         MutationAuthorization::require_platform_staff(ctx, "moderate a page vote")?;
@@ -427,6 +433,7 @@ pub async fn vote_action(
         )
         .into());
     }
+    let normalized_reason = normalize_vote_invalidation_reason(&reason)?;
 
     let key = GetVote { page_id, user_id };
     let (page, settings) = page_rating_settings(ctx, page_id).await?;
@@ -446,6 +453,7 @@ pub async fn vote_action(
         rating_system,
         enable,
         acting_user_id,
+        &normalized_reason,
     )
         .await
         .or_raise(|| Error::new(
@@ -459,8 +467,42 @@ pub async fn vote_action(
             ErrorType::PageVote,
         )
     )?;
+    AuditService::log(
+        ctx,
+        ip_address.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        AuditEvent::PageVoteAction {
+            acting_user_id,
+            target_user_id: user_id,
+            site_id: page.site_id,
+            page_id: page.page_id,
+            enable,
+            reason: &normalized_reason,
+        },
+    )
+    .await
+    .or_raise(|| Error::new("failed to audit page vote action", ErrorType::PageVote))?;
     defer_vote_page_refresh(ctx, &page)?;
     Ok(vote)
+}
+
+pub async fn vote_batch_action(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<BatchVoteActionOutput> {
+    let input: BatchVoteAction = parse!(params, PageVote);
+    let actor_user_id = MutationAuthorization::require_platform_staff(
+        ctx,
+        "batch moderate a user's page votes",
+    )?;
+    if input.acting_user_id != actor_user_id {
+        return Err(Error::new(
+            "request actor does not match the batch vote moderator attribution",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
+
+    VoteService::batch_action_user_votes(ctx, input).await
 }
 
 pub async fn vote_list_get(

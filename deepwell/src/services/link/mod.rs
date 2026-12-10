@@ -20,12 +20,17 @@
 
 mod missing_files;
 mod resolver;
+mod same_site_links;
 mod service;
 mod structs;
 mod usage_warnings;
 
 pub use self::missing_files::extract_local_file_references;
 pub(crate) use self::resolver::PageExistenceSnapshot;
+pub use self::same_site_links::{
+    extract_anchor_hrefs_from_html, extract_same_site_page_slug,
+    promote_same_site_backlinks,
+};
 pub use self::service::LinkService;
 pub use self::structs::{
     GetLinksExternalFrom, GetLinksExternalFromOutput, GetLinksExternalTo,

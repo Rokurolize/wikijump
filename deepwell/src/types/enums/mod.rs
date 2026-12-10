@@ -25,6 +25,7 @@ mod access_policy;
 mod alias_type;
 mod connection_type;
 mod content_rule;
+mod file_license;
 mod file_revision;
 mod filter;
 mod license;
@@ -47,6 +48,9 @@ pub use self::access_policy::AccessPolicy;
 pub use self::alias_type::AliasType;
 pub use self::connection_type::ConnectionType;
 pub use self::content_rule::ContentRuleKind;
+pub use self::file_license::{
+    FileLicense, MAXIMUM_FILE_LICENSE_NOTE_LENGTH, normalize_file_license_note,
+};
 pub use self::file_revision::FileRevisionType;
 pub use self::filter::{FilterMatchKind, FilterSeverity};
 pub use self::license::License;

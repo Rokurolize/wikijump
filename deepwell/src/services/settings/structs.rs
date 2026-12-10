@@ -147,6 +147,14 @@ pub struct SiteSettings {
     pub initial_score: i64,
     pub require_deletion_message: bool,
     pub restrict_new_category_creation: bool,
+    #[serde(default)]
+    pub exclude_deleted_user_votes: bool,
+    #[serde(default)]
+    pub exclude_banned_user_votes: bool,
+    #[serde(default)]
+    pub exclude_departed_user_votes: bool,
+    #[serde(default)]
+    pub nice_score_easter_egg: bool,
 }
 
 const fn default_true() -> bool {
@@ -179,6 +187,10 @@ impl Default for SiteSettings {
             initial_score: 0,
             require_deletion_message: false,
             restrict_new_category_creation: false,
+            exclude_deleted_user_votes: false,
+            exclude_banned_user_votes: false,
+            exclude_departed_user_votes: false,
+            nice_score_easter_egg: false,
         }
     }
 }
@@ -395,6 +407,14 @@ pub struct PageRatingSettings {
     pub rating_type: PageRatingType,
     #[serde(default)]
     pub initial_score: i64,
+    #[serde(default)]
+    pub exclude_deleted_user_votes: bool,
+    #[serde(default)]
+    pub exclude_banned_user_votes: bool,
+    #[serde(default)]
+    pub exclude_departed_user_votes: bool,
+    #[serde(default)]
+    pub nice_score_easter_egg: bool,
 }
 
 impl Default for PageRatingSettings {
@@ -405,6 +425,10 @@ impl Default for PageRatingSettings {
             visibility: PageRatingVisibility::Visible,
             rating_type: PageRatingType::PlusMinus,
             initial_score: 0,
+            exclude_deleted_user_votes: false,
+            exclude_banned_user_votes: false,
+            exclude_departed_user_votes: false,
+            nice_score_easter_egg: false,
         }
     }
 }
@@ -487,6 +511,10 @@ mod tests {
                 initial_score: 0,
                 require_deletion_message: false,
                 restrict_new_category_creation: false,
+                exclude_deleted_user_votes: false,
+                exclude_banned_user_votes: false,
+                exclude_departed_user_votes: false,
+                nice_score_easter_egg: false,
             }
         );
     }

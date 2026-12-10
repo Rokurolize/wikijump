@@ -427,10 +427,11 @@ impl RenderService {
                         body.unwrap_or(""),
                     ),
                     PageRatingType::Plus | PageRatingType::PlusMinus => {
-                        render_read_only_rate_module(
+                        render_read_only_rate_module_with_easter_egg(
                             rate_context.score,
                             &page_info.language,
                             rate_context.rating_type,
+                            rate_context.nice_score_easter_egg,
                         )
                     }
                 };

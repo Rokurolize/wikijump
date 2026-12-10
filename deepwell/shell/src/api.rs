@@ -717,6 +717,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("wikidot_search_site", wikidot_search_site);
     register!("autocomplete_query", autocomplete_query);
     register!("page_component_usage", page_component_usage);
+    register!("search_forum_posts", search_forum_posts);
     register!(
         "wikidot_categories_page_list_module",
         wikidot_categories_page_list_module
@@ -872,6 +873,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("file_create_batch", file_create_batch);
     register!("file_edit", file_edit);
     register!("file_set_description", file_set_description);
+    register!("file_set_license", file_set_license);
     register!("file_get", file_get);
     register!("file_delete", file_delete);
     register!("file_move", file_move);
@@ -1103,6 +1105,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("vote_get", vote_get);
     register!("vote_remove", vote_remove);
     register!("vote_action", vote_action);
+    register!("vote_batch_action", vote_batch_action);
     register!("vote_list", vote_list_get);
     register!("vote_list_count", vote_list_count);
     register!("vote_list_user", vote_list_user);
@@ -1306,6 +1309,7 @@ mod tests {
             "page_revision_edit",
             "parent_set",
             "file_set_description",
+            "file_set_license",
         ] {
             assert!(!is_local_page_mutation_method(method), "{method}");
         }

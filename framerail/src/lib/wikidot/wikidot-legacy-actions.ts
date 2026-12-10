@@ -450,7 +450,11 @@ export const updateWikidotRateWidget = (element: HTMLElement, score: unknown): v
   if (!widget || !Number.isFinite(numericScore)) return
   const points = widget.querySelector(".rate-points .number")
   if (points) {
-    points.textContent = numericScore > 0 ? `+${numericScore}` : `${numericScore}`
+    const baseScore = numericScore > 0 ? `+${numericScore}` : `${numericScore}`
+    const niceEnabled =
+      widget.querySelector(".rate-points")?.getAttribute("data-nice-easter-egg") === "1"
+    points.textContent =
+      niceEnabled && numericScore === 69 ? `${baseScore} (nice)` : baseScore
   }
   const stars = widget.querySelector(".page-rate-widget-start") as HTMLElement | null
   if (!stars) return

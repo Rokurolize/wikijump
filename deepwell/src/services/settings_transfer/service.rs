@@ -465,6 +465,10 @@ impl SettingsTransferService {
             initial_score: site.initial_score,
             require_deletion_message: site.require_deletion_message,
             restrict_new_category_creation: site.restrict_new_category_creation,
+            exclude_deleted_user_votes: site.exclude_deleted_user_votes,
+            exclude_banned_user_votes: site.exclude_banned_user_votes,
+            exclude_departed_user_votes: site.exclude_departed_user_votes,
+            nice_score_easter_egg: site.nice_score_easter_egg,
         }
     }
 
@@ -2443,6 +2447,10 @@ ON CONFLICT (site_id, email) DO UPDATE SET
             restrict_new_category_creation: Maybe::Set(
                 general.restrict_new_category_creation,
             ),
+            exclude_deleted_user_votes: Maybe::Set(general.exclude_deleted_user_votes),
+            exclude_banned_user_votes: Maybe::Set(general.exclude_banned_user_votes),
+            exclude_departed_user_votes: Maybe::Set(general.exclude_departed_user_votes),
+            nice_score_easter_egg: Maybe::Set(general.nice_score_easter_egg),
             ..Default::default()
         };
 

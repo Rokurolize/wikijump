@@ -1321,6 +1321,22 @@ impl PageRevisionService {
             .internal_links
             .extend(pagepath_backlinks.into_iter().map(PageRef::page_only));
 
+        let mut site_domains = crate::services::DomainService::list_custom(ctx, site_id)
+            .await
+            .or_raise(make_error)?
+            .into_iter()
+            .map(|domain| domain.domain)
+            .collect::<Vec<_>>();
+        if let Some(preferred) = site.preferred_domain.as_deref() {
+            site_domains.push(preferred.to_owned());
+        }
+        crate::services::link::promote_same_site_backlinks(
+            &mut output.html_output.backlinks,
+            &site.slug,
+            &site_domains,
+            &output.html_output.body,
+        );
+
         {
             let _stage = StageGuard::new(
                 trace.map(|trace| (trace, CorpusRenderScope::Rerender)),
