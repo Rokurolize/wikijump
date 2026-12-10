@@ -38,7 +38,12 @@ use crate::utils::{assert_is_csprng, now};
 
 const ALLOW_REGISTRATION_KEY: &str = "allow_registration";
 const REGISTRATION_CHALLENGE_REQUIRED_KEY: &str = "registration_challenge_required";
+const ALLOW_WIKIDOT_DB_IMPORT_KEY: &str = "allow_wikidot_db_import";
+const ALLOW_WIKIDOT_LIVE_IMPORT_KEY: &str = "allow_wikidot_live_import";
+const WIKIDOT_LIVE_IMPORT_CUTOFF_KEY: &str = "wikidot_live_import_cutoff";
 const DEFAULT_REGISTRATION_CHALLENGE_REQUIRED: bool = true;
+const DEFAULT_ALLOW_WIKIDOT_DB_IMPORT: bool = true;
+const DEFAULT_ALLOW_WIKIDOT_LIVE_IMPORT: bool = false;
 const DEFAULT_PASSCODE_TTL_SECONDS: i64 = 86_400;
 const GENERATED_PASSCODE_LENGTH: usize = 16;
 const MAX_PASSCODE_LENGTH: usize = 128;
@@ -60,6 +65,12 @@ pub struct PlatformSettingsSnapshot {
     pub active_passcode_count: i64,
     pub registration_challenge_required_override: Option<bool>,
     pub effective_registration_challenge_required: bool,
+    pub allow_wikidot_db_import_override: Option<bool>,
+    pub effective_allow_wikidot_db_import: bool,
+    pub allow_wikidot_live_import_override: Option<bool>,
+    pub effective_allow_wikidot_live_import: bool,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub wikidot_live_import_cutoff: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +197,208 @@ impl PlatformSettingsService {
         Ok(override_val.unwrap_or(DEFAULT_REGISTRATION_CHALLENGE_REQUIRED))
     }
 
+    async fn get_bool_setting(
+        ctx: &ServiceContext<'_>,
+        key: &'static str,
+    ) -> Result<Option<bool>> {
+        let row = PlatformSetting::find_by_id(key)
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to query platform setting {key}"),
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+
+        match row {
+            None => Ok(None),
+            Some(model) => model.value.as_bool().map(Some).ok_or_else(|| {
+                Error::new(
+                    format!("platform setting {key} has non-boolean value"),
+                    ErrorType::DatabaseQuery,
+                )
+                .into()
+            }),
+        }
+    }
+
+    async fn set_bool_setting(
+        ctx: &ServiceContext<'_>,
+        key: &'static str,
+        actor_user_id: i64,
+        value: Option<bool>,
+        ip_address: IpAddr,
+    ) -> Result<PlatformSettingsSnapshot> {
+        let previous = Self::get_bool_setting(ctx, key).await?;
+        let txn = ctx.transaction();
+        let current_time = now();
+
+        match value {
+            Some(flag) => {
+                let json_value = serde_json::Value::Bool(flag);
+                let existing =
+                    PlatformSetting::find_by_id(key)
+                        .one(txn)
+                        .await
+                        .or_raise(|| {
+                            Error::new(
+                                format!("failed to query platform setting {key}"),
+                                ErrorType::DatabaseQuery,
+                            )
+                        })?;
+
+                let active = platform_setting::ActiveModel {
+                    key: Set(str!(key)),
+                    value: Set(json_value),
+                    updated_at: Set(current_time),
+                    updated_by: Set(Some(actor_user_id)),
+                };
+                if existing.is_some() {
+                    active.update(txn).await.or_raise(|| {
+                        Error::new(
+                            format!("failed to update platform setting {key}"),
+                            ErrorType::DatabaseQuery,
+                        )
+                    })?;
+                } else {
+                    active.insert(txn).await.or_raise(|| {
+                        Error::new(
+                            format!("failed to insert platform setting {key}"),
+                            ErrorType::DatabaseQuery,
+                        )
+                    })?;
+                }
+            }
+            None => {
+                PlatformSetting::delete_by_id(key)
+                    .exec(txn)
+                    .await
+                    .or_raise(|| {
+                        Error::new(
+                            format!("failed to reset platform setting {key}"),
+                            ErrorType::DatabaseQuery,
+                        )
+                    })?;
+            }
+        }
+
+        let prev_str = previous.map(|b| if b { "true" } else { "false" });
+        let next_str = value.map(|b| if b { "true" } else { "false" });
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PlatformSettingUpdate {
+                user_id: actor_user_id,
+                key,
+                previous_value: prev_str,
+                new_value: next_str,
+            },
+        )
+        .await?;
+
+        Self::get_snapshot(ctx).await
+    }
+
+    pub async fn get_allow_wikidot_db_import_override(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<Option<bool>> {
+        Self::get_bool_setting(ctx, ALLOW_WIKIDOT_DB_IMPORT_KEY).await
+    }
+
+    pub async fn effective_allow_wikidot_db_import(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<bool> {
+        let override_val = Self::get_allow_wikidot_db_import_override(ctx).await?;
+        Ok(override_val.unwrap_or(DEFAULT_ALLOW_WIKIDOT_DB_IMPORT))
+    }
+
+    pub async fn get_allow_wikidot_live_import_override(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<Option<bool>> {
+        Self::get_bool_setting(ctx, ALLOW_WIKIDOT_LIVE_IMPORT_KEY).await
+    }
+
+    pub async fn effective_allow_wikidot_live_import(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<bool> {
+        let override_val = Self::get_allow_wikidot_live_import_override(ctx).await?;
+        Ok(override_val.unwrap_or(DEFAULT_ALLOW_WIKIDOT_LIVE_IMPORT))
+    }
+
+    pub async fn get_wikidot_live_import_cutoff(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<Option<OffsetDateTime>> {
+        let row = PlatformSetting::find_by_id(WIKIDOT_LIVE_IMPORT_CUTOFF_KEY)
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to query platform setting wikidot_live_import_cutoff",
+                    ErrorType::DatabaseQuery,
+                )
+            })?;
+
+        match row {
+            None => Ok(None),
+            Some(model) => {
+                let raw = model.value.as_str().ok_or_else(|| {
+                    Error::new(
+                        "platform setting wikidot_live_import_cutoff has non-string value",
+                        ErrorType::DatabaseQuery,
+                    )
+                })?;
+                let parsed = OffsetDateTime::parse(
+                    raw,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .or_raise(|| {
+                    Error::new(
+                        "platform setting wikidot_live_import_cutoff is not valid RFC3339",
+                        ErrorType::DatabaseQuery,
+                    )
+                })?;
+                Ok(Some(parsed))
+            }
+        }
+    }
+
+    pub fn check_wikidot_live_import_allowed(
+        allow_live_import: bool,
+        cutoff: Option<OffsetDateTime>,
+        wikidot_user_created_at: Option<OffsetDateTime>,
+    ) -> Result<()> {
+        if !allow_live_import {
+            return Err(Error::new(
+                "importing users from live Wikidot is disabled on this instance",
+                ErrorType::PermissionDenied,
+            )
+            .into());
+        }
+
+        if let Some(cutoff) = cutoff {
+            match wikidot_user_created_at {
+                Some(created_at) if created_at < cutoff => {}
+                Some(_) => {
+                    return Err(Error::new(
+                        "Wikidot account was created on or after the live import cutoff",
+                        ErrorType::PermissionDenied,
+                    )
+                    .into());
+                }
+                None => {
+                    return Err(Error::new(
+                        "Wikidot account creation timestamp is required when a live import cutoff is set",
+                        ErrorType::PermissionDenied,
+                    )
+                    .into());
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     pub async fn count_active_passcodes(ctx: &ServiceContext<'_>) -> Result<i64> {
         #[derive(Debug, FromQueryResult)]
         struct CountRow {
@@ -249,6 +462,16 @@ WHERE revoked_at IS NULL
         let effective_registration_challenge_required =
             registration_challenge_required_override
                 .unwrap_or(DEFAULT_REGISTRATION_CHALLENGE_REQUIRED);
+        let allow_wikidot_db_import_override =
+            Self::get_allow_wikidot_db_import_override(ctx).await?;
+        let effective_allow_wikidot_db_import =
+            allow_wikidot_db_import_override.unwrap_or(DEFAULT_ALLOW_WIKIDOT_DB_IMPORT);
+        let allow_wikidot_live_import_override =
+            Self::get_allow_wikidot_live_import_override(ctx).await?;
+        let effective_allow_wikidot_live_import = allow_wikidot_live_import_override
+            .unwrap_or(DEFAULT_ALLOW_WIKIDOT_LIVE_IMPORT);
+        let wikidot_live_import_cutoff =
+            Self::get_wikidot_live_import_cutoff(ctx).await?;
 
         Ok(PlatformSettingsSnapshot {
             allow_registration_config,
@@ -258,6 +481,11 @@ WHERE revoked_at IS NULL
             active_passcode_count,
             registration_challenge_required_override,
             effective_registration_challenge_required,
+            allow_wikidot_db_import_override,
+            effective_allow_wikidot_db_import,
+            allow_wikidot_live_import_override,
+            effective_allow_wikidot_live_import,
+            wikidot_live_import_cutoff,
         })
     }
 
@@ -335,6 +563,125 @@ WHERE revoked_at IS NULL
                 key: ALLOW_REGISTRATION_KEY,
                 previous_value: prev_str,
                 new_value: next_str,
+            },
+        )
+        .await?;
+
+        Self::get_snapshot(ctx).await
+    }
+
+    pub async fn set_allow_wikidot_db_import(
+        ctx: &ServiceContext<'_>,
+        actor_user_id: i64,
+        value: Option<bool>,
+        ip_address: IpAddr,
+    ) -> Result<PlatformSettingsSnapshot> {
+        Self::set_bool_setting(
+            ctx,
+            ALLOW_WIKIDOT_DB_IMPORT_KEY,
+            actor_user_id,
+            value,
+            ip_address,
+        )
+        .await
+    }
+
+    pub async fn set_allow_wikidot_live_import(
+        ctx: &ServiceContext<'_>,
+        actor_user_id: i64,
+        value: Option<bool>,
+        ip_address: IpAddr,
+    ) -> Result<PlatformSettingsSnapshot> {
+        Self::set_bool_setting(
+            ctx,
+            ALLOW_WIKIDOT_LIVE_IMPORT_KEY,
+            actor_user_id,
+            value,
+            ip_address,
+        )
+        .await
+    }
+
+    pub async fn set_wikidot_live_import_cutoff(
+        ctx: &ServiceContext<'_>,
+        actor_user_id: i64,
+        value: Option<OffsetDateTime>,
+        ip_address: IpAddr,
+    ) -> Result<PlatformSettingsSnapshot> {
+        let previous = Self::get_wikidot_live_import_cutoff(ctx).await?;
+        let txn = ctx.transaction();
+        let current_time = now();
+
+        let next_formatted = match value {
+            Some(cutoff) => {
+                let formatted = cutoff
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .or_raise(|| {
+                        Error::new(
+                            "failed to format wikidot_live_import_cutoff as RFC3339",
+                            ErrorType::BadRequest,
+                        )
+                    })?;
+                let existing = PlatformSetting::find_by_id(
+                    WIKIDOT_LIVE_IMPORT_CUTOFF_KEY,
+                )
+                .one(txn)
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "failed to query platform setting wikidot_live_import_cutoff",
+                        ErrorType::DatabaseQuery,
+                    )
+                })?;
+                let active = platform_setting::ActiveModel {
+                    key: Set(str!(WIKIDOT_LIVE_IMPORT_CUTOFF_KEY)),
+                    value: Set(serde_json::Value::String(formatted.clone())),
+                    updated_at: Set(current_time),
+                    updated_by: Set(Some(actor_user_id)),
+                };
+                if existing.is_some() {
+                    active.update(txn).await.or_raise(|| {
+                        Error::new(
+                            "failed to update platform setting wikidot_live_import_cutoff",
+                            ErrorType::DatabaseQuery,
+                        )
+                    })?;
+                } else {
+                    active.insert(txn).await.or_raise(|| {
+                        Error::new(
+                            "failed to insert platform setting wikidot_live_import_cutoff",
+                            ErrorType::DatabaseQuery,
+                        )
+                    })?;
+                }
+                Some(formatted)
+            }
+            None => {
+                PlatformSetting::delete_by_id(WIKIDOT_LIVE_IMPORT_CUTOFF_KEY)
+                    .exec(txn)
+                    .await
+                    .or_raise(|| {
+                        Error::new(
+                            "failed to reset platform setting wikidot_live_import_cutoff",
+                            ErrorType::DatabaseQuery,
+                        )
+                    })?;
+                None
+            }
+        };
+
+        let prev_formatted = previous.and_then(|dt| {
+            dt.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        });
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PlatformSettingUpdate {
+                user_id: actor_user_id,
+                key: WIKIDOT_LIVE_IMPORT_CUTOFF_KEY,
+                previous_value: prev_formatted.as_deref(),
+                new_value: next_formatted.as_deref(),
             },
         )
         .await?;
@@ -650,5 +997,55 @@ RETURNING passcode_id
             })?;
 
         Ok(row.map(|r| r.passcode_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::macros::datetime;
+
+    #[test]
+    fn live_import_check_denies_when_disabled() {
+        let err = PlatformSettingsService::check_wikidot_live_import_allowed(
+            false,
+            None,
+            Some(datetime!(2020-01-01 00:00:00 UTC)),
+        )
+        .expect_err("live import disabled should deny");
+        assert_eq!(err.error_type, ErrorType::PermissionDenied);
+    }
+
+    #[test]
+    fn live_import_check_allows_without_cutoff_when_enabled() {
+        PlatformSettingsService::check_wikidot_live_import_allowed(true, None, None)
+            .expect("live import enabled without cutoff should allow");
+    }
+
+    #[test]
+    fn live_import_check_enforces_creation_cutoff() {
+        let cutoff = datetime!(2026-01-01 00:00:00 UTC);
+        PlatformSettingsService::check_wikidot_live_import_allowed(
+            true,
+            Some(cutoff),
+            Some(datetime!(2025-12-31 23:59:59 UTC)),
+        )
+        .expect("account created before cutoff should be allowed");
+
+        let at_cutoff = PlatformSettingsService::check_wikidot_live_import_allowed(
+            true,
+            Some(cutoff),
+            Some(cutoff),
+        )
+        .expect_err("account created at cutoff should be denied");
+        assert_eq!(at_cutoff.error_type, ErrorType::PermissionDenied);
+
+        let missing_ts = PlatformSettingsService::check_wikidot_live_import_allowed(
+            true,
+            Some(cutoff),
+            None,
+        )
+        .expect_err("missing created_at with cutoff set should be denied");
+        assert_eq!(missing_ts.error_type, ErrorType::PermissionDenied);
     }
 }

@@ -22,14 +22,16 @@ use super::RelationService;
 use super::site_ban::GetSiteBan;
 use super::structs::{RelationDirection, RelationObject, RelationReference};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::models::relation::Model as RelationModel;
+use crate::models::relation::{self, Entity as Relation, Model as RelationModel};
 use crate::models::user_role::{self, Entity as UserRole};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::role::{RevokeUserRoleInput, RoleService};
-use crate::types::RelationType;
+use crate::types::{RelationObjectType, RelationType};
 use deepwell_relation_impl_derive::impl_relation;
-use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
+};
 use serde::Serialize;
 use std::net::IpAddr;
 
@@ -47,6 +49,32 @@ pub enum SiteMemberAccepted {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct SiteMemberData {
     pub accepted: SiteMemberAccepted,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SiteMemberRemovalKind {
+    Left,
+    Revoked,
+    Banned,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteMemberStoredMetadata {
+    pub accepted: SiteMemberAccepted,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed_kind: Option<SiteMemberRemovalKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed_reason: Option<String>,
+}
+
+impl SiteMemberStoredMetadata {
+    pub fn with_removal(mut self, kind: SiteMemberRemovalKind, reason: &str) -> Self {
+        self.removed_kind = Some(kind);
+        let trimmed = reason.trim();
+        self.removed_reason = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        self
+    }
 }
 
 impl_relation! {
@@ -120,6 +148,36 @@ impl RelationService {
         ip_address: IpAddr,
         reason: &str,
     ) -> Result<RelationModel> {
+        let kind = if removed_by == user_id {
+            SiteMemberRemovalKind::Left
+        } else {
+            SiteMemberRemovalKind::Revoked
+        };
+        Self::remove_site_member_with_kind(
+            ctx,
+            RemoveSiteMember {
+                site_id,
+                user_id,
+                removed_by,
+            },
+            ip_address,
+            reason,
+            kind,
+        )
+        .await
+    }
+
+    pub async fn remove_site_member_with_kind(
+        ctx: &ServiceContext<'_>,
+        RemoveSiteMember {
+            site_id,
+            user_id,
+            removed_by,
+        }: RemoveSiteMember,
+        ip_address: IpAddr,
+        reason: &str,
+        removal_kind: SiteMemberRemovalKind,
+    ) -> Result<RelationModel> {
         let make_error = || {
             Error::new(
                 format!(
@@ -130,7 +188,7 @@ impl RelationService {
             )
         };
 
-        let model = Self::remove_site_member_inner(
+        let mut model = Self::remove_site_member_inner(
             ctx,
             RemoveSiteMember {
                 site_id,
@@ -140,6 +198,23 @@ impl RelationService {
         )
         .await
         .or_raise(make_error)?;
+
+        if let Ok(parsed) =
+            serde_json::from_value::<SiteMemberStoredMetadata>(model.metadata.clone())
+        {
+            let updated_meta = parsed.with_removal(removal_kind, reason);
+            let updated_json =
+                serde_json::to_value(&updated_meta).or_raise(make_error)?;
+            let active = relation::ActiveModel {
+                relation_id: Set(model.relation_id),
+                metadata: Set(updated_json),
+                ..Default::default()
+            };
+            model = active
+                .update(ctx.transaction())
+                .await
+                .or_raise(make_error)?;
+        }
 
         let user_roles = UserRole::find()
             .filter(
@@ -181,5 +256,87 @@ impl RelationService {
         .or_raise(make_error)?;
 
         Ok(model)
+    }
+
+    pub async fn list_site_member_history(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        site_id: Option<i64>,
+    ) -> Result<Vec<RelationModel>> {
+        let mut condition = Condition::all()
+            .add(relation::Column::RelationType.eq(RelationType::SiteMember))
+            .add(relation::Column::FromType.eq(RelationObjectType::User))
+            .add(relation::Column::FromId.eq(user_id))
+            .add(relation::Column::DestType.eq(RelationObjectType::Site));
+        if let Some(site_id) = site_id {
+            condition = condition.add(relation::Column::DestId.eq(site_id));
+        }
+
+        Relation::find()
+            .filter(condition)
+            .order_by_asc(relation::Column::CreatedAt)
+            .order_by_asc(relation::Column::RelationId)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to load membership history for user ID {user_id}"),
+                    ErrorType::SiteMemberRelation,
+                )
+            })
+    }
+
+    pub async fn list_active_site_memberships_for_user(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+    ) -> Result<Vec<RelationModel>> {
+        Relation::find()
+            .filter(
+                Condition::all()
+                    .add(relation::Column::RelationType.eq(RelationType::SiteMember))
+                    .add(relation::Column::FromType.eq(RelationObjectType::User))
+                    .add(relation::Column::FromId.eq(user_id))
+                    .add(relation::Column::DestType.eq(RelationObjectType::Site))
+                    .add(relation::Column::OverwrittenAt.is_null())
+                    .add(relation::Column::DeletedAt.is_null()),
+            )
+            .order_by_asc(relation::Column::CreatedAt)
+            .order_by_asc(relation::Column::RelationId)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "failed to list active site memberships for user ID {user_id}"
+                    ),
+                    ErrorType::SiteMemberRelation,
+                )
+            })
+    }
+
+    pub async fn list_active_site_bans_for_user(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+    ) -> Result<Vec<RelationModel>> {
+        Relation::find()
+            .filter(
+                Condition::all()
+                    .add(relation::Column::RelationType.eq(RelationType::SiteBan))
+                    .add(relation::Column::FromType.eq(RelationObjectType::User))
+                    .add(relation::Column::FromId.eq(user_id))
+                    .add(relation::Column::DestType.eq(RelationObjectType::Site))
+                    .add(relation::Column::OverwrittenAt.is_null())
+                    .add(relation::Column::DeletedAt.is_null()),
+            )
+            .order_by_desc(relation::Column::CreatedAt)
+            .order_by_desc(relation::Column::RelationId)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!("failed to list active site bans for user ID {user_id}"),
+                    ErrorType::SiteBanRelation,
+                )
+            })
     }
 }

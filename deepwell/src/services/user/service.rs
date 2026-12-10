@@ -1781,22 +1781,56 @@ impl UserService {
             return Ok(filter_flags);
         }
 
-        if user.name_changes_left == 0 {
-            error!("User ID {} has no remaining name changes", user.user_id);
-            bail!(Error::new(
-                format!(
-                    "failed to rename user, user '{}' (ID {}) has no remaining name changes",
-                    user.slug, user.user_id,
-                ),
-                ErrorType::InsufficientNameChanges,
-            ));
+        let current_time = now();
+        let cooldown = ctx
+            .config()
+            .name_change_cooldown
+            .or(ctx.config().refill_name_change);
+        match evaluate_name_change_allowance(
+            user.name_changes_left,
+            user.last_renamed_at,
+            user.last_name_change_added_at,
+            cooldown,
+            current_time,
+        ) {
+            NameChangeAllowance::AllowedByToken => {
+                debug!(
+                    "Creating user alias for '{old_slug}' -> '{new_slug}', deducting name change"
+                );
+                model.name_changes_left = Set(user.name_changes_left - 1);
+            }
+            NameChangeAllowance::AllowedByCooldown => {
+                debug!(
+                    "Creating user alias for '{old_slug}' -> '{new_slug}' after name-change cooldown elapsed"
+                );
+                model.last_name_change_added_at = Set(current_time);
+            }
+            NameChangeAllowance::OnCooldown { next_available_at } => {
+                error!(
+                    "User ID {} is on name-change cooldown until {}",
+                    user.user_id, next_available_at
+                );
+                bail!(Error::new(
+                    format!(
+                        "failed to rename user, user '{}' (ID {}) must wait until {} before changing name again",
+                        user.slug, user.user_id, next_available_at,
+                    ),
+                    ErrorType::InsufficientNameChanges,
+                ));
+            }
+            NameChangeAllowance::Exhausted => {
+                error!("User ID {} has no remaining name changes", user.user_id);
+                bail!(Error::new(
+                    format!(
+                        "failed to rename user, user '{}' (ID {}) has no remaining name changes",
+                        user.slug, user.user_id,
+                    ),
+                    ErrorType::InsufficientNameChanges,
+                ));
+            }
         }
 
-        debug!(
-            "Creating user alias for '{old_slug}' -> '{new_slug}', deducting name change"
-        );
-
-        model.name_changes_left = Set(user.name_changes_left - 1);
+        model.last_renamed_at = Set(Some(current_time));
         model.name = Set(new_name.clone());
         model.slug = Set(new_slug.clone());
 
@@ -1833,8 +1867,14 @@ impl UserService {
         };
 
         let txn = ctx.transaction();
+        let max_name_changes = ctx.config().maximum_name_changes;
         let users = WikijumpUser::find()
-            .filter(user::Column::LastNameChangeAddedAt.gte(needs_token_time))
+            .filter(
+                Condition::all()
+                    .add(user::Column::DeletedAt.is_null())
+                    .add(user::Column::NameChangesLeft.lt(max_name_changes))
+                    .add(user::Column::LastNameChangeAddedAt.lte(needs_token_time)),
+            )
             .all(txn)
             .await
             .or_raise(make_error)?;
@@ -1860,10 +1900,12 @@ impl UserService {
         let txn = ctx.transaction();
         let max_name_changes = ctx.config().maximum_name_changes;
         let name_changes = cmp::min(user.name_changes_left + 1, max_name_changes);
+        let current_time = now();
         let model = user::ActiveModel {
             user_id: Set(user.user_id),
             name_changes_left: Set(name_changes),
-            updated_at: Set(Some(now())),
+            last_name_change_added_at: Set(current_time),
+            updated_at: Set(Some(current_time)),
             revision: Set(user.revision + 1),
             ..Default::default()
         };
@@ -2505,4 +2547,102 @@ fn should_check_filter(
     }
 
     !matches!(user_type, UserType::Site | UserType::System)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameChangeAllowance {
+    AllowedByToken,
+    AllowedByCooldown,
+    OnCooldown {
+        next_available_at: time::OffsetDateTime,
+    },
+    Exhausted,
+}
+
+pub fn evaluate_name_change_allowance(
+    name_changes_left: i16,
+    last_renamed_at: Option<time::OffsetDateTime>,
+    last_name_change_added_at: time::OffsetDateTime,
+    cooldown: Option<std::time::Duration>,
+    current_time: time::OffsetDateTime,
+) -> NameChangeAllowance {
+    if name_changes_left > 0 {
+        return NameChangeAllowance::AllowedByToken;
+    }
+
+    let Some(cooldown) = cooldown else {
+        return NameChangeAllowance::Exhausted;
+    };
+
+    let reference_time = last_renamed_at.unwrap_or(last_name_change_added_at);
+    let next_available_at = reference_time + cooldown;
+    if current_time >= next_available_at {
+        NameChangeAllowance::AllowedByCooldown
+    } else {
+        NameChangeAllowance::OnCooldown { next_available_at }
+    }
+}
+
+#[cfg(test)]
+mod name_change_tests {
+    use super::*;
+    use std::time::Duration as StdDuration;
+    use time::macros::datetime;
+
+    #[test]
+    fn allows_rename_immediately_when_tokens_remain() {
+        let now_ts = datetime!(2026-12-10 12:00:00 UTC);
+        let allowance = evaluate_name_change_allowance(
+            1,
+            Some(now_ts),
+            now_ts,
+            Some(StdDuration::from_secs(60 * 86_400)),
+            now_ts,
+        );
+        assert_eq!(allowance, NameChangeAllowance::AllowedByToken);
+    }
+
+    #[test]
+    fn allows_unlimited_renames_after_cooldown_when_tokens_are_zero() {
+        let last_rename = datetime!(2026-10-01 00:00:00 UTC);
+        let cooldown = StdDuration::from_secs(60 * 86_400);
+        let after_cooldown = datetime!(2026-12-10 00:00:00 UTC);
+
+        let allowance = evaluate_name_change_allowance(
+            0,
+            Some(last_rename),
+            last_rename,
+            Some(cooldown),
+            after_cooldown,
+        );
+        assert_eq!(allowance, NameChangeAllowance::AllowedByCooldown);
+    }
+
+    #[test]
+    fn rejects_rename_while_cooldown_is_active_when_tokens_are_zero() {
+        let last_rename = datetime!(2026-12-01 00:00:00 UTC);
+        let cooldown = StdDuration::from_secs(60 * 86_400);
+        let during_cooldown = datetime!(2026-12-10 00:00:00 UTC);
+
+        let allowance = evaluate_name_change_allowance(
+            0,
+            Some(last_rename),
+            last_rename,
+            Some(cooldown),
+            during_cooldown,
+        );
+        assert_eq!(
+            allowance,
+            NameChangeAllowance::OnCooldown {
+                next_available_at: last_rename + cooldown,
+            }
+        );
+    }
+
+    #[test]
+    fn exhausts_when_no_tokens_and_no_cooldown_configured() {
+        let ts = datetime!(2026-12-10 00:00:00 UTC);
+        let allowance = evaluate_name_change_allowance(0, Some(ts), ts, None, ts);
+        assert_eq!(allowance, NameChangeAllowance::Exhausted);
+    }
 }

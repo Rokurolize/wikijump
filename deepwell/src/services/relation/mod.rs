@@ -51,7 +51,8 @@ pub use self::site_ban_sync::{
 };
 pub use self::site_block::{SiteBlockListView, SiteBlockView};
 pub use self::site_member::{
-    CreateSiteMember, GetSiteMember, RemoveSiteMember, SiteMemberAccepted, SiteMemberData,
+    CreateSiteMember, GetSiteMember, RemoveSiteMember, SiteMemberAccepted,
+    SiteMemberData, SiteMemberRemovalKind, SiteMemberStoredMetadata,
 };
 pub use self::site_user::CreateSiteUser;
 pub use self::structs::{

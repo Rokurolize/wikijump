@@ -226,3 +226,41 @@
     {/if}
   </section>
 {/if}
+
+{#if (data.sites && data.sites.length > 0) || (data.siteBans && data.siteBans.length > 0)}
+  <section class="user-sites" aria-labelledby="user-sites-heading">
+    <h2 id="user-sites-heading">Sites</h2>
+
+    {#if data.sites && data.sites.length > 0}
+      <ul class="user-site-memberships">
+        {#each data.sites as membership (membership.site_id)}
+          <li class="user-site-membership" data-site-id={membership.site_id}>
+            <span class="site-name">{membership.site_name}</span>
+            <span class="site-slug">({membership.site_slug})</span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
+    {#if data.siteBans && data.siteBans.length > 0}
+      <h3>Site bans</h3>
+      <ul class="user-site-bans">
+        {#each data.siteBans as ban (ban.site_id)}
+          <li class="user-site-ban" data-site-id={ban.site_id}>
+            <strong class="site-name">{ban.site_name}</strong>
+            <span class="ban-duration">
+              {#if ban.banned_until}
+                Temporary (until {ban.banned_until}{#if ban.duration_days !== null}, {ban.duration_days}d{/if})
+              {:else}
+                Permanent
+              {/if}
+            </span>
+            {#if ban.public_reason}
+              <span class="ban-reason">{ban.public_reason}</span>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+{/if}

@@ -29,6 +29,7 @@ use crate::services::registration_spike::{
 };
 use crate::types::Maybe;
 use std::net::IpAddr;
+use time::OffsetDateTime;
 
 #[derive(Serialize, Debug, Clone)]
 pub struct PlatformSettingsGetOutput {
@@ -42,7 +43,38 @@ struct PlatformSettingUpdateInput {
     allow_registration: Maybe<Option<bool>>,
     #[serde(default)]
     registration_challenge_required: Maybe<Option<bool>>,
+    #[serde(default)]
+    allow_wikidot_db_import: Maybe<Option<bool>>,
+    #[serde(default)]
+    allow_wikidot_live_import: Maybe<Option<bool>>,
+    #[serde(default, with = "maybe_rfc3339_option")]
+    wikidot_live_import_cutoff: Maybe<Option<OffsetDateTime>>,
     ip_address: IpAddr,
+}
+
+mod maybe_rfc3339_option {
+    use crate::types::Maybe;
+    use serde::{Deserialize, Deserializer};
+    use time::OffsetDateTime;
+
+    pub fn deserialize<'de, D>(
+        deserializer: D,
+    ) -> std::result::Result<Maybe<Option<OffsetDateTime>>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = Option::<String>::deserialize(deserializer)?;
+        match raw {
+            None => Ok(Maybe::Set(None)),
+            Some(text) if text.trim().is_empty() => Ok(Maybe::Set(None)),
+            Some(text) => OffsetDateTime::parse(
+                text.trim(),
+                &time::format_description::well_known::Rfc3339,
+            )
+            .map(|dt| Maybe::Set(Some(dt)))
+            .map_err(serde::de::Error::custom),
+        }
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -99,6 +131,33 @@ pub async fn platform_setting_update(
     }
     if let Maybe::Set(value) = input.registration_challenge_required {
         settings = PlatformSettingsService::set_registration_challenge_required(
+            ctx,
+            actor_user_id,
+            value,
+            input.ip_address,
+        )
+        .await?;
+    }
+    if let Maybe::Set(value) = input.allow_wikidot_db_import {
+        settings = PlatformSettingsService::set_allow_wikidot_db_import(
+            ctx,
+            actor_user_id,
+            value,
+            input.ip_address,
+        )
+        .await?;
+    }
+    if let Maybe::Set(value) = input.allow_wikidot_live_import {
+        settings = PlatformSettingsService::set_allow_wikidot_live_import(
+            ctx,
+            actor_user_id,
+            value,
+            input.ip_address,
+        )
+        .await?;
+    }
+    if let Maybe::Set(value) = input.wikidot_live_import_cutoff {
+        settings = PlatformSettingsService::set_wikidot_live_import_cutoff(
             ctx,
             actor_user_id,
             value,

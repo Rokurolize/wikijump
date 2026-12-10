@@ -36,8 +36,9 @@ use super::structs::{
     GetArticleViewOutput, GetPageRedirectStatus, GetPageView, GetPageViewOutput,
     GetPreloadView, GetPreloadViewOutput, GetUserView, GetUserViewOutput,
     PageRedirectKind, PageRedirectStatusOutput, PageRoute, PageTemplateSummary,
-    PromotedSiteView, UserSession, Viewer, ViewerLicenseKind, WikidotPageBreadcrumbView,
-    WikidotPageSnapshotView, is_reserved_admin_slug,
+    PromotedSiteView, UserSession, UserSiteBanView, UserSiteMembershipView, Viewer,
+    ViewerLicenseKind, WikidotPageBreadcrumbView, WikidotPageSnapshotView,
+    compute_ban_duration_days, is_reserved_admin_slug,
 };
 use crate::constants::{ADMIN_USER_ID, ANONYMOUS_USER_ID};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
@@ -96,8 +97,8 @@ use ftml::prelude::{PageInfo, ScoreValue};
 use ftml::render::html::HtmlOutput;
 use ref_map::OptionRefMap;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
-    QuerySelect, Statement,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter,
+    QueryOrder, QuerySelect, Statement,
 };
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -2237,22 +2238,139 @@ ORDER BY breadcrumb_chain.depth ASC
                     .await
                     .or_raise(make_error)?
                 {
-                    Some(user) => GetUserViewOutput::UserFound {
-                        user: Box::new(UserOutput::new(user, viewer_user_id)),
-                    },
+                    Some(user) => {
+                        let target_user_id = match &user {
+                            crate::services::user::User::Wikijump(u) => u.user_id,
+                            crate::services::user::User::Wikidot(u) => {
+                                i64::from(u.user_id)
+                            }
+                        };
+                        let (sites, site_bans) =
+                            Self::load_user_site_memberships_and_bans(
+                                ctx,
+                                target_user_id,
+                            )
+                            .await
+                            .or_raise(make_error)?;
+                        GetUserViewOutput::UserFound {
+                            user: Box::new(UserOutput::new(user, viewer_user_id)),
+                            sites,
+                            site_bans,
+                        }
+                    }
                     None => GetUserViewOutput::UserMissing,
                 }
             }
 
             None => match user_session {
-                Some(session) => GetUserViewOutput::UserFound {
-                    user: Box::new(UserOutput::Wikijump(session.user)),
-                },
+                Some(session) => {
+                    let target_user_id = session.user.user_id;
+                    let (sites, site_bans) =
+                        Self::load_user_site_memberships_and_bans(ctx, target_user_id)
+                            .await
+                            .or_raise(make_error)?;
+                    GetUserViewOutput::UserFound {
+                        user: Box::new(UserOutput::Wikijump(session.user)),
+                        sites,
+                        site_bans,
+                    }
+                }
                 None => GetUserViewOutput::UserMissing,
             },
         };
 
         Ok(output)
+    }
+
+    async fn load_user_site_memberships_and_bans(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+    ) -> Result<(Vec<UserSiteMembershipView>, Vec<UserSiteBanView>)> {
+        let member_rels =
+            RelationService::list_active_site_memberships_for_user(ctx, user_id).await?;
+        let ban_rels =
+            RelationService::list_active_site_bans_for_user(ctx, user_id).await?;
+
+        let mut site_ids = std::collections::BTreeSet::new();
+        for rel in &member_rels {
+            site_ids.insert(rel.dest_id);
+        }
+        for rel in &ban_rels {
+            site_ids.insert(rel.dest_id);
+        }
+        if site_ids.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+
+        let sites_map = Site::find()
+            .filter(
+                Condition::all()
+                    .add(site::Column::SiteId.is_in(site_ids))
+                    .add(site::Column::DeletedAt.is_null()),
+            )
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load sites for user view",
+                    ErrorType::DatabaseQuery,
+                )
+            })?
+            .into_iter()
+            .map(|site| (site.site_id, site))
+            .collect::<BTreeMap<_, _>>();
+
+        let mut sites = Vec::with_capacity(member_rels.len());
+        for rel in member_rels {
+            let Some(site) = sites_map.get(&rel.dest_id) else {
+                continue;
+            };
+            let Ok(meta) = serde_json::from_value::<
+                crate::services::relation::SiteMemberStoredMetadata,
+            >(rel.metadata) else {
+                continue;
+            };
+            sites.push(UserSiteMembershipView {
+                site_id: site.site_id,
+                site_slug: site.slug.clone(),
+                site_name: site.name.clone(),
+                accepted: meta.accepted,
+                joined_at: rel.created_at,
+            });
+        }
+
+        let today = crate::utils::now().date();
+        let mut site_bans = Vec::with_capacity(ban_rels.len());
+        for rel in ban_rels {
+            let Some(site) = sites_map.get(&rel.dest_id) else {
+                continue;
+            };
+            let Ok(meta) = serde_json::from_value::<crate::services::relation::SiteBanData>(
+                rel.metadata,
+            ) else {
+                continue;
+            };
+            if meta
+                .banned_until
+                .is_some_and(|banned_until| banned_until < today)
+            {
+                continue;
+            }
+            site_bans.push(UserSiteBanView {
+                site_id: site.site_id,
+                site_slug: site.slug.clone(),
+                site_name: site.name.clone(),
+                banned_at: rel.created_at,
+                banned_until: meta.banned_until,
+                duration_days: compute_ban_duration_days(
+                    rel.created_at,
+                    meta.banned_until,
+                ),
+                public_reason: meta.public_reason,
+            });
+        }
+
+        Ok((sites, site_bans))
     }
 
     async fn get_page_templates(

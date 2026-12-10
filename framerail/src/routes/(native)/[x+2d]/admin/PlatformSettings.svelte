@@ -12,6 +12,9 @@
   let platformSettings = $derived(data.platformSettings)
   let selectedMode = $state<"default" | "open" | "closed">("default")
   let selectedChallengeMode = $state<"default" | "required" | "disabled">("default")
+  let selectedDbImportMode = $state<"default" | "allowed" | "denied">("default")
+  let selectedLiveImportMode = $state<"default" | "allowed" | "denied">("default")
+  let liveImportCutoff = $state("")
   let label = $state("")
   let expiresInSeconds = $state("86400")
   let maxUses = $state("")
@@ -38,6 +41,16 @@
     } else {
       selectedChallengeMode = "default"
     }
+  })
+
+  $effect(() => {
+    const dbOverride = platformSettings?.settings.allow_wikidot_db_import_override
+    selectedDbImportMode =
+      dbOverride === true ? "allowed" : dbOverride === false ? "denied" : "default"
+    const liveOverride = platformSettings?.settings.allow_wikidot_live_import_override
+    selectedLiveImportMode =
+      liveOverride === true ? "allowed" : liveOverride === false ? "denied" : "default"
+    liveImportCutoff = platformSettings?.settings.wikidot_live_import_cutoff ?? ""
   })
 
   $effect(() => {
@@ -132,6 +145,49 @@
           <option value="required">Require registration challenge</option>
           <option value="disabled">Disable registration challenge</option>
         </select>
+      </div>
+
+      <div class="form-group">
+        <label for="platform-wikidot-db-import">
+          Wikidot database user import override
+        </label>
+        <select
+          id="platform-wikidot-db-import"
+          name="allowWikidotDbImportMode"
+          bind:value={selectedDbImportMode}
+        >
+          <option value="default">Use default (allowed)</option>
+          <option value="allowed">Allow claiming existing Wikidot DB users</option>
+          <option value="denied">Deny claiming existing Wikidot DB users</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="platform-wikidot-live-import">
+          Live Wikidot user import override
+        </label>
+        <select
+          id="platform-wikidot-live-import"
+          name="allowWikidotLiveImportMode"
+          bind:value={selectedLiveImportMode}
+        >
+          <option value="default">Use default (denied)</option>
+          <option value="allowed">Allow live Wikidot user imports</option>
+          <option value="denied">Deny live Wikidot user imports</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="platform-wikidot-live-import-cutoff">
+          Live Wikidot import creation cutoff (RFC3339, optional)
+        </label>
+        <input
+          id="platform-wikidot-live-import-cutoff"
+          name="wikidotLiveImportCutoff"
+          type="text"
+          placeholder="e.g. 2026-01-01T00:00:00Z"
+          bind:value={liveImportCutoff}
+        />
       </div>
 
       <div class="action-row">

@@ -19,12 +19,16 @@
  */
 
 use super::prelude::*;
-use crate::models::session::Model as SessionModel;
+use crate::models::session::{Entity as Session, Model as SessionModel};
+use crate::services::MutationAuthorization;
 use crate::services::authentication::{
     AuthenticateUserOutput, AuthenticationService, LoginOutcome, LoginUser, LoginUserMfa,
     LoginUserOutput, MultiFactorAuthenticateOutput, MultiFactorAuthenticateUser,
 };
 use crate::services::authorization_token::AuthorizationTokenService;
+use crate::services::login_history::{
+    LoginHistoryPage, LoginHistoryService, RecordLoginAttempt,
+};
 use crate::services::mfa::{
     MultiFactorConfigure, MultiFactorDisable, MultiFactorResetOutput,
     MultiFactorSetupOutput, UserMfaCompliance,
@@ -33,6 +37,8 @@ use crate::services::session::{
     CreateSession, GetOtherSessions, GetOtherSessionsOutput, InvalidateOtherSessions,
     RenewSession,
 };
+use crate::types::LoginAttemptOutcome;
+use sea_orm::EntityTrait;
 
 pub async fn auth_login(
     ctx: &ServiceContext<'_>,
@@ -54,12 +60,36 @@ pub async fn auth_login(
 
     let make_error = || Error::new("failed to perform login", ErrorType::Login);
 
+    let attempted_identifier = authenticate.name_or_email.clone();
+    let login_user_agent = user_agent.clone();
     let result =
         AuthenticationService::auth_password(ctx, authenticate, ip_address).await;
     let AuthenticateUserOutput { needs_mfa, user_id } =
         match LoginOutcome::from_result(result) {
             LoginOutcome::Authenticated(output) => output,
-            LoginOutcome::InvalidAuthentication(error) => bail!(error),
+            LoginOutcome::InvalidAuthentication(error) => {
+                let target_user_id =
+                    AuthenticationService::resolve_user_id_for_login_history(
+                        ctx,
+                        &attempted_identifier,
+                    )
+                    .await
+                    .ok()
+                    .flatten();
+                let _ = LoginHistoryService::record(
+                    ctx,
+                    RecordLoginAttempt {
+                        user_id: target_user_id,
+                        attempted_identifier: Some(&attempted_identifier),
+                        outcome: LoginAttemptOutcome::FailedPassword,
+                        session_token: None,
+                        ip_address,
+                        user_agent: &login_user_agent,
+                    },
+                )
+                .await;
+                bail!(error);
+            }
             LoginOutcome::Failed(error) => bail!(error),
         };
 
@@ -75,6 +105,24 @@ pub async fn auth_login(
             ip_address,
             user_agent,
             restricted: !login_complete,
+        },
+    )
+    .await
+    .or_raise(make_error)?;
+
+    LoginHistoryService::record(
+        ctx,
+        RecordLoginAttempt {
+            user_id: Some(user_id),
+            attempted_identifier: Some(&attempted_identifier),
+            outcome: if needs_mfa {
+                LoginAttemptOutcome::MfaRequired
+            } else {
+                LoginAttemptOutcome::Succeeded
+            },
+            session_token: Some(&session_token),
+            ip_address,
+            user_agent: &login_user_agent,
         },
     )
     .await
@@ -198,6 +246,14 @@ pub async fn auth_mfa_verify(
 
     info!("Verifying user's MFA for login");
 
+    let mfa_user_agent = user_agent.clone();
+    let pending_user_id = Session::find_by_id(&session_token)
+        .one(ctx.transaction())
+        .await
+        .ok()
+        .flatten()
+        .map(|session| session.user_id);
+
     let authentication = AuthenticationService::auth_mfa(
         ctx,
         MultiFactorAuthenticateUser {
@@ -210,12 +266,24 @@ pub async fn auth_mfa_verify(
     let user = match authentication {
         MultiFactorAuthenticateOutput::Authenticated(user) => user,
         MultiFactorAuthenticateOutput::Rejected => {
+            let _ = LoginHistoryService::record(
+                ctx,
+                RecordLoginAttempt {
+                    user_id: pending_user_id,
+                    attempted_identifier: None,
+                    outcome: LoginAttemptOutcome::FailedMfa,
+                    session_token: None,
+                    ip_address,
+                    user_agent: &mfa_user_agent,
+                },
+            )
+            .await;
             ctx.commit_expected_authentication_rejection();
             bail!(make_error());
         }
     };
 
-    SessionService::renew_restricted(
+    let renewed_token = SessionService::renew_restricted(
         ctx,
         RenewSession {
             old_session_token: session_token,
@@ -225,7 +293,57 @@ pub async fn auth_mfa_verify(
         },
     )
     .await
-    .or_raise(make_error)
+    .or_raise(make_error)?;
+
+    LoginHistoryService::record(
+        ctx,
+        RecordLoginAttempt {
+            user_id: Some(user.user_id),
+            attempted_identifier: None,
+            outcome: LoginAttemptOutcome::Succeeded,
+            session_token: Some(&renewed_token),
+            ip_address,
+            user_agent: &mfa_user_agent,
+        },
+    )
+    .await
+    .or_raise(make_error)?;
+
+    Ok(renewed_token)
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct LoginHistoryInput {
+    #[serde(default)]
+    user_id: Option<i64>,
+    #[serde(default)]
+    limit: Option<u64>,
+    #[serde(default)]
+    offset: Option<u64>,
+}
+
+pub async fn auth_login_history(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<LoginHistoryPage> {
+    let actor_user_id = ctx.request().user_id().or_raise(|| {
+        Error::new(
+            "viewing login history requires an authenticated user",
+            ErrorType::NotAuthenticated,
+        )
+    })?;
+    let input: LoginHistoryInput = parse!(params);
+    let target_user_id = input.user_id.unwrap_or(actor_user_id);
+    if target_user_id != actor_user_id {
+        MutationAuthorization::require_platform_staff(
+            ctx,
+            "view another user's login history",
+        )?;
+    }
+
+    LoginHistoryService::list_for_user(ctx, target_user_id, input.limit, input.offset)
+        .await
+        .or_raise(|| Error::new("failed to load login history", ErrorType::Request))
 }
 
 pub async fn auth_mfa_setup(

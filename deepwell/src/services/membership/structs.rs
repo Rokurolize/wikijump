@@ -258,3 +258,36 @@ pub enum JoinModuleState {
     Show,
     Hidden,
 }
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct GetMembershipHistory {
+    pub user_id: i64,
+    #[serde(default)]
+    pub site_id: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct MembershipHistoryEntry {
+    pub relation_id: i64,
+    pub site_id: i64,
+    pub site_slug: String,
+    pub site_name: String,
+    pub user_id: i64,
+    pub accepted: crate::services::relation::SiteMemberAccepted,
+    pub admitted_by_user_id: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub joined_at: time::OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub ended_at: Option<time::OffsetDateTime>,
+    pub ended_by_user_id: Option<i64>,
+    pub ended_kind: Option<crate::services::relation::SiteMemberRemovalKind>,
+    pub ended_reason: Option<String>,
+    pub is_active: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct MembershipHistoryView {
+    pub user_id: i64,
+    pub site_id: Option<i64>,
+    pub entries: Vec<MembershipHistoryEntry>,
+}

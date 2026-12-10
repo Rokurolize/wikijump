@@ -384,6 +384,11 @@ allow-registration = true
 # Set to 0 to disable.
 refill-name-change-days = 90
 
+# Forced cooldown (in days) between username changes once initial name change
+# tokens have been spent, allowing unlimited lifetime name changes without
+# rapid spamming. Set to 0 to disable cooldown-based renames.
+name-change-cooldown-days = 60
+
 [email]
 
 # Whether to use a mocked version of MailCheck, for testing.

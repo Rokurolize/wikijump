@@ -170,7 +170,7 @@ async fn user_view_resolves_only_active_imported_slugs_without_changing_local_lo
             "locales": ["en"],
         }),
     );
-    let GetUserViewOutput::UserFound { user } = imported_by_id else {
+    let GetUserViewOutput::UserFound { user, .. } = imported_by_id else {
         panic!("active imported numeric ID should remain found");
     };
     assert!(user.is_wikidot());
@@ -218,7 +218,7 @@ async fn user_view_resolves_only_active_imported_slugs_without_changing_local_lo
             "locales": ["en"],
         }),
     );
-    let GetUserViewOutput::UserFound { user } = local else {
+    let GetUserViewOutput::UserFound { user, .. } = local else {
         panic!("seeded local user should remain found");
     };
     assert!(user.is_wikijump());
@@ -234,7 +234,7 @@ async fn user_view_resolves_only_active_imported_slugs_without_changing_local_lo
             "locales": ["en"],
         }),
     );
-    let GetUserViewOutput::UserFound { user } = local_by_id else {
+    let GetUserViewOutput::UserFound { user, .. } = local_by_id else {
         panic!("seeded local numeric ID should remain found");
     };
     assert!(user.is_wikijump());
