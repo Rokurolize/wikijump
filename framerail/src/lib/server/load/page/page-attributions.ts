@@ -22,8 +22,8 @@ export function pageAttributionUserInfo(
         user.karma <= 5
           ? user.karma
           : 0,
-      "user-avatar-data": `http://www.wikidot.com/avatar.php?userid=${user.user_id}&amp;size=small`,
-      "user-profile-url": `http://www.wikidot.com/user:info/${user.slug}`
+      "user-avatar-data": `https://www.wikidot.com/avatar.php?userid=${user.user_id}&amp;size=small`,
+      "user-profile-url": `https://www.wikidot.com/user:info/${user.slug}`
     }
   }
 

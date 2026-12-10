@@ -11,6 +11,12 @@ Remember, 'git add -p' is your friend!
 
 {%- macro render_preferred_domain(site_id, site_slug, domain, www_redirect) %}
 {{ domain }} {
+	{%- if on_demand_tls_ask.is_some() && !local %}
+	tls {
+		on_demand
+		import edge_tls_settings
+	}
+	{%- endif %}
 	import strip_headers
 
 	vars {
@@ -66,7 +72,21 @@ www.{{ domain }} {
 	local_certs
 	skip_install_trust
 	{%- endif %}
+	{%- if let Some(email) = acme_email %}
+	email {{ email }}
+	{%- endif %}
+	{%- if let Some(ask_url) = on_demand_tls_ask %}
+	on_demand_tls {
+		ask {{ ask_url }}
+	}
+	{%- endif %}
 }
+{%- if https_only %}
+
+http:// {
+	redir https://{host}{{ public_port_suffix }}{uri} permanent
+}
+{%- endif %}
 
 # Common segments
 
@@ -128,6 +148,9 @@ deploy{{ files_domain }} {
 	# Special routes
 	respond /-/health-check/caddy ✅ 200
 	respond /-/teapot             🫖 418
+	{%- if https_only %}
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	{%- endif %}
 
 	# The anonymous, read-only ListPages endpoint accepts Wikidot form posts that carry no browser Origin header, so the gateway supplies the canonical Origin only in that case. A browser always sends Origin on a cross-site POST, so it is forwarded unchanged and SvelteKit's origin check still rejects it (issue #2497).
 	@ajax_module_no_origin {
@@ -222,6 +245,9 @@ deploy{{ files_domain }} {
 	# Special routes
 	respond /-/health-check/caddy ✅ 200
 	respond /-/teapot             🫖 418
+	{%- if https_only %}
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	{%- endif %}
 
 	# Enable default compression settings
 	encode

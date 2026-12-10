@@ -93,7 +93,7 @@ export const WIKIDOT_INTERWIKI_BRANCHES: WikidotInterwikiCommunities = Object.fr
     pl: Object.freeze({
       label: "Polski",
       heading: "W innych językach",
-      url: "http://scp-pl.wikidot.com/"
+      url: "https://scp-pl.wikidot.com/"
     }),
     ptbr: Object.freeze({
       label: "Português",
@@ -108,7 +108,7 @@ export const WIKIDOT_INTERWIKI_BRANCHES: WikidotInterwikiCommunities = Object.fr
     es: Object.freeze({
       label: "Español",
       heading: "En otros idiomas",
-      url: "http://lafundacionscp.wikidot.com/"
+      url: "https://lafundacionscp.wikidot.com/"
     }),
     th: Object.freeze({
       label: "ภาษาไทย",

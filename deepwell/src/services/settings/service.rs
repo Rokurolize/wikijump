@@ -22,7 +22,8 @@ use super::structs::{
     ForumStructureSettings, GoogleAnalyticsSettings, MembershipSettings, NavigationPage,
     NavigationPageHtml, NavigationPageSlugs, NavigationPageWikitext,
     PageDiscussionSettings, PageRatingPermission, PageRatingSettings, PageRatingType,
-    PageRatingVisibility, SiteSettings, ThemeSetting, ToolbarSettings,
+    PageRatingVisibility, SiteEmbeddedJsSettings, SiteSettings, ThemeSetting,
+    ToolbarSettings, compute_script_csp_sha256,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::license::WikidotLicense;
@@ -95,6 +96,18 @@ impl SettingsService {
             exclude_banned_user_votes: site.exclude_banned_user_votes,
             exclude_departed_user_votes: site.exclude_departed_user_votes,
             nice_score_easter_egg: site.nice_score_easter_egg,
+            custom_js: SiteEmbeddedJsSettings {
+                enabled: site.custom_js_enabled,
+                csp_sha256: if site.custom_js_enabled {
+                    site.custom_js
+                        .as_deref()
+                        .filter(|script| !script.trim().is_empty())
+                        .map(compute_script_csp_sha256)
+                } else {
+                    None
+                },
+                script: site.custom_js.clone(),
+            },
         }
     }
 

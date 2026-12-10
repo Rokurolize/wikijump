@@ -172,6 +172,9 @@ fn single_upstream_proxies_do_not_eject_their_only_backend() {
             deploy_host: None,
             framerail_host: cow!(FRAMERAIL_HOST),
             wws_host: cow!(WWS_HOST),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
         &sites,
     )
@@ -233,6 +236,9 @@ fn generated_caddyfile_routes_exact_default_code_path_to_files_domain() {
             deploy_host: None,
             framerail_host: cow!("framerail:3393"),
             wws_host: cow!("wws:3466"),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
         &sites,
     )
@@ -275,6 +281,9 @@ fn redirects_stay_on_the_configured_public_https_port() {
             deploy_host: Some(cow!("komodo:9120")),
             framerail_host: cow!("framerail:3393"),
             wws_host: cow!("wws:3466"),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
         &sites,
     )
@@ -320,6 +329,9 @@ fn generated_caddyfiles_do_not_use_unsupported_push_directive() {
             deploy_host: None,
             framerail_host: cow!("framerail:3393"),
             wws_host: cow!("wws:3466"),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
         &sites,
     )
@@ -467,6 +479,9 @@ UNIT TEST INFO:
             deploy_host: Some(cow!(DEPLOY_HOST)),
             framerail_host: cow!(FRAMERAIL_HOST),
             wws_host: cow!(WWS_HOST),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
     );
 
@@ -483,6 +498,9 @@ UNIT TEST INFO:
             deploy_host: None,
             framerail_host: cow!(FRAMERAIL_HOST),
             wws_host: cow!(WWS_HOST),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
     );
 
@@ -499,6 +517,9 @@ UNIT TEST INFO:
             deploy_host: None,
             framerail_host: cow!(FRAMERAIL_HOST),
             wws_host: cow!(WWS_HOST),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
     );
 
@@ -515,6 +536,9 @@ UNIT TEST INFO:
             deploy_host: Some(cow!("komodo_host")),
             framerail_host: cow!("web_proxy_host"),
             wws_host: cow!("wws_proxy_host"),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
     );
 
@@ -531,6 +555,9 @@ UNIT TEST INFO:
             deploy_host: Some(cow!(DEPLOY_HOST)),
             framerail_host: cow!(FRAMERAIL_HOST),
             wws_host: cow!(WWS_HOST),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
     );
 
@@ -547,6 +574,9 @@ UNIT TEST INFO:
             deploy_host: None,
             framerail_host: cow!(FRAMERAIL_HOST),
             wws_host: cow!(WWS_HOST),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
     );
 
@@ -563,6 +593,9 @@ UNIT TEST INFO:
             deploy_host: None,
             framerail_host: cow!(FRAMERAIL_HOST),
             wws_host: cow!(WWS_HOST),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         },
     );
 
@@ -586,6 +619,9 @@ fn caddyfile_options_debug_redacts_wildcard_cert() {
         deploy_host: Some(cow!("localhost:9120")),
         framerail_host: cow!("framerail:3393"),
         wws_host: cow!("wws:3466"),
+        https_only: false,
+        acme_email: None,
+        on_demand_tls_ask: None,
     };
 
     let debug = format!("{options:#?}");
@@ -689,6 +725,9 @@ fn test_options() -> CaddyfileOptions<'static> {
         deploy_host: None,
         framerail_host: cow!("framerail:3393"),
         wws_host: cow!("wws:3466"),
+        https_only: false,
+        acme_email: None,
+        on_demand_tls_ask: None,
     }
 }
 
@@ -868,4 +907,59 @@ fn missing_preferred_domain_falls_back_to_canonical() {
         generate(&config, &test_options(), &without),
         "missing preferred domain must fall back to the canonical domain",
     );
+}
+
+#[test]
+fn https_only_enforces_http_redirect_and_hsts() {
+    let config = build_config("wikijump.test", "wjfiles.test");
+    let data = SiteData {
+        sites: vec![(1, str!("foo"), None)],
+        domains: hashmap! {
+            1 => SiteDomainData::default(),
+        },
+    };
+    let mut options = test_options();
+    options.https_only = true;
+
+    let rendered = generate(&config, &options, &data);
+    assert!(
+        rendered.contains("http:// {\n\tredir https://{host}{uri} permanent\n}"),
+        "expected HTTP-to-HTTPS permanent redirect block in Caddyfile:\n{rendered}",
+    );
+    assert!(
+        rendered.contains(
+            r#"header Strict-Transport-Security "max-age=31536000; includeSubDomains""#
+        ),
+        "expected HSTS header in HTTPS-only Caddyfile:\n{rendered}",
+    );
+}
+
+#[test]
+fn on_demand_tls_configures_acme_and_custom_domains() {
+    let config = build_config("wikijump.test", "wjfiles.test");
+    let data = SiteData {
+        sites: vec![(1, str!("scp-wiki"), Some(str!("scpwiki.com")))],
+        domains: hashmap! {
+            1 => SiteDomainData {
+                aliases: vec![],
+                custom_domains: vec![CustomDomainData {
+                    domain: str!("scpwiki.com"),
+                    www_redirect: true,
+                }],
+            },
+        },
+    };
+    let mut options = test_options();
+    options.local = false;
+    options.acme_email = Some(cow!("ops@wikijump.com"));
+    options.on_demand_tls_ask = Some(cow!("http://deepwell:2747/tls-check"));
+
+    let rendered = generate(&config, &options, &data);
+    assert!(rendered.contains("email ops@wikijump.com"));
+    assert!(
+        rendered.contains("on_demand_tls {\n\t\task http://deepwell:2747/tls-check\n\t}")
+    );
+    assert!(rendered.contains(
+        "scpwiki.com {\n\ttls {\n\t\ton_demand\n\t\timport edge_tls_settings\n\t}"
+    ));
 }

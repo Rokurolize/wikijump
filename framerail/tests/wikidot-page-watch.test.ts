@@ -12,7 +12,7 @@ test("renders authenticated sandbox site watch text", () => {
     {
       label: "Stop watching site sandbox-for-codex.wikidot.com",
       helpLabel: "?",
-      helpHref: "http://www.wikidot.com/faq:watching"
+      helpHref: "https://www.wikidot.com/faq:watching"
     }
   )
 })
@@ -37,7 +37,7 @@ test("renders authenticated Japanese site watch text", () => {
     {
       label: "このサイトのウォッチングを終了",
       helpLabel: "?",
-      helpHref: "http://www.wikidot.com/faq:watching"
+      helpHref: "https://www.wikidot.com/faq:watching"
     }
   )
 })
@@ -51,7 +51,7 @@ test("renders authenticated generic site watch text for other imported source si
     {
       label: "Stop watching site scp-wiki.wikidot.com",
       helpLabel: "?",
-      helpHref: "http://www.wikidot.com/faq:watching"
+      helpHref: "https://www.wikidot.com/faq:watching"
     }
   )
 })

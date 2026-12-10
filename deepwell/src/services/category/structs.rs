@@ -56,4 +56,5 @@ pub struct UpdateCategoryBody {
     pub per_page_discussion: Maybe<Option<bool>>,
     pub theme: Maybe<ThemeSetting>,
     pub autonumber_enabled: Maybe<bool>,
+    pub is_theme_category: Maybe<bool>,
 }

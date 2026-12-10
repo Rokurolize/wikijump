@@ -97,6 +97,7 @@ pub mod all {
     pub use super::tag::*;
     pub use super::text::*;
     pub use super::text_block::*;
+    pub use super::theme_page::*;
     pub use super::user::*;
     pub use super::user_bot::*;
     pub use super::user_contact::*;
@@ -165,6 +166,7 @@ pub mod slug_rule;
 pub mod tag;
 pub mod text;
 pub mod text_block;
+pub mod theme_page;
 pub mod user;
 pub mod user_bot;
 pub mod user_contact;

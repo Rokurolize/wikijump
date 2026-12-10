@@ -15,8 +15,13 @@
 	skip_install_trust
 }
 
-# Display fallback error
+# Redirect all plaintext HTTP traffic to HTTPS
 http:// {
+	redir https://{host}:18443{uri} permanent
+}
+
+# Display fallback error
+https:// {
 	respond 502 {
 		body <<EOF
 		ERROR XF-1005

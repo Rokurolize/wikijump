@@ -192,7 +192,7 @@ impl User {
                     user_name: Cow::Owned(name),
                     user_karma: karma,
                     user_avatar_data: Cow::Owned(format!(
-                        "http://www.wikidot.com/avatar.php?userid={user_id}&amp;size=small"
+                        "https://www.wikidot.com/avatar.php?userid={user_id}&amp;size=small"
                     )),
                     user_profile_url: Cow::Owned(format!(
                         "https://www.wikidot.com/user:info/{slug}"
@@ -690,7 +690,7 @@ fn imported_wikidot_profile_url_is_https() {
     );
     assert_eq!(
         wikidot.user_avatar_data.as_ref(),
-        "http://www.wikidot.com/avatar.php?userid=169306&amp;size=small",
+        "https://www.wikidot.com/avatar.php?userid=169306&amp;size=small",
     );
 
     let local = User::Wikijump(Box::new(output_test_user()))

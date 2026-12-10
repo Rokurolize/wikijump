@@ -390,6 +390,8 @@ impl SiteService {
             exclude_banned_user_votes: Set(false),
             exclude_departed_user_votes: Set(false),
             nice_score_easter_egg: Set(false),
+            custom_js_enabled: Set(false),
+            custom_js: Set(None),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -940,6 +942,18 @@ impl SiteService {
                 previous_fields.enable_data_forms = Maybe::Set(site.enable_data_forms);
                 changed_fields.enable_data_forms = Maybe::Set(value);
             }
+            if let Maybe::Set(value) = input.custom_js_enabled {
+                previous_fields.custom_js_enabled = Maybe::Set(site.custom_js_enabled);
+                changed_fields.custom_js_enabled = Maybe::Set(value);
+            }
+            if let Maybe::Set(ref value) = input.custom_js {
+                if let Some(script) = value.as_deref() {
+                    crate::services::settings::validate_site_custom_js(script)
+                        .or_raise(make_error)?;
+                }
+                previous_fields.custom_js = Maybe::Set(site.custom_js.as_deref());
+                changed_fields.custom_js = Maybe::Set(value.as_deref());
+            }
 
             if let Maybe::Set(value) = input.mailto_enabled {
                 previous_fields.mailto_enabled = Maybe::Set(site.mailto_enabled);
@@ -1223,6 +1237,12 @@ impl SiteService {
         }
         if let Maybe::Set(enable_data_forms) = input.enable_data_forms {
             model.enable_data_forms = Set(enable_data_forms);
+        }
+        if let Maybe::Set(custom_js_enabled) = input.custom_js_enabled {
+            model.custom_js_enabled = Set(custom_js_enabled);
+        }
+        if let Maybe::Set(custom_js) = input.custom_js {
+            model.custom_js = Set(custom_js);
         }
 
         if let Maybe::Set(mailto_enabled) = input.mailto_enabled {

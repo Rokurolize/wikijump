@@ -76,6 +76,9 @@ pub struct Model {
     pub exclude_banned_user_votes: bool,
     pub exclude_departed_user_votes: bool,
     pub nice_score_easter_egg: bool,
+    pub custom_js_enabled: bool,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub custom_js: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,

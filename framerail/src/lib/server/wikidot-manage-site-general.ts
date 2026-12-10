@@ -82,7 +82,7 @@ ${languageOptions}
 </select>
 
             <span class="help-block">
-                Missing your language? Translation incomplete?<br/>                     Help us <a href="http://translate.wikidot.com">translate Wikidot!</a>            </span>
+                Missing your language? Translation incomplete?<br/>                     Help us <a href="https://translate.wikidot.com">translate Wikidot!</a>            </span>
 		</div>
 	</div>
 ${"\t"}
@@ -112,7 +112,7 @@ ${"\t"}
 								<div id="sm-general-start-list" class="autocomplete-list"></div>
 							</div>
 							<div class="sub">
-								Which page will be displayed when people just type http://${slug}.wikidot.com?							</div>
+								Which page will be displayed when people just type https://${slug}.wikidot.com?							</div>
 						</div>
 					</div>
 ${"\t\t\t\t  \t"}

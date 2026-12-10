@@ -24,3 +24,17 @@ pub struct CreateCustomDomain {
     pub site_id: i64,
     pub www_redirect: bool,
 }
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct CustomDomainTlsEntry {
+    pub site_id: i64,
+    pub domain: String,
+    pub www_redirect: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct DomainTlsCheckResult {
+    pub domain: String,
+    pub authorized: bool,
+    pub reason: &'static str,
+}

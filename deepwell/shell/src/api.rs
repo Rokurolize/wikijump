@@ -517,6 +517,20 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("domains", platform_domains);
     register!("caddyfile", generate_caddyfile);
     register!("caddyfile_version", caddyfile_version);
+    register!("domain_tls_check", domain_tls_check);
+    register!("custom_domains_list", custom_domains_list);
+
+    // Wikijump API v1 metadata and teapot
+    register!("api_info", api_info);
+    register!("teapot", teapot);
+
+    // Base theme pages
+    register!("theme_page_get", theme_page_get);
+    register!("theme_page_list", theme_page_list);
+    register!("theme_page_upsert", theme_page_upsert);
+    register!("theme_page_delete", theme_page_delete);
+    register!("page_set_base_theme", page_set_base_theme);
+    register!("theme_page_export_iftags", theme_page_export_iftags);
 
     // Web server
     register!("preload_view", preload_view);

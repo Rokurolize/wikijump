@@ -42,6 +42,7 @@ pub struct Model {
     pub theme_custom_css: Option<String>,
     pub autonumber_enabled: bool,
     pub autonumber_next: i64,
+    pub is_theme_category: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

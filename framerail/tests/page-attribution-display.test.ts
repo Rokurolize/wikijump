@@ -194,8 +194,8 @@ test("page attribution user info follows public identity rules", () => {
       "user-slug": "imported-author",
       "user-name": "Imported Author",
       "user-karma": 3,
-      "user-avatar-data": "http://www.wikidot.com/avatar.php?userid=456&amp;size=small",
-      "user-profile-url": "http://www.wikidot.com/user:info/imported-author"
+      "user-avatar-data": "https://www.wikidot.com/avatar.php?userid=456&amp;size=small",
+      "user-profile-url": "https://www.wikidot.com/user:info/imported-author"
     }
   )
 })

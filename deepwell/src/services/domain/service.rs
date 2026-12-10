@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::structs::CreateCustomDomain;
+use super::structs::{CreateCustomDomain, CustomDomainTlsEntry, DomainTlsCheckResult};
 use crate::config::Config;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::site::{self, Entity as Site, Model as SiteModel};
@@ -26,6 +26,7 @@ use crate::models::site_domain::{self, Entity as SiteDomain, Model as SiteDomain
 use crate::services::ServiceContext;
 use crate::utils::now;
 use redis::AsyncCommands;
+use sea_orm::QueryOrder;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DeleteResult, EntityTrait, JoinType, QueryFilter,
     QuerySelect, RelationTrait, Set,
@@ -96,6 +97,74 @@ impl DomainService {
             .await
             .or_raise(make_error)?;
         Ok(())
+    }
+
+    pub async fn list_all_custom_domains(
+        ctx: &ServiceContext<'_>,
+    ) -> Result<Vec<CustomDomainTlsEntry>> {
+        let txn = ctx.transaction();
+        let rows = SiteDomain::find()
+            .order_by_asc(site_domain::Column::Domain)
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to list custom domains for certificate provisioning",
+                    ErrorType::CustomDomain,
+                )
+            })?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| CustomDomainTlsEntry {
+                site_id: row.site_id,
+                domain: row.domain,
+                www_redirect: row.www_redirect,
+            })
+            .collect())
+    }
+
+    pub async fn check_domain_for_tls(
+        ctx: &ServiceContext<'_>,
+        raw_domain: &str,
+    ) -> Result<DomainTlsCheckResult> {
+        let domain = canonicalize_domain(raw_domain.trim());
+        if validate_domain(&domain).is_err() {
+            return Ok(DomainTlsCheckResult {
+                domain,
+                authorized: false,
+                reason: "invalid_domain",
+            });
+        }
+
+        let config = ctx.config();
+        let custom_domains = Self::list_all_custom_domains(ctx).await?;
+        let site_slugs: Vec<String> = Site::find()
+            .select_only()
+            .column(site::Column::Slug)
+            .filter(site::Column::DeletedAt.is_null())
+            .into_tuple()
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load site slugs for TLS authorization check",
+                    ErrorType::CustomDomain,
+                )
+            })?;
+
+        let (authorized, reason) = evaluate_tls_domain_authorization(
+            config,
+            &domain,
+            &site_slugs,
+            &custom_domains,
+        );
+
+        Ok(DomainTlsCheckResult {
+            domain,
+            authorized,
+            reason,
+        })
     }
 
     pub async fn invalidate_site_domain_cache(
@@ -388,6 +457,37 @@ fn is_platform_domain(config: &Config, domain: &str) -> bool {
         || domain.ends_with(&config.files_domain)
 }
 
+pub fn evaluate_tls_domain_authorization(
+    config: &Config,
+    canonical_domain: &str,
+    site_slugs: &[String],
+    custom_domains: &[CustomDomainTlsEntry],
+) -> (bool, &'static str) {
+    if canonical_domain.is_empty() || validate_domain(canonical_domain).is_err() {
+        return (false, "invalid_domain");
+    }
+
+    for entry in custom_domains {
+        let entry_domain = canonicalize_domain(&entry.domain);
+        if canonical_domain == entry_domain {
+            return (true, "custom_domain");
+        }
+        if entry.www_redirect && canonical_domain == format!("www.{entry_domain}") {
+            return (true, "custom_domain_www");
+        }
+    }
+
+    for slug in site_slugs {
+        let main_host = format!("{slug}{}", config.main_domain);
+        if canonical_domain == main_host || canonical_domain == format!("www.{main_host}")
+        {
+            return (true, "canonical_site_domain");
+        }
+    }
+
+    (false, "unregistered_domain")
+}
+
 fn validate_domain(domain: &str) -> Result<()> {
     const PUNYCODE_PREFIX: &str = "xn--";
     const DOMAIN_MAX_BYTES: usize = 253;
@@ -488,4 +588,82 @@ fn test_validate_domain() {
     test_ok!("xn--eckwd4c7cu47r2wf.co.jp");
     test_err!("MajiでKoiする5秒前.co.jp");
     test_ok!("xn--MajiKoi5-783gue6qz075azm5e.co.jp");
+}
+
+#[test]
+fn test_evaluate_tls_domain_authorization() {
+    let mut config = Config::integration_testing();
+    config.main_domain = str!(".wikijump.com");
+    config.main_domain_no_dot = str!("wikijump.com");
+    config.files_domain = str!(".wjfiles.com");
+    config.files_domain_no_dot = str!("wjfiles.com");
+
+    let site_slugs = vec![str!("scp-wiki"), str!("wanderers-library")];
+    let custom_domains = vec![
+        CustomDomainTlsEntry {
+            site_id: 1,
+            domain: str!("scpwiki.com"),
+            www_redirect: true,
+        },
+        CustomDomainTlsEntry {
+            site_id: 2,
+            domain: str!("wandererslibrary.com"),
+            www_redirect: false,
+        },
+    ];
+
+    assert_eq!(
+        evaluate_tls_domain_authorization(
+            &config,
+            "scpwiki.com",
+            &site_slugs,
+            &custom_domains
+        ),
+        (true, "custom_domain")
+    );
+    assert_eq!(
+        evaluate_tls_domain_authorization(
+            &config,
+            "www.scpwiki.com",
+            &site_slugs,
+            &custom_domains
+        ),
+        (true, "custom_domain_www")
+    );
+    assert_eq!(
+        evaluate_tls_domain_authorization(
+            &config,
+            "www.wandererslibrary.com",
+            &site_slugs,
+            &custom_domains
+        ),
+        (false, "unregistered_domain")
+    );
+    assert_eq!(
+        evaluate_tls_domain_authorization(
+            &config,
+            "scp-wiki.wikijump.com",
+            &site_slugs,
+            &custom_domains
+        ),
+        (true, "canonical_site_domain")
+    );
+    assert_eq!(
+        evaluate_tls_domain_authorization(
+            &config,
+            "evil.example",
+            &site_slugs,
+            &custom_domains
+        ),
+        (false, "unregistered_domain")
+    );
+    assert_eq!(
+        evaluate_tls_domain_authorization(
+            &config,
+            "bad domain!",
+            &site_slugs,
+            &custom_domains
+        ),
+        (false, "invalid_domain")
+    );
 }

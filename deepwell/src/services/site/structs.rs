@@ -257,5 +257,7 @@ pub struct UpdateSiteBody {
     pub exclude_banned_user_votes: Maybe<bool>,
     pub exclude_departed_user_votes: Maybe<bool>,
     pub nice_score_easter_egg: Maybe<bool>,
+    pub custom_js_enabled: Maybe<bool>,
+    pub custom_js: Maybe<Option<String>>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

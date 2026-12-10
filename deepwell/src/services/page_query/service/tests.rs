@@ -37,6 +37,7 @@ fn ordering_page(page_id: i64, slug: &str) -> page::Model {
         license: None,
         license_other: None,
         bot_access: None,
+        base_theme_page_id: None,
     }
 }
 

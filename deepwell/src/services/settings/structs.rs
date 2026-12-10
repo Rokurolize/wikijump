@@ -20,6 +20,41 @@
 
 use crate::error::prelude::{Error, ErrorType, Result};
 use crate::types::{AccessPolicy, Maybe};
+use sha2::{Digest, Sha256};
+
+pub const MAX_SITE_CUSTOM_JS_BYTES: usize = 64 * 1024;
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct SiteEmbeddedJsSettings {
+    pub enabled: bool,
+    pub script: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csp_sha256: Option<String>,
+}
+
+pub fn validate_site_custom_js(script: &str) -> Result<()> {
+    if script.len() > MAX_SITE_CUSTOM_JS_BYTES {
+        bail!(Error::new(
+            format!(
+                "site custom JavaScript exceeds maximum allowed size of {} bytes",
+                MAX_SITE_CUSTOM_JS_BYTES
+            ),
+            ErrorType::BadRequest,
+        ));
+    }
+    if script.to_ascii_lowercase().contains("</script") {
+        bail!(Error::new(
+            "site custom JavaScript must not contain closing </script tags",
+            ErrorType::BadRequest,
+        ));
+    }
+    Ok(())
+}
+
+pub fn compute_script_csp_sha256(script: &str) -> String {
+    let digest = Sha256::digest(script.as_bytes());
+    format!("'sha256-{}'", data_encoding::BASE64.encode(&digest))
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct GoogleAnalyticsSettings {
@@ -155,6 +190,8 @@ pub struct SiteSettings {
     pub exclude_departed_user_votes: bool,
     #[serde(default)]
     pub nice_score_easter_egg: bool,
+    #[serde(default)]
+    pub custom_js: SiteEmbeddedJsSettings,
 }
 
 const fn default_true() -> bool {
@@ -191,6 +228,7 @@ impl Default for SiteSettings {
             exclude_banned_user_votes: false,
             exclude_departed_user_votes: false,
             nice_score_easter_egg: false,
+            custom_js: SiteEmbeddedJsSettings::default(),
         }
     }
 }
@@ -515,8 +553,22 @@ mod tests {
                 exclude_banned_user_votes: false,
                 exclude_departed_user_votes: false,
                 nice_score_easter_egg: false,
+                custom_js: SiteEmbeddedJsSettings::default(),
             }
         );
+    }
+
+    #[test]
+    fn site_custom_js_validation_and_csp_hash() {
+        assert!(validate_site_custom_js("console.log('staff badge');").is_ok());
+        assert!(validate_site_custom_js("alert(1)</script><script>").is_err());
+        assert!(
+            validate_site_custom_js(&"x".repeat(MAX_SITE_CUSTOM_JS_BYTES + 1)).is_err()
+        );
+
+        let hash = compute_script_csp_sha256("console.log('hi');");
+        assert!(hash.starts_with("'sha256-"));
+        assert!(hash.ends_with('\''));
     }
 
     #[test]

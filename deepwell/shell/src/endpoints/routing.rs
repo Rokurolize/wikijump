@@ -20,6 +20,7 @@
 
 use super::prelude::*;
 use crate::services::caddy::CaddyfileOptions;
+use crate::services::domain::{CustomDomainTlsEntry, DomainTlsCheckResult};
 
 #[derive(Serialize, Debug, Clone)]
 pub struct Domains {
@@ -67,4 +68,24 @@ pub async fn caddyfile_version(
             ErrorType::Caddyfile,
         )
     })
+}
+
+#[derive(Deserialize, Debug)]
+struct DomainTlsCheckParams {
+    domain: String,
+}
+
+pub async fn domain_tls_check(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<DomainTlsCheckResult> {
+    let DomainTlsCheckParams { domain } = parse!(params, CustomDomain);
+    DomainService::check_domain_for_tls(ctx, &domain).await
+}
+
+pub async fn custom_domains_list(
+    ctx: &ServiceContext<'_>,
+    _params: Params<'static>,
+) -> Result<Vec<CustomDomainTlsEntry>> {
+    DomainService::list_all_custom_domains(ctx).await
 }

@@ -149,6 +149,8 @@ mod tests {
             require_deletion_message: false,
             restrict_new_category_creation: false,
             forum_collapsible_word_limit: None,
+            custom_js_enabled: false,
+            custom_js: None,
             membership_password_hash: None,
             membership_application_passcode: None,
             membership_application_decline_message: None,

@@ -54,3 +54,46 @@ pub async fn ping(
 
     Ok("Pong!")
 }
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct ApiInfoResponse {
+    pub version: &'static str,
+    pub protocol: &'static str,
+    pub capabilities: &'static [&'static str],
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct TeapotResponse {
+    pub status: u16,
+    pub message: &'static str,
+}
+
+pub async fn api_info(
+    _ctx: &ServiceContext<'_>,
+    _params: Params<'static>,
+) -> Result<ApiInfoResponse> {
+    Ok(ApiInfoResponse {
+        version: "1.0.0",
+        protocol: "jsonrpc-2.0",
+        capabilities: &[
+            "pages",
+            "users",
+            "sites",
+            "forums",
+            "forum_post_source",
+            "themes",
+            "custom_domains_tls",
+            "teapot",
+        ],
+    })
+}
+
+pub async fn teapot(
+    _ctx: &ServiceContext<'_>,
+    _params: Params<'static>,
+) -> Result<TeapotResponse> {
+    Ok(TeapotResponse {
+        status: 418,
+        message: "I'm a teapot",
+    })
+}

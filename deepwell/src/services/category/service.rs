@@ -386,6 +386,10 @@ impl CategoryService {
                 Maybe::Set(_) => Maybe::Set(category.autonumber_enabled),
                 Maybe::Unset => Maybe::Unset,
             },
+            is_theme_category: match &input.is_theme_category {
+                Maybe::Set(_) => Maybe::Set(category.is_theme_category),
+                Maybe::Unset => Maybe::Unset,
+            },
         };
         let theme_storage = input.theme.to_option().map(|theme| theme.to_storage());
         let changed_fields = PageCategoryFields {
@@ -433,6 +437,7 @@ impl CategoryService {
                 .as_ref()
                 .map_or(Maybe::Unset, |theme| Maybe::Set(theme.custom_css)),
             autonumber_enabled: input.autonumber_enabled.clone(),
+            is_theme_category: input.is_theme_category.clone(),
         };
 
         AuditService::log(
@@ -491,6 +496,9 @@ impl CategoryService {
         }
         if let Maybe::Set(autonumber_enabled) = input.autonumber_enabled {
             model.autonumber_enabled = Set(autonumber_enabled);
+        }
+        if let Maybe::Set(is_theme_category) = input.is_theme_category {
+            model.is_theme_category = Set(is_theme_category);
         }
         model.settings_revision = Set(next_settings_revision);
         model.updated_at = Set(Some(now()));
