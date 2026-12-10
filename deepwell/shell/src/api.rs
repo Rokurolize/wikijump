@@ -760,6 +760,43 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_hold_get", page_hold_get);
     register!("page_hold_get_history", page_hold_get_history);
 
+    // Multi-part pages
+    register!("page_part_list", page_part_list);
+    register!("page_part_get", page_part_get);
+    register!("page_part_create", page_part_create);
+    register!("page_part_update", page_part_update);
+    register!("page_part_delete", page_part_delete);
+    register!("page_part_reorder", page_part_reorder);
+
+    // Mass page & tag operations
+    register!("mass_tag_preview", mass_tag_preview);
+    register!("mass_tag_apply", mass_tag_apply);
+    register!("page_mass_rename_preview", page_mass_rename_preview);
+    register!("page_mass_rename_apply", page_mass_rename_apply);
+
+    // Site families
+    register!("site_family_create", site_family_create);
+    register!("site_family_get", site_family_get);
+    register!("site_family_get_for_site", site_family_get_for_site);
+    register!("site_family_update", site_family_update);
+    register!("site_family_delete", site_family_delete);
+    register!("site_family_add_member", site_family_add_member);
+    register!(
+        "site_family_update_member_role",
+        site_family_update_member_role
+    );
+    register!("site_family_remove_member", site_family_remove_member);
+    register!(
+        "site_family_find_site_by_role",
+        site_family_find_site_by_role
+    );
+
+    // Confusable slug detection & quarantine
+    register!("slug_confusable_check", slug_confusable_check);
+    register!("slug_quarantine_list", slug_quarantine_list);
+    register!("slug_quarantine_approve", slug_quarantine_approve);
+    register!("slug_quarantine_reject", slug_quarantine_reject);
+
     // Page attributions
     register!("page_attribution_get_page", page_attribution_get_page);
     register!("page_attribution_update", page_attribution_update);
