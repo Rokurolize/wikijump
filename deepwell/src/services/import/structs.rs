@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::services::relation::PageAttributionKind;
 use crate::types::{License, PageRevisionType};
 use ftml::data::KarmaLevel;
 use std::net::IpAddr;
@@ -335,5 +336,29 @@ pub struct ImportPageMetaTagsOutput {
     pub site_id: i64,
     pub page_id: i64,
     pub stored: usize,
+    pub removed: usize,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportPageAttribution {
+    pub user_id: i64,
+    pub attribution_type: PageAttributionKind,
+    pub attribution_date: Date,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct ImportPageAttributions {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub attributions: Vec<ImportPageAttribution>,
+    pub importing_user_id: Option<i64>,
+}
+
+#[derive(Serialize, Debug, Copy, Clone, PartialEq, Eq)]
+pub struct ImportPageAttributionsOutput {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub stored: usize,
+    pub unchanged: usize,
     pub removed: usize,
 }

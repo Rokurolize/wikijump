@@ -53,6 +53,7 @@ use crate::services::page_query::{
     TagCondition,
 };
 use crate::services::render::UrlArguments;
+use crate::services::render::include_mode::IncludeMode;
 use crate::services::render::service::IncludeExpansionOptions;
 use crate::services::score::ScoreValue;
 use ftml::data::PageInfo;
@@ -683,6 +684,7 @@ pub(in crate::services::render) async fn expand_list_pages_generated_includes(
             omit_iftags_branches: page_preview,
             budget: *include_budget,
             render_cost_budget: render_cost_budget.clone(),
+            include_mode: IncludeMode::All,
         },
     )
     .await?;

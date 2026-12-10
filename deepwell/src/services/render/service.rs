@@ -115,6 +115,7 @@ use super::include_attachment_owners::{
 use super::include_comment_branches::{
     remove_nested_include_boundaries, remove_unresolved_include_comment_branches,
 };
+use super::include_mode::{IncludeMode, protect_messy_includes, restore_messy_includes};
 use super::include_resolution::{
     PreparedIncluder, align_include_directive_ranges, collect_include_display_pages,
     collect_missing_include_replacements, expand_malformed_include_targets,
@@ -1678,6 +1679,7 @@ impl RenderService {
                     omit_iftags_branches: preview_omit_iftags,
                     budget: include_budget,
                     render_cost_budget: render_cost_budget.clone(),
+                    include_mode: IncludeMode::All,
                 },
             )
             .await
@@ -3408,6 +3410,7 @@ impl RenderService {
             omit_iftags_branches,
             budget,
             render_cost_budget,
+            include_mode,
         } = options;
         let Some(current_site_id) = current_site_id else {
             return Ok(IncludeExpansion {
@@ -3417,7 +3420,10 @@ impl RenderService {
             });
         };
 
-        if !settings.enable_page_syntax || !enable_legacy_includes {
+        if !settings.enable_page_syntax
+            || !enable_legacy_includes
+            || !include_mode.allows_any()
+        {
             return Ok(IncludeExpansion {
                 wikitext,
                 included_pages: Vec::new(),
@@ -3426,6 +3432,11 @@ impl RenderService {
         }
 
         let mut wikitext = wikitext;
+        let protected_messy = if !include_mode.allows_messy() {
+            protect_messy_includes(&mut wikitext)
+        } else {
+            false
+        };
         if let Some(owner) = source_attachment_owner.as_ref() {
             qualify_included_relative_image_attachments(
                 &mut wikitext,
@@ -3461,6 +3472,9 @@ impl RenderService {
             .attachment_provenance
             .restore_unresolved(&mut expansion.wikitext);
         unprotect_include_variables(&mut expansion.wikitext);
+        if protected_messy {
+            restore_messy_includes(&mut expansion.wikitext);
+        }
 
         Ok(expansion)
     }
@@ -4376,6 +4390,7 @@ pub(super) struct IncludeExpansionOptions<'a> {
     pub(super) omit_iftags_branches: bool,
     pub(super) budget: IncludeExpansionBudget,
     pub(super) render_cost_budget: super::render_budget::SharedRenderCostBudget,
+    pub(super) include_mode: IncludeMode,
 }
 
 #[derive(Clone, Copy, Debug)]

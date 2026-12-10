@@ -18,10 +18,12 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::attribution::validate_imported_attributions;
 use super::structs::{
     ImportFile, ImportFileDelete, ImportFileDeleteOutput, ImportFileOutput,
-    ImportMetaTag, ImportPage, ImportPageFilesVerify, ImportPageFilesVerifyOutput,
-    ImportPageMetaTags, ImportPageMetaTagsOutput, ImportPageOutput, ImportPageRevision,
+    ImportMetaTag, ImportPage, ImportPageAttributions, ImportPageAttributionsOutput,
+    ImportPageFilesVerify, ImportPageFilesVerifyOutput, ImportPageMetaTags,
+    ImportPageMetaTagsOutput, ImportPageOutput, ImportPageRevision,
     ImportPageRevisionOutput, ImportPageVote, ImportPageVotes, ImportPageVotesOutput,
     ImportSite, ImportSiteMember, ImportSiteOutput, ImportSiteRoster,
     ImportSiteRosterOutput, ImportUser, ImportUserOutput, ImportedSiteRole,
@@ -58,7 +60,10 @@ use crate::services::page_revision::{
     CreateFirstPageRevision, CreateFirstPageRevisionOutput, CreatePageRevision,
     CreatePageRevisionBody, PageRevisionService,
 };
-use crate::services::relation::{SiteMemberAccepted, SiteMemberData};
+use crate::services::relation::{
+    GetPageAttributions, PageAttributionEntry, PageAttributionMetadata, RelationService,
+    SetPageAttributions, SiteMemberAccepted, SiteMemberData,
+};
 use crate::services::{CategoryService, PageService, ScoreService, UserService};
 use crate::types::{
     FileRevisionType, Maybe, PageId, PageLockType, PageRevisionType, Reference,
@@ -75,7 +80,7 @@ use sea_orm::{
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, UpdateResult};
 use sea_query::Expr;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
@@ -2328,6 +2333,98 @@ impl ImportService {
             site_id,
             page_id,
             stored: meta_tags.len(),
+            removed,
+        })
+    }
+
+    pub async fn add_page_attributions(
+        ctx: &ServiceContext<'_>,
+        ImportPageAttributions {
+            site_id,
+            page_id,
+            attributions,
+            importing_user_id,
+        }: ImportPageAttributions,
+    ) -> Result<ImportPageAttributionsOutput> {
+        info!(
+            "Importing {} attribution(s) on page ID {page_id} on site ID {site_id}",
+            attributions.len(),
+        );
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to import attributions on page ID {page_id} in site ID {site_id}",
+                ),
+                ErrorType::DatabaseImport,
+            )
+        };
+
+        require_imported_page(ctx, site_id, page_id)
+            .await
+            .or_raise(make_error)?;
+
+        if let Err(reason) = validate_imported_attributions(&attributions) {
+            bail!(Error::new(
+                format!(
+                    "failed to import attributions on page ID {page_id} in site ID {site_id}: {reason}",
+                ),
+                ErrorType::DatabaseImport,
+            ));
+        }
+
+        let existing = RelationService::get_page_attributions(
+            ctx,
+            GetPageAttributions {
+                site_id,
+                page: Reference::Id(page_id),
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        let existing_keys: BTreeSet<_> = existing
+            .iter()
+            .map(|entry| (entry.user_id, entry.metadata))
+            .collect();
+        let desired_entries: Vec<PageAttributionEntry> = attributions
+            .iter()
+            .map(|entry| PageAttributionEntry {
+                user_id: entry.user_id,
+                metadata: PageAttributionMetadata {
+                    attribution_type: entry.attribution_type,
+                    attribution_date: entry.attribution_date,
+                },
+            })
+            .collect();
+        let desired_keys: BTreeSet<_> = desired_entries
+            .iter()
+            .map(|entry| (entry.user_id, entry.metadata))
+            .collect();
+
+        let unchanged = existing_keys.intersection(&desired_keys).count();
+        let removed = existing_keys.difference(&desired_keys).count();
+        let added = desired_keys.difference(&existing_keys).count();
+
+        if added > 0 || removed > 0 {
+            RelationService::set_page_attributions(
+                ctx,
+                SetPageAttributions {
+                    site_id,
+                    page: Reference::Id(page_id),
+                    updated_by: importing_user_id.unwrap_or(SYSTEM_USER_ID),
+                    attributions: desired_entries,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+        }
+
+        Ok(ImportPageAttributionsOutput {
+            site_id,
+            page_id,
+            stored: desired_keys.len(),
+            unchanged,
             removed,
         })
     }
