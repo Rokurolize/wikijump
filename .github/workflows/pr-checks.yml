@@ -105,7 +105,7 @@ jobs:
             echo "formal=$formal"
             echo "compat=$compat"
             echo "rust=$(( deepwell || wws || locales || verification ))"
-            echo "node=$(( framerail || verification || compat ))"
+            echo "node=$(( verification || compat ))"
           } >> "$GITHUB_OUTPUT"
           {
             echo "## Targeted checks for this PR"
@@ -183,19 +183,26 @@ jobs:
           restore-keys: |
             cargo-registry-${{ runner.os }}-
 
+      - name: Restore Deepwell CI deps cache
+        if: steps.plan.outputs.deepwell == '1'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deepwell/target/ci/.fingerprint
+            deepwell/target/ci/build
+            deepwell/target/ci/deps
+          key: deepwell-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            deepwell-ci-deps-${{ runner.os }}-
+
       - name: Cache the pnpm store
         if: steps.plan.outputs.node == '1'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('framerail/pnpm-lock.yaml', 'install/local/wikidot-verification/pnpm-lock.yaml') }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('install/local/wikidot-verification/pnpm-lock.yaml') }}
           restore-keys: |
             pnpm-store-${{ runner.os }}-
-
-      - name: Install Framerail dependencies
-        if: steps.plan.outputs.framerail == '1'
-        working-directory: framerail
-        run: pnpm install --frozen-lockfile
 
       - name: Install Wikidot verification dependencies
         if: steps.plan.outputs.verification == '1' || steps.plan.outputs.compat == '1'
@@ -268,25 +275,6 @@ jobs:
           cargo fmt --manifest-path wws/Cargo.toml --check
           cargo test --manifest-path wws/Cargo.toml --locked --all-features
 
-      - name: Framerail lint and unit tests
-        if: steps.plan.outputs.framerail == '1'
-        working-directory: framerail
-        run: |
-          set -euo pipefail
-          pnpm exec svelte-kit sync
-          pids=()
-          pnpm exec prettier --check . & pids+=($!)
-          pnpm exec eslint . & pids+=($!)
-          pnpm exec stylelint './src/**/*.{css,scss,svelte}' & pids+=($!)
-          pnpm exec tsc -p tsconfig.node-runtime.json & pids+=($!)
-          pnpm exec svelte-check --tsconfig ./tsconfig.json & pids+=($!)
-          status=0
-          for pid in "${pids[@]}"; do
-            if ! wait "$pid"; then status=1; fi
-          done
-          if [ "$status" -ne 0 ]; then exit "$status"; fi
-          pnpm test:unit
-
       - name: Configure the runner's git identity
         if: steps.plan.outputs.verification == '1' || steps.plan.outputs.policy == '1'
         run: |
@@ -350,3 +338,89 @@ jobs:
           set -euo pipefail
           cargo fmt --manifest-path locales/validator/Cargo.toml --check
           cargo run --manifest-path locales/validator/Cargo.toml --locked
+
+  framerail:
+    name: Framerail targeted checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check whether Framerail paths changed
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          framerail=0
+          files="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename')"
+          while IFS= read -r file; do
+            case "$file" in
+              framerail/*) framerail=1 ;;
+            esac
+          done <<< "$files"
+          echo "framerail=$framerail" >> "$GITHUB_OUTPUT"
+          if [ "$framerail" = "0" ]; then
+            echo "No framerail/ paths changed; skipping Framerail checks." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check out the PR head
+        if: steps.detect.outputs.framerail == '1'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+
+      - name: Set up Node
+        if: steps.detect.outputs.framerail == '1'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+
+      - name: Enable pnpm via Corepack
+        if: steps.detect.outputs.framerail == '1'
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.28.0 --activate
+
+      - name: Cache the pnpm store
+        if: steps.detect.outputs.framerail == '1'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-framerail-${{ runner.os }}-${{ hashFiles('framerail/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-framerail-${{ runner.os }}-
+
+      - name: Install Framerail dependencies
+        if: steps.detect.outputs.framerail == '1'
+        working-directory: framerail
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache ESLint results
+        if: steps.detect.outputs.framerail == '1'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: framerail/node_modules/.cache/eslint/.eslintcache
+          key: framerail-eslint-${{ runner.os }}-${{ hashFiles('framerail/pnpm-lock.yaml', 'framerail/eslint.config.mjs') }}-${{ github.sha }}
+          restore-keys: |
+            framerail-eslint-${{ runner.os }}-${{ hashFiles('framerail/pnpm-lock.yaml', 'framerail/eslint.config.mjs') }}-
+            framerail-eslint-${{ runner.os }}-
+
+      - name: Framerail lint and unit tests
+        if: steps.detect.outputs.framerail == '1'
+        working-directory: framerail
+        run: |
+          set -euo pipefail
+          pnpm exec svelte-kit sync
+          pids=()
+          pnpm exec prettier --check . & pids+=($!)
+          pnpm exec eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/.eslintcache . & pids+=($!)
+          pnpm exec stylelint './src/**/*.{css,scss,svelte}' & pids+=($!)
+          pnpm exec tsc -p tsconfig.node-runtime.json & pids+=($!)
+          pnpm exec svelte-check --tsconfig ./tsconfig.json & pids+=($!)
+          status=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then status=1; fi
+          done
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          pnpm test:unit
