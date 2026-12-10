@@ -458,7 +458,14 @@ fn opens_module_body(last_close_start: Option<usize>, opening_end: usize) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::{opens_module_body, wikitext_has_manage_site_page_takeover};
+    use super::{
+        opens_module_body, previous_pages_location, render_previous_pages_module_box,
+        wikitext_has_manage_site_page_takeover,
+    };
+    use crate::services::page_move_history::PageMoveHistoryEntry;
+    use ftml::data::PageInfo;
+    use std::borrow::Cow;
+    use time::OffsetDateTime;
 
     #[test]
     fn module_body_detection_uses_the_last_close_boundary() {
@@ -488,5 +495,46 @@ mod tests {
         ] {
             assert!(!wikitext_has_manage_site_page_takeover(source), "{source}",);
         }
+    }
+
+    #[test]
+    fn previous_pages_module_resolves_location_and_renders_moved_entries() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("old-tale"),
+            category: None,
+            site: Cow::Borrowed("scp-wiki"),
+            title: Cow::Borrowed("Missing"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        assert_eq!(
+            previous_pages_location(&page_info, "").as_deref(),
+            Some("old-tale")
+        );
+        assert_eq!(
+            previous_pages_location(&page_info, r#" page="tale:renamed-story""#)
+                .as_deref(),
+            Some("tale:renamed-story")
+        );
+        assert_eq!(previous_pages_location(&page_info, r#" page="""#), None);
+
+        let empty_html = render_previous_pages_module_box(&[]);
+        assert!(empty_html.contains("previous-pages-module"));
+
+        let entries = vec![PageMoveHistoryEntry {
+            page_id: 77,
+            moved_at: OffsetDateTime::UNIX_EPOCH,
+            current_category_id: 1,
+            destination_slug: String::from("new-tale"),
+            moved_by_user_id: 5,
+            current_slug: String::from("new-tale"),
+            current_title: String::from("Renamed Tale"),
+            deleted: false,
+        }];
+        let rendered = render_previous_pages_module_box(&entries);
+        assert!(rendered.contains(r#"href="/new-tale""#));
+        assert!(rendered.contains("Renamed Tale"));
     }
 }

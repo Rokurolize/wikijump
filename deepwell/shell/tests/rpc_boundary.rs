@@ -2614,6 +2614,7 @@ async fn production_rpc_page_milestones_serialize_across_incarnations() {
                     revision_comments: "delete RPC page milestone fixture".to_owned(),
                     user_id: ADMIN_USER_ID,
                     ip_address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    deletion_message: None,
                 },
             )
             .await

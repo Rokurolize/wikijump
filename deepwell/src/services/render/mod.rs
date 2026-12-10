@@ -73,6 +73,7 @@ mod pages_by_tag;
 pub mod parser_settings;
 mod percent_encoding;
 mod preview_module;
+pub mod primary_image;
 mod rate_actions;
 mod rate_module;
 mod render_budget;

@@ -454,6 +454,8 @@ impl SettingsTransferService {
             enable_legacy_includes: site.enable_legacy_includes,
             allow_ad_hoc_tags: site.allow_ad_hoc_tags,
             initial_score: site.initial_score,
+            require_deletion_message: site.require_deletion_message,
+            restrict_new_category_creation: site.restrict_new_category_creation,
         }
     }
 
@@ -2414,6 +2416,10 @@ ON CONFLICT (site_id, email) DO UPDATE SET
             enable_legacy_includes: Maybe::Set(general.enable_legacy_includes),
             allow_ad_hoc_tags: Maybe::Set(general.allow_ad_hoc_tags),
             initial_score: Maybe::Set(general.initial_score),
+            require_deletion_message: Maybe::Set(general.require_deletion_message),
+            restrict_new_category_creation: Maybe::Set(
+                general.restrict_new_category_creation,
+            ),
             ..Default::default()
         };
 

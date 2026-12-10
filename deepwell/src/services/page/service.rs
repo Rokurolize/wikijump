@@ -18,6 +18,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::policy::{
+    check_new_category_creation_allowed, deletion_message_recipients,
+    format_deletion_message_subject, format_deletion_message_wikitext,
+    validate_deletion_message,
+};
 use super::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
     EditPageLease, EditPageOutput, GetPageBotAccess, GetPageBotAccessOutput,
@@ -38,6 +43,7 @@ use crate::services::audit::{
     AuditEvent, AuditService, ObjectScope, PageEditDenialCause, PageThemeFields,
 };
 use crate::services::filter::{FilterClass, FilterType};
+use crate::services::message::{CreateMessageDraft, SendMessageDraft};
 use crate::services::moderation_review::ModerationReviewService;
 use crate::services::page_edit_lock;
 use crate::services::page_move_history::RecordPageMove;
@@ -47,11 +53,13 @@ use crate::services::page_revision::{
     CreateTombstonePageRevision, GetPageRevision, RerenderType,
 };
 use crate::services::permission::{PermissionService, PermissionTarget};
+use crate::services::relation::GetPageAttributions;
 use crate::services::vandalism::{ScorePageEdit, VandalismScoringService};
 use crate::services::{
-    CategoryService, FilterService, PageEditLockService, PageHoldService,
-    PageLockService, PageMoveHistoryService, PageRevisionService, ParentService,
-    SlugRuleService, TextBlockService, TextService,
+    CategoryService, ContentRuleService, FilterService, MessageService,
+    PageEditLockService, PageHoldService, PageLockService, PageMoveHistoryService,
+    PageRevisionService, ParentService, RelationService, SiteService, SlugRuleService,
+    TextBlockService, TextService,
 };
 use crate::types::Maybe;
 use crate::types::{
@@ -293,6 +301,9 @@ WHERE page.site_id = $1
         .or_raise(make_error)?;
 
         let category_slug = str!(get_category_name(&slug));
+        Self::ensure_category_creation_allowed(ctx, site_id, &category_slug, user_id)
+            .await
+            .or_raise(make_error)?;
         let category = CategoryService::get_or_create(ctx, site_id, &category_slug)
             .await
             .or_raise(make_error)?;
@@ -329,6 +340,17 @@ WHERE page.site_id = $1
         SlugRuleService::check_creation_allowed(ctx, site_id, &slug, user_id)
             .await
             .or_raise(make_error)?;
+
+        ContentRuleService::check_content_allowed(
+            ctx,
+            site_id,
+            &slug,
+            &category_slug,
+            &wikitext,
+            user_id,
+        )
+        .await
+        .or_raise(make_error)?;
 
         let model = page::ActiveModel {
             site_id: Set(site_id),
@@ -537,6 +559,20 @@ WHERE page.site_id = $1
             .await;
         }
         lock_result?;
+
+        if !system_writer && let Some(updated_wikitext) = wikitext.to_option() {
+            let edit_category_slug = get_category_name(&slug);
+            ContentRuleService::check_content_allowed(
+                ctx,
+                site_id,
+                &slug,
+                edit_category_slug,
+                updated_wikitext,
+                user_id,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
 
         if wikitext.is_set() && !system_writer {
             let lock_rows = PageEditLockService::rows_for_page(ctx, page_id)
@@ -1538,8 +1574,13 @@ WHERE page.site_id = $1
             .await
             .or_raise(make_error)?;
 
+        let new_category_slug = get_category_name(&new_slug);
+        Self::ensure_category_creation_allowed(ctx, site_id, new_category_slug, user_id)
+            .await
+            .or_raise(make_error)?;
+
         let PageCategoryModel { category_id, .. } =
-            CategoryService::get_or_create(ctx, site_id, get_category_name(&new_slug))
+            CategoryService::get_or_create(ctx, site_id, new_category_slug)
                 .await
                 .or_raise(make_error)?;
         let id = PageId {
@@ -1671,6 +1712,7 @@ WHERE page.site_id = $1
             user_id,
             revision_comments: comments,
             ip_address,
+            deletion_message,
         }: DeletePage<'_>,
     ) -> Result<DeletePageOutput> {
         let txn = ctx.transaction();
@@ -1725,6 +1767,38 @@ WHERE page.site_id = $1
         )
         .await?;
 
+        let site = SiteService::get(ctx, Reference::Id(site_id))
+            .await
+            .or_raise(make_error)?;
+        let creator_user_id = PageRevision::find()
+            .filter(page_revision::Column::PageId.eq(page_id))
+            .order_by_asc(page_revision::Column::RevisionNumber)
+            .one(txn)
+            .await
+            .or_raise(make_error)?
+            .map(|rev| rev.user_id);
+        let attribution_user_ids = RelationService::get_page_attributions(
+            ctx,
+            GetPageAttributions {
+                site_id,
+                page: Reference::Id(page_id),
+            },
+        )
+        .await
+        .or_raise(make_error)?
+        .into_iter()
+        .map(|attribution| attribution.user_id)
+        .collect::<Vec<_>>();
+        let message_recipients =
+            deletion_message_recipients(creator_user_id, &attribution_user_ids, user_id);
+        let validated_deletion_message = validate_deletion_message(
+            site.require_deletion_message,
+            &message_recipients,
+            deletion_message.as_deref(),
+        )?;
+        let pre_deletion_revision_id = last_revision.revision_id;
+        let pre_deletion_title = last_revision.title.clone();
+
         let output = PageRevisionService::create_tombstone(
             ctx,
             CreateTombstonePageRevision {
@@ -1776,7 +1850,49 @@ WHERE page.site_id = $1
             .await
             .or_raise(make_error)?;
 
-        Ok((output, page_id).into())
+        let mut delete_output: DeletePageOutput = (output, page_id).into();
+        if let Some(message_text) = validated_deletion_message
+            && !message_recipients.is_empty()
+        {
+            let draft = MessageService::create_draft(
+                ctx,
+                CreateMessageDraft {
+                    user_id,
+                    recipients: message_recipients,
+                    carbon_copy: Vec::new(),
+                    blind_carbon_copy: Vec::new(),
+                    locale: site.locale,
+                    subject: format_deletion_message_subject(
+                        &pre_deletion_title,
+                        &page.slug,
+                    ),
+                    wikitext: format_deletion_message_wikitext(
+                        &message_text,
+                        &page.slug,
+                        pre_deletion_revision_id,
+                    ),
+                    reply_to: None,
+                    forwarded_from: None,
+                    compose_key: None,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+            let _ = MessageService::send(
+                ctx,
+                &SendMessageDraft {
+                    message_draft_id: draft.external_id,
+                    ip_address,
+                    bypass_filter: true,
+                    compose_key: None,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+            delete_output.deletion_message_sent = true;
+        }
+
+        Ok(delete_output)
     }
 
     pub async fn restore(
@@ -3277,6 +3393,42 @@ WHERE page.site_id = $1
         )
         .await
         .or_raise(make_error)
+    }
+
+    async fn ensure_category_creation_allowed(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        category_slug: &str,
+        user_id: i64,
+    ) -> Result<()> {
+        if category_slug == "_default" {
+            return Ok(());
+        }
+        let category_exists =
+            CategoryService::get_optional(ctx, site_id, Reference::from(category_slug))
+                .await?
+                .is_some();
+        if category_exists {
+            return Ok(());
+        }
+        let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
+        if !site.restrict_new_category_creation {
+            return Ok(());
+        }
+        let actor_is_moderator = user_id == crate::constants::ADMIN_USER_ID
+            || user_id == crate::constants::SYSTEM_USER_ID
+            || PermissionService::check_user_can_access_admin(
+                ctx,
+                Some(user_id),
+                site_id,
+            )
+            .await?;
+        check_new_category_creation_allowed(
+            site.restrict_new_category_creation,
+            category_exists,
+            category_slug,
+            actor_is_moderator,
+        )
     }
 }
 

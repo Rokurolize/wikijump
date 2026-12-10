@@ -66,6 +66,8 @@ pub struct Model {
     pub enable_legacy_includes: bool,
     pub allow_ad_hoc_tags: bool,
     pub initial_score: i64,
+    pub require_deletion_message: bool,
+    pub restrict_new_category_creation: bool,
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,

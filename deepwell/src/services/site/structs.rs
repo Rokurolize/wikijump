@@ -247,5 +247,7 @@ pub struct UpdateSiteBody {
     pub enable_legacy_includes: Maybe<bool>,
     pub allow_ad_hoc_tags: Maybe<bool>,
     pub initial_score: Maybe<i64>,
+    pub require_deletion_message: Maybe<bool>,
+    pub restrict_new_category_creation: Maybe<bool>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

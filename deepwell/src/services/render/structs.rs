@@ -52,6 +52,7 @@ pub struct RenderPageOutput {
     pub override_header_main: Option<String>,
     pub override_header_sub: Option<String>,
     pub override_noindex: bool,
+    pub override_primary_image: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]

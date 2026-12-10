@@ -571,6 +571,7 @@ async fn blob_get_requires_read_access_to_owning_content() {
             revision_comments: String::new(),
             user_id: viewer,
             ip_address: common::IP_ADDRESS,
+            deletion_message: None,
         },
     )
     .await

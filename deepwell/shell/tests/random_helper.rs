@@ -312,6 +312,7 @@ async fn setup_fixture_site(runner: &mut TestRunner) -> (i64, String) {
             revision_comments: String::from("delete random helper fixture"),
             user_id: SYSTEM_USER_ID,
             ip_address: common::IP_ADDRESS,
+            deletion_message: None,
         },
     )
     .await

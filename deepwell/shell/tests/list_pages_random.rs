@@ -402,6 +402,7 @@ async fn random_listpages_rechecks_actor_visibility_and_deleted_candidates() {
             revision_comments: String::from("delete random visibility fixture"),
             user_id: SYSTEM_USER_ID,
             ip_address: common::IP_ADDRESS,
+            deletion_message: None,
         },
     )
     .await

@@ -27,6 +27,7 @@ pub(crate) struct MetadataOverridesExtraction {
     pub(crate) override_header_main: Option<String>,
     pub(crate) override_header_sub: Option<String>,
     pub(crate) override_noindex: bool,
+    pub(crate) override_primary_image: Option<String>,
 }
 
 pub(crate) fn extract_metadata_override_modules(
@@ -36,7 +37,13 @@ pub(crate) fn extract_metadata_override_modules(
     let modules = scan_source_modules(
         wikitext,
         &literals,
-        &["Overrides", "Description", "Header", "NoIndex"],
+        &[
+            "Overrides",
+            "Description",
+            "Header",
+            "NoIndex",
+            "PrimaryImage",
+        ],
     );
     if modules.is_empty() {
         return MetadataOverridesExtraction {
@@ -46,6 +53,7 @@ pub(crate) fn extract_metadata_override_modules(
             override_header_main: None,
             override_header_sub: None,
             override_noindex: false,
+            override_primary_image: None,
         };
     }
 
@@ -56,10 +64,12 @@ pub(crate) fn extract_metadata_override_modules(
     let mut override_header_main = None;
     let mut override_header_sub = None;
     let mut override_noindex = false;
+    let mut override_primary_image = None;
     let mut title_claimed = false;
     let mut description_claimed = false;
     let mut header_main_claimed = false;
     let mut header_sub_claimed = false;
+    let mut primary_image_claimed = false;
     for module in modules {
         let (
             module_title,
@@ -67,16 +77,18 @@ pub(crate) fn extract_metadata_override_modules(
             module_header_main,
             module_header_sub,
             module_noindex,
+            module_primary_image,
             remove_end,
         ) = if module.name.eq_ignore_ascii_case("overrides") {
             if module.body.is_some() || module.blank_body_close_end.is_some() {
                 continue;
             }
-            let Some((title, description)) = parse_overrides_arguments(module.head)
+            let Some((title, description, image)) =
+                parse_overrides_arguments(module.head)
             else {
                 continue;
             };
-            (title, description, None, None, false, module.end)
+            (title, description, None, None, false, image, module.end)
         } else if module.name.eq_ignore_ascii_case("header") {
             if module.body.is_some() || module.blank_body_close_end.is_some() {
                 continue;
@@ -84,7 +96,7 @@ pub(crate) fn extract_metadata_override_modules(
             let Some((main, sub)) = parse_header_arguments(module.head) else {
                 continue;
             };
-            (None, None, main, sub, false, module.end)
+            (None, None, main, sub, false, None, module.end)
         } else if module.name.eq_ignore_ascii_case("noindex") {
             if !module.head.trim().is_empty()
                 || module.body.is_some()
@@ -92,7 +104,26 @@ pub(crate) fn extract_metadata_override_modules(
             {
                 continue;
             }
-            (None, None, None, None, true, module.end)
+            (None, None, None, None, true, None, module.end)
+        } else if module.name.eq_ignore_ascii_case("primaryimage") {
+            if !module.head.trim().is_empty() {
+                if module.body.is_some() || module.blank_body_close_end.is_some() {
+                    continue;
+                }
+                let Some(image) = parse_primary_image_arguments(module.head) else {
+                    continue;
+                };
+                (None, None, None, None, false, Some(image), module.end)
+            } else if let Some(body) = module.body {
+                let Some(image) =
+                    normalize_override_value(body).filter(|value| !value.is_empty())
+                else {
+                    continue;
+                };
+                (None, None, None, None, false, Some(image), module.end)
+            } else {
+                continue;
+            }
         } else {
             if !module.head.trim().is_empty() {
                 continue;
@@ -106,9 +137,17 @@ pub(crate) fn extract_metadata_override_modules(
                 let Some(description) = description else {
                     continue;
                 };
-                (None, Some(description), None, None, false, module.end)
+                (None, Some(description), None, None, false, None, module.end)
             } else if let Some(close_end) = module.blank_body_close_end {
-                (None, Some(String::new()), None, None, false, close_end)
+                (
+                    None,
+                    Some(String::new()),
+                    None,
+                    None,
+                    false,
+                    None,
+                    close_end,
+                )
             } else {
                 continue;
             }
@@ -119,6 +158,7 @@ pub(crate) fn extract_metadata_override_modules(
             && module_header_main.is_none()
             && module_header_sub.is_none()
             && !module_noindex
+            && module_primary_image.is_none()
         {
             continue;
         }
@@ -143,6 +183,10 @@ pub(crate) fn extract_metadata_override_modules(
         if module_noindex {
             override_noindex = true;
         }
+        if !primary_image_claimed && let Some(image) = module_primary_image {
+            primary_image_claimed = true;
+            override_primary_image = Some(image);
+        }
     }
     if cursor == 0 {
         return MetadataOverridesExtraction {
@@ -152,6 +196,7 @@ pub(crate) fn extract_metadata_override_modules(
             override_header_main: None,
             override_header_sub: None,
             override_noindex: false,
+            override_primary_image: None,
         };
     }
     output.push_str(&wikitext[cursor..]);
@@ -163,16 +208,20 @@ pub(crate) fn extract_metadata_override_modules(
         override_header_main,
         override_header_sub,
         override_noindex,
+        override_primary_image,
     }
 }
 
-fn parse_overrides_arguments(head: &str) -> Option<(Option<String>, Option<String>)> {
+fn parse_overrides_arguments(
+    head: &str,
+) -> Option<(Option<String>, Option<String>, Option<String>)> {
     let arguments = wikidot_module_arguments(head)?;
     if arguments.is_empty() {
         return None;
     }
     let mut title = None;
     let mut description = None;
+    let mut image = None;
     for argument in arguments {
         if argument.op != "="
             || matches!(argument.value_kind, WikidotModuleArgumentValueKind::Bare)
@@ -190,14 +239,43 @@ fn parse_overrides_arguments(head: &str) -> Option<(Option<String>, Option<Strin
                 return None;
             }
             description = Some(value);
+        } else if argument.key.eq_ignore_ascii_case("image")
+            || argument.key.eq_ignore_ascii_case("primaryImage")
+            || argument.key.eq_ignore_ascii_case("primary_image")
+        {
+            if image.is_some() || value.is_empty() {
+                return None;
+            }
+            image = Some(value);
         } else {
             return None;
         }
     }
-    if title.is_none() && description.is_none() {
+    if title.is_none() && description.is_none() && image.is_none() {
         return None;
     }
-    Some((title, description))
+    Some((title, description, image))
+}
+
+fn parse_primary_image_arguments(head: &str) -> Option<String> {
+    let arguments = wikidot_module_arguments(head)?;
+    if arguments.len() != 1 {
+        return None;
+    }
+    let argument = &arguments[0];
+    if argument.op != "="
+        || matches!(argument.value_kind, WikidotModuleArgumentValueKind::Bare)
+    {
+        return None;
+    }
+    if !argument.key.eq_ignore_ascii_case("src")
+        && !argument.key.eq_ignore_ascii_case("image")
+        && !argument.key.eq_ignore_ascii_case("url")
+    {
+        return None;
+    }
+    let value = normalize_override_value(argument.value)?;
+    (!value.is_empty()).then_some(value)
 }
 
 fn parse_header_arguments(head: &str) -> Option<(Option<String>, Option<String>)> {
@@ -504,5 +582,35 @@ mod tests {
             assert!(!extraction.override_noindex, "{shielded}");
             assert_eq!(extraction.wikitext, shielded, "{shielded}");
         }
+    }
+
+    #[test]
+    fn extracts_primary_image_from_overrides_and_primary_image_module() {
+        let from_overrides = extract_metadata_override_modules(
+            "[[module Overrides image=\"/local--files/scp-173/hero.jpg\"]]\nBody",
+        );
+        assert_eq!(
+            from_overrides.override_primary_image.as_deref(),
+            Some("/local--files/scp-173/hero.jpg")
+        );
+        assert_eq!(from_overrides.wikitext, "\nBody");
+
+        let from_attr = extract_metadata_override_modules(
+            "[[module PrimaryImage src=\"https://example.com/cover.png\"]]\nBody",
+        );
+        assert_eq!(
+            from_attr.override_primary_image.as_deref(),
+            Some("https://example.com/cover.png")
+        );
+        assert_eq!(from_attr.wikitext, "\nBody");
+
+        let from_body = extract_metadata_override_modules(
+            "[[module PrimaryImage]]\n/local--files/tale/thumb.webp\n[[/module]]\nBody",
+        );
+        assert_eq!(
+            from_body.override_primary_image.as_deref(),
+            Some("/local--files/tale/thumb.webp")
+        );
+        assert_eq!(from_body.wikitext, "\nBody");
     }
 }

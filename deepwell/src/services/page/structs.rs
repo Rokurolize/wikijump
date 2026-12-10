@@ -268,6 +268,8 @@ pub struct DeletePage<'a> {
     pub revision_comments: String,
     pub user_id: i64,
     pub ip_address: IpAddr,
+    #[serde(default)]
+    pub deletion_message: Option<String>,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -275,6 +277,7 @@ pub struct DeletePageOutput {
     page_id: i64,
     revision_id: i64,
     pub revision_number: i32,
+    pub deletion_message_sent: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -423,6 +426,7 @@ impl From<(CreatePageRevisionOutput, i64)> for DeletePageOutput {
             page_id,
             revision_id,
             revision_number,
+            deletion_message_sent: false,
         }
     }
 }

@@ -143,6 +143,10 @@ pub struct GeneralSettingsDocument {
     pub allow_ad_hoc_tags: bool,
     #[serde(default)]
     pub initial_score: i64,
+    #[serde(default)]
+    pub require_deletion_message: bool,
+    #[serde(default)]
+    pub restrict_new_category_creation: bool,
 }
 
 const fn default_true() -> bool {

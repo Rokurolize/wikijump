@@ -380,6 +380,8 @@ impl SiteService {
             enable_legacy_includes: Set(true),
             allow_ad_hoc_tags: Set(true),
             initial_score: Set(0),
+            require_deletion_message: Set(false),
+            restrict_new_category_creation: Set(false),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -854,6 +856,16 @@ impl SiteService {
                 previous_fields.allow_ad_hoc_tags = Maybe::Set(site.allow_ad_hoc_tags);
                 changed_fields.allow_ad_hoc_tags = Maybe::Set(value);
             }
+            if let Maybe::Set(value) = input.require_deletion_message {
+                previous_fields.require_deletion_message =
+                    Maybe::Set(site.require_deletion_message);
+                changed_fields.require_deletion_message = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = input.restrict_new_category_creation {
+                previous_fields.restrict_new_category_creation =
+                    Maybe::Set(site.restrict_new_category_creation);
+                changed_fields.restrict_new_category_creation = Maybe::Set(value);
+            }
 
             if let Maybe::Set(value) = input.mailto_enabled {
                 previous_fields.mailto_enabled = Maybe::Set(site.mailto_enabled);
@@ -1085,6 +1097,14 @@ impl SiteService {
         }
         if let Maybe::Set(allow_ad_hoc_tags) = input.allow_ad_hoc_tags {
             model.allow_ad_hoc_tags = Set(allow_ad_hoc_tags);
+        }
+        if let Maybe::Set(require_deletion_message) = input.require_deletion_message {
+            model.require_deletion_message = Set(require_deletion_message);
+        }
+        if let Maybe::Set(restrict_new_category_creation) =
+            input.restrict_new_category_creation
+        {
+            model.restrict_new_category_creation = Set(restrict_new_category_creation);
         }
 
         if let Maybe::Set(mailto_enabled) = input.mailto_enabled {

@@ -4173,6 +4173,8 @@ fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteModel {
         enable_legacy_includes: true,
         allow_ad_hoc_tags: true,
         initial_score: 0,
+        require_deletion_message: false,
+        restrict_new_category_creation: false,
         membership_by_password: false,
         membership_password_hash: None,
         membership_application_passcode: None,

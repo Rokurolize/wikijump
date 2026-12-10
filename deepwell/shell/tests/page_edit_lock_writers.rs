@@ -225,6 +225,7 @@ async fn delete_page(
             revision_comments: "edit lock writers test delete".to_owned(),
             user_id,
             ip_address: common::IP_ADDRESS,
+            deletion_message: None,
         },
     )
     .await

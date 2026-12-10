@@ -9439,6 +9439,7 @@ async fn listrevisions_visibility_hidden_deleted_and_lifecycle_rows() {
             revision_comments: str!("ListRevisions delete test"),
             user_id: ADMIN_USER_ID,
             ip_address: common::IP_ADDRESS,
+            deletion_message: None,
         },
     )
     .await
@@ -9462,6 +9463,7 @@ async fn listrevisions_visibility_hidden_deleted_and_lifecycle_rows() {
             revision_comments: str!("ListRevisions lifecycle delete"),
             user_id: ADMIN_USER_ID,
             ip_address: common::IP_ADDRESS,
+            deletion_message: None,
         },
     )
     .await

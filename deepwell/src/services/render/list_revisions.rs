@@ -137,6 +137,8 @@ struct ListRevisionsRow {
     override_header_sub: Option<String>,
     #[allow(dead_code)]
     override_noindex: bool,
+    #[allow(dead_code)]
+    override_primary_image: Option<String>,
     latest_revision_id: i64,
     page_category_id: i64,
     current_slug: String,
@@ -713,6 +715,7 @@ fn build_list_revisions_query(
                 pr.page_id, pr.site_id, pr.user_id, pr.changes, pr.comments, pr.title, \
                 pr.slug, pr.tags, pr.preview, pr.override_title, pr.override_description, \
                 pr.override_header_main, pr.override_header_sub, pr.override_noindex, \
+                pr.override_primary_image, \
                 p.latest_revision_id, p.page_category_id, \
                 p.slug AS current_slug, wikidot_user.name AS wikidot_user_name, \
                 wikidot_user.slug AS wikidot_user_slug, local_user.name AS local_user_name, \
