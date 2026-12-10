@@ -37,3 +37,7 @@ Definitions are not intended to be exhaustive, but rather quickly summarize what
 | Mirror site      |            |             | A site whose pages are expected to reflect an upstream published corpus and should not include local draft translations by default. |
 | Editable corpus site |            |             | A local site intended for translation drafts and direct human/AI edits before publication into a mirror. |
 | Layout         |              |             | The HTML structure in which the site content is formatted. |
+| Sheaf          | Editor       | WikitextEditor | The CodeMirror 6-powered wikitext editor in Framerail, with persistent view state, configurable settings menu, and RTL logical layout support. |
+| Wikigrep       |              | Source search | Site-wide literal and regular-expression search across the latest page revision sources for policy maintenance and discovery. |
+| Admin Bridge   | `_admin` export | Migration bridge | One-time offline tooling and DEEPWELL import RPC for transferring Wikidot administrative panel settings and ban lists to Wikijump. |
+| MediaWiki Rosetta |           | Syntax comparison | Side-by-side comparison guide mapping MediaWiki wikitext constructs to Wikijump / FTML equivalents in the developer documentation portal. |

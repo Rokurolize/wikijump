@@ -42,6 +42,7 @@ pub mod all {
     pub use super::basic_error::*;
     pub use super::blob::*;
     pub use super::category::*;
+    pub use super::collaborative_edit::*;
     pub use super::component_usage::*;
     pub use super::content_rule::*;
     pub use super::content_warning::*;
@@ -68,6 +69,7 @@ pub mod all {
     pub use super::moderation_review::*;
     pub use super::normalize::*;
     pub use super::notification::*;
+    pub use super::openapi::*;
     pub use super::page::*;
     pub use super::page_attribution::*;
     pub use super::page_edit_lock::*;
@@ -103,6 +105,7 @@ pub mod all {
     pub use super::vandalism::*;
     pub use super::view::*;
     pub use super::vote::*;
+    pub use super::wikigrep::*;
 }
 
 pub mod audit;
@@ -111,6 +114,7 @@ pub mod autocomplete;
 pub mod basic_error;
 pub mod blob;
 pub mod category;
+pub mod collaborative_edit;
 pub mod component_usage;
 pub mod content_rule;
 pub mod content_warning;
@@ -137,6 +141,7 @@ pub mod mirror_scope;
 pub mod moderation_review;
 pub mod normalize;
 pub mod notification;
+pub mod openapi;
 pub mod page;
 pub mod page_attribution;
 pub mod page_edit_lock;
@@ -171,5 +176,6 @@ pub mod user_contact;
 pub mod vandalism;
 pub mod view;
 pub mod vote;
+pub mod wikigrep;
 
 pub mod report;

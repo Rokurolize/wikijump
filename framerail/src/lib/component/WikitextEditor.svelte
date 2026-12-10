@@ -2,7 +2,7 @@
   import { defaultKeymap, history, historyKeymap } from "@codemirror/commands"
   import { bracketMatching, syntaxHighlighting } from "@codemirror/language"
   import { highlightSelectionMatches, searchKeymap } from "@codemirror/search"
-  import { EditorState, Prec } from "@codemirror/state"
+  import { Compartment, EditorState, Prec } from "@codemirror/state"
   import {
     crosshairCursor,
     drawSelection,
@@ -18,7 +18,20 @@
   } from "@codemirror/view"
   import { diagnosticCount, setDiagnosticsEffect } from "@codemirror/lint"
   import { classHighlighter } from "@lezer/highlight"
+  import SheafSettingsMenu from "$lib/component/SheafSettingsMenu.svelte"
   import WikitextEditorToolbar from "$lib/component/WikitextEditorToolbar.svelte"
+  import {
+    DEFAULT_SHEAF_SETTINGS,
+    loadSheafSettings,
+    saveSheafSettings,
+    type SheafSettings
+  } from "$lib/editor/settings"
+  import {
+    clampSelectionToDoc,
+    loadSheafState,
+    saveSheafState,
+    SHEAF_STATE_VERSION
+  } from "$lib/editor/state"
   import {
     currentEditorLabels,
     formatEditorLabel
@@ -37,28 +50,85 @@
     name = "wikitext",
     label = "Page source",
     placeholder = "",
-    id = "wikitext-editor"
+    id = "wikitext-editor",
+    storageKey = ""
   }: {
     value?: string
     name?: string
     label?: string
     placeholder?: string
     id?: string
+    storageKey?: string
   } = $props()
 
   let host: HTMLDivElement
   let enhanced = $state(false)
   let hintCount = $state(0)
   let direction = $state<"ltr" | "rtl">("ltr")
+  let sheafSettings = $state<SheafSettings>({ ...DEFAULT_SHEAF_SETTINGS })
   let view: EditorView | undefined
   let composing = false
   let pendingExternalValue: string | null = null
+  const gutterCompartment = new Compartment()
+  const wrapCompartment = new Compartment()
+  const contentAttrCompartment = new Compartment()
   const labels = $derived(currentEditorLabels())
+  const effectiveDirection = $derived<"ltr" | "rtl">(
+    sheafSettings.rtlPreview ? "rtl" : direction
+  )
   let mirroredValue = value
+
+  const persistCurrentState = () => {
+    if (!view || !storageKey || !sheafSettings.restoreState) return
+    const selection = view.state.selection.main
+    saveSheafState(globalThis.localStorage, {
+      version: SHEAF_STATE_VERSION,
+      key: storageKey,
+      savedAt: Date.now(),
+      doc: view.state.doc.toString(),
+      selectionAnchor: selection.anchor,
+      selectionHead: selection.head,
+      scrollTop: view.scrollDOM.scrollTop,
+      scrollLeft: view.scrollDOM.scrollLeft
+    })
+  }
+
+  const buildContentAttributes = (dir: "ltr" | "rtl", spellcheck: boolean) =>
+    EditorView.contentAttributes.of({
+      "role": "textbox",
+      "aria-label": label,
+      "aria-multiline": "true",
+      "aria-describedby": `${id}-toolbar-note`,
+      "autocapitalize": "off",
+      "autocorrect": "off",
+      "spellcheck": spellcheck ? "true" : "false",
+      "dir": dir,
+      "tabindex": "0"
+    })
+
+  const applySettingsToView = (next: SheafSettings) => {
+    saveSheafSettings(globalThis.localStorage, next)
+    if (!view) return
+    const dir: "ltr" | "rtl" = next.rtlPreview ? "rtl" : direction
+    view.dispatch({
+      effects: [
+        gutterCompartment.reconfigure(
+          next.gutters ? [lineNumbers(), highlightActiveLineGutter()] : []
+        ),
+        wrapCompartment.reconfigure(next.lineWrapping ? EditorView.lineWrapping : []),
+        contentAttrCompartment.reconfigure(buildContentAttributes(dir, next.spellcheck))
+      ]
+    })
+    view.contentDOM.dir = dir
+  }
+
   const synchronizeValue = EditorView.updateListener.of((update) => {
     if (update.docChanged) {
       mirroredValue = update.state.doc.toString()
       if (!composing && !view?.composing) value = mirroredValue
+    }
+    if (update.docChanged || update.selectionSet) {
+      persistCurrentState()
     }
     if (
       update.transactions.some((transaction) =>
@@ -115,9 +185,11 @@
   )
 
   onMount(() => {
+    sheafSettings = loadSheafSettings(globalThis.localStorage)
     const syncDirection = () => {
       direction = document.documentElement.dir.toLowerCase() === "rtl" ? "rtl" : "ltr"
-      if (view) view.contentDOM.dir = direction
+      const dir: "ltr" | "rtl" = sheafSettings.rtlPreview ? "rtl" : direction
+      if (view) view.contentDOM.dir = dir
     }
     syncDirection()
     const directionObserver = new MutationObserver(syncDirection)
@@ -126,13 +198,33 @@
       attributeFilter: ["dir"]
     })
 
+    const restored =
+      storageKey && sheafSettings.restoreState
+        ? loadSheafState(globalThis.localStorage, storageKey)
+        : null
+    const initialDoc = restored && !value ? restored.doc : value
+    if (initialDoc !== value) {
+      mirroredValue = initialDoc
+      value = initialDoc
+    }
+    const initialSelection = restored
+      ? clampSelectionToDoc(
+          restored.selectionAnchor,
+          restored.selectionHead,
+          initialDoc.length
+        )
+      : undefined
+    const initialDir: "ltr" | "rtl" = sheafSettings.rtlPreview ? "rtl" : direction
+
     view = new EditorView({
       parent: host,
       state: EditorState.create({
-        doc: value,
+        doc: initialDoc,
+        ...(initialSelection ? { selection: initialSelection } : {}),
         extensions: [
-          lineNumbers(),
-          highlightActiveLineGutter(),
+          gutterCompartment.of(
+            sheafSettings.gutters ? [lineNumbers(), highlightActiveLineGutter()] : []
+          ),
           highlightSpecialChars(),
           history(),
           drawSelection(),
@@ -146,19 +238,15 @@
           wikitextEditorLanguage.extension,
           syntaxHighlighting(classHighlighter),
           wikitextAssistExtensions,
-          EditorView.lineWrapping,
-          EditorView.contentAttributes.of({
-            "role": "textbox",
-            "aria-label": label,
-            "aria-multiline": "true",
-            "aria-describedby": `${id}-toolbar-note`,
-            "autocapitalize": "off",
-            "autocorrect": "off",
-            "spellcheck": "true",
-            "dir": direction,
-            "tabindex": "0"
-          }),
+          wrapCompartment.of(sheafSettings.lineWrapping ? EditorView.lineWrapping : []),
+          contentAttrCompartment.of(
+            buildContentAttributes(initialDir, sheafSettings.spellcheck)
+          ),
           EditorView.domEventHandlers({
+            scroll: () => {
+              persistCurrentState()
+              return false
+            },
             compositionstart: () => {
               composing = true
               return false
@@ -187,8 +275,13 @@
         ]
       })
     })
+    if (restored) {
+      view.scrollDOM.scrollTop = restored.scrollTop
+      view.scrollDOM.scrollLeft = restored.scrollLeft
+    }
     enhanced = true
     return () => {
+      persistCurrentState()
       directionObserver.disconnect()
       view?.destroy()
       view = undefined
@@ -213,8 +306,17 @@
   })
 </script>
 
-<div class="wikitext-editor" class:wikitext-editor-enhanced={enhanced} dir={direction}>
+<div
+  class="wikitext-editor"
+  class:wikitext-editor-enhanced={enhanced}
+  class:wikitext-editor-dark={sheafSettings.darkMode}
+  dir={effectiveDirection}
+>
   {#if enhanced}
+    <SheafSettingsMenu
+      bind:settings={sheafSettings}
+      onChange={applySettingsToView}
+    />
     <WikitextEditorToolbar
       noteId={`${id}-toolbar-note`}
       {labels}
@@ -228,11 +330,16 @@
     aria-label={label}
     aria-hidden={enhanced ? "true" : undefined}
     tabindex={enhanced ? -1 : undefined}
-    spellcheck="true"
+    spellcheck={sheafSettings.spellcheck}
     {placeholder}
     onfocus={focusEnhancedEditor}
     bind:value></textarea>
   <div class="wikitext-editor-cm" bind:this={host}></div>
+  {#if enhanced && sheafSettings.debugMode}
+    <p class="wikitext-editor-debug-bar" role="status">
+      dir={effectiveDirection} · chars={value.length} · lines={value.split("\n").length}
+    </p>
+  {/if}
   {#if enhanced && hintCount > 0}
     <p
       class="wikitext-editor-hint-notice"
@@ -445,6 +552,25 @@
     margin: 0.25rem 0 0;
     font-size: 0.82em;
     color: rgb(120, 78, 10);
+  }
+
+  .wikitext-editor-debug-bar {
+    margin-block: 0.25rem 0;
+    font-family: var(--font-mono, monospace);
+    font-size: 0.78em;
+    color: var(--col-text-dim, rgb(80, 80, 80));
+  }
+
+  .wikitext-editor-dark .cm-editor {
+    color: rgb(232, 236, 242);
+    background: rgb(24, 28, 36);
+    border-color: rgb(72, 82, 98);
+  }
+
+  .wikitext-editor-dark .cm-gutters {
+    color: rgb(156, 168, 184);
+    background: rgb(32, 37, 48);
+    border-inline-end-color: rgb(62, 72, 88);
   }
 
   @media (pointer: coarse) {

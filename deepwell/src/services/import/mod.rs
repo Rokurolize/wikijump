@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod admin_bridge;
 mod attribution;
 mod discussion;
 mod discussion_structs;
@@ -25,6 +26,11 @@ mod service;
 mod structs;
 mod wikicomma;
 
+pub use self::admin_bridge::{
+    ImportAdminBridgeOutput, NormalizedAdminBridgePlan, WikidotAdminBanRecord,
+    WikidotAdminBridgeBundle, WikidotAdminSettingsSnapshot, map_wikidot_access_policy,
+    normalize_and_validate_admin_bridge_bundle,
+};
 pub use self::attribution::{
     ParsedAttributionMetadataRow, ParsedCromAttribution, parse_attribution_date,
     parse_attribution_kind, parse_attribution_metadata_page, parse_crom_attributions,

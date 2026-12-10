@@ -715,6 +715,14 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("wikidot_list_pages_feed", wikidot_list_pages_feed);
     register!("wikidot_list_pages_module", wikidot_list_pages_module);
     register!("wikidot_search_site", wikidot_search_site);
+    register!("wikigrep_search", wikigrep_search);
+    register!("collab_edit_join", collab_edit_join);
+    register!("collab_edit_submit_op", collab_edit_submit_op);
+    register!("collab_edit_update_cursor", collab_edit_update_cursor);
+    register!("collab_edit_leave", collab_edit_leave);
+    register!("collab_edit_snapshot", collab_edit_snapshot);
+    register!("openapi_spec", openapi_spec);
+    register!("openapi_verify_request", openapi_verify_request);
     register!("autocomplete_query", autocomplete_query);
     register!("page_component_usage", page_component_usage);
     register!(
@@ -1138,6 +1146,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
         "import_wikidot_wikicomma_page",
         import_wikidot_wikicomma_page
     );
+    register!("import_wikidot_admin_bridge", import_wikidot_admin_bridge);
     register!("mirror_scope_get", mirror_scope_get);
     register!("mirror_scope_set", mirror_scope_set);
     register!("mirror_scope_reconcile", mirror_scope_reconcile);

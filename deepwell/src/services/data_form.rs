@@ -15,6 +15,7 @@
 mod definition;
 mod layout;
 mod render;
+pub mod revitalized;
 mod runtime;
 mod scalar;
 mod values;

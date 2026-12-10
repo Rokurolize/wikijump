@@ -21,14 +21,15 @@
 use super::prelude::*;
 use crate::services::MutationAuthorization;
 use crate::services::import::{
-    ImportDiscussion, ImportDiscussionOutput, ImportFile, ImportFileDelete,
-    ImportFileDeleteOutput, ImportFileOutput, ImportPage, ImportPageAttributions,
-    ImportPageAttributionsOutput, ImportPageFilesVerify, ImportPageFilesVerifyOutput,
-    ImportPageMetaTags, ImportPageMetaTagsOutput, ImportPageOutput, ImportPageRevision,
-    ImportPageRevisionOutput, ImportPageVotes, ImportPageVotesOutput, ImportService,
-    ImportSite, ImportSiteOutput, ImportSiteRoster, ImportSiteRosterOutput, ImportUser,
-    ImportUserOutput, ImportWikicommaPageOutput, PromoteObservedIdentity,
-    PromoteObservedIdentityOutput, WikicommaPageDump,
+    ImportAdminBridgeOutput, ImportDiscussion, ImportDiscussionOutput, ImportFile,
+    ImportFileDelete, ImportFileDeleteOutput, ImportFileOutput, ImportPage,
+    ImportPageAttributions, ImportPageAttributionsOutput, ImportPageFilesVerify,
+    ImportPageFilesVerifyOutput, ImportPageMetaTags, ImportPageMetaTagsOutput,
+    ImportPageOutput, ImportPageRevision, ImportPageRevisionOutput, ImportPageVotes,
+    ImportPageVotesOutput, ImportService, ImportSite, ImportSiteOutput, ImportSiteRoster,
+    ImportSiteRosterOutput, ImportUser, ImportUserOutput, ImportWikicommaPageOutput,
+    PromoteObservedIdentity, PromoteObservedIdentityOutput, WikicommaPageDump,
+    WikidotAdminBridgeBundle,
 };
 
 pub async fn import_wikidot_discussion(
@@ -253,6 +254,25 @@ pub async fn import_wikidot_wikicomma_page(
         .or_raise(|| {
             Error::new(
                 "failed to import wikidot wikicomma page",
+                ErrorType::DatabaseImport,
+            )
+        })
+}
+
+pub async fn import_wikidot_admin_bridge(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ImportAdminBridgeOutput> {
+    let actor = MutationAuthorization::require_platform_staff(
+        ctx,
+        "import Wikidot administrative settings and bans",
+    )?;
+    let input: WikidotAdminBridgeBundle = parse!(params, DatabaseImport);
+    ImportService::import_wikidot_admin_bridge(ctx, input, actor)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to import wikidot administrative bridge bundle",
                 ErrorType::DatabaseImport,
             )
         })
