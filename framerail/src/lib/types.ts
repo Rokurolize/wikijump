@@ -88,6 +88,9 @@ export interface SiteSettings {
   forum_enabled: boolean
   mailto_enabled: boolean
   forum_signatures_enabled: boolean
+  forum_allow_self_delete?: boolean
+  forum_necropost_threshold_days?: Nullable<number>
+  forum_necropost_block?: boolean
   block_cross_site_includes: boolean
 }
 
@@ -137,6 +140,7 @@ export interface UserModel {
   font_preference: "default" | "open-dyslexic"
   no_redirect?: boolean
   desktop_notifications_enabled?: boolean
+  notify_forum_replies?: boolean
   avatar_s3_hash: Nullable<number[]>
   forum_signature: Nullable<string>
   real_name: Nullable<string>

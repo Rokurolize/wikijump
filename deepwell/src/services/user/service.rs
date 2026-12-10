@@ -736,6 +736,7 @@ impl UserService {
                 font_preference: Maybe::Unset,
                 no_redirect: Maybe::Unset,
                 desktop_notifications_enabled: Maybe::Unset,
+                notify_forum_replies: Maybe::Unset,
 
                 avatar_uploaded_blob_id: Maybe::Unset,
                 forum_signature: Maybe::Unset,
@@ -1121,6 +1122,11 @@ impl UserService {
                     Maybe::Set(user.desktop_notifications_enabled);
                 changed_fields.desktop_notifications_enabled = Maybe::Set(*value);
             }
+            if let Maybe::Set(value) = &input.notify_forum_replies {
+                previous_fields.notify_forum_replies =
+                    Maybe::Set(user.notify_forum_replies);
+                changed_fields.notify_forum_replies = Maybe::Set(*value);
+            }
             add_changed_field!(ref real_name);
             add_changed_field!(ref gender);
             add_changed_field!(move birthday);
@@ -1350,6 +1356,10 @@ impl UserService {
             input.desktop_notifications_enabled
         {
             model.desktop_notifications_enabled = Set(desktop_notifications_enabled);
+        }
+
+        if let Maybe::Set(notify_forum_replies) = input.notify_forum_replies {
+            model.notify_forum_replies = Set(notify_forum_replies);
         }
 
         if let Maybe::Set(real_name) = input.real_name {

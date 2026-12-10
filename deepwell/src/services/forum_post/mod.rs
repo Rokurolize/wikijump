@@ -28,9 +28,12 @@ pub use self::compat_query::{
     ForumPostSelectInput, WikidotForumPost, forum_post_get, forum_post_page_summary,
     forum_post_select,
 };
-pub use self::service::ForumPostService;
+pub use self::service::{
+    ForumPostService, evaluate_forum_post_delete_permission, evaluate_necropost_status,
+};
 pub use self::source::{ForumPostSource, ForumPostSourceInput, forum_post_source_get};
 pub use self::structs::{
     CreateForumPost, CreateForumPostOutput, DeleteForumPost, GetForumPost,
-    UpdateForumPost, UpdateForumPostBody, UpdateForumPostOutput,
+    NecropostCheckOutput, NecropostStatus, UpdateForumPost, UpdateForumPostBody,
+    UpdateForumPostOutput,
 };

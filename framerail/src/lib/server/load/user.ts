@@ -275,6 +275,7 @@ export function sanitizeUserData(
       "font_preference",
       "no_redirect",
       "desktop_notifications_enabled",
+      "notify_forum_replies",
       "forum_signature",
       "real_name",
       "gender",

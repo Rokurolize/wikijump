@@ -60,6 +60,7 @@ pub mod mfa;
 pub mod mirror_scope;
 pub mod moderation_review;
 mod mutation_authorization;
+pub mod notification;
 pub mod outdate;
 pub mod page;
 pub mod page_draft;
@@ -134,6 +135,7 @@ pub use self::mfa::MfaService;
 pub use self::mirror_scope::MirrorScopeService;
 pub use self::moderation_review::ModerationReviewService;
 pub use self::mutation_authorization::MutationAuthorization;
+pub use self::notification::NotificationService;
 pub use self::outdate::OutdateService;
 pub use self::page::PageService;
 pub use self::page_draft::{

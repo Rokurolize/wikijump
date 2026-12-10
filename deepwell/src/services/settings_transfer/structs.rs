@@ -130,6 +130,12 @@ pub struct GeneralSettingsDocument {
     pub forum_enabled: bool,
     pub mailto_enabled: bool,
     pub forum_signatures_enabled: bool,
+    #[serde(default)]
+    pub forum_allow_self_delete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_necropost_threshold_days: Option<i32>,
+    #[serde(default)]
+    pub forum_necropost_block: bool,
     pub block_cross_site_includes: bool,
     #[serde(default = "default_true")]
     pub enable_legacy_includes: bool,

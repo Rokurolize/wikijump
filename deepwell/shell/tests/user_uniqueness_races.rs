@@ -160,6 +160,7 @@ fn update_body() -> UpdateUserBody {
         font_preference: Maybe::Unset,
         no_redirect: Maybe::Unset,
         desktop_notifications_enabled: Maybe::Unset,
+        notify_forum_replies: Maybe::Unset,
         avatar_uploaded_blob_id: Maybe::Unset,
         forum_signature: Maybe::Unset,
         real_name: Maybe::Unset,

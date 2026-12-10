@@ -61,6 +61,7 @@ pub mod all {
     pub use super::mirror_scope::*;
     pub use super::moderation_review::*;
     pub use super::normalize::*;
+    pub use super::notification::*;
     pub use super::page::*;
     pub use super::page_attribution::*;
     pub use super::page_edit_lock::*;
@@ -118,6 +119,7 @@ pub mod message;
 pub mod mirror_scope;
 pub mod moderation_review;
 pub mod normalize;
+pub mod notification;
 pub mod page;
 pub mod page_attribution;
 pub mod page_edit_lock;

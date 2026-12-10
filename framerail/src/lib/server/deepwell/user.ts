@@ -39,6 +39,7 @@ export interface UserGetOutput {
   font_preference?: UserModel["font_preference"]
   no_redirect?: UserModel["no_redirect"]
   desktop_notifications_enabled?: UserModel["desktop_notifications_enabled"]
+  notify_forum_replies?: UserModel["notify_forum_replies"]
 }
 
 export async function userGet(
@@ -76,6 +77,7 @@ interface UserEditParams {
   fontPreference?: Optional<UserModel["font_preference"]>
   noRedirect?: Optional<boolean>
   desktopNotificationsEnabled?: Optional<boolean>
+  notifyForumReplies?: Optional<boolean>
   avatar?: Optional<File>
   removeAvatar?: boolean
   forumSignature?: Optional<Nullable<string>>
@@ -97,7 +99,8 @@ const directUserEditFields = [
   ["colorScheme", "color_scheme"],
   ["fontPreference", "font_preference"],
   ["noRedirect", "no_redirect"],
-  ["desktopNotificationsEnabled", "desktop_notifications_enabled"]
+  ["desktopNotificationsEnabled", "desktop_notifications_enabled"],
+  ["notifyForumReplies", "notify_forum_replies"]
 ] as const
 
 const nullableUserEditFields = [

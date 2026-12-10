@@ -101,6 +101,7 @@ pub enum ErrorType {
     ModerationReview,
     Vandalism,
     SlugRule,
+    Notification,
 
     AliasNotFound,
     RelationNotFound,
@@ -130,6 +131,7 @@ pub enum ErrorType {
     TextBlockNotFound,
     ModerationReviewNotFound,
     SlugRuleNotFound,
+    NotificationNotFound,
 
     UserExists,
     UserMfaExists,
@@ -264,6 +266,10 @@ pub enum ErrorType {
         regex: String,
     },
     PageSlugRuleBlocked,
+    ForumNecropostBlocked {
+        threshold_days: i32,
+        days_since_last_post: i64,
+    },
 
     BlobNotUploaded,
     BlobTooBig,
@@ -414,6 +420,7 @@ impl ErrorType {
             ErrorType::ModerationReview => 1330,
             ErrorType::Vandalism => 1331,
             ErrorType::SlugRule => 1332,
+            ErrorType::Notification => 1333,
 
             ErrorType::AliasNotFound => 2001,
             ErrorType::RelationNotFound => 2002,
@@ -441,6 +448,7 @@ impl ErrorType {
             ErrorType::TextBlockNotFound => 2023,
             ErrorType::ModerationReviewNotFound => 2024,
             ErrorType::SlugRuleNotFound => 2025,
+            ErrorType::NotificationNotFound => 2026,
 
             ErrorType::UserExists => 2100,
             ErrorType::UserMfaExists => 2101,
@@ -524,6 +532,7 @@ impl ErrorType {
             ErrorType::FilterNotDeleted => 5102,
             ErrorType::SlugRuleRegexInvalid { .. } => 5103,
             ErrorType::PageSlugRuleBlocked => 5104,
+            ErrorType::ForumNecropostBlocked { .. } => 5105,
 
             ErrorType::BlobNotUploaded => 5200,
             ErrorType::BlobTooBig => 5202,
@@ -645,6 +654,7 @@ impl ErrorType {
             ErrorType::ModerationReview => "Moderation review operation failed",
             ErrorType::Vandalism => "Vandalism scoring operation failed",
             ErrorType::SlugRule => "Slug rule operation failed",
+            ErrorType::Notification => "Notification operation failed",
 
             ErrorType::AliasNotFound => "Alias does not exist",
             ErrorType::RelationNotFound => "Relation value does not exist",
@@ -674,6 +684,7 @@ impl ErrorType {
                 "Moderation review item does not exist"
             }
             ErrorType::SlugRuleNotFound => "Slug rule does not exist",
+            ErrorType::NotificationNotFound => "Notification does not exist",
 
             ErrorType::UserExists => "Cannot perform, user already exists",
             ErrorType::UserMfaExists => "Cannot set up user MFA, already set up",
@@ -819,6 +830,9 @@ impl ErrorType {
             ErrorType::PageSlugRuleBlocked => {
                 "Cannot perform, page slug is restricted by a site slug rule"
             }
+            ErrorType::ForumNecropostBlocked { .. } => {
+                "Cannot reply to this thread because it exceeds the site necropost threshold"
+            }
 
             ErrorType::BlobNotUploaded => "Blob not uploaded",
             ErrorType::BlobTooBig => "Uploaded blob is too big for this operation",
@@ -948,6 +962,13 @@ impl ErrorType {
             ErrorType::FilterRegexInvalid { regex }
             | ErrorType::SlugRuleRegexInvalid { regex } => json!({
                 "regex": regex,
+            }),
+            ErrorType::ForumNecropostBlocked {
+                threshold_days,
+                days_since_last_post,
+            } => json!({
+                "threshold_days": threshold_days,
+                "days_since_last_post": days_since_last_post,
             }),
             ErrorType::BlobSizeMismatch { expected, actual } => json!({
                 "expected": expected,

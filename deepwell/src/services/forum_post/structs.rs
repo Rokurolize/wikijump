@@ -22,6 +22,7 @@ use crate::services::moderation_review::ContentFlagWarning;
 use crate::types::Maybe;
 use ftml::parsing::ParseError;
 use std::net::IpAddr;
+use time::OffsetDateTime;
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct CreateForumPost {
@@ -83,4 +84,22 @@ pub struct GetForumPost {
 pub struct DeleteForumPost {
     pub forum_post_id: i64,
     pub user_id: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NecropostStatus {
+    None,
+    Warn,
+    WarnOverride,
+    Blocked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NecropostCheckOutput {
+    pub status: NecropostStatus,
+    pub threshold_days: Option<i32>,
+    pub days_since_last_post: Option<i64>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub last_post_at: Option<OffsetDateTime>,
 }

@@ -50,6 +50,7 @@ mod legacy_actions;
 mod link_modules;
 mod list_pages;
 mod list_revisions;
+mod list_threads;
 mod literal_regions;
 mod mail_form_module;
 mod membership_actions;

@@ -21,5 +21,8 @@
 mod service;
 mod structs;
 
-pub use self::service::ForumThreadService;
-pub use self::structs::{CreateForumThread, GetForumThread, TouchForumThread};
+pub use self::service::{ForumThreadService, normalize_thread_list_pagination};
+pub use self::structs::{
+    CreateForumThread, ForumThreadOrder, ForumThreadSummary, GetForumThread,
+    ListSiteForumThreads, ListSiteForumThreadsOutput, TouchForumThread,
+};
