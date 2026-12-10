@@ -89,6 +89,7 @@ impl SettingsService {
             enable_section_editing: site.enable_section_editing,
             enable_append_editing: site.enable_append_editing,
             enable_data_forms: site.enable_data_forms,
+            page_tags_help_copy: site.page_tags_help_copy.clone(),
             initial_score: site.initial_score,
             require_deletion_message: site.require_deletion_message,
             restrict_new_category_creation: site.restrict_new_category_creation,

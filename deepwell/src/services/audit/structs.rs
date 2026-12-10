@@ -3273,6 +3273,8 @@ pub struct SiteFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub custom_js: Maybe<Option<&'a str>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub page_tags_help_copy: Maybe<Option<String>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub mailto_enabled: Maybe<bool>,

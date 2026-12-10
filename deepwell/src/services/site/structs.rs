@@ -250,6 +250,7 @@ pub struct UpdateSiteBody {
     pub enable_section_editing: Maybe<bool>,
     pub enable_append_editing: Maybe<bool>,
     pub enable_data_forms: Maybe<bool>,
+    pub page_tags_help_copy: Maybe<Option<String>>,
     pub initial_score: Maybe<i64>,
     pub require_deletion_message: Maybe<bool>,
     pub restrict_new_category_creation: Maybe<bool>,

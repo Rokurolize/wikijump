@@ -70,6 +70,7 @@ pub mod site_staff_sync;
 pub mod site_tag;
 pub mod site_tag_relation;
 pub mod site_tag_role_lock;
+pub mod site_tag_rule;
 pub mod site_username_rule;
 pub mod slug_quarantine;
 pub mod slug_rule;

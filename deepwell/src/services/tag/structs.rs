@@ -175,6 +175,8 @@ pub struct RemoveTagRelation {
 pub struct TagApplicationCheckInput {
     pub site_id: i64,
     #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
     pub current_tags: Vec<String>,
     pub proposed_tags: Vec<String>,
     #[serde(default)]
@@ -229,6 +231,12 @@ pub enum TagViolation {
         tag: String,
         conflicting_tag: String,
         note: String,
+    },
+    RuleViolated {
+        rule_name: String,
+        rule_type: String,
+        message: String,
+        offending_tags: Vec<String>,
     },
 }
 

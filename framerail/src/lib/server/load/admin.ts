@@ -49,6 +49,7 @@ import {
   siteBanSearchUpdate,
   siteForumEnabledUpdate,
   siteMailtoEnabledUpdate,
+  sitePageTagsSettingsUpdate,
   siteForumSignaturesEnabledUpdate,
   siteBlockCrossSiteIncludesUpdate,
   siteForumNestingUpdate,
@@ -790,6 +791,52 @@ export async function roleDeleteAction({
         ipAddress: getClientAddress()
       },
       context
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function pageTagsSettingsAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const rawHelpCopy = data.get("pageTagsHelpCopy")
+  const trimmedHelpCopy =
+    typeof rawHelpCopy === "string" && rawHelpCopy.trim().length > 0
+      ? rawHelpCopy.trim()
+      : null
+  const form = {
+    siteId: submittedInteger(data, "siteId"),
+    expectedSettingsRevision: submittedInteger(data, "expectedSettingsRevision"),
+    allowAdHocTags: data.get("allowAdHocTags") === "on",
+    pageTagsHelpCopy: trimmedHelpCopy
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to edit this site's tag settings"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const session = requireActionSession(await authGetSession(sessionToken))
+    if (form.expectedSettingsRevision < 0) {
+      return fail(400, { ...form, message: "Invalid page tag settings." })
+    }
+    const res = await sitePageTagsSettingsUpdate(
+      siteId,
+      form.expectedSettingsRevision,
+      session.user_id,
+      getClientAddress(),
+      form.allowAdHocTags,
+      form.pageTagsHelpCopy,
+      { sessionToken, siteId }
     )
     return { ...form, res }
   } catch (error) {

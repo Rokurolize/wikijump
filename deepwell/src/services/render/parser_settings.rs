@@ -138,6 +138,7 @@ mod tests {
             enable_section_editing: true,
             enable_append_editing: true,
             enable_data_forms: true,
+            page_tags_help_copy: None,
             initial_score: 0,
             exclude_deleted_user_votes: false,
             exclude_banned_user_votes: false,

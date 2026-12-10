@@ -20,9 +20,10 @@
 
 use super::prelude::*;
 use crate::services::search::{
-    ForumSearchResult, SearchOrder, SearchResult, SearchScope, SearchService,
-    render_combined_search_results_html, render_forum_search_results_html,
-    render_search_results_html,
+    AdvancedTagSearchInput, AdvancedTagSearchOutput, ForumSearchResult, SearchOrder,
+    SearchResult, SearchScope, SearchService, render_combined_search_results_html,
+    render_forum_search_results_html, render_search_results_html,
+    run_advanced_tag_search,
 };
 
 #[derive(Deserialize, Debug, Clone)]
@@ -153,4 +154,12 @@ pub async fn search_forum_posts(
         body: render_forum_search_results_html(&query, &results),
         results,
     })
+}
+
+pub async fn site_tag_search(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<AdvancedTagSearchOutput> {
+    let input: AdvancedTagSearchInput = parse!(params);
+    run_advanced_tag_search(ctx, ctx.request().user_id, input).await
 }

@@ -38,6 +38,8 @@ export interface SiteModel {
   show_bottom_toolbar: boolean
   promote_on_other_sites: boolean
   educational: boolean
+  allow_ad_hoc_tags?: boolean
+  page_tags_help_copy?: Nullable<string>
 }
 
 export interface PageCategoryModel {
@@ -98,6 +100,8 @@ export interface SiteSettings {
   forum_necropost_block?: boolean
   forum_collapsible_word_limit?: Nullable<number>
   block_cross_site_includes: boolean
+  allow_ad_hoc_tags?: boolean
+  page_tags_help_copy?: Nullable<string>
 }
 
 export type ThemeSetting =

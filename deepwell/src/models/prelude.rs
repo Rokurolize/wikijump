@@ -64,6 +64,7 @@ pub use super::site_staff_sync::Entity as SiteStaffSync;
 pub use super::site_tag::Entity as SiteTag;
 pub use super::site_tag_relation::Entity as SiteTagRelation;
 pub use super::site_tag_role_lock::Entity as SiteTagRoleLock;
+pub use super::site_tag_rule::Entity as SiteTagRule;
 pub use super::site_username_rule::Entity as SiteUsernameRule;
 pub use super::slug_quarantine::Entity as SlugQuarantine;
 pub use super::slug_rule::Entity as SlugRule;

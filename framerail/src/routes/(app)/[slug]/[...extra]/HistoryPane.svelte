@@ -18,6 +18,7 @@
 
   import { Layout } from "$lib/types"
   import {
+    computeHistoryTagDeltas,
     HISTORY_PER_PAGE_OPTIONS,
     historyPagerModel,
     paginateHistoryEntries,
@@ -87,6 +88,8 @@
       historyPerPage
     ).entries
   )
+
+  let historyTagDeltas = $derived(computeHistoryTagDeltas([...revisionMap.values()]))
 
   const historyInternationalization = (key: string, fallback: string) => {
     const translated =
@@ -907,6 +910,24 @@
                 </form>
               {:else}
                 {revisionItem.comments}
+                {@const tagDelta = historyTagDeltas.get(revisionItem.history_row_id)}
+                {#if tagDelta && (tagDelta.added.length > 0 || tagDelta.removed.length > 0)}
+                  <div class="revision-tag-changes">
+                    <span class="revision-tag-changes-label">
+                      {tagDelta.createdWithTags ? "Created with tags:" : "Tags:"}
+                    </span>
+                    {#each tagDelta.added as tag (tag)}
+                      <span class="revision-tag-delta revision-tag-delta--added">
+                        +{tag}
+                      </span>
+                    {/each}
+                    {#each tagDelta.removed as tag (tag)}
+                      <span class="revision-tag-delta revision-tag-delta--removed">
+                        -{tag}
+                      </span>
+                    {/each}
+                  </div>
+                {/if}
               {/if}
             </td>
           </tr>
@@ -1064,6 +1085,22 @@
             </form>
           {:else}
             {revisionItem.comments}
+            {@const tagDelta = historyTagDeltas.get(revisionItem.history_row_id)}
+            {#if tagDelta && (tagDelta.added.length > 0 || tagDelta.removed.length > 0)}
+              <div class="revision-tag-changes">
+                <span class="revision-tag-changes-label">
+                  {tagDelta.createdWithTags ? "Created with tags:" : "Tags:"}
+                </span>
+                {#each tagDelta.added as tag (tag)}
+                  <span class="revision-tag-delta revision-tag-delta--added">+{tag}</span>
+                {/each}
+                {#each tagDelta.removed as tag (tag)}
+                  <span class="revision-tag-delta revision-tag-delta--removed">
+                    -{tag}
+                  </span>
+                {/each}
+              </div>
+            {/if}
           {/if}
         </div>
       </div>
@@ -1187,6 +1224,38 @@
     flex-wrap: wrap;
     gap: 0.35rem;
     align-items: center;
+  }
+
+  .revision-tag-changes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    align-items: center;
+    margin-top: 0.2rem;
+    font-size: 0.85em;
+  }
+
+  .revision-tag-changes-label {
+    color: #555;
+    font-weight: 600;
+  }
+
+  .revision-tag-delta {
+    display: inline-block;
+    padding: 0.05rem 0.35rem;
+    border-radius: 3px;
+    font-family: monospace;
+  }
+
+  .revision-tag-delta--added {
+    background-color: #e6f4ea;
+    color: #137333;
+  }
+
+  .revision-tag-delta--removed {
+    background-color: #fce8e6;
+    color: #c5221f;
+    text-decoration: line-through;
   }
 
   .revision-comment-edit-input {

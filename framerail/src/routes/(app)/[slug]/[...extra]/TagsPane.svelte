@@ -1,15 +1,71 @@
 <script lang="ts">
+  import { untrack } from "svelte"
   import { PagePane } from "$lib/types"
+  import {
+    addTagsToList,
+    computeTagDiff,
+    parseTagsInput,
+    resolvePageTagsHelpCopy,
+    toggleTagInList
+  } from "$lib/tag-editor"
 
   import type { PageProps } from "./$types"
 
   let { pagePaneState = $bindable(), data }: PageProps & { pagePaneState: PagePane } =
     $props()
 
-  let currentTags = $derived(data.page_revision?.tags?.join(" ") ?? "")
+  const initialTags = untrack(() =>
+    parseTagsInput((data.page_revision?.tags ?? []).join(" "))
+  )
+  let originalTags = $derived(parseTagsInput((data.page_revision?.tags ?? []).join(" ")))
+  let selectedTags = $state<string[]>(initialTags)
+  let pendingTagInput = $state("")
+  let rawTagsText = $state(initialTags.join(" "))
+  let initializedRevisionId = $state<number | undefined>(
+    untrack(() => data.page_revision?.revision_id)
+  )
+
+  $effect(() => {
+    const revId = data.page_revision?.revision_id
+    if (revId !== initializedRevisionId) {
+      initializedRevisionId = revId
+      const initial = parseTagsInput((data.page_revision?.tags ?? []).join(" "))
+      selectedTags = initial
+      rawTagsText = initial.join(" ")
+    }
+  })
+
+  let tagDiff = $derived(computeTagDiff(originalTags, selectedTags))
+  let helpCopy = $derived(resolvePageTagsHelpCopy(data.site.page_tags_help_copy))
+
+  function syncSelectedTags(next: string[]) {
+    selectedTags = next
+    rawTagsText = next.join(" ")
+  }
+
+  function handleAddPendingTags() {
+    if (!pendingTagInput.trim()) return
+    syncSelectedTags(addTagsToList(selectedTags, pendingTagInput))
+    pendingTagInput = ""
+  }
+
+  function handlePendingKeydown(event: KeyboardEvent) {
+    if (event.key === "Enter" || event.key === ",") {
+      event.preventDefault()
+      handleAddPendingTags()
+    }
+  }
+
+  function handleRawTagsInput(event: Event) {
+    const target = event.currentTarget as HTMLInputElement
+    rawTagsText = target.value
+    selectedTags = parseTagsInput(target.value)
+  }
 </script>
 
 <h1 class="page-tags-header">{data.internationalization?.tags}</h1>
+
+<p class="page-tags-help">{helpCopy}</p>
 
 <form id="page-tags" class="page-tags-form" action="?/edit" method="POST">
   <input name="siteId" type="hidden" value={data.site.site_id} />
@@ -19,7 +75,95 @@
   <input name="altTitle" type="hidden" value={data.page_revision?.alt_title ?? ""} />
   <input name="wikitext" type="hidden" value={data.wikitext} />
   <input name="comments" type="hidden" value="" />
-  <input id="page-tags-input" name="tags" type="text" value={currentTags} />
+
+  <div class="tag-chips-section" aria-label="Page tags">
+    {#if selectedTags.length === 0 && tagDiff.removed.length === 0}
+      <span class="tag-chips-empty">No tags selected.</span>
+    {:else}
+      <ul class="tag-chip-list">
+        {#each tagDiff.unchanged as tag (tag)}
+          <li>
+            <button
+              type="button"
+              class="tag-chip tag-chip--unchanged"
+              title={`Remove tag "${tag}"`}
+              onclick={() => syncSelectedTags(toggleTagInList(selectedTags, tag))}
+            >
+              <span>{tag}</span>
+              <span class="tag-chip-action" aria-hidden="true">&times;</span>
+            </button>
+          </li>
+        {/each}
+        {#each tagDiff.added as tag (tag)}
+          <li>
+            <button
+              type="button"
+              class="tag-chip tag-chip--added"
+              title={`New tag — click to remove "${tag}"`}
+              onclick={() => syncSelectedTags(toggleTagInList(selectedTags, tag))}
+            >
+              <span>+{tag}</span>
+              <span class="tag-chip-action" aria-hidden="true">&times;</span>
+            </button>
+          </li>
+        {/each}
+        {#each tagDiff.removed as tag (tag)}
+          <li>
+            <button
+              type="button"
+              class="tag-chip tag-chip--removed"
+              title={`Removed tag — click to restore "${tag}"`}
+              onclick={() => syncSelectedTags(toggleTagInList(selectedTags, tag))}
+            >
+              <span>-{tag}</span>
+              <span class="tag-chip-action" aria-hidden="true">&#8634;</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+
+  {#if tagDiff.hasChanges}
+    <div class="tag-diff-summary" role="status" aria-live="polite">
+      <span>Pending changes:</span>
+      {#if tagDiff.added.length > 0}
+        <span class="tag-diff-count tag-diff-count--added">
+          +{tagDiff.added.length} added
+        </span>
+      {/if}
+      {#if tagDiff.removed.length > 0}
+        <span class="tag-diff-count tag-diff-count--removed">
+          -{tagDiff.removed.length} removed
+        </span>
+      {/if}
+    </div>
+  {/if}
+
+  <div class="tag-add-row">
+    <input
+      id="page-tags-add-input"
+      type="text"
+      placeholder="Add tag(s)..."
+      bind:value={pendingTagInput}
+      onkeydown={handlePendingKeydown}
+    />
+    <button type="button" class="btn btn-default" onclick={handleAddPendingTags}>
+      Add
+    </button>
+  </div>
+
+  <label class="page-tags-raw-label" for="page-tags-input">
+    All tags (space-separated)
+  </label>
+  <input
+    id="page-tags-input"
+    name="tags"
+    type="text"
+    value={rawTagsText}
+    oninput={handleRawTagsInput}
+  />
+
   <div class="buttons">
     <input
       class="btn btn-danger"
@@ -36,12 +180,108 @@
 </form>
 
 <style lang="scss">
+  .page-tags-help {
+    margin: 0.4rem 0 0.85rem;
+    color: #444;
+    font-size: 0.92em;
+    line-height: 1.45;
+  }
+
   .page-tags-form {
     padding-bottom: 2em;
+  }
+
+  .tag-chips-section {
+    margin-bottom: 0.75rem;
+  }
+
+  .tag-chips-empty {
+    color: #666;
+    font-style: italic;
+    font-size: 0.9em;
+  }
+
+  .tag-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .tag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid #ccc;
+    background: #f5f5f5;
+    color: #222;
+    font-size: 0.9em;
+    cursor: pointer;
+  }
+
+  .tag-chip--added {
+    background: #e6f4ea;
+    border-color: #34a853;
+    color: #137333;
+    font-weight: 600;
+  }
+
+  .tag-chip--removed {
+    background: #fce8e6;
+    border-color: #ea4335;
+    color: #c5221f;
+    text-decoration: line-through;
+  }
+
+  .tag-chip-action {
+    font-weight: 700;
+    opacity: 0.8;
+  }
+
+  .tag-diff-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin-bottom: 0.75rem;
+    font-size: 0.9em;
+  }
+
+  .tag-diff-count--added {
+    color: #137333;
+    font-weight: 600;
+  }
+
+  .tag-diff-count--removed {
+    color: #c5221f;
+    font-weight: 600;
+  }
+
+  .tag-add-row {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+
+  #page-tags-add-input {
+    flex: 1;
+    box-sizing: border-box;
+  }
+
+  .page-tags-raw-label {
+    display: block;
+    font-size: 0.85em;
+    color: #555;
+    margin-bottom: 0.25rem;
   }
 
   #page-tags-input {
     box-sizing: border-box;
     width: 100%;
+    margin-bottom: 0.75rem;
   }
 </style>

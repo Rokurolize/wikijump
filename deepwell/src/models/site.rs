@@ -69,6 +69,8 @@ pub struct Model {
     pub enable_section_editing: bool,
     pub enable_append_editing: bool,
     pub enable_data_forms: bool,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub page_tags_help_copy: Option<String>,
     pub initial_score: i64,
     pub require_deletion_message: bool,
     pub restrict_new_category_creation: bool,

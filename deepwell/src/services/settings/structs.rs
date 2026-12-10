@@ -179,6 +179,8 @@ pub struct SiteSettings {
     #[serde(default = "default_true")]
     pub enable_data_forms: bool,
     #[serde(default)]
+    pub page_tags_help_copy: Option<String>,
+    #[serde(default)]
     pub initial_score: i64,
     pub require_deletion_message: bool,
     pub restrict_new_category_creation: bool,
@@ -221,6 +223,7 @@ impl Default for SiteSettings {
             enable_section_editing: true,
             enable_append_editing: true,
             enable_data_forms: true,
+            page_tags_help_copy: None,
             initial_score: 0,
             require_deletion_message: false,
             restrict_new_category_creation: false,
@@ -546,6 +549,7 @@ mod tests {
                 enable_section_editing: true,
                 enable_append_editing: true,
                 enable_data_forms: true,
+                page_tags_help_copy: None,
                 initial_score: 0,
                 require_deletion_message: false,
                 restrict_new_category_creation: false,

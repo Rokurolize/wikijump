@@ -598,6 +598,7 @@ impl PageRevisionService {
             "Invalid revision type for standard revision creation",
         );
 
+        let previous_tags = previous.tags.clone();
         let mut draft = PageRevisionDraft::derive(ctx, previous, body)
             .await
             .or_raise(make_error)?;
@@ -611,6 +612,19 @@ impl PageRevisionService {
                 .or_raise(make_error)?;
 
             return Ok(None);
+        }
+
+        if draft.changes.contains(&PageRevisionChange::Tags) {
+            let (category_slug, _) = split_category(&draft.slug);
+            crate::services::TagService::enforce_page_tags(
+                ctx,
+                site_id,
+                category_slug,
+                &previous_tags,
+                &draft.tags,
+                Some(user_id),
+            )
+            .await?;
         }
 
         ctx.defer_public_content_cache_invalidate_site(site_id)
@@ -727,6 +741,15 @@ impl PageRevisionService {
             .or_raise(make_error)?;
 
         let (category_slug, page_slug) = split_category(&slug);
+        crate::services::TagService::enforce_page_tags(
+            ctx,
+            site_id,
+            category_slug,
+            &[],
+            &tags,
+            Some(user_id),
+        )
+        .await?;
         let template_wikitext = BlueprintPageService::get_page_template(
             ctx,
             site_id,

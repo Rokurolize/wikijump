@@ -21,6 +21,7 @@
 mod grammar;
 mod service;
 mod structs;
+pub mod tag_search;
 
 pub use self::service::SearchService;
 pub use self::structs::{
@@ -28,4 +29,8 @@ pub use self::structs::{
     build_fuzzy_prefix_tsquery, format_forum_post_search_url,
     render_combined_search_results_html, render_forum_search_results_html,
     render_search_results_html,
+};
+pub use self::tag_search::{
+    AdvancedTagSearchInput, AdvancedTagSearchOutput, AdvancedTagSearchPage,
+    RelatedTagSuggestion, TagSearchSort, run_advanced_tag_search,
 };

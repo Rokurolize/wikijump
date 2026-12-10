@@ -4185,6 +4185,7 @@ fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteModel {
         enable_section_editing: true,
         enable_append_editing: true,
         enable_data_forms: true,
+        page_tags_help_copy: None,
         initial_score: 0,
         require_deletion_message: false,
         restrict_new_category_creation: false,

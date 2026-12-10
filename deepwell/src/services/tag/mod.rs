@@ -18,10 +18,21 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+pub mod migration;
+pub mod rules;
 mod service;
 mod structs;
 pub mod validation;
 
+pub use self::migration::{
+    TagMigrationExecuteInput, TagMigrationExecuteResult, TagMigrationOperation,
+    TagMigrationPageDiff, TagMigrationPagePreview, TagMigrationPreview,
+    TagMigrationPreviewInput,
+};
+pub use self::rules::{
+    CreateSiteTagRule, DeleteSiteTagRule, SiteTagRuleDefinition, TagRuleType,
+    UpdateSiteTagRule, evaluate_site_tag_rules,
+};
 pub use self::service::TagService;
 pub use self::structs::{
     AddTagRelation, CreateSiteTag, DeleteSiteTag, RemoveTagRelation, Rfc3339Timestamp,
