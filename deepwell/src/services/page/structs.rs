@@ -285,6 +285,8 @@ pub struct DeletePageOutput {
     revision_id: i64,
     pub revision_number: i32,
     pub deletion_message_sent: bool,
+    #[serde(default)]
+    pub deleted_fragment_page_ids: Vec<i64>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -434,6 +436,7 @@ impl From<(CreatePageRevisionOutput, i64)> for DeletePageOutput {
             revision_id,
             revision_number,
             deletion_message_sent: false,
+            deleted_fragment_page_ids: Vec::new(),
         }
     }
 }

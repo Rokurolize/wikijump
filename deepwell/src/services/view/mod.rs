@@ -19,6 +19,7 @@
  */
 
 mod article_cache;
+mod authorship;
 mod backlinks;
 mod children_tree;
 mod iframe_sandbox;
@@ -26,11 +27,16 @@ mod module_arguments;
 mod module_render;
 mod options;
 pub(crate) mod random_helper;
+mod reading_time;
 pub(crate) mod redirect;
 mod service;
 mod site_tools;
 mod structs;
 
+pub use self::authorship::{
+    GetPageAuthorshipView, PageAuthorRoleEntry, PageAuthorshipView, PageCreatorInfo,
+    ResolvedUserIdentity, build_page_authorship_view,
+};
 pub use self::backlinks::{GetPageBacklinksView, PageBacklinkView};
 pub use self::children_tree::{
     GetPageChildrenTreeView, PageChildrenTreeNode, PageChildrenTreeView,
@@ -38,6 +44,12 @@ pub use self::children_tree::{
 pub(crate) use self::module_render::{
     VIEWER_SAFE_TIMEOUT_FALLBACK_HTML, viewer_safe_compiled_body,
     viewer_safe_compiled_body_with_budget,
+};
+pub use self::reading_time::{
+    DEFAULT_CJK_CHARS_PER_MINUTE, DEFAULT_WORDS_PER_MINUTE, GetPageReadingTime,
+    PageReadingTime, ReadingTimeOptions, UnmeasuredMediaKind,
+    estimate_reading_time_from_html_segments,
+    estimate_reading_time_from_wikitext_segments,
 };
 pub use self::service::ViewService;
 pub use self::site_tools::{

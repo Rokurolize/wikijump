@@ -21,9 +21,10 @@
 use super::prelude::*;
 use crate::models::page::Model as PageModel;
 use crate::services::link::{
-    GetLinksExternalFrom, GetLinksExternalFromOutput, GetLinksExternalTo,
-    GetLinksExternalToOutput, GetLinksFrom, GetLinksFromOutput, GetLinksTo,
-    GetLinksToMissing, GetLinksToMissingOutput, GetLinksToOutput, GetMissingFilesFrom,
+    GetBrokenLinks, GetBrokenLinksOutput, GetLinksExternalFrom,
+    GetLinksExternalFromOutput, GetLinksExternalTo, GetLinksExternalToOutput,
+    GetLinksFrom, GetLinksFromOutput, GetLinksTo, GetLinksToMissing,
+    GetLinksToMissingOutput, GetLinksToOutput, GetMissingFilesFrom,
     GetMissingFilesFromOutput, GetMissingFilesTo, GetMissingFilesToOutput,
     GetPageUsageWarnings, GetSiteMissingFiles, GetSiteMissingFilesOutput,
     PageUsageAssessment,
@@ -362,4 +363,33 @@ pub async fn short_link_resolve(
     ShortLinkService::resolve(ctx, &path)
         .await
         .or_raise(|| Error::new("failed to resolve short link", ErrorType::BadRequest))
+}
+
+pub async fn page_links_broken_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<GetBrokenLinksOutput> {
+    let input: GetBrokenLinks<'_> = parse!(params, Page);
+    let site_id = input.site_id;
+
+    let make_error = || Error::new("failed to get broken page links", ErrorType::Page);
+
+    if let Some(reference) = input.page.clone() {
+        let _ = viewable_subject_page(ctx, site_id, reference).await?;
+    }
+
+    let mut output = LinkService::get_broken_links(ctx, input)
+        .await
+        .or_raise(make_error)?;
+    let viewable = viewable_counterpart_ids(
+        ctx,
+        site_id,
+        output.broken_links.iter().map(|row| row.from_page_id),
+    )
+    .await?;
+    output
+        .broken_links
+        .retain(|row| viewable.contains(&row.from_page_id));
+    output.total = output.broken_links.len();
+    Ok(output)
 }

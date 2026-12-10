@@ -22,11 +22,13 @@ use super::prelude::*;
 use crate::services::page_draft::PageDraftView;
 use crate::services::view::{
     GetAdminView, GetAdminViewOutput, GetArticleViewCacheMetadataOutput,
-    GetArticleViewOutput, GetPageBacklinksView, GetPageChildrenTreeView,
-    GetPagePreviewView, GetPageRedirectStatus, GetPageView, GetPageViewOutput,
-    GetPreloadView, GetPreloadViewOutput, GetSiteToolsPages, GetUserView,
-    GetUserViewOutput, PageBacklinkView, PageChildrenTreeView, PagePreviewHtmlOutput,
-    PageRedirectStatusOutput, SiteToolsPageView, SiteToolsWantedPageView, ViewType,
+    GetArticleViewOutput, GetPageAuthorshipView, GetPageBacklinksView,
+    GetPageChildrenTreeView, GetPagePreviewView, GetPageReadingTime,
+    GetPageRedirectStatus, GetPageView, GetPageViewOutput, GetPreloadView,
+    GetPreloadViewOutput, GetSiteToolsPages, GetUserView, GetUserViewOutput,
+    PageAuthorshipView, PageBacklinkView, PageChildrenTreeView, PagePreviewHtmlOutput,
+    PageReadingTime, PageRedirectStatusOutput, SiteToolsPageView,
+    SiteToolsWantedPageView, ViewType,
 };
 
 pub async fn page_backlinks_view(
@@ -51,6 +53,22 @@ pub async fn page_preview_view(
 ) -> Result<PagePreviewHtmlOutput> {
     let input: GetPagePreviewView<'_> = parse!(params, Page);
     ViewService::get_page_preview(ctx, input).await
+}
+
+pub async fn page_authorship_view(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageAuthorshipView> {
+    let input: GetPageAuthorshipView<'_> = parse!(params, Page);
+    ViewService::authorship(ctx, input).await
+}
+
+pub async fn page_reading_time_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageReadingTime> {
+    let input: GetPageReadingTime<'_> = parse!(params, Page);
+    ViewService::reading_time(ctx, input).await
 }
 
 pub async fn site_tools_orphaned_pages(

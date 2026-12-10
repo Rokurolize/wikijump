@@ -547,6 +547,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_backlinks_view", page_backlinks_view);
     register!("page_children_tree_view", page_children_tree_view);
     register!("page_preview_view", page_preview_view);
+    register!("page_authorship_view", page_authorship_view);
+    register!("page_reading_time_get", page_reading_time_get);
     register!("page_draft_save", page_draft_save);
     register!("page_draft_get", page_draft_get);
     register!("page_draft_exists", page_draft_exists);
@@ -886,6 +888,11 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_get_urls_from", page_links_external_from);
     register!("page_get_urls_to", page_links_external_to);
     register!("page_get_usage_warnings", page_usage_warnings_get);
+    register!("page_links_broken_get", page_links_broken_get);
+
+    // Sandbox export
+    register!("sandbox_export_preview", sandbox_export_preview);
+    register!("sandbox_export_execute", sandbox_export_execute);
 
     // Page parents
     register!("parent_set", parent_set);

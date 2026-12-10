@@ -4195,6 +4195,7 @@ fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteModel {
         nice_score_easter_egg: false,
         custom_js_enabled: false,
         custom_js: None,
+        delete_fragments_with_parent: false,
         membership_by_password: false,
         membership_password_hash: None,
         membership_application_passcode: None,

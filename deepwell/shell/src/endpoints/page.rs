@@ -1684,7 +1684,18 @@ pub async fn page_delete(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<DeletePageOutput> {
-    let input: DeletePage = parse!(params, Page);
+    #[derive(Deserialize, Debug)]
+    struct DeletePageRequest<'a> {
+        #[serde(flatten)]
+        inner: DeletePage<'a>,
+        #[serde(default)]
+        delete_fragments: Option<bool>,
+    }
+
+    let DeletePageRequest {
+        inner: input,
+        delete_fragments,
+    } = parse!(params, Page);
     info!(
         "Deleting page {:?} in site ID {}",
         input.page, input.site_id,
@@ -1705,7 +1716,7 @@ pub async fn page_delete(
     .await
     .or_raise(|| Error::new("failed to check page delete permission", ErrorType::Page))?;
 
-    PageService::delete(ctx, input)
+    PageService::delete_with_fragment_override(ctx, input, delete_fragments)
         .await
         .or_raise(|| Error::new("failed to delete page", ErrorType::Page))
 }

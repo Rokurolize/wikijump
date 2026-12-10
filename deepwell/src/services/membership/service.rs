@@ -2272,6 +2272,7 @@ mod tests {
             nice_score_easter_egg: false,
             custom_js_enabled: false,
             custom_js: None,
+            delete_fragments_with_parent: false,
             membership_by_password: by_password,
             membership_password_hash: None,
             membership_application_passcode: None,

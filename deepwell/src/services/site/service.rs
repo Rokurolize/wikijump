@@ -393,6 +393,7 @@ impl SiteService {
             nice_score_easter_egg: Set(false),
             custom_js_enabled: Set(false),
             custom_js: Set(None),
+            delete_fragments_with_parent: Set(false),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -998,6 +999,12 @@ impl SiteService {
                 changed_fields.nice_score_easter_egg = Maybe::Set(value);
             }
 
+            if let Maybe::Set(value) = input.delete_fragments_with_parent {
+                previous_fields.delete_fragments_with_parent =
+                    Maybe::Set(site.delete_fragments_with_parent);
+                changed_fields.delete_fragments_with_parent = Maybe::Set(value);
+            }
+
             if let Maybe::Set(value) = input.forum_allow_self_delete {
                 previous_fields.forum_allow_self_delete =
                     Maybe::Set(site.forum_allow_self_delete);
@@ -1280,6 +1287,12 @@ impl SiteService {
         }
         if let Maybe::Set(nice_score_easter_egg) = input.nice_score_easter_egg {
             model.nice_score_easter_egg = Set(nice_score_easter_egg);
+        }
+
+        if let Maybe::Set(delete_fragments_with_parent) =
+            input.delete_fragments_with_parent
+        {
+            model.delete_fragments_with_parent = Set(delete_fragments_with_parent);
         }
 
         if let Maybe::Set(forum_allow_self_delete) = input.forum_allow_self_delete {

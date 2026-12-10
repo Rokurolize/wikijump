@@ -165,6 +165,8 @@ pub struct GeneralSettingsDocument {
     pub exclude_departed_user_votes: bool,
     #[serde(default)]
     pub nice_score_easter_egg: bool,
+    #[serde(default)]
+    pub delete_fragments_with_parent: bool,
 }
 
 const fn default_true() -> bool {

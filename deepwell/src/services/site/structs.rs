@@ -260,5 +260,6 @@ pub struct UpdateSiteBody {
     pub nice_score_easter_egg: Maybe<bool>,
     pub custom_js_enabled: Maybe<bool>,
     pub custom_js: Maybe<Option<String>>,
+    pub delete_fragments_with_parent: Maybe<bool>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

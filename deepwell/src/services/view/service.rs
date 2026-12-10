@@ -26,6 +26,9 @@ use super::module_render::{
 };
 use super::options::{PageOptions, has_noredirect_argument};
 use super::random_helper::{find_random_helper_selector, resolve_random_helper_redirect};
+use super::reading_time::{
+    ReadingTimeOptions, estimate_reading_time_from_wikitext_segments,
+};
 use super::redirect::{
     wikidot_redirect_location_for_options, wikidot_redirect_module_active,
     wikidot_redirect_module_allowed, wikidot_redirect_notice_body_html,
@@ -1933,6 +1936,18 @@ impl ViewService {
                     } else {
                         Vec::new()
                     };
+                let authorship = Self::build_authorship_for_page(
+                    ctx,
+                    site.site_id,
+                    page.page_id,
+                    &attributions,
+                )
+                .await
+                .or_raise(make_error)?;
+                let page_reading_time = estimate_reading_time_from_wikitext_segments(
+                    &[&wikitext],
+                    ReadingTimeOptions::default(),
+                );
                 GetPageViewOutput::Found {
                     options: Box::new(options),
                     page,
@@ -1940,6 +1955,8 @@ impl ViewService {
                     wikidot_snapshot,
                     wikidot_breadcrumbs,
                     attributions,
+                    authorship: Some(authorship),
+                    page_reading_time: Some(page_reading_time),
                     meta_tags,
                     page_rating,
                     page_discussion,

@@ -18,6 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod broken_links;
+mod external_backlinks;
 mod missing_files;
 mod resolver;
 mod same_site_links;
@@ -25,6 +27,15 @@ mod service;
 mod structs;
 mod usage_warnings;
 
+pub use self::broken_links::{
+    BrokenLinkEntry, BrokenLinkReason, DeletedPageTarget, GetBrokenLinks,
+    GetBrokenLinksOutput, MoveHistoryTarget, classify_missing_target,
+    finalize_broken_links, resolve_move_chain_target,
+};
+pub use self::external_backlinks::{
+    ParsedExternalWikiUrl, SiteDomainTarget, parse_wiki_page_url,
+    resolve_external_links_to_page_refs,
+};
 pub use self::missing_files::extract_local_file_references;
 pub(crate) use self::resolver::PageExistenceSnapshot;
 pub use self::same_site_links::{
