@@ -89,7 +89,7 @@ export const membershipEmailInvitationCongratulationsHtml = (
   return [
     "<h1>Congratulations!</h1>",
     `<p>You now a member of the site "${name}". Please click on the link below to go to this Site.</p>`,
-    `<p style="text-align: center; font-weigh: bold; font-size: 140%;"><a href="http://${domain}">${domain}</a></p>`
+    `<p style="text-align: center; font-weigh: bold; font-size: 140%;"><a href="https://${domain}">${domain}</a></p>`
   ].join("")
 }
 

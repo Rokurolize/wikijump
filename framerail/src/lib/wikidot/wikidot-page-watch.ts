@@ -23,13 +23,13 @@ export const buildWikidotPageWatchLabel = ({
     return {
       label: "このサイトのウォッチングを終了",
       helpLabel: "?",
-      helpHref: "http://www.wikidot.com/faq:watching"
+      helpHref: "https://www.wikidot.com/faq:watching"
     }
   }
 
   return {
     label: `Stop watching site ${sourceSite}.wikidot.com`,
     helpLabel: "?",
-    helpHref: "http://www.wikidot.com/faq:watching"
+    helpHref: "https://www.wikidot.com/faq:watching"
   }
 }

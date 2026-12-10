@@ -69,6 +69,7 @@ pub use super::slug_quarantine::Entity as SlugQuarantine;
 pub use super::slug_rule::Entity as SlugRule;
 pub use super::text::Entity as Text;
 pub use super::text_block::Entity as TextBlock;
+pub use super::theme_page::Entity as ThemePage;
 pub use super::user::Entity as User;
 pub use super::user_merge::Entity as UserMerge;
 pub use super::user_read_later::Entity as UserReadLater;

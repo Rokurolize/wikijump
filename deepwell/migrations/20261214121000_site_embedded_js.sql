@@ -1,0 +1,3 @@
+ALTER TABLE site
+    ADD COLUMN custom_js_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN custom_js TEXT NULL;

@@ -158,7 +158,7 @@
                 <div id="sm-general-start-list" class="autocomplete-list"></div>
               </div>
               <div class="sub">
-                Which page will be displayed when people just type http://{$form.slug}.wikidot.com?
+                Which page will be displayed when people just type https://{$form.slug}.wikidot.com?
               </div>
             </div>
           </div>

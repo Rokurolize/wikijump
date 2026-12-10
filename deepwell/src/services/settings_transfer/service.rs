@@ -2566,6 +2566,7 @@ ON CONFLICT (site_id, email) DO UPDATE SET
                 per_page_discussion: Maybe::Set(category_doc.per_page_discussion),
                 theme,
                 autonumber_enabled: Maybe::Set(category_doc.autonumber_enabled),
+                is_theme_category: Maybe::Unset,
             };
 
             CategoryService::update(

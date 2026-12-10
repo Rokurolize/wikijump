@@ -2269,6 +2269,8 @@ mod tests {
             exclude_banned_user_votes: false,
             exclude_departed_user_votes: false,
             nice_score_easter_egg: false,
+            custom_js_enabled: false,
+            custom_js: None,
             membership_by_password: by_password,
             membership_password_hash: None,
             membership_application_passcode: None,

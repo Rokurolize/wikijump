@@ -19,7 +19,7 @@ test("ManageSiteGeneral renders the exact captured administrator read model", ()
 
   assert.equal(
     createHash("sha256").update(body).digest("hex"),
-    "53905a4fc7463390da1e8adc74cc3f70b550db2617cd5cce1b9033a49eafc74e"
+    "911d2963bea1e84e15b6ddac137f39ec071555bbcb6fa1920ad365762850f407"
   )
   assert.match(body, /<form id="sm-general-form" class="form-horizontal">/u)
   assert.match(body, /<div class="btn btn-primary" id="sm-general-save">/u)

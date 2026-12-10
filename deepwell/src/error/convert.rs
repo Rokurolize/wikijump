@@ -266,6 +266,9 @@ mod tests {
             deploy_host: Some(Cow::Borrowed("deploy.internal:9120")),
             framerail_host: Cow::Borrowed("framerail.internal:3393"),
             wws_host: Cow::Borrowed("wws.internal:3466"),
+            https_only: false,
+            acme_email: None,
+            on_demand_tls_ask: None,
         };
         let error = Error::new(
             format!("invalid Caddy options: {options:?}"),

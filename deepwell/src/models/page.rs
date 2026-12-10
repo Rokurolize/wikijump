@@ -37,6 +37,7 @@ pub struct Model {
     pub license_other: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub bot_access: Option<String>,
+    pub base_theme_page_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -3269,6 +3269,10 @@ pub struct SiteFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub enable_data_forms: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub custom_js_enabled: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub custom_js: Maybe<Option<&'a str>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub mailto_enabled: Maybe<bool>,
@@ -3329,6 +3333,8 @@ pub struct PageCategoryFields<'a> {
     pub theme_custom_css: Maybe<Option<&'a str>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub autonumber_enabled: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub is_theme_category: Maybe<bool>,
 }
 
 #[derive(Serialize, Debug, Clone)]

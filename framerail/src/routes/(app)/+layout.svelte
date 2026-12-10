@@ -72,6 +72,7 @@
   import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
   import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
   import { installListPagesPagination } from "$lib/wikidot/wikidot-list-pages"
+  import { applyLocalStyleToDocument, loadLocalStyleState } from "$lib/local-style-picker"
   import ManageSitePanel from "$lib/wikidot/ManageSitePanel.svelte"
   import WikidotBottomToolbar from "$lib/wikidot/WikidotBottomToolbar.svelte"
   import WikidotLoginDialog from "$lib/wikidot/WikidotLoginDialog.svelte"
@@ -281,6 +282,11 @@
   onMount(() => {
     let disposed = false
     let stop: (() => void) | undefined
+    applyLocalStyleToDocument(
+      document,
+      loadLocalStyleState(globalThis.localStorage),
+      viewData?.site?.slug ?? null
+    )
     const uninstallSearchAll = installWikidotSearchAll(window)
     const uninstallJavascriptAnchorGuard = installJavascriptAnchorGuard(document)
     const uninstallLoginActionHandler = installWikidotLoginActionHandler(document, {
@@ -454,9 +460,9 @@
 {:else if currentLayout === Layout.WIKIDOT}
   {#if showTopToolbar}
     <div id="navi-bar">
-      <a href="http://www.wikidot.com"><span>Wikidot.com</span></a>
+      <a href="https://www.wikidot.com"><span>Wikidot.com</span></a>
       <div class="new-site">
-        <form action="http://www.wikidot.com/new-site" method="get">
+        <form action="https://www.wikidot.com/new-site" method="get">
           <input
             name="address"
             class="text empty"

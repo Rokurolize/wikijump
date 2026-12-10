@@ -435,7 +435,7 @@ describe("Wikidot site settings public boundaries", () => {
     assert.match(enabled.body, />Other interesting sites<\/h2>/u)
     assert.match(
       enabled.body,
-      /href="http:\/\/alpha-site\.wikidot\.com"[^>]*><img class="thumbnail" alt="" src="http:\/\/thumbnails\.wdfiles\.com\/thumbnail\/site\/alpha-site\.wikidot\.com\/80\.jpg"/u
+      /href="https:\/\/alpha-site\.wikidot\.com"[^>]*><img class="thumbnail" alt="" src="https:\/\/thumbnails\.wdfiles\.com\/thumbnail\/site\/alpha-site\.wikidot\.com\/80\.jpg"/u
     )
     assert.match(enabled.body, />Alpha Site<\/a>/u)
     assert.match(enabled.body, />Alpha description<\/div>/u)

@@ -234,7 +234,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
         status: "ok",
         body: renderWikidotEditMeta(tags),
         js_include: [
-          "http://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--modules/js/edit/EditMetaModule.js"
+          "https://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--modules/js/edit/EditMetaModule.js"
         ]
       }
     },
@@ -854,7 +854,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
         status: "ok",
         body: renderWikidotManageSiteEducational(),
         js_include: [
-          "http://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--modules/js/managesite/ManageSiteUpgradeEduModule.js"
+          "https://d3g0gp89917ko0.cloudfront.net/v--7690939296dc/common--modules/js/managesite/ManageSiteUpgradeEduModule.js"
         ]
       }
     },

@@ -75,6 +75,7 @@ pub mod slug_quarantine;
 pub mod slug_rule;
 pub mod text;
 pub mod text_block;
+pub mod theme_page;
 pub mod user;
 pub mod user_content_warning_tag;
 pub mod user_merge;

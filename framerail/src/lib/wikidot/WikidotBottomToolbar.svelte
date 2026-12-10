@@ -12,15 +12,15 @@
     {#each sites as site (site.slug)}
       <div class="unit">
         <div class="inner">
-          <a class="image" href={`http://${site.slug}.wikidot.com`} target="_blank">
+          <a class="image" href={`https://${site.slug}.wikidot.com`} target="_blank">
             <img
               class="thumbnail"
               alt=""
-              src={`http://thumbnails.wdfiles.com/thumbnail/site/${site.slug}.wikidot.com/80.jpg`}
+              src={`https://thumbnails.wdfiles.com/thumbnail/site/${site.slug}.wikidot.com/80.jpg`}
             />
           </a>
           <h3>
-            <a href={`http://${site.slug}.wikidot.com`} target="_blank">{site.name}</a>
+            <a href={`https://${site.slug}.wikidot.com`} target="_blank">{site.name}</a>
           </h3>
           <div class="desc">{site.description}</div>
         </div>

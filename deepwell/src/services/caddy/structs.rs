@@ -46,6 +46,15 @@ pub struct CaddyfileOptions<'a> {
     pub framerail_host: Cow<'a, str>,
 
     pub wws_host: Cow<'a, str>,
+
+    #[serde(default)]
+    pub https_only: bool,
+
+    #[serde(default)]
+    pub acme_email: Option<Cow<'a, str>>,
+
+    #[serde(default)]
+    pub on_demand_tls_ask: Option<Cow<'a, str>>,
 }
 
 impl fmt::Debug for CaddyfileOptions<'_> {
@@ -62,6 +71,9 @@ impl fmt::Debug for CaddyfileOptions<'_> {
             .field("deploy_host", &self.deploy_host)
             .field("framerail_host", &self.framerail_host)
             .field("wws_host", &self.wws_host)
+            .field("https_only", &self.https_only)
+            .field("acme_email", &self.acme_email)
+            .field("on_demand_tls_ask", &self.on_demand_tls_ask)
             .finish()
     }
 }

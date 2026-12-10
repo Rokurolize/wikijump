@@ -25,6 +25,7 @@ pub use self::service::SettingsService;
 pub use self::structs::{
     GoogleAnalyticsSettings, MembershipSettings, NavigationPage, NavigationPageHtml,
     NavigationPageWikitext, PageDiscussionSettings, PageRatingPermission,
-    PageRatingSettings, PageRatingType, PageRatingVisibility, SiteSettings, ThemeSetting,
-    ToolbarSettings, UpdateGoogleAnalyticsSettings, UpdateMembershipSettings,
+    PageRatingSettings, PageRatingType, PageRatingVisibility, SiteEmbeddedJsSettings,
+    SiteSettings, ThemeSetting, ToolbarSettings, UpdateGoogleAnalyticsSettings,
+    UpdateMembershipSettings, compute_script_csp_sha256, validate_site_custom_js,
 };
