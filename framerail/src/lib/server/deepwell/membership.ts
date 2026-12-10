@@ -5,13 +5,20 @@ import type { RequestContext } from "$lib/server/request-context"
 export type MembershipJoinOutcome = "joined" | "already_member"
 export type MembershipPasswordOutcome = "joined" | "already_member" | "wrong_password"
 export type MembershipApplicationOutcome =
-  "submitted" | "already_applied" | "already_member" | "no_text"
+  | "submitted"
+  | "declined"
+  | "underage_temp_banned"
+  | "cooldown_active"
+  | "already_applied"
+  | "already_member"
+  | "no_text"
 
 export type MembershipEmailInvitationOutcome =
   | { status: "accepted"; site_name: string; site_slug: string }
   | { status: "already_member" }
   | { status: "unavailable" }
-export type MembershipApplicationStatus = "pending" | "accepted" | "declined"
+export type MembershipApplicationStatus =
+  "pending" | "accepted" | "declined" | "withdrawn"
 
 export interface MembershipEmailInvitationCreation {
   invitation_id: number
@@ -63,6 +70,34 @@ export interface MembershipApplicationView {
   user_name: string
   status: MembershipApplicationStatus
   comment: string
+  reply?: string
+  submitted_at?: string
+  reviewed_at?: string
+  reviewed_by?: number
+  previously_banned?: boolean
+  prior_ban_count?: number
+}
+
+export interface AgeRequirementBanView {
+  user_id: number
+  user_name: string
+  banned_until: string | null
+  public_reason: string
+}
+
+export interface AgeRequirementBanUpdate {
+  user_id: number
+  previous_banned_until: string | null
+  new_banned_until: string
+}
+
+export interface AgeRequirementBanReevaluationResult {
+  site_id: number
+  minimum_age: number | null
+  lifted_user_ids: number[]
+  updated_bans: AgeRequirementBanUpdate[]
+  unchanged_user_ids: number[]
+  missing_birthday_user_ids: number[]
 }
 
 export interface WikidotMembersListModuleOutput {
@@ -210,9 +245,52 @@ export async function memberRemove(
 
 export async function membershipApplicationList(
   siteId: number,
-  context: Exclude<RequestContext, void>
+  context: Exclude<RequestContext, void>,
+  status?: MembershipApplicationStatus
 ): Promise<MembershipApplicationView[]> {
-  return client.request("membership_application_list", { site_id: siteId }, context)
+  return client.request(
+    "membership_application_list",
+    { site_id: siteId, ...(status ? { status } : {}) },
+    context
+  )
+}
+
+export async function membershipApplicationWithdraw(
+  siteId: number,
+  ipAddress: string,
+  context: Exclude<RequestContext, void>
+): Promise<boolean> {
+  return client.request(
+    "membership_application_withdraw",
+    { site_id: siteId, ip_address: ipAddress },
+    context
+  )
+}
+
+export async function membershipApplicationGetMine(
+  siteId: number,
+  context: Exclude<RequestContext, void>
+): Promise<MembershipApplicationView | null> {
+  return client.request("membership_application_get_mine", { site_id: siteId }, context)
+}
+
+export async function membershipAgeBansList(
+  siteId: number,
+  context: Exclude<RequestContext, void>
+): Promise<AgeRequirementBanView[]> {
+  return client.request("membership_age_bans_list", { site_id: siteId }, context)
+}
+
+export async function membershipAgeBansReevaluate(
+  siteId: number,
+  ipAddress: string,
+  context: Exclude<RequestContext, void>
+): Promise<AgeRequirementBanReevaluationResult> {
+  return client.request(
+    "membership_age_bans_reevaluate",
+    { site_id: siteId, ip_address: ipAddress },
+    context
+  )
 }
 
 export async function membershipEmailInvitationCreate(

@@ -23,13 +23,15 @@ use crate::models::relation::Model as RelationModel;
 use crate::services::DomainService;
 use crate::services::email::{EmailService, InvitationEmail};
 use crate::services::membership::{
-    AcceptMembershipEmailInvitation, CreateMembershipEmailInvitation,
-    GetMembershipHistory, ListMembershipApplications, ListSiteMembers,
+    AcceptMembershipEmailInvitation, AgeRequirementBanReevaluationResult,
+    AgeRequirementBanView, CreateMembershipEmailInvitation, GetMembershipHistory,
+    GetMyMembershipApplication, ListMembershipApplications, ListSiteMembers,
     MembershipApplicationOutcome, MembershipApplicationStatus, MembershipApplicationView,
     MembershipEmailInvitationCreation, MembershipEmailInvitationListView,
     MembershipEmailInvitationOutcome, MembershipHistoryView, MembershipJoinOutcome,
     MembershipPasswordOutcome, MembershipService, ReviewMembershipApplication,
     SiteMemberListView, SubmitMembershipApplication, SubmitMembershipPassword,
+    WithdrawMembershipApplication,
 };
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::relation::{CreateSiteMember, GetSiteMember, RemoveSiteMember};
@@ -115,7 +117,78 @@ pub async fn membership_application_list(
 ) -> Result<Vec<MembershipApplicationView>> {
     let input: ListMembershipApplications = parse!(params, SiteMembership);
     require_role_assign_permission(ctx, input.site_id).await?;
-    MembershipService::list_applications(ctx, input.site_id).await
+    MembershipService::list_applications(ctx, input.site_id, input.status).await
+}
+
+pub async fn membership_application_withdraw(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<bool> {
+    let input: WithdrawMembershipApplication = parse!(params, SiteMembership);
+    let actor_user_id = ctx.request().user_id().or_raise(|| {
+        Error::new(
+            "withdrawing a membership application requires an authenticated user",
+            ErrorType::NotAuthenticated,
+        )
+    })?;
+    MembershipService::withdraw_application(
+        ctx,
+        input.site_id,
+        actor_user_id,
+        input.ip_address,
+    )
+    .await
+}
+
+pub async fn membership_application_get_mine(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Option<MembershipApplicationView>> {
+    let input: GetMyMembershipApplication = parse!(params, SiteMembership);
+    let actor_user_id = ctx.request().user_id().or_raise(|| {
+        Error::new(
+            "viewing your membership application requires an authenticated user",
+            ErrorType::NotAuthenticated,
+        )
+    })?;
+    MembershipService::get_user_application(ctx, input.site_id, actor_user_id).await
+}
+
+#[derive(Deserialize, Debug)]
+struct ListAgeRequirementBansRequest {
+    site_id: i64,
+}
+
+#[derive(Deserialize, Debug)]
+struct ReevaluateAgeRequirementBansRequest {
+    site_id: i64,
+    ip_address: IpAddr,
+}
+
+pub async fn membership_age_bans_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<AgeRequirementBanView>> {
+    let input: ListAgeRequirementBansRequest = parse!(params, SiteMembership);
+    require_role_assign_permission(ctx, input.site_id).await?;
+    MembershipService::list_age_requirement_bans(ctx, input.site_id).await
+}
+
+pub async fn membership_age_bans_reevaluate(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<AgeRequirementBanReevaluationResult> {
+    let input: ReevaluateAgeRequirementBansRequest = parse!(params, SiteMembership);
+    let actor_user_id = require_role_assign_permission(ctx, input.site_id).await?;
+    let site = SiteService::get(ctx, Reference::Id(input.site_id)).await?;
+    MembershipService::reevaluate_age_requirement_bans(
+        ctx,
+        input.site_id,
+        site.membership_minimum_age,
+        actor_user_id,
+        input.ip_address,
+    )
+    .await
 }
 
 pub async fn membership_email_invitation_accept(

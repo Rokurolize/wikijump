@@ -36,11 +36,14 @@ pub use self::notifications::{
     mark_reply_notification_read, record_reply_notification, should_notify_reply_author,
 };
 pub use self::service::{
-    ForumPostService, evaluate_forum_post_delete_permission, evaluate_necropost_status,
+    ForumPostService, count_forum_post_words, evaluate_collapsible_recommendation,
+    evaluate_forum_post_delete_permission, evaluate_necropost_status,
+    evaluate_pin_author_post_permission, wikitext_has_collapsible,
 };
 pub use self::source::{ForumPostSource, ForumPostSourceInput, forum_post_source_get};
 pub use self::structs::{
-    CreateForumPost, CreateForumPostOutput, DeleteForumPost, GetForumPost,
-    NecropostCheckOutput, NecropostStatus, UpdateForumPost, UpdateForumPostBody,
+    CollapsibleRecommendation, CreateForumPost, CreateForumPostOutput, DeleteForumPost,
+    GetForumPost, NecropostCheckOutput, NecropostStatus, SetPinnedAuthorPost,
+    SetPinnedAuthorPostOutput, UpdateForumPost, UpdateForumPostBody,
     UpdateForumPostOutput,
 };

@@ -147,6 +147,7 @@ pub struct PageEditDeniedMetadata {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum AuditEvent<'a> {
     UserCreate {
         user_id: i64,
@@ -555,6 +556,33 @@ pub enum AuditEvent<'a> {
         site_id: i64,
         removing_user_id: i64,
         reason: &'a str,
+    },
+    SiteApplicationSubmit {
+        site_id: i64,
+        user_id: i64,
+        outcome: &'a str,
+    },
+    SiteApplicationPreviouslyBanned {
+        site_id: i64,
+        user_id: i64,
+        prior_ban_count: u64,
+        outcome: &'a str,
+    },
+    SiteApplicationReview {
+        site_id: i64,
+        user_id: i64,
+        reviewer_user_id: i64,
+        decision: &'a str,
+    },
+    SiteApplicationWithdraw {
+        site_id: i64,
+        user_id: i64,
+    },
+    ForumPostSetPinnedAuthor {
+        site_id: i64,
+        forum_thread_id: i64,
+        forum_post_id: Option<i64>,
+        user_id: i64,
     },
     UpdatePermissions {
         role_id: i64,
@@ -2120,6 +2148,85 @@ impl<'a> AuditEvent<'a> {
                 extra_string_2: None,
                 extra_number: None,
             },
+            AuditEvent::SiteApplicationSubmit {
+                site_id,
+                user_id,
+                outcome,
+            } => RawAuditEvent {
+                event_type: "site_application.submit",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: None,
+                extra_id_1: None,
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(outcome)),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::SiteApplicationPreviouslyBanned {
+                site_id,
+                user_id,
+                prior_ban_count,
+                outcome,
+            } => RawAuditEvent {
+                event_type: "site_application.previously_banned",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: None,
+                extra_id_1: None,
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(outcome)),
+                extra_string_2: None,
+                extra_number: Some(i32::try_from(prior_ban_count).unwrap_or(i32::MAX)),
+            },
+            AuditEvent::SiteApplicationReview {
+                site_id,
+                user_id,
+                reviewer_user_id,
+                decision,
+            } => RawAuditEvent {
+                event_type: "site_application.review",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: None,
+                extra_id_1: Some(reviewer_user_id),
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(decision)),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::SiteApplicationWithdraw { site_id, user_id } => RawAuditEvent {
+                event_type: "site_application.withdraw",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: None,
+                extra_id_1: None,
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::ForumPostSetPinnedAuthor {
+                site_id,
+                forum_thread_id,
+                forum_post_id,
+                user_id,
+            } => RawAuditEvent {
+                event_type: "forum_post.set_pinned_author",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: None,
+                extra_id_1: Some(forum_thread_id),
+                extra_id_2: forum_post_id,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
             AuditEvent::UpdatePermissions {
                 role_id,
                 updating_user_id,
@@ -2832,6 +2939,12 @@ pub struct SiteFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub membership_application_decline_message: Maybe<Option<&'a str>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub membership_minimum_age: Maybe<Option<i16>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub membership_application_cooldown_days: Maybe<Option<i32>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub membership_application_instructions: Maybe<Option<&'a str>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub ban_search_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub block_cross_site_includes: Maybe<bool>,
@@ -2855,6 +2968,8 @@ pub struct SiteFields<'a> {
     pub forum_necropost_threshold_days: Maybe<Option<i32>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_necropost_block: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub forum_collapsible_word_limit: Maybe<Option<i32>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub educational: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]

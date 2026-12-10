@@ -152,6 +152,13 @@ impl User {
         }
     }
 
+    pub fn birthday(&self) -> Option<Date> {
+        match self {
+            User::Wikijump(user) => user.birthday,
+            User::Wikidot(user) => user.birthday,
+        }
+    }
+
     pub fn into_public_identity(self) -> Option<UserInfo<'static>> {
         match self {
             User::Wikijump(user) => {

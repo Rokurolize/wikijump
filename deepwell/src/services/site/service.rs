@@ -376,6 +376,7 @@ impl SiteService {
             forum_allow_self_delete: Set(false),
             forum_necropost_threshold_days: Set(None),
             forum_necropost_block: Set(false),
+            forum_collapsible_word_limit: Set(None),
             block_cross_site_includes: Set(false),
             enable_legacy_includes: Set(true),
             allow_ad_hoc_tags: Set(true),
@@ -625,6 +626,9 @@ impl SiteService {
             membership_password_hash,
             membership_application_passcode,
             membership_application_decline_message,
+            membership_minimum_age,
+            membership_application_cooldown_days,
+            membership_application_instructions,
         ) = match &input.membership {
             Maybe::Set(membership) => {
                 if membership.password_enabled
@@ -658,13 +662,45 @@ impl SiteService {
                         ),
                         Maybe::Unset => Maybe::Unset,
                     };
+                let minimum_age = match membership.minimum_age {
+                    Maybe::Set(age) => {
+                        Maybe::Set(MembershipService::validate_minimum_age(age)?)
+                    }
+                    Maybe::Unset => Maybe::Unset,
+                };
+                let application_cooldown_days = match membership.application_cooldown_days
+                {
+                    Maybe::Set(days) => Maybe::Set(
+                        MembershipService::validate_application_cooldown_days(days)?,
+                    ),
+                    Maybe::Unset => Maybe::Unset,
+                };
+                let application_instructions = match &membership.application_instructions
+                {
+                    Maybe::Set(instructions) => {
+                        Maybe::Set(MembershipService::validate_application_instructions(
+                            instructions.as_deref(),
+                        )?)
+                    }
+                    Maybe::Unset => Maybe::Unset,
+                };
                 (
                     password_hash,
                     application_passcode,
                     application_decline_message,
+                    minimum_age,
+                    application_cooldown_days,
+                    application_instructions,
                 )
             }
-            Maybe::Unset => (None, Maybe::Unset, Maybe::Unset),
+            Maybe::Unset => (
+                None,
+                Maybe::Unset,
+                Maybe::Unset,
+                Maybe::Unset,
+                Maybe::Unset,
+                Maybe::Unset,
+            ),
         };
         if let Maybe::Set(page_slug) = &input.default_page
             && page_slug != &site.default_page
@@ -831,6 +867,23 @@ impl SiteService {
                     changed_fields.membership_application_decline_message =
                         Maybe::Set(decline_message.as_deref());
                 }
+                if let Maybe::Set(minimum_age) = membership_minimum_age {
+                    previous_fields.membership_minimum_age =
+                        Maybe::Set(site.membership_minimum_age);
+                    changed_fields.membership_minimum_age = Maybe::Set(minimum_age);
+                }
+                if let Maybe::Set(cooldown_days) = membership_application_cooldown_days {
+                    previous_fields.membership_application_cooldown_days =
+                        Maybe::Set(site.membership_application_cooldown_days);
+                    changed_fields.membership_application_cooldown_days =
+                        Maybe::Set(cooldown_days);
+                }
+                if let Maybe::Set(instructions) = &membership_application_instructions {
+                    previous_fields.membership_application_instructions =
+                        Maybe::Set(site.membership_application_instructions.as_deref());
+                    changed_fields.membership_application_instructions =
+                        Maybe::Set(instructions.as_deref());
+                }
             }
 
             if let Maybe::Set(value) = input.ban_search_enabled {
@@ -899,6 +952,12 @@ impl SiteService {
                 previous_fields.forum_necropost_block =
                     Maybe::Set(site.forum_necropost_block);
                 changed_fields.forum_necropost_block = Maybe::Set(value);
+            }
+
+            if let Maybe::Set(value) = input.forum_collapsible_word_limit {
+                previous_fields.forum_collapsible_word_limit =
+                    Maybe::Set(site.forum_collapsible_word_limit);
+                changed_fields.forum_collapsible_word_limit = Maybe::Set(value);
             }
 
             if let Maybe::Set(value) = input.forum_max_nest_level {
@@ -1012,6 +1071,15 @@ impl SiteService {
             }
             if let Maybe::Set(decline_message) = membership_application_decline_message {
                 model.membership_application_decline_message = Set(decline_message);
+            }
+            if let Maybe::Set(minimum_age) = membership_minimum_age {
+                model.membership_minimum_age = Set(minimum_age);
+            }
+            if let Maybe::Set(cooldown_days) = membership_application_cooldown_days {
+                model.membership_application_cooldown_days = Set(cooldown_days);
+            }
+            if let Maybe::Set(instructions) = membership_application_instructions {
+                model.membership_application_instructions = Set(instructions);
             }
         }
 
@@ -1141,6 +1209,20 @@ impl SiteService {
             model.forum_necropost_block = Set(forum_necropost_block);
         }
 
+        if let Maybe::Set(forum_collapsible_word_limit) =
+            input.forum_collapsible_word_limit
+        {
+            if let Some(limit) = forum_collapsible_word_limit
+                && limit <= 0
+            {
+                bail!(Error::new(
+                    "forum_collapsible_word_limit must be greater than zero",
+                    ErrorType::BadRequest,
+                ));
+            }
+            model.forum_collapsible_word_limit = Set(forum_collapsible_word_limit);
+        }
+
         if let Maybe::Set(forum_max_nest_level) = input.forum_max_nest_level {
             model.forum_max_nest_level = Set(forum_max_nest_level);
         }
@@ -1170,6 +1252,18 @@ impl SiteService {
         model.settings_revision = Set(site.settings_revision + 1);
         let new_site = model.update(txn).await.or_raise(make_error)?;
         ctx.invalidate_site_read_cache(new_site.site_id);
+
+        if site.membership_minimum_age != new_site.membership_minimum_age {
+            MembershipService::reevaluate_age_requirement_bans(
+                ctx,
+                new_site.site_id,
+                new_site.membership_minimum_age,
+                updating_user_id,
+                ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
 
         if preferred_domain_changed || site.slug != new_site.slug {
             DomainService::invalidate_site_domain_cache(ctx, site.site_id)

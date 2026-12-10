@@ -646,6 +646,19 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     );
     register!("membership_application_list", membership_application_list);
     register!(
+        "membership_application_withdraw",
+        membership_application_withdraw
+    );
+    register!(
+        "membership_application_get_mine",
+        membership_application_get_mine
+    );
+    register!("membership_age_bans_list", membership_age_bans_list);
+    register!(
+        "membership_age_bans_reevaluate",
+        membership_age_bans_reevaluate
+    );
+    register!(
         "membership_email_invitation_accept",
         membership_email_invitation_accept
     );
@@ -929,6 +942,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     // Forum posts
     register!("forum_post_create", forum_post_create);
     register!("forum_post_delete", forum_post_delete);
+    register!("forum_post_set_pinned_author", forum_post_set_pinned_author);
+    register!("forum_post_check_collapsible", forum_post_check_collapsible);
     register!("forum_post_select", forum_post_select);
     register!("forum_post_get", forum_post_get);
     register!("forum_post_source_get", forum_post_source_get);

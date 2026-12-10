@@ -389,6 +389,11 @@ async fn membership_status_notices_render_direct_copy() {
             status: MembershipApplicationStatus::Pending,
             comment: "pending membership notice".to_owned(),
             reply: None,
+            submitted_at: None,
+            reviewed_at: None,
+            reviewed_by: None,
+            previously_banned: false,
+            prior_ban_count: 0,
         },
     )
     .await
@@ -681,6 +686,7 @@ async fn membership_application_and_password_mutations_match_disposable_live_con
     let pending = deepwell::services::membership::MembershipService::list_applications(
         runner.context(),
         site_id,
+        None,
     )
     .await
     .expect("pending applications should resolve");
@@ -769,6 +775,7 @@ async fn membership_application_and_password_mutations_match_disposable_live_con
         deepwell::services::membership::MembershipService::list_applications(
             runner.context(),
             site_id,
+            None,
         )
         .await
         .expect("pending applications should resolve");
@@ -906,6 +913,7 @@ async fn membership_application_and_password_mutations_match_disposable_live_con
         deepwell::services::membership::MembershipService::list_applications(
             runner.context(),
             site_id,
+            None,
         )
         .await
         .expect("application list should resolve after a decline");
@@ -965,6 +973,7 @@ async fn membership_application_and_password_mutations_match_disposable_live_con
     let relisted = deepwell::services::membership::MembershipService::list_applications(
         runner.context(),
         site_id,
+        None,
     )
     .await
     .expect("application list should resolve after re-applying");
@@ -1329,6 +1338,7 @@ async fn membership_email_invitation_matches_hash_one_use_and_cancel_contract() 
                 banned_until: None,
                 public_reason: "A1033 invitation ban fixture".to_owned(),
                 private_reason: String::new(),
+                age_requirement_ban: false,
             },
         },
         common::IP_ADDRESS,

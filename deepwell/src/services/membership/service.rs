@@ -11,17 +11,19 @@
  */
 
 use super::structs::{
-    AcceptMembershipEmailInvitation, CreateMembershipEmailInvitation, JoinActorState,
-    JoinMembership, JoinModuleState, ListSiteMembers, MembershipApplicationData,
-    MembershipApplicationOutcome, MembershipApplicationReviewDecision,
-    MembershipApplicationStatus, MembershipApplicationView,
-    MembershipEmailInvitationListView, MembershipEmailInvitationOutcome,
-    MembershipEmailInvitationView, MembershipHistoryEntry, MembershipHistoryView,
-    MembershipJoinOutcome, MembershipPasswordOutcome, MembershipPolicy,
-    ReviewMembershipApplication, SiteMemberListView, SiteMemberRoleView, SiteMemberView,
-    SubmitMembershipApplication, SubmitMembershipPassword,
+    AcceptMembershipEmailInvitation, AgeRequirementBanReevaluationResult,
+    AgeRequirementBanUpdate, AgeRequirementBanView, CreateMembershipEmailInvitation,
+    JoinActorState, JoinMembership, JoinModuleState, ListSiteMembers,
+    MembershipApplicationData, MembershipApplicationOutcome,
+    MembershipApplicationReviewDecision, MembershipApplicationStatus,
+    MembershipApplicationView, MembershipEmailInvitationListView,
+    MembershipEmailInvitationOutcome, MembershipEmailInvitationView,
+    MembershipHistoryEntry, MembershipHistoryView, MembershipJoinOutcome,
+    MembershipPasswordOutcome, MembershipPolicy, ReviewMembershipApplication,
+    SiteMemberListView, SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
+    SubmitMembershipPassword,
 };
-use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
+use crate::constants::{ADMIN_USER_ID, SYSTEM_IP_ADDRESS, SYSTEM_USER_ID};
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::models::relation::{self, Entity as RelationEntry};
 use crate::models::role::{self, Entity as Role};
@@ -31,10 +33,12 @@ use crate::models::user_role::{self, Entity as UserRole};
 use crate::services::action_throttle::{
     MEMBERSHIP_PASSWORD_THROTTLE, MEMBERSHIP_SELF_JOIN_THROTTLE,
 };
+use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::relation::{
-    CreateSiteMember, GetSiteBan, GetSiteMember, RelationDirection, RelationObject,
-    RelationReference, SiteMemberAccepted, SiteMemberData, SiteMemberRemovalKind,
-    SiteMemberStoredMetadata, relation_type_condition,
+    CreateSiteBan, CreateSiteMember, GetSiteBan, GetSiteMember, RelationDirection,
+    RelationObject, RelationReference, RemoveSiteBan, SiteBanData, SiteMemberAccepted,
+    SiteMemberData, SiteMemberRemovalKind, SiteMemberStoredMetadata,
+    relation_type_condition,
 };
 use crate::services::render::{MembershipActionKind, MembershipActionRegistry};
 use crate::services::user::User;
@@ -43,12 +47,14 @@ use crate::services::{
     PasswordService, RelationService, ServiceContext, TextService, UserService,
 };
 use crate::types::{Action, Permission, Reference, RelationType, Resource};
-use crate::utils::normalize_slug_without_category_separator;
+use crate::utils::{normalize_slug_without_category_separator, now};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, FromQueryResult,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement, Value,
 };
 use sha2::{Digest, Sha256};
+use std::net::IpAddr;
+use time::{Date, Duration, Month, OffsetDateTime};
 use uuid::Uuid;
 
 const EMAIL_INVITATION_TOKEN_HEX_LENGTH: usize = 20;
@@ -57,6 +63,10 @@ pub const MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS: usize = 2_000;
 pub const MAX_MEMBERSHIP_APPLICATION_PASSCODE_CHARS: usize = 200;
 pub const MAX_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE_CHARS: usize =
     MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS;
+pub const MIN_MEMBERSHIP_MINIMUM_AGE: i16 = 1;
+pub const MAX_MEMBERSHIP_MINIMUM_AGE: i16 = 120;
+pub const MAX_MEMBERSHIP_APPLICATION_COOLDOWN_DAYS: i32 = 3_650;
+pub const MAX_MEMBERSHIP_APPLICATION_INSTRUCTIONS_CHARS: usize = 4_000;
 pub const DEFAULT_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE: &str = "Your application was automatically declined because it did not include the required site passcode.";
 
 fn normalize_passcode_match_text(text: &str) -> String {
@@ -624,9 +634,9 @@ WHERE invitation_id = $1 AND accepted = FALSE
         Ok(match application_status {
             Some(MembershipApplicationStatus::Pending)
             | Some(MembershipApplicationStatus::Accepted) => JoinActorState::Pending,
-            Some(MembershipApplicationStatus::Declined) | None => {
-                JoinActorState::Eligible
-            }
+            Some(MembershipApplicationStatus::Declined)
+            | Some(MembershipApplicationStatus::Withdrawn)
+            | None => JoinActorState::Eligible,
         })
     }
 
@@ -880,6 +890,164 @@ WHERE invitation_id = $1 AND accepted = FALSE
         )
     }
 
+    pub fn validate_minimum_age(minimum_age: Option<i16>) -> Result<Option<i16>> {
+        let Some(age) = minimum_age else {
+            return Ok(None);
+        };
+        if !(MIN_MEMBERSHIP_MINIMUM_AGE..=MAX_MEMBERSHIP_MINIMUM_AGE).contains(&age) {
+            return Err(Error::new(
+                format!(
+                    "membership minimum age must be between {MIN_MEMBERSHIP_MINIMUM_AGE} and {MAX_MEMBERSHIP_MINIMUM_AGE}"
+                ),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        Ok(Some(age))
+    }
+
+    pub fn validate_application_cooldown_days(days: Option<i32>) -> Result<Option<i32>> {
+        let Some(days) = days else {
+            return Ok(None);
+        };
+        if days <= 0 || days > MAX_MEMBERSHIP_APPLICATION_COOLDOWN_DAYS {
+            return Err(Error::new(
+                format!(
+                    "membership application cooldown days must be between 1 and {MAX_MEMBERSHIP_APPLICATION_COOLDOWN_DAYS}"
+                ),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        Ok(Some(days))
+    }
+
+    pub fn validate_application_instructions(
+        instructions: Option<&str>,
+    ) -> Result<Option<String>> {
+        let Some(trimmed) = instructions.map(str::trim).filter(|v| !v.is_empty()) else {
+            return Ok(None);
+        };
+        let char_count = trimmed.chars().count();
+        if char_count > MAX_MEMBERSHIP_APPLICATION_INSTRUCTIONS_CHARS {
+            return Err(Error::new(
+                format!(
+                    "membership application instructions are {char_count} characters, which exceeds the maximum of {MAX_MEMBERSHIP_APPLICATION_INSTRUCTIONS_CHARS} characters"
+                ),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        Ok(Some(trimmed.to_owned()))
+    }
+
+    /// Computes the calendar date on which a user born on `birthday` reaches
+    /// `minimum_age` full years. For Feb 29 birthdays in non-leap target years,
+    /// eligibility starts on March 1 so the user has strictly reached the required age.
+    pub fn eligible_date_for_minimum_age(
+        birthday: Date,
+        minimum_age: i16,
+    ) -> Option<Date> {
+        if minimum_age <= 0 {
+            return Some(birthday);
+        }
+        let target_year = birthday.year().checked_add(i32::from(minimum_age))?;
+        if let Ok(date) =
+            Date::from_calendar_date(target_year, birthday.month(), birthday.day())
+        {
+            return Some(date);
+        }
+        if birthday.month() == Month::February && birthday.day() == 29 {
+            return Date::from_calendar_date(target_year, Month::March, 1).ok();
+        }
+        None
+    }
+
+    /// Returns `Some(banned_until)` if the applicant is younger than `minimum_age`
+    /// on `today`, or `None` if they already satisfy the requirement.
+    pub fn calculate_age_requirement_ban_until(
+        birthday: Date,
+        minimum_age: i16,
+        today: Date,
+    ) -> Option<Date> {
+        let eligible_date = Self::eligible_date_for_minimum_age(birthday, minimum_age)?;
+        (today < eligible_date).then_some(eligible_date)
+    }
+
+    pub fn is_application_cooldown_active(
+        previous_status: MembershipApplicationStatus,
+        last_reviewed_at: Option<OffsetDateTime>,
+        cooldown_days: Option<i32>,
+        current_time: OffsetDateTime,
+    ) -> bool {
+        if previous_status != MembershipApplicationStatus::Declined {
+            return false;
+        }
+        let Some(days) = cooldown_days.filter(|&d| d > 0) else {
+            return false;
+        };
+        let Some(reviewed_at) = last_reviewed_at else {
+            return false;
+        };
+        current_time - reviewed_at < Duration::days(i64::from(days))
+    }
+
+    async fn current_application_data(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+    ) -> Result<Option<MembershipApplicationData>> {
+        let Some(relation) = RelationService::get_optional(
+            ctx,
+            RelationReference::Relationship {
+                relation_type: RelationType::SiteApplication,
+                dest: RelationObject::Site(site_id),
+                from: RelationObject::User(user_id),
+            },
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        let data =
+            serde_json::from_value::<MembershipApplicationData>(relation.metadata).ok();
+        Ok(data)
+    }
+
+    async fn log_application_submission_events(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        actor_user_id: i64,
+        ip_address: IpAddr,
+        prior_ban_count: u64,
+        outcome: &'static str,
+    ) -> Result<()> {
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::SiteApplicationSubmit {
+                site_id,
+                user_id: actor_user_id,
+                outcome,
+            },
+        )
+        .await?;
+        if prior_ban_count > 0 {
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::SiteApplicationPreviouslyBanned {
+                    site_id,
+                    user_id: actor_user_id,
+                    prior_ban_count,
+                    outcome,
+                },
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     pub async fn submit_application(
         ctx: &ServiceContext<'_>,
         input: SubmitMembershipApplication,
@@ -894,6 +1062,7 @@ WHERE invitation_id = $1 AND accepted = FALSE
         )
         .await?;
         let site_id = site.site_id;
+        let ip_address = input.ip_address.unwrap_or(SYSTEM_IP_ADDRESS);
         if !site.membership_by_application {
             return Err(Self::denied().into());
         }
@@ -922,13 +1091,97 @@ WHERE invitation_id = $1 AND accepted = FALSE
         let Some(comment) = Self::validate_application_comment(&input.comment)? else {
             return Ok(MembershipApplicationOutcome::NoText);
         };
-        match Self::current_application_status(ctx, site_id, actor_user_id).await? {
-            Some(MembershipApplicationStatus::Pending)
-            | Some(MembershipApplicationStatus::Accepted) => {
-                return Ok(MembershipApplicationOutcome::AlreadyApplied);
+        let submitted_at = now();
+        if let Some(existing) =
+            Self::current_application_data(ctx, site_id, actor_user_id).await?
+        {
+            match existing.status {
+                MembershipApplicationStatus::Pending
+                | MembershipApplicationStatus::Accepted => {
+                    return Ok(MembershipApplicationOutcome::AlreadyApplied);
+                }
+                MembershipApplicationStatus::Declined => {
+                    if Self::is_application_cooldown_active(
+                        existing.status,
+                        existing.reviewed_at,
+                        site.membership_application_cooldown_days,
+                        submitted_at,
+                    ) {
+                        return Ok(MembershipApplicationOutcome::CooldownActive);
+                    }
+                }
+                MembershipApplicationStatus::Withdrawn => {}
             }
-            Some(MembershipApplicationStatus::Declined) | None => {}
         }
+
+        let prior_ban_count =
+            RelationService::count_prior_site_bans(ctx, site_id, actor_user_id).await?;
+        let previously_banned = prior_ban_count > 0;
+
+        if let Some(minimum_age) = site.membership_minimum_age {
+            let applicant = UserService::get(ctx, Reference::Id(actor_user_id)).await?;
+            if let Some(birthday) = applicant.birthday()
+                && let Some(banned_until) = Self::calculate_age_requirement_ban_until(
+                    birthday,
+                    minimum_age,
+                    submitted_at.date(),
+                )
+            {
+                let public_reason = format!(
+                    "Automatic temporary ban: applicant does not meet the site minimum age requirement ({minimum_age})."
+                );
+                let private_reason = format!(
+                    "Automatic age-requirement ban until {banned_until} (minimum_age={minimum_age})."
+                );
+                RelationService::create_site_ban(
+                    ctx,
+                    CreateSiteBan {
+                        site_id,
+                        user_id: actor_user_id,
+                        created_by: SYSTEM_USER_ID,
+                        metadata: SiteBanData {
+                            banned_until: Some(banned_until),
+                            public_reason: public_reason.clone(),
+                            private_reason,
+                            age_requirement_ban: true,
+                        },
+                    },
+                    ip_address,
+                )
+                .await
+                .or_raise(Self::denied)?;
+                RelationService::create(
+                    ctx,
+                    RelationType::SiteApplication,
+                    RelationObject::Site(site_id),
+                    RelationObject::User(actor_user_id),
+                    SYSTEM_USER_ID,
+                    &MembershipApplicationData {
+                        status: MembershipApplicationStatus::Declined,
+                        comment: comment.to_owned(),
+                        reply: Some(public_reason),
+                        submitted_at: Some(submitted_at),
+                        reviewed_at: Some(submitted_at),
+                        reviewed_by: Some(SYSTEM_USER_ID),
+                        previously_banned,
+                        prior_ban_count,
+                    },
+                )
+                .await
+                .or_raise(Self::denied)?;
+                Self::log_application_submission_events(
+                    ctx,
+                    site_id,
+                    actor_user_id,
+                    ip_address,
+                    prior_ban_count,
+                    "underage_temp_banned",
+                )
+                .await?;
+                return Ok(MembershipApplicationOutcome::UnderageTempBanned);
+            }
+        }
+
         if let Some(decline_reply) = Self::evaluate_application_passcode(
             site.membership_application_passcode.as_deref(),
             site.membership_application_decline_message.as_deref(),
@@ -944,10 +1197,24 @@ WHERE invitation_id = $1 AND accepted = FALSE
                     status: MembershipApplicationStatus::Declined,
                     comment: comment.to_owned(),
                     reply: Some(decline_reply),
+                    submitted_at: Some(submitted_at),
+                    reviewed_at: Some(submitted_at),
+                    reviewed_by: Some(SYSTEM_USER_ID),
+                    previously_banned,
+                    prior_ban_count,
                 },
             )
             .await
             .or_raise(Self::denied)?;
+            Self::log_application_submission_events(
+                ctx,
+                site_id,
+                actor_user_id,
+                ip_address,
+                prior_ban_count,
+                "declined",
+            )
+            .await?;
             return Ok(MembershipApplicationOutcome::Declined);
         }
         RelationService::create(
@@ -960,11 +1227,99 @@ WHERE invitation_id = $1 AND accepted = FALSE
                 status: MembershipApplicationStatus::Pending,
                 comment: comment.to_owned(),
                 reply: None,
+                submitted_at: Some(submitted_at),
+                reviewed_at: None,
+                reviewed_by: None,
+                previously_banned,
+                prior_ban_count,
             },
         )
         .await
         .or_raise(Self::denied)?;
+        Self::log_application_submission_events(
+            ctx,
+            site_id,
+            actor_user_id,
+            ip_address,
+            prior_ban_count,
+            "submitted",
+        )
+        .await?;
         Ok(MembershipApplicationOutcome::Submitted)
+    }
+
+    pub async fn withdraw_application(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        actor_user_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<bool> {
+        let Some(current) =
+            Self::current_application_data(ctx, site_id, actor_user_id).await?
+        else {
+            return Ok(false);
+        };
+        if current.status != MembershipApplicationStatus::Pending {
+            return Ok(false);
+        }
+        RelationService::create(
+            ctx,
+            RelationType::SiteApplication,
+            RelationObject::Site(site_id),
+            RelationObject::User(actor_user_id),
+            actor_user_id,
+            &MembershipApplicationData {
+                status: MembershipApplicationStatus::Withdrawn,
+                comment: current.comment,
+                reply: current.reply,
+                submitted_at: current.submitted_at,
+                reviewed_at: Some(now()),
+                reviewed_by: Some(actor_user_id),
+                previously_banned: current.previously_banned,
+                prior_ban_count: current.prior_ban_count,
+            },
+        )
+        .await?;
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::SiteApplicationWithdraw {
+                site_id,
+                user_id: actor_user_id,
+            },
+        )
+        .await?;
+        Ok(true)
+    }
+
+    pub async fn get_user_application(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+    ) -> Result<Option<MembershipApplicationView>> {
+        let Some(data) = Self::current_application_data(ctx, site_id, user_id).await?
+        else {
+            return Ok(None);
+        };
+        let mut ids = std::collections::BTreeSet::new();
+        ids.insert(user_id);
+        let identities = UserService::get_public_identities(ctx, &ids).await?;
+        let user_name = identities
+            .get(&user_id)
+            .map(|id| id.user_name.to_string())
+            .unwrap_or_default();
+        Ok(Some(MembershipApplicationView {
+            user_id,
+            user_name,
+            status: data.status,
+            comment: data.comment,
+            reply: data.reply,
+            submitted_at: data.submitted_at,
+            reviewed_at: data.reviewed_at,
+            reviewed_by: data.reviewed_by,
+            previously_banned: data.previously_banned,
+            prior_ban_count: data.prior_ban_count,
+        }))
     }
 
     pub async fn review_application(
@@ -1039,6 +1394,26 @@ WHERE invitation_id = $1 AND accepted = FALSE
                 status,
                 comment: current.comment,
                 reply: Some(reply.to_owned()),
+                submitted_at: current.submitted_at,
+                reviewed_at: Some(now()),
+                reviewed_by: Some(reviewer_user_id),
+                previously_banned: current.previously_banned,
+                prior_ban_count: current.prior_ban_count,
+            },
+        )
+        .await?;
+        let decision_label = match input.decision {
+            MembershipApplicationReviewDecision::Accept => "accept",
+            MembershipApplicationReviewDecision::Decline => "decline",
+        };
+        AuditService::log(
+            ctx,
+            input.ip_address,
+            AuditEvent::SiteApplicationReview {
+                site_id: input.site_id,
+                user_id: input.user_id,
+                reviewer_user_id,
+                decision: decision_label,
             },
         )
         .await?;
@@ -1048,6 +1423,7 @@ WHERE invitation_id = $1 AND accepted = FALSE
     pub async fn list_applications(
         ctx: &ServiceContext<'_>,
         site_id: i64,
+        status_filter: Option<MembershipApplicationStatus>,
     ) -> Result<Vec<MembershipApplicationView>> {
         let relations = RelationService::get_entries(
             ctx,
@@ -1066,33 +1442,170 @@ WHERE invitation_id = $1 AND accepted = FALSE
                         ErrorType::SiteMembership,
                     )
                 })?;
-            if metadata.status == MembershipApplicationStatus::Accepted {
-                continue;
+            match status_filter {
+                Some(filter) => {
+                    if metadata.status != filter {
+                        continue;
+                    }
+                }
+                None => {
+                    if matches!(
+                        metadata.status,
+                        MembershipApplicationStatus::Accepted
+                            | MembershipApplicationStatus::Withdrawn
+                    ) {
+                        continue;
+                    }
+                }
             }
             applicant_ids.insert(relation.from_id);
-            listed.push((
-                relation.from_id,
-                metadata.status,
-                metadata.comment,
-                metadata.reply,
-            ));
+            listed.push((relation.from_id, metadata));
         }
 
         let identities = UserService::get_public_identities(ctx, &applicant_ids).await?;
         let mut applications = Vec::with_capacity(listed.len());
-        for (user_id, status, comment, reply) in listed {
+        for (user_id, metadata) in listed {
             let Some(identity) = identities.get(&user_id) else {
                 continue;
             };
             applications.push(MembershipApplicationView {
                 user_id,
                 user_name: identity.user_name.to_string(),
-                status,
-                comment,
-                reply,
+                status: metadata.status,
+                comment: metadata.comment,
+                reply: metadata.reply,
+                submitted_at: metadata.submitted_at,
+                reviewed_at: metadata.reviewed_at,
+                reviewed_by: metadata.reviewed_by,
+                previously_banned: metadata.previously_banned,
+                prior_ban_count: metadata.prior_ban_count,
             });
         }
         Ok(applications)
+    }
+
+    pub async fn list_age_requirement_bans(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+    ) -> Result<Vec<AgeRequirementBanView>> {
+        let active_bans =
+            RelationService::list_active_age_requirement_bans(ctx, site_id).await?;
+        let user_ids: std::collections::BTreeSet<i64> =
+            active_bans.iter().map(|(rel, _)| rel.from_id).collect();
+        let identities = UserService::get_public_identities(ctx, &user_ids).await?;
+        let mut views = Vec::with_capacity(active_bans.len());
+        for (rel, meta) in active_bans {
+            let user_name = identities
+                .get(&rel.from_id)
+                .map(|id| id.user_name.to_string())
+                .unwrap_or_default();
+            views.push(AgeRequirementBanView {
+                user_id: rel.from_id,
+                user_name,
+                banned_until: meta.banned_until,
+                public_reason: meta.public_reason,
+            });
+        }
+        Ok(views)
+    }
+
+    pub async fn reevaluate_age_requirement_bans(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        new_minimum_age: Option<i16>,
+        actor_user_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<AgeRequirementBanReevaluationResult> {
+        let active_bans =
+            RelationService::list_active_age_requirement_bans(ctx, site_id).await?;
+        let today = now().date();
+        let mut lifted_user_ids = Vec::new();
+        let mut updated_bans = Vec::new();
+        let mut unchanged_user_ids = Vec::new();
+        let mut missing_birthday_user_ids = Vec::new();
+
+        for (rel, meta) in active_bans {
+            let user_id = rel.from_id;
+            let Some(min_age) = new_minimum_age else {
+                RelationService::remove_site_ban(
+                    ctx,
+                    RemoveSiteBan {
+                        site_id,
+                        user_id,
+                        removed_by: actor_user_id,
+                    },
+                    ip_address,
+                    "Site minimum age requirement removed",
+                )
+                .await?;
+                lifted_user_ids.push(user_id);
+                continue;
+            };
+
+            let user = UserService::get(ctx, Reference::Id(user_id)).await?;
+            let Some(birthday) = user.birthday() else {
+                missing_birthday_user_ids.push(user_id);
+                continue;
+            };
+
+            match Self::calculate_age_requirement_ban_until(birthday, min_age, today) {
+                None => {
+                    RelationService::remove_site_ban(
+                        ctx,
+                        RemoveSiteBan {
+                            site_id,
+                            user_id,
+                            removed_by: actor_user_id,
+                        },
+                        ip_address,
+                        "Applicant now meets updated site minimum age requirement",
+                    )
+                    .await?;
+                    lifted_user_ids.push(user_id);
+                }
+                Some(new_until) => {
+                    if meta.banned_until == Some(new_until) {
+                        unchanged_user_ids.push(user_id);
+                    } else {
+                        let previous_banned_until = meta.banned_until;
+                        RelationService::create_site_ban(
+                            ctx,
+                            CreateSiteBan {
+                                site_id,
+                                user_id,
+                                created_by: actor_user_id,
+                                metadata: SiteBanData {
+                                    banned_until: Some(new_until),
+                                    public_reason: format!(
+                                        "Automatic temporary ban: applicant does not meet the site minimum age requirement ({min_age})."
+                                    ),
+                                    private_reason: format!(
+                                        "Re-evaluated age-requirement ban until {new_until} (minimum_age={min_age})."
+                                    ),
+                                    age_requirement_ban: true,
+                                },
+                            },
+                            ip_address,
+                        )
+                        .await?;
+                        updated_bans.push(AgeRequirementBanUpdate {
+                            user_id,
+                            previous_banned_until,
+                            new_banned_until: new_until,
+                        });
+                    }
+                }
+            }
+        }
+
+        Ok(AgeRequirementBanReevaluationResult {
+            site_id,
+            minimum_age: new_minimum_age,
+            lifted_user_ids,
+            updated_bans,
+            unchanged_user_ids,
+            missing_birthday_user_ids,
+        })
     }
 
     async fn search_member_relation_ids(
@@ -1585,6 +2098,7 @@ mod tests {
             forum_allow_self_delete: false,
             forum_necropost_threshold_days: None,
             forum_necropost_block: false,
+            forum_collapsible_word_limit: None,
             block_cross_site_includes: false,
             enable_legacy_includes: true,
             allow_ad_hoc_tags: true,
@@ -1595,6 +2109,9 @@ mod tests {
             membership_password_hash: None,
             membership_application_passcode: None,
             membership_application_decline_message: None,
+            membership_minimum_age: None,
+            membership_application_cooldown_days: None,
+            membership_application_instructions: None,
             promote_on_other_sites: false,
         }
     }
@@ -1907,6 +2424,11 @@ mod tests {
             status: MembershipApplicationStatus::Pending,
             comment: "hi".to_owned(),
             reply: None,
+            submitted_at: None,
+            reviewed_at: None,
+            reviewed_by: None,
+            previously_banned: false,
+            prior_ban_count: 0,
         })
         .expect("pending view should serialize");
         assert!(pending_view.get("reply").is_none());
@@ -1917,6 +2439,11 @@ mod tests {
             status: MembershipApplicationStatus::Declined,
             comment: "hi".to_owned(),
             reply: Some("Missing passcode".to_owned()),
+            submitted_at: None,
+            reviewed_at: None,
+            reviewed_by: None,
+            previously_banned: true,
+            prior_ban_count: 2,
         })
         .expect("declined view should serialize");
         assert_eq!(
@@ -1960,5 +2487,138 @@ mod tests {
         let serialized = serde_json::to_value(&updated).expect("serialize");
         assert_eq!(serialized["removed_kind"], "banned");
         assert_eq!(serialized["removed_reason"], "Rule 1");
+    }
+
+    #[test]
+    fn age_requirement_ban_until_handles_underage_eligible_and_leap_day() {
+        let today = Date::from_calendar_date(2026, Month::December, 10).unwrap();
+        // Born 2012-05-15 -> turns 18 on 2030-05-15
+        let underage_dob = Date::from_calendar_date(2012, Month::May, 15).unwrap();
+        assert_eq!(
+            MembershipService::calculate_age_requirement_ban_until(
+                underage_dob,
+                18,
+                today
+            ),
+            Some(Date::from_calendar_date(2030, Month::May, 15).unwrap())
+        );
+
+        // Born 2008-12-10 -> turns 18 today -> eligible
+        let exact_dob = Date::from_calendar_date(2008, Month::December, 10).unwrap();
+        assert_eq!(
+            MembershipService::calculate_age_requirement_ban_until(exact_dob, 18, today),
+            None
+        );
+
+        // Born 2008-12-11 -> turns 18 tomorrow -> banned until tomorrow
+        let tomorrow_dob = Date::from_calendar_date(2008, Month::December, 11).unwrap();
+        assert_eq!(
+            MembershipService::calculate_age_requirement_ban_until(
+                tomorrow_dob,
+                18,
+                today
+            ),
+            Some(Date::from_calendar_date(2026, Month::December, 11).unwrap())
+        );
+
+        // Leap day birth 2012-02-29 + 18 years = 2030 (non-leap) -> eligible 2030-03-01
+        let leap_dob = Date::from_calendar_date(2012, Month::February, 29).unwrap();
+        assert_eq!(
+            MembershipService::calculate_age_requirement_ban_until(leap_dob, 18, today),
+            Some(Date::from_calendar_date(2030, Month::March, 1).unwrap())
+        );
+
+        // Leap day birth 2012-02-29 + 16 years = 2028 (leap) -> eligible 2028-02-29
+        assert_eq!(
+            MembershipService::calculate_age_requirement_ban_until(leap_dob, 16, today),
+            Some(Date::from_calendar_date(2028, Month::February, 29).unwrap())
+        );
+    }
+
+    #[test]
+    fn application_cooldown_and_validation_helpers_enforce_bounds() {
+        let base = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        assert!(MembershipService::is_application_cooldown_active(
+            MembershipApplicationStatus::Declined,
+            Some(base),
+            Some(7),
+            base + Duration::days(3),
+        ));
+        assert!(!MembershipService::is_application_cooldown_active(
+            MembershipApplicationStatus::Declined,
+            Some(base),
+            Some(7),
+            base + Duration::days(7),
+        ));
+        assert!(!MembershipService::is_application_cooldown_active(
+            MembershipApplicationStatus::Withdrawn,
+            Some(base),
+            Some(7),
+            base + Duration::days(1),
+        ));
+        assert!(!MembershipService::is_application_cooldown_active(
+            MembershipApplicationStatus::Declined,
+            Some(base),
+            None,
+            base + Duration::days(1),
+        ));
+
+        assert_eq!(MembershipService::validate_minimum_age(None).unwrap(), None);
+        assert_eq!(
+            MembershipService::validate_minimum_age(Some(18)).unwrap(),
+            Some(18)
+        );
+        assert!(MembershipService::validate_minimum_age(Some(0)).is_err());
+        assert!(MembershipService::validate_minimum_age(Some(121)).is_err());
+
+        assert_eq!(
+            MembershipService::validate_application_cooldown_days(Some(14)).unwrap(),
+            Some(14)
+        );
+        assert!(MembershipService::validate_application_cooldown_days(Some(0)).is_err());
+        assert!(
+            MembershipService::validate_application_cooldown_days(Some(4000)).is_err()
+        );
+
+        assert_eq!(
+            MembershipService::validate_application_instructions(Some(
+                "  Read the rules  "
+            ))
+            .unwrap(),
+            Some("Read the rules".to_owned())
+        );
+        assert_eq!(
+            MembershipService::validate_application_instructions(Some("   ")).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn application_data_and_outcomes_are_backward_compatible() {
+        let legacy: MembershipApplicationData =
+            serde_json::from_value(serde_json::json!({
+                "status": "pending",
+                "comment": "Please let me join",
+                "reply": null
+            }))
+            .unwrap();
+        assert_eq!(legacy.status, MembershipApplicationStatus::Pending);
+        assert!(!legacy.previously_banned);
+        assert_eq!(legacy.prior_ban_count, 0);
+        assert!(legacy.submitted_at.is_none());
+
+        assert_eq!(
+            serde_json::to_value(MembershipApplicationOutcome::UnderageTempBanned)
+                .unwrap(),
+            serde_json::json!("underage_temp_banned")
+        );
+        assert_eq!(
+            serde_json::to_value(MembershipApplicationOutcome::CooldownActive).unwrap(),
+            serde_json::json!("cooldown_active")
+        );
+        assert_eq!(
+            serde_json::to_value(MembershipApplicationStatus::Withdrawn).unwrap(),
+            serde_json::json!("withdrawn")
+        );
     }
 }

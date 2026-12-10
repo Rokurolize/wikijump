@@ -528,6 +528,7 @@ async fn ban_site_user_until(
                 banned_until,
                 public_reason: str!("test ban"),
                 private_reason: String::new(),
+                age_requirement_ban: false,
             },
             created_by: SYSTEM_USER_ID,
         },

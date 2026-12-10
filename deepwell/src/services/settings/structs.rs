@@ -92,6 +92,12 @@ pub struct MembershipSettings {
     pub application_passcode_configured: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_decline_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_age: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_cooldown_days: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_instructions: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
@@ -103,6 +109,12 @@ pub struct UpdateMembershipSettings {
     pub application_passcode: Maybe<Option<String>>,
     #[serde(default)]
     pub application_decline_message: Maybe<Option<String>>,
+    #[serde(default)]
+    pub minimum_age: Maybe<Option<i16>>,
+    #[serde(default)]
+    pub application_cooldown_days: Maybe<Option<i32>>,
+    #[serde(default)]
+    pub application_instructions: Maybe<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -120,6 +132,8 @@ pub struct SiteSettings {
     pub forum_allow_self_delete: bool,
     pub forum_necropost_threshold_days: Option<i32>,
     pub forum_necropost_block: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_collapsible_word_limit: Option<i32>,
     pub block_cross_site_includes: bool,
     pub enable_legacy_includes: bool,
     pub allow_ad_hoc_tags: bool,
@@ -145,6 +159,7 @@ impl Default for SiteSettings {
             forum_allow_self_delete: false,
             forum_necropost_threshold_days: None,
             forum_necropost_block: false,
+            forum_collapsible_word_limit: None,
             block_cross_site_includes: false,
             enable_legacy_includes: true,
             allow_ad_hoc_tags: true,
@@ -449,6 +464,7 @@ mod tests {
                 forum_allow_self_delete: false,
                 forum_necropost_threshold_days: None,
                 forum_necropost_block: false,
+                forum_collapsible_word_limit: None,
                 block_cross_site_includes: false,
                 enable_legacy_includes: true,
                 allow_ad_hoc_tags: true,

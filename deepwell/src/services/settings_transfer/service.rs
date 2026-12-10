@@ -442,6 +442,11 @@ impl SettingsTransferService {
                 application_decline_message: site
                     .membership_application_decline_message
                     .clone(),
+                minimum_age: site.membership_minimum_age,
+                application_cooldown_days: site.membership_application_cooldown_days,
+                application_instructions: site
+                    .membership_application_instructions
+                    .clone(),
             },
             ban_search_enabled: site.ban_search_enabled,
             forum_enabled: site.forum_enabled,
@@ -450,6 +455,7 @@ impl SettingsTransferService {
             forum_allow_self_delete: site.forum_allow_self_delete,
             forum_necropost_threshold_days: site.forum_necropost_threshold_days,
             forum_necropost_block: site.forum_necropost_block,
+            forum_collapsible_word_limit: site.forum_collapsible_word_limit,
             block_cross_site_includes: site.block_cross_site_includes,
             enable_legacy_includes: site.enable_legacy_includes,
             allow_ad_hoc_tags: site.allow_ad_hoc_tags,
@@ -881,6 +887,7 @@ ORDER BY email ASC, invitation_id ASC
                 banned_until: ban.banned_until,
                 public_reason: ban.public_reason.clone(),
                 private_reason: ban.private_reason.clone(),
+                age_requirement_ban: false,
             };
 
             RelationService::create_site_ban(
@@ -2402,6 +2409,13 @@ ON CONFLICT (site_id, email) DO UPDATE SET
                     Some(message) => Maybe::Set(Some(message.clone())),
                     None => Maybe::Unset,
                 },
+                minimum_age: Maybe::Set(general.membership.minimum_age),
+                application_cooldown_days: Maybe::Set(
+                    general.membership.application_cooldown_days,
+                ),
+                application_instructions: Maybe::Set(
+                    general.membership.application_instructions.clone(),
+                ),
             }),
             ban_search_enabled: Maybe::Set(general.ban_search_enabled),
             forum_enabled: Maybe::Set(general.forum_enabled),
@@ -2412,6 +2426,9 @@ ON CONFLICT (site_id, email) DO UPDATE SET
                 general.forum_necropost_threshold_days,
             ),
             forum_necropost_block: Maybe::Set(general.forum_necropost_block),
+            forum_collapsible_word_limit: Maybe::Set(
+                general.forum_collapsible_word_limit,
+            ),
             block_cross_site_includes: Maybe::Set(general.block_cross_site_includes),
             enable_legacy_includes: Maybe::Set(general.enable_legacy_includes),
             allow_ad_hoc_tags: Maybe::Set(general.allow_ad_hoc_tags),

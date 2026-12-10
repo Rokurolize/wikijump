@@ -26,6 +26,7 @@ pub struct Model {
     pub description: String,
     pub from_wikidot: bool,
     pub sticky: bool,
+    pub pinned_author_post_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

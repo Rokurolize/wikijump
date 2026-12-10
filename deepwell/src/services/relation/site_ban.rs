@@ -47,6 +47,8 @@ pub struct SiteBanData {
     pub banned_until: Option<Date>,
     pub public_reason: String,
     pub private_reason: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub age_requirement_ban: bool,
 }
 
 impl<'de> Deserialize<'de> for SiteBanData {
@@ -60,6 +62,8 @@ impl<'de> Deserialize<'de> for SiteBanData {
             public_reason: Option<String>,
             private_reason: Option<String>,
             reason: Option<String>,
+            #[serde(default)]
+            age_requirement_ban: bool,
         }
 
         let fields = SiteBanDataFields::deserialize(deserializer)?;
@@ -67,6 +71,7 @@ impl<'de> Deserialize<'de> for SiteBanData {
             banned_until: fields.banned_until,
             public_reason: fields.public_reason.unwrap_or_default(),
             private_reason: fields.private_reason.or(fields.reason).unwrap_or_default(),
+            age_requirement_ban: fields.age_requirement_ban,
         })
     }
 }
@@ -796,6 +801,92 @@ impl RelationService {
         debug!("{lifted} expired site bans were lifted");
         Ok(lifted)
     }
+
+    /// Returns the number of historical (unbanned or expired) bans a user has
+    /// previously received on the given site.
+    pub async fn count_prior_site_bans(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+    ) -> Result<u64> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to query prior site bans for user ID {user_id} on site ID {site_id}"
+                ),
+                ErrorType::SiteBanRelation,
+            )
+        };
+        let today = now().date();
+        let rows = Relation::find()
+            .filter(
+                Condition::all()
+                    .add(relation::Column::RelationType.eq(RelationType::SiteBan))
+                    .add(relation::Column::DestId.eq(site_id))
+                    .add(relation::Column::FromId.eq(user_id)),
+            )
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+
+        let mut prior_count = 0_u64;
+        for row in rows {
+            if row.deleted_at.is_some() {
+                prior_count += 1;
+                continue;
+            }
+            if row.overwritten_at.is_none()
+                && let Ok(meta) = serde_json::from_value::<SiteBanData>(row.metadata)
+                && meta.banned_until.is_some_and(|until| until <= today)
+            {
+                prior_count += 1;
+            }
+        }
+        Ok(prior_count)
+    }
+
+    /// Lists all currently active age-requirement temporary bans on a site.
+    pub async fn list_active_age_requirement_bans(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+    ) -> Result<Vec<(RelationModel, SiteBanData)>> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to list active age-requirement site bans for site ID {site_id}"
+                ),
+                ErrorType::SiteBanRelation,
+            )
+        };
+        let today = now().date();
+        let rows = Relation::find()
+            .filter(
+                Condition::all()
+                    .add(relation::Column::RelationType.eq(RelationType::SiteBan))
+                    .add(relation::Column::DestId.eq(site_id))
+                    .add(relation::Column::OverwrittenAt.is_null())
+                    .add(relation::Column::DeletedAt.is_null()),
+            )
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+
+        let mut results = Vec::new();
+        for row in rows {
+            let Ok(meta) = serde_json::from_value::<SiteBanData>(row.metadata.clone())
+            else {
+                continue;
+            };
+            if !meta.age_requirement_ban {
+                continue;
+            }
+            if meta.banned_until.is_some_and(|until| until <= today) {
+                continue;
+            }
+            results.push((row, meta));
+        }
+        Ok(results)
+    }
 }
 
 #[cfg(test)]
@@ -834,5 +925,31 @@ mod tests {
         assert_eq!(json["results"][0]["outcome"], "removed");
         assert_eq!(json["results"][1]["outcome"], "not_banned");
         assert_eq!(json["results"][2]["outcome"], "invalid");
+    }
+
+    #[test]
+    fn site_ban_data_defaults_and_roundtrips_age_requirement_flag() {
+        let legacy: SiteBanData = serde_json::from_value(serde_json::json!({
+            "banned_until": null,
+            "public_reason": "spam",
+            "private_reason": "internal"
+        }))
+        .unwrap();
+        assert!(!legacy.age_requirement_ban);
+        let serialized_legacy = serde_json::to_value(&legacy).unwrap();
+        assert!(serialized_legacy.get("age_requirement_ban").is_none());
+
+        let age_ban = SiteBanData {
+            banned_until: Some(
+                Date::from_calendar_date(2030, time::Month::March, 1).unwrap(),
+            ),
+            public_reason: "Underage applicant".to_owned(),
+            private_reason: "Automatic age gate".to_owned(),
+            age_requirement_ban: true,
+        };
+        let serialized = serde_json::to_value(&age_ban).unwrap();
+        assert_eq!(serialized["age_requirement_ban"], true);
+        let roundtrip: SiteBanData = serde_json::from_value(serialized).unwrap();
+        assert_eq!(roundtrip, age_ban);
     }
 }

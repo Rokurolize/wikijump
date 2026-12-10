@@ -73,6 +73,7 @@ pub struct WikidotForumPost {
     created_by: String,
     #[serde(with = "time::serde::rfc3339")]
     created_at: TimeDateTimeWithTimeZone,
+    is_pinned_author_post: bool,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -352,6 +353,7 @@ async fn build_wikidot_forum_post(
         html,
         created_by,
         created_at: post.created_at,
+        is_pinned_author_post: thread.pinned_author_post_id == Some(post.forum_post_id),
     })
 }
 

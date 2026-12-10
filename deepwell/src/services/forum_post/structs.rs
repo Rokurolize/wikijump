@@ -43,6 +43,7 @@ pub struct CreateForumPostOutput {
     pub revision_number: i32,
     pub parser_errors: Vec<ParseError>,
     pub content_flags: Vec<ContentFlagWarning>,
+    pub collapsible_recommendation: CollapsibleRecommendation,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -71,6 +72,7 @@ pub struct UpdateForumPostOutput {
     pub revision_number: i32,
     pub parser_errors: Option<Vec<ParseError>>,
     pub content_flags: Vec<ContentFlagWarning>,
+    pub collapsible_recommendation: Option<CollapsibleRecommendation>,
 }
 
 #[derive(Deserialize, Debug, Copy, Clone)]
@@ -102,4 +104,27 @@ pub struct NecropostCheckOutput {
     pub days_since_last_post: Option<i64>,
     #[serde(with = "time::serde::rfc3339::option")]
     pub last_post_at: Option<OffsetDateTime>,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy)]
+pub struct SetPinnedAuthorPost {
+    pub site_id: i64,
+    pub forum_thread_id: i64,
+    pub forum_post_id: Option<i64>,
+    pub user_id: i64,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetPinnedAuthorPostOutput {
+    pub forum_thread_id: i64,
+    pub pinned_author_post_id: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CollapsibleRecommendation {
+    pub word_count: usize,
+    pub word_limit: Option<i32>,
+    pub has_collapsible: bool,
+    pub recommend_collapsible: bool,
 }

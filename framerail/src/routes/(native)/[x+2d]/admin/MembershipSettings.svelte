@@ -97,13 +97,26 @@
     <h3>Current Member Applications:</h3>
     {#if data.membershipApplications.length > 0}
       {#each data.membershipApplications as application (application.user_id)}
-        <h4>Membership application from {application.user_name}</h4>
+        <h4>
+          Membership application from {application.user_name}
+          {#if application.previously_banned}
+            <span class="previously-banned-badge">
+              (Previously banned: {application.prior_ban_count ?? 1})
+            </span>
+          {/if}
+        </h4>
         <table class="form alignleft">
           <tbody>
             {#if application.comment !== ""}
               <tr>
                 <td>Application text:</td>
                 <td>{application.comment}</td>
+              </tr>
+            {/if}
+            {#if application.reply}
+              <tr>
+                <td>Staff reply:</td>
+                <td>{application.reply}</td>
               </tr>
             {/if}
             {#if application.status === "pending"}
