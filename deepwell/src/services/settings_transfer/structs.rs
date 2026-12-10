@@ -143,6 +143,12 @@ pub struct GeneralSettingsDocument {
     pub enable_legacy_includes: bool,
     #[serde(default = "default_true")]
     pub allow_ad_hoc_tags: bool,
+    #[serde(default = "default_true")]
+    pub enable_section_editing: bool,
+    #[serde(default = "default_true")]
+    pub enable_append_editing: bool,
+    #[serde(default = "default_true")]
+    pub enable_data_forms: bool,
     #[serde(default)]
     pub initial_score: i64,
     #[serde(default)]

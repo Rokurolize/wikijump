@@ -104,3 +104,28 @@ test("read or non-inbox messages do not fire", () => {
   })
   assert.deepEqual(decision.notify, [])
 })
+
+test("badge-only and muted display modes suppress desktop popups while tracking seen messages", () => {
+  for (const displayMode of ["badge-only", "muted"] as const) {
+    const decision = decideInboxDesktopNotifications({
+      enabled: true,
+      displayMode,
+      permission: "granted",
+      messages: [unreadInboxMessage],
+      seenRecordIds: new Set<string>(),
+      initialized: true
+    })
+    assert.deepEqual(decision.notify, [])
+    assert.equal(decision.nextSeenRecordIds.has("msg-1"), true)
+  }
+
+  const subtle = decideInboxDesktopNotifications({
+    enabled: true,
+    displayMode: "subtle",
+    permission: "granted",
+    messages: [unreadInboxMessage],
+    seenRecordIds: new Set<string>(),
+    initialized: true
+  })
+  assert.equal(subtle.notify.length, 1)
+})

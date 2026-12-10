@@ -35,6 +35,9 @@
   let savedNotifyForumReplies = $state(
     untrack(() => data.displaySettingsForm.data.notifyForumReplies ?? true)
   )
+  let savedNotificationDisplayMode = $state(
+    untrack(() => data.displaySettingsForm.data.notificationDisplayMode ?? "standard")
+  )
   let desktopNotificationPermission = $state<NotificationPermission | "unsupported">(
     "default"
   )
@@ -137,6 +140,7 @@
           savedNoRedirect = $form.noRedirect
           savedDesktopNotificationsEnabled = $form.desktopNotificationsEnabled
           savedNotifyForumReplies = $form.notifyForumReplies
+          savedNotificationDisplayMode = $form.notificationDisplayMode
           await refreshAll()
         } else if (result.type === "failure" && result.data) {
           errorPopupState.current = {
@@ -309,6 +313,22 @@
   <p id="user-notify-forum-replies-note" class="settings-note">
     Receive notifications when someone replies to your forum posts or threads.
   </p>
+  <label for="user-notification-display-mode"> Message notification display </label>
+  <select
+    id="user-notification-display-mode"
+    name="notificationDisplayMode"
+    aria-describedby="user-notification-display-mode-note"
+    bind:value={$form.notificationDisplayMode}
+  >
+    <option value="standard">Standard</option>
+    <option value="subtle">Subtle (non-flashing)</option>
+    <option value="badge-only">Badge only (no popups)</option>
+    <option value="muted">Muted (inbox only)</option>
+  </select>
+  <p id="user-notification-display-mode-note" class="settings-note">
+    Choose a less obtrusive message notification style if you receive many private
+    messages.
+  </p>
   <label for="forum-signature-source"> Forum signature </label>
   <textarea
     id="forum-signature-source"
@@ -331,6 +351,7 @@
         $form.noRedirect = savedNoRedirect
         $form.desktopNotificationsEnabled = savedDesktopNotificationsEnabled
         $form.notifyForumReplies = savedNotifyForumReplies
+        $form.notificationDisplayMode = savedNotificationDisplayMode
       }}
       type="button"
     >

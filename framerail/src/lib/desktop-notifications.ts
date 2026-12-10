@@ -6,8 +6,11 @@ export interface DesktopNotificationMessage {
   flag_inbox: boolean
 }
 
+export type NotificationDisplayMode = "standard" | "subtle" | "badge-only" | "muted"
+
 export interface DesktopNotificationDecisionInput {
   enabled: boolean
+  displayMode?: NotificationDisplayMode
   permission: NotificationPermission | "unsupported"
   messages: DesktopNotificationMessage[]
   seenRecordIds: ReadonlySet<string>
@@ -31,7 +34,14 @@ export function decideInboxDesktopNotifications(
     nextSeenRecordIds.add(message.record_id)
   }
 
-  if (!input.enabled || input.permission !== "granted" || !input.initialized) {
+  const suppressedByDisplayMode =
+    input.displayMode === "badge-only" || input.displayMode === "muted"
+  if (
+    !input.enabled ||
+    suppressedByDisplayMode ||
+    input.permission !== "granted" ||
+    !input.initialized
+  ) {
     return {
       notify: [],
       nextSeenRecordIds,
@@ -94,6 +104,7 @@ function storeInitialized(): void {
 
 export function observeInboxDesktopNotifications(input: {
   enabled: boolean
+  displayMode?: NotificationDisplayMode
   messages: DesktopNotificationMessage[]
   title: (message: DesktopNotificationMessage) => string
 }): void {
@@ -102,6 +113,7 @@ export function observeInboxDesktopNotifications(input: {
     typeof Notification === "undefined" ? "unsupported" : Notification.permission
   const decision = decideInboxDesktopNotifications({
     enabled: input.enabled,
+    displayMode: input.displayMode,
     permission,
     messages: input.messages,
     seenRecordIds: loadSeenRecordIds(),

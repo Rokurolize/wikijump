@@ -276,6 +276,9 @@ impl SiteCloneService {
         site.block_cross_site_includes = Set(source.block_cross_site_includes);
         site.enable_legacy_includes = Set(source.enable_legacy_includes);
         site.allow_ad_hoc_tags = Set(source.allow_ad_hoc_tags);
+        site.enable_section_editing = Set(source.enable_section_editing);
+        site.enable_append_editing = Set(source.enable_append_editing);
+        site.enable_data_forms = Set(source.enable_data_forms);
         site.initial_score = Set(source.initial_score);
         site.require_deletion_message = Set(source.require_deletion_message);
         site.restrict_new_category_creation = Set(source.restrict_new_category_creation);

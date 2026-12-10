@@ -160,6 +160,8 @@ mod tests {
             desktop_notifications_enabled: false,
             notify_forum_replies: true,
             message_email_forwarding: str!("disabled"),
+            notification_display_mode:
+                crate::types::UserNotificationDisplayMode::Standard,
             avatar_s3_hash: None,
             tinyavatar_s3_hash: None,
             forum_signature: None,

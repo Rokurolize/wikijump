@@ -21,7 +21,7 @@
 mod service;
 mod structs;
 
-pub use self::service::PageEditLockService;
+pub use self::service::{PageEditLockService, check_site_edit_mode_enabled};
 pub(crate) use self::service::{
     any_live_lock_from_other_user, append_wikitext, extract_section, is_gone, is_live,
     modes_conflict, splice_section,

@@ -148,6 +148,7 @@ export interface UserModel {
   desktop_notifications_enabled?: boolean
   notify_forum_replies?: boolean
   message_email_forwarding?: "disabled" | "all" | "direct_only"
+  notification_display_mode?: "standard" | "subtle" | "badge-only" | "muted"
   avatar_s3_hash: Nullable<number[]>
   forum_signature: Nullable<string>
   real_name: Nullable<string>

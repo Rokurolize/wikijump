@@ -26,8 +26,8 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page_edit_lock::{
     self, Entity as PageEditLock, Model as PageEditLockModel,
 };
-use crate::services::{PageLockService, PageService, ServiceContext};
-use crate::types::PageEditLockMode;
+use crate::services::{PageLockService, PageService, ServiceContext, SiteService};
+use crate::types::{PageEditLockMode, Reference};
 use crate::utils::{assert_is_csprng, now};
 use rand::distr::{Alphanumeric, SampleString};
 use sea_orm::{
@@ -75,6 +75,17 @@ impl PageEditLockService {
         };
 
         check_mode_section(input.mode, input.section_index).or_raise(make_error)?;
+
+        if input.mode != PageEditLockMode::Page {
+            let site = SiteService::get(ctx, Reference::Id(input.site_id))
+                .await
+                .or_raise(make_error)?;
+            check_site_edit_mode_enabled(
+                site.enable_section_editing,
+                site.enable_append_editing,
+                input.mode,
+            )?;
+        }
 
         let page = PageService::get(ctx, input.site_id, input.page.borrow())
             .await
@@ -526,6 +537,33 @@ fn check_mode_section(mode: PageEditLockMode, section_index: Option<i32>) -> Res
     Ok(())
 }
 
+pub fn check_site_edit_mode_enabled(
+    enable_section_editing: bool,
+    enable_append_editing: bool,
+    mode: PageEditLockMode,
+) -> Result<()> {
+    match mode {
+        PageEditLockMode::Page => Ok(()),
+        PageEditLockMode::Section if !enable_section_editing => {
+            bail!(Error::new(
+                "section editing is disabled for this site",
+                ErrorType::SiteFeatureDisabled {
+                    feature: String::from("section_editing"),
+                },
+            ));
+        }
+        PageEditLockMode::Append if !enable_append_editing => {
+            bail!(Error::new(
+                "append editing is disabled for this site",
+                ErrorType::SiteFeatureDisabled {
+                    feature: String::from("append_editing"),
+                },
+            ));
+        }
+        PageEditLockMode::Section | PageEditLockMode::Append => Ok(()),
+    }
+}
+
 fn new_lock_secret() -> String {
     let mut rng = rand::rng();
     assert_is_csprng(&rng);
@@ -666,6 +704,34 @@ mod tests {
         assert!(!modes_conflict(Section, Some(0), Section, Some(1)));
         assert!(modes_conflict(Section, Some(0), Section, Some(0)));
         assert!(modes_conflict(Section, Some(2), Page, None));
+    }
+
+    #[test]
+    fn site_edit_mode_feature_toggles_gate_section_and_append_modes() {
+        use PageEditLockMode::{Append, Page, Section};
+
+        assert!(check_site_edit_mode_enabled(true, true, Page).is_ok());
+        assert!(check_site_edit_mode_enabled(true, true, Section).is_ok());
+        assert!(check_site_edit_mode_enabled(true, true, Append).is_ok());
+        assert!(check_site_edit_mode_enabled(false, false, Page).is_ok());
+
+        let section_err = check_site_edit_mode_enabled(false, true, Section)
+            .expect_err("disabled section editing should fail");
+        assert!(crate::error::exn_any_error(&section_err, |err| {
+            matches!(
+                &err.error_type,
+                ErrorType::SiteFeatureDisabled { feature } if feature == "section_editing"
+            )
+        }));
+
+        let append_err = check_site_edit_mode_enabled(true, false, Append)
+            .expect_err("disabled append editing should fail");
+        assert!(crate::error::exn_any_error(&append_err, |err| {
+            matches!(
+                &err.error_type,
+                ErrorType::SiteFeatureDisabled { feature } if feature == "append_editing"
+            )
+        }));
     }
 
     #[test]

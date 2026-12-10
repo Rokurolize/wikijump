@@ -761,6 +761,7 @@ impl UserService {
                 desktop_notifications_enabled: Maybe::Unset,
                 notify_forum_replies: Maybe::Unset,
                 message_email_forwarding: Maybe::Unset,
+                notification_display_mode: Maybe::Unset,
 
                 avatar_uploaded_blob_id: Maybe::Unset,
                 forum_signature: Maybe::Unset,
@@ -1158,6 +1159,11 @@ impl UserService {
                 changed_fields.message_email_forwarding =
                     Maybe::Set(value.as_str().to_owned());
             }
+            if let Maybe::Set(value) = &input.notification_display_mode {
+                previous_fields.notification_display_mode =
+                    Maybe::Set(user.notification_display_mode.as_str());
+                changed_fields.notification_display_mode = Maybe::Set(value.as_str());
+            }
             add_changed_field!(ref real_name);
             add_changed_field!(ref pronouns);
             add_changed_field!(move birthday);
@@ -1399,6 +1405,9 @@ impl UserService {
         if let Maybe::Set(message_email_forwarding) = input.message_email_forwarding {
             model.message_email_forwarding =
                 Set(message_email_forwarding.as_str().to_owned());
+        }
+        if let Maybe::Set(notification_display_mode) = input.notification_display_mode {
+            model.notification_display_mode = Set(notification_display_mode);
         }
 
         if let Maybe::Set(real_name) = input.real_name {

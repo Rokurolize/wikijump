@@ -577,6 +577,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
 
     // Site
     register!("site_clone", site_clone);
+    register!("site_cost_estimate", site_cost_estimate);
     register!("site_create", site_create);
     register!("site_get", site_get);
     register!("site_update", site_update);

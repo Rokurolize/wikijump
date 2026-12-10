@@ -21,6 +21,7 @@ use crate::services::page_revision::PageRevisionService;
 use crate::services::parent::ParentService;
 use crate::services::permission::PermissionService;
 use crate::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
+use crate::services::site::SiteService;
 use crate::types::{PageOrder, Reference};
 use crate::utils::split_category;
 use std::borrow::Cow;
@@ -52,6 +53,12 @@ pub async fn load_data_form_definitions(
 
     let mut template_wikitext = BTreeMap::<(i64, i64), Option<String>>::new();
     for (site_id, page_ids) in templates_by_site {
+        let data_forms_enabled = SiteService::get_optional(ctx, Reference::Id(site_id))
+            .await?
+            .is_none_or(|site| site.enable_data_forms);
+        if !data_forms_enabled {
+            continue;
+        }
         let loaded =
             PageRevisionService::get_wikitext_optional_batch(ctx, site_id, &page_ids)
                 .await?;

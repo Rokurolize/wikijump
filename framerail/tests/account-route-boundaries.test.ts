@@ -327,6 +327,7 @@ test("display settings persist the forum signature through the existing account 
         no_redirect: false,
         desktop_notifications_enabled: false,
         notify_forum_replies: false,
+        notification_display_mode: "standard",
         expected_user_revision: 7
       },
       context: { siteId: 17, page: "-/settings", sessionToken: "account-session" }

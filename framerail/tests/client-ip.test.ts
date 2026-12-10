@@ -68,3 +68,25 @@ test("only proxy transports are trusted", () => {
     assert.ok(!isTrustedProxyPeer(peer), peer)
   }
 })
+
+test("IPv6-only clients, bracketed ports, zone IDs, and RFC 7239 Forwarded headers are resolved", () => {
+  assert.equal(
+    resolveClientIp(requestWith("[2001:db8::42]:44321, fd7a:4f2c:9100:2::1"), "::1"),
+    "2001:db8::42"
+  )
+  assert.equal(
+    resolveClientIp(requestWith("2001:db8::99"), "fe80::1%eth0"),
+    "2001:db8::99"
+  )
+  assert.equal(resolveClientIp(requestWith(null), "fe80::1%eth0"), "fe80::1")
+  assert.ok(isTrustedProxyPeer("fe90::1"))
+  assert.ok(isTrustedProxyPeer("febf::1"))
+  assert.ok(!isTrustedProxyPeer("fec0::1"))
+  assert.ok(isTrustedProxyPeer("::ffff:7f00:1"))
+  assert.ok(!isTrustedProxyPeer("::ffff:808:808"))
+
+  const forwardedReq = new Request("https://wikijump.localhost/-/login", {
+    headers: { forwarded: 'for="[2001:db8::7]:8443";proto=https' }
+  })
+  assert.equal(resolveClientIp(forwardedReq, "::1"), "2001:db8::7")
+})

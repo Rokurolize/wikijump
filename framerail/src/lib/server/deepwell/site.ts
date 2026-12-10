@@ -18,6 +18,39 @@ export interface NewSiteCreateOutcome {
   slug: string
 }
 
+export interface SiteCostRates {
+  storage_usd_per_gib_month?: number
+  bandwidth_usd_per_gib?: number
+  base_monthly_usd?: number
+}
+
+export interface SiteStorageBreakdown {
+  active_file_count: number
+  active_file_bytes: number
+  total_file_revision_count: number
+  total_file_revision_bytes: number
+  active_page_count: number
+  page_revision_count: number
+  page_text_bytes: number
+  total_storage_bytes: number
+  total_storage_gib: number
+}
+
+export interface SiteCostEstimate {
+  site_id: number
+  site_slug: string
+  storage: SiteStorageBreakdown
+  monthly_bandwidth_bytes: number
+  monthly_bandwidth_gib: number
+  bandwidth_is_estimated: boolean
+  rates: Required<SiteCostRates>
+  estimated_storage_monthly_usd: number
+  estimated_bandwidth_monthly_usd: number
+  estimated_total_monthly_usd: number
+  estimated_annual_usd: number
+  platform_storage_share: number
+}
+
 export async function siteOrigin(
   siteId: number,
   context: RequestContext = {}
@@ -44,6 +77,27 @@ export async function siteCreate(
       locale: input.locale,
       ip_address: ipAddress,
       access_policy: input.access_policy
+    },
+    context
+  )
+}
+
+export async function siteCostEstimate(
+  site: number | string,
+  options: {
+    monthlyBandwidthBytes?: number
+    rates?: SiteCostRates
+  } = {},
+  context: RequestContext = {}
+): Promise<SiteCostEstimate> {
+  return client.request(
+    "site_cost_estimate",
+    {
+      site,
+      ...(options.monthlyBandwidthBytes !== undefined
+        ? { monthly_bandwidth_bytes: options.monthlyBandwidthBytes }
+        : {}),
+      ...(options.rates !== undefined ? { rates: options.rates } : {})
     },
     context
   )
