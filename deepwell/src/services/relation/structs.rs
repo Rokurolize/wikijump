@@ -152,6 +152,7 @@ impl RelationType {
             RelationType::UserContactRequest => t!(User, User),
             RelationType::UserBlock => t!(User, User),
             RelationType::UserBotOwner => t!(User, User),
+            RelationType::UserCustodian => t!(User, User),
         }
     }
 }

@@ -29,7 +29,9 @@ use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::permission::PermissionService;
 use crate::services::relation::{
     CreateSiteBan, CreateSiteBanBatch, GetSiteBan, GetSiteMember, RemoveSiteBan,
-    SiteBanBatchResult, SiteBanData,
+    RemoveSiteBanBatch, RemoveSiteBanSync, RemoveSiteBanSyncOutput, SetSiteBanSync,
+    SiteBanBatchResult, SiteBanData, SiteBanRemoveBatchResult, SiteBanSyncConfig,
+    SiteBanSyncOutput, SiteBanSyncSummary,
 };
 use crate::services::user::User;
 use crate::types::{Action, Permission, Reference, Resource};
@@ -105,6 +107,25 @@ struct CreateSiteBanInput {
 struct CreateSiteBanBatchInput {
     #[serde(flatten)]
     input: CreateSiteBanBatch,
+    ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct RemoveSiteBanBatchInput {
+    #[serde(flatten)]
+    input: RemoveSiteBanBatch,
+    ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct SiteBanSyncGetInput {
+    site_id: i64,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct SiteBanSyncRunInput {
+    target_site_id: i64,
+    actor_user_id: i64,
     ip_address: IpAddr,
 }
 
@@ -451,4 +472,130 @@ pub async fn site_ban_remove(
             ErrorType::SiteBanRelation,
         )
     })
+}
+
+pub async fn site_ban_remove_batch(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SiteBanRemoveBatchResult> {
+    let RemoveSiteBanBatchInput { input, ip_address } = parse!(params, SiteBanRelation);
+    RelationService::validate_site_ban_batch_user_ids(&input.user_ids)?;
+    authorize_site_ban_mutation(ctx, input.site_id, input.removed_by, "remove site bans")
+        .await?;
+
+    if !ActionThrottleService::consume(
+        ctx,
+        SITE_BAN_BATCH_THROTTLE,
+        input.site_id,
+        input.removed_by,
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check site-ban batch rate limit",
+            ErrorType::SiteBanRelation,
+        )
+    })? {
+        return Err(
+            Error::new("too many site-ban batches", ErrorType::RateLimited).into(),
+        );
+    }
+
+    let site_id = input.site_id;
+    RelationService::remove_site_ban_batch(ctx, input, ip_address)
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!("failed to remove batch bans for site ID {site_id}"),
+                ErrorType::SiteBanRelation,
+            )
+        })
+}
+
+pub async fn site_ban_sync_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Option<SiteBanSyncConfig>> {
+    let SiteBanSyncGetInput { site_id } = parse!(params, SiteBanRelation);
+    let actor = ctx.request().user_id.ok_or_else(|| {
+        Error::new(
+            "viewing ban sync configuration requires authentication",
+            ErrorType::NotAuthenticated,
+        )
+    })?;
+    let staff = actor == ADMIN_USER_ID
+        || PermissionService::check_user_can_access_admin(ctx, Some(actor), site_id)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to check permission to view ban sync configuration",
+                    ErrorType::SiteBanRelation,
+                )
+            })?;
+    if !staff {
+        return Err(Error::new(
+            "user does not have permission to view ban sync configuration",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
+    RelationService::get_site_ban_sync(ctx, site_id).await
+}
+
+pub async fn site_ban_sync_set(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SiteBanSyncOutput> {
+    let input: SetSiteBanSync = parse!(params, SiteBanRelation);
+    authorize_site_ban_mutation(
+        ctx,
+        input.target_site_id,
+        input.actor_user_id,
+        "configure ban list synchronization",
+    )
+    .await?;
+    authorize_site_ban_mutation(
+        ctx,
+        input.source_site_id,
+        input.actor_user_id,
+        "read source site ban list for synchronization",
+    )
+    .await?;
+    RelationService::set_site_ban_sync(ctx, input).await
+}
+
+pub async fn site_ban_sync_remove(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<RemoveSiteBanSyncOutput> {
+    let input: RemoveSiteBanSync = parse!(params, SiteBanRelation);
+    authorize_site_ban_mutation(
+        ctx,
+        input.target_site_id,
+        input.actor_user_id,
+        "remove ban list synchronization",
+    )
+    .await?;
+    RelationService::remove_site_ban_sync(ctx, input).await
+}
+
+pub async fn site_ban_sync_run(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SiteBanSyncSummary> {
+    let input: SiteBanSyncRunInput = parse!(params, SiteBanRelation);
+    authorize_site_ban_mutation(
+        ctx,
+        input.target_site_id,
+        input.actor_user_id,
+        "synchronize ban list",
+    )
+    .await?;
+    RelationService::sync_site_bans_from_source(
+        ctx,
+        input.target_site_id,
+        input.actor_user_id,
+        input.ip_address,
+    )
+    .await
 }

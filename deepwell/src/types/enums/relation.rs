@@ -64,6 +64,8 @@ pub enum RelationType {
     UserBlock,
     #[strum(to_string = "bot-owner", serialize = "user-bot-owner")]
     UserBotOwner,
+    #[strum(to_string = "user-custodian")]
+    UserCustodian,
 }
 
 impl RelationType {
@@ -89,6 +91,7 @@ impl RelationType {
             }
             RelationType::UserBlock => &["block", "user-block"],
             RelationType::UserBotOwner => &["bot-owner", "user-bot-owner"],
+            RelationType::UserCustodian => &["user-custodian"],
         }
     }
 }
@@ -123,7 +126,7 @@ mod tests {
     use sea_orm::{Value, sea_query::ValueType};
     use std::str::FromStr;
 
-    fn relation_cases() -> [(RelationType, &'static str, &'static str); 13] {
+    fn relation_cases() -> [(RelationType, &'static str, &'static str); 14] {
         [
             (RelationType::SiteUser, "user", "site-user"),
             (RelationType::SiteBlock, "site-block", "site-block"),
@@ -150,6 +153,11 @@ mod tests {
             ),
             (RelationType::UserBlock, "block", "user-block"),
             (RelationType::UserBotOwner, "bot-owner", "user-bot-owner"),
+            (
+                RelationType::UserCustodian,
+                "user-custodian",
+                "user-custodian",
+            ),
         ]
     }
 
@@ -169,6 +177,7 @@ mod tests {
             (RelationType::UserContactRequest, "contact-request"),
             (RelationType::UserBlock, "block"),
             (RelationType::UserBotOwner, "bot-owner"),
+            (RelationType::UserCustodian, "user-custodian"),
         ];
 
         for (relation_type, database_value) in cases {

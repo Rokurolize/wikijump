@@ -44,4 +44,23 @@ pub enum UserType {
     System,
     Site,
     Bot,
+    Memorial,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UserType;
+    use std::str::FromStr;
+
+    #[test]
+    fn memorial_user_type_round_trips_string_and_json() {
+        assert_eq!(UserType::Memorial.to_string(), "memorial");
+        assert_eq!(UserType::from_str("memorial").unwrap(), UserType::Memorial);
+        let json = serde_json::to_string(&UserType::Memorial).unwrap();
+        assert_eq!(json, r#""memorial""#);
+        assert_eq!(
+            serde_json::from_str::<UserType>(&json).unwrap(),
+            UserType::Memorial
+        );
+    }
 }

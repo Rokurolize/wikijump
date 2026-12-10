@@ -493,6 +493,14 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     // Platform Settings & Registration Passcodes
     register!("platform_settings_get", platform_settings_get);
     register!("platform_setting_update", platform_setting_update);
+    register!(
+        "registration_spike_config_get",
+        registration_spike_config_get
+    );
+    register!(
+        "registration_spike_config_set",
+        registration_spike_config_set
+    );
     register!("registration_passcode_issue", registration_passcode_issue);
     register!("registration_passcode_revoke", registration_passcode_revoke);
     register!("registration_challenge_issue", registration_challenge_issue);
@@ -562,6 +570,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("mfa_setup", auth_mfa_setup);
     register!("mfa_disable", auth_mfa_disable);
     register!("mfa_reset_recovery", auth_mfa_reset_recovery);
+    register!("mfa_compliance_get", auth_mfa_compliance);
     register!("authorization_token_issue", auth_token_issue);
 
     // Site
@@ -586,6 +595,10 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("role_update_permissions", role_update_permissions);
     register!("user_role_grant", grant_role_to_user);
     register!("user_role_revoke", revoke_role_from_user);
+    register!("site_staff_sync_get", site_staff_sync_get);
+    register!("site_staff_sync_set", site_staff_sync_set);
+    register!("site_staff_sync_remove", site_staff_sync_remove);
+    register!("site_staff_sync_run", site_staff_sync_run);
     register!(
         "get_decorated_role_permissions",
         get_decorated_role_permissions
@@ -597,6 +610,11 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("site_ban_get", site_ban_get);
     register!("wikidot_ban_search_module", wikidot_ban_search_module);
     register!("site_ban_remove", site_ban_remove);
+    register!("site_ban_remove_batch", site_ban_remove_batch);
+    register!("site_ban_sync_get", site_ban_sync_get);
+    register!("site_ban_sync_set", site_ban_sync_set);
+    register!("site_ban_sync_remove", site_ban_sync_remove);
+    register!("site_ban_sync_run", site_ban_sync_run);
 
     // Site messaging blocks
     register!("site_block_create", site_block_create);
@@ -884,6 +902,12 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("user_edit", user_edit);
     register!("user_password_change", user_password_change);
     register!("user_delete", user_delete);
+    register!("user_anonymize_pages", user_anonymize_pages);
+    register!("user_anonymize_account", user_anonymize_account);
+    register!("user_convert_memorial", user_convert_memorial);
+    register!("user_custodian_add", user_custodian_add);
+    register!("user_custodian_remove", user_custodian_remove);
+    register!("user_custodian_list", user_custodian_list);
     register!(
         "user_content_warning_tags_get",
         user_content_warning_tags_get

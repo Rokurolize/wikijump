@@ -22,6 +22,7 @@ mod page_attribution;
 mod page_star;
 mod page_watch;
 mod site_ban;
+mod site_ban_sync;
 mod site_block;
 mod site_member;
 mod site_user;
@@ -29,6 +30,7 @@ mod structs;
 mod user_block;
 mod user_bot_owner;
 mod user_contact;
+mod user_custodian;
 mod user_follow;
 
 pub use self::page_attribution::{
@@ -38,9 +40,14 @@ pub use self::page_attribution::{
 pub use self::page_star::{CreatePageStar, GetPageStar, RemovePageStar};
 pub use self::page_watch::{CreatePageWatch, GetPageWatch, RemovePageWatch};
 pub use self::site_ban::{
-    CreateSiteBan, CreateSiteBanBatch, GetSiteBan, RemoveSiteBan,
+    CreateSiteBan, CreateSiteBanBatch, GetSiteBan, RemoveSiteBan, RemoveSiteBanBatch,
     SITE_BAN_BATCH_MAX_TARGETS, SiteBanBatchOutcome, SiteBanBatchResult,
-    SiteBanBatchTargetResult, SiteBanData,
+    SiteBanBatchTargetResult, SiteBanData, SiteBanRemoveBatchOutcome,
+    SiteBanRemoveBatchResult, SiteBanRemoveBatchTargetResult,
+};
+pub use self::site_ban_sync::{
+    RemoveSiteBanSync, RemoveSiteBanSyncOutput, SetSiteBanSync, SiteBanSyncConfig,
+    SiteBanSyncOutput, SiteBanSyncSummary, validate_ban_sync_link,
 };
 pub use self::site_block::{SiteBlockListView, SiteBlockView};
 pub use self::site_member::{
@@ -59,6 +66,10 @@ pub use self::user_bot_owner::{
 };
 pub use self::user_contact::{
     UserContactListView, UserContactRequestView, UserContactUserView, UserContactView,
+};
+pub use self::user_custodian::{
+    RemoveUserCustodian, UserCustodian, UserCustodianMetadata,
+    resolve_effective_custodians,
 };
 pub use self::user_follow::RemoveUserFollow;
 

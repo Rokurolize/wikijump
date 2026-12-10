@@ -42,7 +42,8 @@ use crate::services::email::{
 use crate::services::filter::{FilterClass, FilterFlag, FilterType};
 use crate::services::moderation_review::ModerationReviewService;
 use crate::services::{
-    AliasService, FilterService, PasswordService, RelationService, SessionService,
+    AliasService, FilterService, PasswordService, RegistrationSpikeService,
+    RelationService, SessionService,
 };
 use crate::types::{AliasType, UserType};
 use crate::types::{Maybe, Reference};
@@ -488,6 +489,12 @@ impl UserService {
                     PasswordService::new_hash(&password).or_raise(make_error)?
                 }
             }
+            UserType::Memorial => {
+                bail!(Error::new(
+                    "cannot directly create a memorial user; convert an existing regular user instead",
+                    ErrorType::BadRequest,
+                ));
+            }
         };
 
         let (email_validation_json, email_validation_at) =
@@ -605,6 +612,14 @@ impl UserService {
         )
         .await
         .or_raise(make_error)?;
+
+        if user_type == UserType::Regular {
+            RegistrationSpikeService::check_and_flag_registration(
+                ctx, user_id, ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
 
         Ok(CreateUserOutput {
             user_id,
@@ -2116,6 +2131,72 @@ impl UserService {
         Self::get_real(ctx, Reference::Id(user.user_id))
             .await
             .or_raise(make_error)
+    }
+
+    pub async fn convert_to_memorial(
+        ctx: &ServiceContext<'_>,
+        reference: Reference<'_>,
+        actor_user_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<WikijumpUserModel> {
+        let user = Self::get_real(ctx, reference).await.or_raise(|| {
+            Error::new(
+                "failed to load user for memorial conversion",
+                ErrorType::User,
+            )
+        })?;
+        if user.deleted_at.is_some() {
+            bail!(Error::new(
+                "cannot convert a deleted user into a memorial account",
+                ErrorType::BadRequest,
+            ));
+        }
+        if user.user_type != UserType::Regular {
+            bail!(Error::new(
+                format!(
+                    "only regular users can be converted to memorial accounts (found {:?})",
+                    user.user_type,
+                ),
+                ErrorType::UserWrongType,
+            ));
+        }
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to convert user ID {} to memorial account",
+                    user.user_id
+                ),
+                ErrorType::User,
+            )
+        };
+
+        SessionService::invalidate_all(ctx, user.user_id)
+            .await
+            .or_raise(make_error)?;
+
+        let model = user::ActiveModel {
+            user_id: Set(user.user_id),
+            user_type: Set(UserType::Memorial),
+            password: Set(str!(DISABLED_PASSWORD_HASH)),
+            updated_at: Set(Some(now())),
+            revision: Set(user.revision + 1),
+            ..Default::default()
+        };
+        let updated = model.update(ctx.transaction()).await.or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::UserConvertMemorial {
+                user_id: user.user_id,
+                actor_user_id,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(updated)
     }
 
     async fn run_name_filter(

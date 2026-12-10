@@ -145,6 +145,7 @@ impl RoleService {
             expected_role_revision,
             name,
             description,
+            require_mfa,
             updating_user_id,
             ip_address,
         }: UpdateRoleInput,
@@ -203,6 +204,10 @@ impl RoleService {
             model.description = Set(description_val.clone());
         }
 
+        if let Maybe::Set(require_mfa_val) = require_mfa {
+            model.require_mfa = Set(require_mfa_val);
+        }
+
         let updated_role = model.update(txn).await.or_raise(make_error)?;
 
         AuditService::log(
@@ -219,6 +224,33 @@ impl RoleService {
         .or_raise(make_error)?;
 
         Ok(updated_role)
+    }
+
+    pub async fn set_require_mfa(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        role_id: i64,
+        require_mfa: bool,
+    ) -> Result<RoleModel> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to update require_mfa for role ID {role_id} in site ID {site_id}",
+                ),
+                ErrorType::Role,
+            )
+        };
+        let role = Self::get_for_update(ctx, site_id, role_id.into())
+            .await
+            .or_raise(make_error)?;
+        let model = role::ActiveModel {
+            role_id: Set(role.role_id),
+            require_mfa: Set(require_mfa),
+            revision: Set(role.revision + 1),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        };
+        model.update(ctx.transaction()).await.or_raise(make_error)
     }
 
     pub async fn delete(

@@ -1,3 +1,11 @@
+use crate::services::anonymization::{
+    AnonymizationService, AnonymizePagesInput, AnonymizePagesOutput, AnonymizeUserInput,
+    AnonymizeUserOutput,
+};
+use crate::services::permission::PermissionService;
+use crate::services::relation::{
+    RemoveUserCustodian, UserCustodian, UserCustodianMetadata,
+};
 /*
  * endpoints/user.rs
  *
@@ -587,4 +595,154 @@ pub async fn user_password_change(
         password_changed: outcome.password_changed,
         other_sessions_revoked: outcome.other_sessions_revoked,
     })
+}
+
+pub async fn user_anonymize_pages(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<AnonymizePagesOutput> {
+    let input: AnonymizePagesInput = parse!(params, Page);
+    MutationAuthorization::require_matching_actor(
+        ctx,
+        input.actor_user_id,
+        "anonymize pages",
+    )?;
+    let is_platform_staff = input.actor_user_id == ADMIN_USER_ID;
+    if !is_platform_staff {
+        let is_site_admin = PermissionService::check_user_can_access_admin(
+            ctx,
+            Some(input.actor_user_id),
+            input.site_id,
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to check site admin permission for page anonymization",
+                ErrorType::Page,
+            )
+        })?;
+        if !is_site_admin {
+            bail!(Error::new(
+                "anonymizing pages requires site administrator or platform staff permissions",
+                ErrorType::PermissionDenied,
+            ));
+        }
+    }
+    AnonymizationService::anonymize_pages(ctx, input).await
+}
+
+pub async fn user_anonymize_account(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<AnonymizeUserOutput> {
+    let mut input: AnonymizeUserInput = parse!(params, User);
+    input.actor_user_id =
+        MutationAuthorization::require_platform_staff(ctx, "anonymize user account")?;
+    AnonymizationService::anonymize_user(ctx, input).await
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct ConvertMemorialInput {
+    user_id: i64,
+    ip_address: IpAddr,
+}
+
+pub async fn user_convert_memorial(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<UserModel> {
+    let actor_user_id = MutationAuthorization::require_platform_staff(
+        ctx,
+        "convert user account to memorial",
+    )?;
+    let input: ConvertMemorialInput = parse!(params, User);
+    UserService::convert_to_memorial(
+        ctx,
+        Reference::Id(input.user_id),
+        actor_user_id,
+        input.ip_address,
+    )
+    .await
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct UserCustodianAddInput {
+    managed_user_id: i64,
+    custodian_user_id: i64,
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct UserCustodianRemoveInput {
+    managed_user_id: i64,
+    custodian_user_id: i64,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct UserCustodianListInput {
+    managed_user_id: i64,
+}
+
+pub async fn user_custodian_add(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let actor_user_id =
+        MutationAuthorization::require_platform_staff(ctx, "add user custodian")?;
+    let input: UserCustodianAddInput = parse!(params, User);
+    let managed = UserService::get_real(ctx, Reference::Id(input.managed_user_id))
+        .await
+        .or_raise(|| Error::new("failed to load managed user", ErrorType::User))?;
+    let custodian = UserService::get_real(ctx, Reference::Id(input.custodian_user_id))
+        .await
+        .or_raise(|| Error::new("failed to load custodian user", ErrorType::User))?;
+    RelationService::add_user_custodian(
+        ctx,
+        &managed,
+        &custodian,
+        actor_user_id,
+        &UserCustodianMetadata { note: input.note },
+    )
+    .await
+}
+
+pub async fn user_custodian_remove(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let actor_user_id =
+        MutationAuthorization::require_platform_staff(ctx, "remove user custodian")?;
+    let input: UserCustodianRemoveInput = parse!(params, User);
+    RelationService::remove_user_custodian(
+        ctx,
+        RemoveUserCustodian {
+            managed_user_id: input.managed_user_id,
+            custodian_user_id: input.custodian_user_id,
+            removed_by: actor_user_id,
+        },
+    )
+    .await
+    .or_raise(|| Error::new("failed to remove user custodian", ErrorType::User))?;
+    Ok(())
+}
+
+pub async fn user_custodian_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<UserCustodian>> {
+    let input: UserCustodianListInput = parse!(params, User);
+    let actor = ctx.request().user_id.ok_or_else(|| {
+        Error::new(
+            "listing user custodians requires authentication",
+            ErrorType::NotAuthenticated,
+        )
+    })?;
+    if actor != ADMIN_USER_ID && actor != input.managed_user_id {
+        bail!(Error::new(
+            "user does not have permission to list custodians for this account",
+            ErrorType::PermissionDenied,
+        ));
+    }
+    RelationService::get_custodians_for_user(ctx, input.managed_user_id).await
 }

@@ -27,6 +27,7 @@ mod context;
 
 pub mod action_throttle;
 pub mod alias;
+pub mod anonymization;
 pub mod audit;
 pub mod authentication;
 pub mod authentication_attempt;
@@ -78,6 +79,7 @@ pub mod permission;
 pub mod platform_settings;
 pub mod public_cache;
 pub mod registration_challenge;
+pub mod registration_spike;
 pub mod relation;
 pub mod render;
 pub mod report;
@@ -99,6 +101,7 @@ pub mod vote;
 
 pub use self::action_throttle::ActionThrottleService;
 pub use self::alias::AliasService;
+pub use self::anonymization::AnonymizationService;
 pub use self::audit::AuditService;
 pub use self::authentication::AuthenticationService;
 pub use self::authentication_attempt::AuthenticationAttemptService;
@@ -156,6 +159,10 @@ pub use self::permission::PermissionService;
 pub use self::platform_settings::{PlatformSettingsService, RegistrationMode};
 pub use self::public_cache::PublicContentCache;
 pub use self::registration_challenge::RegistrationChallengeService;
+pub use self::registration_spike::{
+    RegistrationSpikeConfig, RegistrationSpikeEvaluation, RegistrationSpikeService,
+    evaluate_registration_spike,
+};
 pub use self::relation::RelationService;
 pub use self::render::RenderService;
 pub use self::role::RoleService;

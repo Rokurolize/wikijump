@@ -119,6 +119,22 @@ pub struct MultiFactorResetOutput {
     pub recovery_codes: Vec<String>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct MfaRequiredRole {
+    pub site_id: i64,
+    pub role_id: i64,
+    pub role_name: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct UserMfaCompliance {
+    pub user_id: i64,
+    pub mfa_enabled: bool,
+    pub mfa_required: bool,
+    pub compliant: bool,
+    pub required_by_roles: Vec<MfaRequiredRole>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

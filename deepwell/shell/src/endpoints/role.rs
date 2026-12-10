@@ -27,10 +27,13 @@ use crate::services::permission::{
 use crate::services::role::{
     CreateRoleInput, DeleteRoleInput, GetRoleInput, GetRolePermissionsInput,
     GetUserRolesInput, GrantUserRoleInput, InternalCreateRoleInput,
-    InternalReparentRoleInput, ListSiteRolesInput, ReparentRoleInput,
-    RevokeUserRoleInput, RoleService, UpdateRoleInput, UpdateRolePermissionsInput,
+    InternalReparentRoleInput, ListSiteRolesInput, RemoveSiteStaffSync,
+    RemoveSiteStaffSyncOutput, ReparentRoleInput, RevokeUserRoleInput, RoleService,
+    SetSiteStaffSync, SiteStaffSyncConfig, SiteStaffSyncOutput, SiteStaffSyncSummary,
+    UpdateRoleInput, UpdateRolePermissionsInput,
 };
 use crate::types::{Action, Permission, Resource};
+use std::net::IpAddr;
 
 async fn require_role_permission(
     ctx: &ServiceContext<'_>,
@@ -87,6 +90,7 @@ pub async fn role_create(
 ) -> Result<RoleModel> {
     let input: CreateRoleInput = parse!(params, Role);
     let actor_user_id = require_role_permission(ctx, input.site_id, Action::Edit).await?;
+    let require_mfa = input.require_mfa;
 
     info!(
         "Creating role '{}' in site ID {}",
@@ -103,9 +107,16 @@ pub async fn role_create(
         ip_address: input.ip_address,
     };
 
-    RoleService::create(ctx, translated)
+    let created = RoleService::create(ctx, translated)
         .await
-        .or_raise(|| Error::new("failed to create role", ErrorType::Role))
+        .or_raise(|| Error::new("failed to create role", ErrorType::Role))?;
+    if require_mfa {
+        RoleService::set_require_mfa(ctx, created.site_id, created.role_id, true)
+            .await
+            .or_raise(|| Error::new("failed to set role require_mfa", ErrorType::Role))
+    } else {
+        Ok(created)
+    }
 }
 
 pub async fn role_delete(
@@ -261,4 +272,62 @@ pub async fn revoke_role_from_user(
     RoleService::revoke_role_from_user(ctx, input)
         .await
         .or_raise(|| Error::new("failed to revoke role from user", ErrorType::Role))
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct SiteStaffSyncGetInput {
+    site_id: i64,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct SiteStaffSyncRunInput {
+    target_site_id: i64,
+    ip_address: IpAddr,
+}
+
+pub async fn site_staff_sync_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Option<SiteStaffSyncConfig>> {
+    let SiteStaffSyncGetInput { site_id } = parse!(params, Role);
+    let _ = require_role_permission(ctx, site_id, Action::Edit).await?;
+    RoleService::get_staff_sync(ctx, site_id).await
+}
+
+pub async fn site_staff_sync_set(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SiteStaffSyncOutput> {
+    let mut input: SetSiteStaffSync = parse!(params, Role);
+    let actor_user_id =
+        require_role_permission(ctx, input.target_site_id, Action::Edit).await?;
+    let _ = require_role_permission(ctx, input.source_site_id, Action::Edit).await?;
+    input.actor_user_id = actor_user_id;
+    RoleService::set_staff_sync(ctx, input).await
+}
+
+pub async fn site_staff_sync_remove(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<RemoveSiteStaffSyncOutput> {
+    let mut input: RemoveSiteStaffSync = parse!(params, Role);
+    input.actor_user_id =
+        require_role_permission(ctx, input.target_site_id, Action::Edit).await?;
+    RoleService::remove_staff_sync(ctx, input).await
+}
+
+pub async fn site_staff_sync_run(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SiteStaffSyncSummary> {
+    let input: SiteStaffSyncRunInput = parse!(params, Role);
+    let actor_user_id =
+        require_role_permission(ctx, input.target_site_id, Action::Edit).await?;
+    RoleService::sync_staff_from_source(
+        ctx,
+        input.target_site_id,
+        actor_user_id,
+        input.ip_address,
+    )
+    .await
 }

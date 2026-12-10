@@ -21,8 +21,8 @@
 mod service;
 mod structs;
 
-pub use self::service::MfaService;
+pub use self::service::{MfaService, evaluate_mfa_compliance};
 pub use self::structs::{
-    MultiFactorConfigure, MultiFactorDisable, MultiFactorResetOutput,
-    MultiFactorSetupOutput,
+    MfaRequiredRole, MultiFactorConfigure, MultiFactorDisable, MultiFactorResetOutput,
+    MultiFactorSetupOutput, UserMfaCompliance,
 };
