@@ -68,6 +68,12 @@ pub struct FinalizeBlobUploadOutput {
     pub created: bool,
 }
 
+#[derive(Debug)]
+pub struct FinalizeAvatarUploadOutput {
+    pub avatar: FinalizeBlobUploadOutput,
+    pub tinyavatar_s3_hash: Option<BlobHash>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentTypeDescriptor {
     pub label: String,

@@ -30,6 +30,10 @@ use crate::services::link::{
 };
 use crate::services::permission::PermissionService;
 use crate::services::render::RenderService;
+use crate::services::short_link::{
+    EncodeShortLinkInput, EncodeShortLinkOutput, ResolveShortLinkInput,
+    ResolvedShortLink, ShortLinkService,
+};
 use crate::types::Reference;
 use std::collections::HashSet;
 
@@ -339,4 +343,23 @@ pub async fn page_usage_warnings_get(
     )
     .await
     .or_raise(make_error)
+}
+
+pub async fn short_link_encode(
+    _ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<EncodeShortLinkOutput> {
+    let input: EncodeShortLinkInput = parse!(params, BadRequest);
+    ShortLinkService::encode(input)
+        .or_raise(|| Error::new("failed to encode short link", ErrorType::BadRequest))
+}
+
+pub async fn short_link_resolve(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ResolvedShortLink> {
+    let ResolveShortLinkInput { path } = parse!(params, BadRequest);
+    ShortLinkService::resolve(ctx, &path)
+        .await
+        .or_raise(|| Error::new("failed to resolve short link", ErrorType::BadRequest))
 }

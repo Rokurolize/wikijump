@@ -1313,3 +1313,32 @@ test("inbox rows expose per-record read-state controls and sent rows do not", as
   assert.equal((sentBody.match(/action="\?\/markUnread"/gu) ?? []).length, 0, sentBody)
   assert.ok(!sentBody.includes("private-message-unread"), sentBody)
 })
+
+test("compose route prefills recipient, subject, and body from URL query parameters", async () => {
+  client.request = async (method: string) => {
+    if (method === "translate") return {}
+    throw new Error(`Unexpected Deepwell method ${method}`)
+  }
+
+  const data = await composeRoute.load({
+    parent: async () => parentData,
+    locals,
+    url: new URL(
+      "https://wikijump.test/-/messages/compose?to=alice&subject=Staff+Update&body=Line+1%0ALine+2"
+    )
+  })
+  assert.equal(data.compose?.recipient, "alice")
+  assert.equal(data.compose?.subject, "Staff Update")
+  assert.equal(data.compose?.wikitext, "Line 1\nLine 2")
+
+  const wikitextAliasData = await composeRoute.load({
+    parent: async () => parentData,
+    locals,
+    url: new URL(
+      "https://wikijump.test/-/messages/compose?to=bob&wikitext=Alt+body+param"
+    )
+  })
+  assert.equal(wikitextAliasData.compose?.recipient, "bob")
+  assert.equal(wikitextAliasData.compose?.subject, "")
+  assert.equal(wikitextAliasData.compose?.wikitext, "Alt body param")
+})

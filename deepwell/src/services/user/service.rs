@@ -34,7 +34,7 @@ use crate::models::wikidot_user::{
 use crate::services::ServiceContext;
 use crate::services::alias::CreateAlias;
 use crate::services::audit::{AuditEvent, AuditService, ObjectScope};
-use crate::services::blob::{BlobService, FinalizeBlobUploadOutput};
+use crate::services::blob::{BlobService, FinalizeAvatarUploadOutput};
 use crate::services::email::{
     EmailClassification, EmailService, EmailTokenService, EmailValidationOutput,
     check_email_nfkc,
@@ -554,6 +554,7 @@ impl UserService {
             multi_factor_recovery_codes: Set(None),
             locales: Set(locales),
             avatar_s3_hash: Set(None),
+            tinyavatar_s3_hash: Set(None),
             real_name: Set(None),
             gender: Set(None),
             birthday: Set(None),
@@ -778,6 +779,7 @@ impl UserService {
             user_id: Set(user_id),
             created_at: Set(created_at),
             avatar_s3_hash: Set(avatar_s3_hash),
+            tinyavatar_s3_hash: Set(None),
             revision: Set(updated_user.revision + 1),
             ..Default::default()
         };
@@ -1422,23 +1424,29 @@ impl UserService {
 
         let avatar_changed = matches!(input.avatar_uploaded_blob_id, Maybe::Set(_));
         if let Maybe::Set(uploaded_blob_id) = input.avatar_uploaded_blob_id {
-            let s3_hash = match uploaded_blob_id {
-                None => None,
+            let (s3_hash, tinyavatar_s3_hash) = match uploaded_blob_id {
+                None => (None, None),
                 Some(uploaded_blob_id) => {
-                    let FinalizeBlobUploadOutput { s3_hash, .. } =
-                        BlobService::finish_avatar_upload(
-                            ctx,
-                            user.user_id,
-                            &uploaded_blob_id,
-                        )
-                        .await
-                        .or_raise(make_error)?;
+                    let FinalizeAvatarUploadOutput {
+                        avatar,
+                        tinyavatar_s3_hash,
+                    } = BlobService::finish_avatar_upload_with_tinyavatar(
+                        ctx,
+                        user.user_id,
+                        &uploaded_blob_id,
+                    )
+                    .await
+                    .or_raise(make_error)?;
 
-                    Some(s3_hash.to_vec())
+                    (
+                        Some(avatar.s3_hash.to_vec()),
+                        tinyavatar_s3_hash.map(|hash| hash.to_vec()),
+                    )
                 }
             };
 
             model.avatar_s3_hash = Set(s3_hash);
+            model.tinyavatar_s3_hash = Set(tinyavatar_s3_hash);
         }
 
         if let Maybe::Set(signature) = input.forum_signature {

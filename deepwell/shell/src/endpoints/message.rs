@@ -22,10 +22,15 @@ use super::prelude::*;
 use crate::error::exn_any_error;
 use crate::models::message_draft::Model as MessageDraftModel;
 use crate::services::MutationAuthorization;
+use crate::services::media_proxy::{
+    MediaProxyService, MediaProxySignInput, MediaProxySignedUrl, MediaProxyVerifyInput,
+    MediaProxyVerifyOutput,
+};
 use crate::services::message::{
-    CreateMessageDraft, DeleteMessageDraft, GetUserMessage, GetUserMessageDraft,
-    ListUserMessages, MessageDraftListView, MessageDraftView, MessageListView,
-    MessageView, SendMessageDraft, SendMessageOutput, UpdateMessageDraft,
+    CreateMessageDraft, DeleteMessageDraft, GetMessageNotifications, GetUserMessage,
+    GetUserMessageDraft, ListUserMessages, MessageDraftListView, MessageDraftView,
+    MessageListView, MessageNotificationSummary, MessageView, SendMessageDraft,
+    SendMessageOutput, UpdateMessageDraft,
 };
 use jsonrpsee::types::error::ErrorObjectOwned;
 
@@ -288,4 +293,38 @@ pub async fn message_warrant_log_list(
 ) -> Result<crate::services::message::MessageWarrantLogListView> {
     let input: crate::services::message::ListMessageWarrantLog = parse!(params, Message);
     crate::services::message::MessageWarrantService::list_public_log(ctx, input).await
+}
+
+pub async fn message_notification_summary(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MessageNotificationSummary> {
+    let input: GetMessageNotifications = parse!(params, Message);
+    let user_id =
+        MutationAuthorization::require_authenticated(ctx, "read message notifications")?;
+    MessageService::get_notification_summary(ctx, user_id, input)
+        .await
+        .or_raise(|| {
+            Error::new("failed to read message notifications", ErrorType::Message)
+        })
+}
+
+pub async fn message_media_proxy_sign(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MediaProxySignedUrl> {
+    let MediaProxySignInput { url } = parse!(params, Message);
+    let _user_id =
+        MutationAuthorization::require_authenticated(ctx, "sign a media proxy URL")?;
+    MediaProxyService::sign_url(ctx, &url)
+        .or_raise(|| Error::new("failed to sign media proxy URL", ErrorType::Message))
+}
+
+pub async fn message_media_proxy_verify(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MediaProxyVerifyOutput> {
+    let MediaProxyVerifyInput { url, signature } = parse!(params, Message);
+    MediaProxyService::verify_url(ctx, &url, &signature)
+        .or_raise(|| Error::new("failed to verify media proxy URL", ErrorType::Message))
 }

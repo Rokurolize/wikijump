@@ -21,6 +21,7 @@
 mod mime;
 mod service;
 mod structs;
+mod tinyavatar;
 
 pub use self::mime::MimeAnalyzer;
 pub use self::service::{
@@ -28,7 +29,11 @@ pub use self::service::{
     PRESIGN_DIRECTORY,
 };
 pub use self::structs::{
-    BlobMetadata, CancelBlobUpload, ContentTypeDescriptor, FinalizeBlobUploadOutput,
-    HardDelete, HardDeleteOutput, PendingBlobOwner, PublicBlobByHash, StartBlobUpload,
-    StartBlobUploadOutput, StartBlobUploadScope,
+    BlobMetadata, CancelBlobUpload, ContentTypeDescriptor, FinalizeAvatarUploadOutput,
+    FinalizeBlobUploadOutput, HardDelete, HardDeleteOutput, PendingBlobOwner,
+    PublicBlobByHash, StartBlobUpload, StartBlobUploadOutput, StartBlobUploadScope,
+};
+pub use self::tinyavatar::{
+    TINYAVATAR_MAX_DIMENSION, TINYAVATAR_RESIZE_GEOMETRY, TinyavatarOutput,
+    generate_tinyavatar_bytes, is_shrinkable_avatar_mime, is_svg_mime,
 };

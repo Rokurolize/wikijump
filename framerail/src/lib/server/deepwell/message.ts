@@ -80,6 +80,18 @@ export interface MessageListParameters {
   limit: number
 }
 
+export interface MessageNotificationItem {
+  record_id: string
+  sender: MessageUserView
+  subject: string
+  created_at: string
+}
+
+export interface MessageNotificationSummary {
+  unread_count: number
+  recent_unread: MessageNotificationItem[]
+}
+
 export async function messageInboxList(
   context: RequestContext,
   parameters: MessageListParameters
@@ -127,6 +139,17 @@ export async function messageMarkUnread(
   context: RequestContext
 ): Promise<void> {
   return client.request("message_mark_unread", { record_id: recordId }, context)
+}
+
+export async function messageNotificationSummary(
+  context: RequestContext,
+  limit?: number
+): Promise<MessageNotificationSummary> {
+  return client.request(
+    "message_notification_summary",
+    limit === undefined ? {} : { limit },
+    context
+  )
 }
 
 export async function messageDraftCreate(

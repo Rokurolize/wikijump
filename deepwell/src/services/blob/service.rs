@@ -19,8 +19,9 @@
  */
 
 use super::structs::{
-    BlobMetadata, ContentAnalysis, ContentTypeDescriptor, FinalizeBlobUploadOutput,
-    HardDelete, HardDeleteOutput, PendingBlobOwner, StartBlobUploadOutput,
+    BlobMetadata, ContentAnalysis, ContentTypeDescriptor, FinalizeAvatarUploadOutput,
+    FinalizeBlobUploadOutput, HardDelete, HardDeleteOutput, PendingBlobOwner,
+    StartBlobUploadOutput,
 };
 use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
@@ -644,6 +645,48 @@ impl BlobService {
         Ok(output)
     }
 
+    pub async fn finish_avatar_upload_with_tinyavatar(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        pending_blob_id: &str,
+    ) -> Result<FinalizeAvatarUploadOutput> {
+        let avatar = Self::finish_avatar_upload(ctx, user_id, pending_blob_id).await?;
+        let make_error =
+            || Error::new("failed to generate and store tinyavatar", ErrorType::Blob);
+
+        let original_bytes =
+            Self::get(ctx, &avatar.s3_hash).await.or_raise(make_error)?;
+        let tinyavatar_s3_hash = match super::tinyavatar::generate_tinyavatar_bytes(
+            &avatar.mime,
+            &original_bytes,
+        )
+        .await
+        .or_raise(make_error)?
+        {
+            None => None,
+            Some(tiny) => {
+                let tiny_hash = sha512_hash(&tiny.bytes);
+                let tiny_key = blob_hash_to_hex(&tiny_hash);
+                if !Self::exists(ctx, &tiny_key).await.or_raise(make_error)? {
+                    let bucket = ctx.s3_files_bucket();
+                    let response = bucket
+                        .put_object_with_content_type(&tiny_key, &tiny.bytes, &tiny.mime)
+                        .await
+                        .or_raise(make_error)?;
+                    if response.status_code() >= 300 {
+                        bail!(s3_error(&response, "uploading tinyavatar to S3"));
+                    }
+                }
+                Some(tiny_hash)
+            }
+        };
+
+        Ok(FinalizeAvatarUploadOutput {
+            avatar,
+            tinyavatar_s3_hash,
+        })
+    }
+
     pub async fn finish_page_upload(
         ctx: &ServiceContext<'_>,
         user_id: i64,
@@ -905,7 +948,11 @@ impl BlobService {
         let sample_user_ids: Vec<i64> = User::find()
             .select_only()
             .column(user::Column::UserId)
-            .filter(user::Column::AvatarS3Hash.eq(s3_hash.as_slice()))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(user::Column::AvatarS3Hash.eq(s3_hash.as_slice()))
+                    .add(user::Column::TinyavatarS3Hash.eq(s3_hash.as_slice())),
+            )
             .limit(u64::from(SAMPLE_COUNT))
             .into_tuple()
             .all(txn)
@@ -914,13 +961,12 @@ impl BlobService {
 
         let total_users: u64 = match deleter_user_id {
             Some(_) => {
-                let model = user::ActiveModel {
+                let avatar_model = user::ActiveModel {
                     avatar_s3_hash: Set(None),
                     ..Default::default()
                 };
-
-                User::update_many()
-                    .set(model)
+                let avatar_rows = User::update_many()
+                    .set(avatar_model)
                     .col_expr(
                         user::Column::Revision,
                         Expr::col(user::Column::Revision).add(1),
@@ -929,13 +975,33 @@ impl BlobService {
                     .exec(txn)
                     .await
                     .or_raise(make_error)?
-                    .rows_affected
+                    .rows_affected;
+                let tiny_model = user::ActiveModel {
+                    tinyavatar_s3_hash: Set(None),
+                    ..Default::default()
+                };
+                let tiny_rows = User::update_many()
+                    .set(tiny_model)
+                    .col_expr(
+                        user::Column::Revision,
+                        Expr::col(user::Column::Revision).add(1),
+                    )
+                    .filter(user::Column::TinyavatarS3Hash.eq(s3_hash.as_slice()))
+                    .exec(txn)
+                    .await
+                    .or_raise(make_error)?
+                    .rows_affected;
+                avatar_rows + tiny_rows
             }
             None => {
                 User::find()
                     .select_only()
                     .column_as(user::Column::UserId.count(), "count")
-                    .filter(user::Column::AvatarS3Hash.eq(s3_hash.as_slice()))
+                    .filter(
+                        sea_orm::Condition::any()
+                            .add(user::Column::AvatarS3Hash.eq(s3_hash.as_slice()))
+                            .add(user::Column::TinyavatarS3Hash.eq(s3_hash.as_slice())),
+                    )
                     .into_tuple::<i64>() // Postgres cannot return u64 as a column type
                     .one(txn)
                     .await
@@ -1206,7 +1272,11 @@ impl BlobService {
         let txn = ctx.transaction();
 
         let live_avatar = User::find()
-            .filter(user::Column::AvatarS3Hash.eq(hash))
+            .filter(
+                sea_orm::Condition::any()
+                    .add(user::Column::AvatarS3Hash.eq(hash))
+                    .add(user::Column::TinyavatarS3Hash.eq(hash)),
+            )
             .filter(user::Column::DeletedAt.is_null())
             .one(txn)
             .await
