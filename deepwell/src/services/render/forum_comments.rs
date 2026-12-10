@@ -95,6 +95,7 @@ pub(super) async fn load(
     }))
 }
 
+#[allow(clippy::large_enum_variant)]
 enum PageDiscussionLookup {
     NoPage,
     Thread(forum_thread::Model),

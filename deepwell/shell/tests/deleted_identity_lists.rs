@@ -103,22 +103,29 @@ async fn membership_application_list_skips_deleted_applicants() {
                 status: MembershipApplicationStatus::Pending,
                 comment: "application fixture".to_owned(),
                 reply: None,
+                submitted_at: None,
+                reviewed_at: None,
+                reviewed_by: None,
+                previously_banned: false,
+                prior_ban_count: 0,
             },
         )
         .await
         .expect("application fixture should insert");
     }
 
-    let applications = MembershipService::list_applications(runner.context(), site_id)
-        .await
-        .expect("application list should resolve with two live applicants");
+    let applications =
+        MembershipService::list_applications(runner.context(), site_id, None)
+            .await
+            .expect("application list should resolve with two live applicants");
     assert_eq!(applications.len(), 2);
 
     delete_user(&mut runner, deleted_applicant).await;
 
-    let applications = MembershipService::list_applications(runner.context(), site_id)
-        .await
-        .expect("application list should resolve after an applicant is deleted");
+    let applications =
+        MembershipService::list_applications(runner.context(), site_id, None)
+            .await
+            .expect("application list should resolve after an applicant is deleted");
     assert_eq!(applications.len(), 1);
     assert_eq!(applications[0].user_id, surviving_applicant);
     assert_eq!(applications[0].user_name, "Surviving Application Applicant");

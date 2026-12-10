@@ -68,6 +68,11 @@ impl SettingsService {
                 application_decline_message: site
                     .membership_application_decline_message
                     .clone(),
+                minimum_age: site.membership_minimum_age,
+                application_cooldown_days: site.membership_application_cooldown_days,
+                application_instructions: site
+                    .membership_application_instructions
+                    .clone(),
             },
             ban_search_enabled: site.ban_search_enabled,
             forum_enabled: site.forum_enabled,
@@ -76,6 +81,7 @@ impl SettingsService {
             forum_allow_self_delete: site.forum_allow_self_delete,
             forum_necropost_threshold_days: site.forum_necropost_threshold_days,
             forum_necropost_block: site.forum_necropost_block,
+            forum_collapsible_word_limit: site.forum_collapsible_word_limit,
             block_cross_site_includes: site.block_cross_site_includes,
             enable_legacy_includes: site.enable_legacy_includes,
             allow_ad_hoc_tags: site.allow_ad_hoc_tags,

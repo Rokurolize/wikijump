@@ -30,6 +30,8 @@ pub enum MembershipPasswordOutcome {
 pub enum MembershipApplicationOutcome {
     Submitted,
     Declined,
+    UnderageTempBanned,
+    CooldownActive,
     AlreadyApplied,
     AlreadyMember,
     NoText,
@@ -101,6 +103,7 @@ pub enum MembershipApplicationStatus {
     Pending,
     Accepted,
     Declined,
+    Withdrawn,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -149,11 +152,31 @@ pub struct MembershipApplicationView {
     pub comment: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub submitted_at: Option<time::OffsetDateTime>,
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reviewed_at: Option<time::OffsetDateTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_by: Option<i64>,
+    #[serde(default)]
+    pub previously_banned: bool,
+    #[serde(default)]
+    pub prior_ban_count: u64,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListMembershipApplications {
     pub site_id: i64,
+    #[serde(default)]
+    pub status: Option<MembershipApplicationStatus>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -161,6 +184,16 @@ pub struct MembershipApplicationData {
     pub status: MembershipApplicationStatus,
     pub comment: String,
     pub reply: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub submitted_at: Option<time::OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub reviewed_at: Option<time::OffsetDateTime>,
+    #[serde(default)]
+    pub reviewed_by: Option<i64>,
+    #[serde(default)]
+    pub previously_banned: bool,
+    #[serde(default)]
+    pub prior_ban_count: u64,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -170,6 +203,44 @@ pub struct SubmitMembershipApplication {
     pub action_index: usize,
     pub action_fingerprint: String,
     pub comment: String,
+    #[serde(default)]
+    pub ip_address: Option<std::net::IpAddr>,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WithdrawMembershipApplication {
+    pub site_id: i64,
+    pub ip_address: std::net::IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GetMyMembershipApplication {
+    pub site_id: i64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct AgeRequirementBanView {
+    pub user_id: i64,
+    pub user_name: String,
+    pub banned_until: Option<time::Date>,
+    pub public_reason: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct AgeRequirementBanUpdate {
+    pub user_id: i64,
+    pub previous_banned_until: Option<time::Date>,
+    pub new_banned_until: time::Date,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct AgeRequirementBanReevaluationResult {
+    pub site_id: i64,
+    pub minimum_age: Option<i16>,
+    pub lifted_user_ids: Vec<i64>,
+    pub updated_bans: Vec<AgeRequirementBanUpdate>,
+    pub unchanged_user_ids: Vec<i64>,
+    pub missing_birthday_user_ids: Vec<i64>,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]

@@ -243,6 +243,7 @@ pub struct UpdateSiteBody {
     pub forum_allow_self_delete: Maybe<bool>,
     pub forum_necropost_threshold_days: Maybe<Option<i32>>,
     pub forum_necropost_block: Maybe<bool>,
+    pub forum_collapsible_word_limit: Maybe<Option<i32>>,
     pub block_cross_site_includes: Maybe<bool>,
     pub enable_legacy_includes: Maybe<bool>,
     pub allow_ad_hoc_tags: Maybe<bool>,

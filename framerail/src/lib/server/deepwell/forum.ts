@@ -20,8 +20,21 @@ export interface ForumPostCreateInput {
   guestEmailMd5?: string
 }
 
+export interface CollapsibleRecommendation {
+  word_count: number
+  word_limit: number | null
+  has_collapsible: boolean
+  recommend_collapsible: boolean
+}
+
+export interface SetPinnedAuthorPostOutput {
+  forum_thread_id: number
+  pinned_author_post_id: number | null
+}
+
 export interface ForumPostCreateOutput {
   forum_post_id: number
+  collapsible_recommendation?: CollapsibleRecommendation
 }
 
 export interface ForumPostSourceOutput {
@@ -283,6 +296,42 @@ export interface ForumThreadSummary {
 export interface ListSiteForumThreadsOutput {
   threads: ForumThreadSummary[]
   total_count: number
+}
+
+export async function forumPostSetPinnedAuthor(
+  input: {
+    siteId: number
+    forumThreadId: number
+    forumPostId: number | null
+    ipAddress: string
+  },
+  requestContext: RequestContext = {}
+): Promise<SetPinnedAuthorPostOutput> {
+  return client.request(
+    "forum_post_set_pinned_author",
+    {
+      site_id: input.siteId,
+      forum_thread_id: input.forumThreadId,
+      forum_post_id: input.forumPostId,
+      ip_address: input.ipAddress
+    },
+    requestContext
+  )
+}
+
+export async function forumPostCheckCollapsible(
+  siteId: number,
+  wikitext: string,
+  requestContext: RequestContext = {}
+): Promise<CollapsibleRecommendation> {
+  return client.request(
+    "forum_post_check_collapsible",
+    {
+      site_id: siteId,
+      wikitext
+    },
+    requestContext
+  )
 }
 
 export async function forumThreadList(

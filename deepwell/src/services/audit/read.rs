@@ -363,6 +363,10 @@ fn audit_principals(model: &audit_log::Model) -> (Option<i64>, Option<i64>) {
         "user.delete" => (user_id, extra_id_1),
         "site_ban.create" | "site_ban.remove" => (extra_id_1, user_id),
         "site_member.join" | "site_member.remove" => (extra_id_1, user_id),
+        "site_application.review" => (extra_id_1, user_id),
+        "site_application.submit"
+        | "site_application.previously_banned"
+        | "site_application.withdraw" => (user_id, user_id),
         "ban_search.lookup" => (user_id, extra_id_1),
         "user_role.grant" | "user_role.revoke" => (user_id, extra_id_1),
         "import.user" | "filter.violation" => (None, user_id),
@@ -405,6 +409,21 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
         }
         "user.update_mfa" => json_object([("operation", json!(model.extra_string_1))]),
         "ban_search.lookup" => json_object([("outcome", json!(model.extra_string_1))]),
+        "site_application.submit" => {
+            json_object([("outcome", json!(model.extra_string_1))])
+        }
+        "site_application.previously_banned" => json_object([
+            ("outcome", json!(model.extra_string_1)),
+            ("prior_ban_count", json!(model.extra_number)),
+        ]),
+        "site_application.review" => {
+            json_object([("decision", json!(model.extra_string_1))])
+        }
+        "site_application.withdraw" => json!({}),
+        "forum_post.set_pinned_author" => json_object([
+            ("forum_thread_id", json!(model.extra_id_1)),
+            ("forum_post_id", json!(model.extra_id_2)),
+        ]),
         "site_ban.create" => {
             let stored = parse_metadata_json(model.extra_string_1.as_deref());
             redacted_fields.push("private-reason");

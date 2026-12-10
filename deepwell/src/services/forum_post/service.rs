@@ -19,20 +19,25 @@
  */
 
 use super::structs::{
-    CreateForumPost, CreateForumPostOutput, DeleteForumPost, GetForumPost,
-    NecropostCheckOutput, NecropostStatus, UpdateForumPost, UpdateForumPostBody,
+    CollapsibleRecommendation, CreateForumPost, CreateForumPostOutput, DeleteForumPost,
+    GetForumPost, NecropostCheckOutput, NecropostStatus, SetPinnedAuthorPost,
+    SetPinnedAuthorPostOutput, UpdateForumPost, UpdateForumPostBody,
     UpdateForumPostOutput,
 };
 use crate::constants::ANONYMOUS_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::forum_post::{self, Entity as ForumPost, Model as ForumPostModel};
+use crate::models::forum_thread;
+use crate::models::page::{self, Entity as Page};
+use crate::models::page_revision::{self, Entity as PageRevision};
+use crate::services::ForumAccessService;
 use crate::services::ForumLockService;
 use crate::services::NotificationService;
 use crate::services::PermissionService;
 use crate::services::ServiceContext;
 use crate::services::SettingsService;
 use crate::services::SiteService;
-use crate::services::audit::ObjectScope;
+use crate::services::audit::{AuditEvent, AuditService, ObjectScope};
 use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post_revision::{
     CreateFirstForumPostRevision, CreateFirstForumPostRevisionOutput,
@@ -44,6 +49,7 @@ use crate::services::forum_thread::{
 use crate::services::moderation_review::ModerationReviewService;
 use crate::services::notification::NotifyForumReply;
 use crate::services::permission::CheckPermissionContext;
+use crate::services::relation::{GetPageAttributions, RelationService};
 use crate::types::{Action, Maybe, Permission, Reference, Resource};
 use crate::utils::now;
 use pastey::paste;
@@ -65,6 +71,43 @@ pub fn evaluate_forum_post_delete_permission(
     allow_self_delete
         && actor_user_id != ANONYMOUS_USER_ID
         && actor_user_id == post_author_id
+}
+
+pub fn evaluate_pin_author_post_permission(
+    is_page_thread: bool,
+    actor_user_id: i64,
+    is_page_author: bool,
+    has_manage_permission: bool,
+) -> bool {
+    if !is_page_thread || actor_user_id == ANONYMOUS_USER_ID {
+        return false;
+    }
+    is_page_author || has_manage_permission
+}
+
+pub fn count_forum_post_words(wikitext: &str) -> usize {
+    wikitext.split_whitespace().count()
+}
+
+pub fn wikitext_has_collapsible(wikitext: &str) -> bool {
+    wikitext.to_ascii_lowercase().contains("[[collapsible")
+}
+
+pub fn evaluate_collapsible_recommendation(
+    wikitext: &str,
+    soft_word_limit: Option<i32>,
+) -> CollapsibleRecommendation {
+    let word_count = count_forum_post_words(wikitext);
+    let has_collapsible = wikitext_has_collapsible(wikitext);
+    let effective_limit = soft_word_limit.filter(|&limit| limit > 0);
+    let recommend_collapsible = effective_limit
+        .is_some_and(|limit| word_count > limit as usize && !has_collapsible);
+    CollapsibleRecommendation {
+        word_count,
+        word_limit: effective_limit,
+        has_collapsible,
+        recommend_collapsible,
+    }
 }
 
 pub fn evaluate_necropost_status(
@@ -113,6 +156,184 @@ pub fn evaluate_necropost_status(
 pub struct ForumPostService;
 
 impl ForumPostService {
+    pub async fn check_collapsible_recommendation(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        wikitext: &str,
+    ) -> Result<CollapsibleRecommendation> {
+        let site = SiteService::get(ctx, Reference::Id(site_id))
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "failed to load site ID {site_id} for collapsible word limit"
+                    ),
+                    ErrorType::ForumPost,
+                )
+            })?;
+        Ok(evaluate_collapsible_recommendation(
+            wikitext,
+            site.forum_collapsible_word_limit,
+        ))
+    }
+
+    pub async fn set_pinned_author_post(
+        ctx: &ServiceContext<'_>,
+        SetPinnedAuthorPost {
+            site_id,
+            forum_thread_id,
+            forum_post_id,
+            user_id,
+            ip_address,
+        }: SetPinnedAuthorPost,
+    ) -> Result<SetPinnedAuthorPostOutput> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to set pinned author post for thread ID {forum_thread_id}"
+                ),
+                ErrorType::ForumPost,
+            )
+        };
+        ForumAccessService::require_enabled(ctx, site_id).await?;
+
+        let thread = ForumThreadService::get(
+            ctx,
+            GetForumThread {
+                forum_thread_id,
+                include_deleted: false,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+        if thread.site_id != site_id {
+            bail!(Error::new(
+                "forum thread does not belong to requested site",
+                ErrorType::BadRequest,
+            ));
+        }
+        let Some(page_id) = thread.page_id else {
+            bail!(Error::new(
+                "only page discussion threads support a pinned author post",
+                ErrorType::BadRequest,
+            ));
+        };
+
+        let page = Page::find_by_id(page_id)
+            .filter(
+                Condition::all()
+                    .add(page::Column::SiteId.eq(site_id))
+                    .add(page::Column::DeletedAt.is_null()),
+            )
+            .one(ctx.transaction())
+            .await
+            .or_raise(make_error)?
+            .ok_or_else(|| {
+                Error::new("discussion thread page was not found", ErrorType::ForumPost)
+            })?;
+
+        let is_page_creator = PageRevision::find()
+            .filter(
+                Condition::all()
+                    .add(page_revision::Column::PageId.eq(page.page_id))
+                    .add(page_revision::Column::RevisionNumber.eq(0)),
+            )
+            .one(ctx.transaction())
+            .await
+            .or_raise(make_error)?
+            .is_some_and(|rev| rev.user_id == user_id);
+        let is_attributed_author = if is_page_creator {
+            true
+        } else {
+            RelationService::get_page_attributions(
+                ctx,
+                GetPageAttributions {
+                    site_id,
+                    page: Reference::Id(page_id),
+                },
+            )
+            .await
+            .or_raise(make_error)?
+            .iter()
+            .any(|attr| attr.user_id == user_id)
+        };
+
+        let has_manage_permission = PermissionService::check_user_can(
+            ctx,
+            &CheckPermissionContext {
+                user_id: Some(user_id),
+                site_id,
+                page_reference: None,
+            },
+            Permission {
+                resource_type: Resource::ForumCategory,
+                resource_category: Some(Reference::Id(thread.forum_category_id)),
+                action: Action::Edit,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        if !evaluate_pin_author_post_permission(
+            true,
+            user_id,
+            is_attributed_author,
+            has_manage_permission,
+        ) {
+            bail!(Error::new(
+                "user does not have permission to pin an author post in this thread",
+                ErrorType::PermissionDenied,
+            ));
+        }
+
+        if let Some(post_id) = forum_post_id {
+            let post = Self::get(
+                ctx,
+                GetForumPost {
+                    forum_post_id: post_id,
+                    include_deleted: false,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+            if post.forum_thread_id != forum_thread_id || post.site_id != site_id {
+                bail!(Error::new(
+                    "forum post does not belong to the specified thread",
+                    ErrorType::BadRequest,
+                ));
+            }
+        }
+
+        forum_thread::ActiveModel {
+            forum_thread_id: Set(forum_thread_id),
+            pinned_author_post_id: Set(forum_post_id),
+            updated_by: Set(Some(user_id)),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        }
+        .update(ctx.transaction())
+        .await
+        .or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::ForumPostSetPinnedAuthor {
+                site_id,
+                forum_thread_id,
+                forum_post_id,
+                user_id,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(SetPinnedAuthorPostOutput {
+            forum_thread_id,
+            pinned_author_post_id: forum_post_id,
+        })
+    }
+
     pub async fn check_necropost(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -532,12 +753,18 @@ impl ForumPostService {
             .or_raise(make_error)?;
         }
 
+        let collapsible_recommendation =
+            Self::check_collapsible_recommendation(ctx, thread.site_id, &wikitext)
+                .await
+                .or_raise(make_error)?;
+
         Ok(CreateForumPostOutput {
             forum_post_id: post.forum_post_id,
             forum_post_revision_id,
             revision_number,
             parser_errors,
             content_flags: Vec::new(),
+            collapsible_recommendation,
         })
     }
 
@@ -619,6 +846,15 @@ impl ForumPostService {
             );
         }
 
+        let collapsible_recommendation = match &wikitext {
+            Maybe::Set(new_wikitext) => Some(
+                Self::check_collapsible_recommendation(ctx, post.site_id, new_wikitext)
+                    .await
+                    .or_raise(make_error)?,
+            ),
+            Maybe::Unset => None,
+        };
+
         let revision = ForumPostRevisionService::create(
             ctx,
             &post,
@@ -677,6 +913,7 @@ impl ForumPostService {
             revision_number: revision.revision_number,
             parser_errors: revision.parser_errors,
             content_flags,
+            collapsible_recommendation,
         }))
     }
 
@@ -722,6 +959,26 @@ impl ForumPostService {
         };
 
         let post = model.update(txn).await.or_raise(make_error)?;
+
+        let thread = ForumThreadService::get(
+            ctx,
+            GetForumThread {
+                forum_thread_id: post.forum_thread_id,
+                include_deleted: true,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+        if thread.pinned_author_post_id == Some(post.forum_post_id) {
+            forum_thread::ActiveModel {
+                forum_thread_id: Set(thread.forum_thread_id),
+                pinned_author_post_id: Set(None),
+                ..Default::default()
+            }
+            .update(txn)
+            .await
+            .or_raise(make_error)?;
+        }
 
         ForumThreadService::touch_activity(
             ctx,
@@ -872,5 +1129,55 @@ mod tests {
         let override_warn =
             evaluate_necropost_status(Some(30), true, Some(old_ts), now_ts, true);
         assert_eq!(override_warn.status, NecropostStatus::WarnOverride);
+    }
+
+    #[test]
+    fn pin_author_post_permission_requires_page_thread_and_author_or_manager() {
+        assert!(evaluate_pin_author_post_permission(true, 10, true, false));
+        assert!(evaluate_pin_author_post_permission(true, 10, false, true));
+        assert!(evaluate_pin_author_post_permission(true, 10, true, true));
+        assert!(!evaluate_pin_author_post_permission(true, 10, false, false));
+        assert!(!evaluate_pin_author_post_permission(false, 10, true, true));
+        assert!(!evaluate_pin_author_post_permission(
+            true,
+            ANONYMOUS_USER_ID,
+            true,
+            true
+        ));
+    }
+
+    #[test]
+    fn collapsible_recommendation_evaluates_word_limit_and_existing_collapsible() {
+        let short_post = "Hello world from the forum";
+        assert_eq!(count_forum_post_words(short_post), 5);
+        assert!(!wikitext_has_collapsible(short_post));
+
+        let disabled = evaluate_collapsible_recommendation(short_post, None);
+        assert!(!disabled.recommend_collapsible);
+        assert_eq!(disabled.word_limit, None);
+
+        let under_limit = evaluate_collapsible_recommendation(short_post, Some(5));
+        assert!(!under_limit.recommend_collapsible);
+        assert_eq!(under_limit.word_count, 5);
+        assert_eq!(under_limit.word_limit, Some(5));
+
+        let over_limit = evaluate_collapsible_recommendation(short_post, Some(4));
+        assert!(over_limit.recommend_collapsible);
+        assert!(!over_limit.has_collapsible);
+
+        let with_collapsible = "Here is a long post [[collapsible show=\"+ Read\"]] with lots of words [[/collapsible]]";
+        assert!(wikitext_has_collapsible(with_collapsible));
+        let already_collapsed =
+            evaluate_collapsible_recommendation(with_collapsible, Some(3));
+        assert!(already_collapsed.has_collapsible);
+        assert!(!already_collapsed.recommend_collapsible);
+
+        let upper_collapsible =
+            "One two three four [[COLLAPSIBLE]] five [[/collapsible]]";
+        assert!(wikitext_has_collapsible(upper_collapsible));
+        assert!(
+            !evaluate_collapsible_recommendation(upper_collapsible, Some(2))
+                .recommend_collapsible
+        );
     }
 }

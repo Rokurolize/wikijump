@@ -62,6 +62,7 @@ pub struct Model {
     pub forum_allow_self_delete: bool,
     pub forum_necropost_threshold_days: Option<i32>,
     pub forum_necropost_block: bool,
+    pub forum_collapsible_word_limit: Option<i32>,
     pub block_cross_site_includes: bool,
     pub enable_legacy_includes: bool,
     pub allow_ad_hoc_tags: bool,
@@ -76,6 +77,10 @@ pub struct Model {
     pub membership_application_passcode: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub membership_application_decline_message: Option<String>,
+    pub membership_minimum_age: Option<i16>,
+    pub membership_application_cooldown_days: Option<i32>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub membership_application_instructions: Option<String>,
     #[serde(skip_serializing)]
     pub master_admin_user_id: Option<i64>,
     pub educational: bool,

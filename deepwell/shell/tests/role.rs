@@ -136,6 +136,7 @@ async fn ordinary_user_joins_an_open_local_site_then_creates_a_page() {
             banned_until: None,
             public_reason: "membership actor matrix".to_owned(),
             private_reason: String::new(),
+            age_requirement_ban: false,
         },
     )
     .await

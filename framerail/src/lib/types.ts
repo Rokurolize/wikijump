@@ -83,6 +83,11 @@ export interface SiteSettings {
     application_enabled: boolean
     password_enabled: boolean
     password_configured: boolean
+    application_passcode_configured?: boolean
+    application_decline_message?: Nullable<string>
+    minimum_age?: Nullable<number>
+    application_cooldown_days?: Nullable<number>
+    application_instructions?: Nullable<string>
   }
   ban_search_enabled: boolean
   forum_enabled: boolean
@@ -91,6 +96,7 @@ export interface SiteSettings {
   forum_allow_self_delete?: boolean
   forum_necropost_threshold_days?: Nullable<number>
   forum_necropost_block?: boolean
+  forum_collapsible_word_limit?: Nullable<number>
   block_cross_site_includes: boolean
 }
 

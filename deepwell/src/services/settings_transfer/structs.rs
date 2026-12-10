@@ -136,6 +136,8 @@ pub struct GeneralSettingsDocument {
     pub forum_necropost_threshold_days: Option<i32>,
     #[serde(default)]
     pub forum_necropost_block: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forum_collapsible_word_limit: Option<i32>,
     pub block_cross_site_includes: bool,
     #[serde(default = "default_true")]
     pub enable_legacy_includes: bool,
@@ -159,6 +161,12 @@ pub struct MembershipSettingsDocument {
     pub password_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_decline_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_age: Option<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_cooldown_days: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_instructions: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

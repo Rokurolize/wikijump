@@ -26,10 +26,11 @@ use crate::services::ForumAccessService;
 use crate::services::MutationAuthorization;
 use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post::{
-    CreateForumPost, CreateForumPostOutput, ForumPostPageSummary, ForumPostService,
-    ForumPostSource, ForumReplyNotificationListView, ListForumReplyNotifications,
+    CollapsibleRecommendation, CreateForumPost, CreateForumPostOutput,
+    ForumPostPageSummary, ForumPostService, ForumPostSource,
+    ForumReplyNotificationListView, ListForumReplyNotifications,
     MarkAllForumReplyNotificationsReadOutput, MarkForumReplyNotificationRead,
-    WikidotForumPost,
+    SetPinnedAuthorPost, SetPinnedAuthorPostOutput, WikidotForumPost,
 };
 use crate::services::forum_thread::{ForumThreadService, GetForumThread};
 use crate::services::moderation_review::ModerationReviewService;
@@ -314,4 +315,76 @@ pub async fn forum_reply_notification_mark_all_read(
         .user_id
         .ok_or_else(|| Error::new("not authenticated", ErrorType::NotAuthenticated))?;
     crate::services::forum_post::mark_all_reply_notifications_read(ctx, user_id).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForumPostSetPinnedAuthorInput {
+    site_id: i64,
+    forum_thread_id: i64,
+    forum_post_id: Option<i64>,
+    ip_address: std::net::IpAddr,
+}
+
+pub async fn forum_post_set_pinned_author(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SetPinnedAuthorPostOutput> {
+    let input: ForumPostSetPinnedAuthorInput = parse!(params, ForumPost);
+    if ctx
+        .request()
+        .site_id
+        .is_some_and(|request_site_id| request_site_id != input.site_id)
+    {
+        bail!(Error::new(
+            "forum post site does not match request site",
+            ErrorType::BadRequest,
+        ));
+    }
+    let actor_user_id = MutationAuthorization::require_authenticated(
+        ctx,
+        "pin an author post in a forum thread",
+    )?;
+    ForumPostService::set_pinned_author_post(
+        ctx,
+        SetPinnedAuthorPost {
+            site_id: input.site_id,
+            forum_thread_id: input.forum_thread_id,
+            forum_post_id: input.forum_post_id,
+            user_id: actor_user_id,
+            ip_address: input.ip_address,
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForumPostCheckCollapsibleInput {
+    site_id: i64,
+    wikitext: String,
+}
+
+pub async fn forum_post_check_collapsible(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<CollapsibleRecommendation> {
+    let input: ForumPostCheckCollapsibleInput = parse!(params, ForumPost);
+    if ctx
+        .request()
+        .site_id
+        .is_some_and(|request_site_id| request_site_id != input.site_id)
+    {
+        bail!(Error::new(
+            "forum post site does not match request site",
+            ErrorType::BadRequest,
+        ));
+    }
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
+    ForumPostService::check_collapsible_recommendation(
+        ctx,
+        input.site_id,
+        &input.wikitext,
+    )
+    .await
 }

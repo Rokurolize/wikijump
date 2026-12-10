@@ -272,6 +272,7 @@ impl SiteCloneService {
         site.forum_allow_self_delete = Set(source.forum_allow_self_delete);
         site.forum_necropost_threshold_days = Set(source.forum_necropost_threshold_days);
         site.forum_necropost_block = Set(source.forum_necropost_block);
+        site.forum_collapsible_word_limit = Set(source.forum_collapsible_word_limit);
         site.block_cross_site_includes = Set(source.block_cross_site_includes);
         site.enable_legacy_includes = Set(source.enable_legacy_includes);
         site.allow_ad_hoc_tags = Set(source.allow_ad_hoc_tags);
@@ -283,6 +284,11 @@ impl SiteCloneService {
             Set(source.membership_application_passcode);
         site.membership_application_decline_message =
             Set(source.membership_application_decline_message);
+        site.membership_minimum_age = Set(source.membership_minimum_age);
+        site.membership_application_cooldown_days =
+            Set(source.membership_application_cooldown_days);
+        site.membership_application_instructions =
+            Set(source.membership_application_instructions);
         site.master_admin_user_id = Set(Some(actor_user_id));
         site.educational = Set(source.educational);
         site.educational_organization = Set(source.educational_organization);
