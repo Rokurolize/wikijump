@@ -179,6 +179,7 @@ wiki-page-file-list =
   .move = Przenieś
   .delete = Usuń
   .history = Historia
+  .edit-description = Edytuj opis
   .upload = Prześlij plik ze swojego komputera
 wiki-page-file-info =
   .title = Informacje o pliku
@@ -189,8 +190,15 @@ wiki-page-file-info =
   .content-type = Typ treści:
   .uploaded-by = Przesłany przez:
   .upload-date = Data przesłania:
+  .description = Opis:
+  .no-description = Brak
   .unavailable = Niedostępne
   .close = Zamknij
+
+wiki-page-file-description = Edytuj opis pliku
+  .label = Opis pliku:
+  .placeholder = Wprowadź opis tego pliku (pozostaw puste, aby wyczyścić)
+  .toast = Zaktualizowano opis pliku.
 
 wiki-page-file-history = Historia pliku
 

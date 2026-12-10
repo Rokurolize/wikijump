@@ -832,6 +832,7 @@ export interface Locales {
   "wiki-page-file-list.move": string
   "wiki-page-file-list.delete": string
   "wiki-page-file-list.history": string
+  "wiki-page-file-list.edit-description": string
   "wiki-page-file-list.upload": string
   "wiki-page-file-info": string
   "wiki-page-file-info.title": string
@@ -842,8 +843,14 @@ export interface Locales {
   "wiki-page-file-info.content-type": string
   "wiki-page-file-info.uploaded-by": string
   "wiki-page-file-info.upload-date": string
+  "wiki-page-file-info.description": string
+  "wiki-page-file-info.no-description": string
   "wiki-page-file-info.unavailable": string
   "wiki-page-file-info.close": string
+  "wiki-page-file-description": string
+  "wiki-page-file-description.label": string
+  "wiki-page-file-description.placeholder": string
+  "wiki-page-file-description.toast": string
   "wiki-page-file-history": string
   "wiki-page-file-revision-type": string
   "wiki-page-file-revision-type.create": string

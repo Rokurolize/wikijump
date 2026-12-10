@@ -110,6 +110,14 @@
           <td>{text("wiki-page-file-info.content-type", "Content type:")}</td>
           <td><span title={file.mime}>{wikidotFileTypeDescription(file.mime)}</span></td>
         </tr>
+        <tr>
+          <td>{text("wiki-page-file-info.description", "Description:")}</td>
+          <td data-file-description>
+            {file.description?.trim()
+              ? file.description
+              : text("wiki-page-file-info.no-description", "None")}
+          </td>
+        </tr>
         {#if earliest}
           {@const uploaded = fileUploadDate(earliest.created_at)}
           <tr>

@@ -176,6 +176,7 @@ wiki-page-file-list =
   .move = 移动
   .delete = 删除
   .history = 历史
+  .edit-description = 编辑描述
   .upload = 从您的计算机上传文件
 wiki-page-file-info =
   .title = 文件信息
@@ -186,8 +187,15 @@ wiki-page-file-info =
   .content-type = 内容类型：
   .uploaded-by = 上传者：
   .upload-date = 上传日期：
+  .description = 描述：
+  .no-description = 无
   .unavailable = 不可用
   .close = 关闭
+
+wiki-page-file-description = 编辑文件描述
+  .label = 文件描述：
+  .placeholder = 输入此文件的描述（留空以清除）
+  .toast = 文件描述已更新。
 
 wiki-page-file-revision-type = 类型
   .create = 创建

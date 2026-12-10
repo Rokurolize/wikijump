@@ -24,7 +24,8 @@ use crate::models::file_revision::Model as FileRevisionModel;
 use crate::services::file::{
     CreateFile, CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileOutput,
     GetFile, GetFileDetails, GetFileOutput, MoveFile, MoveFileOutput, RestoreFile,
-    RestoreFileOutput, RollbackFile, is_fully_imported_page,
+    RestoreFileOutput, RollbackFile, SetFileDescription, SetFileDescriptionOutput,
+    is_fully_imported_page,
 };
 use crate::services::file_revision::GetFileRevisionRange;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
@@ -170,6 +171,61 @@ pub async fn file_edit(
     FileService::edit(ctx, input)
         .await
         .or_raise(|| Error::new("failed to edit file", ErrorType::File))
+}
+
+pub async fn file_set_description(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SetFileDescriptionOutput> {
+    let input: SetFileDescription = parse!(params, File);
+
+    info!(
+        "Setting description for file ID {} in page ID {} in site ID {}",
+        input.file_id, input.page_id, input.site_id,
+    );
+
+    let actor_user_id = require_authenticated_file_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new(
+                "failed to authenticate file description edit actor",
+                ErrorType::File,
+            )
+        })?;
+    crate::services::MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::BypassLock,
+        },
+        "edit file description",
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check file description edit permission",
+            ErrorType::File,
+        )
+    })?;
+    ensure_page_not_fully_imported(
+        ctx,
+        input.site_id,
+        input.page_id,
+        "edit a file description",
+    )
+    .await?;
+
+    FileService::set_description(
+        ctx,
+        SetFileDescription {
+            user_id: actor_user_id,
+            ..input
+        },
+    )
+    .await
+    .or_raise(|| Error::new("failed to set file description", ErrorType::File))
 }
 
 pub async fn file_delete(
@@ -719,6 +775,7 @@ async fn build_file_response(
         revision_number: revision.revision_number,
         revision_user_id: revision.user_id,
         name: file.name,
+        description: file.description,
         data: data.map(Bytes::from),
         mime: revision.mime,
         size: revision.size,

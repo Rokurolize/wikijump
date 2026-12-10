@@ -6,7 +6,8 @@ import {
   pageFileList,
   pageFileMove,
   pageFileRestore,
-  pageFileRollback
+  pageFileRollback,
+  pageFileSetDescription
 } from "$lib/server/deepwell/page-file"
 import {
   failForActionError,
@@ -22,7 +23,7 @@ import {
 import { fail } from "@sveltejs/kit"
 import { superValidate, withFiles } from "sveltekit-superforms"
 import { valibot } from "sveltekit-superforms/adapters"
-import { boolean, file, number, object, optional, string } from "valibot"
+import { boolean, file, nullable, number, object, optional, string } from "valibot"
 
 import type { RequestEvent } from "@sveltejs/kit"
 
@@ -374,4 +375,37 @@ const pageFileRollbackSchema = object({
   fileId: number(),
   revisionNumber: number(),
   comments: optional(string())
+})
+
+export async function pageFileSetDescriptionAction(event: RequestEvent) {
+  const { request, getClientAddress } = event
+  try {
+    const { siteId, pageId, fileId, description } = await readActionJson(
+      request,
+      pageFileSetDescriptionSchema
+    )
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "required"
+    })
+    const res = await pageFileSetDescription(
+      withPageFileClientAddress(getClientAddress, {
+        siteId,
+        pageId,
+        userId: context.sessionUserId,
+        fileId,
+        description
+      }),
+      context.requestContext
+    )
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
+
+const pageFileSetDescriptionSchema = object({
+  ...pageActionBaseSchema,
+  fileId: number(),
+  description: nullable(string())
 })

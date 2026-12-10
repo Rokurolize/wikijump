@@ -182,6 +182,7 @@ wiki-page-file-list =
   .move = Move
   .delete = Delete
   .history = History
+  .edit-description = Edit description
   .upload = Upload a file from your computer
 wiki-page-file-info =
   .title = File Information
@@ -192,8 +193,15 @@ wiki-page-file-info =
   .content-type = Content type:
   .uploaded-by = Uploaded by:
   .upload-date = Upload date:
+  .description = Description:
+  .no-description = None
   .unavailable = Unavailable
   .close = Close
+
+wiki-page-file-description = Edit file description
+  .label = File description:
+  .placeholder = Enter a description for this file (leave empty to clear)
+  .toast = File description updated.
 
 wiki-page-file-history = File history
 

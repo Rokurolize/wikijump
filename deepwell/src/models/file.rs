@@ -15,6 +15,8 @@ pub struct Model {
     pub from_wikidot: bool,
     #[sea_orm(column_type = "Text")]
     pub name: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub description: Option<String>,
     pub page_id: i64,
     pub site_id: i64,
 }

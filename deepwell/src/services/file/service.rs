@@ -21,7 +21,8 @@
 use super::structs::{
     CreateFile, CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
     EditFileOutput, GetFile, MoveFile, MoveFileOutput, RestoreFile, RestoreFileOutput,
-    RollbackFile, VisibleFileRow, is_fully_imported_page,
+    RollbackFile, SetFileDescription, SetFileDescriptionOutput, VisibleFileRow,
+    is_fully_imported_page,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, OptionExt, Result, ResultExt};
 use crate::hash::slice_to_blob_hash;
@@ -58,6 +59,7 @@ use std::net::IpAddr;
 use time::OffsetDateTime;
 
 pub const MAXIMUM_FILE_NAME_LENGTH: usize = 256;
+pub const MAXIMUM_FILE_DESCRIPTION_LENGTH: usize = 1000;
 
 const FILE_ACTIVE_UNIQUE_INDEX: &str = "file_active_page_name_unique";
 
@@ -97,6 +99,7 @@ impl FileService {
             site_id,
             page_id,
             mut name,
+            description,
             uploaded_blob_id,
             direct_upload,
             revision_comments,
@@ -121,6 +124,7 @@ impl FileService {
         };
 
         normalize_and_validate_file_name(&mut name).or_raise(make_error)?;
+        let description = normalize_file_description(description).or_raise(make_error)?;
 
         PageLockService::require_write_allowed(ctx, site_id, page_id, user_id).await?;
 
@@ -134,6 +138,7 @@ impl FileService {
 
         let model = file::ActiveModel {
             name: Set(name.clone()),
+            description: Set(description),
             site_id: Set(site_id),
             page_id: Set(page_id),
             ..Default::default()
@@ -427,6 +432,89 @@ impl FileService {
         }
 
         Ok(revision_output)
+    }
+
+    pub async fn set_description(
+        ctx: &ServiceContext<'_>,
+        SetFileDescription {
+            site_id,
+            page_id,
+            file_id,
+            user_id,
+            description,
+            ip_address,
+        }: SetFileDescription,
+    ) -> Result<SetFileDescriptionOutput> {
+        info!(
+            "Setting description for file ID {} on page ID {} in site ID {} by user ID {}",
+            file_id, page_id, site_id, user_id,
+        );
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to set description for file ID {} on page ID {} in site ID {} by user ID {}",
+                    file_id, page_id, site_id, user_id,
+                ),
+                ErrorType::File,
+            )
+        };
+
+        let normalized_description =
+            normalize_file_description(description).or_raise(make_error)?;
+
+        let txn = ctx.transaction();
+        let file = Self::lock_file_for_revision_mutation(ctx, site_id, page_id, file_id)
+            .await
+            .or_raise(make_error)?;
+
+        if file.page_id != page_id || file.deleted_at.is_some() {
+            bail!(Error::new(
+                format!(
+                    "file ID {} does not exist on page ID {} in site ID {}",
+                    file_id, page_id, site_id,
+                ),
+                ErrorType::FileNotFound,
+            ));
+        }
+
+        PageLockService::require_write_allowed(ctx, site_id, page_id, user_id).await?;
+
+        if file.description == normalized_description {
+            return Ok(SetFileDescriptionOutput {
+                file_id,
+                description: normalized_description,
+            });
+        }
+
+        let model = file::ActiveModel {
+            file_id: Set(file_id),
+            description: Set(normalized_description.clone()),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        };
+        model.update(txn).await.or_raise(make_error)?;
+
+        ctx.defer_public_content_cache_invalidate_site(site_id)
+            .or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::FileSetDescription {
+                user_id,
+                site_id,
+                page_id,
+                file_id,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(SetFileDescriptionOutput {
+            file_id,
+            description: normalized_description,
+        })
     }
 
     pub async fn r#move(
@@ -1540,6 +1628,30 @@ pub(crate) fn normalize_and_validate_file_name(name: &mut String) -> Result<()> 
     Ok(())
 }
 
+pub fn normalize_file_description(description: Option<String>) -> Result<Option<String>> {
+    let Some(description) = description else {
+        return Ok(None);
+    };
+
+    let trimmed = description.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+
+    let length = trimmed.chars().count();
+    if length > MAXIMUM_FILE_DESCRIPTION_LENGTH {
+        bail!(Error::new(
+            format!(
+                "file description exceeds maximum length of {} characters (got {})",
+                MAXIMUM_FILE_DESCRIPTION_LENGTH, length,
+            ),
+            ErrorType::File,
+        ));
+    }
+
+    Ok(Some(trimmed.to_owned()))
+}
+
 fn descriptor_field_is_valid(value: &str) -> bool {
     !value.is_empty() && !value.chars().any(|c| matches!(c, '\r' | '\n' | '\0'))
 }
@@ -1600,5 +1712,41 @@ mod tests {
         assert!(statement.contains(r#""file"."file_id" = 123"#
         ));
         assert!(statement.ends_with("FOR UPDATE"));
+    }
+
+    #[test]
+    fn normalize_file_description_trims_and_clears_blank_values() {
+        assert_eq!(normalize_file_description(None).unwrap(), None);
+        assert_eq!(
+            normalize_file_description(Some(String::new())).unwrap(),
+            None
+        );
+        assert_eq!(
+            normalize_file_description(Some("   \n\t  ".to_owned())).unwrap(),
+            None,
+        );
+        assert_eq!(
+            normalize_file_description(Some("  CC BY-SA 3.0 image  \n".to_owned()))
+                .unwrap(),
+            Some("CC BY-SA 3.0 image".to_owned()),
+        );
+    }
+
+    #[test]
+    fn normalize_file_description_enforces_maximum_character_length() {
+        let exact_ascii = "a".repeat(MAXIMUM_FILE_DESCRIPTION_LENGTH);
+        assert_eq!(
+            normalize_file_description(Some(exact_ascii.clone())).unwrap(),
+            Some(exact_ascii),
+        );
+
+        let exact_unicode = "あ".repeat(MAXIMUM_FILE_DESCRIPTION_LENGTH);
+        assert_eq!(
+            normalize_file_description(Some(exact_unicode.clone())).unwrap(),
+            Some(exact_unicode),
+        );
+
+        let too_long = "a".repeat(MAXIMUM_FILE_DESCRIPTION_LENGTH + 1);
+        assert!(normalize_file_description(Some(too_long)).is_err());
     }
 }

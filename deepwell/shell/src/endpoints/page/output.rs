@@ -181,6 +181,7 @@ pub(super) async fn build_page_file_output(
         revision_number: revision.revision_number,
         revision_user_id: revision.user_id,
         name: file.name,
+        description: file.description,
         data: None,
         mime: revision.mime,
         size: revision.size,

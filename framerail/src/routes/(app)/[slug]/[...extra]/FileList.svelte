@@ -28,7 +28,8 @@
     wikidot,
     getFileList,
     deleteFile,
-    openFileHistory
+    openFileHistory,
+    openFileDescription
   }: {
     data: PageProps["data"]
     fileMap: SvelteMap<number, PageFile>
@@ -40,6 +41,7 @@
     getFileList: (deleted?: boolean) => Promise<void>
     deleteFile: (fileId: number, lastRevisionId: number) => Promise<void>
     openFileHistory: (fileId: number) => void
+    openFileDescription: (fileId: number) => void
   } = $props()
 
   let optionsFileId = $state<number | undefined>(undefined)
@@ -284,6 +286,18 @@
                   >
                     {localized("wiki-page-file-list.history", "History")}
                   </button>
+                  {#if data.user_session}
+                    <button
+                      type="button"
+                      class="btn btn-default btn-sm btn-small"
+                      onclick={() => openFileDescription(file.file_id)}
+                    >
+                      {localized(
+                        "wiki-page-file-list.edit-description",
+                        "Edit description"
+                      )}
+                    </button>
+                  {/if}
                   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- protocol-relative file-domain URL, not a route -->
                   <a class="btn btn-default btn-sm btn-small" href={downloadUrl}>
                     {localized("download", "Download")}
@@ -424,6 +438,18 @@
                 >
                   {data.internationalization?.edit}
                 </button>
+                {#if data.user_session}
+                  <button
+                    class="action-button edit-file-description clickable"
+                    onclick={() => openFileDescription(file.file_id)}
+                    type="button"
+                  >
+                    {localized(
+                      "wiki-page-file-list.edit-description",
+                      "Edit description"
+                    )}
+                  </button>
+                {/if}
                 <button
                   class="action-button delete-file clickable"
                   onclick={(event) => requestDelete(event, file)}

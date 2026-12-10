@@ -18,6 +18,7 @@ import {
   pageFileMoveAction,
   pageFileRestoreAction,
   pageFileRollbackAction,
+  pageFileSetDescriptionAction,
   pageFileUploadAction
 } from "$lib/server/load/page/page-file-actions"
 import {
@@ -102,6 +103,7 @@ export const pageActions = {
   fileRestore: pageFileRestoreAction,
   fileHistory: pageFileHistoryAction,
   fileRollback: pageFileRollbackAction,
+  fileSetDescription: pageFileSetDescriptionAction,
   history: pageHistoryAction,
   holdCreate: pageHoldCreateAction,
   holdGet: pageHoldGetAction,

@@ -429,6 +429,28 @@ async fn production_rpc_serializes_page_restrictions_and_requires_authentication
 }
 
 #[tokio::test]
+async fn production_rpc_serializes_file_set_description_and_requires_authentication() {
+    let response = rpc_request(
+        "file_set_description",
+        json!({
+            "site_id": 42,
+            "page_id": 1,
+            "file_id": 7,
+            "user_id": -1,
+            "description": "Updated by moderator",
+            "ip_address": "127.0.0.1",
+        }),
+    )
+    .await;
+
+    assert_eq!(
+        response["error"]["code"],
+        ErrorType::NotAuthenticated.code(),
+        "file_set_description must deserialize and reach its authentication gate: {response}",
+    );
+}
+
+#[tokio::test]
 async fn production_rpc_stack_registers_member_admin_methods() {
     let member_list = rpc_request(
         "member_list",

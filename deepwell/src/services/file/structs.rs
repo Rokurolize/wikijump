@@ -31,6 +31,8 @@ pub struct CreateFile {
     pub site_id: i64,
     pub page_id: i64,
     pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
     pub uploaded_blob_id: String,
     pub revision_comments: String,
     pub user_id: i64,
@@ -89,6 +91,7 @@ pub struct GetFileOutput {
     pub revision_number: i32,
     pub revision_user_id: i64,
     pub name: String,
+    pub description: Option<String>,
     pub data: Option<Bytes<'static>>,
     pub mime: String,
     pub size: i64,
@@ -157,6 +160,22 @@ pub struct EditFileBody {
 }
 
 pub type EditFileOutput = CreateFileRevisionOutput;
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SetFileDescription {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub file_id: i64,
+    pub user_id: i64,
+    pub description: Option<String>,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SetFileDescriptionOutput {
+    pub file_id: i64,
+    pub description: Option<String>,
+}
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct MoveFile<'a> {
@@ -230,7 +249,10 @@ pub struct RollbackFile<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_fully_imported_page;
+    use super::{
+        CreateFile, SetFileDescription, SetFileDescriptionOutput, is_fully_imported_page,
+    };
+    use serde_json::json;
 
     #[test]
     fn fully_imported_page_requires_both_flags() {
@@ -238,5 +260,53 @@ mod tests {
         assert!(!is_fully_imported_page(true, false));
         assert!(!is_fully_imported_page(false, true));
         assert!(!is_fully_imported_page(false, false));
+    }
+
+    #[test]
+    fn create_file_description_defaults_to_none() {
+        let parsed: CreateFile = serde_json::from_value(json!({
+            "site_id": 1,
+            "page_id": 2,
+            "name": "photo.png",
+            "uploaded_blob_id": "blob-1",
+            "revision_comments": "",
+            "user_id": 3,
+            "ip_address": "127.0.0.1",
+        }))
+        .expect("CreateFile should deserialize without description");
+        assert_eq!(parsed.description, None);
+    }
+
+    #[test]
+    fn set_file_description_round_trips_json() {
+        let parsed: SetFileDescription = serde_json::from_value(json!({
+            "site_id": 1,
+            "page_id": 2,
+            "file_id": 3,
+            "user_id": 4,
+            "description": "CC BY-SA 3.0 photo",
+            "ip_address": "127.0.0.1",
+        }))
+        .expect("SetFileDescription should deserialize");
+        assert_eq!(parsed.file_id, 3);
+        assert_eq!(parsed.description.as_deref(), Some("CC BY-SA 3.0 photo"));
+
+        let cleared: SetFileDescription = serde_json::from_value(json!({
+            "site_id": 1,
+            "page_id": 2,
+            "file_id": 3,
+            "user_id": 4,
+            "description": null,
+            "ip_address": "127.0.0.1",
+        }))
+        .expect("SetFileDescription should accept null description");
+        assert_eq!(cleared.description, None);
+
+        let serialized = serde_json::to_value(SetFileDescriptionOutput {
+            file_id: 3,
+            description: Some("Updated".to_owned()),
+        })
+        .expect("SetFileDescriptionOutput should serialize");
+        assert_eq!(serialized, json!({"file_id": 3, "description": "Updated"}));
     }
 }
