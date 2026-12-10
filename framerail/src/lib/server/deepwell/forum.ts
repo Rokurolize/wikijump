@@ -212,3 +212,108 @@ export async function forumGroupLockRemove(
     requestContext
   )
 }
+
+export type NecropostStatus = "none" | "warn" | "warn_override" | "blocked"
+
+export interface NecropostCheckOutput {
+  status: NecropostStatus
+  threshold_days: number | null
+  days_since_last_post: number | null
+  last_post_at: string | null
+}
+
+export async function forumThreadNecropostCheck(
+  siteId: number,
+  forumThreadId: number,
+  requestContext: RequestContext = {}
+): Promise<NecropostCheckOutput> {
+  return client.request(
+    "forum_thread_necropost_check",
+    {
+      site_id: siteId,
+      forum_thread_id: forumThreadId
+    },
+    requestContext
+  )
+}
+
+export async function forumPostDelete(
+  siteId: number,
+  forumPostId: number,
+  requestContext: RequestContext = {}
+): Promise<{ forum_post_id: number; deleted_at: string | null }> {
+  return client.request(
+    "forum_post_delete",
+    {
+      site_id: siteId,
+      forum_post_id: forumPostId
+    },
+    requestContext
+  )
+}
+
+export type ForumThreadOrder =
+  | "updated_at_desc"
+  | "updated_at_asc"
+  | "created_at_desc"
+  | "created_at_asc"
+  | "title_asc"
+  | "title_desc"
+  | "post_count_desc"
+  | "post_count_asc"
+  | "sticky_updated_at_desc"
+
+export interface ForumThreadSummary {
+  forum_thread_id: number
+  forum_category_id: number
+  forum_group_id: number
+  site_id: number
+  category_name: string
+  group_name: string
+  page_id: number | null
+  created_by: number
+  created_at: string
+  updated_at: string | null
+  title: string
+  description: string
+  sticky: boolean
+  post_count: number
+}
+
+export interface ListSiteForumThreadsOutput {
+  threads: ForumThreadSummary[]
+  total_count: number
+}
+
+export async function forumThreadList(
+  input: {
+    siteId: number
+    categoryIds?: number[]
+    excludeCategoryIds?: number[]
+    createdBy?: number
+    sticky?: boolean
+    hasPage?: boolean
+    order?: ForumThreadOrder
+    limit?: number
+    offset?: number
+    includeHiddenGroups?: boolean
+  },
+  requestContext: RequestContext = {}
+): Promise<ListSiteForumThreadsOutput> {
+  return client.request(
+    "forum_thread_list",
+    {
+      site_id: input.siteId,
+      category_ids: input.categoryIds,
+      exclude_category_ids: input.excludeCategoryIds,
+      created_by: input.createdBy,
+      sticky: input.sticky,
+      has_page: input.hasPage,
+      order: input.order,
+      limit: input.limit,
+      offset: input.offset,
+      include_hidden_groups: input.includeHiddenGroups
+    },
+    requestContext
+  )
+}

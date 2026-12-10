@@ -30,7 +30,11 @@ use crate::services::forum::{
     CreateForumCategory, CreateForumGroup, ForumService, GetForumStructure,
 };
 use crate::services::forum_lock::ForumLockService;
-use crate::services::forum_thread::{CreateForumThread, ForumThreadService};
+use crate::services::forum_post::{ForumPostService, NecropostCheckOutput};
+use crate::services::forum_thread::{
+    CreateForumThread, ForumThreadOrder, ForumThreadService, ListSiteForumThreads,
+    ListSiteForumThreadsOutput,
+};
 use crate::services::moderation_review::{ContentFlagWarning, ModerationReviewService};
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::types::{Action, Permission, Reference, Resource};
@@ -366,4 +370,106 @@ pub async fn forum_structure_get(
     }
 
     Ok(output)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForumThreadNecropostCheckInput {
+    site_id: i64,
+    forum_thread_id: i64,
+}
+
+pub async fn forum_thread_necropost_check(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<NecropostCheckOutput> {
+    let input: ForumThreadNecropostCheckInput = parse!(params, ForumThread);
+    require_matching_site(ctx, input.site_id)?;
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
+    ForumPostService::check_necropost(
+        ctx,
+        input.site_id,
+        input.forum_thread_id,
+        ctx.request().user_id,
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForumThreadListInput {
+    site_id: i64,
+    #[serde(default)]
+    category_ids: Option<Vec<i64>>,
+    #[serde(default)]
+    exclude_category_ids: Option<Vec<i64>>,
+    #[serde(default)]
+    created_by: Option<i64>,
+    #[serde(default)]
+    sticky: Option<bool>,
+    #[serde(default)]
+    has_page: Option<bool>,
+    #[serde(default)]
+    order: ForumThreadOrder,
+    #[serde(default)]
+    limit: Option<u64>,
+    #[serde(default)]
+    offset: Option<u64>,
+    #[serde(default)]
+    include_hidden_groups: bool,
+}
+
+pub async fn forum_thread_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ListSiteForumThreadsOutput> {
+    let input: ForumThreadListInput = parse!(params, ForumThread);
+    require_matching_site(ctx, input.site_id)?;
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
+
+    let viewer_user_id = ctx.request().user_id;
+    let can_view = PermissionService::check_user_can(
+        ctx,
+        &CheckPermissionContext {
+            user_id: viewer_user_id,
+            site_id: input.site_id,
+            page_reference: None,
+        },
+        Permission {
+            resource_type: Resource::Site,
+            resource_category: None,
+            action: Action::View,
+        },
+    )
+    .await?;
+    if !can_view {
+        bail!(Error::new(
+            "user does not have permission to view forum threads on this site",
+            ErrorType::PermissionDenied,
+        ));
+    }
+
+    let include_hidden_groups = if input.include_hidden_groups {
+        PermissionService::check_user_can_access_admin(ctx, viewer_user_id, input.site_id)
+            .await?
+    } else {
+        false
+    };
+
+    ForumThreadService::list_site_threads(
+        ctx,
+        ListSiteForumThreads {
+            site_id: input.site_id,
+            category_ids: input.category_ids,
+            exclude_category_ids: input.exclude_category_ids,
+            created_by: input.created_by,
+            sticky: input.sticky,
+            has_page: input.has_page,
+            order: input.order,
+            limit: input.limit,
+            offset: input.offset,
+            include_hidden_groups,
+        },
+    )
+    .await
 }

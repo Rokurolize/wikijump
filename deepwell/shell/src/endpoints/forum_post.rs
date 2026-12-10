@@ -20,8 +20,10 @@
 
 use super::prelude::*;
 use crate::constants::ANONYMOUS_USER_ID;
+use crate::models::forum_post::Model as ForumPostModel;
 use crate::models::page::{self, Entity as Page};
 use crate::services::ForumAccessService;
+use crate::services::MutationAuthorization;
 use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post::{
     CreateForumPost, CreateForumPostOutput, ForumPostPageSummary, ForumPostService,
@@ -236,4 +238,38 @@ pub async fn forum_post_page_summary(
 ) -> Result<ForumPostPageSummary> {
     crate::services::forum_post::forum_post_page_summary(ctx, parse!(params, ForumPost))
         .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForumPostDeleteInput {
+    site_id: i64,
+    forum_post_id: i64,
+}
+
+pub async fn forum_post_delete(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ForumPostModel> {
+    let input: ForumPostDeleteInput = parse!(params, ForumPost);
+    if ctx
+        .request()
+        .site_id
+        .is_some_and(|request_site_id| request_site_id != input.site_id)
+    {
+        bail!(Error::new(
+            "forum post site does not match request site",
+            ErrorType::BadRequest,
+        ));
+    }
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
+    let actor_user_id =
+        MutationAuthorization::require_authenticated(ctx, "delete a forum post")?;
+    ForumPostService::delete_for_actor(
+        ctx,
+        input.site_id,
+        input.forum_post_id,
+        actor_user_id,
+    )
+    .await
 }

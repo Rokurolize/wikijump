@@ -269,6 +269,9 @@ impl SiteCloneService {
         site.forum_enabled = Set(source.forum_enabled);
         site.mailto_enabled = Set(source.mailto_enabled);
         site.forum_signatures_enabled = Set(source.forum_signatures_enabled);
+        site.forum_allow_self_delete = Set(source.forum_allow_self_delete);
+        site.forum_necropost_threshold_days = Set(source.forum_necropost_threshold_days);
+        site.forum_necropost_block = Set(source.forum_necropost_block);
         site.block_cross_site_includes = Set(source.block_cross_site_includes);
         site.enable_legacy_includes = Set(source.enable_legacy_includes);
         site.allow_ad_hoc_tags = Set(source.allow_ad_hoc_tags);

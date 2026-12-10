@@ -20,13 +20,18 @@
 
 use super::structs::{
     CreateForumPost, CreateForumPostOutput, DeleteForumPost, GetForumPost,
-    UpdateForumPost, UpdateForumPostBody, UpdateForumPostOutput,
+    NecropostCheckOutput, NecropostStatus, UpdateForumPost, UpdateForumPostBody,
+    UpdateForumPostOutput,
 };
+use crate::constants::ANONYMOUS_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::forum_post::{self, Entity as ForumPost, Model as ForumPostModel};
 use crate::services::ForumLockService;
+use crate::services::NotificationService;
+use crate::services::PermissionService;
 use crate::services::ServiceContext;
 use crate::services::SettingsService;
+use crate::services::SiteService;
 use crate::services::audit::ObjectScope;
 use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post_revision::{
@@ -37,16 +42,221 @@ use crate::services::forum_thread::{
     ForumThreadService, GetForumThread, TouchForumThread,
 };
 use crate::services::moderation_review::ModerationReviewService;
-use crate::types::Maybe;
+use crate::services::notification::NotifyForumReply;
+use crate::services::permission::CheckPermissionContext;
+use crate::types::{Action, Maybe, Permission, Reference, Resource};
 use crate::utils::now;
 use pastey::paste;
-use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
+};
 use sea_query::Expr;
+use time::OffsetDateTime;
+
+pub fn evaluate_forum_post_delete_permission(
+    actor_user_id: i64,
+    post_author_id: i64,
+    has_manage_permission: bool,
+    allow_self_delete: bool,
+) -> bool {
+    if has_manage_permission {
+        return true;
+    }
+    allow_self_delete
+        && actor_user_id != ANONYMOUS_USER_ID
+        && actor_user_id == post_author_id
+}
+
+pub fn evaluate_necropost_status(
+    threshold_days: Option<i32>,
+    block_enabled: bool,
+    last_post_at: Option<OffsetDateTime>,
+    current_time: OffsetDateTime,
+    has_manage_permission: bool,
+) -> NecropostCheckOutput {
+    let days_since_last_post =
+        last_post_at.map(|ts| (current_time - ts).whole_days().max(0));
+    let Some(threshold) = threshold_days.filter(|&days| days > 0) else {
+        return NecropostCheckOutput {
+            status: NecropostStatus::None,
+            threshold_days,
+            days_since_last_post,
+            last_post_at,
+        };
+    };
+    let Some(days_elapsed) = days_since_last_post else {
+        return NecropostCheckOutput {
+            status: NecropostStatus::None,
+            threshold_days: Some(threshold),
+            days_since_last_post: None,
+            last_post_at: None,
+        };
+    };
+    let status = if days_elapsed < i64::from(threshold) {
+        NecropostStatus::None
+    } else if !block_enabled {
+        NecropostStatus::Warn
+    } else if has_manage_permission {
+        NecropostStatus::WarnOverride
+    } else {
+        NecropostStatus::Blocked
+    };
+    NecropostCheckOutput {
+        status,
+        threshold_days: Some(threshold),
+        days_since_last_post: Some(days_elapsed),
+        last_post_at,
+    }
+}
 
 #[derive(Debug)]
 pub struct ForumPostService;
 
 impl ForumPostService {
+    pub async fn check_necropost(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        forum_thread_id: i64,
+        actor_user_id: Option<i64>,
+    ) -> Result<NecropostCheckOutput> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to check necropost status for thread ID {forum_thread_id}"
+                ),
+                ErrorType::ForumThread,
+            )
+        };
+        let thread = ForumThreadService::get(
+            ctx,
+            GetForumThread {
+                forum_thread_id,
+                include_deleted: false,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+        if thread.site_id != site_id {
+            bail!(Error::new(
+                "forum thread does not belong to requested site",
+                ErrorType::BadRequest,
+            ));
+        }
+
+        let site = SiteService::get(ctx, Reference::Id(site_id))
+            .await
+            .or_raise(make_error)?;
+        let latest_post = ForumPost::find()
+            .filter(
+                Condition::all()
+                    .add(forum_post::Column::ForumThreadId.eq(forum_thread_id))
+                    .add(forum_post::Column::DeletedAt.is_null()),
+            )
+            .order_by_desc(forum_post::Column::CreatedAt)
+            .order_by_desc(forum_post::Column::ForumPostId)
+            .one(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+        let last_post_at = latest_post.map(|post| post.created_at);
+
+        let has_manage_permission = match actor_user_id {
+            Some(uid) if uid != ANONYMOUS_USER_ID => PermissionService::check_user_can(
+                ctx,
+                &CheckPermissionContext {
+                    user_id: Some(uid),
+                    site_id,
+                    page_reference: None,
+                },
+                Permission {
+                    resource_type: Resource::ForumCategory,
+                    resource_category: Some(Reference::Id(thread.forum_category_id)),
+                    action: Action::Delete,
+                },
+            )
+            .await
+            .or_raise(make_error)?,
+            _ => false,
+        };
+
+        Ok(evaluate_necropost_status(
+            site.forum_necropost_threshold_days,
+            site.forum_necropost_block,
+            last_post_at,
+            now(),
+            has_manage_permission,
+        ))
+    }
+
+    pub async fn delete_for_actor(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        forum_post_id: i64,
+        actor_user_id: i64,
+    ) -> Result<ForumPostModel> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to authorize deletion of forum post ID {forum_post_id} by user ID {actor_user_id}"
+                ),
+                ErrorType::ForumPost,
+            )
+        };
+        let post = Self::get(
+            ctx,
+            GetForumPost {
+                forum_post_id,
+                include_deleted: false,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+        if post.site_id != site_id {
+            bail!(Error::new(
+                "forum post does not belong to requested site",
+                ErrorType::BadRequest,
+            ));
+        }
+        let site = SiteService::get(ctx, Reference::Id(site_id))
+            .await
+            .or_raise(make_error)?;
+        let has_manage_permission = PermissionService::check_user_can(
+            ctx,
+            &CheckPermissionContext {
+                user_id: Some(actor_user_id),
+                site_id,
+                page_reference: None,
+            },
+            Permission {
+                resource_type: Resource::ForumCategory,
+                resource_category: Some(Reference::Id(post.forum_category_id)),
+                action: Action::Delete,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        if !evaluate_forum_post_delete_permission(
+            actor_user_id,
+            post.user_id,
+            has_manage_permission,
+            site.forum_allow_self_delete,
+        ) {
+            bail!(Error::new(
+                "user does not have permission to delete this forum post",
+                ErrorType::PermissionDenied,
+            ));
+        }
+
+        Self::delete(
+            ctx,
+            DeleteForumPost {
+                forum_post_id,
+                user_id: actor_user_id,
+            },
+        )
+        .await
+    }
+
     pub async fn set_guest_identity(
         ctx: &ServiceContext<'_>,
         forum_post_id: i64,
@@ -149,6 +359,23 @@ impl ForumPostService {
             ));
         }
 
+        if !from_wikidot {
+            let actor = (user_id != ANONYMOUS_USER_ID).then_some(user_id);
+            let necropost =
+                Self::check_necropost(ctx, thread.site_id, thread.forum_thread_id, actor)
+                    .await?;
+            if necropost.status == NecropostStatus::Blocked {
+                bail!(Error::new(
+                    "replying to this thread is blocked because it exceeds the site necropost threshold",
+                    ErrorType::ForumNecropostBlocked {
+                        threshold_days: necropost.threshold_days.unwrap_or(0),
+                        days_since_last_post: necropost.days_since_last_post.unwrap_or(0),
+                    },
+                ));
+            }
+        }
+
+        let mut reply_notify_user_id: Option<i64> = None;
         if let Some(original_parent_post_id) = parent_post_id {
             let parent_post = Self::get(
                 ctx,
@@ -159,6 +386,7 @@ impl ForumPostService {
             )
             .await
             .or_raise(make_error)?;
+            reply_notify_user_id = Some(parent_post.user_id);
 
             if parent_post.forum_thread_id != thread.forum_thread_id {
                 bail!(Error::new(
@@ -241,6 +469,26 @@ impl ForumPostService {
         )
         .await
         .or_raise(make_error)?;
+
+        if !from_wikidot {
+            let recipient_user_id = reply_notify_user_id.or(Some(thread.created_by));
+            if let Some(recipient_id) = recipient_user_id {
+                NotificationService::notify_forum_reply(
+                    ctx,
+                    NotifyForumReply {
+                        recipient_user_id: recipient_id,
+                        actor_user_id: user_id,
+                        site_id: thread.site_id,
+                        forum_thread_id: thread.forum_thread_id,
+                        forum_post_id: post.forum_post_id,
+                        thread_title: &thread.title,
+                        post_title: &title,
+                    },
+                )
+                .await
+                .or_raise(make_error)?;
+            }
+        }
 
         // WJ-1340 (unresolved): no watcher notifications are sent for a new post,
         // including a reply to a watched post. Resolving it needs a delivery pipeline
@@ -526,5 +774,65 @@ impl ForumPostService {
         } else {
             Some(column.is_null())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::Duration;
+
+    #[test]
+    fn delete_permission_allows_managers_and_self_delete_when_enabled() {
+        assert!(evaluate_forum_post_delete_permission(10, 20, true, false));
+        assert!(evaluate_forum_post_delete_permission(10, 20, true, true));
+        assert!(evaluate_forum_post_delete_permission(10, 10, false, true));
+        assert!(!evaluate_forum_post_delete_permission(10, 10, false, false));
+        assert!(!evaluate_forum_post_delete_permission(10, 20, false, true));
+        assert!(!evaluate_forum_post_delete_permission(
+            ANONYMOUS_USER_ID,
+            ANONYMOUS_USER_ID,
+            false,
+            true,
+        ));
+    }
+
+    #[test]
+    fn necropost_status_handles_disabled_warn_override_and_block() {
+        let now_ts = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let old_ts = now_ts - Duration::days(45);
+        let fresh_ts = now_ts - Duration::days(5);
+
+        assert_eq!(
+            evaluate_necropost_status(None, false, Some(old_ts), now_ts, false).status,
+            NecropostStatus::None
+        );
+        assert_eq!(
+            evaluate_necropost_status(Some(0), true, Some(old_ts), now_ts, false).status,
+            NecropostStatus::None
+        );
+        assert_eq!(
+            evaluate_necropost_status(Some(30), true, None, now_ts, false).status,
+            NecropostStatus::None
+        );
+        assert_eq!(
+            evaluate_necropost_status(Some(30), true, Some(fresh_ts), now_ts, false)
+                .status,
+            NecropostStatus::None
+        );
+
+        let warn =
+            evaluate_necropost_status(Some(30), false, Some(old_ts), now_ts, false);
+        assert_eq!(warn.status, NecropostStatus::Warn);
+        assert_eq!(warn.threshold_days, Some(30));
+        assert_eq!(warn.days_since_last_post, Some(45));
+
+        let blocked =
+            evaluate_necropost_status(Some(30), true, Some(old_ts), now_ts, false);
+        assert_eq!(blocked.status, NecropostStatus::Blocked);
+
+        let override_warn =
+            evaluate_necropost_status(Some(30), true, Some(old_ts), now_ts, true);
+        assert_eq!(override_warn.status, NecropostStatus::WarnOverride);
     }
 }

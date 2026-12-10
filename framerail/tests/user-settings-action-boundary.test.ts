@@ -151,6 +151,7 @@ test("user settings bind persistence to the server session actor", async () => {
         font_preference: "default",
         no_redirect: false,
         desktop_notifications_enabled: false,
+        notify_forum_replies: false,
         expected_user_revision: 3
       },
       context: {

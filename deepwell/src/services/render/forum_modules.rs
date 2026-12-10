@@ -23,6 +23,7 @@ use super::compat::CompatHtmlFragments;
 use super::forum_comments::{self, ForumCommentsLoad, ForumCommentsOrder};
 use super::forum_front::{self, FrontForumArgumentsParse, FrontForumLoad};
 use super::forum_visibility::ForumPageVisibility;
+use super::list_threads;
 use super::literal_regions::LiteralRegionIndex;
 use super::module_arguments::{WikidotModuleArgumentValueKind, wikidot_module_arguments};
 use super::service::{
@@ -60,7 +61,7 @@ const FRONT_FORUM_CATEGORY_ERROR_HTML: &str = concat!(
 pub(super) static FORUM_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?im)^[\t ]*\[\[module\s+"#,
-        r#"(?P<name>Comments|FrontForum|ForumCategory|ForumNewThread|"#,
+        r#"(?P<name>Comments|FrontForum|ForumCategory|ForumNewThread|ListThreads|"#,
         r#"ForumStart|ForumThread|RecentPosts|RecentThreads)\b"#,
         r#"(?P<head>(?:[^\]"]+|"[^"]*")*)\]\][\t ]*$"#,
     ))
@@ -80,6 +81,7 @@ enum ForumModuleKind {
     ForumNewThread,
     ForumStart,
     ForumThread,
+    ListThreads,
     RecentPosts,
     RecentThreads,
 }
@@ -280,6 +282,8 @@ fn module_kind(name: &str) -> ForumModuleKind {
         ForumModuleKind::ForumStart
     } else if name.eq_ignore_ascii_case("ForumThread") {
         ForumModuleKind::ForumThread
+    } else if name.eq_ignore_ascii_case("ListThreads") {
+        ForumModuleKind::ListThreads
     } else if name.eq_ignore_ascii_case("RecentPosts") {
         ForumModuleKind::RecentPosts
     } else {
@@ -1053,20 +1057,34 @@ impl RenderService {
             let front_forum_body = front_forum
                 .as_ref()
                 .and_then(|_| owned_front_forum_body(&wikitext, matched.end()));
+            let list_threads_args = if kind == ForumModuleKind::ListThreads {
+                let Some(arguments) = list_threads::parse_arguments(head) else {
+                    continue;
+                };
+                Some(arguments)
+            } else {
+                None
+            };
+            let list_threads_body = list_threads_args
+                .as_ref()
+                .and_then(|_| owned_front_forum_body(&wikitext, matched.end()));
             if next_module_boundary_is_closer(&wikitext, matched.end())
                 && front_forum_body.is_none()
+                && list_threads_body.is_none()
             {
                 continue;
             }
             if kind != ForumModuleKind::Comments
                 && kind != ForumModuleKind::RecentThreads
                 && kind != ForumModuleKind::FrontForum
+                && kind != ForumModuleKind::ListThreads
                 && !head.trim().is_empty()
             {
                 continue;
             }
-            let mut replacement_end =
-                front_forum_body.map_or(matched.end(), |body| body.replacement_end);
+            let mut replacement_end = front_forum_body
+                .or(list_threads_body)
+                .map_or(matched.end(), |body| body.replacement_end);
             if forum_disabled {
                 output.push_str(&wikitext[cursor..matched.start()]);
                 output.push_str(&compat_html.push_block_html(
@@ -1138,6 +1156,25 @@ impl RenderService {
                     FrontForumArgumentsParse::CategoryError => {
                         Some(FRONT_FORUM_CATEGORY_ERROR_HTML.to_owned())
                     }
+                }
+            } else if let Some(arguments) = list_threads_args {
+                let Some(site_id) = current_site_id else {
+                    continue;
+                };
+                match list_threads::load(ctx, site_id, viewer_user_id, &arguments).await?
+                {
+                    Some(items) => match list_threads_body {
+                        Some(body) if !body.source.trim().is_empty() => {
+                            rendered_is_wikitext = true;
+                            Some(list_threads::render_custom_body(
+                                &items,
+                                body.source,
+                                arguments.separate,
+                            ))
+                        }
+                        _ => Some(list_threads::render_default(&items)),
+                    },
+                    None => None,
                 }
             } else if kind == ForumModuleKind::RecentThreads {
                 Some(RECENT_THREADS_PLACEHOLDER.to_owned())

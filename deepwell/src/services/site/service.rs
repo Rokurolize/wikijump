@@ -373,6 +373,9 @@ impl SiteService {
             forum_enabled: Set(true),
             mailto_enabled: Set(true),
             forum_signatures_enabled: Set(true),
+            forum_allow_self_delete: Set(false),
+            forum_necropost_threshold_days: Set(None),
+            forum_necropost_block: Set(false),
             block_cross_site_includes: Set(false),
             enable_legacy_includes: Set(true),
             allow_ad_hoc_tags: Set(true),
@@ -868,6 +871,24 @@ impl SiteService {
                 changed_fields.initial_score = Maybe::Set(value);
             }
 
+            if let Maybe::Set(value) = input.forum_allow_self_delete {
+                previous_fields.forum_allow_self_delete =
+                    Maybe::Set(site.forum_allow_self_delete);
+                changed_fields.forum_allow_self_delete = Maybe::Set(value);
+            }
+
+            if let Maybe::Set(value) = input.forum_necropost_threshold_days {
+                previous_fields.forum_necropost_threshold_days =
+                    Maybe::Set(site.forum_necropost_threshold_days);
+                changed_fields.forum_necropost_threshold_days = Maybe::Set(value);
+            }
+
+            if let Maybe::Set(value) = input.forum_necropost_block {
+                previous_fields.forum_necropost_block =
+                    Maybe::Set(site.forum_necropost_block);
+                changed_fields.forum_necropost_block = Maybe::Set(value);
+            }
+
             if let Maybe::Set(value) = input.forum_max_nest_level {
                 previous_fields.forum_max_nest_level =
                     Maybe::Set(site.forum_max_nest_level);
@@ -1076,6 +1097,28 @@ impl SiteService {
 
         if let Maybe::Set(initial_score) = input.initial_score {
             model.initial_score = Set(initial_score);
+        }
+
+        if let Maybe::Set(forum_allow_self_delete) = input.forum_allow_self_delete {
+            model.forum_allow_self_delete = Set(forum_allow_self_delete);
+        }
+
+        if let Maybe::Set(forum_necropost_threshold_days) =
+            input.forum_necropost_threshold_days
+        {
+            if let Some(days) = forum_necropost_threshold_days
+                && days <= 0
+            {
+                bail!(Error::new(
+                    "forum_necropost_threshold_days must be greater than zero",
+                    ErrorType::BadRequest,
+                ));
+            }
+            model.forum_necropost_threshold_days = Set(forum_necropost_threshold_days);
+        }
+
+        if let Maybe::Set(forum_necropost_block) = input.forum_necropost_block {
+            model.forum_necropost_block = Set(forum_necropost_block);
         }
 
         if let Maybe::Set(forum_max_nest_level) = input.forum_max_nest_level {

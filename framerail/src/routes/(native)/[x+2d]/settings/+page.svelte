@@ -32,6 +32,9 @@
   let savedDesktopNotificationsEnabled = $state(
     untrack(() => data.displaySettingsForm.data.desktopNotificationsEnabled ?? false)
   )
+  let savedNotifyForumReplies = $state(
+    untrack(() => data.displaySettingsForm.data.notifyForumReplies ?? true)
+  )
   let desktopNotificationPermission = $state<NotificationPermission | "unsupported">(
     "default"
   )
@@ -133,6 +136,7 @@
           savedFontPreference = $form.fontPreference
           savedNoRedirect = $form.noRedirect
           savedDesktopNotificationsEnabled = $form.desktopNotificationsEnabled
+          savedNotifyForumReplies = $form.notifyForumReplies
           await refreshAll()
         } else if (result.type === "failure" && result.data) {
           errorPopupState.current = {
@@ -294,6 +298,17 @@
       {data.displayPreferenceLabels.desktopNotificationsDenied}
     </p>
   {/if}
+  <label for="user-notify-forum-replies"> Forum reply notifications </label>
+  <input
+    id="user-notify-forum-replies"
+    name="notifyForumReplies"
+    type="checkbox"
+    aria-describedby="user-notify-forum-replies-note"
+    bind:checked={$form.notifyForumReplies}
+  />
+  <p id="user-notify-forum-replies-note" class="settings-note">
+    Receive notifications when someone replies to your forum posts or threads.
+  </p>
   <label for="forum-signature-source"> Forum signature </label>
   <textarea
     id="forum-signature-source"
@@ -315,6 +330,7 @@
         $form.fontPreference = savedFontPreference
         $form.noRedirect = savedNoRedirect
         $form.desktopNotificationsEnabled = savedDesktopNotificationsEnabled
+        $form.notifyForumReplies = savedNotifyForumReplies
       }}
       type="button"
     >

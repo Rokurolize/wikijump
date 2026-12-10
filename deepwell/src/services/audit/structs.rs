@@ -2373,6 +2373,8 @@ pub struct UserFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub desktop_notifications_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub notify_forum_replies: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub avatar: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_signature: Maybe<bool>,
@@ -2463,6 +2465,12 @@ pub struct SiteFields<'a> {
     pub mailto_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_signatures_enabled: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub forum_allow_self_delete: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub forum_necropost_threshold_days: Maybe<Option<i32>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub forum_necropost_block: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub educational: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]

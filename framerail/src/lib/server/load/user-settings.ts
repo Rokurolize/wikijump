@@ -48,6 +48,7 @@ import {
   minValue,
   number,
   object,
+  optional,
   partialCheck,
   picklist,
   pipe,
@@ -80,6 +81,7 @@ export async function loadUserSettings(parent: PreloadDataAsync, locals?: App.Lo
       noRedirect: parentData.user_session.user.no_redirect ?? false,
       desktopNotificationsEnabled:
         parentData.user_session.user.desktop_notifications_enabled ?? false,
+      notifyForumReplies: parentData.user_session.user.notify_forum_replies ?? true,
       expectedUserRevision: parentData.user_session.user.revision
     },
     valibot(userDisplaySettingsSchema)
@@ -165,6 +167,7 @@ export async function userDisplaySettingsAction({
         fontPreference: form.data.fontPreference,
         noRedirect: form.data.noRedirect,
         desktopNotificationsEnabled: form.data.desktopNotificationsEnabled,
+        notifyForumReplies: form.data.notifyForumReplies,
         expectedUserRevision: form.data.expectedUserRevision
       },
       getRequestContext(locals)
@@ -191,7 +194,8 @@ export const userDisplaySettingsSchema = object({
   colorScheme: picklist(["system", "light", "dark"]),
   fontPreference: picklist(["default", "open-dyslexic"]),
   noRedirect: boolean(),
-  desktopNotificationsEnabled: boolean()
+  desktopNotificationsEnabled: boolean(),
+  notifyForumReplies: optional(boolean(), true)
 })
 
 export async function userContentWarningTagSetAction({

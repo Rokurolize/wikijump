@@ -18,7 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::structs::{CreateForumThread, GetForumThread, TouchForumThread};
+use super::structs::{
+    CreateForumThread, ForumThreadSummary, GetForumThread, ListSiteForumThreads,
+    ListSiteForumThreadsOutput, TouchForumThread,
+};
 use crate::constants::ANONYMOUS_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::forum_category::{
@@ -36,12 +39,50 @@ use crate::services::{
 };
 use crate::utils::now;
 use pastey::paste;
-use sea_orm::sea_query::OnConflict;
+use sea_orm::sea_query::{ArrayType, OnConflict};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
+    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set,
+    Statement, Value,
 };
 use sea_query::Expr;
+
+const DEFAULT_THREAD_LIST_LIMIT: u64 = 20;
+const MAX_THREAD_LIST_LIMIT: u64 = 100;
+
+pub fn normalize_thread_list_pagination(
+    limit: Option<u64>,
+    offset: Option<u64>,
+) -> (u64, u64) {
+    let limit = limit
+        .unwrap_or(DEFAULT_THREAD_LIST_LIMIT)
+        .clamp(1, MAX_THREAD_LIST_LIMIT);
+    let offset = offset.unwrap_or(0);
+    (limit, offset)
+}
+
+#[derive(Debug, FromQueryResult)]
+struct SiteThreadRow {
+    forum_thread_id: i64,
+    forum_category_id: i64,
+    forum_group_id: i64,
+    site_id: i64,
+    category_name: String,
+    group_name: String,
+    page_id: Option<i64>,
+    created_by: i64,
+    created_at: time::OffsetDateTime,
+    updated_at: Option<time::OffsetDateTime>,
+    title: String,
+    description: String,
+    sticky: bool,
+    post_count: i64,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct CountRow {
+    total_count: i64,
+}
 
 #[derive(Debug)]
 pub struct ForumThreadService;
@@ -666,6 +707,164 @@ impl ForumThreadService {
         find_or_error!(Self::get_optional(ctx, key), "forum thread", ForumThread)
     }
 
+    pub async fn list_site_threads(
+        ctx: &ServiceContext<'_>,
+        input: ListSiteForumThreads,
+    ) -> Result<ListSiteForumThreadsOutput> {
+        let make_error = || {
+            Error::new(
+                format!("failed to list forum threads for site ID {}", input.site_id),
+                ErrorType::ForumThread,
+            )
+        };
+        let txn = ctx.transaction();
+        let backend = txn.get_database_backend();
+        let (limit, offset) = normalize_thread_list_pagination(input.limit, input.offset);
+
+        let mut where_clauses = vec![
+            "ft.site_id = $1".to_owned(),
+            "ft.deleted_at IS NULL".to_owned(),
+            "fc.deleted_at IS NULL".to_owned(),
+            "fg.deleted_at IS NULL".to_owned(),
+        ];
+        let mut values: Vec<Value> = vec![Value::BigInt(Some(input.site_id))];
+
+        if !input.include_hidden_groups {
+            where_clauses.push("fg.visible = TRUE".to_owned());
+        }
+        if let Some(category_ids) = input.category_ids.filter(|ids| !ids.is_empty()) {
+            let idx = values.len() + 1;
+            where_clauses.push(format!("ft.forum_category_id = ANY(${idx})"));
+            values.push(Value::Array(
+                ArrayType::BigInt,
+                Some(Box::new(
+                    category_ids
+                        .into_iter()
+                        .map(|id| Value::BigInt(Some(id)))
+                        .collect(),
+                )),
+            ));
+        }
+        if let Some(exclude_ids) =
+            input.exclude_category_ids.filter(|ids| !ids.is_empty())
+        {
+            let idx = values.len() + 1;
+            where_clauses.push(format!("NOT (ft.forum_category_id = ANY(${idx}))"));
+            values.push(Value::Array(
+                ArrayType::BigInt,
+                Some(Box::new(
+                    exclude_ids
+                        .into_iter()
+                        .map(|id| Value::BigInt(Some(id)))
+                        .collect(),
+                )),
+            ));
+        }
+        if let Some(created_by) = input.created_by {
+            let idx = values.len() + 1;
+            where_clauses.push(format!("ft.created_by = ${idx}"));
+            values.push(Value::BigInt(Some(created_by)));
+        }
+        if let Some(sticky) = input.sticky {
+            let idx = values.len() + 1;
+            where_clauses.push(format!("ft.sticky = ${idx}"));
+            values.push(Value::Bool(Some(sticky)));
+        }
+        if let Some(has_page) = input.has_page {
+            if has_page {
+                where_clauses.push("ft.page_id IS NOT NULL".to_owned());
+            } else {
+                where_clauses.push("ft.page_id IS NULL".to_owned());
+            }
+        }
+
+        let where_sql = where_clauses.join(" AND ");
+        let count_sql = format!(
+            "SELECT COUNT(*)::BIGINT AS total_count \
+             FROM forum_thread ft \
+             INNER JOIN forum_category fc ON fc.forum_category_id = ft.forum_category_id \
+             INNER JOIN forum_group fg ON fg.forum_group_id = ft.forum_group_id \
+             WHERE {where_sql}"
+        );
+        let total_count = CountRow::find_by_statement(Statement::from_sql_and_values(
+            backend,
+            count_sql,
+            values.clone(),
+        ))
+        .one(txn)
+        .await
+        .or_raise(make_error)?
+        .map_or(0, |row| row.total_count.max(0) as u64);
+
+        let limit_idx = values.len() + 1;
+        let offset_idx = values.len() + 2;
+        values.push(Value::BigInt(Some(limit as i64)));
+        values.push(Value::BigInt(Some(offset as i64)));
+
+        let order_sql = input.order.order_by_sql();
+        let list_sql = format!(
+            "SELECT \
+                ft.forum_thread_id, \
+                ft.forum_category_id, \
+                ft.forum_group_id, \
+                ft.site_id, \
+                fc.name AS category_name, \
+                fg.name AS group_name, \
+                ft.page_id, \
+                ft.created_by, \
+                ft.created_at, \
+                ft.updated_at, \
+                ft.title, \
+                ft.description, \
+                ft.sticky, \
+                COALESCE(pc.post_count, 0)::BIGINT AS post_count \
+             FROM forum_thread ft \
+             INNER JOIN forum_category fc ON fc.forum_category_id = ft.forum_category_id \
+             INNER JOIN forum_group fg ON fg.forum_group_id = ft.forum_group_id \
+             LEFT JOIN ( \
+                SELECT forum_thread_id, COUNT(*)::BIGINT AS post_count \
+                FROM forum_post \
+                WHERE deleted_at IS NULL \
+                GROUP BY forum_thread_id \
+             ) pc ON pc.forum_thread_id = ft.forum_thread_id \
+             WHERE {where_sql} \
+             ORDER BY {order_sql} \
+             LIMIT ${limit_idx} OFFSET ${offset_idx}"
+        );
+
+        let rows = SiteThreadRow::find_by_statement(Statement::from_sql_and_values(
+            backend, list_sql, values,
+        ))
+        .all(txn)
+        .await
+        .or_raise(make_error)?;
+
+        let threads = rows
+            .into_iter()
+            .map(|row| ForumThreadSummary {
+                forum_thread_id: row.forum_thread_id,
+                forum_category_id: row.forum_category_id,
+                forum_group_id: row.forum_group_id,
+                site_id: row.site_id,
+                category_name: row.category_name,
+                group_name: row.group_name,
+                page_id: row.page_id,
+                created_by: row.created_by,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+                title: row.title,
+                description: row.description,
+                sticky: row.sticky,
+                post_count: row.post_count,
+            })
+            .collect();
+
+        Ok(ListSiteForumThreadsOutput {
+            threads,
+            total_count,
+        })
+    }
+
     fn deleted_condition(
         include_deleted: bool,
         column: impl ColumnTrait,
@@ -681,6 +880,7 @@ impl ForumThreadService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::forum_thread::ForumThreadOrder;
 
     fn category(per_page_discussion: Option<bool>) -> ForumCategoryModel {
         ForumCategoryModel {
@@ -721,5 +921,37 @@ mod tests {
             ))
             .expect("ordinary categories must keep allowing thread creation");
         }
+    }
+
+    #[test]
+    fn thread_list_pagination_and_order_parsing() {
+        assert_eq!(normalize_thread_list_pagination(None, None), (20, 0));
+        assert_eq!(normalize_thread_list_pagination(Some(0), Some(5)), (1, 5));
+        assert_eq!(
+            normalize_thread_list_pagination(Some(250), Some(10)),
+            (100, 10)
+        );
+
+        assert_eq!(
+            ForumThreadOrder::parse_module_order("created_at desc"),
+            Some(ForumThreadOrder::CreatedAtDesc)
+        );
+        assert_eq!(
+            ForumThreadOrder::parse_module_order("updated_at asc"),
+            Some(ForumThreadOrder::UpdatedAtAsc)
+        );
+        assert_eq!(
+            ForumThreadOrder::parse_module_order("title asc"),
+            Some(ForumThreadOrder::TitleAsc)
+        );
+        assert_eq!(
+            ForumThreadOrder::parse_module_order("posts desc"),
+            Some(ForumThreadOrder::PostCountDesc)
+        );
+        assert_eq!(
+            ForumThreadOrder::parse_module_order("sticky"),
+            Some(ForumThreadOrder::StickyUpdatedAtDesc)
+        );
+        assert_eq!(ForumThreadOrder::parse_module_order("invalid"), None);
     }
 }

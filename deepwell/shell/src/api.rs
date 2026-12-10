@@ -844,6 +844,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("forum_group_create", forum_group_create);
     register!("forum_category_create", forum_category_create);
     register!("forum_thread_create", forum_thread_create);
+    register!("forum_thread_list", forum_thread_list);
+    register!("forum_thread_necropost_check", forum_thread_necropost_check);
 
     // Forum tier locks
     register!("forum_category_lock_create", forum_category_lock_create);
@@ -854,6 +856,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
 
     // Forum posts
     register!("forum_post_create", forum_post_create);
+    register!("forum_post_delete", forum_post_delete);
     register!("forum_post_select", forum_post_select);
     register!("forum_post_get", forum_post_get);
     register!("forum_post_source_get", forum_post_source_get);
@@ -917,6 +920,15 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("message_draft_edit", message_draft_edit);
     register!("message_draft_delete", message_draft_delete);
     register!("message_draft_send", message_draft_send);
+
+    // Notifications
+    register!("notification_list", notification_list);
+    register!("notification_unread_count", notification_unread_count);
+    register!("notification_get", notification_get);
+    register!("notification_mark_read", notification_mark_read);
+    register!("notification_mark_unread", notification_mark_unread);
+    register!("notification_mark_all_read", notification_mark_all_read);
+    register!("notification_delete", notification_delete);
 
     // Email
     register!("email_validate", validate_email);
