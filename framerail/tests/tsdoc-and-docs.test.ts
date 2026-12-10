@@ -24,7 +24,10 @@ describe("TSDoc conformance linter (#3104)", () => {
     const invalid = validateTsdocComment(
       "Bad JSDoc.\n * @param {number} a First operand\n * @return {number} sum\n * @bogustag x"
     )
-    assert.ok(invalid.length >= 3, `Expected >=3 TSDoc issues, got: ${invalid.join("; ")}`)
+    assert.ok(
+      invalid.length >= 3,
+      `Expected >=3 TSDoc issues, got: ${invalid.join("; ")}`
+    )
   })
 
   it("passes cleanly on new editor and docs TypeScript modules", () => {

@@ -1,6 +1,4 @@
-/**
- * RTL test locale utilities for Sheaf / WikitextEditor verification.
- */
+/** RTL test locale utilities for Sheaf / WikitextEditor verification. */
 
 /** Canonical BCP-47 private-use RTL test locale tag. */
 export const RTL_TEST_LOCALE_TAG = "ar-x-rtl"
@@ -23,9 +21,11 @@ const RTL_PRIMARY_SUBTAGS = new Set([
 ])
 
 /**
- * Determines whether a BCP-47 locale tag uses right-to-left script direction.
+ * Determines whether a BCP-47 locale tag uses right-to-left script
+ * direction.
  *
- * @param locale - BCP-47 locale identifier (for example `ar-x-rtl`, `he`, or `en-US`)
+ * @param locale - BCP-47 locale identifier (for example `ar-x-rtl`, `he`,
+ *   or `en-US`)
  * @returns `true` when the locale should render right-to-left
  */
 export function isRtlLocale(locale: string): boolean {
@@ -48,7 +48,8 @@ export function resolveTextDirection(locale: string): "rtl" | "ltr" {
 }
 
 /**
- * Wraps text in Unicode Right-to-Left Isolate markers for deterministic RTL testing.
+ * Wraps text in Unicode Right-to-Left Isolate markers for deterministic
+ * RTL testing.
  *
  * @param text - Source UI string to pseudo-localize
  * @returns RTL-isolated string suitable for visual layout verification

@@ -50,8 +50,8 @@
         <section>
           <h2>Architecture Overview</h2>
           <p>
-            Wikijump separates wiki parsing, API/database orchestration, and web rendering into
-            three cooperating layers: <strong>FTML</strong> (Rust wikitext parser),
+            Wikijump separates wiki parsing, API/database orchestration, and web rendering
+            into three cooperating layers: <strong>FTML</strong> (Rust wikitext parser),
             <strong>DEEPWELL</strong> (Rust JSON-RPC 2.0 + SeaORM backend), and
             <strong>Framerail</strong> (SvelteKit 3 / Svelte 5 frontend).
           </p>
@@ -68,9 +68,11 @@
         <section>
           <h2>DEEPWELL API &amp; OpenAPI 3.1.0</h2>
           <p>
-            DEEPWELL exposes JSON-RPC 2.0 methods with generated OpenAPI 3.1.0 schemas
-            (<code>openapi_spec</code>) and JSON Schema request/response verification
-            (<code>openapi_verify_request</code>).
+            DEEPWELL exposes JSON-RPC 2.0 methods with generated OpenAPI 3.1.0 schemas (<code>
+              openapi_spec
+            </code>) and JSON Schema request/response verification (<code>
+              openapi_verify_request
+            </code>).
           </p>
           <table class="dev-docs-table">
             <thead>
@@ -114,8 +116,10 @@
           <h2>Frontend &amp; TypeScript Standards</h2>
           <ul>
             <li>
-              <strong>TSDoc Conformance:</strong> Enforced via <code>framerail/tsdoc.json</code>,
-              <code>framerail/scripts/tsdoc-lint.mjs</code>, and the <code>tsdoc/syntax</code>
+              <strong>TSDoc Conformance:</strong> Enforced via
+              <code>framerail/tsdoc.json</code>,
+              <code>framerail/scripts/tsdoc-lint.mjs</code>, and the
+              <code>tsdoc/syntax</code>
               ESLint rule.
             </li>
             <li>
@@ -125,9 +129,9 @@
               <code>border-inline-end</code>).
             </li>
             <li>
-              <strong>Sheaf State &amp; Settings:</strong> Editor cursor, scroll position, and
-              draft content persist via <code>src/lib/editor/state.ts</code>; user toggles persist
-              via <code>src/lib/editor/settings.ts</code>.
+              <strong>Sheaf State &amp; Settings:</strong> Editor cursor, scroll position,
+              and draft content persist via <code>src/lib/editor/state.ts</code>; user
+              toggles persist via <code>src/lib/editor/settings.ts</code>.
             </li>
           </ul>
         </section>
@@ -147,8 +151,8 @@
             <li>
               <strong>Wikidot Admin Bridge:</strong>
               <code>deepwell/src/services/import/admin_bridge.rs</code> and
-              <code>deepwell/importer/wikidot_admin_bridge.py</code> perform one-time offline
-              imports of Wikidot <code>_admin</code> settings and ban lists.
+              <code>deepwell/importer/wikidot_admin_bridge.py</code> perform one-time
+              offline imports of Wikidot <code>_admin</code> settings and ban lists.
             </li>
           </ul>
         </section>
@@ -161,11 +165,23 @@
           </p>
           <ul>
             <li>Schema inheritance via <code>extends</code> with cycle detection.</li>
-            <li>Multi-select (<code>multi_select</code>) and deselectable single-select fields.</li>
-            <li>Field visibility conditionals (<code>equals</code>, <code>not_equals</code>, <code>contains</code>, <code>is_empty</code>, <code>is_not_empty</code>, <code>in</code>).</li>
+            <li>
+              Multi-select (<code>multi_select</code>) and deselectable single-select
+              fields.
+            </li>
+            <li>
+              Field visibility conditionals (<code>equals</code>, <code>not_equals</code>,
+              <code>contains</code>, <code>is_empty</code>, <code>is_not_empty</code>,
+              <code>in</code>).
+            </li>
             <li>Sanitized programmatic CSS custom properties (<code>--df-*</code>).</li>
-            <li><code>[[include]]</code> variable export and structured semantic HTML output.</li>
-            <li>Non-page storage targets (<code>attachment_metadata</code>, <code>standalone_record</code>).</li>
+            <li>
+              <code>[[include]]</code> variable export and structured semantic HTML output.
+            </li>
+            <li>
+              Non-page storage targets (<code>attachment_metadata</code>,
+              <code>standalone_record</code>).
+            </li>
           </ul>
         </section>
       {:else if activeSection === "rosetta"}

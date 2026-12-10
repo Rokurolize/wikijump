@@ -57,7 +57,7 @@ pub async fn collab_edit_join(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<CollabSessionSnapshot> {
-    let actor = MutationAuthorization::require_authenticated_actor(
+    let actor = MutationAuthorization::require_authenticated(
         ctx,
         "join a collaborative editing session",
     )?;
@@ -79,7 +79,7 @@ pub async fn collab_edit_submit_op(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<CollabOperationOutput> {
-    let actor = MutationAuthorization::require_authenticated_actor(
+    let actor = MutationAuthorization::require_authenticated(
         ctx,
         "submit a collaborative edit operation",
     )?;
@@ -96,7 +96,7 @@ pub async fn collab_edit_update_cursor(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<CollabSessionSnapshot> {
-    let actor = MutationAuthorization::require_authenticated_actor(
+    let actor = MutationAuthorization::require_authenticated(
         ctx,
         "update collaborative edit cursor",
     )?;
@@ -113,7 +113,7 @@ pub async fn collab_edit_leave(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<Option<CollabSessionSnapshot>> {
-    let actor = MutationAuthorization::require_authenticated_actor(
+    let actor = MutationAuthorization::require_authenticated(
         ctx,
         "leave a collaborative editing session",
     )?;

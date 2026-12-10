@@ -1,6 +1,4 @@
-/**
- * Side-by-side MediaWiki wikitext to Wikijump / FTML syntax Rosetta guide.
- */
+/** Side-by-side MediaWiki wikitext to Wikijump / FTML syntax Rosetta guide. */
 
 export interface RosettaEntry {
   category: string
@@ -10,7 +8,10 @@ export interface RosettaEntry {
   notes: string
 }
 
-/** Comprehensive comparison table modeled after the Arch Linux Pacman Rosetta. */
+/**
+ * Comprehensive comparison table modeled after the Arch Linux Pacman
+ * Rosetta.
+ */
 export const MEDIAWIKI_ROSETTA_ENTRIES: readonly RosettaEntry[] = [
   {
     category: "Headings & Structure",
@@ -31,7 +32,8 @@ export const MEDIAWIKI_ROSETTA_ENTRIES: readonly RosettaEntry[] = [
     feature: "Table of contents",
     mediawiki: "__TOC__ / __NOTOC__",
     wikijump: "[[toc]]",
-    notes: "FTML inserts a TOC explicitly with `[[toc]]` (no automatic TOC unless requested)."
+    notes:
+      "FTML inserts a TOC explicitly with `[[toc]]` (no automatic TOC unless requested)."
   },
   {
     category: "Inline Formatting",
@@ -99,7 +101,7 @@ export const MEDIAWIKI_ROSETTA_ENTRIES: readonly RosettaEntry[] = [
   {
     category: "Tables & Media",
     feature: "Simple table",
-    mediawiki: "{| class=\"wikitable\"\n! Header\n|-\n| Cell\n|}",
+    mediawiki: '{| class="wikitable"\n! Header\n|-\n| Cell\n|}',
     wikijump: "||~ Header ||\n|| Cell ||",
     notes: "For complex layouts use `[[table]]`, `[[row]]`, `[[hcell]]`, and `[[cell]]`."
   },
@@ -107,8 +109,9 @@ export const MEDIAWIKI_ROSETTA_ENTRIES: readonly RosettaEntry[] = [
     category: "Tables & Media",
     feature: "Embedded image",
     mediawiki: "[[File:Example.png|thumb|Caption]]",
-    wikijump: "[[image Example.png width=\"300px\" alt=\"Caption\"]]",
-    notes: "Use `[[include component:image-block name=Example.png|caption=Caption]]` for captioned frames."
+    wikijump: '[[image Example.png width="300px" alt="Caption"]]',
+    notes:
+      "Use `[[include component:image-block name=Example.png|caption=Caption]]` for captioned frames."
   },
   {
     category: "Templates, Modules & Conditionals",
@@ -122,20 +125,22 @@ export const MEDIAWIKI_ROSETTA_ENTRIES: readonly RosettaEntry[] = [
     feature: "Conditional on tags / categories",
     mediawiki: "{{#ifeq:{{NAMESPACE}}|Help|...}}",
     wikijump: "[[iftags +scp -archived]]\n...\n[[/iftags]]",
-    notes: "Wikijump also supports unified `[[if ...]]` conditionals over page context variables."
+    notes:
+      "Wikijump also supports unified `[[if ...]]` conditionals over page context variables."
   },
   {
     category: "Templates, Modules & Conditionals",
     feature: "Dynamic page listing",
     mediawiki: "Special:PrefixIndex / DynamicPageList",
-    wikijump: "[[module ListPages category=\"_default\" tags=\"+scp\" order=\"created_at desc\"]]\n%%title_linked%%\n[[/module]]",
+    wikijump:
+      '[[module ListPages category="_default" tags="+scp" order="created_at desc"]]\n%%title_linked%%\n[[/module]]',
     notes: "Built-in module supporting pagination, sorting, and custom output templates."
   },
   {
     category: "Code, Math & Footnotes",
     feature: "Syntax-highlighted code block",
-    mediawiki: "<syntaxhighlight lang=\"rust\">fn main() {}</syntaxhighlight>",
-    wikijump: "[[code type=\"rust\"]]\nfn main() {}\n[[/code]]",
+    mediawiki: '<syntaxhighlight lang="rust">fn main() {}</syntaxhighlight>',
+    wikijump: '[[code type="rust"]]\nfn main() {}\n[[/code]]',
     notes: "Supports language highlighting via Prism/FTML."
   },
   {
@@ -150,7 +155,8 @@ export const MEDIAWIKI_ROSETTA_ENTRIES: readonly RosettaEntry[] = [
     feature: "Footnotes / references",
     mediawiki: "Text<ref>Citation</ref> ... <references />",
     wikijump: "Text[[footnote]]Citation[[/footnote]] ... [[footnoteblock]]",
-    notes: "Named footnote reuse is supported via `[[footnote name=\"a\"]]` and `[[footnoteref name=\"a\"]]`."
+    notes:
+      'Named footnote reuse is supported via `[[footnote name="a"]]` and `[[footnoteref name="a"]]`.'
   },
   {
     category: "Page Metadata & Comments",
@@ -163,7 +169,7 @@ export const MEDIAWIKI_ROSETTA_ENTRIES: readonly RosettaEntry[] = [
     category: "Page Metadata & Comments",
     feature: "Page redirect",
     mediawiki: "#REDIRECT [[Target Page]]",
-    wikijump: "[[module Redirect destination=\"target-page\"]]",
+    wikijump: '[[module Redirect destination="target-page"]]',
     notes: "Supports both internal slugs and external destinations."
   },
   {
@@ -171,12 +177,14 @@ export const MEDIAWIKI_ROSETTA_ENTRIES: readonly RosettaEntry[] = [
     feature: "Categories vs. Tags",
     mediawiki: "[[Category:Euclid]]",
     wikijump: "Page tags (`euclid`) + single URL category prefix (`scp:173`)",
-    notes: "MediaWiki categories map most closely to Wikijump page tags; Wikijump categories behave like MediaWiki namespaces."
+    notes:
+      "MediaWiki categories map most closely to Wikijump page tags; Wikijump categories behave like MediaWiki namespaces."
   }
 ]
 
 /**
- * Filters Rosetta entries by free-text query across category, feature, syntax, and notes.
+ * Filters Rosetta entries by free-text query across category, feature,
+ * syntax, and notes.
  *
  * @param query - Search query string
  * @returns Matching `RosettaEntry` items

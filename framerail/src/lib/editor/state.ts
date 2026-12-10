@@ -1,6 +1,4 @@
-/**
- * Serialization and restoration helpers for Sheaf / WikitextEditor state.
- */
+/** Serialization and restoration helpers for Sheaf / WikitextEditor state. */
 
 export const SHEAF_STATE_VERSION = 1
 export const DEFAULT_SHEAF_STATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000

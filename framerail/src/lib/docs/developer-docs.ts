@@ -1,15 +1,10 @@
 /**
- * Structured content model for the Wikijump SvelteKit developer documentation portal.
+ * Structured content model for the Wikijump SvelteKit developer
+ * documentation portal.
  */
 
 export type DocSectionId =
-  | "overview"
-  | "api"
-  | "components"
-  | "frontend"
-  | "backend"
-  | "data-forms"
-  | "rosetta"
+  "overview" | "api" | "components" | "frontend" | "backend" | "data-forms" | "rosetta"
 
 export interface ApiEndpointDoc {
   method: string
@@ -39,27 +34,32 @@ export const DEVELOPER_DOC_SECTIONS: readonly {
   {
     id: "api",
     title: "API & OpenAPI",
-    summary: "DEEPWELL JSON-RPC 2.0 endpoints, OpenAPI 3.1.0 conversion, and schema verification."
+    summary:
+      "DEEPWELL JSON-RPC 2.0 endpoints, OpenAPI 3.1.0 conversion, and schema verification."
   },
   {
     id: "components",
     title: "Svelte UI Components",
-    summary: "Sheaf/WikitextEditor, SheafSettingsMenu, DataFormEditor, and native UI primitives."
+    summary:
+      "Sheaf/WikitextEditor, SheafSettingsMenu, DataFormEditor, and native UI primitives."
   },
   {
     id: "frontend",
     title: "Frontend & TypeScript",
-    summary: "TSDoc conformance, RTL test locale (`ar-x-rtl`), logical CSS, and editor state persistence."
+    summary:
+      "TSDoc conformance, RTL test locale (`ar-x-rtl`), logical CSS, and editor state persistence."
   },
   {
     id: "backend",
     title: "Backend & Rust",
-    summary: "Deepwell service layer, Wikigrep, collaborative editing OT, and Wikidot admin bridge."
+    summary:
+      "Deepwell service layer, Wikigrep, collaborative editing OT, and Wikidot admin bridge."
   },
   {
     id: "data-forms",
     title: "Data Forms Revitalization",
-    summary: "Schema inheritance, multi-select, deselectable selects, conditionals, CSS vars, and HTML layouts."
+    summary:
+      "Schema inheritance, multi-select, deselectable selects, conditionals, CSS vars, and HTML layouts."
   },
   {
     id: "rosetta",
@@ -72,44 +72,54 @@ export const API_ENDPOINT_DOCS: readonly ApiEndpointDoc[] = [
   {
     method: "openapi_spec",
     tag: "meta",
-    summary: "Returns the generated OpenAPI 3.1.0 specification covering DEEPWELL RPC endpoints.",
+    summary:
+      "Returns the generated OpenAPI 3.1.0 specification covering DEEPWELL RPC endpoints.",
     authRequired: false,
     paramsExample: "{}"
   },
   {
     method: "openapi_verify_request",
     tag: "meta",
-    summary: "Validates a JSON-RPC request payload against the OpenAPI JSON Schema for a method.",
+    summary:
+      "Validates a JSON-RPC request payload against the OpenAPI JSON Schema for a method.",
     authRequired: false,
-    paramsExample: '{"method":"wikigrep_search","params":{"site_id":1,"pattern":"SCP-173"}}'
+    paramsExample:
+      '{"method":"wikigrep_search","params":{"site_id":1,"pattern":"SCP-173"}}'
   },
   {
     method: "wikigrep_search",
     tag: "search",
-    summary: "Searches latest page sources across a site using literal or regex patterns with context lines.",
+    summary:
+      "Searches latest page sources across a site using literal or regex patterns with context lines.",
     authRequired: false,
-    paramsExample: '{"site_id":1,"pattern":"[[include","mode":"literal","context_lines":1}'
+    paramsExample:
+      '{"site_id":1,"pattern":"[[include","mode":"literal","context_lines":1}'
   },
   {
     method: "collab_edit_join",
     tag: "collaborative_edit",
-    summary: "Opens or joins a live operational-transformation collaborative editing session.",
+    summary:
+      "Opens or joins a live operational-transformation collaborative editing session.",
     authRequired: true,
     paramsExample: '{"site_id":1,"slug":"draft-collab","initial_document":"Hello"}'
   },
   {
     method: "collab_edit_submit_op",
     tag: "collaborative_edit",
-    summary: "Transforms and applies a concurrent text operation to a collaborative editing session.",
+    summary:
+      "Transforms and applies a concurrent text operation to a collaborative editing session.",
     authRequired: true,
-    paramsExample: '{"session_id":"collab:1:draft-collab","base_revision":0,"operation":{"components":[]}}'
+    paramsExample:
+      '{"session_id":"collab:1:draft-collab","base_revision":0,"operation":{"components":[]}}'
   },
   {
     method: "import_wikidot_admin_bridge",
     tag: "import",
-    summary: "One-time administrative bridge importing Wikidot _admin settings and ban records.",
+    summary:
+      "One-time administrative bridge importing Wikidot _admin settings and ban records.",
     authRequired: true,
-    paramsExample: '{"site_id":1,"dry_run":true,"settings":{"access_policy":"apply"},"bans":[]}'
+    paramsExample:
+      '{"site_id":1,"dry_run":true,"settings":{"access_policy":"apply"},"bans":[]}'
   }
 ]
 
@@ -131,7 +141,8 @@ export const COMPONENT_DOCS: readonly ComponentDoc[] = [
   {
     name: "WikitextEditorToolbar",
     path: "framerail/src/lib/component/WikitextEditorToolbar.svelte",
-    summary: "Formatting toolbar with keyboard shortcuts for headings, lists, links, images, tables, code, and math.",
+    summary:
+      "Formatting toolbar with keyboard shortcuts for headings, lists, links, images, tables, code, and math.",
     props: ["noteId", "labels", "onOperate"]
   },
   {

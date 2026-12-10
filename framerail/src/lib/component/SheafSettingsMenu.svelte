@@ -1,8 +1,5 @@
 <script lang="ts">
-  import {
-    DEFAULT_SHEAF_SETTINGS,
-    type SheafSettings
-  } from "$lib/editor/settings"
+  import { DEFAULT_SHEAF_SETTINGS, type SheafSettings } from "$lib/editor/settings"
 
   let {
     settings = $bindable<SheafSettings>({ ...DEFAULT_SHEAF_SETTINGS }),
@@ -85,11 +82,7 @@
       />
       <span>RTL layout preview</span>
     </label>
-    <button
-      type="button"
-      class="sheaf-settings-reset"
-      onclick={resetDefaults}
-    >
+    <button type="button" class="sheaf-settings-reset" onclick={resetDefaults}>
       Reset defaults
     </button>
   </div>

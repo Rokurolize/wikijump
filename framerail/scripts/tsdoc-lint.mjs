@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * TSDoc conformance validator and ESLint plugin for Framerail TypeScript sources.
+ * TSDoc conformance validator and ESLint plugin for Framerail TypeScript
+ * sources.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs"
@@ -38,7 +39,8 @@ export const ALLOWED_TSDOC_TAGS = new Set([
 ])
 
 /**
- * Validates a single TSDoc block comment body (without outer slash-star delimiters).
+ * Validates a single TSDoc block comment body (without outer slash-star
+ * delimiters).
  *
  * @param commentValue - Raw text inside `/** ... *\/`
  * @returns List of TSDoc conformance violation messages

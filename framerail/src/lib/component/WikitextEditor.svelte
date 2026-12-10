@@ -313,10 +313,7 @@
   dir={effectiveDirection}
 >
   {#if enhanced}
-    <SheafSettingsMenu
-      bind:settings={sheafSettings}
-      onChange={applySettingsToView}
-    />
+    <SheafSettingsMenu bind:settings={sheafSettings} onChange={applySettingsToView} />
     <WikitextEditorToolbar
       noteId={`${id}-toolbar-note`}
       {labels}

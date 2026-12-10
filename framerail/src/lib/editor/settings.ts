@@ -1,6 +1,4 @@
-/**
- * User-configurable settings for the Sheaf / WikitextEditor experience.
- */
+/** User-configurable settings for the Sheaf / WikitextEditor experience. */
 
 import type { StorageLike } from "./state"
 
@@ -27,7 +25,8 @@ export const DEFAULT_SHEAF_SETTINGS: Readonly<SheafSettings> = Object.freeze({
 })
 
 /**
- * Normalizes partial or untrusted settings input onto safe boolean defaults.
+ * Normalizes partial or untrusted settings input onto safe boolean
+ * defaults.
  *
  * @param raw - Untrusted settings object
  * @returns Complete validated `SheafSettings` object
@@ -39,7 +38,8 @@ export function normalizeSheafSettings(
     return { ...DEFAULT_SHEAF_SETTINGS }
   }
   return {
-    gutters: typeof raw.gutters === "boolean" ? raw.gutters : DEFAULT_SHEAF_SETTINGS.gutters,
+    gutters:
+      typeof raw.gutters === "boolean" ? raw.gutters : DEFAULT_SHEAF_SETTINGS.gutters,
     spellcheck:
       typeof raw.spellcheck === "boolean"
         ? raw.spellcheck
@@ -51,7 +51,9 @@ export function normalizeSheafSettings(
     darkMode:
       typeof raw.darkMode === "boolean" ? raw.darkMode : DEFAULT_SHEAF_SETTINGS.darkMode,
     debugMode:
-      typeof raw.debugMode === "boolean" ? raw.debugMode : DEFAULT_SHEAF_SETTINGS.debugMode,
+      typeof raw.debugMode === "boolean"
+        ? raw.debugMode
+        : DEFAULT_SHEAF_SETTINGS.debugMode,
     restoreState:
       typeof raw.restoreState === "boolean"
         ? raw.restoreState
