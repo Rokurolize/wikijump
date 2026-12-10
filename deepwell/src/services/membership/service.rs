@@ -19,8 +19,9 @@ use super::structs::{
     MembershipApplicationView, MembershipEmailInvitationListView,
     MembershipEmailInvitationOutcome, MembershipEmailInvitationView,
     MembershipHistoryEntry, MembershipHistoryView, MembershipJoinOutcome,
-    MembershipPasswordOutcome, MembershipPolicy, ReviewMembershipApplication,
-    SiteMemberListView, SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
+    MembershipPasswordOutcome, MembershipPolicy, PromoteSiteMember,
+    PromoteSiteMemberOutput, ReviewMembershipApplication, SiteMemberListView,
+    SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
     SubmitMembershipPassword,
 };
 use crate::constants::{ADMIN_USER_ID, SYSTEM_IP_ADDRESS, SYSTEM_USER_ID};
@@ -41,6 +42,10 @@ use crate::services::relation::{
     relation_type_condition,
 };
 use crate::services::render::{MembershipActionKind, MembershipActionRegistry};
+use crate::services::role::{
+    GrantUserRoleInput, RoleService, is_staff_role_name,
+    normalize_role_name_for_reservation, user_has_staff_designation,
+};
 use crate::services::user::User;
 use crate::services::{
     ActionThrottleService, MutationAuthorization, PageRevisionService, PageService,
@@ -74,6 +79,17 @@ fn normalize_passcode_match_text(text: &str) -> String {
         .map(str::to_lowercase)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+pub fn normalize_promotion_role_name(role_name: &str) -> Result<String> {
+    let normalized = normalize_role_name_for_reservation(role_name);
+    if normalized.is_empty() {
+        bail!(Error::new(
+            "role name for member promotion cannot be empty",
+            ErrorType::BadRequest,
+        ));
+    }
+    Ok(normalized)
 }
 
 #[derive(Debug, FromQueryResult)]
@@ -1852,6 +1868,13 @@ WHERE invitation_id = $1 AND accepted = FALSE
             };
             let metadata: SiteMemberData =
                 serde_json::from_value(relation.metadata).or_raise(make_error)?;
+            let member_roles = roles_by_user
+                .get(&relation.from_id)
+                .cloned()
+                .unwrap_or_default();
+            let role_name_refs: Vec<&str> =
+                member_roles.iter().map(|role| role.name.as_str()).collect();
+            let is_staff = user_has_staff_designation(&role_name_refs);
             members.push(SiteMemberView {
                 user_id: relation.from_id,
                 user_name: identity
@@ -1862,10 +1885,8 @@ WHERE invitation_id = $1 AND accepted = FALSE
                     .map(|identity| identity.user_slug.to_string()),
                 joined_at: relation.created_at,
                 accepted: metadata.accepted,
-                roles: roles_by_user
-                    .get(&relation.from_id)
-                    .cloned()
-                    .unwrap_or_default(),
+                roles: member_roles,
+                is_staff,
             });
         }
 
@@ -1874,6 +1895,142 @@ WHERE invitation_id = $1 AND accepted = FALSE
             total,
             offset,
             limit,
+        })
+    }
+
+    pub async fn promote_member_role(
+        ctx: &ServiceContext<'_>,
+        input: PromoteSiteMember,
+        acting_user_id: i64,
+    ) -> Result<PromoteSiteMemberOutput> {
+        let normalized_role = normalize_promotion_role_name(&input.role_name)?;
+        let target = if let Some(user_id) = input.user_id {
+            let list = Self::list_members(
+                ctx,
+                ListSiteMembers {
+                    site_id: input.site_id,
+                    user_id: Some(user_id),
+                    search: None,
+                    offset: Some(0),
+                    limit: Some(1),
+                },
+            )
+            .await?;
+            list.members.into_iter().next().ok_or_raise(|| {
+                Error::new(
+                    format!(
+                        "user ID {user_id} is not an active member of site ID {}",
+                        input.site_id
+                    ),
+                    ErrorType::UserNotFound,
+                )
+            })?
+        } else if let Some(query) = input
+            .member_query
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            let list = Self::list_members(
+                ctx,
+                ListSiteMembers {
+                    site_id: input.site_id,
+                    user_id: None,
+                    search: Some(query.to_owned()),
+                    offset: Some(0),
+                    limit: Some(10),
+                },
+            )
+            .await?;
+            let query_lower = query.to_lowercase();
+            let query_slug = normalize_slug_without_category_separator(query);
+            let exact = list.members.iter().find(|member| {
+                member
+                    .user_slug
+                    .as_deref()
+                    .is_some_and(|slug| slug == query_slug || slug == query_lower)
+                    || member
+                        .user_name
+                        .as_deref()
+                        .is_some_and(|name| name.to_lowercase() == query_lower)
+                    || member.user_id.to_string() == query
+            });
+            if let Some(member) = exact {
+                member.clone()
+            } else if list.members.len() == 1 {
+                list.members[0].clone()
+            } else if list.members.is_empty() {
+                bail!(Error::new(
+                    format!(
+                        "no site member matched '{query}' in site ID {}",
+                        input.site_id
+                    ),
+                    ErrorType::UserNotFound,
+                ));
+            } else {
+                bail!(Error::new(
+                    format!(
+                        "multiple site members matched '{query}'; specify an exact username, slug, or user ID"
+                    ),
+                    ErrorType::BadRequest,
+                ));
+            }
+        } else {
+            bail!(Error::new(
+                "promoting a member requires either user_id or member_query",
+                ErrorType::BadRequest,
+            ));
+        };
+
+        let role = if is_staff_role_name(&normalized_role) {
+            RoleService::ensure_staff_role(
+                ctx,
+                input.site_id,
+                acting_user_id,
+                input.ip_address,
+            )
+            .await?
+        } else {
+            RoleService::get(
+                ctx,
+                input.site_id,
+                Reference::Slug(std::borrow::Cow::Owned(normalized_role)),
+            )
+            .await?
+        };
+
+        if role.is_virtual {
+            bail!(Error::new(
+                format!("cannot directly assign virtual role '{}'", role.name),
+                ErrorType::BadRequest,
+            ));
+        }
+
+        let already_held = target
+            .roles
+            .iter()
+            .any(|existing| existing.role_id == role.role_id);
+        if !already_held {
+            RoleService::grant_role_to_user(
+                ctx,
+                GrantUserRoleInput {
+                    user_id: target.user_id,
+                    role_id: role.role_id,
+                    site_id: input.site_id,
+                    assigning_user_id: acting_user_id,
+                    expires_at: None,
+                    ip_address: input.ip_address,
+                },
+            )
+            .await?;
+        }
+
+        Ok(PromoteSiteMemberOutput {
+            user_id: target.user_id,
+            user_name: target.user_name,
+            role_id: role.role_id,
+            role_name: role.name,
+            already_held,
         })
     }
 
@@ -2627,5 +2784,17 @@ mod tests {
             serde_json::to_value(MembershipApplicationStatus::Withdrawn).unwrap(),
             serde_json::json!("withdrawn")
         );
+    }
+
+    #[test]
+    fn promotion_role_name_normalization_handles_moderator_admin_staff_and_rejects_empty()
+    {
+        assert_eq!(
+            normalize_promotion_role_name(" Moderator ").unwrap(),
+            "moderator"
+        );
+        assert_eq!(normalize_promotion_role_name("ADMIN").unwrap(), "admin");
+        assert_eq!(normalize_promotion_role_name("staff").unwrap(), "staff");
+        assert!(normalize_promotion_role_name("   ").is_err());
     }
 }

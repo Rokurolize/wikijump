@@ -632,6 +632,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     // Site membership
     register!("member_list", membership_list);
     register!("member_history", membership_history);
+    register!("member_set_staff", membership_set_staff);
+    register!("member_promote", membership_promote);
     register!("member_set", membership_set);
     register!("member_get", membership_get);
     register!("member_remove", membership_remove);
@@ -963,6 +965,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("forum_post_delete", forum_post_delete);
     register!("forum_post_set_pinned_author", forum_post_set_pinned_author);
     register!("forum_post_check_collapsible", forum_post_check_collapsible);
+    register!("forum_post_set_staff_status", forum_post_set_staff_status);
     register!("forum_post_select", forum_post_select);
     register!("forum_post_get", forum_post_get);
     register!("forum_post_source_get", forum_post_source_get);
@@ -1081,6 +1084,10 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("notification_mark_unread", notification_mark_unread);
     register!("notification_mark_all_read", notification_mark_all_read);
     register!("notification_delete", notification_delete);
+    register!(
+        "notification_pending_applications",
+        notification_pending_applications
+    );
 
     // Short links
     register!("short_link_encode", short_link_encode);

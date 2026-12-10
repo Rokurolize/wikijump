@@ -3,6 +3,33 @@ import type { RoleModel } from "$lib/server/deepwell/role"
 
 export type MemberRoleFilter = "all" | "unassigned" | string
 
+const QUICK_PROMOTION_ROLE_NAMES = new Set(["moderator", "admin", "staff"])
+
+export function availableQuickPromotionRoles(
+  member: Pick<SiteMemberView, "roles">,
+  assignableRoles: Pick<RoleModel, "role_id" | "name">[]
+): Pick<RoleModel, "role_id" | "name">[] {
+  const heldRoleIds = new Set(member.roles.map((role) => role.role_id))
+  return assignableRoles.filter(
+    (role) =>
+      QUICK_PROMOTION_ROLE_NAMES.has(role.name.toLowerCase()) &&
+      !heldRoleIds.has(role.role_id)
+  )
+}
+
+export function formatAuditEventSummary(eventType: string): string | null {
+  switch (eventType) {
+    case "site_member.join":
+      return "A new member joined your site"
+    case "site_member.leave":
+      return "A member left your site"
+    case "site_member.remove":
+      return "A member was removed from your site"
+    default:
+      return null
+  }
+}
+
 export interface MemberRoleCountSummary {
   roleId: number
   name: string

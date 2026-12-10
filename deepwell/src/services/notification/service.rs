@@ -1,20 +1,40 @@
 use super::structs::{
-    CreateNotification, ListNotifications, MarkAllReadOutput, NotificationKind,
-    NotificationListView, NotifyForumReply, UnreadCountOutput,
+    CreateNotification, ListNotifications, MarkAllReadOutput, NotificationCategory,
+    NotificationKind, NotificationListView, NotifyForumReply,
+    PendingSiteApplicationSummary, UnreadCountOutput,
 };
 use crate::constants::ANONYMOUS_USER_ID;
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::models::notification::{
     self, Entity as Notification, Model as NotificationModel,
 };
+use crate::models::site::{self, Entity as Site};
 use crate::models::user::{self, Entity as User};
+use crate::services::PermissionService;
 use crate::services::ServiceContext;
+use crate::services::permission::CheckPermissionContext;
+use crate::types::{Action, Permission, Resource};
 use crate::utils::now;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
+    FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    Statement,
 };
 use sea_query::Expr;
+
+#[derive(Debug, FromQueryResult)]
+struct PendingApplicationCountRow {
+    site_id: i64,
+    pending_count: i64,
+}
+
+pub fn format_pending_applications_summary(site_name: &str, count: u64) -> String {
+    if count == 1 {
+        format!("There is 1 pending application for your site {site_name}")
+    } else {
+        format!("There are {count} pending applications for your site {site_name}")
+    }
+}
 
 const DEFAULT_NOTIFICATION_LIMIT: u64 = 25;
 const MAX_NOTIFICATION_LIMIT: u64 = 100;
@@ -223,13 +243,96 @@ impl NotificationService {
                 Condition::all()
                     .add(notification::Column::UserId.eq(user_id))
                     .add(notification::Column::DeletedAt.is_null())
-                    .add(notification::Column::ReadAt.is_null()),
+                    .add(notification::Column::ReadAt.is_null())
+                    .add(
+                        notification::Column::Kind
+                            .ne(NotificationKind::SiteApplication.as_str()),
+                    ),
             )
             .count(ctx.transaction())
             .await
             .or_raise(make_error)?;
 
         Ok(UnreadCountOutput { unread_count })
+    }
+
+    pub async fn pending_application_summaries_for_user(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+    ) -> Result<Vec<PendingSiteApplicationSummary>> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to build pending site application summaries for user ID {user_id}"
+                ),
+                ErrorType::Notification,
+            )
+        };
+        let txn = ctx.transaction();
+        let rows = PendingApplicationCountRow::find_by_statement(Statement::from_string(
+            txn.get_database_backend(),
+            r#"
+SELECT dest_id AS site_id, COUNT(*)::BIGINT AS pending_count
+FROM relation
+WHERE relation_type IN ('application', 'site-application')
+  AND dest_type = 'site'
+  AND from_type = 'user'
+  AND overwritten_at IS NULL
+  AND deleted_at IS NULL
+  AND metadata->>'status' = 'pending'
+GROUP BY dest_id
+ORDER BY dest_id ASC
+                "#
+            .to_owned(),
+        ))
+        .all(txn)
+        .await
+        .or_raise(make_error)?;
+
+        let mut summaries = Vec::new();
+        for row in rows {
+            let pending_count = u64::try_from(row.pending_count).unwrap_or(0);
+            if pending_count == 0 {
+                continue;
+            }
+            let can_manage = PermissionService::check_user_can(
+                ctx,
+                &CheckPermissionContext {
+                    user_id: Some(user_id),
+                    site_id: row.site_id,
+                    page_reference: None,
+                },
+                Permission {
+                    resource_type: Resource::Role,
+                    resource_category: None,
+                    action: Action::Assign,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+            if !can_manage {
+                continue;
+            }
+            let Some(site) = Site::find_by_id(row.site_id)
+                .filter(site::Column::DeletedAt.is_null())
+                .one(txn)
+                .await
+                .or_raise(make_error)?
+            else {
+                continue;
+            };
+            let message = format_pending_applications_summary(&site.name, pending_count);
+            summaries.push(PendingSiteApplicationSummary {
+                site_id: site.site_id,
+                site_name: site.name,
+                site_slug: site.slug,
+                pending_count,
+                category: NotificationCategory::SiteApplication,
+                message,
+            });
+        }
+
+        Ok(summaries)
     }
 
     pub async fn get_for_user(
@@ -397,10 +500,42 @@ mod tests {
         assert_eq!(NotificationKind::ForumMention.as_str(), "forum_mention");
         assert_eq!(NotificationKind::PrivateMessage.as_str(), "private_message");
         assert_eq!(NotificationKind::SiteInvitation.as_str(), "site_invitation");
+        assert_eq!(
+            NotificationKind::SiteApplication.as_str(),
+            "site_application"
+        );
         assert_eq!(NotificationKind::System.as_str(), "system");
         assert_eq!(
             serde_json::to_string(&NotificationKind::ForumReply).unwrap(),
             "\"forum_reply\""
+        );
+    }
+
+    #[test]
+    fn site_application_notifications_are_categorized_separately_and_excluded_from_indicator()
+     {
+        assert_eq!(
+            NotificationKind::PrivateMessage.category(),
+            NotificationCategory::PrivateMessage
+        );
+        assert_eq!(
+            NotificationKind::SiteApplication.category(),
+            NotificationCategory::SiteApplication
+        );
+        assert!(NotificationKind::PrivateMessage.counts_toward_indicator());
+        assert!(NotificationKind::ForumReply.counts_toward_indicator());
+        assert!(!NotificationKind::SiteApplication.counts_toward_indicator());
+    }
+
+    #[test]
+    fn pending_applications_summary_formats_singular_and_plural_per_site() {
+        assert_eq!(
+            format_pending_applications_summary("SCP Wiki", 1),
+            "There is 1 pending application for your site SCP Wiki"
+        );
+        assert_eq!(
+            format_pending_applications_summary("SCP Wiki", 14),
+            "There are 14 pending applications for your site SCP Wiki"
         );
     }
 }

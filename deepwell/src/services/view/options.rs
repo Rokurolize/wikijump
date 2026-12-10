@@ -253,4 +253,15 @@ mod tests {
         assert!(has_noredirect_argument("/noredirect/false"));
         assert!(has_noredirect_argument("/norender/false/noredirect/false"));
     }
+
+    #[test]
+    fn comments_and_discuss_routes_enable_comments_option() {
+        assert!(PageOptions::parse("comments").comments);
+        assert!(PageOptions::parse("/comments").comments);
+        assert!(PageOptions::parse("comments/show").comments);
+        assert!(PageOptions::parse("/comments/show").comments);
+        assert!(PageOptions::parse("discuss").comments);
+        assert!(PageOptions::parse("/discuss").comments);
+        assert!(!PageOptions::parse("").comments);
+    }
 }

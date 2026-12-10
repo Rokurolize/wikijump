@@ -28,9 +28,10 @@ use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post::{
     CollapsibleRecommendation, CreateForumPost, CreateForumPostOutput,
     ForumPostPageSummary, ForumPostService, ForumPostSource,
-    ForumReplyNotificationListView, ListForumReplyNotifications,
+    ForumReplyNotificationListView, GetForumPost, ListForumReplyNotifications,
     MarkAllForumReplyNotificationsReadOutput, MarkForumReplyNotificationRead,
-    SetPinnedAuthorPost, SetPinnedAuthorPostOutput, WikidotForumPost,
+    SetPinnedAuthorPost, SetPinnedAuthorPostOutput, StaffPostReplyStatus,
+    WikidotForumPost, evaluate_forum_self_reply_allowed,
 };
 use crate::services::forum_thread::{ForumThreadService, GetForumThread};
 use crate::services::moderation_review::ModerationReviewService;
@@ -51,6 +52,10 @@ struct ForumPostCreateInput {
     ip_address: std::net::IpAddr,
     #[serde(default)]
     bypass_filter: bool,
+    #[serde(default)]
+    is_staff_post: bool,
+    #[serde(default)]
+    staff_reply_status: StaffPostReplyStatus,
 }
 
 pub async fn forum_post_create(
@@ -184,17 +189,37 @@ pub async fn forum_post_create(
     );
     let filter_flags = [result1?, result2?].concat();
 
-    let mut created = ForumPostService::create(
+    let actor_user_id = request_user_id.unwrap_or(ANONYMOUS_USER_ID);
+    if let Some(parent_post_id) = input.parent_post_id {
+        let parent_post = ForumPostService::get(
+            ctx,
+            GetForumPost {
+                forum_post_id: parent_post_id,
+                include_deleted: false,
+            },
+        )
+        .await?;
+        if !evaluate_forum_self_reply_allowed(actor_user_id, parent_post.user_id) {
+            bail!(Error::new(
+                "cannot reply to your own forum post; edit your existing post instead",
+                ErrorType::ForumSelfReplyNotAllowed,
+            ));
+        }
+    }
+
+    let mut created = ForumPostService::create_with_staff_options(
         ctx,
         CreateForumPost {
             forum_thread_id: input.forum_thread_id,
             parent_post_id: input.parent_post_id,
-            user_id: request_user_id.unwrap_or(ANONYMOUS_USER_ID),
+            user_id: actor_user_id,
             title: input.title,
             wikitext: input.wikitext,
             comments: String::new(),
             from_wikidot: false,
         },
+        input.is_staff_post,
+        input.staff_reply_status,
     )
     .await?;
     created.content_flags = ModerationReviewService::commit_filter_flags(
@@ -385,6 +410,47 @@ pub async fn forum_post_check_collapsible(
         ctx,
         input.site_id,
         &input.wikitext,
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForumPostSetStaffStatusInput {
+    site_id: i64,
+    forum_post_id: i64,
+    is_staff_post: bool,
+    #[serde(default)]
+    staff_reply_status: StaffPostReplyStatus,
+}
+
+pub async fn forum_post_set_staff_status(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ForumPostModel> {
+    let input: ForumPostSetStaffStatusInput = parse!(params, ForumPost);
+    if ctx
+        .request()
+        .site_id
+        .is_some_and(|request_site_id| request_site_id != input.site_id)
+    {
+        bail!(Error::new(
+            "forum post site does not match request site",
+            ErrorType::BadRequest,
+        ));
+    }
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
+    let actor_user_id = MutationAuthorization::require_authenticated(
+        ctx,
+        "update staff status on a forum post",
+    )?;
+    ForumPostService::set_staff_status(
+        ctx,
+        input.site_id,
+        input.forum_post_id,
+        actor_user_id,
+        input.is_staff_post,
+        input.staff_reply_status,
     )
     .await
 }

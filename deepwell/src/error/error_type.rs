@@ -296,6 +296,10 @@ pub enum ErrorType {
     SiteFeatureDisabled {
         feature: String,
     },
+    ForumStaffPostRestricted {
+        staff_reply_status: String,
+    },
+    ForumSelfReplyNotAllowed,
 
     BlobNotUploaded,
     BlobTooBig,
@@ -580,6 +584,8 @@ impl ErrorType {
             ErrorType::ContentRuleRegexInvalid { .. } => 5110,
             ErrorType::PageContentRuleViolation { .. } => 5111,
             ErrorType::SiteFeatureDisabled { .. } => 5112,
+            ErrorType::ForumStaffPostRestricted { .. } => 5114,
+            ErrorType::ForumSelfReplyNotAllowed => 5114,
 
             ErrorType::BlobNotUploaded => 5200,
             ErrorType::BlobTooBig => 5202,
@@ -917,6 +923,12 @@ impl ErrorType {
             ErrorType::SiteFeatureDisabled { .. } => {
                 "This feature is disabled for this site"
             }
+            ErrorType::ForumStaffPostRestricted { .. } => {
+                "Replying to this staff post is restricted by its reply policy"
+            }
+            ErrorType::ForumSelfReplyNotAllowed => {
+                "You cannot reply to your own forum post; edit your existing post instead"
+            }
 
             ErrorType::BlobNotUploaded => "Blob not uploaded",
             ErrorType::BlobTooBig => "Uploaded blob is too big for this operation",
@@ -1063,6 +1075,9 @@ impl ErrorType {
             }),
             ErrorType::SiteFeatureDisabled { feature } => json!({
                 "feature": feature,
+            }),
+            ErrorType::ForumStaffPostRestricted { staff_reply_status } => json!({
+                "staff_reply_status": staff_reply_status,
             }),
             ErrorType::BlobSizeMismatch { expected, actual } => json!({
                 "expected": expected,

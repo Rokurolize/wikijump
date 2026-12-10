@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
+  import { formatAuditEventSummary } from "$lib/admin/member-management"
 
   import type { AuditEventView } from "$lib/server/deepwell/audit"
   import type { PageProps } from "./$types"
@@ -114,7 +115,14 @@
           <tbody>
             {#each auditEvents.events as event (event.event_id)}
               <tr data-audit-event-id={event.event_id}>
-                <td><code>{event.event_type}</code></td>
+                <td>
+                  <code>{event.event_type}</code>
+                  {#if formatAuditEventSummary(event.event_type)}
+                    <div class="audit-event-summary">
+                      {formatAuditEventSummary(event.event_type)}
+                    </div>
+                  {/if}
+                </td>
                 <td><time datetime={event.created_at}>{event.created_at}</time></td>
                 <td>{event.actor_user_id ?? "—"}</td>
                 <td>{event.subject_user_id ?? "—"}</td>

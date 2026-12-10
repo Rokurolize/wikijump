@@ -230,6 +230,8 @@ pub(super) struct ForumThreadPostCandidate {
     pub(super) forum_signature: Option<String>,
     pub(super) guest_name: Option<String>,
     pub(super) guest_email_md5: Option<String>,
+    pub(super) is_staff_post: bool,
+    pub(super) staff_reply_status: String,
     pub(super) revision_wikidot_user_name: Option<String>,
     pub(super) revision_wikidot_user_slug: Option<String>,
     pub(super) revision_local_user_name: Option<String>,
@@ -246,11 +248,14 @@ struct ForumPostEditView {
 pub(super) struct ForumThreadPostView {
     pub(super) forum_post_id: i64,
     pub(super) parent_post_id: Option<i64>,
+    pub(super) author_user_id: i64,
     user: super::forum_modules::ForumUserDisplay,
     pub(super) created_at: time::OffsetDateTime,
     title: String,
     compiled_html: String,
     signature_html: Option<String>,
+    is_staff_post: bool,
+    staff_reply_status: String,
     edit: Option<ForumPostEditView>,
 }
 
@@ -669,6 +674,7 @@ async fn render_forum_thread_page(
     output.push_str(&forum_comments::render_comment_nodes(
         &nodes,
         max_nest_level,
+        ctx.request().user_id,
     ));
     output.push_str(&pager);
     Ok(Some(output))
@@ -716,6 +722,7 @@ pub(super) async fn hydrate_forum_posts(
         posts.push(ForumThreadPostView {
             forum_post_id: candidate.forum_post_id,
             parent_post_id: candidate.parent_post_id,
+            author_user_id: candidate.user_id,
             user: match (
                 candidate.guest_name.clone(),
                 candidate.guest_email_md5.clone(),
@@ -755,6 +762,8 @@ pub(super) async fn hydrate_forum_posts(
             } else {
                 None
             },
+            is_staff_post: candidate.is_staff_post,
+            staff_reply_status: candidate.staff_reply_status,
             edit: candidate
                 .source_has_edit
                 .unwrap_or(candidate.revision_number > 0)
@@ -778,6 +787,7 @@ pub(super) fn render_forum_thread_post(
     replies: &str,
     avatar_timestamp: i64,
     include_reply: bool,
+    viewer_user_id: Option<i64>,
 ) -> String {
     let user = render_forum_user(&post.user, avatar_timestamp);
     let date = render_forum_date(
@@ -801,15 +811,34 @@ pub(super) fn render_forum_thread_post(
             post_id = post.forum_post_id,
         )
     });
-    let reply = include_reply.then(|| {
-        format!(
+    let is_own_post = viewer_user_id.is_some_and(|uid| {
+        uid != crate::constants::ANONYMOUS_USER_ID && uid == post.author_user_id
+    });
+    let primary_action = if is_own_post {
+        Some(format!(
+            "<strong><a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.editPost(event,'{}')\" class=\"btn btn-primary btn-small btn-sm\">Edit</a></strong> ",
+            post.forum_post_id,
+        ))
+    } else if include_reply {
+        Some(format!(
             "<strong><a href=\"javascript:;\" onclick=\"postReply(event,{})\" class=\"btn btn-primary btn-small btn-sm\">Reply</a></strong> ",
             post.forum_post_id,
+        ))
+    } else {
+        None
+    };
+    let staff_badge = if post.is_staff_post {
+        format!(
+            "<span class=\"wj-staff-post-badge\" data-reply-status=\"{}\">Staff Post</span> ",
+            escape_list_pages_html_attr(&post.staff_reply_status),
         )
-    });
+    } else {
+        String::new()
+    };
     format!(
-        "<div class=\"post-container\" id=\"fpc-{post_id}\"><div class=\"post\" id=\"post-{post_id}\"><div class=\"long\"><div class=\"head\"><div class=\"options\"><a href=\"javascript:;\" onclick=\"togglePostFold(event,{post_id})\" class=\"btn btn-default btn-small btn-sm\">Fold</a></div><div class=\"title\" id=\"post-title-{post_id}\">{title}</div><div class=\"info\">{user} {date}</div></div><div class=\"content\" id=\"post-content-{post_id}\">{compiled_html}</div>{signature}{changes}<div class=\"options\">{reply}<a href=\"javascript:;\" onclick=\"togglePostOptions(event,{post_id})\" class=\"btn btn-default btn-small btn-sm\">Options</a></div><div id=\"post-options-{post_id}\" class=\"options\" style=\"display: none\"></div></div><div class=\"short\"><a class=\"options btn btn-default btn-mini btn-xs\" href=\"javascript:;\" onclick=\"togglePostFold(event,{post_id})\" c>Unfold</a><a class=\"title\" href=\"javascript:;\" onclick=\"togglePostFold(event,{post_id})\">{title}</a> by {user}, {date}</div></div>{replies}</div>",
+        "<div class=\"post-container\" id=\"fpc-{post_id}\"><div class=\"post\" id=\"post-{post_id}\"><div class=\"long\"><div class=\"head\"><div class=\"options\"><a href=\"javascript:;\" onclick=\"togglePostFold(event,{post_id})\" class=\"btn btn-default btn-small btn-sm\">Fold</a></div><div class=\"title\" id=\"post-title-{post_id}\">{staff_badge}{title}</div><div class=\"info\">{user} {date}</div></div><div class=\"content\" id=\"post-content-{post_id}\">{compiled_html}</div>{signature}{changes}<div class=\"options\">{reply}<a href=\"javascript:;\" onclick=\"togglePostOptions(event,{post_id})\" class=\"btn btn-default btn-small btn-sm\">Options</a></div><div id=\"post-options-{post_id}\" class=\"options\" style=\"display: none\"></div></div><div class=\"short\"><a class=\"options btn btn-default btn-mini btn-xs\" href=\"javascript:;\" onclick=\"togglePostFold(event,{post_id})\" c>Unfold</a><a class=\"title\" href=\"javascript:;\" onclick=\"togglePostFold(event,{post_id})\">{title}</a> by {user}, {date}</div></div>{replies}</div>",
         post_id = post.forum_post_id,
+        staff_badge = staff_badge,
         title = escape_list_pages_html_text(&post.title),
         compiled_html = post.compiled_html.as_str(),
         signature = post.signature_html.as_ref().map_or_else(String::new, |signature| {
@@ -817,7 +846,7 @@ pub(super) fn render_forum_thread_post(
                 r#"<div class="signature"><hr class="signature-separator"/>{signature}</div>"#,
             )
         }),
-        reply = reply.as_deref().unwrap_or_default(),
+        reply = primary_action.as_deref().unwrap_or_default(),
     )
 }
 
@@ -1681,5 +1710,35 @@ mod tests {
         let with_delete = render_forum_thread(&thread, "", true);
         assert!(with_delete.contains("deletePost("));
         assert!(with_delete.contains(">Delete</a>"));
+    }
+
+    #[test]
+    fn forum_thread_post_promotes_edit_for_author_and_renders_staff_badge() {
+        let post = super::ForumThreadPostView {
+            forum_post_id: 501,
+            parent_post_id: None,
+            author_user_id: 42,
+            user: forum_guest_user("StaffUser".to_owned(), "0".repeat(32)),
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+            title: "Announcement".to_owned(),
+            compiled_html: "<p>Official notice</p>".to_owned(),
+            signature_html: None,
+            is_staff_post: true,
+            staff_reply_status: "protected".to_owned(),
+            edit: None,
+        };
+
+        let own_html = super::render_forum_thread_post(&post, "", 0, true, Some(42));
+        assert!(own_html.contains("editPost(event,'501')"));
+        assert!(!own_html.contains("postReply(event,501)"));
+        assert!(
+            own_html.contains(
+                r#"<span class="wj-staff-post-badge" data-reply-status="protected">Staff Post</span>"#
+            )
+        );
+
+        let other_html = super::render_forum_thread_post(&post, "", 0, true, Some(99));
+        assert!(other_html.contains("postReply(event,501)"));
+        assert!(!other_html.contains("editPost(event,'501')"));
     }
 }

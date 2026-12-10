@@ -85,11 +85,14 @@ pub(super) async fn load(
             thread_id,
             &comments,
             root_count,
-            order,
-            can_post,
-            can_delete_posts,
-            hide_form,
-            max_nest_level,
+            RenderCommentsOptions {
+                order,
+                can_post,
+                can_delete_posts,
+                hide_form,
+                max_nest_level,
+                viewer_user_id: ctx.request().user_id,
+            },
         ),
         scripts,
     }))
@@ -217,6 +220,7 @@ pub(super) async fn load_comment_nodes(
                     "wu.slug AS wikidot_user_slug, local_user.name AS local_user_name, ",
                     "local_user.slug AS local_user_slug, local_user.forum_signature, ",
                     "fp.guest_name, fp.guest_email_md5, ",
+                    "fp.is_staff_post, fp.staff_reply_status, ",
                     "revision_wu.name AS revision_wikidot_user_name, ",
                     "revision_wu.slug AS revision_wikidot_user_slug, ",
                     "revision_local.name AS revision_local_user_name, ",
@@ -290,18 +294,22 @@ fn build_comment_nodes(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_comments(
-    thread_id: i64,
-    comments: &[ForumCommentNode],
-    root_count: u64,
+struct RenderCommentsOptions {
     order: ForumCommentsOrder,
     can_post: bool,
     can_delete_posts: bool,
     hide_form: bool,
     max_nest_level: i16,
+    viewer_user_id: Option<i64>,
+}
+
+fn render_comments(
+    thread_id: i64,
+    comments: &[ForumCommentNode],
+    root_count: u64,
+    options: RenderCommentsOptions,
 ) -> String {
-    let form_open = can_post && !hide_form;
+    let form_open = options.can_post && !options.hide_form;
     let new_post = format!(
         concat!(
             "<a href=\"javascript:;\" id=\"new-post-button\" ",
@@ -310,7 +318,7 @@ fn render_comments(
         ),
         if form_open { "none" } else { "block" },
     );
-    let options = concat!(
+    let comment_options = concat!(
         "<div class=\"options\" id=\"comments-options-shown\">",
         "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumCommentsModule.listeners.hideComments(event)\" class=\"btn btn-default btn-small btn-sm\">Hide All Comments</a> ",
         "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.unfoldAll(event)\" class=\"btn btn-default btn-small btn-sm\">Unfold All</a> ",
@@ -321,18 +329,22 @@ fn render_comments(
     let mut output = format!(
         "<script type=\"text/javascript\">WIKIDOT.forumThreadId = {thread_id};</script>",
     );
-    if order == ForumCommentsOrder::Reverse {
+    if options.order == ForumCommentsOrder::Reverse {
         output.push_str(&new_post);
     }
     if root_count > 0 {
-        output.push_str(options);
+        output.push_str(comment_options);
     }
     output.push_str("<div id=\"thread-container-posts\" style=\"display: none\">");
     output.push_str(&pager);
-    output.push_str(&render_comment_nodes(comments, max_nest_level));
+    output.push_str(&render_comment_nodes(
+        comments,
+        options.max_nest_level,
+        options.viewer_user_id,
+    ));
     output.push_str(&pager);
     output.push_str("</div>");
-    if order == ForumCommentsOrder::Forward {
+    if options.order == ForumCommentsOrder::Forward {
         output.push_str(&new_post);
     }
     if form_open {
@@ -344,7 +356,7 @@ fn render_comments(
         "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPostSource(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">View source</a> ",
         "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.editPost(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Edit</a>",
     ));
-    if can_delete_posts {
+    if options.can_delete_posts {
         output.push_str(
             " <a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.deletePost(event,'%POST_ID%')\" class=\"btn btn-danger btn-small btn-sm\">Delete</a>",
         );
@@ -383,22 +395,30 @@ fn reply_is_visible(depth: usize, max_nest_level: i16, last_sibling: bool) -> bo
 pub(super) fn render_comment_nodes(
     nodes: &[ForumCommentNode],
     max_nest_level: i16,
+    viewer_user_id: Option<i64>,
 ) -> String {
     fn render(
         nodes: &[ForumCommentNode],
         avatar_timestamp: i64,
         max_nest_level: i16,
         depth: usize,
+        viewer_user_id: Option<i64>,
     ) -> String {
         let mut output = String::new();
         for (index, node) in nodes.iter().enumerate() {
-            let replies =
-                render(&node.replies, avatar_timestamp, max_nest_level, depth + 1);
+            let replies = render(
+                &node.replies,
+                avatar_timestamp,
+                max_nest_level,
+                depth + 1,
+                viewer_user_id,
+            );
             output.push_str(&render_forum_thread_post(
                 &node.post,
                 &replies,
                 avatar_timestamp,
                 reply_is_visible(depth, max_nest_level, index + 1 == nodes.len()),
+                viewer_user_id,
             ));
         }
         output
@@ -408,6 +428,7 @@ pub(super) fn render_comment_nodes(
         time::OffsetDateTime::now_utc().unix_timestamp(),
         max_nest_level,
         0,
+        viewer_user_id,
     )
 }
 
@@ -545,16 +566,19 @@ mod tests {
 
     #[test]
     fn comments_post_options_hides_delete_button_without_permission() {
-        use super::{ForumCommentsOrder, render_comments};
+        use super::{ForumCommentsOrder, RenderCommentsOptions, render_comments};
         let without_delete = render_comments(
             100,
             &[],
             0,
-            ForumCommentsOrder::Forward,
-            true,
-            false,
-            true,
-            5,
+            RenderCommentsOptions {
+                order: ForumCommentsOrder::Forward,
+                can_post: true,
+                can_delete_posts: false,
+                hide_form: true,
+                max_nest_level: 5,
+                viewer_user_id: None,
+            },
         );
         assert!(!without_delete.contains("deletePost("));
         assert!(!without_delete.contains(">Delete</a>"));
@@ -564,11 +588,14 @@ mod tests {
             100,
             &[],
             0,
-            ForumCommentsOrder::Forward,
-            true,
-            true,
-            true,
-            5,
+            RenderCommentsOptions {
+                order: ForumCommentsOrder::Forward,
+                can_post: true,
+                can_delete_posts: true,
+                hide_form: true,
+                max_nest_level: 5,
+                viewer_user_id: None,
+            },
         );
         assert!(with_delete.contains("deletePost("));
         assert!(with_delete.contains(">Delete</a>"));
