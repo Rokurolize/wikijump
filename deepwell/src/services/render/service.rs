@@ -78,15 +78,21 @@ use super::compat::{
     CompatCodeBlock, WikidotHtmlBlockEmission, mark_comment_wrapped_code_blocks,
     scan_compat_code_blocks,
 };
+use super::component_system::{
+    collect_external_component_targets, expand_wikitext_components,
+    wikitext_has_components,
+};
 use super::cross_site_files::{
     CrossSiteFileGate, CrossSiteImportedFiles,
     collect_cross_site_wdfiles_attachment_keys, cross_site_local_file_is_held,
     install_cross_site_file_gate,
 };
+use super::date_defaults::normalize_empty_date_blocks;
 use super::diagnostics::{
     CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace,
     StageGuard,
 };
+use super::footnote_refs::resolve_footnote_references;
 use super::forum_modules::resolve_typed_root_recent_threads_runtime_modules;
 use super::ftml_render::{
     FtmlRenderOutput, InnerPreparedRenderWikitext, ParsedFtmlRender,
@@ -150,6 +156,10 @@ use super::module_arguments::wikidot_module_argument;
 use super::next_previous_page::{
     ExpandNextPreviousPageModulesArgs, NextPreviousPageExpansion,
 };
+use super::page_context::{
+    PageContextSnapshot, resolve_page_variables_and_contexts,
+    wikitext_has_page_contexts_or_variables,
+};
 use super::pages::{ExpandPageIndexModulesArgs, expand_page_index_modules};
 use super::percent_encoding::percent_encode_path_segment;
 use super::render_budget::{
@@ -169,7 +179,12 @@ use super::runtime_modules::{
 };
 use super::site_utility_modules::resolve_typed_root_site_grid_runtime_modules;
 use super::structs::{RenderOutput, RenderPageOutput};
+use super::unified_conditionals::{
+    UnifiedConditionalContext, inspect_unified_if_dependencies,
+    resolve_unified_conditionals,
+};
 use super::url_arguments::UrlArguments;
+use super::url_data::expand_url_data_tokens;
 use super::wikidot_hosts::{
     direct_wdfiles_local_file_url, is_wikidot_www_host, local_file_host_site_slug,
     preferred_domain_host, preferred_domain_wikidot_slug,
@@ -1730,6 +1745,63 @@ impl RenderService {
                     &mut wikidot_compat_text,
                 );
             }
+            if wikitext_has_components(&wikitext) {
+                let external_targets = collect_external_component_targets(&wikitext);
+                let mut loaded_components = BTreeMap::new();
+                if let Some(site_id) = current_site_id {
+                    for slug in external_targets {
+                        if let Ok(Some(page)) =
+                            crate::services::PageService::get_optional(
+                                ctx,
+                                site_id,
+                                crate::types::Reference::Slug(Cow::Borrowed(&slug)),
+                            )
+                            .await
+                            && let Ok(batch) = crate::services::PageRevisionService::get_latest_title_and_wikitext_batch(
+                                ctx,
+                                site_id,
+                                &[page.page_id],
+                            )
+                            .await
+                            && let Some(Some((_, source))) = batch.get(&page.page_id)
+                        {
+                            loaded_components.insert(slug, source.clone());
+                        }
+                    }
+                }
+                expand_wikitext_components(&mut wikitext, &|target| {
+                    loaded_components.get(target).cloned()
+                });
+            }
+            expand_url_data_tokens(&mut wikitext, url);
+            let unified_if_deps = inspect_unified_if_dependencies(&wikitext);
+            if unified_if_deps.has_any {
+                let active_lock = if unified_if_deps.lock_state {
+                    match current_page_id {
+                        Some(page_id) => {
+                            crate::services::PageLockService::get_active_lock_for_page(
+                                ctx, page_id,
+                            )
+                            .await
+                            .or_raise(make_error)?
+                            .map(|lock| lock.lock_type)
+                        }
+                        None => None,
+                    }
+                } else {
+                    None
+                };
+                resolve_unified_conditionals(
+                    &mut wikitext,
+                    &UnifiedConditionalContext {
+                        page_info,
+                        active_lock,
+                        viewer_user_id,
+                        viewer_identity_is_actual,
+                        url,
+                    },
+                );
+            }
             neutralize_authored_markers(&mut wikitext);
             protect_authored_runtime_marker_literals(
                 &mut wikitext,
@@ -1797,6 +1869,69 @@ impl RenderService {
         wikitext = expanded_wikitext;
         included_pages.extend(list_pages_included_pages);
         include_budget.consume(list_pages_expanded_include_count);
+        if wikitext_has_page_contexts_or_variables(&wikitext) {
+            let root_snapshot = PageContextSnapshot::from_page_info(page_info);
+            let explicit_pages =
+                super::page_context::collect_explicit_context_pages(&wikitext);
+            let mut context_snapshots = BTreeMap::new();
+            if let Some(site_id) = current_site_id {
+                for slug in explicit_pages {
+                    if let Ok(Some(page)) = crate::services::PageService::get_optional(
+                        ctx,
+                        site_id,
+                        crate::types::Reference::Slug(Cow::Borrowed(&slug)),
+                    )
+                    .await
+                    {
+                        let title = crate::services::PageRevisionService::get_latest_title_and_wikitext_batch(
+                            ctx,
+                            site_id,
+                            &[page.page_id],
+                        )
+                        .await
+                        .ok()
+                        .and_then(|mut batch| batch.remove(&page.page_id).flatten())
+                        .map(|(title, _)| title)
+                        .unwrap_or_else(|| slug.clone());
+                        let score =
+                            crate::services::ScoreService::score(ctx, page.page_id)
+                                .await
+                                .unwrap_or(ftml::data::ScoreValue::Integer(0));
+                        let (category, name) = slug
+                            .split_once(':')
+                            .map_or(("_default", slug.as_str()), |(c, n)| (c, n));
+                        let rating = match score {
+                            ftml::data::ScoreValue::Integer(n) => n.to_string(),
+                            ftml::data::ScoreValue::Float(f) => format!("{f:.1}"),
+                        };
+                        context_snapshots.insert(
+                            slug.clone(),
+                            PageContextSnapshot {
+                                fullname: slug.clone(),
+                                name: name.to_owned(),
+                                category: category.to_owned(),
+                                title,
+                                alt_title: None,
+                                site: page_info.site.as_ref().to_owned(),
+                                tags: Vec::new(),
+                                rating,
+                                language: page_info.language.as_ref().to_owned(),
+                                parent_fullname: None,
+                                parent_title: None,
+                                created_by: None,
+                                comments: None,
+                                revisions: None,
+                            },
+                        );
+                    }
+                }
+            }
+            resolve_page_variables_and_contexts(
+                &mut wikitext,
+                &root_snapshot,
+                &|target| context_snapshots.get(target).cloned(),
+            );
+        }
         let theme_previewer_blank =
             !page_preview && super::runtime_modules::has_theme_previewer_blank(&wikitext);
         let theme_previewer_url = if page_preview {
@@ -2136,6 +2271,12 @@ impl RenderService {
             &mut expanded.wikidot_compat_html,
             std::mem::take(&mut expanded.runtime_css_insertions),
         );
+        resolve_footnote_references(
+            &mut expanded.wikitext,
+            settings.layout,
+            &mut expanded.wikidot_compat_html,
+        );
+        normalize_empty_date_blocks(&mut expanded.wikitext, settings.layout);
         timings.outer_protection_us = elapsed_micros(started);
 
         observer(CorpusReplayPreparationStage::FallbackCheck);

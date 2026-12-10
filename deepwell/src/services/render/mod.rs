@@ -25,13 +25,16 @@ mod categories;
 mod child_pages;
 mod compat;
 pub(crate) mod compiled_styles;
+pub mod component_system;
 pub mod component_usage;
 mod corpus;
 mod count_pages_recognition;
 mod cross_site_files;
+mod date_defaults;
 mod diagnostics;
 pub mod embed_settings;
 mod file_modules;
+mod footnote_refs;
 mod forum_comments;
 mod forum_front;
 mod forum_mini;
@@ -65,6 +68,7 @@ mod native_list_context;
 mod new_page_module;
 mod next_previous_page;
 mod overrides_module;
+pub mod page_context;
 mod page_graph;
 mod page_preview;
 mod page_tree;
@@ -92,7 +96,9 @@ mod sitemap;
 mod stored_body_eligibility;
 mod structs;
 pub(crate) mod transaction;
+mod unified_conditionals;
 mod url_arguments;
+mod url_data;
 mod user_directory;
 mod wikidot_hosts;
 mod wikidot_user_resources;
@@ -100,6 +106,10 @@ mod wikidot_user_resources;
 pub use self::ahead::{RenderAheadPromotion, RenderAheadSummary};
 pub(crate) use self::ahead::{RenderAheadService, RenderAheadSettings};
 pub(crate) use self::authorized_page_selector::AuthorizedPageSelector;
+pub use self::component_system::{
+    ComponentDefinition, ComponentParamSpec, ComponentParamType,
+    parse_component_definition,
+};
 pub use self::component_usage::{
     ComponentArgument, ComponentUsageInfo, extract_component_usage,
 };
@@ -130,6 +140,7 @@ pub(crate) use self::mail_form_module::{
 };
 pub use self::membership_actions::{MembershipActionKind, MembershipActionRegistry};
 pub(crate) use self::overrides_module::extract_metadata_override_modules;
+pub use self::page_context::PageContextSnapshot;
 pub use self::parser_settings::ParserBridgeSettings;
 pub(crate) use self::preview_module::extract_preview_module_metadata;
 pub use self::rate_actions::{

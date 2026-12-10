@@ -39,6 +39,10 @@ use super::runtime_modules::{
 };
 use super::service::RATEDPAGES_MODULE_REGEX;
 use super::site_utility_modules::wikitext_requires_site_utility_runtime_render;
+use super::unified_conditionals::inspect_unified_if_dependencies;
+use super::url_data::{
+    extract_url_data, extract_url_data_param, wikitext_reads_url_data,
+};
 use super::user_directory::wikitext_has_executable_members_module;
 use crate::services::page_query::OrderProperty;
 use regex::Regex;
@@ -124,10 +128,20 @@ pub struct UrlArguments<'a> {
 
     pub offset: Option<u32>,
 
+    pub data: Option<&'a str>,
+
     pub path_arguments: &'a [UrlArgumentPair],
 }
 
 impl<'a> UrlArguments<'a> {
+    pub fn data_value(self) -> Option<Cow<'a, str>> {
+        extract_url_data(self)
+    }
+
+    pub fn data_param(self, key: &str) -> Option<String> {
+        extract_url_data_param(self, key)
+    }
+
     pub(in crate::services::render) fn value_for_list_pages_argument(
         self,
         prefix: Option<&str>,
@@ -225,6 +239,8 @@ pub fn wikitext_reads_url_arguments(wikitext: &str) -> bool {
         || SEARCH_SITE_MODULE_REGEX.is_match(wikitext)
         || FORUM_RECENT_POSTS_MODULE_REGEX.is_match(wikitext)
         || MEMBERSHIP_EMAIL_INVITATION_MODULE_REGEX.is_match(wikitext)
+        || wikitext_reads_url_data(wikitext)
+        || inspect_unified_if_dependencies(wikitext).url_data
 }
 
 pub fn wikitext_has_visibility_sensitive_module(wikitext: &str) -> bool {
@@ -238,6 +254,7 @@ pub fn wikitext_has_visibility_sensitive_module(wikitext: &str) -> bool {
         || LEGACY_PLATFORM_DIRECTORY_MODULE_REGEX.is_match(wikitext)
         || ACTOR_SENSITIVE_SITE_CHANGES_MODULE_REGEX.is_match(wikitext)
         || wikitext_may_have_logged_out_module(wikitext)
+        || inspect_unified_if_dependencies(wikitext).viewer
 }
 
 pub fn wikitext_may_compose_visibility_sensitive_module(wikitext: &str) -> bool {
@@ -288,6 +305,8 @@ pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
         || PREVIOUS_PAGES_MODULE_REGEX.is_match(wikitext)
         || wikitext_has_random_list_pages_module(wikitext)
         || wikitext_has_executable_iflocked(wikitext)
+        || wikitext_reads_url_data(wikitext)
+        || inspect_unified_if_dependencies(wikitext).has_any
 }
 
 fn wikitext_has_supported_pages_by_tag_module(wikitext: &str) -> bool {
