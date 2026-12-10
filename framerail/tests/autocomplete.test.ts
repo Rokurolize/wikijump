@@ -5,7 +5,9 @@ import test from "node:test"
 import { compile } from "svelte/compiler"
 
 import {
+  buildAutocompleteEndpointUrl,
   createAutocompleteController,
+  createSiteAutocompleteFetcher,
   filterAndRankSuggestions,
   normalizeAutocompleteQuery,
   type AutocompleteSuggestion
@@ -92,4 +94,29 @@ test("Autocomplete.svelte compiles cleanly for SSR", async () => {
     generate: "server"
   })
   assert.ok(compiled.js.code.includes("wj-autocomplete"))
+})
+
+test("buildAutocompleteEndpointUrl and createSiteAutocompleteFetcher support pages, users, and members", async () => {
+  assert.equal(
+    buildAutocompleteEndpointUrl("members", "  alice  ", 15),
+    "/-/autocomplete?kind=members&q=alice&limit=15"
+  )
+
+  let requestedUrl = ""
+  const fakeFetch: typeof fetch = (async (input) => {
+    requestedUrl = String(input)
+    return new Response(
+      JSON.stringify({
+        query: "start",
+        kind: "pages",
+        suggestions: [{ value: "start", label: "Welcome", kind: "pages" }]
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    )
+  }) as typeof fetch
+
+  const fetcher = createSiteAutocompleteFetcher("pages", 10, fakeFetch)
+  const results = await fetcher("start", new AbortController().signal)
+  assert.equal(requestedUrl, "/-/autocomplete?kind=pages&q=start&limit=10")
+  assert.deepEqual(results, [{ value: "start", label: "Welcome", kind: "pages" }])
 })

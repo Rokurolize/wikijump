@@ -37,10 +37,12 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-static CSS_MODULE_OPEN_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?is)\[\[module\s+css(?:\s[^\]]*|\s*)\]\]").unwrap());
+static CSS_MODULE_OPEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)\[\[module\s+(?:css|scss)(?:\s[^\]]*|\s*)\]\]").unwrap()
+});
 static CSS_MODULE_OPEN_HEAD_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)^\[\[module\s+css(?P<head>(?:\s[^\]]*|\s*))\]\]$").unwrap()
+    Regex::new(r"(?is)^\[\[module\s+(?P<module>css|scss)(?P<head>(?:\s[^\]]*|\s*))\]\]$")
+        .unwrap()
 });
 static MODULE_CLOSE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)\[\[/module\]\]").unwrap());
@@ -312,7 +314,15 @@ pub(in crate::services::render) fn extract_css_modules(
             replacement_len: output.len() - replacement_start,
         });
         if !flags.disable {
-            styles.push(escape_css_module_body(body));
+            let compiled = if flags.scss {
+                match super::super::scss::compile_scss(body) {
+                    Ok(css) => css,
+                    Err(err) => format!("/* scss error: {} */\n{}", err.message, body),
+                }
+            } else {
+                body.to_owned()
+            };
+            styles.push(escape_css_module_body(&compiled));
         }
         cursor = close.end();
     }
@@ -413,6 +423,7 @@ impl CssModuleShow {
 struct CssModuleFlags {
     show: CssModuleShow,
     disable: bool,
+    scss: bool,
 }
 
 fn css_module_flags(open: &str) -> CssModuleFlags {
@@ -420,7 +431,12 @@ fn css_module_flags(open: &str) -> CssModuleFlags {
         return CssModuleFlags::default();
     };
     let head = captures.name("head").map_or("", |head| head.as_str());
-    let mut flags = CssModuleFlags::default();
+    let mut flags = CssModuleFlags {
+        scss: captures
+            .name("module")
+            .is_some_and(|m| m.as_str().eq_ignore_ascii_case("scss")),
+        ..CssModuleFlags::default()
+    };
     let mut cursor = 0;
     while cursor < head.len() {
         skip_css_module_whitespace(head, &mut cursor);
@@ -432,6 +448,9 @@ fn css_module_flags(open: &str) -> CssModuleFlags {
             match key {
                 "show" => flags.show = css_module_show_value(value),
                 "disable" => flags.disable = matches!(value, "true" | "yes"),
+                "lang" | "type" if value.eq_ignore_ascii_case("scss") => {
+                    flags.scss = true;
+                }
                 _ => {}
             }
             cursor = next;
@@ -493,7 +512,12 @@ fn css_module_exact_argument_at(
     head: &str,
     cursor: usize,
 ) -> Option<(&str, &str, usize)> {
-    for (key, prefix) in [("show", r#"show=""#), ("disable", r#"disable=""#)] {
+    for (key, prefix) in [
+        ("show", r#"show=""#),
+        ("disable", r#"disable=""#),
+        ("lang", r#"lang=""#),
+        ("type", r#"type=""#),
+    ] {
         let value_start = cursor.checked_add(prefix.len())?;
         if !head[cursor..].starts_with(prefix) {
             continue;
@@ -1217,6 +1241,48 @@ mod tests {
             assert_eq!(styles.len(), 1, "source: {source}");
             assert_eq!(edits.len(), 1, "source: {source}");
             assert_eq!(wikitext, "\n\nz", "source: {source}");
+        }
+    }
+
+    #[test]
+    fn scss_module_and_css_lang_scss_compile_to_css() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test"),
+            category: None,
+            site: Cow::Borrowed("test"),
+            title: Cow::Borrowed("Test"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        for source in [
+            "[[module scss]]\n$c: #901;\n.box { color: $c; &:hover { opacity: 0.8; } }\n[[/module]]\nbody",
+            "[[module css lang=\"scss\"]]\n$c: #901;\n.box { color: $c; &:hover { opacity: 0.8; } }\n[[/module]]\nbody",
+        ] {
+            let mut wikitext = source.to_owned();
+            let mut compat_html = CompatHtmlFragments::new(&wikitext);
+            let (styles, edits) = extract_css_modules(
+                &mut wikitext,
+                &page_info,
+                &settings,
+                &mut compat_html,
+            );
+            assert_eq!(styles.len(), 1, "source: {source}");
+            assert_eq!(edits.len(), 1, "source: {source}");
+            assert!(
+                styles[0].contains(".box {\n  color: #901;"),
+                "{}",
+                styles[0]
+            );
+            assert!(
+                styles[0].contains(".box:hover {\n  opacity: 0.8;"),
+                "{}",
+                styles[0]
+            );
+            assert_eq!(wikitext, "\nbody");
         }
     }
 }

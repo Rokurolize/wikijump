@@ -797,6 +797,15 @@ pub enum AuditEvent<'a> {
         user_id: i64,
         message_warrant_id: i64,
     },
+    TranslationSourceChanged {
+        user_id: Option<i64>,
+        source_site_id: i64,
+        source_page_id: i64,
+        target_site_id: i64,
+        target_page_id: i64,
+        source_revision_id: Option<i64>,
+        change_kind: &'a str,
+    },
     AuthorizationTokenCreate {
         user_id: i64,
         object_type: AuthorizedObject,
@@ -2882,6 +2891,27 @@ impl<'a> AuditEvent<'a> {
                 extra_string_1: None,
                 extra_string_2: None,
                 extra_number: None,
+            },
+            AuditEvent::TranslationSourceChanged {
+                user_id,
+                source_site_id,
+                source_page_id,
+                target_site_id,
+                target_page_id,
+                source_revision_id,
+                change_kind,
+            } => RawAuditEvent {
+                event_type: "translation.source_changed",
+                ip_address,
+                user_id,
+                site_id: Some(target_site_id),
+                page_id: Some(target_page_id),
+                extra_id_1: Some(source_site_id),
+                extra_id_2: Some(source_page_id),
+                extra_string_1: Some(Cow::Borrowed(change_kind)),
+                extra_string_2: None,
+                extra_number: source_revision_id
+                    .map(|rev| i32::try_from(rev).unwrap_or(i32::MAX)),
             },
             AuditEvent::AuthorizationTokenCreate {
                 user_id,

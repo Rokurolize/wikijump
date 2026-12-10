@@ -20,6 +20,7 @@
 
 mod ahead;
 mod authorized_page_selector;
+pub mod backend_date;
 mod backlinks;
 mod categories;
 mod child_pages;
@@ -97,6 +98,7 @@ mod replay;
 mod runtime;
 mod runtime_modules;
 mod runtime_page_queries;
+pub mod scss;
 mod search_feed;
 pub mod semantic_buttons;
 mod service;
@@ -113,6 +115,7 @@ mod unified_conditionals;
 mod url_arguments;
 mod url_data;
 mod user_directory;
+pub mod user_module_ids;
 pub mod whitespace_renderer;
 mod wikidot_hosts;
 mod wikidot_user_resources;
@@ -162,6 +165,10 @@ pub use self::ifcontext::{
 pub use self::include_mode::IncludeMode;
 pub use self::legacy_actions::{
     LegacyActionDescriptor, LegacyActionRegistry, LegacyBrowserAction,
+};
+pub use self::list_pages::user_vote::{
+    ListPagesUserVoteFilter, UserVoteComparison, format_list_pages_user_vote_placeholder,
+    parse_list_pages_user_vote_filter,
 };
 pub(crate) use self::literal_regions::LiteralRegionIndex;
 pub(crate) use self::mail_form_module::find_mail_form_definition;

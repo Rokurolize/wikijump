@@ -963,6 +963,34 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("site_username_rule_create", site_username_rule_create);
     register!("site_username_rule_delete", site_username_rule_delete);
 
+    // Translation links (#2925)
+    register!("translation_link", translation_link);
+    register!("translation_unlink", translation_unlink);
+    register!("translation_list_for_source", translation_list_for_source);
+    register!("translation_list_outdated", translation_list_outdated);
+    register!("translation_mark_synced", translation_mark_synced);
+
+    // Lifetime statistics (#2928)
+    register!("user_lifetime_stats_get", user_lifetime_stats_get);
+
+    // Backend date rendering (#2937)
+    register!("render_format_date", render_format_date);
+
+    // Tag declaration files (#2947)
+    register!("tag_declarations_parse", tag_declarations_parse);
+    register!("tag_declarations_validate", tag_declarations_validate);
+    register!(
+        "tag_declarations_expand_query",
+        tag_declarations_expand_query
+    );
+    register!(
+        "tag_declarations_generate_docs",
+        tag_declarations_generate_docs
+    );
+
+    // Role preview (#2948)
+    register!("role_preview_list_targets", role_preview_list_targets);
+
     // Moderation review
     register!("moderation_review_list", moderation_review_list);
     register!("moderation_review_get", moderation_review_get);

@@ -23,6 +23,7 @@
 pub enum AutocompleteKind {
     Pages,
     Users,
+    Members,
     Tags,
     Categories,
 }

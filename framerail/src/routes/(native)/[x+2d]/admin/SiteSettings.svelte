@@ -1,6 +1,8 @@
 <script lang="ts">
   import { refreshAll } from "$app/navigation"
   import { WIKIDOT_SITE_LANGUAGES } from "$lib/admin/wikidot-site-languages"
+  import { createSiteAutocompleteFetcher } from "$lib/autocomplete"
+  import Autocomplete from "$lib/component/Autocomplete.svelte"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { untrack } from "svelte"
   import { superForm } from "sveltekit-superforms"
@@ -8,6 +10,7 @@
   import type { PageProps } from "./$types"
 
   let { data }: { data: PageProps["data"] } = $props()
+  const pageAutocompleteFetcher = createSiteAutocompleteFetcher("pages", 10)
 
   const { form, enhance } = superForm(
     untrack(() => data.adminForm),
@@ -146,17 +149,13 @@
           <div class="control-group">
             <label class="control-label" for="sm-general-start">Default start page</label>
             <div class="controls">
-              <div class="autocomplete-container">
-                <input
-                  id="sm-general-start"
-                  name="default_page"
-                  class="autocomplete-input text"
-                  size="35"
-                  type="text"
-                  bind:value={$form.defaultPage}
-                />
-                <div id="sm-general-start-list" class="autocomplete-list"></div>
-              </div>
+              <Autocomplete
+                id="sm-general-start"
+                name="default_page"
+                placeholder="start"
+                fetcher={pageAutocompleteFetcher}
+                bind:value={$form.defaultPage}
+              />
               <div class="sub">
                 Which page will be displayed when people just type https://{$form.slug}.wikidot.com?
               </div>
@@ -168,17 +167,13 @@
               Welcome page for new members
             </label>
             <div class="controls">
-              <div class="autocomplete-container">
-                <input
-                  id="sm-general-welcome"
-                  name="welcome_page"
-                  class="autocomplete-input text"
-                  size="35"
-                  type="text"
-                  bind:value={$form.welcomePage}
-                />
-                <div id="sm-general-welcome-list" class="autocomplete-list"></div>
-              </div>
+              <Autocomplete
+                id="sm-general-welcome"
+                name="welcome_page"
+                placeholder="welcome"
+                fetcher={pageAutocompleteFetcher}
+                bind:value={$form.welcomePage}
+              />
             </div>
           </div>
         </div>

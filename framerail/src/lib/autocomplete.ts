@@ -1,4 +1,4 @@
-export type AutocompleteKind = "pages" | "users" | "tags" | "categories"
+export type AutocompleteKind = "pages" | "users" | "members" | "tags" | "categories"
 
 export interface AutocompleteSuggestion {
   value: string
@@ -140,4 +140,44 @@ export function createAutocompleteController(
   }
 
   return { request, cancel }
+}
+
+export function buildAutocompleteEndpointUrl(
+  kind: AutocompleteKind,
+  query: string,
+  limit = 10
+): string {
+  const params = new URLSearchParams({
+    kind,
+    q: normalizeAutocompleteQuery(query),
+    limit: String(Math.max(1, Math.min(50, limit)))
+  })
+  return `/-/autocomplete?${params.toString()}`
+}
+
+export function createSiteAutocompleteFetcher(
+  kind: AutocompleteKind,
+  limit = 10,
+  fetchImpl: typeof fetch = fetch
+): AutocompleteFetcher {
+  return async (
+    query: string,
+    signal: AbortSignal
+  ): Promise<AutocompleteSuggestion[]> => {
+    const normalized = normalizeAutocompleteQuery(query)
+    if (!normalized) return []
+    const response = await fetchImpl(
+      buildAutocompleteEndpointUrl(kind, normalized, limit),
+      {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal
+      }
+    )
+    if (!response.ok) {
+      throw new Error(`Autocomplete request failed (${response.status})`)
+    }
+    const payload = (await response.json()) as Partial<AutocompleteResponse>
+    return Array.isArray(payload.suggestions) ? payload.suggestions : []
+  }
 }
