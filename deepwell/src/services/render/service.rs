@@ -95,6 +95,7 @@ use super::ftml_render::{
 };
 use super::ftml_user_info::UserInfoSnapshot;
 use super::generator::COMPILED_GENERATOR;
+use super::iflocked::{resolve_iflocked_blocks, wikitext_has_executable_iflocked};
 use super::iftags::{
     drop_cross_closed_mox_collapsible, enclosed_iftags_ranges,
     exhibit_cross_closed_code_div_openers, mark_wikidot_generated_iftags_specs,
@@ -1710,6 +1711,24 @@ impl RenderService {
                 page_info,
                 &mut wikidot_compat_text,
             );
+            if wikitext_has_executable_iflocked(&wikitext) {
+                let active_lock = match current_page_id {
+                    Some(page_id) => {
+                        crate::services::PageLockService::get_active_lock_for_page(
+                            ctx, page_id,
+                        )
+                        .await
+                        .or_raise(make_error)?
+                        .map(|lock| lock.lock_type)
+                    }
+                    None => None,
+                };
+                resolve_iflocked_blocks(
+                    &mut wikitext,
+                    active_lock,
+                    &mut wikidot_compat_text,
+                );
+            }
             neutralize_authored_markers(&mut wikitext);
             protect_authored_runtime_marker_literals(
                 &mut wikitext,
@@ -1854,6 +1873,17 @@ impl RenderService {
                 viewer_user_id,
                 page_preview,
                 &mut runtime_module_expansion_state,
+            )
+            .await
+            .or_raise(make_error)?;
+            wikitext = Self::expand_page_graph_modules(
+                ctx,
+                wikitext,
+                settings,
+                current_site_id,
+                current_page_id,
+                page_preview,
+                runtime_module_expansion_state.compat_html,
             )
             .await
             .or_raise(make_error)?;

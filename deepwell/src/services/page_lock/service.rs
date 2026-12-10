@@ -37,7 +37,9 @@ use crate::services::permission::{
 };
 use crate::services::relation::GetPageAttributions;
 use crate::services::{PageHoldService, PageService, RelationService};
-use crate::types::{Action, PageLockType, Permission, Reference, Resource};
+use crate::types::{
+    Action, PageId, PageLockType, Permission, Reference, RerenderDepth, Resource,
+};
 use crate::utils::now;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
@@ -107,10 +109,10 @@ impl PageLockService {
             )
         };
 
-        let page_id = PageService::get(ctx, site_id, page_ref.borrow())
+        let page = PageService::get(ctx, site_id, page_ref.borrow())
             .await
-            .or_raise(make_error)?
-            .page_id;
+            .or_raise(make_error)?;
+        let page_id = page.page_id;
 
         txn.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -200,6 +202,9 @@ impl PageLockService {
         .await
         .or_raise(make_error)?;
 
+        ctx.defer_rerender_page(PageId::from_page_model(&page), RerenderDepth::default())
+            .or_raise(make_error)?;
+
         Ok(new_lock)
     }
 
@@ -219,10 +224,10 @@ impl PageLockService {
             )
         };
 
-        let page_id = PageService::get(ctx, site_id, page_ref.borrow())
+        let page = PageService::get(ctx, site_id, page_ref.borrow())
             .await
-            .or_raise(make_error)?
-            .page_id;
+            .or_raise(make_error)?;
+        let page_id = page.page_id;
 
         PageHoldService::require_not_held(ctx, page_id)
             .await
@@ -267,6 +272,9 @@ impl PageLockService {
         )
         .await
         .or_raise(make_error)?;
+
+        ctx.defer_rerender_page(PageId::from_page_model(&page), RerenderDepth::default())
+            .or_raise(make_error)?;
 
         Ok(Some(removed_lock))
     }

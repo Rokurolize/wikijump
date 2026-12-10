@@ -22,6 +22,7 @@ mod missing_files;
 mod resolver;
 mod service;
 mod structs;
+mod usage_warnings;
 
 pub use self::missing_files::extract_local_file_references;
 pub(crate) use self::resolver::PageExistenceSnapshot;
@@ -32,4 +33,11 @@ pub use self::structs::{
     GetLinksToMissing, GetLinksToMissingOutput, GetLinksToOutput, GetMissingFilesFrom,
     GetMissingFilesFromOutput, GetMissingFilesTo, GetMissingFilesToOutput,
     GetSiteMissingFiles, GetSiteMissingFilesOutput,
+};
+pub use self::usage_warnings::{
+    DEFAULT_AUTO_LOCK_DESCENDANT_THRESHOLD, DEFAULT_COMPONENT_BANNER_THRESHOLD,
+    DEFAULT_EDIT_INCLUSION_THRESHOLD, DEFAULT_MOVE_DELETE_INCLUSION_THRESHOLD,
+    GetPageUsageWarnings, PageUsageAction, PageUsageAssessment, PageUsageMetrics,
+    PageUsageWarning, PageUsageWarningKind, PageUsageWarningThresholds,
+    evaluate_page_usage_warnings, is_component_or_template_slug,
 };

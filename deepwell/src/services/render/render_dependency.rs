@@ -26,6 +26,7 @@ use regex::Regex;
 use super::compat::preparation::css_module_arguments_have_conditional_show;
 use super::count_pages_recognition::recognize_count_pages_modules;
 use super::count_pages_recognition::wikitext_has_executable_count_pages_module;
+use super::iflocked::wikitext_has_executable_iflocked;
 use super::include_resolution::wikitext_has_executable_include;
 use super::list_pages::wikitext_has_executable_list_pages_module;
 use super::literal_regions::LiteralRegionIndex;
@@ -77,6 +78,7 @@ const MODULE_QUERY_NAMES: &[&str] = &[
     "ratedpages",
     "childpages",
     "pagetree",
+    "pagegraph",
     "nextpage",
     "previouspage",
     "orphanedpages",
@@ -141,6 +143,9 @@ pub fn classify_anonymous_render_dependencies(source: &str) -> RenderDependencyC
 
 fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClasses {
     let mut classes = RenderDependencyClasses::revision_local();
+    if wikitext_has_executable_iflocked(source) {
+        classes.insert(RenderDependencyClass::PageMetadataDependent);
+    }
     if wikitext_has_executable_members_module(source) {
         classes.insert(RenderDependencyClass::QueryDependent);
     }
@@ -338,6 +343,7 @@ mod tests {
     fn first_revision_rerender_covers_current_page_query_modules() {
         for source in [
             "[[module PageTree showRoot=\"true\" depth=\"1\"]]",
+            "[[module PageGraph depth=\"2\" direction=\"both\"]]",
             "[[module PreviousPage]]\n%%linked_title%%\n[[/module]]",
             "[[module NextPage by=\"title\"]]\n%%linked_title%%\n[[/module]]",
             "[[module Categories]]",
@@ -402,6 +408,7 @@ mod tests {
         for source in [
             "[[module CSS show=\"iftags:+alpha\"]]\n.x { color: red; }\n[[/module]]",
             "[[module CSS show=\"ifcategory:fragment -hidden\"]]\n.x { color: red; }\n[[/module]]",
+            "[[iflocked]]Locked banner[[/iflocked]]",
         ] {
             let classes = classify_render_dependencies(source);
             assert!(

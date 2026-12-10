@@ -25,7 +25,8 @@ use crate::services::link::{
     GetLinksExternalToOutput, GetLinksFrom, GetLinksFromOutput, GetLinksTo,
     GetLinksToMissing, GetLinksToMissingOutput, GetLinksToOutput, GetMissingFilesFrom,
     GetMissingFilesFromOutput, GetMissingFilesTo, GetMissingFilesToOutput,
-    GetSiteMissingFiles, GetSiteMissingFilesOutput,
+    GetPageUsageWarnings, GetSiteMissingFiles, GetSiteMissingFilesOutput,
+    PageUsageAssessment,
 };
 use crate::services::permission::PermissionService;
 use crate::services::render::RenderService;
@@ -311,4 +312,31 @@ pub async fn site_missing_files_get(
         .files
         .retain(|row| viewable.contains(&row.from_page_id));
     Ok(output)
+}
+
+pub async fn page_usage_warnings_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageUsageAssessment> {
+    let GetPageUsageWarnings {
+        site_id,
+        page: reference,
+        thresholds,
+        actions,
+    } = parse!(params, Page);
+
+    let make_error = || Error::new("failed to get page usage warnings", ErrorType::Page);
+
+    let page = viewable_subject_page(ctx, site_id, reference).await?;
+
+    LinkService::get_page_usage_warnings(
+        ctx,
+        site_id,
+        page.page_id,
+        &page.slug,
+        thresholds.unwrap_or_default(),
+        actions.as_deref(),
+    )
+    .await
+    .or_raise(make_error)
 }
