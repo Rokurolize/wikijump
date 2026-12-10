@@ -1,0 +1,13 @@
+.sigma-esque-container a.wj-link-external:not(.no-external-icon):not(:has(> img))::after {
+  display: inline-block;
+  width: 0.75em;
+  height: 0.75em;
+  margin-inline-start: 0.2em;
+  vertical-align: baseline;
+  content: "";
+  background-color: currentColor;
+  mask-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMiAxMiI+PHBhdGggZmlsbD0iYmxhY2siIGQ9Ik03IDFoNHY0SDkuNzVWMy4xM0w1LjY5IDcuMTlsLS44OC0uODhMOC44NyAyLjI1SDdWMXpNMiAzaDN2MS4yNUgzLjI1djQuNWg0LjVWN0g5djNIMlYzeiIvPjwvc3ZnPg==");
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}

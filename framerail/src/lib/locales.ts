@@ -1,6 +1,11 @@
 import { parse } from "accept-language-parser"
 
 export const FALLBACK_LOCALE = "en"
+export const DEFAULT_ECHO_LOCALE = "default"
+
+export const isDefaultEchoLocale = (locale: string | null | undefined): boolean => {
+  return locale?.trim().toLowerCase() === DEFAULT_ECHO_LOCALE
+}
 
 export const MAX_LOCALE_PREFERENCES = 16
 export const MAX_LOCALE_LENGTH = 64
