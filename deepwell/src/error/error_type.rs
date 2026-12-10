@@ -301,6 +301,7 @@ pub enum ErrorType {
     UserBlockRelation,
     UserBotOwnerRelation,
     UserFollowRelation,
+    UserCustodianRelation,
     SiteBanRelation,
     SiteMemberRelation,
     SiteUserRelation,
@@ -558,6 +559,7 @@ impl ErrorType {
             ErrorType::UserBlockRelation => 6010,
             ErrorType::UserBotOwnerRelation => 6011,
             ErrorType::UserFollowRelation => 6012,
+            ErrorType::UserCustodianRelation => 6013,
 
             ErrorType::SiteBanRelation => 6020,
             ErrorType::SiteMemberRelation => 6021,
@@ -872,6 +874,9 @@ impl ErrorType {
                 "Failed to act on a bot user's ownership information"
             }
             ErrorType::UserFollowRelation => "Failed to act on a user follow",
+            ErrorType::UserCustodianRelation => {
+                "Failed to act on a user custodian relation"
+            }
 
             ErrorType::SiteBanRelation => "Failed to act on a site ban",
             ErrorType::SiteMemberRelation => "Failed to act on a site membership",
@@ -1326,6 +1331,7 @@ mod tests {
             (ErrorType::UserBlockRelation, 6010),
             (ErrorType::UserBotOwnerRelation, 6011),
             (ErrorType::UserFollowRelation, 6012),
+            (ErrorType::UserCustodianRelation, 6013),
             (ErrorType::SiteBanRelation, 6020),
             (ErrorType::SiteMemberRelation, 6021),
             (ErrorType::SiteUserRelation, 6022),

@@ -27,7 +27,7 @@ use crate::services::authentication::{
 use crate::services::authorization_token::AuthorizationTokenService;
 use crate::services::mfa::{
     MultiFactorConfigure, MultiFactorDisable, MultiFactorResetOutput,
-    MultiFactorSetupOutput,
+    MultiFactorSetupOutput, UserMfaCompliance,
 };
 use crate::services::session::{
     CreateSession, GetOtherSessions, GetOtherSessionsOutput, InvalidateOtherSessions,
@@ -291,6 +291,38 @@ pub async fn auth_mfa_reset_recovery(
     MfaService::reset_recovery_codes(ctx, &user, ip_address)
         .await
         .or_raise(make_error)
+}
+
+#[derive(Deserialize, Debug, Clone)]
+struct MfaComplianceInput {
+    user_id: i64,
+    #[serde(default)]
+    site_id: Option<i64>,
+}
+
+pub async fn auth_mfa_compliance(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<UserMfaCompliance> {
+    let input: MfaComplianceInput = parse!(params, UserMfa);
+    let actor = ctx.request().user_id.ok_or_else(|| {
+        Error::new(
+            "checking MFA compliance requires authentication",
+            ErrorType::NotAuthenticated,
+        )
+    })?;
+    if actor != input.user_id && actor != crate::constants::ADMIN_USER_ID {
+        bail!(Error::new(
+            "user does not have permission to inspect MFA compliance for another user",
+            ErrorType::PermissionDenied,
+        ));
+    }
+    let user = UserService::get_real(ctx, crate::types::Reference::Id(input.user_id))
+        .await
+        .or_raise(|| {
+            Error::new("failed to load user for MFA compliance", ErrorType::UserMfa)
+        })?;
+    MfaService::user_mfa_compliance(ctx, &user, input.site_id).await
 }
 
 pub async fn auth_token_issue(

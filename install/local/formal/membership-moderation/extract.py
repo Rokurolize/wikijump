@@ -69,7 +69,9 @@ def membership_constants(facts: list[str]) -> dict[str, bool]:
     )
     facts.append(f"create member {MEMBER}:{start} ban_blocks_create={blocks}")
 
-    ban_start, ban = text(BAN, "pub async fn create_site_ban(")
+    ban_entry_start, ban_entry = text(BAN, "pub async fn create_site_ban(")
+    require(BAN, ban_entry_start, ban_entry, "create_site_ban_without_propagation(")
+    ban_start, ban = text(BAN, "pub(crate) async fn create_site_ban_without_propagation(")
     require(BAN, ban_start, ban, "create_site_ban_inner(")
     guard = "banned_until >= now().date()"
     if "remove_site_member(" in ban and not before(ban, guard, "remove_site_member("):

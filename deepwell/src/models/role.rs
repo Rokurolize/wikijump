@@ -13,6 +13,7 @@ pub struct Model {
     pub description: String,
     pub from_wikidot: bool,
     pub is_virtual: bool,
+    pub require_mfa: bool,
     pub parent_role_id: Option<i64>,
     pub revision: i64,
     #[serde(with = "time::serde::rfc3339")]

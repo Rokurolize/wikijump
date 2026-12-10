@@ -104,6 +104,34 @@ pub struct SiteBanBatchResult {
     pub results: Vec<SiteBanBatchTargetResult>,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+pub struct RemoveSiteBanBatch {
+    pub site_id: i64,
+    pub user_ids: Vec<i64>,
+    pub removed_by: i64,
+    pub reason: String,
+}
+
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SiteBanRemoveBatchOutcome {
+    Removed,
+    NotBanned,
+    Invalid,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteBanRemoveBatchTargetResult {
+    pub user_id: i64,
+    pub outcome: SiteBanRemoveBatchOutcome,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteBanRemoveBatchResult {
+    pub site_id: i64,
+    pub results: Vec<SiteBanRemoveBatchTargetResult>,
+}
+
 impl_relation! {
     name => SiteBan,
     dest => site_id: Site,
@@ -236,6 +264,71 @@ impl RelationService {
         Ok(SiteBanBatchResult { site_id, results })
     }
 
+    pub async fn remove_site_ban_batch(
+        ctx: &ServiceContext<'_>,
+        RemoveSiteBanBatch {
+            site_id,
+            user_ids,
+            removed_by,
+            reason,
+        }: RemoveSiteBanBatch,
+        ip_address: IpAddr,
+    ) -> Result<SiteBanRemoveBatchResult> {
+        Self::validate_site_ban_batch_user_ids(&user_ids)?;
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to remove batch bans from site ID {} as removed by ID {}",
+                    site_id, removed_by,
+                ),
+                ErrorType::SiteBanRelation,
+            )
+        };
+        let mut results = Vec::with_capacity(user_ids.len());
+
+        for user_id in user_ids {
+            if user_id == 0 {
+                results.push(SiteBanRemoveBatchTargetResult {
+                    user_id,
+                    outcome: SiteBanRemoveBatchOutcome::Invalid,
+                });
+                continue;
+            }
+
+            let existing =
+                Self::get_optional_site_ban(ctx, GetSiteBan { site_id, user_id })
+                    .await
+                    .or_raise(make_error)?;
+            if existing.is_none() {
+                results.push(SiteBanRemoveBatchTargetResult {
+                    user_id,
+                    outcome: SiteBanRemoveBatchOutcome::NotBanned,
+                });
+                continue;
+            }
+
+            Self::remove_site_ban(
+                ctx,
+                RemoveSiteBan {
+                    site_id,
+                    user_id,
+                    removed_by,
+                },
+                ip_address,
+                &reason,
+            )
+            .await
+            .or_raise(make_error)?;
+            results.push(SiteBanRemoveBatchTargetResult {
+                user_id,
+                outcome: SiteBanRemoveBatchOutcome::Removed,
+            });
+        }
+
+        Ok(SiteBanRemoveBatchResult { site_id, results })
+    }
+
     pub async fn active_site_ban_exists(
         ctx: &ServiceContext<'_>,
         body: GetSiteBan,
@@ -267,6 +360,27 @@ impl RelationService {
     }
 
     pub async fn create_site_ban(
+        ctx: &ServiceContext<'_>,
+        input: CreateSiteBan,
+        ip_address: IpAddr,
+    ) -> Result<()> {
+        let site_id = input.site_id;
+        let user_id = input.user_id;
+        let metadata = input.metadata.clone();
+        Self::create_site_ban_without_propagation(ctx, input, ip_address).await?;
+        if metadata
+            .banned_until
+            .is_none_or(|banned_until| banned_until >= now().date())
+        {
+            Self::propagate_mirrored_site_ban(
+                ctx, site_id, user_id, &metadata, ip_address,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn create_site_ban_without_propagation(
         ctx: &ServiceContext<'_>,
         CreateSiteBan {
             site_id,
@@ -473,6 +587,22 @@ impl RelationService {
 
     pub async fn remove_site_ban(
         ctx: &ServiceContext<'_>,
+        input: RemoveSiteBan,
+        ip_address: IpAddr,
+        reason: &str,
+    ) -> Result<RelationModel> {
+        let site_id = input.site_id;
+        let user_id = input.user_id;
+        let relation =
+            Self::remove_site_ban_without_propagation(ctx, input, ip_address, reason)
+                .await?;
+        Self::propagate_mirrored_site_unban(ctx, site_id, user_id, ip_address, reason)
+            .await?;
+        Ok(relation)
+    }
+
+    pub(crate) async fn remove_site_ban_without_propagation(
+        ctx: &ServiceContext<'_>,
         RemoveSiteBan {
             site_id,
             user_id,
@@ -664,5 +794,44 @@ impl RelationService {
 
         debug!("{lifted} expired site bans were lifted");
         Ok(lifted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_site_ban_batch_user_ids_checks_bounds_and_duplicates() {
+        assert!(RelationService::validate_site_ban_batch_user_ids(&[1, 2, 3]).is_ok());
+        assert!(RelationService::validate_site_ban_batch_user_ids(&[]).is_err());
+        assert!(RelationService::validate_site_ban_batch_user_ids(&[1, 1]).is_err());
+        let too_many: Vec<i64> = (1..=(SITE_BAN_BATCH_MAX_TARGETS as i64 + 1)).collect();
+        assert!(RelationService::validate_site_ban_batch_user_ids(&too_many).is_err());
+    }
+
+    #[test]
+    fn remove_site_ban_batch_outcome_serializes_snake_case() {
+        let res = SiteBanRemoveBatchResult {
+            site_id: 4,
+            results: vec![
+                SiteBanRemoveBatchTargetResult {
+                    user_id: 10,
+                    outcome: SiteBanRemoveBatchOutcome::Removed,
+                },
+                SiteBanRemoveBatchTargetResult {
+                    user_id: 11,
+                    outcome: SiteBanRemoveBatchOutcome::NotBanned,
+                },
+                SiteBanRemoveBatchTargetResult {
+                    user_id: 0,
+                    outcome: SiteBanRemoveBatchOutcome::Invalid,
+                },
+            ],
+        };
+        let json = serde_json::to_value(&res).unwrap();
+        assert_eq!(json["results"][0]["outcome"], "removed");
+        assert_eq!(json["results"][1]["outcome"], "not_banned");
+        assert_eq!(json["results"][2]["outcome"], "invalid");
     }
 }

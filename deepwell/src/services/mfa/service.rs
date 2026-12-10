@@ -19,21 +19,43 @@
  */
 
 use super::structs::{
-    MultiFactorResetOutput, MultiFactorSetupOutput, RecoveryCodes, generate_totp_secret,
+    MfaRequiredRole, MultiFactorResetOutput, MultiFactorSetupOutput, RecoveryCodes,
+    UserMfaCompliance, generate_totp_secret,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::models::role::{self, Entity as Role};
 use crate::models::user::Model as UserModel;
+use crate::models::user_role;
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService, UpdateMfaOperation};
 use crate::services::{AuthenticationAttemptService, PasswordService, UserService};
 use crate::types::UserType;
 use data_encoding::BASE32_NOPAD;
 use rust_otp::{Algorithm as TotpAlgorithm, TOTP};
-use sea_orm::ActiveValue;
+use sea_orm::{
+    ActiveValue, ColumnTrait, Condition, EntityTrait, JoinType, QueryFilter, QuerySelect,
+    RelationTrait,
+};
 use std::net::IpAddr;
 use std::time::SystemTime;
 
 const TOTP_ALGORITHM: TotpAlgorithm = TotpAlgorithm::SHA256;
+
+pub fn evaluate_mfa_compliance(
+    user_id: i64,
+    mfa_enabled: bool,
+    required_by_roles: Vec<MfaRequiredRole>,
+) -> UserMfaCompliance {
+    let mfa_required = !required_by_roles.is_empty();
+    let compliant = !mfa_required || mfa_enabled;
+    UserMfaCompliance {
+        user_id,
+        mfa_enabled,
+        mfa_required,
+        compliant,
+        required_by_roles,
+    }
+}
 
 #[derive(Debug)]
 pub struct MfaService;
@@ -189,6 +211,61 @@ impl MfaService {
         })
     }
 
+    pub async fn roles_requiring_mfa_for_user(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        site_id: Option<i64>,
+    ) -> Result<Vec<MfaRequiredRole>> {
+        let make_error = || {
+            Error::new(
+                format!("failed to check MFA-requiring roles for user ID {user_id}"),
+                ErrorType::UserMfa,
+            )
+        };
+        let now = crate::utils::now();
+        let roles = Role::find()
+            .join(JoinType::InnerJoin, role::Relation::UserRole.def())
+            .filter(
+                Condition::all()
+                    .add(role::Column::RequireMfa.eq(true))
+                    .add(role::Column::DeletedAt.is_null())
+                    .add(user_role::Column::UserId.eq(user_id))
+                    .add(user_role::Column::DeletedAt.is_null())
+                    .add(
+                        Condition::any()
+                            .add(user_role::Column::ExpiresAt.is_null())
+                            .add(user_role::Column::ExpiresAt.gt(now)),
+                    )
+                    .add_option(site_id.map(|sid| role::Column::SiteId.eq(sid))),
+            )
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+
+        Ok(roles
+            .into_iter()
+            .map(|r| MfaRequiredRole {
+                site_id: r.site_id,
+                role_id: r.role_id,
+                role_name: r.name,
+            })
+            .collect())
+    }
+
+    pub async fn user_mfa_compliance(
+        ctx: &ServiceContext<'_>,
+        user: &UserModel,
+        site_id: Option<i64>,
+    ) -> Result<UserMfaCompliance> {
+        let required_roles =
+            Self::roles_requiring_mfa_for_user(ctx, user.user_id, site_id).await?;
+        Ok(evaluate_mfa_compliance(
+            user.user_id,
+            user.multi_factor_secret.is_some(),
+            required_roles,
+        ))
+    }
+
     pub async fn disable(
         ctx: &ServiceContext<'_>,
         user: &UserModel,
@@ -204,6 +281,22 @@ impl MfaService {
                 ErrorType::UserMfa,
             )
         };
+
+        let required_roles =
+            Self::roles_requiring_mfa_for_user(ctx, user.user_id, None).await?;
+        if !required_roles.is_empty() {
+            let role_names: Vec<&str> = required_roles
+                .iter()
+                .map(|r| r.role_name.as_str())
+                .collect();
+            bail!(Error::new(
+                format!(
+                    "cannot disable MFA while holding MFA-required role(s): {}",
+                    role_names.join(", "),
+                ),
+                ErrorType::PermissionDenied,
+            ));
+        }
 
         PasswordService::verify_no_sleep(ctx, password, &user.password).await?;
 
@@ -548,5 +641,28 @@ mod tests {
             u64::MAX,
             1,
         ));
+    }
+
+    #[test]
+    fn evaluate_mfa_compliance_flags_missing_mfa_when_required_by_role() {
+        let role = MfaRequiredRole {
+            site_id: 1,
+            role_id: 5,
+            role_name: str!("admin"),
+        };
+        let non_compliant = evaluate_mfa_compliance(42, false, vec![role.clone()]);
+        assert!(non_compliant.mfa_required);
+        assert!(!non_compliant.mfa_enabled);
+        assert!(!non_compliant.compliant);
+        assert_eq!(non_compliant.required_by_roles, vec![role.clone()]);
+
+        let compliant = evaluate_mfa_compliance(42, true, vec![role]);
+        assert!(compliant.mfa_required);
+        assert!(compliant.mfa_enabled);
+        assert!(compliant.compliant);
+
+        let optional = evaluate_mfa_compliance(42, false, vec![]);
+        assert!(!optional.mfa_required);
+        assert!(optional.compliant);
     }
 }

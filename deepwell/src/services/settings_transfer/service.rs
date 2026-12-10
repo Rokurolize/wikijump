@@ -1515,6 +1515,7 @@ ON CONFLICT (site_id, email) DO UPDATE SET
                         expected_role_revision: existing.revision,
                         name: Maybe::Unset,
                         description: Maybe::Unset,
+                        require_mfa: Maybe::Unset,
                         updating_user_id: actor_user_id,
                         ip_address,
                     };

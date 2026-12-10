@@ -38,13 +38,17 @@ pub enum SystemRole {
 
 mod service;
 mod structs;
+mod sync;
 mod validation;
 
 pub use self::service::RoleService;
 pub use self::structs::{
     CreateRoleInput, DeleteRoleInput, GetRoleInput, GetRolePermissionsInput,
     GetUserRolesInput, GrantUserRoleInput, InternalCreateRoleInput,
-    InternalReparentRoleInput, ListSiteRolesInput, ReparentRoleInput,
-    RevokeUserRoleInput, UpdateRoleInput, UpdateRolePermissionsInput,
+    InternalReparentRoleInput, ListSiteRolesInput, RemoveSiteStaffSync,
+    RemoveSiteStaffSyncOutput, ReparentRoleInput, RevokeUserRoleInput, SetSiteStaffSync,
+    SiteStaffSyncConfig, SiteStaffSyncOutput, SiteStaffSyncSummary, UpdateRoleInput,
+    UpdateRolePermissionsInput,
 };
+pub use self::sync::{has_sync_cycle, validate_staff_sync_link};
 pub use self::validation::{is_reserved_role_name, normalize_role_name_for_reservation};

@@ -26,6 +26,8 @@ pub struct CreateRoleInput {
     pub site_id: i64,
     pub name: String,
     pub description: Option<String>,
+    #[serde(default)]
+    pub require_mfa: bool,
     pub parent_role_id: i64,
     pub creating_user_id: i64,
     pub ip_address: IpAddr,
@@ -55,6 +57,8 @@ pub struct UpdateRoleInput {
     pub expected_role_revision: i64,
     pub name: Maybe<String>,
     pub description: Maybe<String>,
+    #[serde(default)]
+    pub require_mfa: Maybe<bool>,
     pub updating_user_id: i64,
     pub ip_address: IpAddr,
 }
@@ -135,4 +139,93 @@ pub struct GetRolePermissionsInput<'a> {
     pub role_reference: Reference<'a>,
     #[serde(default)]
     pub human_readable_categories: bool,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SetSiteStaffSync {
+    pub target_site_id: i64,
+    pub source_site_id: i64,
+    pub actor_user_id: i64,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct RemoveSiteStaffSync {
+    pub target_site_id: i64,
+    pub actor_user_id: i64,
+    #[serde(default = "default_keep_synced_roles")]
+    pub keep_synced_roles: bool,
+    pub ip_address: IpAddr,
+}
+
+const fn default_keep_synced_roles() -> bool {
+    true
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteStaffSyncConfig {
+    pub target_site_id: i64,
+    pub source_site_id: i64,
+    pub created_by: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Serialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct SiteStaffSyncSummary {
+    pub target_site_id: i64,
+    pub source_site_id: i64,
+    pub roles_created: usize,
+    pub roles_updated: usize,
+    pub permissions_synced: usize,
+    pub assignments_granted: usize,
+    pub assignments_revoked: usize,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteStaffSyncOutput {
+    pub config: SiteStaffSyncConfig,
+    pub summary: SiteStaffSyncSummary,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct RemoveSiteStaffSyncOutput {
+    pub target_site_id: i64,
+    pub source_site_id: i64,
+    pub keep_synced_roles: bool,
+    pub assignments_revoked: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_and_update_role_inputs_default_require_mfa_compatibly() {
+        let create: CreateRoleInput = serde_json::from_str(
+            r#"{"site_id":1,"name":"mod","description":null,"parent_role_id":2,"creating_user_id":3,"ip_address":"127.0.0.1"}"#,
+        )
+        .unwrap();
+        assert!(!create.require_mfa);
+
+        let create_mfa: CreateRoleInput = serde_json::from_str(
+            r#"{"site_id":1,"name":"admin","description":null,"require_mfa":true,"parent_role_id":2,"creating_user_id":3,"ip_address":"127.0.0.1"}"#,
+        )
+        .unwrap();
+        assert!(create_mfa.require_mfa);
+
+        let update_unset: UpdateRoleInput = serde_json::from_str(
+            r#"{"site_id":1,"role_id":5,"expected_role_revision":1,"name":"mod","description":"desc","updating_user_id":3,"ip_address":"127.0.0.1"}"#,
+        )
+        .unwrap();
+        assert_eq!(update_unset.require_mfa, Maybe::Unset);
+
+        let update_set: UpdateRoleInput = serde_json::from_str(
+            r#"{"site_id":1,"role_id":5,"expected_role_revision":1,"name":"mod","description":"desc","require_mfa":true,"updating_user_id":3,"ip_address":"127.0.0.1"}"#,
+        )
+        .unwrap();
+        assert_eq!(update_set.require_mfa, Maybe::Set(true));
+    }
 }

@@ -167,6 +167,52 @@ pub enum AuditEvent<'a> {
         user_id: i64,
         deleting_user_id: i64,
     },
+    UserAnonymize {
+        user_id: i64,
+        actor_user_id: i64,
+        account_deleted: bool,
+        reason: &'a str,
+    },
+    PagesAnonymize {
+        site_id: i64,
+        actor_user_id: i64,
+        target_user_id: Option<i64>,
+        page_count: i64,
+        reason: &'a str,
+    },
+    UserConvertMemorial {
+        user_id: i64,
+        actor_user_id: i64,
+    },
+    SiteBanSyncSet {
+        target_site_id: i64,
+        source_site_id: i64,
+        actor_user_id: i64,
+    },
+    SiteBanSyncRemove {
+        target_site_id: i64,
+        source_site_id: i64,
+        actor_user_id: i64,
+        keep_mirrored_bans: bool,
+    },
+    SiteStaffSyncSet {
+        target_site_id: i64,
+        source_site_id: i64,
+        actor_user_id: i64,
+    },
+    SiteStaffSyncRemove {
+        target_site_id: i64,
+        source_site_id: i64,
+        actor_user_id: i64,
+        keep_synced_roles: bool,
+    },
+    RegistrationSpikeFlag {
+        user_id: i64,
+        review_item_id: i64,
+        recent_count: i64,
+        baseline_average: f64,
+        threshold: f64,
+    },
     SiteCreate {
         site_id: i64,
         user_id: Option<i64>,
@@ -754,6 +800,154 @@ impl<'a> AuditEvent<'a> {
                 extra_string_1: None,
                 extra_string_2: None,
                 extra_number: None,
+            },
+            AuditEvent::UserAnonymize {
+                user_id,
+                actor_user_id,
+                account_deleted,
+                reason,
+            } => RawAuditEvent {
+                event_type: "user.anonymize",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(user_id),
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(reason)),
+                extra_string_2: Some(Cow::Borrowed(if account_deleted {
+                    "deleted"
+                } else {
+                    "retained"
+                })),
+                extra_number: None,
+            },
+            AuditEvent::PagesAnonymize {
+                site_id,
+                actor_user_id,
+                target_user_id,
+                page_count,
+                reason,
+            } => RawAuditEvent {
+                event_type: "page.anonymize_batch",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: Some(site_id),
+                page_id: None,
+                extra_id_1: target_user_id,
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(reason)),
+                extra_string_2: None,
+                extra_number: i32::try_from(page_count).ok(),
+            },
+            AuditEvent::UserConvertMemorial {
+                user_id,
+                actor_user_id,
+            } => RawAuditEvent {
+                event_type: "user.convert_memorial",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(user_id),
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::SiteBanSyncSet {
+                target_site_id,
+                source_site_id,
+                actor_user_id,
+            } => RawAuditEvent {
+                event_type: "site_ban_sync.set",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: Some(target_site_id),
+                page_id: None,
+                extra_id_1: Some(source_site_id),
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::SiteBanSyncRemove {
+                target_site_id,
+                source_site_id,
+                actor_user_id,
+                keep_mirrored_bans,
+            } => RawAuditEvent {
+                event_type: "site_ban_sync.remove",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: Some(target_site_id),
+                page_id: None,
+                extra_id_1: Some(source_site_id),
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(if keep_mirrored_bans {
+                    "keep"
+                } else {
+                    "remove"
+                })),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::SiteStaffSyncSet {
+                target_site_id,
+                source_site_id,
+                actor_user_id,
+            } => RawAuditEvent {
+                event_type: "site_staff_sync.set",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: Some(target_site_id),
+                page_id: None,
+                extra_id_1: Some(source_site_id),
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::SiteStaffSyncRemove {
+                target_site_id,
+                source_site_id,
+                actor_user_id,
+                keep_synced_roles,
+            } => RawAuditEvent {
+                event_type: "site_staff_sync.remove",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: Some(target_site_id),
+                page_id: None,
+                extra_id_1: Some(source_site_id),
+                extra_id_2: None,
+                extra_string_1: Some(Cow::Borrowed(if keep_synced_roles {
+                    "keep"
+                } else {
+                    "remove"
+                })),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::RegistrationSpikeFlag {
+                user_id,
+                review_item_id,
+                recent_count,
+                baseline_average,
+                threshold,
+            } => RawAuditEvent {
+                event_type: "registration.spike_flag",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(review_item_id),
+                extra_id_2: Some(recent_count),
+                extra_string_1: Some(Cow::Owned(format!(
+                    "baseline={baseline_average:.2};threshold={threshold:.2}"
+                ))),
+                extra_string_2: None,
+                extra_number: i32::try_from(recent_count).ok(),
             },
             AuditEvent::SiteCreate { site_id, user_id } => RawAuditEvent {
                 event_type: "site.create",
@@ -3442,5 +3636,87 @@ mod tests {
         assert_eq!(raw.extra_string_1.as_deref(), Some("wikidot"));
         assert_eq!(raw.extra_string_2, None);
         assert_eq!(raw.extra_number, None);
+    }
+
+    #[test]
+    fn safety_auth_sweep_audit_events_extract_expected_fields() {
+        let raw = extract(AuditEvent::UserAnonymize {
+            user_id: 42,
+            actor_user_id: -1,
+            account_deleted: true,
+            reason: "gdpr request",
+        });
+        assert_event_type(&raw, "user.anonymize");
+        assert_eq!(raw.user_id, Some(-1));
+        assert_eq!(raw.extra_id_1, Some(42));
+        assert_eq!(raw.extra_string_1.as_deref(), Some("gdpr request"));
+        assert_eq!(raw.extra_string_2.as_deref(), Some("deleted"));
+
+        let raw = extract(AuditEvent::PagesAnonymize {
+            site_id: 7,
+            actor_user_id: 3,
+            target_user_id: Some(42),
+            page_count: 5,
+            reason: "author request",
+        });
+        assert_event_type(&raw, "page.anonymize_batch");
+        assert_eq!(raw.site_id, Some(7));
+        assert_eq!(raw.extra_id_1, Some(42));
+        assert_eq!(raw.extra_number, Some(5));
+
+        let raw = extract(AuditEvent::UserConvertMemorial {
+            user_id: 42,
+            actor_user_id: -1,
+        });
+        assert_event_type(&raw, "user.convert_memorial");
+        assert_eq!(raw.extra_id_1, Some(42));
+
+        let raw = extract(AuditEvent::SiteBanSyncSet {
+            target_site_id: 2,
+            source_site_id: 1,
+            actor_user_id: 3,
+        });
+        assert_event_type(&raw, "site_ban_sync.set");
+        assert_eq!(raw.site_id, Some(2));
+        assert_eq!(raw.extra_id_1, Some(1));
+
+        let raw = extract(AuditEvent::SiteBanSyncRemove {
+            target_site_id: 2,
+            source_site_id: 1,
+            actor_user_id: 3,
+            keep_mirrored_bans: false,
+        });
+        assert_event_type(&raw, "site_ban_sync.remove");
+        assert_eq!(raw.extra_string_1.as_deref(), Some("remove"));
+
+        let raw = extract(AuditEvent::SiteStaffSyncSet {
+            target_site_id: 2,
+            source_site_id: 1,
+            actor_user_id: 3,
+        });
+        assert_event_type(&raw, "site_staff_sync.set");
+        assert_eq!(raw.site_id, Some(2));
+        assert_eq!(raw.extra_id_1, Some(1));
+
+        let raw = extract(AuditEvent::SiteStaffSyncRemove {
+            target_site_id: 2,
+            source_site_id: 1,
+            actor_user_id: 3,
+            keep_synced_roles: true,
+        });
+        assert_event_type(&raw, "site_staff_sync.remove");
+        assert_eq!(raw.extra_string_1.as_deref(), Some("keep"));
+
+        let raw = extract(AuditEvent::RegistrationSpikeFlag {
+            user_id: 99,
+            review_item_id: 100,
+            recent_count: 35,
+            baseline_average: 4.5,
+            threshold: 13.5,
+        });
+        assert_event_type(&raw, "registration.spike_flag");
+        assert_eq!(raw.user_id, Some(99));
+        assert_eq!(raw.extra_id_1, Some(100));
+        assert_eq!(raw.extra_id_2, Some(35));
     }
 }

@@ -24,6 +24,9 @@ use crate::services::platform_settings::{
     IssueRegistrationPasscode, IssuedRegistrationPasscode, PlatformSettingsService,
     PlatformSettingsSnapshot, RegistrationPasscodeSummary,
 };
+use crate::services::registration_spike::{
+    RegistrationSpikeConfig, RegistrationSpikeService,
+};
 use crate::types::Maybe;
 use std::net::IpAddr;
 
@@ -148,4 +151,27 @@ pub async fn registration_passcode_revoke(
         input.ip_address,
     )
     .await
+}
+
+pub async fn registration_spike_config_get(
+    ctx: &ServiceContext<'_>,
+    _params: Params<'static>,
+) -> Result<RegistrationSpikeConfig> {
+    let _ = MutationAuthorization::require_platform_staff(
+        ctx,
+        "view registration spike detection configuration",
+    )?;
+    RegistrationSpikeService::get_config(ctx).await
+}
+
+pub async fn registration_spike_config_set(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<RegistrationSpikeConfig> {
+    let actor_user_id = MutationAuthorization::require_platform_staff(
+        ctx,
+        "update registration spike detection configuration",
+    )?;
+    let config: RegistrationSpikeConfig = parse!(params, ModerationReview);
+    RegistrationSpikeService::set_config(ctx, config, actor_user_id).await
 }
