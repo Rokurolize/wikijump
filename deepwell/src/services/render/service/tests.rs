@@ -4167,6 +4167,8 @@ fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteModel {
         mailto_enabled: true,
         forum_signatures_enabled: true,
         block_cross_site_includes: false,
+        enable_legacy_includes: true,
+        allow_ad_hoc_tags: true,
         membership_by_password: false,
         membership_password_hash: None,
         membership_application_passcode: None,

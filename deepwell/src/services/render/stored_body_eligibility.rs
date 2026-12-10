@@ -28,6 +28,7 @@ use super::metacomponent::{
     select_root_metacomponent_documentation,
 };
 use super::module_arguments::wikidot_module_arguments;
+use super::parser_settings::ParserBridgeSettings;
 use super::runtime::alternate_source_fullnames;
 use super::service::{
     CollectingIncluder, MAX_INCLUDE_EXPANSION_DEPTH, RenderService,
@@ -146,10 +147,12 @@ impl RenderService {
         ctx: &ServiceContext<'_>,
         input: StoredBodyEligibilityInput<'_>,
     ) -> Result<bool> {
-        let page_settings = WikitextSettings::from_mode(WikitextMode::Page, input.layout);
-        if !page_settings.enable_page_syntax {
+        let parser_settings =
+            ParserBridgeSettings::for_site(WikitextMode::Page, input.layout, input.site);
+        if !parser_settings.should_expand_legacy_includes() {
             return Ok(true);
         }
+        let page_settings = parser_settings.wikitext;
 
         let Some(root_includes) = collect_includes_from_source(
             input.wikitext,

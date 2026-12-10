@@ -60,6 +60,8 @@ pub struct Model {
     pub mailto_enabled: bool,
     pub forum_signatures_enabled: bool,
     pub block_cross_site_includes: bool,
+    pub enable_legacy_includes: bool,
+    pub allow_ad_hoc_tags: bool,
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,

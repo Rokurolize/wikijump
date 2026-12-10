@@ -64,6 +64,7 @@ mod page_preview;
 mod page_tree;
 mod pages;
 mod pages_by_tag;
+pub mod parser_settings;
 mod percent_encoding;
 mod preview_module;
 mod rate_actions;
@@ -117,6 +118,7 @@ pub(crate) use self::mail_form_module::{
 };
 pub use self::membership_actions::{MembershipActionKind, MembershipActionRegistry};
 pub(crate) use self::overrides_module::extract_metadata_override_modules;
+pub use self::parser_settings::ParserBridgeSettings;
 pub(crate) use self::preview_module::extract_preview_module_metadata;
 pub use self::rate_actions::{
     RateActionRegistry, RateBrowserAction, RateBrowserActionRegistry,

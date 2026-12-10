@@ -1486,6 +1486,8 @@ mod tests {
             mailto_enabled: true,
             forum_signatures_enabled: true,
             block_cross_site_includes: false,
+            enable_legacy_includes: true,
+            allow_ad_hoc_tags: true,
             membership_by_password: by_password,
             membership_password_hash: None,
             membership_application_passcode: None,

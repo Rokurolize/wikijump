@@ -269,6 +269,8 @@ impl SiteCloneService {
         site.mailto_enabled = Set(source.mailto_enabled);
         site.forum_signatures_enabled = Set(source.forum_signatures_enabled);
         site.block_cross_site_includes = Set(source.block_cross_site_includes);
+        site.enable_legacy_includes = Set(source.enable_legacy_includes);
+        site.allow_ad_hoc_tags = Set(source.allow_ad_hoc_tags);
         site.membership_password_hash = Set(source.membership_password_hash);
         site.membership_application_passcode =
             Set(source.membership_application_passcode);

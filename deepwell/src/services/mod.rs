@@ -87,6 +87,7 @@ pub mod settings;
 pub mod settings_transfer;
 pub mod site;
 pub mod slug_rule;
+pub mod tag;
 pub mod text;
 pub mod text_block;
 pub mod user;
@@ -162,6 +163,7 @@ pub use self::site::{
     CloneSite, CloneSiteOutput, SiteBackupService, SiteCloneService, SiteService,
 };
 pub use self::slug_rule::SlugRuleService;
+pub use self::tag::TagService;
 pub use self::text::TextService;
 pub use self::text_block::TextBlockService;
 pub use self::user::UserService;

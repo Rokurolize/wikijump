@@ -374,6 +374,8 @@ impl SiteService {
             mailto_enabled: Set(true),
             forum_signatures_enabled: Set(true),
             block_cross_site_includes: Set(false),
+            enable_legacy_includes: Set(true),
+            allow_ad_hoc_tags: Set(true),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -839,6 +841,15 @@ impl SiteService {
                     Maybe::Set(site.block_cross_site_includes);
                 changed_fields.block_cross_site_includes = Maybe::Set(value);
             }
+            if let Maybe::Set(value) = input.enable_legacy_includes {
+                previous_fields.enable_legacy_includes =
+                    Maybe::Set(site.enable_legacy_includes);
+                changed_fields.enable_legacy_includes = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = input.allow_ad_hoc_tags {
+                previous_fields.allow_ad_hoc_tags = Maybe::Set(site.allow_ad_hoc_tags);
+                changed_fields.allow_ad_hoc_tags = Maybe::Set(value);
+            }
 
             if let Maybe::Set(value) = input.mailto_enabled {
                 previous_fields.mailto_enabled = Maybe::Set(site.mailto_enabled);
@@ -1041,6 +1052,12 @@ impl SiteService {
         }
         if let Maybe::Set(block_cross_site_includes) = input.block_cross_site_includes {
             model.block_cross_site_includes = Set(block_cross_site_includes);
+        }
+        if let Maybe::Set(enable_legacy_includes) = input.enable_legacy_includes {
+            model.enable_legacy_includes = Set(enable_legacy_includes);
+        }
+        if let Maybe::Set(allow_ad_hoc_tags) = input.allow_ad_hoc_tags {
+            model.allow_ad_hoc_tags = Set(allow_ad_hoc_tags);
         }
 
         if let Maybe::Set(mailto_enabled) = input.mailto_enabled {
