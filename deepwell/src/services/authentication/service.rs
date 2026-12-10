@@ -277,6 +277,14 @@ impl AuthenticationService {
             None => Ok(UserAuthInfo::invalid()),
         }
     }
+
+    pub async fn resolve_user_id_for_login_history(
+        ctx: &ServiceContext<'_>,
+        name_or_email: &str,
+    ) -> Result<Option<i64>> {
+        let auth = Self::get_user_auth(ctx, name_or_email).await?;
+        Ok(auth.valid.then_some(auth.user_id))
+    }
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ pub use super::forum_post_revision::Entity as ForumPostRevision;
 pub use super::forum_thread::Entity as ForumThread;
 pub use super::forum_thread_lock::Entity as ForumThreadLock;
 pub use super::known_user::Entity as KnownUser;
+pub use super::login_history::Entity as LoginHistory;
 pub use super::message::Entity as Message;
 pub use super::message_draft::Entity as MessageDraft;
 pub use super::message_recipient::Entity as MessageRecipient;

@@ -74,12 +74,17 @@ def membership_constants(facts: list[str]) -> dict[str, bool]:
     ban_start, ban = text(BAN, "pub(crate) async fn create_site_ban_without_propagation(")
     require(BAN, ban_start, ban, "create_site_ban_inner(")
     guard = "banned_until >= now().date()"
-    if "remove_site_member(" in ban and not before(ban, guard, "remove_site_member("):
+    remove_member_call = (
+        "remove_site_member_with_kind("
+        if "remove_site_member_with_kind(" in ban
+        else "remove_site_member("
+    )
+    if remove_member_call in ban and not before(ban, guard, remove_member_call):
         raise ModelDrift(f"{BAN}:{ban_start}: membership clear left the active-ban branch")
     if "revoke_role_from_user(" in ban and not before(ban, guard, "revoke_role_from_user("):
         raise ModelDrift(f"{BAN}:{ban_start}: role revoke left the active-ban branch")
-    clears_member = before(ban, "remove_site_member(", "create_site_ban_inner(") and before(
-        ban, guard, "remove_site_member("
+    clears_member = before(ban, remove_member_call, "create_site_ban_inner(") and before(
+        ban, guard, remove_member_call
     )
     clears_roles = before(ban, "revoke_role_from_user(", "create_site_ban_inner(") and before(
         ban, guard, "revoke_role_from_user("
@@ -105,7 +110,9 @@ def membership_constants(facts: list[str]) -> dict[str, bool]:
     grant_requires = before(grant, "site_member_exists(", ".insert(txn)")
     facts.append(f"grant role {ROLE}:{grant_start} blocked_by_ban={grant_blocked} requires_member={grant_requires}")
 
-    remove_start, remove = text(MEMBER, "pub async fn remove_site_member(")
+    remove_entry_start, remove_entry = text(MEMBER, "pub async fn remove_site_member(")
+    require(MEMBER, remove_entry_start, remove_entry, "remove_site_member_with_kind(")
+    remove_start, remove = text(MEMBER, "pub async fn remove_site_member_with_kind(")
     require(MEMBER, remove_start, remove, "remove_site_member_inner(")
     remove_clears = "revoke_role_from_user(" in remove
     facts.append(f"remove member {MEMBER}:{remove_start} clears_roles={remove_clears}")

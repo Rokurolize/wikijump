@@ -43,6 +43,6 @@ pub use self::structs::{
     GetAdminView, GetAdminViewOutput, GetArticleViewCacheMetadataOutput,
     GetArticleViewOutput, GetPageRedirectStatus, GetPageView, GetPageViewOutput,
     GetPreloadView, GetPreloadViewOutput, GetUserView, GetUserViewOutput,
-    PageRedirectKind, PageRedirectStatusOutput, PageRoute, PageTemplateSummary, ViewType,
-    ViewerLicenseKind,
+    PageRedirectKind, PageRedirectStatusOutput, PageRoute, PageTemplateSummary,
+    UserSiteBanView, UserSiteMembershipView, ViewType, ViewerLicenseKind,
 };

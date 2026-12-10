@@ -20,6 +20,7 @@ pub mod forum_post_revision;
 pub mod forum_thread;
 pub mod forum_thread_lock;
 pub mod known_user;
+pub mod login_history;
 pub mod message;
 pub mod message_draft;
 pub mod message_recipient;

@@ -285,6 +285,14 @@ pub async fn wikidot_claim_challenge_start(
 ) -> Result<IssuedWikidotClaimToken> {
     let input: StartWikidotClaimChallengeInput = parse!(params, User);
     check_registration_rate_limit(ctx, &input.ip_address.to_string()).await?;
+    if !PlatformSettingsService::effective_allow_wikidot_db_import(ctx).await? {
+        ctx.commit_expected_authentication_rejection();
+        return Err(Error::new(
+            "importing Wikidot users from the database is disabled on this instance",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
     WikidotClaimService::start_challenge(
         ctx,
         input.wikidot_user_id,
@@ -300,6 +308,14 @@ pub async fn wikidot_claim_challenge_verify(
 ) -> Result<WikidotProofKind> {
     let input: VerifyWikidotClaimChallengeInput = parse!(params, User);
     check_registration_rate_limit(ctx, &input.ip_address.to_string()).await?;
+    if !PlatformSettingsService::effective_allow_wikidot_db_import(ctx).await? {
+        ctx.commit_expected_authentication_rejection();
+        return Err(Error::new(
+            "importing Wikidot users from the database is disabled on this instance",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
     let verifier = WikidotProfileChallengeVerifier::default();
     WikidotClaimService::verify_challenge(ctx, &input.token, &verifier).await
 }
@@ -311,6 +327,14 @@ pub async fn user_self_activate_from_wikidot(
     info!("Self-service activating a Wikijump user from a Wikidot user record");
     let input: SelfActivateFromWikidotInput = parse!(params, User);
     check_registration_rate_limit(ctx, &input.ip_address.to_string()).await?;
+    if !PlatformSettingsService::effective_allow_wikidot_db_import(ctx).await? {
+        ctx.commit_expected_authentication_rejection();
+        return Err(Error::new(
+            "importing Wikidot users from the database is disabled on this instance",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
 
     let redeemed = WikidotClaimService::redeem(ctx, &input.claim_token).await?;
     let user = UserService::activate_from_wikidot(

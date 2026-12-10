@@ -9,6 +9,11 @@ export interface PlatformSettingsSnapshot {
   active_passcode_count: number
   registration_challenge_required_override: boolean | null
   effective_registration_challenge_required: boolean
+  allow_wikidot_db_import_override: boolean | null
+  effective_allow_wikidot_db_import: boolean
+  allow_wikidot_live_import_override: boolean | null
+  effective_allow_wikidot_live_import: boolean
+  wikidot_live_import_cutoff: string | null
 }
 
 export interface RegistrationPasscodeSummary {
@@ -48,10 +53,16 @@ export async function platformSettingUpdate(
   {
     allowRegistration,
     registrationChallengeRequired,
+    allowWikidotDbImport,
+    allowWikidotLiveImport,
+    wikidotLiveImportCutoff,
     ipAddress
   }: {
     allowRegistration?: boolean | null
     registrationChallengeRequired?: boolean | null
+    allowWikidotDbImport?: boolean | null
+    allowWikidotLiveImport?: boolean | null
+    wikidotLiveImportCutoff?: string | null
     ipAddress: string
   },
   requestContext: RequestContext
@@ -64,6 +75,15 @@ export async function platformSettingUpdate(
         : {}),
       ...(registrationChallengeRequired !== undefined
         ? { registration_challenge_required: registrationChallengeRequired }
+        : {}),
+      ...(allowWikidotDbImport !== undefined
+        ? { allow_wikidot_db_import: allowWikidotDbImport }
+        : {}),
+      ...(allowWikidotLiveImport !== undefined
+        ? { allow_wikidot_live_import: allowWikidotLiveImport }
+        : {}),
+      ...(wikidotLiveImportCutoff !== undefined
+        ? { wikidot_live_import_cutoff: wikidotLiveImportCutoff }
         : {}),
       ip_address: ipAddress
     },

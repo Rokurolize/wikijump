@@ -14,10 +14,30 @@ import type { RequestContext } from "../request-context"
 
 export type UserViewUser = UserModel | WikidotUserModel
 
+export interface UserSiteMembershipView {
+  site_id: number
+  site_slug: string
+  site_name: string
+  accepted: { cause: string; user_id?: number }
+  joined_at: string
+}
+
+export interface UserSiteBanView {
+  site_id: number
+  site_slug: string
+  site_name: string
+  banned_at: string
+  banned_until: Nullable<string>
+  duration_days: Nullable<number>
+  public_reason: string
+}
+
 export interface UserViewFound {
   type: "user_found"
   data: {
     user: UserViewUser
+    sites?: UserSiteMembershipView[]
+    site_bans?: UserSiteBanView[]
   }
 }
 export interface UserViewMissing {

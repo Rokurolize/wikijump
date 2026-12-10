@@ -5,7 +5,11 @@ import { authGetSession } from "$lib/server/auth/get-session"
 import { getFileByHash } from "$lib/server/deepwell/file"
 import { translate } from "$lib/server/deepwell/translate"
 import { userEdit, userView } from "$lib/server/deepwell/user"
-import type { UserViewResult } from "$lib/server/deepwell/user"
+import type {
+  UserSiteBanView,
+  UserSiteMembershipView,
+  UserViewResult
+} from "$lib/server/deepwell/user"
 import {
   failForActionError,
   failForMissingSession,
@@ -36,6 +40,8 @@ import type { Cookies, RequestEvent } from "@sveltejs/kit"
 
 type UserPageData = {
   user?: Partial<UserModel & { avatar: string }>
+  sites?: UserSiteMembershipView[]
+  siteBans?: UserSiteBanView[]
   voteHistory?: UserVoteHistoryPage
   view: string
   internationalization: TranslatedKeys
@@ -110,6 +116,8 @@ export async function loadUser(
 
   const viewData: {
     user?: Partial<UserModel & { avatar: string }>
+    sites?: UserSiteMembershipView[]
+    siteBans?: UserSiteBanView[]
     voteHistory?: UserVoteHistoryPage
   } = {}
 
@@ -133,6 +141,8 @@ export async function loadUser(
 
     const user = response.data.user
     viewData.user = sanitizeUserData(user, isViewingAnotherUser)
+    viewData.sites = response.data.sites ?? []
+    viewData.siteBans = response.data.site_bans ?? []
 
     if (user.avatar_s3_hash !== null) {
       const avatar = await getFileByHash(new Uint8Array(user.avatar_s3_hash))

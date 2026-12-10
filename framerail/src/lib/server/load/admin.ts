@@ -2731,11 +2731,42 @@ export async function platformSettingUpdateAction({
   const registrationChallengeRequired =
     challengeMode === "required" ? true : challengeMode === "disabled" ? false : null
 
+  const dbImportMode = formData.get("allowWikidotDbImportMode")
+  const allowWikidotDbImport =
+    dbImportMode === null
+      ? undefined
+      : String(dbImportMode) === "allowed"
+        ? true
+        : String(dbImportMode) === "denied"
+          ? false
+          : null
+
+  const liveImportMode = formData.get("allowWikidotLiveImportMode")
+  const allowWikidotLiveImport =
+    liveImportMode === null
+      ? undefined
+      : String(liveImportMode) === "allowed"
+        ? true
+        : String(liveImportMode) === "denied"
+          ? false
+          : null
+
+  const rawCutoff = formData.get("wikidotLiveImportCutoff")
+  const wikidotLiveImportCutoff =
+    rawCutoff === null
+      ? undefined
+      : String(rawCutoff).trim() === ""
+        ? null
+        : String(rawCutoff).trim()
+
   try {
     const settings = await platformSettingUpdate(
       {
         allowRegistration,
         registrationChallengeRequired,
+        allowWikidotDbImport,
+        allowWikidotLiveImport,
+        wikidotLiveImportCutoff,
         ipAddress: getClientAddress()
       },
       {

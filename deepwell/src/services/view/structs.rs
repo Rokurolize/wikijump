@@ -230,10 +230,45 @@ pub struct GetUserView<'a> {
     pub locales: Vec<String>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct UserSiteMembershipView {
+    pub site_id: i64,
+    pub site_slug: String,
+    pub site_name: String,
+    pub accepted: crate::services::relation::SiteMemberAccepted,
+    #[serde(with = "time::serde::rfc3339")]
+    pub joined_at: OffsetDateTime,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct UserSiteBanView {
+    pub site_id: i64,
+    pub site_slug: String,
+    pub site_name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub banned_at: OffsetDateTime,
+    pub banned_until: Option<time::Date>,
+    pub duration_days: Option<i64>,
+    pub public_reason: String,
+}
+
+pub fn compute_ban_duration_days(
+    banned_at: OffsetDateTime,
+    banned_until: Option<time::Date>,
+) -> Option<i64> {
+    banned_until.map(|until| (until - banned_at.date()).whole_days().max(0))
+}
+
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "snake_case", tag = "type", content = "data")]
 pub enum GetUserViewOutput {
-    UserFound { user: Box<UserOutput> },
+    UserFound {
+        user: Box<UserOutput>,
+        #[serde(default)]
+        sites: Vec<UserSiteMembershipView>,
+        #[serde(default)]
+        site_bans: Vec<UserSiteBanView>,
+    },
     UserMissing,
 }
 
@@ -359,7 +394,7 @@ mod reserved_route_tests {
 
 #[cfg(test)]
 mod user_session_tests {
-    use super::UserSession;
+    use super::{UserSession, UserSiteBanView, compute_ban_duration_days};
     use crate::models::session::Model as SessionModel;
     use crate::models::user::Model as WikijumpUserModel;
     use crate::services::user::{User, UserOutput};
@@ -470,5 +505,42 @@ mod user_session_tests {
                 "user session leaked {forbidden}: {json}",
             );
         }
+    }
+
+    #[test]
+    fn compute_ban_duration_days_handles_permanent_and_temporary_bans() {
+        let banned_at = time::macros::datetime!(2026-12-10 10:00:00 UTC);
+        assert_eq!(compute_ban_duration_days(banned_at, None), None);
+        assert_eq!(
+            compute_ban_duration_days(
+                banned_at,
+                Some(time::macros::date!(2026 - 12 - 24))
+            ),
+            Some(14),
+        );
+        assert_eq!(
+            compute_ban_duration_days(
+                banned_at,
+                Some(time::macros::date!(2026 - 12 - 09))
+            ),
+            Some(0),
+        );
+    }
+
+    #[test]
+    fn user_site_ban_view_exposes_only_public_reason_and_duration() {
+        let ban = UserSiteBanView {
+            site_id: 5,
+            site_slug: str!("scp-wiki"),
+            site_name: str!("SCP Foundation"),
+            banned_at: time::macros::datetime!(2026-12-10 10:00:00 UTC),
+            banned_until: Some(time::macros::date!(2026 - 12 - 17)),
+            duration_days: Some(7),
+            public_reason: str!("Spamming forum threads"),
+        };
+        let value = serde_json::to_value(&ban).expect("serialize ban view");
+        assert_eq!(value["duration_days"], 7);
+        assert_eq!(value["public_reason"], "Spamming forum threads");
+        assert!(value.get("private_reason").is_none());
     }
 }

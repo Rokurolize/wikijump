@@ -24,12 +24,12 @@ use crate::services::DomainService;
 use crate::services::email::{EmailService, InvitationEmail};
 use crate::services::membership::{
     AcceptMembershipEmailInvitation, CreateMembershipEmailInvitation,
-    ListMembershipApplications, ListSiteMembers, MembershipApplicationOutcome,
-    MembershipApplicationStatus, MembershipApplicationView,
+    GetMembershipHistory, ListMembershipApplications, ListSiteMembers,
+    MembershipApplicationOutcome, MembershipApplicationStatus, MembershipApplicationView,
     MembershipEmailInvitationCreation, MembershipEmailInvitationListView,
-    MembershipEmailInvitationOutcome, MembershipJoinOutcome, MembershipPasswordOutcome,
-    MembershipService, ReviewMembershipApplication, SiteMemberListView,
-    SubmitMembershipApplication, SubmitMembershipPassword,
+    MembershipEmailInvitationOutcome, MembershipHistoryView, MembershipJoinOutcome,
+    MembershipPasswordOutcome, MembershipService, ReviewMembershipApplication,
+    SiteMemberListView, SubmitMembershipApplication, SubmitMembershipPassword,
 };
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::relation::{CreateSiteMember, GetSiteMember, RemoveSiteMember};
@@ -268,6 +268,15 @@ pub async fn membership_list(
     let input: ListSiteMembers = parse!(params, SiteMembership);
     require_role_assign_permission(ctx, input.site_id).await?;
     MembershipService::list_members(ctx, input).await
+}
+
+pub async fn membership_history(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MembershipHistoryView> {
+    let input: GetMembershipHistory = parse!(params, SiteMembership);
+    MembershipService::get_user_membership_history(ctx, input.user_id, input.site_id)
+        .await
 }
 
 pub async fn membership_get(

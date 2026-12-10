@@ -236,6 +236,8 @@ struct UserSection {
     default_name_changes: u8,
     maximum_name_changes: u8,
     refill_name_change_days: u64,
+    #[serde(default)]
+    name_change_cooldown_days: Option<u64>,
     minimum_name_bytes: usize,
     minimum_name_chars: usize,
     #[serde(default = "default_true")]
@@ -518,6 +520,7 @@ impl ConfigFile {
                     default_name_changes,
                     maximum_name_changes,
                     refill_name_change_days,
+                    name_change_cooldown_days,
                     minimum_name_bytes,
                     minimum_name_chars,
                     allow_registration,
@@ -723,6 +726,11 @@ impl ConfigFile {
                     refill_name_change_days * 24 * 60 * 60,
                 ))
             },
+            name_change_cooldown: match name_change_cooldown_days {
+                Some(0) => None,
+                Some(days) => Some(StdDuration::from_secs(days * 24 * 60 * 60)),
+                None => Some(StdDuration::from_secs(60 * 24 * 60 * 60)),
+            },
             minimum_name_bytes,
             minimum_name_chars,
             allow_registration,
@@ -902,6 +910,7 @@ mod tests {
                 default_name_changes: 2,
                 maximum_name_changes: 5,
                 refill_name_change_days: 7,
+                name_change_cooldown_days: Some(60),
                 minimum_name_bytes: 4,
                 minimum_name_chars: 2,
                 allow_registration: true,
@@ -1046,6 +1055,10 @@ mod tests {
         assert_eq!(
             config.refill_name_change,
             Some(StdDuration::from_secs(7 * 24 * 60 * 60)),
+        );
+        assert_eq!(
+            config.name_change_cooldown,
+            Some(StdDuration::from_secs(60 * 24 * 60 * 60)),
         );
         assert_eq!(config.minimum_name_bytes, 4);
         assert_eq!(config.minimum_name_chars, 2);
@@ -1269,6 +1282,21 @@ mod tests {
 
         assert_eq!(config.pid_file, None);
         assert_eq!(config.refill_name_change, None);
+    }
+
+    #[test]
+    fn name_change_cooldown_defaults_to_60_days_and_supports_disable() {
+        let mut config_file = sample_config_file();
+        config_file.user.name_change_cooldown_days = None;
+        let default_config = config_file.clone().into_config(extra_config());
+        assert_eq!(
+            default_config.name_change_cooldown,
+            Some(StdDuration::from_secs(60 * 24 * 60 * 60)),
+        );
+
+        config_file.user.name_change_cooldown_days = Some(0);
+        let disabled_config = config_file.into_config(extra_config());
+        assert_eq!(disabled_config.name_change_cooldown, None);
     }
 
     #[test]

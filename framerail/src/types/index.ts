@@ -1139,6 +1139,12 @@ export interface Locales {
   "emails-invitation.intro": string
   "emails-invitation.action": string
   "emails-invitation.outro": string
+  "emails-one-time-code": string
+  "emails-one-time-code.subject": string
+  "emails-one-time-code.greeting": string
+  "emails-one-time-code.intro": string
+  "emails-one-time-code.expires": string
+  "emails-one-time-code.outro": string
   "wiki-page-module-rate-disabled": string
   "wiki-page-missing-title": string
   "wiki-page-create-link": string

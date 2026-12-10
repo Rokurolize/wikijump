@@ -562,6 +562,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     // Authentication
     register!("login", auth_login);
     register!("logout", auth_logout);
+    register!("login_history", auth_login_history);
     register!("session_get", auth_session_get);
     register!("session_get_others", auth_session_get_others);
     register!("session_invalidate_others", auth_session_invalidate_others);
@@ -628,6 +629,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
 
     // Site membership
     register!("member_list", membership_list);
+    register!("member_history", membership_history);
     register!("member_set", membership_set);
     register!("member_get", membership_get);
     register!("member_remove", membership_remove);

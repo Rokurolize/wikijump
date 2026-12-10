@@ -19,7 +19,7 @@
  */
 
 use super::RelationService;
-use super::site_member::{GetSiteMember, RemoveSiteMember};
+use super::site_member::{GetSiteMember, RemoveSiteMember, SiteMemberRemovalKind};
 use super::structs::{RelationDirection, RelationObject, RelationReference};
 use crate::constants::{SYSTEM_IP_ADDRESS, SYSTEM_USER_ID};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
@@ -408,7 +408,7 @@ impl RelationService {
                 .await
                 .or_raise(make_error)?
             {
-                Self::remove_site_member(
+                Self::remove_site_member_with_kind(
                     ctx,
                     RemoveSiteMember {
                         site_id,
@@ -417,6 +417,7 @@ impl RelationService {
                     },
                     ip_address,
                     &metadata.public_reason,
+                    SiteMemberRemovalKind::Banned,
                 )
                 .await
                 .or_raise(make_error)?;

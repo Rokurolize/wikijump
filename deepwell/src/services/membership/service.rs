@@ -16,15 +16,16 @@ use super::structs::{
     MembershipApplicationOutcome, MembershipApplicationReviewDecision,
     MembershipApplicationStatus, MembershipApplicationView,
     MembershipEmailInvitationListView, MembershipEmailInvitationOutcome,
-    MembershipEmailInvitationView, MembershipJoinOutcome, MembershipPasswordOutcome,
-    MembershipPolicy, ReviewMembershipApplication, SiteMemberListView,
-    SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
-    SubmitMembershipPassword,
+    MembershipEmailInvitationView, MembershipHistoryEntry, MembershipHistoryView,
+    MembershipJoinOutcome, MembershipPasswordOutcome, MembershipPolicy,
+    ReviewMembershipApplication, SiteMemberListView, SiteMemberRoleView, SiteMemberView,
+    SubmitMembershipApplication, SubmitMembershipPassword,
 };
 use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::models::relation::{self, Entity as RelationEntry};
 use crate::models::role::{self, Entity as Role};
+use crate::models::site as site_model;
 use crate::models::site::{Entity as Site, Model as SiteModel};
 use crate::models::user_role::{self, Entity as UserRole};
 use crate::services::action_throttle::{
@@ -32,7 +33,8 @@ use crate::services::action_throttle::{
 };
 use crate::services::relation::{
     CreateSiteMember, GetSiteBan, GetSiteMember, RelationDirection, RelationObject,
-    RelationReference, SiteMemberAccepted, SiteMemberData, relation_type_condition,
+    RelationReference, SiteMemberAccepted, SiteMemberData, SiteMemberRemovalKind,
+    SiteMemberStoredMetadata, relation_type_condition,
 };
 use crate::services::render::{MembershipActionKind, MembershipActionRegistry};
 use crate::services::user::User;
@@ -1421,6 +1423,101 @@ ORDER BY created_at DESC, invitation_id DESC
             ErrorType::PermissionDenied,
         )
     }
+
+    pub fn infer_removal_kind(
+        explicit: Option<SiteMemberRemovalKind>,
+        user_id: i64,
+        ended_by_user_id: Option<i64>,
+    ) -> SiteMemberRemovalKind {
+        if let Some(kind) = explicit {
+            return kind;
+        }
+        match ended_by_user_id {
+            Some(actor) if actor == user_id => SiteMemberRemovalKind::Left,
+            _ => SiteMemberRemovalKind::Revoked,
+        }
+    }
+
+    pub async fn get_user_membership_history(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        site_id: Option<i64>,
+    ) -> Result<MembershipHistoryView> {
+        let relations =
+            RelationService::list_site_member_history(ctx, user_id, site_id).await?;
+        if relations.is_empty() {
+            return Ok(MembershipHistoryView {
+                user_id,
+                site_id,
+                entries: Vec::new(),
+            });
+        }
+
+        let site_ids = relations
+            .iter()
+            .map(|rel| rel.dest_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        let sites = Site::find()
+            .filter(site_model::Column::SiteId.is_in(site_ids))
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load sites for membership history",
+                    ErrorType::SiteMembership,
+                )
+            })?
+            .into_iter()
+            .map(|site| (site.site_id, site))
+            .collect::<std::collections::BTreeMap<_, _>>();
+
+        let mut entries = Vec::with_capacity(relations.len());
+        for relation in relations {
+            let Some(site) = sites.get(&relation.dest_id) else {
+                continue;
+            };
+            let Ok(meta) =
+                serde_json::from_value::<SiteMemberStoredMetadata>(relation.metadata)
+            else {
+                continue;
+            };
+
+            let ended_at = relation.deleted_at.or(relation.overwritten_at);
+            let ended_by_user_id = relation.deleted_by.or(relation.overwritten_by);
+            let is_active = ended_at.is_none();
+            let ended_kind = if is_active {
+                None
+            } else {
+                Some(Self::infer_removal_kind(
+                    meta.removed_kind,
+                    user_id,
+                    ended_by_user_id,
+                ))
+            };
+
+            entries.push(MembershipHistoryEntry {
+                relation_id: relation.relation_id,
+                site_id: site.site_id,
+                site_slug: site.slug.clone(),
+                site_name: site.name.clone(),
+                user_id,
+                accepted: meta.accepted,
+                admitted_by_user_id: relation.created_by,
+                joined_at: relation.created_at,
+                ended_at,
+                ended_by_user_id,
+                ended_kind,
+                ended_reason: meta.removed_reason,
+                is_active,
+            });
+        }
+
+        Ok(MembershipHistoryView {
+            user_id,
+            site_id,
+            entries,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1826,5 +1923,40 @@ mod tests {
                 .and_then(serde_json::Value::as_str),
             Some("Missing passcode")
         );
+    }
+
+    #[test]
+    fn infer_removal_kind_preserves_explicit_and_infers_legacy_rows() {
+        assert_eq!(
+            MembershipService::infer_removal_kind(
+                Some(SiteMemberRemovalKind::Banned),
+                10,
+                Some(10),
+            ),
+            SiteMemberRemovalKind::Banned,
+        );
+        assert_eq!(
+            MembershipService::infer_removal_kind(None, 10, Some(10)),
+            SiteMemberRemovalKind::Left,
+        );
+        assert_eq!(
+            MembershipService::infer_removal_kind(None, 10, Some(99)),
+            SiteMemberRemovalKind::Revoked,
+        );
+    }
+
+    #[test]
+    fn stored_membership_metadata_backward_compatible_with_legacy_json() {
+        let legacy = serde_json::json!({ "accepted": { "cause": "password" } });
+        let parsed: SiteMemberStoredMetadata =
+            serde_json::from_value(legacy).expect("parse legacy metadata");
+        assert_eq!(parsed.accepted, SiteMemberAccepted::Password);
+        assert_eq!(parsed.removed_kind, None);
+        assert_eq!(parsed.removed_reason, None);
+
+        let updated = parsed.with_removal(SiteMemberRemovalKind::Banned, "  Rule 1  ");
+        let serialized = serde_json::to_value(&updated).expect("serialize");
+        assert_eq!(serialized["removed_kind"], "banned");
+        assert_eq!(serialized["removed_reason"], "Rule 1");
     }
 }

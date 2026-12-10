@@ -21,14 +21,15 @@ pub use self::service::{
     MembershipService,
 };
 pub use self::structs::{
-    AcceptMembershipEmailInvitation, CreateMembershipEmailInvitation, JoinActorState,
-    JoinMembership, JoinModuleState, ListMembershipApplications, ListSiteMembers,
-    MembershipApplicationData, MembershipApplicationOutcome,
-    MembershipApplicationReviewDecision, MembershipApplicationStatus,
-    MembershipApplicationView, MembershipBrowserAction,
+    AcceptMembershipEmailInvitation, CreateMembershipEmailInvitation,
+    GetMembershipHistory, JoinActorState, JoinMembership, JoinModuleState,
+    ListMembershipApplications, ListSiteMembers, MembershipApplicationData,
+    MembershipApplicationOutcome, MembershipApplicationReviewDecision,
+    MembershipApplicationStatus, MembershipApplicationView, MembershipBrowserAction,
     MembershipEmailInvitationCreation, MembershipEmailInvitationListView,
     MembershipEmailInvitationOutcome, MembershipEmailInvitationView,
-    MembershipJoinOutcome, MembershipPasswordOutcome, MembershipPolicy,
-    ReviewMembershipApplication, SiteMemberListView, SiteMemberRoleView, SiteMemberView,
-    SubmitMembershipApplication, SubmitMembershipPassword,
+    MembershipHistoryEntry, MembershipHistoryView, MembershipJoinOutcome,
+    MembershipPasswordOutcome, MembershipPolicy, ReviewMembershipApplication,
+    SiteMemberListView, SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
+    SubmitMembershipPassword,
 };

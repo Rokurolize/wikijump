@@ -145,6 +145,8 @@ pub struct Config {
 
     pub refill_name_change: Option<StdDuration>,
 
+    pub name_change_cooldown: Option<StdDuration>,
+
     pub minimum_name_bytes: usize,
 
     pub minimum_name_chars: usize,
@@ -329,6 +331,7 @@ impl Config {
             default_name_changes: 2,
             maximum_name_changes: 2,
             refill_name_change: None,
+            name_change_cooldown: Some(StdDuration::from_secs(60 * 24 * 60 * 60)),
             minimum_name_bytes: 4,
             minimum_name_chars: 2,
             allow_registration: true,
