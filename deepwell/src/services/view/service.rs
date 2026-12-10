@@ -19,6 +19,7 @@
  */
 
 use super::article_cache::{ArticlePageCache, ArticlePageCacheMetadataInput};
+use super::iframe_sandbox::apply_noredirect_iframe_sandbox;
 use super::module_arguments::PageModuleArguments;
 use super::module_render::{
     RenderBodyForModuleArgumentsInput, render_body_for_module_arguments,
@@ -442,6 +443,7 @@ impl ViewService {
             }
 
             Self::refresh_rate_widget_score(ctx, &mut page).await?;
+            apply_noredirect_iframe_sandbox(&mut page);
             if let GetPageViewOutput::Found {
                 page: page_model, ..
             } = &page
@@ -932,7 +934,7 @@ impl ViewService {
                     .await
                     .or_raise(make_error)?;
 
-                return Ok(GetPageViewOutput::Permissions {
+                let mut output = GetPageViewOutput::Permissions {
                     options: Box::new(options),
                     redirect_page: None,
                     redirect_kind: None,
@@ -942,7 +944,9 @@ impl ViewService {
                     compiled_side_bar_html: None,
                     theme,
                     banned: false,
-                });
+                };
+                apply_noredirect_iframe_sandbox(&mut output);
+                return Ok(output);
             }
         }
 
@@ -1707,7 +1711,7 @@ impl ViewService {
         let theme = SettingsService::get_theme(ctx, site_id, category_id, theme_page_id)
             .await
             .or_raise(make_error)?;
-        let output = match page_status {
+        let mut output = match page_status {
             PageStatus::Found {
                 page,
                 page_revision,
@@ -1903,6 +1907,7 @@ impl ViewService {
             },
         };
 
+        apply_noredirect_iframe_sandbox(&mut output);
         Ok(output)
     }
 

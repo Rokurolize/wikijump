@@ -20,6 +20,7 @@
 
 mod article_cache;
 mod backlinks;
+mod iframe_sandbox;
 mod module_arguments;
 mod module_render;
 mod options;
