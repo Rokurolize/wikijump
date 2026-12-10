@@ -250,6 +250,36 @@ struct Email {
     automation_address: String,
     notification_address: String,
     newsletter_address: String,
+    #[serde(default = "default_verification_code_length")]
+    verification_code_length: usize,
+    #[serde(default = "default_verification_code_expiry_minutes")]
+    verification_code_expiry_minutes: u64,
+    #[serde(default = "default_one_time_code_digits")]
+    one_time_code_digits: usize,
+    #[serde(default = "default_one_time_code_expiry_minutes")]
+    one_time_code_expiry_minutes: u64,
+}
+
+const MAX_EMAIL_CODE_EXPIRY_MINUTES: u64 = 24 * 60;
+const MIN_VERIFICATION_CODE_LENGTH: usize = 32;
+const MAX_VERIFICATION_CODE_LENGTH: usize = 256;
+const MIN_ONE_TIME_CODE_DIGITS: usize = 6;
+const MAX_ONE_TIME_CODE_DIGITS: usize = 16;
+
+fn default_verification_code_length() -> usize {
+    64
+}
+
+fn default_verification_code_expiry_minutes() -> u64 {
+    MAX_EMAIL_CODE_EXPIRY_MINUTES
+}
+
+fn default_one_time_code_digits() -> usize {
+    6
+}
+
+fn default_one_time_code_expiry_minutes() -> u64 {
+    10
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -499,6 +529,10 @@ impl ConfigFile {
                     automation_address: automation_email,
                     notification_address: notification_email,
                     newsletter_address: newsletter_email,
+                    verification_code_length,
+                    verification_code_expiry_minutes,
+                    one_time_code_digits,
+                    one_time_code_expiry_minutes,
                 },
             file:
                 FileSection {
@@ -561,6 +595,25 @@ impl ConfigFile {
         assert!(
             job_lift_expired_punishments_secs < RSMQ_DELAY_LIMIT,
             "Expired punishment cleanup job period time too long",
+        );
+        assert!(
+            (MIN_VERIFICATION_CODE_LENGTH..=MAX_VERIFICATION_CODE_LENGTH)
+                .contains(&verification_code_length),
+            "Email verification code length must be between {MIN_VERIFICATION_CODE_LENGTH} and {MAX_VERIFICATION_CODE_LENGTH}",
+        );
+        assert!(
+            (1..=MAX_EMAIL_CODE_EXPIRY_MINUTES)
+                .contains(&verification_code_expiry_minutes),
+            "Email verification code expiry must be between 1 and {MAX_EMAIL_CODE_EXPIRY_MINUTES} minutes (24 hours)",
+        );
+        assert!(
+            (MIN_ONE_TIME_CODE_DIGITS..=MAX_ONE_TIME_CODE_DIGITS)
+                .contains(&one_time_code_digits),
+            "Email one-time code digits must be between {MIN_ONE_TIME_CODE_DIGITS} and {MAX_ONE_TIME_CODE_DIGITS}",
+        );
+        assert!(
+            (1..=MAX_EMAIL_CODE_EXPIRY_MINUTES).contains(&one_time_code_expiry_minutes),
+            "Email one-time code expiry must be between 1 and {MAX_EMAIL_CODE_EXPIRY_MINUTES} minutes (24 hours)",
         );
 
         let (main_domain, main_domain_no_dot) = prefix_domain(main_domain);
@@ -678,6 +731,16 @@ impl ConfigFile {
             automation_email,
             notification_email,
             newsletter_email,
+            email_verification_code_length: verification_code_length,
+            email_verification_code_expiry: time_duration!(
+                from_secs,
+                verification_code_expiry_minutes * 60,
+            ),
+            email_one_time_code_digits: one_time_code_digits,
+            email_one_time_code_expiry: time_duration!(
+                from_secs,
+                one_time_code_expiry_minutes * 60,
+            ),
             presigned_path_length,
             presigned_expiry_secs: presigned_expiration_minutes * 60,
             maximum_blob_size: maximum_blob_size_kb * 1024,
@@ -849,6 +912,11 @@ mod tests {
                 automation_address: str!("noreply@wikijump.com"),
                 notification_address: str!("notifications@wikijump.com"),
                 newsletter_address: str!("newsletter@wikijump.com"),
+                verification_code_length: default_verification_code_length(),
+                verification_code_expiry_minutes:
+                    default_verification_code_expiry_minutes(),
+                one_time_code_digits: default_one_time_code_digits(),
+                one_time_code_expiry_minutes: default_one_time_code_expiry_minutes(),
             },
             file: FileSection {
                 presigned_path_length: 16,
@@ -1229,5 +1297,67 @@ mod tests {
         assert_ne!(without_key, toml);
         let parsed_default: ConfigFile = toml::from_str(&without_key).unwrap();
         assert!(parsed_default.user.allow_registration);
+    }
+
+    #[test]
+    fn email_code_fields_default_when_omitted_from_toml() {
+        let toml = toml::to_string(&sample_config_file()).unwrap();
+        let stripped = toml
+            .replace("verification-code-length = 64\n", "")
+            .replace("verification-code-expiry-minutes = 1440\n", "")
+            .replace("one-time-code-digits = 6\n", "")
+            .replace("one-time-code-expiry-minutes = 10\n", "");
+        assert_ne!(toml, stripped);
+
+        let config = toml::from_str::<ConfigFile>(&stripped)
+            .unwrap()
+            .into_config(extra_config());
+        assert_eq!(config.email_verification_code_length, 64);
+        assert_eq!(
+            config.email_verification_code_expiry,
+            TimeDuration::hours(24)
+        );
+        assert_eq!(config.email_one_time_code_digits, 6);
+        assert_eq!(config.email_one_time_code_expiry, TimeDuration::minutes(10));
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Email verification code expiry must be between 1 and 1440"
+    )]
+    fn into_config_rejects_verification_expiry_over_24_hours() {
+        let mut config_file = sample_config_file();
+        config_file.email.verification_code_expiry_minutes = 1441;
+
+        config_file.into_config(extra_config());
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "Email verification code length must be between 32 and 256"
+    )]
+    fn into_config_rejects_short_verification_code_length() {
+        let mut config_file = sample_config_file();
+        config_file.email.verification_code_length = 16;
+
+        config_file.into_config(extra_config());
+    }
+
+    #[test]
+    #[should_panic(expected = "Email one-time code digits must be between 6 and 16")]
+    fn into_config_rejects_one_time_code_under_six_digits() {
+        let mut config_file = sample_config_file();
+        config_file.email.one_time_code_digits = 5;
+
+        config_file.into_config(extra_config());
+    }
+
+    #[test]
+    #[should_panic(expected = "Email one-time code expiry must be between 1 and 1440")]
+    fn into_config_rejects_one_time_code_expiry_over_24_hours() {
+        let mut config_file = sample_config_file();
+        config_file.email.one_time_code_expiry_minutes = 1441;
+
+        config_file.into_config(extra_config());
     }
 }

@@ -50,3 +50,13 @@ emails-invitation =
   .intro = { $sender_name }님이 { $site_name }에 참여하도록 초대했습니다.
   .action = 초대 수락하기
   .outro = 이 초대를 받지 못했다면 이 이메일을 무시해도 됩니다.
+
+emails-one-time-code =
+  .subject = 일회용 인증 코드
+  .greeting = 일회용 인증 코드
+  .intro = 계정 로그인을 계속하려면 아래 일회용 코드를 입력해주세요.
+  .expires = 이 코드는 { $count ->
+    [1] 1분 뒤 만료됩니다.
+    *[other] { $count }분 뒤 만료됩니다.
+  }
+  .outro = 이 코드를 요청하지 않았다면 이 이메일을 무시하고 계정 보안을 확인해주세요.

@@ -170,6 +170,18 @@ pub struct Config {
     /// The email address to use when sending newsletter emails.
     pub newsletter_email: String,
 
+    /// Length of random alphanumeric email verification codes.
+    pub email_verification_code_length: usize,
+
+    /// Lifetime of email verification codes (at most 24 hours).
+    pub email_verification_code_expiry: TimeDuration,
+
+    /// Number of decimal digits in emailed one-time codes (at least 6 per NIST SP 800-63-4).
+    pub email_one_time_code_digits: usize,
+
+    /// Lifetime of emailed one-time codes (at most 24 hours per NIST SP 800-63-4).
+    pub email_one_time_code_expiry: TimeDuration,
+
     pub presigned_path_length: usize,
 
     pub presigned_expiry_secs: u32,
@@ -325,6 +337,10 @@ impl Config {
             automation_email: str!("noreply@wikijump.com"),
             notification_email: str!("notifications@wikijump.com"),
             newsletter_email: str!("newsletter@wikijump.com"),
+            email_verification_code_length: 64,
+            email_verification_code_expiry: time::Duration::hours(24),
+            email_one_time_code_digits: 6,
+            email_one_time_code_expiry: time::Duration::minutes(10),
             presigned_path_length: 4,
             presigned_expiry_secs: 60,
             maximum_blob_size: 512 * 1024,

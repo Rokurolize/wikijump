@@ -182,17 +182,61 @@ pub async fn email_verify_redeem(
         .into());
     }
 
-    UserService::update(
-        ctx,
-        Reference::Id(user.user_id),
+    EmailService::verify_user_email(ctx, user.user_id, ip_address).await?;
+    Ok(())
+}
+
+pub async fn email_one_time_code_issue(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let EmailTokenIssue {
+        email,
+        username,
         ip_address,
-        UpdateUserBody {
-            email_verified: Maybe::Set(true),
-            ..Default::default()
-        },
+    } = parse!(params, Request);
+    issue_token_quietly(
+        ctx,
+        &email,
+        username.as_deref(),
+        EmailTokenPurpose::OneTimeCode,
+        ip_address,
     )
     .await
-    .or_raise(|| Error::new("failed to mark email verified", ErrorType::User))?;
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmailOneTimeCodeRedeem {
+    user_id: i64,
+    code: String,
+}
+
+pub async fn email_one_time_code_redeem(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let EmailOneTimeCodeRedeem { user_id, code } = parse!(params, Request);
+    let redeemed = EmailTokenService::redeem_one_time_code(ctx, user_id, &code)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to redeem one-time email code",
+                ErrorType::InvalidEmailToken,
+            )
+        })?;
+
+    let user = UserService::get_real(ctx, Reference::Id(redeemed.user_id))
+        .await
+        .or_raise(|| Error::new("failed to load one-time code user", ErrorType::User))?;
+    if user.email != redeemed.email {
+        return Err(Error::new(
+            "one-time email code no longer matches the account address",
+            ErrorType::InvalidEmailToken,
+        )
+        .into());
+    }
+
     Ok(())
 }
 

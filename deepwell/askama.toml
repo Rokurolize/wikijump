@@ -8,6 +8,8 @@
 dirs = [
     # for generating Caddyfiles
     "src/services/caddy",
+    # for rendering MJML email templates
+    "src/services/email/templates",
 ]
 
 # Maintain whitespace, requiring the trim option (-)

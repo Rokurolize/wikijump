@@ -20,6 +20,7 @@
 
 use std::net::IpAddr;
 
+use rand::RngExt;
 use rand::distr::{Alphanumeric, SampleString};
 use sea_orm::prelude::IpNetwork;
 use sea_orm::sea_query::Expr;
@@ -30,6 +31,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use time::Duration;
 
+use crate::config::Config;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::hash::{TextHexHash, k12_hash, text_hash_to_hex};
 use crate::models::email_token::{self, Entity as EmailToken};
@@ -42,6 +44,7 @@ const RESET_PASSWORD_TTL: Duration = Duration::hours(1);
 const RESET_GRANT_TTL: Duration = Duration::minutes(15);
 const DELETE_CONFIRM_TTL: Duration = Duration::hours(1);
 const DELETE_GRANT_TTL: Duration = Duration::minutes(15);
+const ONE_TIME_CODE_TTL: Duration = Duration::minutes(10);
 
 const RESEND_COOLDOWN: Duration = Duration::seconds(60);
 
@@ -58,6 +61,7 @@ pub enum EmailTokenPurpose {
     ResetGrant,
     DeleteConfirm,
     DeleteGrant,
+    OneTimeCode,
 }
 
 impl EmailTokenPurpose {
@@ -68,6 +72,7 @@ impl EmailTokenPurpose {
             EmailTokenPurpose::ResetGrant => "reset_grant",
             EmailTokenPurpose::DeleteConfirm => "delete_confirm",
             EmailTokenPurpose::DeleteGrant => "delete_grant",
+            EmailTokenPurpose::OneTimeCode => "one_time_code",
         }
     }
 
@@ -78,6 +83,15 @@ impl EmailTokenPurpose {
             EmailTokenPurpose::ResetGrant => RESET_GRANT_TTL,
             EmailTokenPurpose::DeleteConfirm => DELETE_CONFIRM_TTL,
             EmailTokenPurpose::DeleteGrant => DELETE_GRANT_TTL,
+            EmailTokenPurpose::OneTimeCode => ONE_TIME_CODE_TTL,
+        }
+    }
+
+    pub fn ttl_for_config(self, config: &Config) -> Duration {
+        match self {
+            EmailTokenPurpose::VerifyEmail => config.email_verification_code_expiry,
+            EmailTokenPurpose::OneTimeCode => config.email_one_time_code_expiry,
+            other => other.ttl(),
         }
     }
 }
@@ -167,6 +181,9 @@ pub struct LinkTokenAuthority;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GrantTokenAuthority;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OneTimeCodeAuthority;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct RedeemedEmailToken<A> {
     pub user_id: i64,
@@ -176,6 +193,7 @@ pub struct RedeemedEmailToken<A> {
 
 pub type RedeemedLinkToken = RedeemedEmailToken<LinkTokenAuthority>;
 pub type RedeemedGrantToken = RedeemedEmailToken<GrantTokenAuthority>;
+pub type RedeemedOneTimeCode = RedeemedEmailToken<OneTimeCodeAuthority>;
 
 #[derive(Debug)]
 pub struct EmailTokenService;
@@ -303,6 +321,62 @@ impl EmailTokenService {
         Self::redeem_as(ctx, token, purpose.token_purpose()).await
     }
 
+    pub async fn redeem_one_time_code(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        code: &str,
+    ) -> Result<RedeemedOneTimeCode> {
+        let make_error = || {
+            Error::new(
+                "failed to redeem one-time email code",
+                ErrorType::InvalidEmailToken,
+            )
+        };
+        let trimmed = code.trim();
+        if trimmed.is_empty() {
+            return Err(make_error().into());
+        }
+
+        let transaction = ctx.transaction();
+        let now = now();
+        let code_hash = Self::hash(trimmed);
+
+        let affected = EmailToken::update_many()
+            .col_expr(email_token::Column::ConsumedAt, Expr::value(Some(now)))
+            .filter(email_token::Column::UserId.eq(user_id))
+            .filter(email_token::Column::TokenHash.eq(code_hash.as_str()))
+            .filter(
+                email_token::Column::Purpose.eq(EmailTokenPurpose::OneTimeCode.as_str()),
+            )
+            .filter(email_token::Column::ConsumedAt.is_null())
+            .filter(email_token::Column::ExpiresAt.gt(now))
+            .exec(transaction)
+            .await
+            .or_raise(make_error)?;
+        if affected.rows_affected != 1 {
+            return Err(make_error().into());
+        }
+
+        let Some(model) = EmailToken::find()
+            .filter(email_token::Column::UserId.eq(user_id))
+            .filter(email_token::Column::TokenHash.eq(code_hash.as_str()))
+            .filter(
+                email_token::Column::Purpose.eq(EmailTokenPurpose::OneTimeCode.as_str()),
+            )
+            .one(transaction)
+            .await
+            .or_raise(make_error)?
+        else {
+            return Err(make_error().into());
+        };
+
+        Ok(RedeemedEmailToken {
+            user_id: model.user_id,
+            email: model.email,
+            authority: std::marker::PhantomData,
+        })
+    }
+
     async fn redeem_as<A>(
         ctx: &ServiceContext<'_>,
         token: &str,
@@ -356,9 +430,10 @@ impl EmailTokenService {
                 ErrorType::Email,
             )
         };
-        let token = Self::generate();
+        let config = ctx.config();
+        let token = Self::generate_for_purpose(purpose, config);
         let token_hash = Self::hash(&token);
-        let expires_at = now() + purpose.ttl();
+        let expires_at = now() + purpose.ttl_for_config(config);
         email_token::ActiveModel {
             user_id: Set(user_id),
             email: Set(email),
@@ -433,13 +508,97 @@ impl EmailTokenService {
         Ok(())
     }
 
-    fn generate() -> String {
+    pub fn generate_for_purpose(purpose: EmailTokenPurpose, config: &Config) -> String {
+        match purpose {
+            EmailTokenPurpose::VerifyEmail => {
+                Self::generate_alphanumeric(config.email_verification_code_length)
+            }
+            EmailTokenPurpose::OneTimeCode => {
+                Self::generate_numeric_code(config.email_one_time_code_digits)
+            }
+            _ => Self::generate_alphanumeric(TOKEN_LENGTH),
+        }
+    }
+
+    pub fn generate_alphanumeric(length: usize) -> String {
         let mut rng = rand::rng();
         assert_is_csprng(&rng);
-        Alphanumeric.sample_string(&mut rng, TOKEN_LENGTH)
+        Alphanumeric.sample_string(&mut rng, length)
+    }
+
+    pub fn generate_numeric_code(digits: usize) -> String {
+        let mut rng = rand::rng();
+        assert_is_csprng(&rng);
+        (0..digits)
+            .map(|_| char::from(b'0' + rng.random_range(0u8..10u8)))
+            .collect()
     }
 
     fn hash(token: &str) -> TextHexHash {
         text_hash_to_hex(&k12_hash(token.as_bytes()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_email_generation_uses_configured_length_and_expiry() {
+        let mut config = Config::integration_testing();
+        assert_eq!(config.email_verification_code_length, 64);
+        assert_eq!(
+            EmailTokenPurpose::VerifyEmail.ttl_for_config(&config),
+            Duration::hours(24),
+        );
+
+        let token = EmailTokenService::generate_for_purpose(
+            EmailTokenPurpose::VerifyEmail,
+            &config,
+        );
+        assert_eq!(token.len(), 64);
+        assert!(token.chars().all(|c| c.is_ascii_alphanumeric()));
+
+        config.email_verification_code_length = 40;
+        config.email_verification_code_expiry = Duration::hours(2);
+        let custom = EmailTokenService::generate_for_purpose(
+            EmailTokenPurpose::VerifyEmail,
+            &config,
+        );
+        assert_eq!(custom.len(), 40);
+        assert_eq!(
+            EmailTokenPurpose::VerifyEmail.ttl_for_config(&config),
+            Duration::hours(2),
+        );
+    }
+
+    #[test]
+    fn one_time_code_generation_uses_csprng_decimal_digits_and_configured_expiry() {
+        let mut config = Config::integration_testing();
+        assert_eq!(config.email_one_time_code_digits, 6);
+        assert_eq!(
+            EmailTokenPurpose::OneTimeCode.ttl_for_config(&config),
+            Duration::minutes(10),
+        );
+
+        let code = EmailTokenService::generate_for_purpose(
+            EmailTokenPurpose::OneTimeCode,
+            &config,
+        );
+        assert_eq!(code.len(), 6);
+        assert!(code.chars().all(|c| c.is_ascii_digit()));
+
+        config.email_one_time_code_digits = 8;
+        config.email_one_time_code_expiry = Duration::minutes(15);
+        let eight_digit = EmailTokenService::generate_for_purpose(
+            EmailTokenPurpose::OneTimeCode,
+            &config,
+        );
+        assert_eq!(eight_digit.len(), 8);
+        assert!(eight_digit.chars().all(|c| c.is_ascii_digit()));
+        assert_eq!(
+            EmailTokenPurpose::OneTimeCode.ttl_for_config(&config),
+            Duration::minutes(15),
+        );
     }
 }

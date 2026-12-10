@@ -50,3 +50,13 @@ emails-invitation =
   .intro = { $sender_name } zaprasza Cię do witryny { $site_name }.
   .action = Przyjmij zaproszenie
   .outro = Jeśli nie spodziewasz się tego zaproszenia, możesz zignorować tę wiadomość.
+
+emails-one-time-code =
+  .subject = Twój jednorazowy kod weryfikacyjny
+  .greeting = Twój jednorazowy kod weryfikacyjny
+  .intro = Wpisz poniższy jednorazowy kod, aby kontynuować logowanie na swoje konto.
+  .expires = Ten kod wygaśnie za { $count ->
+    [1] 1 minutę.
+    *[other] { $count } min.
+  }
+  .outro = Jeśli nie proszono o ten kod, możesz zignorować tę wiadomość i sprawdzić bezpieczeństwo konta.

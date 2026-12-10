@@ -918,6 +918,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("email_verify_issue", email_verify_issue);
     register!("email_verify_redeem", email_verify_redeem);
     register!("email_verify_recover", email_verify_recover);
+    register!("email_one_time_code_issue", email_one_time_code_issue);
+    register!("email_one_time_code_redeem", email_one_time_code_redeem);
     register!("password_reset_issue", password_reset_issue);
     register!("password_reset_redeem", password_reset_redeem);
     register!("password_reset_complete", password_reset_complete);
