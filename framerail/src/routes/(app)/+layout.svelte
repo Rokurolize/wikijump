@@ -313,6 +313,18 @@
     void import("$lib/wikidot/wikidot-article-preload").then((module) => {
       if (!disposed) uninstallArticlePreload = module.installArticleDataPreload(document)
     })
+    let uninstallUserInfoTooltips: (() => void) | undefined
+    let uninstallLinkPreviews: (() => void) | undefined
+    if (currentLayout !== Layout.WIKIDOT) {
+      void import("$lib/user-info-tooltip").then((module) => {
+        if (!disposed) {
+          uninstallUserInfoTooltips = module.installUserInfoTooltips(document)
+        }
+      })
+      void import("$lib/link-preview").then((module) => {
+        if (!disposed) uninstallLinkPreviews = module.installLinkPreviews(document)
+      })
+    }
     const wikidotSearchForm =
       document.querySelector<HTMLFormElement>("#search-top-box-form")
     const wikidotSearchInput = document.querySelector<HTMLInputElement>(
@@ -330,6 +342,8 @@
       disposed = true
       stop?.()
       uninstallArticlePreload?.()
+      uninstallUserInfoTooltips?.()
+      uninstallLinkPreviews?.()
       uninstallSearchAll()
       uninstallJavascriptAnchorGuard()
       uninstallLoginActionHandler()
@@ -612,7 +626,14 @@
     {@html buildWikidotHovertipContainersHtml(wikidotLocale)}
   {/if}
 {:else}
-  <SigmaEsque {userColorScheme} {userFontPreference}>
+  {#snippet nativeSideBar()}
+    {@html viewData?.compiled_side_bar_html ?? ""}
+  {/snippet}
+  <SigmaEsque
+    {userColorScheme}
+    {userFontPreference}
+    sideBar={viewData?.compiled_side_bar_html?.trim() ? nativeSideBar : undefined}
+  >
     {#snippet header()}
       <h1 class="header-wordmark">Wikijump</h1>
     {/snippet}

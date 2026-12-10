@@ -1,5 +1,10 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
+  import {
+    filterMembersByRole,
+    summarizeMemberRoles,
+    type MemberRoleFilter
+  } from "$lib/admin/member-management"
   import { SvelteURLSearchParams } from "svelte/reactivity"
 
   import type { SiteMemberAccepted } from "$lib/server/deepwell/membership"
@@ -74,6 +79,9 @@
   const emptySiteMembers = { members: [], total: 0, offset: 0, limit: 25 }
   const siteMembers = $derived(data.siteMembers ?? emptySiteMembers)
   const assignableRoles = $derived(data.roles.filter((role) => !role.is_virtual))
+  let roleFilter = $state<MemberRoleFilter>("all")
+  const visibleMembers = $derived(filterMembersByRole(siteMembers.members, roleFilter))
+  const roleSummary = $derived(summarizeMemberRoles(siteMembers.members, assignableRoles))
   const firstMember = $derived(
     siteMembers.members.length === 0 ? 0 : siteMembers.offset + 1
   )
@@ -131,6 +139,33 @@
       <p class="member-search-help">{label("admin-members.search-help")}</p>
     </form>
 
+    {#if siteMembers.members.length > 0 && assignableRoles.length > 0}
+      <div class="member-role-toolbar">
+        <label class="member-role-filter-label" for="member-role-filter">
+          Filter by role
+        </label>
+        <select id="member-role-filter" bind:value={roleFilter}>
+          <option value="all">All roles ({siteMembers.members.length})</option>
+          {#each roleSummary.roleCounts as item (item.roleId)}
+            <option value={String(item.roleId)}>{item.name} ({item.count})</option>
+          {/each}
+          <option value="unassigned">
+            No custom role ({roleSummary.unassignedCount})
+          </option>
+        </select>
+        <div class="member-role-summary-chips" aria-label="Role counts on current page">
+          {#each roleSummary.roleCounts as item (item.roleId)}
+            <span class="member-role-chip">{item.name}: {item.count}</span>
+          {/each}
+          {#if roleSummary.unassignedCount > 0}
+            <span class="member-role-chip">
+              Unassigned: {roleSummary.unassignedCount}
+            </span>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
     {#if siteMembers.members.length === 0}
       <p>
         {membersSearch
@@ -170,7 +205,7 @@
             </tr>
           </thead>
           <tbody>
-            {#each siteMembers.members as member (member.user_id)}
+            {#each visibleMembers as member (member.user_id)}
               <tr data-member-user-id={member.user_id}>
                 <td>
                   {#if member.user_slug === null}
@@ -271,6 +306,9 @@
                       {label("admin-members.remove-member")}
                     </button>
                   </form>
+                  <a class="member-ban-link" href="#wikidot-blocks-settings">
+                    Manage ban
+                  </a>
                 </td>
               </tr>
             {/each}
@@ -309,6 +347,30 @@
 
   .member-search-clear {
     white-space: nowrap;
+  }
+
+  .member-role-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    align-items: center;
+    margin-bottom: 0.75rem;
+  }
+
+  .member-role-filter-label {
+    font-weight: 600;
+  }
+
+  .member-role-summary-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .member-ban-link {
+    display: inline-block;
+    margin-top: 0.4rem;
+    font-size: 0.9em;
   }
 
   .member-search-help {
