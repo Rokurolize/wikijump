@@ -20,6 +20,7 @@
 
 use crate::models::page_connection::Model as PageConnectionModel;
 use crate::models::page_connection_missing::Model as PageConnectionMissingModel;
+use crate::models::page_file_missing::Model as PageFileMissingModel;
 use crate::models::page_link::Model as PageLinkModel;
 use crate::types::Reference;
 use time::OffsetDateTime;
@@ -96,4 +97,37 @@ pub struct ToExternalLink {
     pub updated_at: Option<OffsetDateTime>,
     pub page_id: i64,
     pub count: i32,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetMissingFilesFrom<'a> {
+    pub site_id: i64,
+    pub page: Reference<'a>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct GetMissingFilesFromOutput {
+    pub files: Vec<PageFileMissingModel>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetMissingFilesTo {
+    pub site_id: i64,
+    pub page_slug: String,
+    pub file_name: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct GetMissingFilesToOutput {
+    pub files: Vec<PageFileMissingModel>,
+}
+
+#[derive(Deserialize, Debug, Copy, Clone)]
+pub struct GetSiteMissingFiles {
+    pub site_id: i64,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct GetSiteMissingFilesOutput {
+    pub files: Vec<PageFileMissingModel>,
 }

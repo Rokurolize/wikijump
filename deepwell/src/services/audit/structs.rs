@@ -314,6 +314,12 @@ pub enum AuditEvent<'a> {
         license: Option<&'a str>,
         license_other: Option<&'a str>,
     },
+    PageBotAccessUpdate {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        bot_access: Option<&'a str>,
+    },
     PageThemeUpdate {
         user_id: i64,
         site_id: i64,
@@ -1186,6 +1192,23 @@ impl<'a> AuditEvent<'a> {
                 extra_id_2: None,
                 extra_string_1: license.map(|s| cow!(s)),
                 extra_string_2: license_other.map(|s| cow!(s)),
+                extra_number: None,
+            },
+            AuditEvent::PageBotAccessUpdate {
+                user_id,
+                site_id,
+                page_id,
+                bot_access,
+            } => RawAuditEvent {
+                event_type: "page_bot_access.update",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: None,
+                extra_id_2: None,
+                extra_string_1: bot_access.map(|s| cow!(s)),
+                extra_string_2: None,
                 extra_number: None,
             },
             AuditEvent::PageThemeUpdate {
@@ -2442,6 +2465,8 @@ pub struct SiteFields<'a> {
     pub forum_signatures_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub educational: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub initial_score: Maybe<i64>,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]

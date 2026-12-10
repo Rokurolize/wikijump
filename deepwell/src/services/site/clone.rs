@@ -34,6 +34,7 @@ use crate::models::page_category::{self, Entity as PageCategory};
 use crate::models::page_connection::{self, Entity as PageConnection};
 use crate::models::page_connection_missing::{self, Entity as PageConnectionMissing};
 use crate::models::page_draft::{self, Entity as PageDraft};
+use crate::models::page_file_missing::{self, Entity as PageFileMissing};
 use crate::models::page_link::{self, Entity as PageLink};
 use crate::models::page_meta_tag::{self, Entity as PageMetaTag};
 use crate::models::page_parent::{self, Entity as PageParent};
@@ -271,6 +272,7 @@ impl SiteCloneService {
         site.block_cross_site_includes = Set(source.block_cross_site_includes);
         site.enable_legacy_includes = Set(source.enable_legacy_includes);
         site.allow_ad_hoc_tags = Set(source.allow_ad_hoc_tags);
+        site.initial_score = Set(source.initial_score);
         site.membership_password_hash = Set(source.membership_password_hash);
         site.membership_application_passcode =
             Set(source.membership_application_passcode);
@@ -718,6 +720,27 @@ impl SiteCloneService {
             let from_page_id = link.from_page_id;
             let to_site_id = link.to_site_id;
             let mut active: page_connection_missing::ActiveModel = link.into();
+            active.from_page_id = Set(maps.page(from_page_id)?);
+            active.to_site_id = Set(if to_site_id == source_site_id {
+                site_id
+            } else {
+                to_site_id
+            });
+            active.insert(txn).await.or_raise(make_error)?;
+        }
+
+        let missing_files = PageFileMissing::find()
+            .filter(
+                page_file_missing::Column::FromPageId.is_in(maps.pages.keys().copied()),
+            )
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+
+        for missing_file in missing_files {
+            let from_page_id = missing_file.from_page_id;
+            let to_site_id = missing_file.to_site_id;
+            let mut active: page_file_missing::ActiveModel = missing_file.into();
             active.from_page_id = Set(maps.page(from_page_id)?);
             active.to_site_id = Set(if to_site_id == source_site_id {
                 site_id

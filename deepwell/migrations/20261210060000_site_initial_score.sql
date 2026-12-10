@@ -1,0 +1,2 @@
+ALTER TABLE site
+    ADD COLUMN initial_score BIGINT NOT NULL DEFAULT 0;

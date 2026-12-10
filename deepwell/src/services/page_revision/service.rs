@@ -1323,6 +1323,15 @@ impl PageRevisionService {
             )
             .await
             .or_raise(make_error)?;
+            LinkService::update_missing_files(
+                ctx,
+                site_id,
+                page_id,
+                &site.slug,
+                &output.html_output.body,
+            )
+            .await
+            .or_raise(make_error)?;
         }
 
         {

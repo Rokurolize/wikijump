@@ -18,14 +18,18 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod missing_files;
 mod resolver;
 mod service;
 mod structs;
 
+pub use self::missing_files::extract_local_file_references;
 pub(crate) use self::resolver::PageExistenceSnapshot;
 pub use self::service::LinkService;
 pub use self::structs::{
     GetLinksExternalFrom, GetLinksExternalFromOutput, GetLinksExternalTo,
     GetLinksExternalToOutput, GetLinksFrom, GetLinksFromOutput, GetLinksTo,
-    GetLinksToMissing, GetLinksToMissingOutput, GetLinksToOutput,
+    GetLinksToMissing, GetLinksToMissingOutput, GetLinksToOutput, GetMissingFilesFrom,
+    GetMissingFilesFromOutput, GetMissingFilesTo, GetMissingFilesToOutput,
+    GetSiteMissingFiles, GetSiteMissingFilesOutput,
 };

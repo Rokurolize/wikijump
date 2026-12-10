@@ -19,6 +19,7 @@
  */
 
 mod array;
+mod bot_access;
 mod bytes;
 mod conversion_error;
 mod enums;
@@ -35,6 +36,9 @@ mod reference;
 mod rerender_depth;
 
 pub use self::array::ArrayLength;
+pub use self::bot_access::{
+    BotAccessMode, BotAccessPolicy, MAX_BOT_ACCESS_PATTERN_LEN, MAX_BOT_ACCESS_PATTERNS,
+};
 pub use self::bytes::Bytes;
 pub use self::conversion_error::{EnumConversionError, parse_layout};
 pub use self::enums::*;

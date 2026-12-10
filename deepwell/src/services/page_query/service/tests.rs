@@ -36,6 +36,7 @@ fn ordering_page(page_id: i64, slug: &str) -> page::Model {
         history_restricted: false,
         license: None,
         license_other: None,
+        bot_access: None,
     }
 }
 

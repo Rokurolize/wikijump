@@ -76,6 +76,7 @@ impl SettingsService {
             block_cross_site_includes: site.block_cross_site_includes,
             enable_legacy_includes: site.enable_legacy_includes,
             allow_ad_hoc_tags: site.allow_ad_hoc_tags,
+            initial_score: site.initial_score,
         }
     }
 
@@ -238,6 +239,9 @@ impl SettingsService {
                 ErrorType::SiteSettings,
             )
         };
+        let site = SiteService::get(ctx, Reference::Id(site_id))
+            .await
+            .or_raise(make_error)?;
         let category = if category_id == 0 {
             CategoryService::get(ctx, site_id, Reference::Slug(Cow::Borrowed("_default")))
                 .await
@@ -300,6 +304,7 @@ impl SettingsService {
             permission,
             visibility,
             rating_type,
+            initial_score: site.initial_score,
         })
     }
 

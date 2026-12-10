@@ -23,7 +23,7 @@ use crate::services::page_lock::PageLockStatus;
 use crate::services::page_revision::CreatePageRevisionOutput;
 use crate::services::score::ScoreValue;
 use crate::services::settings::ThemeSetting;
-use crate::types::{Maybe, PageEditLockMode, Reference};
+use crate::types::{BotAccessPolicy, Maybe, PageEditLockMode, Reference};
 use crate::types::{PageDetails, PageMilestoneSort, PageRevisionType};
 use ftml::layout::Layout;
 use ftml::parsing::ParseError;
@@ -366,6 +366,28 @@ pub struct GetPageLicenseOutput {
     pub page_id: i64,
     pub license: Option<String>,
     pub license_other: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SetPageBotAccess {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub bot_access: Option<String>,
+    pub user_id: i64,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Copy, Clone)]
+pub struct GetPageBotAccess {
+    pub site_id: i64,
+    pub page_id: i64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct GetPageBotAccessOutput {
+    pub page_id: i64,
+    pub bot_access: Option<String>,
+    pub policy: Option<BotAccessPolicy>,
 }
 
 #[derive(Deserialize, Debug, Clone)]

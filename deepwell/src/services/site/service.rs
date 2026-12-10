@@ -376,6 +376,7 @@ impl SiteService {
             block_cross_site_includes: Set(false),
             enable_legacy_includes: Set(true),
             allow_ad_hoc_tags: Set(true),
+            initial_score: Set(0),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -862,6 +863,11 @@ impl SiteService {
                 changed_fields.forum_signatures_enabled = Maybe::Set(value);
             }
 
+            if let Maybe::Set(value) = input.initial_score {
+                previous_fields.initial_score = Maybe::Set(site.initial_score);
+                changed_fields.initial_score = Maybe::Set(value);
+            }
+
             if let Maybe::Set(value) = input.forum_max_nest_level {
                 previous_fields.forum_max_nest_level =
                     Maybe::Set(site.forum_max_nest_level);
@@ -1066,6 +1072,10 @@ impl SiteService {
 
         if let Maybe::Set(forum_signatures_enabled) = input.forum_signatures_enabled {
             model.forum_signatures_enabled = Set(forum_signatures_enabled);
+        }
+
+        if let Maybe::Set(initial_score) = input.initial_score {
+            model.initial_score = Set(initial_score);
         }
 
         if let Maybe::Set(forum_max_nest_level) = input.forum_max_nest_level {

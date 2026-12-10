@@ -96,6 +96,7 @@ impl ScoreService {
         #[derive(FromQueryResult, Debug)]
         struct BulkScoreRow {
             page_id: i64,
+            initial_score: i64,
             imported_rating: Option<i64>,
             local_score: Option<i64>,
         }
@@ -112,15 +113,17 @@ impl ScoreService {
                 txn.get_database_backend(),
                 format!(
                     "WITH input(page_id, ordinal) AS (VALUES {values}) \
-                     SELECT input.page_id, snapshot.imported_rating, COALESCE(SUM(vote.value), 0) AS local_score \
+                     SELECT input.page_id, site.initial_score, snapshot.imported_rating, COALESCE(SUM(vote.value), 0) AS local_score \
                      FROM input \
+                     JOIN page ON page.page_id = input.page_id \
+                     JOIN site ON site.site_id = page.site_id \
                      LEFT JOIN wikidot_page_snapshot snapshot ON snapshot.page_id = input.page_id \
                      LEFT JOIN page_vote vote ON vote.page_id = input.page_id \
                        AND vote.rating_system = 'points' \
                        AND vote.deleted_at IS NULL \
                        AND vote.disabled_at IS NULL \
                        AND (snapshot.imported_rating IS NULL OR vote.from_wikidot = false) \
-                     GROUP BY input.page_id, input.ordinal, snapshot.imported_rating \
+                     GROUP BY input.page_id, input.ordinal, site.initial_score, snapshot.imported_rating \
                      ORDER BY input.ordinal",
                 ),
             )
@@ -129,13 +132,15 @@ impl ScoreService {
                 txn.get_database_backend(),
                 format!(
                     "WITH input(page_id, ordinal) AS (VALUES {values}) \
-                     SELECT input.page_id, NULL::BIGINT AS imported_rating, COALESCE(SUM(vote.value), 0) AS local_score \
+                     SELECT input.page_id, site.initial_score, NULL::BIGINT AS imported_rating, COALESCE(SUM(vote.value), 0) AS local_score \
                      FROM input \
+                     JOIN page ON page.page_id = input.page_id \
+                     JOIN site ON site.site_id = page.site_id \
                      LEFT JOIN page_vote vote ON vote.page_id = input.page_id \
                        AND vote.rating_system = 'points' \
                        AND vote.deleted_at IS NULL \
                        AND vote.disabled_at IS NULL \
-                     GROUP BY input.page_id, input.ordinal \
+                     GROUP BY input.page_id, input.ordinal, site.initial_score \
                      ORDER BY input.ordinal",
                 ),
             )
@@ -153,6 +158,7 @@ impl ScoreService {
         let mut scores = Vec::with_capacity(rows.len());
         for BulkScoreRow {
             page_id,
+            initial_score,
             imported_rating,
             local_score,
         } in rows
@@ -164,6 +170,7 @@ impl ScoreService {
                 }
                 None => local_score,
             };
+            let score = Self::apply_initial_score(ScoreType::Sum, initial_score, score)?;
             scores.push((page_id, score));
         }
         Ok(scores)
@@ -189,7 +196,9 @@ impl ScoreService {
             )
         };
 
-        let scorer = Self::get_scorer(ctx, page_id).await.or_raise(make_error)?;
+        let (scorer, initial_score) = Self::get_scorer_and_baseline(ctx, page_id)
+            .await
+            .or_raise(make_error)?;
         let imported_rating = if scorer.score_type() == ScoreType::Mean {
             None
         } else {
@@ -204,20 +213,33 @@ impl ScoreService {
         );
         let local_score = scorer.score(txn, condition).await.or_raise(make_error)?;
 
-        match imported_rating {
+        let score = match imported_rating {
             Some(imported_rating) => {
-                Self::combine_imported_rating(imported_rating, local_score)
+                Self::combine_imported_rating(imported_rating, local_score)?
             }
-            None => Ok(local_score),
-        }
+            None => local_score,
+        };
+        Self::apply_initial_score(scorer.score_type(), initial_score, score)
     }
 
-    async fn get_scorer(
+    async fn get_scorer_and_baseline(
         ctx: &ServiceContext<'_>,
         page_id: i64,
-    ) -> Result<ConfiguredScorer> {
+    ) -> Result<(ConfiguredScorer, i64)> {
         let page = PageService::get_direct(ctx, page_id, true).await?;
-        Self::category_scorer(ctx, page.site_id, page.page_category_id).await
+        let settings = SettingsService::get_page_rating_settings(
+            ctx,
+            page.site_id,
+            page.page_category_id,
+        )
+        .await?;
+        let scorer = match settings.rating_type {
+            PageRatingType::Stars => ConfiguredScorer::Mean(MeanScorer),
+            PageRatingType::Plus | PageRatingType::PlusMinus => {
+                ConfiguredScorer::Sum(SumScorer)
+            }
+        };
+        Ok((scorer, settings.initial_score))
     }
 
     async fn category_scorer(
@@ -395,6 +417,31 @@ impl ScoreService {
         }
     }
 
+    pub fn apply_initial_score(
+        score_type: ScoreType,
+        initial_score: i64,
+        score: ScoreValue,
+    ) -> Result<ScoreValue> {
+        if score_type == ScoreType::Mean || initial_score == 0 {
+            return Ok(score);
+        }
+
+        match score {
+            ScoreValue::Integer(value) => {
+                let combined = initial_score.checked_add(value).ok_or_else(|| {
+                    Error::new(
+                        "site initial score baseline overflowed while combining votes",
+                        ErrorType::PageVote,
+                    )
+                })?;
+                Ok(ScoreValue::Integer(combined))
+            }
+            ScoreValue::Float(value) => {
+                Ok(ScoreValue::Float(initial_score as f64 + value))
+            }
+        }
+    }
+
     fn build_condition(
         page_id: i64,
         local_votes_only: bool,
@@ -436,6 +483,49 @@ mod tests {
             ScoreService::combine_imported_rating(i64::MAX, ScoreValue::Integer(1))
                 .unwrap_err();
 
+        assert!(error.to_string().contains("overflowed"));
+    }
+
+    #[test]
+    fn applies_initial_score_baseline_to_sum_scores_only() {
+        assert_eq!(
+            ScoreService::apply_initial_score(
+                ScoreType::Sum,
+                -10,
+                ScoreValue::Integer(0)
+            )
+            .unwrap(),
+            ScoreValue::Integer(-10),
+        );
+        assert_eq!(
+            ScoreService::apply_initial_score(ScoreType::Sum, 5, ScoreValue::Integer(3))
+                .unwrap(),
+            ScoreValue::Integer(8),
+        );
+        assert_eq!(
+            ScoreService::apply_initial_score(ScoreType::Sum, 0, ScoreValue::Integer(4))
+                .unwrap(),
+            ScoreValue::Integer(4),
+        );
+        assert_eq!(
+            ScoreService::apply_initial_score(
+                ScoreType::Mean,
+                -10,
+                ScoreValue::Float(4.5)
+            )
+            .unwrap(),
+            ScoreValue::Float(4.5),
+        );
+    }
+
+    #[test]
+    fn rejects_initial_score_baseline_integer_overflow() {
+        let error = ScoreService::apply_initial_score(
+            ScoreType::Sum,
+            i64::MAX,
+            ScoreValue::Integer(1),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("overflowed"));
     }
 }
