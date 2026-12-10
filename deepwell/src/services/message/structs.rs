@@ -83,6 +83,27 @@ pub struct ListUserMessages {
     pub limit: Option<u64>,
 }
 
+#[derive(Deserialize, Debug, Clone, Copy, Default)]
+pub struct GetMessageNotifications {
+    #[serde(default)]
+    pub limit: Option<u64>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageNotificationItem {
+    pub record_id: String,
+    pub sender: MessageUserView,
+    pub subject: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: time::OffsetDateTime,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageNotificationSummary {
+    pub unread_count: u64,
+    pub recent_unread: Vec<MessageNotificationItem>,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct GetUserMessage {
     pub record_id: String,
@@ -237,4 +258,47 @@ fn recipients_empty() {
         "Recipient length does not match expected",
     );
     assert!(recipients.is_empty(), "Recipient is_empty reports false");
+}
+
+#[test]
+fn public_message_views_expose_only_cuid_identifiers() {
+    let summary = MessageSummaryView {
+        record_id: "ckz8examplecuid0001".to_owned(),
+        sender: MessageUserView {
+            user_id: 42,
+            user_name: Some("Alice".to_owned()),
+            user_slug: Some("alice".to_owned()),
+        },
+        recipients: vec![],
+        subject: "Hello".to_owned(),
+        created_at: time::OffsetDateTime::UNIX_EPOCH,
+        drafted_at: time::OffsetDateTime::UNIX_EPOCH,
+        flag_read: false,
+        flag_inbox: true,
+        flag_outbox: false,
+        flag_self: false,
+        flag_trash: false,
+        flag_star: false,
+        tags: vec![],
+        reply_to: None,
+        forwarded_from: None,
+    };
+    let summary_json = serde_json::to_string(&summary).expect("summary serializes");
+    assert!(summary_json.contains("\"record_id\":\"ckz8examplecuid0001\""));
+    assert!(!summary_json.contains("internal_id"));
+
+    let notification = MessageNotificationSummary {
+        unread_count: 1,
+        recent_unread: vec![MessageNotificationItem {
+            record_id: "ckz8examplecuid0001".to_owned(),
+            sender: summary.sender,
+            subject: "Hello".to_owned(),
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+        }],
+    };
+    let notif_json =
+        serde_json::to_string(&notification).expect("notification serializes");
+    assert!(notif_json.contains("\"unread_count\":1"));
+    assert!(notif_json.contains("\"record_id\":\"ckz8examplecuid0001\""));
+    assert!(!notif_json.contains("internal_id"));
 }

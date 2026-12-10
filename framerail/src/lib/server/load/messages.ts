@@ -173,7 +173,8 @@ export async function loadComposeMessage(
   const base = await loadPrivateMessageBase(parent, locals)
   const replyTo = url.searchParams.get("replyTo")
   let recipient = url.searchParams.get("to") ?? ""
-  let subject = ""
+  let subject = url.searchParams.get("subject") ?? ""
+  const wikitext = url.searchParams.get("body") ?? url.searchParams.get("wikitext") ?? ""
   if (replyTo) {
     try {
       const original = await messageGet(replyTo, base.context)
@@ -184,9 +185,11 @@ export async function loadComposeMessage(
           : (original.recipients.find(
               ({ user_slug, recipient_type }) => user_slug && recipient_type === "regular"
             )?.user_slug ?? recipient)
-      subject = original.subject.startsWith("Re: ")
-        ? original.subject
-        : `Re: ${original.subject}`
+      if (!subject) {
+        subject = original.subject.startsWith("Re: ")
+          ? original.subject
+          : `Re: ${original.subject}`
+      }
     } catch {
       return {
         ...base.parentData,
@@ -203,7 +206,7 @@ export async function loadComposeMessage(
     compose: {
       recipient,
       subject,
-      wikitext: "",
+      wikitext,
       replyTo,
       composeKey: randomUUID()
     },

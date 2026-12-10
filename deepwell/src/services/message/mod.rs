@@ -24,9 +24,10 @@ mod warrant;
 
 pub use self::service::MessageService;
 pub use self::structs::{
-    CreateMessageDraft, DeleteMessageDraft, GetUserMessage, GetUserMessageDraft,
-    ListUserMessages, MessageDraftListView, MessageDraftView, MessageListView,
-    MessageView, SendMessageDraft, SendMessageOutput, UpdateMessageDraft,
+    CreateMessageDraft, DeleteMessageDraft, GetMessageNotifications, GetUserMessage,
+    GetUserMessageDraft, ListUserMessages, MessageDraftListView, MessageDraftView,
+    MessageListView, MessageNotificationItem, MessageNotificationSummary, MessageView,
+    SendMessageDraft, SendMessageOutput, UpdateMessageDraft,
 };
 pub use self::warrant::{
     CreateMessageWarrant, ExecuteMessageWarrant, ExecuteMessageWarrantOutput,

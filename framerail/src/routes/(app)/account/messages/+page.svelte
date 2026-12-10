@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
-  import { parseCompatibilityNewMessageHash } from "$lib/wikidot/private-message-destination.js"
+  import { parseCompatibilityNewMessagePrefill } from "$lib/wikidot/private-message-destination.js"
   import ComposeForm from "../../../(native)/[x+2d]/messages/ComposeForm.svelte"
   import { onMount } from "svelte"
 
@@ -10,15 +10,22 @@
 
   let signInHref = $state(resolve("-/login"))
   let recipient = $state<string | null>(null)
+  let subject = $state("")
+  let wikitext = $state("")
   let recipientFailed = $state(false)
 
   const interpretRecipient = async () => {
-    const recipientId = parseCompatibilityNewMessageHash(window.location.hash)
-    if (recipientId === null) return
+    const prefill = parseCompatibilityNewMessagePrefill(
+      window.location.hash,
+      window.location.search
+    )
+    subject = prefill.subject
+    wikitext = prefill.body
+    if (prefill.recipientId === null) return
 
     try {
       const response = await fetch(
-        `${resolve("-/messages/compose/recipient")}?userId=${recipientId}`,
+        `${resolve("-/messages/compose/recipient")}?userId=${prefill.recipientId}`,
         { headers: { accept: "application/json" } }
       )
       if (!response.ok) throw new Error("Recipient lookup failed")
@@ -71,8 +78,8 @@
         {data}
         {form}
         {recipient}
-        subject=""
-        wikitext=""
+        {subject}
+        {wikitext}
         replyTo=""
         composeKey={data.composeKey}
       />

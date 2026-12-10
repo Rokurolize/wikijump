@@ -124,7 +124,11 @@ impl RenderService {
                 .or_raise(make_error)?;
 
             for user in users {
-                let avatar_data = match &user.avatar_s3_hash {
+                let avatar_data = match user
+                    .tinyavatar_s3_hash
+                    .as_ref()
+                    .or(user.avatar_s3_hash.as_ref())
+                {
                     Some(hash) => load_stored_avatar(ctx, hash).await,
                     None => None,
                 };

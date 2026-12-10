@@ -19,8 +19,9 @@
  */
 
 use super::structs::{
-    CreateMessageDraft, DraftRecipients, ListUserMessages, MessageDraftListView,
-    MessageDraftView, MessageListView, MessageRecipientView, MessageSummaryView,
+    CreateMessageDraft, DraftRecipients, GetMessageNotifications, ListUserMessages,
+    MessageDraftListView, MessageDraftView, MessageListView, MessageNotificationItem,
+    MessageNotificationSummary, MessageRecipientView, MessageSummaryView,
     MessageUserView, MessageView, SendMessageDraft, SendMessageOutput,
     UpdateMessageDraft,
 };
@@ -42,6 +43,7 @@ use crate::services::filter::{
     FilterClass, FilterFlag, FilterService, FilterSummary, FilterType,
     normalize_substring_text,
 };
+use crate::services::media_proxy::MediaProxyService;
 use crate::services::moderation_review::ModerationReviewService;
 use crate::services::relation::{GetUserBlock, RelationDirection, RelationObject};
 use crate::services::render::{RenderOutput, RenderService};
@@ -1500,11 +1502,97 @@ impl MessageService {
         let summary = Self::message_summary(ctx, row, record.clone(), recipients)
             .await
             .or_raise(|| Self::message_not_found("requested", record_id))?;
-        let body_html = TextService::get(ctx, &record.compiled_hash)
+        let raw_body_html = TextService::get(ctx, &record.compiled_hash)
             .await
             .or_raise(|| Self::message_not_found("requested", record_id))?;
+        let body_html = MediaProxyService::rewrite_message_html(ctx, &raw_body_html);
 
         Ok(MessageView { summary, body_html })
+    }
+
+    pub async fn get_notification_summary(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        input: GetMessageNotifications,
+    ) -> Result<MessageNotificationSummary> {
+        let make_error = || {
+            Error::new(
+                format!("failed to load message notifications for user ID {user_id}"),
+                ErrorType::Message,
+            )
+        };
+        let limit = input.limit.unwrap_or(10).clamp(1, 50);
+        let txn = ctx.transaction();
+        let unread_filter = || {
+            Condition::all()
+                .add(message::Column::UserId.eq(user_id))
+                .add(message::Column::FlagInbox.eq(true))
+                .add(message::Column::FlagTrash.eq(false))
+                .add(message::Column::FlagRead.eq(false))
+        };
+        let unread_count = Message::find()
+            .filter(unread_filter())
+            .count(txn)
+            .await
+            .or_raise(make_error)?;
+        if unread_count == 0 {
+            return Ok(MessageNotificationSummary {
+                unread_count: 0,
+                recent_unread: Vec::new(),
+            });
+        }
+
+        let rows = Message::find()
+            .filter(unread_filter())
+            .order_by_desc(message::Column::InternalId)
+            .limit(limit)
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+        let record_ids = rows
+            .iter()
+            .map(|row| row.record_id.clone())
+            .collect::<Vec<_>>();
+        let records = MessageRecord::find()
+            .filter(message_record::Column::ExternalId.is_in(record_ids))
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+        let mut records = records
+            .into_iter()
+            .map(|record| (record.external_id.clone(), record))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let sender_ids = records
+            .values()
+            .map(|record| record.sender_id)
+            .collect::<BTreeSet<_>>();
+        let identities =
+            UserService::get_public_identities_or_tombstones(ctx, &sender_ids)
+                .await
+                .or_raise(make_error)?;
+
+        let mut recent_unread = Vec::with_capacity(rows.len());
+        for row in rows {
+            let Some(record) = records.remove(&row.record_id) else {
+                continue;
+            };
+            let identity = identities.get(&record.sender_id).and_then(|v| v.as_ref());
+            recent_unread.push(MessageNotificationItem {
+                record_id: row.record_id,
+                sender: MessageUserView {
+                    user_id: record.sender_id,
+                    user_name: identity.map(|id| id.user_name.to_string()),
+                    user_slug: identity.map(|id| id.user_slug.to_string()),
+                },
+                subject: record.subject,
+                created_at: record.created_at,
+            });
+        }
+
+        Ok(MessageNotificationSummary {
+            unread_count,
+            recent_unread,
+        })
     }
 
     async fn message_summary(

@@ -6,7 +6,8 @@ import { createTestViteServer } from "./vite-test-server.ts"
 import {
   compatibilityPrivateMessageDestination,
   parseCompatibilityMessageRecipientId,
-  parseCompatibilityNewMessageHash
+  parseCompatibilityNewMessageHash,
+  parseCompatibilityNewMessagePrefill
 } from "../src/lib/wikidot/private-message-destination.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
@@ -94,6 +95,36 @@ test("compatibility private-message destinations use the server path plus numeri
   for (const invalidHash of ["", "#/new", "#/inbox", "#/new/0", "#/new/042", "/new/42"]) {
     assert.equal(parseCompatibilityNewMessageHash(invalidHash), null, invalidHash)
   }
+})
+
+test("compatibility private-message destinations support optional subject and body prefill", () => {
+  const destination = compatibilityPrivateMessageDestination(987658, {
+    subject: "Welcome aboard",
+    body: "Hello there!\nSee [[*user alice]]."
+  })
+  assert.equal(
+    destination,
+    "/account/messages#/new/987658?subject=Welcome+aboard&body=Hello+there%21%0ASee+%5B%5B*user+alice%5D%5D."
+  )
+
+  const hash = destination.slice("/account/messages".length)
+  assert.equal(parseCompatibilityNewMessageHash(hash), 987658)
+  assert.deepEqual(parseCompatibilityNewMessagePrefill(hash), {
+    recipientId: 987658,
+    subject: "Welcome aboard",
+    body: "Hello there!\nSee [[*user alice]]."
+  })
+  assert.deepEqual(
+    parseCompatibilityNewMessagePrefill(
+      "#/new/987658",
+      "?subject=From+Query&wikitext=Body+text"
+    ),
+    {
+      recipientId: 987658,
+      subject: "From Query",
+      body: "Body text"
+    }
+  )
 })
 
 test("the compatibility account document is available to anonymous viewers without a server redirect", async () => {

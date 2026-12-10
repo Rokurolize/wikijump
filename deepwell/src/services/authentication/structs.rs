@@ -161,6 +161,7 @@ mod tests {
             notify_forum_replies: true,
             message_email_forwarding: str!("disabled"),
             avatar_s3_hash: None,
+            tinyavatar_s3_hash: None,
             forum_signature: None,
             real_name: None,
             gender: None,

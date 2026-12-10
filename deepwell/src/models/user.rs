@@ -47,6 +47,8 @@ pub struct Model {
     pub message_email_forwarding: String,
     #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
     pub avatar_s3_hash: Option<Vec<u8>>,
+    #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
+    pub tinyavatar_s3_hash: Option<Vec<u8>>,
     #[sea_orm(column_type = "Text", nullable)]
     pub forum_signature: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

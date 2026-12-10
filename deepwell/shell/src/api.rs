@@ -1003,6 +1003,9 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("message_get", message_get);
     register!("message_mark_read", message_mark_read);
     register!("message_mark_unread", message_mark_unread);
+    register!("message_notification_summary", message_notification_summary);
+    register!("message_media_proxy_sign", message_media_proxy_sign);
+    register!("message_media_proxy_verify", message_media_proxy_verify);
     register!("message_draft_list", message_draft_list);
     register!("message_draft_get", message_draft_get);
     register!("message_draft_create", message_draft_create);
@@ -1022,6 +1025,10 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("notification_mark_unread", notification_mark_unread);
     register!("notification_mark_all_read", notification_mark_all_read);
     register!("notification_delete", notification_delete);
+
+    // Short links
+    register!("short_link_encode", short_link_encode);
+    register!("short_link_resolve", short_link_resolve);
 
     // Email
     register!("email_validate", validate_email);
