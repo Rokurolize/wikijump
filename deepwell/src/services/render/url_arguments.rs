@@ -21,6 +21,7 @@
 use super::backlinks::BACKLINKS_MODULE_REGEX;
 use super::child_pages::CHILD_PAGES_MODULE_REGEX;
 use super::count_pages_recognition::wikitext_has_executable_count_pages_module;
+use super::iflocked::wikitext_has_executable_iflocked;
 use super::link_modules::{
     BROKEN_REDIRECTS_MODULE_REGEX, ORPHANED_PAGES_MODULE_REGEX, WANTED_PAGES_MODULE_REGEX,
 };
@@ -286,6 +287,7 @@ pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
         || BROKEN_REDIRECTS_MODULE_REGEX.is_match(wikitext)
         || PREVIOUS_PAGES_MODULE_REGEX.is_match(wikitext)
         || wikitext_has_random_list_pages_module(wikitext)
+        || wikitext_has_executable_iflocked(wikitext)
 }
 
 fn wikitext_has_supported_pages_by_tag_module(wikitext: &str) -> bool {

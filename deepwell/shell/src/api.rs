@@ -763,6 +763,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("site_get_missing_files", site_missing_files_get);
     register!("page_get_urls_from", page_links_external_from);
     register!("page_get_urls_to", page_links_external_to);
+    register!("page_get_usage_warnings", page_usage_warnings_get);
 
     // Page parents
     register!("parent_set", parent_set);
@@ -773,6 +774,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("parent_get_all", parent_get_all);
     register!("parent_update", parent_update);
     register!("parent_trace", parent_trace);
+    register!("parent_get_graph", parent_graph_get);
     register!("child_get_all", child_get_all);
 
     // Hosted text blocks

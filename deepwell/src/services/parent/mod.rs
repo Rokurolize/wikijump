@@ -18,9 +18,14 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod graph;
 mod service;
 mod structs;
 
+pub use self::graph::{
+    DEFAULT_PAGE_GRAPH_MAX_NODES, GetPageGraph, PageGraphData, PageGraphDirection,
+    PageGraphEdge, PageGraphNode, build_page_graph,
+};
 pub use self::service::ParentService;
 pub use self::structs::{
     DirectParentMetadata, DirectParentMetadataResult, GetChildOutput,

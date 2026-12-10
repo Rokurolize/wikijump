@@ -26,9 +26,10 @@ use crate::models::page::Model as PageModel;
 use crate::models::page_parent::Model as PageParentModel;
 use crate::services::page::GetPageReference;
 use crate::services::parent::{
-    DirectParentMetadata, DirectParentMetadataResult, GetChildOutput,
-    GetParentRelationships, ParentDescription, RemoveParentOutput, TraceParents,
-    TraceParentsOutput, UpdateParents, UpdateParentsOutput,
+    DEFAULT_PAGE_GRAPH_MAX_NODES, DirectParentMetadata, DirectParentMetadataResult,
+    GetChildOutput, GetPageGraph, GetParentRelationships, PageGraphData,
+    ParentDescription, RemoveParentOutput, TraceParents, TraceParentsOutput,
+    UpdateParents, UpdateParentsOutput,
 };
 use crate::services::permission::PermissionService;
 use crate::types::{Action, Reference};
@@ -649,6 +650,68 @@ async fn ensure_child_page_edit_permission<'a>(
         user_id.unwrap_or(ANONYMOUS_USER_ID),
     )
     .await
+}
+
+pub async fn parent_graph_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageGraphData> {
+    let GetPageGraph {
+        site_id,
+        page: reference,
+        depth,
+        direction,
+    } = parse!(params, PageParent);
+
+    let make_error =
+        || Error::new("failed to get page relation graph", ErrorType::PageParent);
+
+    let page = PageService::get(ctx, site_id, reference)
+        .await
+        .or_raise(make_error)?;
+    if !page_is_viewable(ctx, &page).await.or_raise(make_error)? {
+        return Err(
+            Error::new("page is not viewable", ErrorType::PermissionDenied).into(),
+        );
+    }
+
+    let mut graph = ParentService::get_graph(
+        ctx,
+        site_id,
+        page.page_id,
+        direction.unwrap_or_default(),
+        depth,
+        DEFAULT_PAGE_GRAPH_MAX_NODES,
+    )
+    .await
+    .or_raise(make_error)?;
+
+    let references = graph
+        .nodes
+        .iter()
+        .map(|node| Reference::Id(node.page_id))
+        .collect::<Vec<_>>();
+    let viewable_ids: HashSet<i64> = RenderService::resolve_viewable_page_models(
+        ctx,
+        ctx.request().user_id,
+        site_id,
+        &references,
+    )
+    .await
+    .or_raise(make_error)?
+    .into_iter()
+    .map(|model| model.page_id)
+    .collect();
+
+    graph
+        .nodes
+        .retain(|node| viewable_ids.contains(&node.page_id));
+    graph.edges.retain(|edge| {
+        viewable_ids.contains(&edge.from_page_id)
+            && viewable_ids.contains(&edge.to_page_id)
+    });
+
+    Ok(graph)
 }
 
 #[cfg(test)]

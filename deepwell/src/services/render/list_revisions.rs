@@ -1341,3 +1341,49 @@ pub(super) async fn expand_list_revisions_modules(
     output.push_str(&wikitext[cursor..]);
     Ok(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::borrow::Cow;
+
+    fn dummy_page_info() -> PageInfo<'static> {
+        PageInfo {
+            page: Cow::Borrowed("sample"),
+            category: None,
+            site: Cow::Borrowed("example"),
+            title: Cow::Borrowed("Sample"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Float(0.0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        }
+    }
+
+    #[test]
+    fn parses_current_and_change_type_arguments() {
+        let info = dummy_page_info();
+        let parsed = parse_list_revisions_arguments(
+            r#" current="yes" type="create regular" changes="source tags" perPage="10" offset="2" limit="5" reverse="true""#,
+            &info,
+        )
+        .expect("valid ListRevisions arguments");
+
+        assert!(parsed.current);
+        assert_eq!(parsed.revision_types, vec!["create", "regular"]);
+        assert_eq!(parsed.changes, vec!["wikitext", "tags"]);
+        assert_eq!(parsed.per_page, 10);
+        assert_eq!(parsed.offset, 2);
+        assert_eq!(parsed.limit, Some(5));
+        assert!(parsed.reverse);
+    }
+
+    #[test]
+    fn rejects_invalid_revision_and_change_types() {
+        let info = dummy_page_info();
+        assert!(
+            parse_list_revisions_arguments(r#" type="nonexistent""#, &info).is_none()
+        );
+        assert!(parse_list_revisions_arguments(r#" changes="unknown""#, &info).is_none());
+    }
+}

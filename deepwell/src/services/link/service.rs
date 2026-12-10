@@ -28,6 +28,10 @@ use super::structs::{
     GetMissingFilesFromOutput, GetMissingFilesToOutput, GetSiteMissingFilesOutput,
     ToExternalLink,
 };
+use super::usage_warnings::{
+    PageUsageAction, PageUsageAssessment, PageUsageMetrics, PageUsageWarningThresholds,
+    evaluate_page_usage_warnings, is_component_or_template_slug,
+};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page;
 use crate::models::page_connection::{self, Entity as PageConnection};
@@ -41,8 +45,8 @@ use crate::types::Reference;
 use crate::utils::now;
 use ftml::data::{Backlinks, PageRef};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait, JoinType,
-    QueryFilter, QuerySelect, RelationTrait, Statement, Value,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait,
+    FromQueryResult, JoinType, QueryFilter, QuerySelect, RelationTrait, Statement, Value,
 };
 use std::collections::HashMap;
 
@@ -342,6 +346,80 @@ impl LinkService {
             .collect();
 
         Ok(GetLinksExternalToOutput { links })
+    }
+
+    pub async fn get_page_usage_warnings(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+        slug: &str,
+        thresholds: PageUsageWarningThresholds,
+        actions: Option<&[PageUsageAction]>,
+    ) -> Result<PageUsageAssessment> {
+        #[derive(Debug, FromQueryResult)]
+        struct UsageCountsRow {
+            inclusion_count: i64,
+            component_usage_count: i64,
+            descendant_count: i64,
+        }
+
+        let make_error = || {
+            Error::new(
+                format!("failed to evaluate usage warnings for page ID {page_id}"),
+                ErrorType::PageLink,
+            )
+        };
+
+        let row = UsageCountsRow::find_by_statement(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "WITH RECURSIVE descendants AS ( \
+                SELECT pp.child_page_id AS page_id, ARRAY[$1::BIGINT, pp.child_page_id] AS visited \
+                FROM page_parent pp \
+                JOIN page child_page ON child_page.page_id = pp.child_page_id \
+                WHERE pp.parent_page_id = $1 AND child_page.site_id = $2 AND child_page.deleted_at IS NULL \
+                UNION ALL \
+                SELECT pp.child_page_id AS page_id, d.visited || pp.child_page_id \
+                FROM descendants d \
+                JOIN page_parent pp ON pp.parent_page_id = d.page_id \
+                JOIN page child_page ON child_page.page_id = pp.child_page_id \
+                WHERE child_page.site_id = $2 AND child_page.deleted_at IS NULL \
+                  AND NOT (pp.child_page_id = ANY(d.visited)) \
+            ) \
+            SELECT \
+                (SELECT COUNT(DISTINCT pc.from_page_id)::BIGINT \
+                 FROM page_connection pc \
+                 JOIN page src ON src.page_id = pc.from_page_id \
+                 WHERE pc.to_page_id = $1 AND pc.from_page_id <> $1 \
+                   AND src.site_id = $2 AND src.deleted_at IS NULL \
+                   AND pc.connection_type IN ('include-messy', 'include-elements', 'component')) AS inclusion_count, \
+                (SELECT COUNT(DISTINCT pc.from_page_id)::BIGINT \
+                 FROM page_connection pc \
+                 JOIN page src ON src.page_id = pc.from_page_id \
+                 WHERE pc.to_page_id = $1 AND pc.from_page_id <> $1 \
+                   AND src.site_id = $2 AND src.deleted_at IS NULL \
+                   AND pc.connection_type = 'component') AS component_usage_count, \
+                (SELECT COUNT(DISTINCT page_id)::BIGINT FROM descendants) AS descendant_count",
+            [Value::from(page_id), Value::from(site_id)],
+        ))
+        .one(ctx.transaction())
+        .await
+        .or_raise(make_error)?
+        .unwrap_or(UsageCountsRow {
+            inclusion_count: 0,
+            component_usage_count: 0,
+            descendant_count: 0,
+        });
+
+        let metrics = PageUsageMetrics {
+            inclusion_count: u64::try_from(row.inclusion_count).unwrap_or(0),
+            component_usage_count: u64::try_from(row.component_usage_count).unwrap_or(0),
+            descendant_count: u64::try_from(row.descendant_count).unwrap_or(0),
+            is_component_or_template: is_component_or_template_slug(slug),
+        };
+
+        Ok(evaluate_page_usage_warnings(
+            page_id, slug, metrics, thresholds, actions,
+        ))
     }
 
     pub async fn update(

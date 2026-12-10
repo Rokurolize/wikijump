@@ -18,19 +18,23 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::graph::{
+    DEFAULT_PAGE_GRAPH_MAX_NODES, PageGraphData, PageGraphDirection, build_page_graph,
+};
 use super::structs::{ParentDescription, ParentalRelationshipType, RemoveParentOutput};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page::{self, Entity as Page, Model as PageModel};
 use crate::models::page_parent::{self, Entity as PageParent, Model as PageParentModel};
+use crate::models::page_revision::{self, Entity as PageRevision};
 use crate::services::relation::RelationObject;
 use crate::services::{OutdateService, PageService, RelationService, ServiceContext};
 use crate::types::{PageId, Reference, RerenderDepth};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DeleteResult,
-    EntityTrait, QueryFilter, QuerySelect, Set, Statement, Value,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement, Value,
 };
-use std::collections::BTreeMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::num::NonZeroU32;
 
 #[derive(Debug)]
 pub struct ParentService;
@@ -525,6 +529,109 @@ impl ParentService {
         } else {
             Ok(false)
         }
+    }
+
+    pub async fn get_graph(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        root_page_id: i64,
+        direction: PageGraphDirection,
+        max_depth: Option<NonZeroU32>,
+        max_nodes: usize,
+    ) -> Result<PageGraphData> {
+        const MAX_GRAPH_SCAN_ROWS: usize = 5_000;
+        let scan_limit = MAX_GRAPH_SCAN_ROWS as u64 + 1;
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to build page relation graph for site ID {site_id} page ID {root_page_id}"
+                ),
+                ErrorType::PageParent,
+            )
+        };
+
+        let pages = Page::find()
+            .select_only()
+            .column(page::Column::PageId)
+            .column(page::Column::Slug)
+            .column(page::Column::LatestRevisionId)
+            .filter(page::Column::SiteId.eq(site_id))
+            .filter(page::Column::DeletedAt.is_null())
+            .order_by_asc(page::Column::PageId)
+            .limit(scan_limit)
+            .into_tuple::<(i64, String, i64)>()
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+        let scan_truncated = pages.len() > MAX_GRAPH_SCAN_ROWS;
+        let pages = if scan_truncated {
+            &pages[..MAX_GRAPH_SCAN_ROWS]
+        } else {
+            &pages[..]
+        };
+
+        let revision_ids: Vec<i64> = pages
+            .iter()
+            .map(|(_, _, revision_id)| *revision_id)
+            .collect();
+        let titles: HashMap<i64, String> = if revision_ids.is_empty() {
+            HashMap::new()
+        } else {
+            PageRevision::find()
+                .select_only()
+                .column(page_revision::Column::RevisionId)
+                .column(page_revision::Column::Title)
+                .filter(page_revision::Column::RevisionId.is_in(revision_ids))
+                .into_tuple::<(i64, String)>()
+                .all(ctx.transaction())
+                .await
+                .or_raise(make_error)?
+                .into_iter()
+                .collect()
+        };
+
+        let mut nodes_by_id = HashMap::with_capacity(pages.len());
+        let mut page_ids = Vec::with_capacity(pages.len());
+        for (page_id, slug, revision_id) in pages {
+            page_ids.push(*page_id);
+            let title = titles
+                .get(revision_id)
+                .cloned()
+                .unwrap_or_else(|| slug.clone());
+            nodes_by_id.insert(*page_id, (slug.clone(), title));
+        }
+
+        let parent_edges: Vec<(i64, i64)> = if page_ids.is_empty() {
+            Vec::new()
+        } else {
+            PageParent::find()
+                .select_only()
+                .column(page_parent::Column::ParentPageId)
+                .column(page_parent::Column::ChildPageId)
+                .filter(page_parent::Column::ParentPageId.is_in(page_ids.clone()))
+                .filter(page_parent::Column::ChildPageId.is_in(page_ids))
+                .into_tuple::<(i64, i64)>()
+                .all(ctx.transaction())
+                .await
+                .or_raise(make_error)?
+        };
+
+        let mut graph = build_page_graph(
+            root_page_id,
+            direction,
+            max_depth,
+            &nodes_by_id,
+            &parent_edges,
+            if max_nodes == 0 {
+                DEFAULT_PAGE_GRAPH_MAX_NODES
+            } else {
+                max_nodes
+            },
+        );
+        if scan_truncated {
+            graph.truncated = true;
+        }
+        Ok(graph)
     }
 }
 
