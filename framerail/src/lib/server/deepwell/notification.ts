@@ -2,8 +2,25 @@ import { client } from "$lib/server/deepwell"
 
 import type { RequestContext } from "../request-context"
 
+export type NotificationCategory =
+  "private_message" | "site_application" | "forum" | "system"
+
 export type NotificationKind =
-  "forum_reply" | "forum_mention" | "private_message" | "site_invitation" | "system"
+  | "forum_reply"
+  | "forum_mention"
+  | "private_message"
+  | "site_invitation"
+  | "site_application"
+  | "system"
+
+export interface PendingSiteApplicationSummary {
+  site_id: number
+  site_name: string
+  site_slug: string
+  pending_count: number
+  category: NotificationCategory
+  message: string
+}
 
 export interface NotificationModel {
   notification_id: number
@@ -102,4 +119,10 @@ export async function notificationDelete(
     { notification_id: notificationId },
     requestContext
   )
+}
+
+export async function notificationPendingApplications(
+  requestContext: RequestContext = {}
+): Promise<PendingSiteApplicationSummary[]> {
+  return client.request("notification_pending_applications", undefined, requestContext)
 }

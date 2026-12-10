@@ -45,6 +45,24 @@ use sea_orm::{
     QuerySelect, RelationTrait, Set,
 };
 use std::collections::HashMap;
+use std::net::IpAddr;
+
+pub fn is_staff_role_name(name: &str) -> bool {
+    normalize_role_name_for_reservation(name) == "staff"
+}
+
+pub fn has_independent_staff_role(role_names: &[&str]) -> bool {
+    role_names.iter().any(|name| is_staff_role_name(name))
+}
+
+pub fn user_has_staff_designation(role_names: &[&str]) -> bool {
+    role_names.iter().any(|name| {
+        matches!(
+            normalize_role_name_for_reservation(name).as_str(),
+            "staff" | "moderator" | "admin"
+        )
+    })
+}
 
 #[derive(Debug)]
 pub struct RoleService;
@@ -979,5 +997,151 @@ impl RoleService {
             .collect();
 
         Ok(applicable_virtual_roles)
+    }
+
+    pub async fn is_user_staff(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+    ) -> Result<bool> {
+        if user_id == ADMIN_USER_ID || user_id == SYSTEM_USER_ID {
+            return Ok(true);
+        }
+        let roles = Self::get_all_roles_for_user_and_site(
+            ctx,
+            GetUserRolesInput {
+                user_id: Some(user_id),
+                site_id,
+                page_reference: None,
+            },
+        )
+        .await?;
+        let names: Vec<&str> = roles.iter().map(|role| role.name.as_str()).collect();
+        Ok(user_has_staff_designation(&names))
+    }
+
+    pub async fn ensure_staff_role(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        acting_user_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<RoleModel> {
+        let make_error = || {
+            Error::new(
+                format!("failed to ensure staff marker role in site ID {site_id}"),
+                ErrorType::Role,
+            )
+        };
+        let existing = Role::find()
+            .filter(
+                Condition::all()
+                    .add(role::Column::SiteId.eq(site_id))
+                    .add(role::Column::Name.eq("staff"))
+                    .add(role::Column::DeletedAt.is_null()),
+            )
+            .one(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+        if let Some(role) = existing {
+            return Ok(role);
+        }
+        Self::create_platform_owned(
+            ctx,
+            InternalCreateRoleInput {
+                site_id,
+                name: "staff".to_owned(),
+                description: Some(
+                    "Operational staff designation without moderator or administrator permissions"
+                        .to_owned(),
+                ),
+                is_virtual: false,
+                parent_role_id: None,
+                creating_user_id: acting_user_id,
+                ip_address,
+            },
+        )
+        .await
+    }
+
+    pub async fn set_user_staff_designation(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+        is_staff: bool,
+        acting_user_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<bool> {
+        let staff_role =
+            Self::ensure_staff_role(ctx, site_id, acting_user_id, ip_address).await?;
+        let currently_assigned = UserRole::find()
+            .filter(
+                Condition::all()
+                    .add(user_role::Column::UserId.eq(user_id))
+                    .add(user_role::Column::SiteId.eq(site_id))
+                    .add(user_role::Column::RoleId.eq(staff_role.role_id))
+                    .add(user_role::Column::DeletedAt.is_null()),
+            )
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "failed to inspect staff designation for user ID {user_id} in site ID {site_id}"
+                    ),
+                    ErrorType::Role,
+                )
+            })?
+            .is_some();
+
+        if is_staff && !currently_assigned {
+            Self::grant_role_to_user(
+                ctx,
+                GrantUserRoleInput {
+                    user_id,
+                    role_id: staff_role.role_id,
+                    site_id,
+                    assigning_user_id: acting_user_id,
+                    expires_at: None,
+                    ip_address,
+                },
+            )
+            .await?;
+        } else if !is_staff && currently_assigned {
+            Self::revoke_role_from_user(
+                ctx,
+                RevokeUserRoleInput {
+                    user_id,
+                    role_id: staff_role.role_id,
+                    site_id,
+                    revoking_user_id: acting_user_id,
+                    ip_address,
+                },
+            )
+            .await?;
+        }
+        Ok(is_staff)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        has_independent_staff_role, is_staff_role_name, user_has_staff_designation,
+    };
+
+    #[test]
+    fn staff_role_helpers_distinguish_independent_staff_and_moderator_roles() {
+        assert!(is_staff_role_name("staff"));
+        assert!(is_staff_role_name(" Staff "));
+        assert!(!is_staff_role_name("moderator"));
+        assert!(!is_staff_role_name("admin"));
+
+        assert!(has_independent_staff_role(&["member", "staff"]));
+        assert!(!has_independent_staff_role(&["member", "moderator"]));
+
+        assert!(user_has_staff_designation(&["staff"]));
+        assert!(user_has_staff_designation(&["moderator"]));
+        assert!(user_has_staff_designation(&["admin"]));
+        assert!(!user_has_staff_designation(&["member", "registered"]));
     }
 }

@@ -134,6 +134,25 @@ pub struct SiteMemberView {
     pub joined_at: time::OffsetDateTime,
     pub accepted: crate::services::relation::SiteMemberAccepted,
     pub roles: Vec<SiteMemberRoleView>,
+    pub is_staff: bool,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct PromoteSiteMember {
+    pub site_id: i64,
+    pub user_id: Option<i64>,
+    pub member_query: Option<String>,
+    pub role_name: String,
+    pub ip_address: std::net::IpAddr,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct PromoteSiteMemberOutput {
+    pub user_id: i64,
+    pub user_name: Option<String>,
+    pub role_id: i64,
+    pub role_name: String,
+    pub already_held: bool,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]

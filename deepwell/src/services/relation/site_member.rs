@@ -265,18 +265,19 @@ impl RelationService {
             .or_raise(make_error)?;
         }
 
-        AuditService::log(
-            ctx,
-            ip_address,
+        let event = if user_id == removed_by {
+            AuditEvent::LeaveSiteMember { user_id, site_id }
+        } else {
             AuditEvent::RemoveSiteMember {
                 user_id,
                 site_id,
                 removing_user_id: removed_by,
                 reason,
-            },
-        )
-        .await
-        .or_raise(make_error)?;
+            }
+        };
+        AuditService::log(ctx, ip_address, event)
+            .await
+            .or_raise(make_error)?;
 
         Ok(model)
     }

@@ -29,12 +29,13 @@ use crate::services::membership::{
     MembershipApplicationOutcome, MembershipApplicationStatus, MembershipApplicationView,
     MembershipEmailInvitationCreation, MembershipEmailInvitationListView,
     MembershipEmailInvitationOutcome, MembershipHistoryView, MembershipJoinOutcome,
-    MembershipPasswordOutcome, MembershipService, ReviewMembershipApplication,
-    SiteMemberListView, SubmitMembershipApplication, SubmitMembershipPassword,
-    WithdrawMembershipApplication,
+    MembershipPasswordOutcome, MembershipService, PromoteSiteMember,
+    PromoteSiteMemberOutput, ReviewMembershipApplication, SiteMemberListView,
+    SubmitMembershipApplication, SubmitMembershipPassword, WithdrawMembershipApplication,
 };
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::relation::{CreateSiteMember, GetSiteMember, RemoveSiteMember};
+use crate::services::role::RoleService;
 use crate::types::{Action, Permission, Reference, Resource};
 use std::net::IpAddr;
 
@@ -422,4 +423,39 @@ pub async fn membership_remove(
                 ErrorType::SiteMembership,
             )
         })
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct SetSiteMemberStaffInput {
+    site_id: i64,
+    user_id: i64,
+    is_staff: bool,
+    ip_address: IpAddr,
+}
+
+pub async fn membership_set_staff(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<bool> {
+    let input: SetSiteMemberStaffInput = parse!(params, SiteMembership);
+    let acting_user_id = require_role_assign_permission(ctx, input.site_id).await?;
+    RoleService::set_user_staff_designation(
+        ctx,
+        input.site_id,
+        input.user_id,
+        input.is_staff,
+        acting_user_id,
+        input.ip_address,
+    )
+    .await
+}
+
+pub async fn membership_promote(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PromoteSiteMemberOutput> {
+    let input: PromoteSiteMember = parse!(params, SiteMembership);
+    let acting_user_id = require_role_assign_permission(ctx, input.site_id).await?;
+    MembershipService::promote_member_role(ctx, input, acting_user_id).await
 }

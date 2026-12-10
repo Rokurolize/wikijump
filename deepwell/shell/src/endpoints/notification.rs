@@ -3,7 +3,7 @@ use crate::models::notification::Model as NotificationModel;
 use crate::services::MutationAuthorization;
 use crate::services::notification::{
     ListNotifications, MarkAllReadOutput, NotificationKind, NotificationListView,
-    NotificationService, UnreadCountOutput,
+    NotificationService, PendingSiteApplicationSummary, UnreadCountOutput,
 };
 
 #[derive(Deserialize)]
@@ -106,4 +106,15 @@ pub async fn notification_delete(
         MutationAuthorization::require_authenticated(ctx, "delete a notification")?;
     let input: NotificationIdInput = parse!(params, Notification);
     NotificationService::delete(ctx, actor_user_id, input.notification_id).await
+}
+
+pub async fn notification_pending_applications(
+    ctx: &ServiceContext<'_>,
+    _params: Params<'static>,
+) -> Result<Vec<PendingSiteApplicationSummary>> {
+    let actor_user_id = MutationAuthorization::require_authenticated(
+        ctx,
+        "list pending site application notifications",
+    )?;
+    NotificationService::pending_application_summaries_for_user(ctx, actor_user_id).await
 }

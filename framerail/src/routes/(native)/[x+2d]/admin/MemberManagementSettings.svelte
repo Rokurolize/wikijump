@@ -1,6 +1,7 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
   import {
+    availableQuickPromotionRoles,
     filterMembersByRole,
     summarizeMemberRoles,
     type MemberRoleFilter
@@ -138,6 +139,29 @@
       </div>
       <p class="member-search-help">{label("admin-members.search-help")}</p>
     </form>
+
+    {#if assignableRoles.length > 0}
+      <form class="member-quick-promote-form" action="?/memberPromote" method="POST">
+        <input name="siteId" type="hidden" value={data.site.site_id} />
+        <label class="member-search-label" for="member-quick-promote-query">
+          Quick promote
+        </label>
+        <input
+          id="member-quick-promote-query"
+          name="memberQuery"
+          type="text"
+          maxlength="200"
+          placeholder="Username, slug, or user ID"
+          required
+        />
+        <select name="roleName" aria-label="Role to grant">
+          {#each assignableRoles as role (role.role_id)}
+            <option value={role.name}>{role.name}</option>
+          {/each}
+        </select>
+        <button class="btn btn-primary btn-small" type="submit">Promote</button>
+      </form>
+    {/if}
 
     {#if siteMembers.members.length > 0 && assignableRoles.length > 0}
       <div class="member-role-toolbar">
@@ -291,6 +315,20 @@
                         {/each}
                       </div>
                     {/if}
+                    {#each availableQuickPromotionRoles(member, assignableRoles) as quickRole (quickRole.role_id)}
+                      <form
+                        class="member-quick-promote-inline"
+                        action="?/memberPromote"
+                        method="POST"
+                      >
+                        <input name="siteId" type="hidden" value={data.site.site_id} />
+                        <input name="userId" type="hidden" value={member.user_id} />
+                        <input name="roleName" type="hidden" value={quickRole.name} />
+                        <button class="btn btn-default btn-small" type="submit">
+                          Promote to {quickRole.name}
+                        </button>
+                      </form>
+                    {/each}
                   {/if}
                 </td>
                 <td>
@@ -380,6 +418,19 @@
 <style>
   .member-search-form {
     margin: 0 0 0.9rem;
+  }
+
+  .member-quick-promote-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 0 0 0.9rem;
+  }
+
+  .member-quick-promote-inline {
+    display: inline-block;
+    margin: 0.35rem 0.35rem 0 0;
   }
 
   .member-search-controls {

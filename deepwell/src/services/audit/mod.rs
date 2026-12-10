@@ -31,5 +31,5 @@ pub use self::service::AuditService;
 pub use self::structs::{
     AuditEvent, FilterAuditRule, ObjectScope, PageCategoryFields, PageEditDenialCause,
     PageEditDeniedMetadata, PageThemeFields, SiteFields, SlugRuleAuditRule,
-    UpdateMfaOperation, UserFields,
+    UpdateMfaOperation, UserFields, format_site_member_activity_label,
 };

@@ -607,6 +607,10 @@ pub enum AuditEvent<'a> {
         site_id: i64,
         joining_user_id: i64,
     },
+    LeaveSiteMember {
+        user_id: i64,
+        site_id: i64,
+    },
     RemoveSiteMember {
         user_id: i64,
         site_id: i64,
@@ -2332,6 +2336,18 @@ impl<'a> AuditEvent<'a> {
                 extra_string_2: None,
                 extra_number: None,
             },
+            AuditEvent::LeaveSiteMember { user_id, site_id } => RawAuditEvent {
+                event_type: "site_member.leave",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: None,
+                extra_id_1: Some(user_id),
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
             AuditEvent::RemoveSiteMember {
                 user_id,
                 site_id,
@@ -3242,6 +3258,15 @@ impl UpdateMfaOperation {
             UpdateMfaOperation::ResetRecoveryCodes => "reset_recovery_codes",
             UpdateMfaOperation::Disable => "disable",
         }
+    }
+}
+
+pub fn format_site_member_activity_label(event_type: &str) -> Option<&'static str> {
+    match event_type {
+        "site_member.join" => Some("A new member joined your site"),
+        "site_member.leave" => Some("A member left your site"),
+        "site_member.remove" => Some("A member was removed from your site"),
+        _ => None,
     }
 }
 
@@ -4284,5 +4309,41 @@ mod tests {
         });
         assert_event_type(&raw, "message_warrant.revoke");
         assert_eq!(raw.extra_id_1, Some(10));
+    }
+
+    #[test]
+    fn site_member_join_leave_and_remove_have_distinct_event_types_and_copy() {
+        let join = extract(AuditEvent::JoinSiteMember {
+            user_id: 10,
+            site_id: 20,
+            joining_user_id: 10,
+        });
+        let leave = extract(AuditEvent::LeaveSiteMember {
+            user_id: 10,
+            site_id: 20,
+        });
+        let remove = extract(AuditEvent::RemoveSiteMember {
+            user_id: 10,
+            site_id: 20,
+            removing_user_id: 1,
+            reason: "inactive",
+        });
+        assert_event_type(&join, "site_member.join");
+        assert_event_type(&leave, "site_member.leave");
+        assert_event_type(&remove, "site_member.remove");
+
+        assert_eq!(
+            format_site_member_activity_label(join.event_type),
+            Some("A new member joined your site")
+        );
+        assert_eq!(
+            format_site_member_activity_label(leave.event_type),
+            Some("A member left your site")
+        );
+        assert_eq!(
+            format_site_member_activity_label(remove.event_type),
+            Some("A member was removed from your site")
+        );
+        assert_eq!(format_site_member_activity_label("page.edit"), None);
     }
 }

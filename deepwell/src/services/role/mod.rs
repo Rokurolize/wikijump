@@ -42,6 +42,9 @@ mod sync;
 mod validation;
 
 pub use self::service::RoleService;
+pub use self::service::{
+    has_independent_staff_role, is_staff_role_name, user_has_staff_designation,
+};
 pub use self::structs::{
     CreateRoleInput, DeleteRoleInput, GetRoleInput, GetRolePermissionsInput,
     GetUserRolesInput, GrantUserRoleInput, InternalCreateRoleInput,

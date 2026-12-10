@@ -56,6 +56,15 @@ export interface SiteMemberView {
   joined_at: string
   accepted: SiteMemberAccepted
   roles: SiteMemberRoleView[]
+  is_staff?: boolean
+}
+
+export interface PromoteSiteMemberOutput {
+  user_id: number
+  user_name: string | null
+  role_id: number
+  role_name: string
+  already_held: boolean
 }
 
 export interface SiteMemberListView {
@@ -376,6 +385,50 @@ export async function membershipApplicationReview(
       decision,
       reply,
       ip_address: ipAddress
+    },
+    context
+  )
+}
+
+export async function memberSetStaff(
+  input: {
+    siteId: number
+    userId: number
+    isStaff: boolean
+    ipAddress: string
+  },
+  context: Exclude<RequestContext, void>
+): Promise<boolean> {
+  return client.request(
+    "member_set_staff",
+    {
+      site_id: input.siteId,
+      user_id: input.userId,
+      is_staff: input.isStaff,
+      ip_address: input.ipAddress
+    },
+    context
+  )
+}
+
+export async function memberPromote(
+  input: {
+    siteId: number
+    userId?: number
+    memberQuery?: string
+    roleName: string
+    ipAddress: string
+  },
+  context: Exclude<RequestContext, void>
+): Promise<PromoteSiteMemberOutput> {
+  return client.request(
+    "member_promote",
+    {
+      site_id: input.siteId,
+      user_id: input.userId ?? null,
+      member_query: input.memberQuery ?? null,
+      role_name: input.roleName,
+      ip_address: input.ipAddress
     },
     context
   )

@@ -128,3 +128,31 @@ pub struct CollapsibleRecommendation {
     pub has_collapsible: bool,
     pub recommend_collapsible: bool,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StaffPostReplyStatus {
+    #[default]
+    Open,
+    Protected,
+    Closed,
+}
+
+impl StaffPostReplyStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Protected => "protected",
+            Self::Closed => "closed",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "open" => Some(Self::Open),
+            "protected" => Some(Self::Protected),
+            "closed" => Some(Self::Closed),
+            _ => None,
+        }
+    }
+}

@@ -39,11 +39,19 @@ import {
   buildWikidotRequestInfo,
   requestHostFromRequest
 } from "$lib/server/wikidot-request-info"
-import { error } from "@sveltejs/kit"
+import { error, redirect } from "@sveltejs/kit"
 
 import type { PageView } from "$lib/server/deepwell/views"
 import type { Optional } from "$lib/types"
 import type { Cookies } from "@sveltejs/kit"
+
+export function resolvePageCommentsRedirect(
+  options: { comments?: boolean } | null | undefined,
+  discussHref: string | null | undefined
+): string | null {
+  if (!options?.comments || !discussHref) return null
+  return discussHref
+}
 
 export async function loadPage(
   slug: Optional<string>,
@@ -205,6 +213,13 @@ export async function loadPage(
     ...presentation,
     site_file_presence: siteFilePresence,
     attribution_displays: attributionDisplays
+  }
+  const commentsRedirect = resolvePageCommentsRedirect(
+    response.data.options,
+    presentation.wikidot_page_actions?.discussHref
+  )
+  if (commentsRedirect) {
+    redirect(303, commentsRedirect)
   }
   runRedirect(response.data, slug, extra, request.url)
 

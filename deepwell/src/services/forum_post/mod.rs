@@ -37,13 +37,15 @@ pub use self::notifications::{
 };
 pub use self::service::{
     ForumPostService, count_forum_post_words, evaluate_collapsible_recommendation,
-    evaluate_forum_post_delete_permission, evaluate_necropost_status,
-    evaluate_pin_author_post_permission, wikitext_has_collapsible,
+    evaluate_forum_post_delete_permission, evaluate_forum_self_reply_allowed,
+    evaluate_necropost_status, evaluate_pin_author_post_permission,
+    evaluate_staff_post_reply_permission, extract_mentioned_usernames,
+    wikitext_has_collapsible,
 };
 pub use self::source::{ForumPostSource, ForumPostSourceInput, forum_post_source_get};
 pub use self::structs::{
     CollapsibleRecommendation, CreateForumPost, CreateForumPostOutput, DeleteForumPost,
     GetForumPost, NecropostCheckOutput, NecropostStatus, SetPinnedAuthorPost,
-    SetPinnedAuthorPostOutput, UpdateForumPost, UpdateForumPostBody,
-    UpdateForumPostOutput,
+    SetPinnedAuthorPostOutput, StaffPostReplyStatus, UpdateForumPost,
+    UpdateForumPostBody, UpdateForumPostOutput,
 };

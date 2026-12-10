@@ -3,11 +3,21 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum NotificationCategory {
+    PrivateMessage,
+    SiteApplication,
+    Forum,
+    System,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NotificationKind {
     ForumReply,
     ForumMention,
     PrivateMessage,
     SiteInvitation,
+    SiteApplication,
     System,
 }
 
@@ -18,9 +28,33 @@ impl NotificationKind {
             Self::ForumMention => "forum_mention",
             Self::PrivateMessage => "private_message",
             Self::SiteInvitation => "site_invitation",
+            Self::SiteApplication => "site_application",
             Self::System => "system",
         }
     }
+
+    pub fn category(self) -> NotificationCategory {
+        match self {
+            Self::PrivateMessage => NotificationCategory::PrivateMessage,
+            Self::SiteApplication => NotificationCategory::SiteApplication,
+            Self::ForumReply | Self::ForumMention => NotificationCategory::Forum,
+            Self::SiteInvitation | Self::System => NotificationCategory::System,
+        }
+    }
+
+    pub fn counts_toward_indicator(self) -> bool {
+        !matches!(self, Self::SiteApplication)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PendingSiteApplicationSummary {
+    pub site_id: i64,
+    pub site_name: String,
+    pub site_slug: String,
+    pub pending_count: u64,
+    pub category: NotificationCategory,
+    pub message: String,
 }
 
 #[derive(Clone, Debug)]

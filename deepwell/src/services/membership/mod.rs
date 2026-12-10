@@ -20,6 +20,7 @@ pub use self::service::{
     MAX_MEMBERSHIP_APPLICATION_INSTRUCTIONS_CHARS,
     MAX_MEMBERSHIP_APPLICATION_PASSCODE_CHARS, MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS,
     MAX_MEMBERSHIP_MINIMUM_AGE, MIN_MEMBERSHIP_MINIMUM_AGE, MembershipService,
+    normalize_promotion_role_name,
 };
 pub use self::structs::{
     AcceptMembershipEmailInvitation, AgeRequirementBanReevaluationResult,
@@ -32,7 +33,8 @@ pub use self::structs::{
     MembershipEmailInvitationCreation, MembershipEmailInvitationListView,
     MembershipEmailInvitationOutcome, MembershipEmailInvitationView,
     MembershipHistoryEntry, MembershipHistoryView, MembershipJoinOutcome,
-    MembershipPasswordOutcome, MembershipPolicy, ReviewMembershipApplication,
-    SiteMemberListView, SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
+    MembershipPasswordOutcome, MembershipPolicy, PromoteSiteMember,
+    PromoteSiteMemberOutput, ReviewMembershipApplication, SiteMemberListView,
+    SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
     SubmitMembershipPassword, WithdrawMembershipApplication,
 };

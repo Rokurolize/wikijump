@@ -25,6 +25,9 @@ pub struct Model {
     pub guest_name: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub guest_email_md5: Option<String>,
+    pub is_staff_post: bool,
+    #[sea_orm(column_type = "Text")]
+    pub staff_reply_status: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

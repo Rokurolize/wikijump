@@ -21,22 +21,26 @@
 use super::structs::{
     CollapsibleRecommendation, CreateForumPost, CreateForumPostOutput, DeleteForumPost,
     GetForumPost, NecropostCheckOutput, NecropostStatus, SetPinnedAuthorPost,
-    SetPinnedAuthorPostOutput, UpdateForumPost, UpdateForumPostBody,
-    UpdateForumPostOutput,
+    SetPinnedAuthorPostOutput, StaffPostReplyStatus, UpdateForumPost,
+    UpdateForumPostBody, UpdateForumPostOutput,
 };
 use crate::constants::ANONYMOUS_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::forum_post::{self, Entity as ForumPost, Model as ForumPostModel};
+use crate::models::forum_post_revision::{self, Entity as ForumPostRevision};
 use crate::models::forum_thread;
 use crate::models::page::{self, Entity as Page};
 use crate::models::page_revision::{self, Entity as PageRevision};
+use crate::models::text::{self, Entity as Text};
 use crate::services::ForumAccessService;
 use crate::services::ForumLockService;
 use crate::services::NotificationService;
 use crate::services::PermissionService;
+use crate::services::RoleService;
 use crate::services::ServiceContext;
 use crate::services::SettingsService;
 use crate::services::SiteService;
+use crate::services::UserService;
 use crate::services::audit::{AuditEvent, AuditService, ObjectScope};
 use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post_revision::{
@@ -57,6 +61,7 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
 };
 use sea_query::Expr;
+use std::collections::HashSet;
 use time::OffsetDateTime;
 
 pub fn evaluate_forum_post_delete_permission(
@@ -108,6 +113,83 @@ pub fn evaluate_collapsible_recommendation(
         has_collapsible,
         recommend_collapsible,
     }
+}
+
+pub fn evaluate_forum_self_reply_allowed(
+    actor_user_id: i64,
+    parent_author_id: i64,
+) -> bool {
+    if actor_user_id == ANONYMOUS_USER_ID {
+        return true;
+    }
+    actor_user_id != parent_author_id
+}
+
+pub fn evaluate_staff_post_reply_permission(
+    parent_is_staff_post: bool,
+    parent_reply_status: StaffPostReplyStatus,
+    actor_is_staff: bool,
+    actor_mentioned_in_chain: bool,
+) -> bool {
+    if !parent_is_staff_post {
+        return true;
+    }
+    match parent_reply_status {
+        StaffPostReplyStatus::Open => true,
+        StaffPostReplyStatus::Protected => actor_is_staff || actor_mentioned_in_chain,
+        StaffPostReplyStatus::Closed => actor_is_staff,
+    }
+}
+
+pub fn extract_mentioned_usernames(wikitext: &str) -> HashSet<String> {
+    let mut mentioned = HashSet::new();
+
+    // Match [[*user username]] and [[user username]] Wikidot user tags.
+    let lower = wikitext.to_ascii_lowercase();
+    for prefix in ["[[*user ", "[[user "] {
+        let mut search_from = 0;
+        while let Some(rel) = lower[search_from..].find(prefix) {
+            let start = search_from + rel + prefix.len();
+            if let Some(end_rel) = lower[start..].find("]]") {
+                let candidate = wikitext[start..start + end_rel].trim();
+                if !candidate.is_empty() {
+                    mentioned.insert(candidate.to_ascii_lowercase());
+                    mentioned.insert(candidate.to_ascii_lowercase().replace(' ', "-"));
+                }
+                search_from = start + end_rel + 2;
+            } else {
+                break;
+            }
+        }
+    }
+
+    // Match @username tokens (bounded by start or whitespace/punctuation).
+    let bytes = wikitext.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'@'
+            && (i == 0
+                || bytes[i - 1].is_ascii_whitespace()
+                || matches!(bytes[i - 1], b'(' | b'[' | b',' | b':' | b';'))
+        {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric()
+                    || matches!(bytes[end], b'-' | b'_'))
+            {
+                end += 1;
+            }
+            if end > start {
+                mentioned.insert(wikitext[start..end].to_ascii_lowercase());
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+
+    mentioned
 }
 
 pub fn evaluate_necropost_status(
@@ -525,6 +607,14 @@ impl ForumPostService {
 
     pub async fn create(
         ctx: &ServiceContext<'_>,
+        input: CreateForumPost,
+    ) -> Result<CreateForumPostOutput> {
+        Self::create_with_staff_options(ctx, input, false, StaffPostReplyStatus::Open)
+            .await
+    }
+
+    pub async fn create_with_staff_options(
+        ctx: &ServiceContext<'_>,
         CreateForumPost {
             forum_thread_id,
             mut parent_post_id,
@@ -534,6 +624,8 @@ impl ForumPostService {
             comments,
             from_wikidot,
         }: CreateForumPost,
+        is_staff_post: bool,
+        staff_reply_status: StaffPostReplyStatus,
     ) -> Result<CreateForumPostOutput> {
         let txn = ctx.transaction();
         let make_error = || {
@@ -581,6 +673,17 @@ impl ForumPostService {
         }
 
         if !from_wikidot {
+            if is_staff_post {
+                let actor_is_staff = user_id != ANONYMOUS_USER_ID
+                    && RoleService::is_user_staff(ctx, thread.site_id, user_id).await?;
+                if !actor_is_staff {
+                    bail!(Error::new(
+                        "only site staff can create staff forum posts",
+                        ErrorType::PermissionDenied,
+                    ));
+                }
+            }
+
             let actor = (user_id != ANONYMOUS_USER_ID).then_some(user_id);
             let necropost =
                 Self::check_necropost(ctx, thread.site_id, thread.forum_thread_id, actor)
@@ -642,6 +745,10 @@ impl ForumPostService {
             reply_notification_target =
                 Some((parent_post.forum_post_id, parent_post.user_id));
 
+            if !from_wikidot {
+                Self::check_staff_reply_chain(ctx, &parent_post, user_id).await?;
+            }
+
             let parent_depth = Self::get_depth(ctx, &parent_post)
                 .await
                 .or_raise(make_error)?;
@@ -670,6 +777,12 @@ impl ForumPostService {
             site_id: Set(thread.site_id),
             user_id: Set(user_id),
             from_wikidot: Set(from_wikidot),
+            is_staff_post: Set(is_staff_post),
+            staff_reply_status: Set(if is_staff_post {
+                staff_reply_status.as_str().to_owned()
+            } else {
+                StaffPostReplyStatus::Open.as_str().to_owned()
+            }),
             ..Default::default()
         }
         .insert(txn)
@@ -1070,6 +1183,200 @@ impl ForumPostService {
             Some(column.is_null())
         }
     }
+
+    async fn check_staff_reply_chain(
+        ctx: &ServiceContext<'_>,
+        parent_post: &ForumPostModel,
+        actor_user_id: i64,
+    ) -> Result<()> {
+        let mut chain = vec![parent_post.clone()];
+        let mut cursor = parent_post.parent_post_id;
+        let mut depth_guard = 0usize;
+        while let Some(next_id) = cursor {
+            if depth_guard >= 64 {
+                break;
+            }
+            depth_guard += 1;
+            let ancestor = Self::get(
+                ctx,
+                GetForumPost {
+                    forum_post_id: next_id,
+                    include_deleted: true,
+                },
+            )
+            .await?;
+            cursor = ancestor.parent_post_id;
+            chain.push(ancestor);
+        }
+
+        let mut restricting_status: Option<StaffPostReplyStatus> = None;
+        for ancestor in &chain {
+            if !ancestor.is_staff_post {
+                continue;
+            }
+            let status = StaffPostReplyStatus::parse(&ancestor.staff_reply_status)
+                .unwrap_or(StaffPostReplyStatus::Open);
+            match status {
+                StaffPostReplyStatus::Closed => {
+                    restricting_status = Some(StaffPostReplyStatus::Closed);
+                    break;
+                }
+                StaffPostReplyStatus::Protected => {
+                    restricting_status = Some(StaffPostReplyStatus::Protected);
+                }
+                StaffPostReplyStatus::Open => {}
+            }
+        }
+
+        let Some(status) = restricting_status else {
+            return Ok(());
+        };
+
+        let actor_is_staff = actor_user_id != ANONYMOUS_USER_ID
+            && RoleService::is_user_staff(ctx, parent_post.site_id, actor_user_id)
+                .await?;
+        if actor_is_staff {
+            return Ok(());
+        }
+
+        let mut actor_mentioned = false;
+        if status == StaffPostReplyStatus::Protected && actor_user_id != ANONYMOUS_USER_ID
+        {
+            let actor_identity =
+                UserService::get_optional(ctx, Reference::Id(actor_user_id))
+                    .await?
+                    .and_then(|user| user.into_public_identity());
+            let mut actor_tokens = HashSet::new();
+            if let Some(identity) = actor_identity {
+                actor_tokens.insert(identity.user_name.to_ascii_lowercase());
+                actor_tokens.insert(identity.user_slug.to_ascii_lowercase());
+            }
+            if !actor_tokens.is_empty() {
+                let rev_ids: Vec<i64> = chain
+                    .iter()
+                    .filter_map(|post| post.latest_revision_id)
+                    .collect();
+                if !rev_ids.is_empty() {
+                    let revisions = ForumPostRevision::find()
+                        .filter(
+                            forum_post_revision::Column::ForumPostRevisionId
+                                .is_in(rev_ids),
+                        )
+                        .all(ctx.transaction())
+                        .await
+                        .or_raise(|| {
+                            Error::new(
+                                "failed to inspect forum post revisions for staff reply mentions",
+                                ErrorType::ForumPost,
+                            )
+                        })?;
+                    for rev in revisions {
+                        let title_mentioned = extract_mentioned_usernames(&rev.title);
+                        if actor_tokens
+                            .iter()
+                            .any(|token| title_mentioned.contains(token))
+                        {
+                            actor_mentioned = true;
+                            break;
+                        }
+                        let Some(text_row) = Text::find()
+                            .filter(text::Column::Hash.eq(rev.wikitext_hash))
+                            .one(ctx.transaction())
+                            .await
+                            .or_raise(|| {
+                                Error::new(
+                                    "failed to load forum post wikitext for staff reply mentions",
+                                    ErrorType::ForumPost,
+                                )
+                            })?
+                        else {
+                            continue;
+                        };
+                        let mentioned = extract_mentioned_usernames(&text_row.contents);
+                        if actor_tokens.iter().any(|token| mentioned.contains(token)) {
+                            actor_mentioned = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if !evaluate_staff_post_reply_permission(
+            true,
+            status,
+            actor_is_staff,
+            actor_mentioned,
+        ) {
+            bail!(Error::new(
+                format!(
+                    "replying to this staff post is restricted (status: {})",
+                    status.as_str()
+                ),
+                ErrorType::ForumStaffPostRestricted {
+                    staff_reply_status: status.as_str().to_owned(),
+                },
+            ));
+        }
+
+        Ok(())
+    }
+
+    pub async fn set_staff_status(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        forum_post_id: i64,
+        actor_user_id: i64,
+        is_staff_post: bool,
+        staff_reply_status: StaffPostReplyStatus,
+    ) -> Result<ForumPostModel> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to update staff status for forum post ID {forum_post_id}"
+                ),
+                ErrorType::ForumPost,
+            )
+        };
+        let post = Self::get(
+            ctx,
+            GetForumPost {
+                forum_post_id,
+                include_deleted: false,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+        if post.site_id != site_id {
+            bail!(Error::new(
+                "forum post does not belong to requested site",
+                ErrorType::BadRequest,
+            ));
+        }
+        let actor_is_staff = actor_user_id != ANONYMOUS_USER_ID
+            && RoleService::is_user_staff(ctx, site_id, actor_user_id).await?;
+        if !actor_is_staff {
+            bail!(Error::new(
+                "only site staff can update staff post designation or reply status",
+                ErrorType::PermissionDenied,
+            ));
+        }
+        let effective_status = if is_staff_post {
+            staff_reply_status
+        } else {
+            StaffPostReplyStatus::Open
+        };
+        forum_post::ActiveModel {
+            forum_post_id: Set(post.forum_post_id),
+            is_staff_post: Set(is_staff_post),
+            staff_reply_status: Set(effective_status.as_str().to_owned()),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        }
+        .update(ctx.transaction())
+        .await
+        .or_raise(make_error)
+    }
 }
 
 #[cfg(test)]
@@ -1179,5 +1486,73 @@ mod tests {
             !evaluate_collapsible_recommendation(upper_collapsible, Some(2))
                 .recommend_collapsible
         );
+    }
+
+    #[test]
+    fn staff_post_reply_permission_enforces_open_protected_and_closed() {
+        assert!(evaluate_staff_post_reply_permission(
+            false,
+            StaffPostReplyStatus::Closed,
+            false,
+            false
+        ));
+        assert!(evaluate_staff_post_reply_permission(
+            true,
+            StaffPostReplyStatus::Open,
+            false,
+            false
+        ));
+        assert!(!evaluate_staff_post_reply_permission(
+            true,
+            StaffPostReplyStatus::Protected,
+            false,
+            false
+        ));
+        assert!(evaluate_staff_post_reply_permission(
+            true,
+            StaffPostReplyStatus::Protected,
+            false,
+            true
+        ));
+        assert!(evaluate_staff_post_reply_permission(
+            true,
+            StaffPostReplyStatus::Protected,
+            true,
+            false
+        ));
+        assert!(!evaluate_staff_post_reply_permission(
+            true,
+            StaffPostReplyStatus::Closed,
+            false,
+            true
+        ));
+        assert!(evaluate_staff_post_reply_permission(
+            true,
+            StaffPostReplyStatus::Closed,
+            true,
+            false
+        ));
+    }
+
+    #[test]
+    fn extract_mentioned_usernames_supports_wikidot_user_tags_and_at_mentions() {
+        let mentioned = extract_mentioned_usernames(
+            "Hello @alice_dev, [[*user Bob Smith]], and [[user charlie-01]]! (not email@example.com)",
+        );
+        assert!(mentioned.contains("alice_dev"));
+        assert!(mentioned.contains("bob smith"));
+        assert!(mentioned.contains("bob-smith"));
+        assert!(mentioned.contains("charlie-01"));
+        assert!(!mentioned.contains("example"));
+    }
+
+    #[test]
+    fn self_reply_check_blocks_authenticated_author_and_allows_others() {
+        assert!(!evaluate_forum_self_reply_allowed(42, 42));
+        assert!(evaluate_forum_self_reply_allowed(42, 99));
+        assert!(evaluate_forum_self_reply_allowed(
+            ANONYMOUS_USER_ID,
+            ANONYMOUS_USER_ID
+        ));
     }
 }

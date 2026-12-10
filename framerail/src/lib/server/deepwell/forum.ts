@@ -10,6 +10,8 @@ export interface WikidotForumModuleOutput {
   js_include: string[]
 }
 
+export type StaffPostReplyStatus = "open" | "protected" | "closed"
+
 export interface ForumPostCreateInput {
   siteId: number
   threadId: number
@@ -18,6 +20,8 @@ export interface ForumPostCreateInput {
   source: string
   guestName?: string
   guestEmailMd5?: string
+  isStaffPost?: boolean
+  staffReplyStatus?: StaffPostReplyStatus
 }
 
 export interface CollapsibleRecommendation {
@@ -72,7 +76,34 @@ export async function forumPostCreate(
       title: input.title,
       wikitext: input.source,
       guest_name: input.guestName,
-      guest_email_md5: input.guestEmailMd5
+      guest_email_md5: input.guestEmailMd5,
+      is_staff_post: input.isStaffPost ?? false,
+      staff_reply_status: input.staffReplyStatus ?? "open"
+    },
+    requestContext
+  )
+}
+
+export async function forumPostSetStaffStatus(
+  input: {
+    siteId: number
+    forumPostId: number
+    isStaffPost: boolean
+    staffReplyStatus?: StaffPostReplyStatus
+  },
+  requestContext: RequestContext = {}
+): Promise<{
+  forum_post_id: number
+  is_staff_post: boolean
+  staff_reply_status: StaffPostReplyStatus
+}> {
+  return client.request(
+    "forum_post_set_staff_status",
+    {
+      site_id: input.siteId,
+      forum_post_id: input.forumPostId,
+      is_staff_post: input.isStaffPost,
+      staff_reply_status: input.staffReplyStatus ?? "open"
     },
     requestContext
   )

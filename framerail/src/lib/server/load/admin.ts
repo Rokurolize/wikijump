@@ -66,6 +66,7 @@ import {
 } from "$lib/server/deepwell/audit"
 import {
   memberList,
+  memberPromote,
   memberRemove,
   memberRemoveAndBan,
   membershipApplicationList,
@@ -2149,6 +2150,64 @@ export async function membershipAction({
       { sessionToken, siteId }
     )
     return { form, res }
+  } catch (error) {
+    return failForActionError(error, { form })
+  }
+}
+
+export async function memberPromoteAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const userIdRaw = submittedUserId(data)
+  const memberQuery = String(data.get("memberQuery") ?? "").trim()
+  const roleName = String(data.get("roleName") ?? "").trim()
+  const form = {
+    memberManagement: true,
+    siteId: submittedInteger(data, "siteId"),
+    userId: userIdRaw,
+    memberQuery,
+    roleName
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to manage members"
+    })
+  }
+  if (userIdRaw === 0 && memberQuery.length === 0) {
+    return fail(400, {
+      ...form,
+      message: "Enter a member username, slug, or user ID to promote."
+    })
+  }
+  if (roleName.length === 0) {
+    return fail(400, { ...form, message: "Select a role to grant." })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    requireActionSession(await authGetSession(sessionToken))
+    const result = await memberPromote(
+      {
+        siteId,
+        userId: userIdRaw > 0 ? userIdRaw : undefined,
+        memberQuery: memberQuery.length > 0 ? memberQuery : undefined,
+        roleName,
+        ipAddress: getClientAddress()
+      },
+      { sessionToken, siteId }
+    )
+    const targetLabel = result.user_name ?? `user #${result.user_id}`
+    return {
+      memberManagement: true,
+      message: result.already_held
+        ? `${targetLabel} already has the ${result.role_name} role.`
+        : `Granted ${result.role_name} to ${targetLabel}.`
+    }
   } catch (error) {
     return failForActionError(error, { form })
   }
