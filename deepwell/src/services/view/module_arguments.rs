@@ -33,6 +33,8 @@ pub struct PageModuleArguments {
 
     pub offset: Option<u32>,
 
+    pub data: Option<String>,
+
     pub path_arguments: Vec<UrlArgumentPair>,
 }
 
@@ -58,11 +60,17 @@ impl PageModuleArguments {
             .get(&UniCase::unicode("offset"))
             .and_then(|(_, raw)| raw.parse::<u32>().ok());
 
+        let data = arguments
+            .get(&UniCase::unicode("data"))
+            .map(|(_, raw)| (*raw).to_owned())
+            .filter(|value| !value.is_empty());
+
         PageModuleArguments {
             tag,
             page,
             category,
             offset,
+            data,
             path_arguments,
         }
     }
@@ -72,6 +80,7 @@ impl PageModuleArguments {
             && self.page.is_none()
             && self.category.is_none()
             && self.offset.is_none()
+            && self.data.is_none()
             && self.path_arguments.is_empty()
     }
 }
@@ -301,5 +310,12 @@ mod tests {
                 .as_deref(),
             Some("alpha"),
         );
+    }
+
+    #[test]
+    fn data_url_parameter_is_extracted_into_page_module_arguments() {
+        let arguments = PageModuleArguments::parse("/data/chapter=2&route=left");
+        assert!(!arguments.is_empty());
+        assert_eq!(arguments.data.as_deref(), Some("chapter=2&route=left"));
     }
 }

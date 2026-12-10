@@ -24,15 +24,19 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::compat::preparation::css_module_arguments_have_conditional_show;
+use super::component_system::collect_external_component_targets;
 use super::count_pages_recognition::recognize_count_pages_modules;
 use super::count_pages_recognition::wikitext_has_executable_count_pages_module;
 use super::iflocked::wikitext_has_executable_iflocked;
 use super::include_resolution::wikitext_has_executable_include;
 use super::list_pages::wikitext_has_executable_list_pages_module;
 use super::literal_regions::LiteralRegionIndex;
+use super::page_context::collect_explicit_context_pages;
 use super::pages::wikitext_has_executable_pages_module;
 use super::pages_by_tag::{PAGES_BY_TAG_MODULE_REGEX, parse_pages_by_tag_arguments};
 use super::runtime_modules::wikitext_has_executable_tag_cloud_module;
+use super::unified_conditionals::inspect_unified_if_dependencies;
+use super::url_data::wikitext_reads_url_data;
 use super::user_directory::wikitext_has_executable_members_module;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -145,6 +149,28 @@ fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClass
     let mut classes = RenderDependencyClasses::revision_local();
     if wikitext_has_executable_iflocked(source) {
         classes.insert(RenderDependencyClass::PageMetadataDependent);
+    }
+    if wikitext_reads_url_data(source) {
+        classes.insert(RenderDependencyClass::RequestDependent);
+    }
+    let unified_if_deps = inspect_unified_if_dependencies(source);
+    if unified_if_deps.has_any {
+        if unified_if_deps.page_metadata {
+            classes.insert(RenderDependencyClass::PageMetadataDependent);
+        }
+        if unified_if_deps.viewer {
+            classes.insert(RenderDependencyClass::ViewerDependent);
+        }
+        if unified_if_deps.url_data {
+            classes.insert(RenderDependencyClass::RequestDependent);
+        }
+    }
+    if !collect_explicit_context_pages(source).is_empty() {
+        classes.insert(RenderDependencyClass::QueryDependent);
+        classes.insert(RenderDependencyClass::PageMetadataDependent);
+    }
+    if !collect_external_component_targets(source).is_empty() {
+        classes.insert(RenderDependencyClass::SourceDependent);
     }
     if wikitext_has_executable_members_module(source) {
         classes.insert(RenderDependencyClass::QueryDependent);
@@ -847,6 +873,35 @@ mod tests {
         assert!(classes.contains(RenderDependencyClass::QueryDependent));
         assert!(classes.contains(RenderDependencyClass::RequestDependent));
         assert!(!classes.contains(RenderDependencyClass::RevisionLocal));
+    }
+
+    #[test]
+    fn classifies_url_data_unified_conditionals_page_contexts_components_and_logged_out()
+    {
+        let url_data_classes = classify_render_dependencies("Choice: %%url_data:step%%");
+        assert!(url_data_classes.contains(RenderDependencyClass::RequestDependent));
+
+        let unified_classes = classify_render_dependencies(
+            "[[if tag:safe and logged-out and data:route=a]]ok[[/if]]",
+        );
+        assert!(unified_classes.contains(RenderDependencyClass::PageMetadataDependent));
+        assert!(unified_classes.contains(RenderDependencyClass::ViewerDependent));
+        assert!(unified_classes.contains(RenderDependencyClass::RequestDependent));
+
+        let context_classes = classify_render_dependencies(
+            "[[context page=\"scp:scp-173\"]]%%title%%[[/context]]",
+        );
+        assert!(context_classes.contains(RenderDependencyClass::QueryDependent));
+        assert!(context_classes.contains(RenderDependencyClass::PageMetadataDependent));
+
+        let component_classes = classify_render_dependencies(
+            "[[component component:card | title=\"Hello\"]]",
+        );
+        assert!(component_classes.contains(RenderDependencyClass::SourceDependent));
+
+        let logged_out_classes =
+            classify_render_dependencies("[[module LoggedOut]]\nJoin now\n[[/module]]");
+        assert!(logged_out_classes.contains(RenderDependencyClass::ViewerDependent));
     }
 
     #[test]
