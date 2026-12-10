@@ -300,6 +300,9 @@ pub enum ErrorType {
         staff_reply_status: String,
     },
     ForumSelfReplyNotAllowed,
+    InsecureHttpAssetDisallowed {
+        urls: Vec<String>,
+    },
 
     BlobNotUploaded,
     BlobTooBig,
@@ -586,6 +589,7 @@ impl ErrorType {
             ErrorType::SiteFeatureDisabled { .. } => 5112,
             ErrorType::ForumStaffPostRestricted { .. } => 5114,
             ErrorType::ForumSelfReplyNotAllowed => 5114,
+            ErrorType::InsecureHttpAssetDisallowed { .. } => 5115,
 
             ErrorType::BlobNotUploaded => 5200,
             ErrorType::BlobTooBig => 5202,
@@ -929,6 +933,9 @@ impl ErrorType {
             ErrorType::ForumSelfReplyNotAllowed => {
                 "You cannot reply to your own forum post; edit your existing post instead"
             }
+            ErrorType::InsecureHttpAssetDisallowed { .. } => {
+                "Page content contains insecure http:// asset URLs; use https:// instead"
+            }
 
             ErrorType::BlobNotUploaded => "Blob not uploaded",
             ErrorType::BlobTooBig => "Uploaded blob is too big for this operation",
@@ -1078,6 +1085,9 @@ impl ErrorType {
             }),
             ErrorType::ForumStaffPostRestricted { staff_reply_status } => json!({
                 "staff_reply_status": staff_reply_status,
+            }),
+            ErrorType::InsecureHttpAssetDisallowed { urls } => json!({
+                "urls": urls,
             }),
             ErrorType::BlobSizeMismatch { expected, actual } => json!({
                 "expected": expected,

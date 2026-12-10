@@ -832,6 +832,16 @@
 
   {#if !data.options?.edit}
     <PageLockStatus status={data.page_lock_status} />
+    {#if Array.isArray(data.component_deprecations) && data.component_deprecations.length > 0}
+      <div class="wj-component-deprecation-notices" role="alert">
+        {#each data.component_deprecations as notice (notice.component_page_id)}
+          <div class="wj-component-deprecation-banner">
+            <a href={`/${notice.component_slug}`}>{notice.component_slug}</a>:
+            {notice.banner_text}
+          </div>
+        {/each}
+      </div>
+    {/if}
   {/if}
 
   {#if data.options?.edit}
@@ -1264,9 +1274,28 @@
   </div>
 
   <CurrentPageMetadata {data} {revision} {showRevision} />
+  {#if data.reading_time && data.reading_time.estimated_reading_minutes > 0}
+    <p
+      class="wj-reading-time-meta"
+      data-reading-minutes={data.reading_time.estimated_reading_minutes}
+    >
+      Estimated reading time: ~{data.reading_time.estimated_reading_minutes} min ({data
+        .reading_time.word_count + data.reading_time.cjk_char_count} words/chars)
+    </p>
+  {/if}
 
   {#if !data.options?.edit}
     <PageLockStatus status={data.page_lock_status} />
+    {#if Array.isArray(data.component_deprecations) && data.component_deprecations.length > 0}
+      <div class="wj-component-deprecation-notices" role="alert">
+        {#each data.component_deprecations as notice (notice.component_page_id)}
+          <div class="wj-component-deprecation-banner">
+            <a href={`/${notice.component_slug}`}>{notice.component_slug}</a>:
+            {notice.banner_text}
+          </div>
+        {/each}
+      </div>
+    {/if}
   {/if}
 
   {#if data.page && !showRevision && !data.options?.edit && !data.options?.debug && !data.options?.no_render}

@@ -43,6 +43,28 @@ export interface InstallSidebarGesturesOptions {
   config?: Partial<SidebarGestureConfig>
 }
 
+export class SwipeObserver {
+  private disconnectFn: (() => void) | null = null
+  private readonly options: InstallSidebarGesturesOptions
+
+  constructor(options: InstallSidebarGesturesOptions) {
+    this.options = options
+  }
+
+  observe(target: Document | HTMLElement): () => void {
+    this.disconnect()
+    this.disconnectFn = installSidebarGestures(target, this.options)
+    return () => this.disconnect()
+  }
+
+  disconnect(): void {
+    if (this.disconnectFn) {
+      this.disconnectFn()
+      this.disconnectFn = null
+    }
+  }
+}
+
 export function installSidebarGestures(
   target: Document | HTMLElement,
   options: InstallSidebarGesturesOptions

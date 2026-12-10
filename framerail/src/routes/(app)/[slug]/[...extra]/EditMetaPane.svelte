@@ -219,28 +219,28 @@
           >
             Cancel
           </button>
-          <!-- svelte-ignore a11y_invalid_attribute -->
-          <a
+          <button
             class="button btn btn-primary btn-small btn-sm"
-            href="javascript:;"
+            disabled={busy}
             onclick={(event) => {
               event.preventDefault()
               void save(true)
             }}
+            type="button"
           >
             Add to All Pages
-          </a>
-          <!-- svelte-ignore a11y_invalid_attribute -->
-          <a
+          </button>
+          <button
             class="button btn btn-primary btn-small btn-sm"
-            href="javascript:;"
+            disabled={busy}
             onclick={(event) => {
               event.preventDefault()
               void save(false)
             }}
+            type="button"
           >
             Add to This Page
-          </a>
+          </button>
         </div>
       </form>
     </div>

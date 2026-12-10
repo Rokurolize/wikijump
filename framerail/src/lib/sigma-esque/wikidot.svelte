@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from "svelte"
+  import { SwipeObserver } from "$lib/sidebar-gesture"
   import { wikidotCollapsibles } from "$lib/wikidot/wikidot-collapsibles"
   import { wikidotFoldableLists } from "$lib/wikidot/wikidot-foldable-lists"
   import { wikidotFooterControls } from "$lib/wikidot/wikidot-footer"
@@ -26,6 +28,30 @@
     userColorScheme = "system",
     userFontPreference = "default"
   } = $props()
+
+  let sideBarEl = $state<HTMLDivElement | null>(null)
+
+  onMount(() => {
+    if (!sideBar) return
+    const observer = new SwipeObserver({
+      isOpen: () =>
+        window.location.hash === "#side-bar" ||
+        Boolean(sideBarEl?.classList.contains("wj-swipe-open")),
+      onOpen: () => {
+        sideBarEl?.classList.add("wj-swipe-open")
+        if (window.location.hash !== "#side-bar") {
+          window.location.hash = "#side-bar"
+        }
+      },
+      onClose: () => {
+        sideBarEl?.classList.remove("wj-swipe-open")
+        if (window.location.hash === "#side-bar") {
+          window.location.hash = "#"
+        }
+      }
+    })
+    return observer.observe(document)
+  })
 </script>
 
 <div
@@ -51,7 +77,12 @@
           <div id="header-extra-div-3"><span></span></div>
         </div>
         <div id="content-wrap">
-          <div id="side-bar" use:wikidotMenu use:wikidotFoldableLists>
+          <div
+            id="side-bar"
+            bind:this={sideBarEl}
+            use:wikidotMenu
+            use:wikidotFoldableLists
+          >
             {@render sideBar?.()}
             {#if showCloseMenu}
               <a class="close-menu" href="##">

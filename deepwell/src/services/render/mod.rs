@@ -29,6 +29,7 @@ pub mod component_system;
 pub mod component_usage;
 mod corpus;
 mod count_pages_recognition;
+pub mod cross_origin_images;
 mod cross_site_files;
 mod date_defaults;
 mod diagnostics;
@@ -86,6 +87,7 @@ mod preview_module;
 pub mod primary_image;
 mod rate_actions;
 mod rate_module;
+pub mod reading_time;
 mod render_budget;
 pub(crate) mod render_dependency;
 mod render_options;
@@ -94,6 +96,7 @@ mod runtime;
 mod runtime_modules;
 mod runtime_page_queries;
 mod search_feed;
+pub mod semantic_buttons;
 mod service;
 mod site_changes;
 mod site_changes_feed;
@@ -101,6 +104,8 @@ mod site_utility_modules;
 mod sitemap;
 mod stored_body_eligibility;
 mod structs;
+pub mod svg_block;
+pub mod timer_module;
 pub(crate) mod transaction;
 mod unified_conditionals;
 mod url_arguments;
@@ -174,6 +179,7 @@ pub use self::parse_warnings::{
     detect_unused_block_arguments, expand_warning_span,
 };
 pub use self::parser_settings::ParserBridgeSettings;
+pub use self::preview_module::extract_preview_module_html;
 pub(crate) use self::preview_module::extract_preview_module_metadata;
 pub use self::rate_actions::{
     RateActionRegistry, RateBrowserAction, RateBrowserActionRegistry,
@@ -182,6 +188,7 @@ pub use self::rate_module::format_score_value_with_easter_egg;
 pub(crate) use self::rate_module::{
     render_disabled_rate_module, replace_rate_modules_with_disabled,
 };
+pub use self::reading_time::{ArticleLengthEstimate, estimate_article_length};
 pub(crate) use self::render_budget::SharedRenderCostBudget;
 pub use self::render_dependency::{
     RenderDependencyClass, RenderDependencyClasses,

@@ -165,6 +165,8 @@ interface PageViewFound {
     rate_actions: Nullable<RateBrowserActionRegistry>
     membership_actions: MembershipBrowserAction[]
     content_warning_matches?: ContentWarningPageMatches
+    reading_time?: ArticleLengthEstimate | null
+    component_deprecations?: ComponentDeprecationNotice[]
     page_lock_status?: PageLockStatus | null
     can_view_source?: boolean
     can_view_history?: boolean
@@ -184,6 +186,20 @@ export interface PageRatingSettings {
 }
 export interface PageDiscussionSettings {
   enabled: boolean
+}
+export interface ArticleLengthEstimate {
+  word_count: number
+  cjk_char_count: number
+  estimated_reading_minutes: number
+}
+export interface ComponentDeprecationNotice {
+  component_page_id: number
+  component_slug: string
+  action: "remove" | "replace" | "update" | "other"
+  replacement_slug?: string | null
+  message?: string | null
+  deadline_at?: string | null
+  banner_text: string
 }
 export interface DataFormValueDefinition {
   value: string

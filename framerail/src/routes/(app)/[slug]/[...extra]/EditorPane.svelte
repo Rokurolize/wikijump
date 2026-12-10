@@ -14,6 +14,11 @@
   import { canceledPageRoute, savedPageRoute } from "$lib/wikidot/page-save-navigation"
   import { defaultPageTitleFromSlug } from "$lib/wikidot/wikidot-page-title"
   import { formatPageSourceLength } from "$lib/wikidot/editor-source-length"
+  import {
+    DEFAULT_PAGE_SAVE_TIMEOUT_MS,
+    PageSaveController
+  } from "$lib/page-save-controller"
+  import { findInsecureHttpAssetUrls } from "$lib/insecure-http-assets"
   import { superForm } from "sveltekit-superforms"
   import { onDestroy, onMount, untrack } from "svelte"
 
@@ -296,14 +301,33 @@
     stopLeaseTimers?.()
     stopDraftInterval?.()
     clearTimeout(draftDebounce)
+    saveController.destroy()
     void leaseSession.close()
   })
+
+  const saveController = new PageSaveController(DEFAULT_PAGE_SAVE_TIMEOUT_MS)
+  let saveInFlight = $state(false)
+  let saveCancelNotice = $state<string | null>(null)
+
+  const insecureHttpAssets = $derived(findInsecureHttpAssetUrls($form.wikitext ?? ""))
+
+  function cancelInFlightSave() {
+    if (!saveController.cancel()) return
+    saveInFlight = false
+    saveCancelNotice = "Page save cancelled. Your edits are still in the editor."
+    propertiesReport = {
+      state: "failed",
+      step: "content",
+      message: saveCancelNotice
+    }
+  }
 
   const { form, enhance } = superForm(
     untrack(() => data.forms.pageEditForm),
     {
       dataType: "json",
       onSubmit: async ({ jsonData, cancel }) => {
+        saveCancelNotice = null
         const errors = propertiesErrors
         if (hasPropertyErrors(errors)) {
           propertiesReport = {
@@ -313,6 +337,20 @@
           cancel()
           return
         }
+
+        saveInFlight = true
+        saveController.start({
+          onTimeout: () => {
+            saveInFlight = false
+            saveCancelNotice =
+              "Page save timed out due to a network issue. Your edits are still in the editor."
+            propertiesReport = {
+              state: "failed",
+              step: "content",
+              message: saveCancelNotice
+            }
+          }
+        })
 
         const fields = leaseRequired ? leaseSession.saveFields() : undefined
         const nextParents = splitSpaceSeparated($form.parent ?? "")
@@ -345,6 +383,8 @@
         jsonData(submitForm)
       },
       onResult: async ({ result, cancel }) => {
+        saveController.finish("completed")
+        saveInFlight = false
         if (result.type === "success" && result.data) {
           cancel()
           filterOverrideAvailable = false
@@ -410,6 +450,17 @@
             message: result.data.message,
             data: result.data.data
           }
+        }
+      },
+      onError: () => {
+        saveController.finish("error")
+        saveInFlight = false
+        saveCancelNotice =
+          "Page save failed due to a network error. Your edits are still in the editor."
+        propertiesReport = {
+          state: "failed",
+          step: "content",
+          message: saveCancelNotice
         }
       }
     }
@@ -691,6 +742,17 @@
         </div>
       {/if}
       {#if pageLayoutContext.current === Layout.WIKIDOT}
+        {#if insecureHttpAssets.length > 0}
+          <div class="wj-http-asset-warning" role="alert">
+            Warning: this page references {insecureHttpAssets.length} insecure
+            <code>http://</code> asset URL(s) (e.g.
+            <code>{insecureHttpAssets[0].url}</code>). Please switch them to
+            <code>https://</code> so browsers do not block mixed content.
+          </div>
+        {/if}
+        {#if saveCancelNotice}
+          <p class="wj-save-status-notice" role="status">{saveCancelNotice}</p>
+        {/if}
         <div class="buttons alignleft">
           <input
             name="cancel"
@@ -703,13 +765,30 @@
             name="save"
             class="btn btn-primary"
             type="submit"
+            disabled={saveInFlight}
             value={data.internationalization?.save}
           />
+          {#if saveInFlight}
+            <button class="btn btn-warning" onclick={cancelInFlightSave} type="button">
+              Cancel save
+            </button>
+          {/if}
           <span class="editor-source-length" data-editor-source-length>
             {formatPageSourceLength($form.wikitext ?? "")}
           </span>
         </div>
       {:else}
+        {#if insecureHttpAssets.length > 0}
+          <div class="wj-http-asset-warning" role="alert">
+            Warning: this page references {insecureHttpAssets.length} insecure
+            <code>http://</code> asset URL(s) (e.g.
+            <code>{insecureHttpAssets[0].url}</code>). Please switch them to
+            <code>https://</code> so browsers do not block mixed content.
+          </div>
+        {/if}
+        {#if saveCancelNotice}
+          <p class="wj-save-status-notice" role="status">{saveCancelNotice}</p>
+        {/if}
         <div class="action-row editor-actions">
           <button
             class="action-button editor-button button-cancel clickable"
@@ -718,9 +797,22 @@
           >
             {data.internationalization?.cancel}
           </button>
-          <button class="action-button editor-button button-save clickable" type="submit">
+          <button
+            class="action-button editor-button button-save clickable"
+            disabled={saveInFlight}
+            type="submit"
+          >
             {data.internationalization?.save}
           </button>
+          {#if saveInFlight}
+            <button
+              class="action-button editor-button clickable"
+              onclick={cancelInFlightSave}
+              type="button"
+            >
+              Cancel save
+            </button>
+          {/if}
           <span class="editor-source-length" data-editor-source-length>
             {formatPageSourceLength($form.wikitext ?? "")}
           </span>

@@ -70,6 +70,7 @@
     installWikidotHovertips
   } from "$lib/wikidot/wikidot-hovertips"
   import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
+  import { installWikidotTimers } from "$lib/wikidot/wikidot-timers"
   import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
   import { installListPagesPagination } from "$lib/wikidot/wikidot-list-pages"
   import { applyLocalStyleToDocument, loadLocalStyleState } from "$lib/local-style-picker"
@@ -305,6 +306,7 @@
     // declared format in the viewer's timezone has to run everywhere,
     // otherwise the server-rendered UTC fallback text stays visible.
     const uninstallOdates = installWikidotOdates(document)
+    const uninstallTimers = installWikidotTimers(document)
     // Math source lives in rendered article content on every layout, including
     // native surfaces that render user-generated wikitext.
     const uninstallMathCopy = installWikidotMathCopy(document)
@@ -355,6 +357,7 @@
       uninstallLoginActionHandler()
       uninstallHovertips()
       uninstallOdates()
+      uninstallTimers()
       uninstallMathCopy()
       uninstallListPagesPagination()
       wikidotSearchForm?.removeEventListener("submit", submitWikidotSearch)
