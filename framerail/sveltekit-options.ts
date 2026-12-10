@@ -167,9 +167,10 @@ const LOCAL_SCP_FILE_ASSET_SOURCES = LOCAL_SCP_FILE_ASSET_SITES.map((site) =>
 const LOCAL_SCP_MAIN_ASSET_SOURCES = LOCAL_SCP_FILE_ASSET_SITES.map((site) =>
   platformHttpsOrigin(`${site}.${domains.main}`, domains)
 ) as CspSources
-const testOutDir = process.env.NODE_TEST_CONTEXT
-  ? resolve(tmpdir(), `wikijump-framerail-svelte-kit-test-${process.pid}`)
-  : null
+const testOutDir =
+  process.env.NODE_TEST_CONTEXT || process.env.FRAMERAIL_SHARED_VITE_SERVER
+    ? resolve(tmpdir(), `wikijump-framerail-svelte-kit-test-${process.pid}`)
+    : null
 
 if (testOutDir) {
   process.on("exit", () => rmSync(testOutDir, { recursive: true, force: true }))
