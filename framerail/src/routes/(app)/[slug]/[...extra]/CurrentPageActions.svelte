@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ShareButton from "$lib/component/ShareButton.svelte"
   import { PagePane } from "$lib/types"
 
   import type { PageProps } from "./$types"
@@ -107,4 +108,11 @@
   >
     {data.internationalization?.files}
   </button>
+  <ShareButton
+    class="action-button button-share clickable"
+    copiedMessage={data.internationalization?.["share.copied"]}
+    failedMessage={data.internationalization?.["share.failed"]}
+    label={data.internationalization?.share}
+    title={data.page_revision?.title}
+  />
 </div>

@@ -271,6 +271,9 @@ export interface Locales {
   send: string
   sent: string
   settings: string
+  share: string
+  "share.copied": string
+  "share.failed": string
   "user-display-preferences.color-scheme": string
   "user-display-preferences.color-scheme-system": string
   "user-display-preferences.color-scheme-light": string
