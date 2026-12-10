@@ -376,6 +376,9 @@ impl ForumPostService {
         }
 
         let mut reply_notify_user_id: Option<i64> = None;
+
+        let mut reply_notification_target: Option<(i64, i64)> = None;
+
         if let Some(original_parent_post_id) = parent_post_id {
             let parent_post = Self::get(
                 ctx,
@@ -399,6 +402,24 @@ impl ForumPostService {
                     ErrorType::BadRequest,
                 ));
             }
+
+            let post_lock_status = ForumLockService::check_post_reply_allowed(
+                ctx,
+                thread.site_id,
+                original_parent_post_id,
+                user_id,
+            )
+            .await
+            .or_raise(make_error)?;
+            if !post_lock_status.can_post {
+                bail!(Error::new(
+                    "forum post is locked",
+                    ErrorType::PermissionDenied,
+                ));
+            }
+
+            reply_notification_target =
+                Some((parent_post.forum_post_id, parent_post.user_id));
 
             let parent_depth = Self::get_depth(ctx, &parent_post)
                 .await
@@ -493,6 +514,23 @@ impl ForumPostService {
         // WJ-1340 (unresolved): no watcher notifications are sent for a new post,
         // including a reply to a watched post. Resolving it needs a delivery pipeline
         // fed by forum watch relations and live Wikidot evidence of its delivery rules.
+
+        if let Some((parent_id, parent_author_id)) = reply_notification_target {
+            super::notifications::record_reply_notification(
+                ctx,
+                super::notifications::RecordReplyNotification {
+                    site_id: thread.site_id,
+                    forum_thread_id: thread.forum_thread_id,
+                    parent_post_id: parent_id,
+                    parent_author_id,
+                    reply_post_id: post.forum_post_id,
+                    replier_user_id: user_id,
+                    reply_title: &title,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+        }
 
         Ok(CreateForumPostOutput {
             forum_post_id: post.forum_post_id,

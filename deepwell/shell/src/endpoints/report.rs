@@ -1,9 +1,11 @@
 use super::prelude::*;
 use crate::services::MutationAuthorization;
 use crate::services::report::{
-    CreateReport, GetReport, GetUserReportFlag, ListReports, ReportCreateView,
+    CreateReport, GetMessageReportFlag, GetReport, GetUserReportFlag, ListReports,
+    MessageReportFlagRetractView, MessageReportFlagView, ReportCreateView,
     ReportDetailView, ReportListView, ReportService, ReportView, ResolveReport,
-    RetractUserReportFlag, UserReportFlagRetractView, UserReportFlagView,
+    RetractMessageReportFlag, RetractUserReportFlag, UserReportFlagRetractView,
+    UserReportFlagView,
 };
 
 pub async fn report_create(
@@ -31,6 +33,24 @@ pub async fn report_user_flag_retract(
     let input: RetractUserReportFlag = parse!(params, ModerationReview);
     MutationAuthorization::require_authenticated(ctx, "retract a user report flag")?;
     ReportService::retract_user_flag(ctx, input).await
+}
+
+pub async fn report_message_flag_get(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MessageReportFlagView> {
+    let input: GetMessageReportFlag = parse!(params, ModerationReview);
+    MutationAuthorization::require_authenticated(ctx, "get a message report flag")?;
+    ReportService::message_flag(ctx, input).await
+}
+
+pub async fn report_message_flag_retract(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<MessageReportFlagRetractView> {
+    let input: RetractMessageReportFlag = parse!(params, ModerationReview);
+    MutationAuthorization::require_authenticated(ctx, "retract a message report flag")?;
+    ReportService::retract_message_flag(ctx, input).await
 }
 
 pub async fn report_list(

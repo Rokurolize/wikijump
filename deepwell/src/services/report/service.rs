@@ -1,8 +1,10 @@
 use super::structs::{
-    CreateReport, GetReport, GetUserReportFlag, ListReports, ReportAuditEventView,
+    CreateReport, GetMessageReportFlag, GetReport, GetUserReportFlag, ListReports,
+    MessageReportFlagRetractView, MessageReportFlagView, ReportAuditEventView,
     ReportCreateView, ReportDetailView, ReportListView, ReportMessageContextView,
     ReportSubjectView, ReportUserIdentityView, ReportView, ResolveReport,
-    RetractUserReportFlag, UserReportFlagRetractView, UserReportFlagView,
+    RetractMessageReportFlag, RetractUserReportFlag, UserReportFlagRetractView,
+    UserReportFlagView,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::audit_log::{self, Entity as AuditLog};
@@ -37,6 +39,8 @@ const PRIOR_REPORT_LIMIT: u64 = 20;
 
 #[derive(Debug)]
 pub struct ReportService;
+
+pub type MessageReportService = ReportService;
 
 impl ReportService {
     pub async fn create(
@@ -273,6 +277,122 @@ impl ReportService {
         })?;
 
         Ok(UserReportFlagRetractView { retracted: true })
+    }
+
+    pub async fn message_flag(
+        ctx: &ServiceContext<'_>,
+        input: GetMessageReportFlag,
+    ) -> Result<MessageReportFlagView> {
+        let reporter_user_id = ctx.request().user_id.ok_or_else(|| {
+            Error::new("not authenticated", ErrorType::NotAuthenticated)
+        })?;
+        let record_id = input.record_id.trim();
+        if record_id.is_empty() || record_id.len() > 128 {
+            return Err(Error::new(
+                "message report target does not exist",
+                ErrorType::MessageNotFound,
+            )
+            .into());
+        }
+        Self::validate_subject(ctx, "message", record_id, reporter_user_id).await?;
+        let flagged = Self::open_message_report(ctx, record_id, reporter_user_id)
+            .await?
+            .is_some();
+        Ok(MessageReportFlagView { flagged })
+    }
+
+    pub async fn retract_message_flag(
+        ctx: &ServiceContext<'_>,
+        input: RetractMessageReportFlag,
+    ) -> Result<MessageReportFlagRetractView> {
+        let reporter_user_id = ctx.request().user_id.ok_or_else(|| {
+            Error::new("not authenticated", ErrorType::NotAuthenticated)
+        })?;
+        let record_id = input.record_id.trim().to_owned();
+        if record_id.is_empty() || record_id.len() > 128 {
+            return Err(Error::new(
+                "message report target does not exist",
+                ErrorType::MessageNotFound,
+            )
+            .into());
+        }
+        Self::validate_subject(ctx, "message", &record_id, reporter_user_id).await?;
+
+        let dedupe_key = Self::dedupe_key("message", &record_id, reporter_user_id);
+        ctx.transaction()
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT pg_advisory_xact_lock(hashtextextended('report:' || $1::TEXT, 0))",
+                [Value::from(dedupe_key.clone())],
+            ))
+            .await
+            .or_raise(|| Error::new("failed to lock report", ErrorType::ModerationReview))?;
+
+        let Some(item) =
+            Self::open_message_report(ctx, &record_id, reporter_user_id).await?
+        else {
+            return Ok(MessageReportFlagRetractView { retracted: false });
+        };
+
+        let resolved_at = now();
+        ItemActiveModel {
+            review_item_id: Set(item.review_item_id),
+            status: Set(str!("resolved")),
+            resolution_outcome: Set(Some(str!("reporter_retracted"))),
+            resolved_by: Set(Some(reporter_user_id)),
+            resolution_note: Set(None),
+            resolved_at: Set(Some(resolved_at)),
+            updated_at: Set(resolved_at),
+            ..Default::default()
+        }
+        .update(ctx.transaction())
+        .await
+        .or_raise(|| {
+            Error::new("failed to retract report", ErrorType::ModerationReview)
+        })?;
+
+        AuditService::log(
+            ctx,
+            input.ip_address,
+            AuditEvent::ModerationReviewResolve {
+                user_id: reporter_user_id,
+                site_id: item.site_id,
+                review_item_id: item.review_item_id,
+                outcome: "reporter_retracted",
+                note: None,
+            },
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to audit report retraction",
+                ErrorType::ModerationReview,
+            )
+        })?;
+
+        Ok(MessageReportFlagRetractView { retracted: true })
+    }
+
+    async fn open_message_report(
+        ctx: &ServiceContext<'_>,
+        record_id: &str,
+        reporter_user_id: i64,
+    ) -> Result<Option<moderation_review_item::Model>> {
+        let dedupe_key = Self::dedupe_key("message", record_id, reporter_user_id);
+        ModerationReviewItem::find()
+            .filter(
+                Condition::all()
+                    .add(moderation_review_item::Column::ItemType.eq("report"))
+                    .add(moderation_review_item::Column::ObjectType.eq("message"))
+                    .add(
+                        moderation_review_item::Column::ObjectId.eq(record_id.to_owned()),
+                    )
+                    .add(moderation_review_item::Column::DedupeKey.eq(dedupe_key))
+                    .add(moderation_review_item::Column::Status.eq("open")),
+            )
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| Error::new("failed to load report", ErrorType::ModerationReview))
     }
 
     async fn open_user_report(
@@ -634,5 +754,26 @@ impl ReportService {
         hex::encode(Sha256::digest(
             format!("report\0{object_type}\0{object_id}\0{reporter_user_id}").as_bytes(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MessageReportService, ReportService};
+
+    #[test]
+    fn report_dedupe_key_separates_message_and_user_namespaces() {
+        let user_key = ReportService::dedupe_key("user", "123", 42);
+        let msg_key = MessageReportService::dedupe_key("message", "123", 42);
+        let other_reporter = MessageReportService::dedupe_key("message", "123", 43);
+        assert_ne!(user_key, msg_key);
+        assert_ne!(msg_key, other_reporter);
+        assert_eq!(msg_key, ReportService::dedupe_key("message", "123", 42));
+    }
+
+    #[test]
+    fn self_report_guard_rejects_same_user_id() {
+        assert!(ReportService::check_self_report(42, 42).is_err());
+        assert!(ReportService::check_self_report(42, 43).is_ok());
     }
 }

@@ -62,6 +62,26 @@ pub struct UserReportFlagRetractView {
     pub retracted: bool,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetMessageReportFlag {
+    pub record_id: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageReportFlagView {
+    pub flagged: bool,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct RetractMessageReportFlag {
+    pub record_id: String,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MessageReportFlagRetractView {
+    pub retracted: bool,
+}
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct ReportUserIdentityView {
     pub user_id: i64,

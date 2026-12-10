@@ -434,6 +434,7 @@ mod user_session_tests {
             no_redirect: false,
             desktop_notifications_enabled: false,
             notify_forum_replies: true,
+            message_email_forwarding: str!("disabled"),
             avatar_s3_hash: None,
             forum_signature: None,
             real_name: None,

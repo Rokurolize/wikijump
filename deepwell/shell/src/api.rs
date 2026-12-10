@@ -860,6 +860,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("report_create", report_create);
     register!("report_user_flag_get", report_user_flag_get);
     register!("report_user_flag_retract", report_user_flag_retract);
+    register!("report_message_flag_get", report_message_flag_get);
+    register!("report_message_flag_retract", report_message_flag_retract);
     register!("report_list", report_list);
     register!("report_get", report_get);
     register!("report_resolve", report_resolve);
@@ -876,6 +878,9 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("forum_category_lock_remove", forum_category_lock_remove);
     register!("forum_group_lock_create", forum_group_lock_create);
     register!("forum_group_lock_remove", forum_group_lock_remove);
+    register!("forum_post_lock_create", forum_post_lock_create);
+    register!("forum_post_lock_remove", forum_post_lock_remove);
+    register!("forum_post_lock_get", forum_post_lock_get);
     register!("forum_structure_get", forum_structure_get);
 
     // Forum posts
@@ -885,6 +890,18 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("forum_post_get", forum_post_get);
     register!("forum_post_source_get", forum_post_source_get);
     register!("forum_post_page_summary", forum_post_page_summary);
+    register!(
+        "forum_reply_notification_list",
+        forum_reply_notification_list
+    );
+    register!(
+        "forum_reply_notification_mark_read",
+        forum_reply_notification_mark_read
+    );
+    register!(
+        "forum_reply_notification_mark_all_read",
+        forum_reply_notification_mark_all_read
+    );
 
     // User
     register!("user_create", user_create);
@@ -950,6 +967,10 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("message_draft_edit", message_draft_edit);
     register!("message_draft_delete", message_draft_delete);
     register!("message_draft_send", message_draft_send);
+    register!("message_warrant_create", message_warrant_create);
+    register!("message_warrant_execute", message_warrant_execute);
+    register!("message_warrant_revoke", message_warrant_revoke);
+    register!("message_warrant_log_list", message_warrant_log_list);
 
     // Notifications
     register!("notification_list", notification_list);

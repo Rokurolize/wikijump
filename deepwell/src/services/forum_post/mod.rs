@@ -19,6 +19,7 @@
  */
 
 mod compat_query;
+mod notifications;
 mod service;
 mod source;
 mod structs;
@@ -27,6 +28,12 @@ pub use self::compat_query::{
     ForumPostGetInput, ForumPostIdInput, ForumPostPageSummary, ForumPostPageSummaryInput,
     ForumPostSelectInput, WikidotForumPost, forum_post_get, forum_post_page_summary,
     forum_post_select,
+};
+pub use self::notifications::{
+    ForumReplyNotificationListView, ListForumReplyNotifications,
+    MarkAllForumReplyNotificationsReadOutput, MarkForumReplyNotificationRead,
+    RecordReplyNotification, list_reply_notifications, mark_all_reply_notifications_read,
+    mark_reply_notification_read, record_reply_notification, should_notify_reply_author,
 };
 pub use self::service::{
     ForumPostService, evaluate_forum_post_delete_permission, evaluate_necropost_status,

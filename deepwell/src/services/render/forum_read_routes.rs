@@ -542,7 +542,30 @@ fn push_forum_category_pager(
     output.push_str("</div>");
 }
 
-fn render_forum_thread(thread: &ForumThreadView, posts: &str) -> String {
+fn render_post_options_template(can_delete_posts: bool) -> &'static str {
+    if can_delete_posts {
+        concat!(
+            "<div style=\"display:none\" id=\"post-options-template\">",
+            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPermalink(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Permanent Link</a> ",
+            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPostSource(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">View source</a> ",
+            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.editPost(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Edit</a> ",
+            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.deletePost(event,'%POST_ID%')\" class=\"btn btn-danger btn-small btn-sm\">Delete</a></div>",
+        )
+    } else {
+        concat!(
+            "<div style=\"display:none\" id=\"post-options-template\">",
+            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPermalink(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Permanent Link</a> ",
+            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPostSource(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">View source</a> ",
+            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.editPost(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Edit</a></div>",
+        )
+    }
+}
+
+fn render_forum_thread(
+    thread: &ForumThreadView,
+    posts: &str,
+    can_delete_posts: bool,
+) -> String {
     let avatar_timestamp = time::OffsetDateTime::now_utc().unix_timestamp();
     let category_slug = normalize_page_slug(thread.category_name.clone());
     let thread_slug = normalize_page_slug(thread.title.clone());
@@ -568,10 +591,7 @@ fn render_forum_thread(thread: &ForumThreadView, posts: &str) -> String {
             "<div id=\"thread-container\" class=\"thread-container\">",
             "<div id=\"thread-container-posts\" style=\"display: none\">{posts}</div>",
             "</div><div class=\"new-post\"><a href=\"javascript:;\" id=\"new-post-button\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.newPost(event,null)\" class=\"btn btn-default\">New Post</a></div>",
-            "<div style=\"display:none\" id=\"post-options-template\"><a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPermalink(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Permanent Link</a> ",
-            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.showPostSource(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">View source</a> ",
-            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.editPost(event,'%POST_ID%')\" class=\"btn btn-default btn-small btn-sm\">Edit</a> ",
-            "<a href=\"javascript:;\" onclick=\"WIKIDOT.modules.ForumViewThreadModule.listeners.deletePost(event,'%POST_ID%')\" class=\"btn btn-danger btn-small btn-sm\">Delete</a></div>",
+            "{post_options_template}",
             "<div style=\"display:none\" id=\"post-options-permalink-template\">/forum/t-{thread_id}/{thread_slug}#post-</div>",
             "</div><script type=\"text/javascript\">",
             "WIKIDOT.forumThreadId = {thread_id};</script>",
@@ -592,6 +612,7 @@ fn render_forum_thread(thread: &ForumThreadView, posts: &str) -> String {
         thread_id = thread.forum_thread_id,
         description = render_forum_thread_description(thread),
         posts = posts,
+        post_options_template = render_post_options_template(can_delete_posts),
     )
 }
 
@@ -1342,9 +1363,12 @@ impl RenderService {
                     return Ok(response("not_ok", String::new()));
                 };
                 let thread_title = thread.title.clone();
+                let can_delete_posts = ForumPageVisibility::new(ctx, viewer_user_id)
+                    .forum_post_is_deletable(site_id)
+                    .await?;
                 Ok(response_with_scripts(
                     "ok",
-                    render_forum_thread(&thread, &rendered_posts),
+                    render_forum_thread(&thread, &rendered_posts, can_delete_posts),
                     &[THREAD_POSTS_SCRIPT, THREAD_SCRIPT],
                 )
                 .with_thread_title(thread_title))
@@ -1588,7 +1612,7 @@ mod tests {
             creator: forum_guest_user("Guest".to_owned(), "0".repeat(32)),
             last_post: None,
         };
-        let thread_html = render_forum_thread(&thread, "");
+        let thread_html = render_forum_thread(&thread, "", false);
         assert!(thread_html.contains(ICON));
 
         for rendered in [category, thread_html] {
@@ -1616,7 +1640,7 @@ mod tests {
             render_forum_thread_description(&thread),
             r#"This is the discussion related to the wiki page <a href="/scp-9506">National Fog Safety Initiative</a>."#,
         );
-        assert!(!render_forum_thread(&thread, "").contains("Summary:"));
+        assert!(!render_forum_thread(&thread, "", false).contains("Summary:"));
 
         thread.page_title = Some(String::new());
         assert!(
@@ -1630,5 +1654,32 @@ mod tests {
             render_forum_thread_description(&thread),
             r#"<div class="head">Summary:</div>A &lt;plain&gt; thread"#,
         );
+    }
+
+    #[test]
+    fn forum_thread_post_options_hides_delete_button_without_permission() {
+        let thread = ForumThreadView {
+            forum_thread_id: 42,
+            forum_category_id: 7,
+            group_name: "General".to_owned(),
+            category_name: "Discussion".to_owned(),
+            title: "Thread".to_owned(),
+            description: String::new(),
+            page_slug: None,
+            page_title: None,
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+            post_count: 1,
+            creator: forum_guest_user("Guest".to_owned(), "0".repeat(32)),
+            last_post: None,
+        };
+
+        let without_delete = render_forum_thread(&thread, "", false);
+        assert!(!without_delete.contains("deletePost("));
+        assert!(!without_delete.contains(">Delete</a>"));
+        assert!(without_delete.contains("editPost("));
+
+        let with_delete = render_forum_thread(&thread, "", true);
+        assert!(with_delete.contains("deletePost("));
+        assert!(with_delete.contains(">Delete</a>"));
     }
 }

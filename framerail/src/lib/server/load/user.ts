@@ -286,6 +286,7 @@ export function sanitizeUserData(
       "no_redirect",
       "desktop_notifications_enabled",
       "notify_forum_replies",
+      "message_email_forwarding",
       "forum_signature",
       "real_name",
       "gender",

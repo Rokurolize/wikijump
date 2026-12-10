@@ -19,9 +19,81 @@
  */
 
 use crate::types::PageLockType;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::net::IpAddr;
+use std::str::FromStr;
 use time::OffsetDateTime;
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForumPostLockType {
+    /// Only site staff (or moderators/admins) may reply or unlock.
+    StaffOnly,
+    /// Only site moderators/admins may reply or unlock; staff-only members cannot bypass.
+    ModeratorOnly,
+}
+
+impl ForumPostLockType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::StaffOnly => "staff_only",
+            Self::ModeratorOnly => "moderator_only",
+        }
+    }
+}
+
+impl fmt::Display for ForumPostLockType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ForumPostLockType {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "staff_only" | "staff-only" | "staff" => Ok(Self::StaffOnly),
+            "moderator_only" | "moderator-only" | "moderator" | "moderators_only" => {
+                Ok(Self::ModeratorOnly)
+            }
+            _ => Err("invalid forum post lock type"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateForumPostLockInput {
+    pub reason: String,
+    pub expires_at: Option<OffsetDateTime>,
+    pub lock_type: ForumPostLockType,
+    pub cascading: bool,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct LockForumPostRpcInput {
+    pub forum_post_id: i64,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<OffsetDateTime>,
+    pub lock_type: ForumPostLockType,
+    #[serde(default)]
+    pub cascading: bool,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct UnlockForumPostRpcInput {
+    pub forum_post_id: i64,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetForumPostLockRpcInput {
+    pub forum_post_id: i64,
+}
 
 #[derive(Debug, Clone)]
 pub struct ForumTierLockStatus {

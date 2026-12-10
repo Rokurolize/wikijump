@@ -257,3 +257,35 @@ pub async fn message_draft_get(
         .await
         .or_raise(|| Error::new("failed to read message draft", ErrorType::MessageDraft))
 }
+
+pub async fn message_warrant_create(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::models::message_warrant::Model> {
+    let input: crate::services::message::CreateMessageWarrant = parse!(params, Message);
+    crate::services::message::MessageWarrantService::create(ctx, input).await
+}
+
+pub async fn message_warrant_execute(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::message::ExecuteMessageWarrantOutput> {
+    let input: crate::services::message::ExecuteMessageWarrant = parse!(params, Message);
+    crate::services::message::MessageWarrantService::execute(ctx, input).await
+}
+
+pub async fn message_warrant_revoke(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::models::message_warrant::Model> {
+    let input: crate::services::message::RevokeMessageWarrant = parse!(params, Message);
+    crate::services::message::MessageWarrantService::revoke(ctx, input).await
+}
+
+pub async fn message_warrant_log_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::message::MessageWarrantLogListView> {
+    let input: crate::services::message::ListMessageWarrantLog = parse!(params, Message);
+    crate::services::message::MessageWarrantService::list_public_log(ctx, input).await
+}

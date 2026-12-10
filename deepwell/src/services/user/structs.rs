@@ -24,7 +24,106 @@ use crate::models::alias::Model as AliasModel;
 use crate::models::user::Model as WikijumpUserModel;
 use crate::models::wikidot_user::Model as WikidotUserModel;
 use crate::services::moderation_review::ContentFlagWarning;
-use crate::types::{Maybe, Reference, UserColorScheme, UserFontPreference, UserType};
+use crate::types::{
+    Maybe, MessageRecipientType, Reference, UserColorScheme, UserFontPreference, UserType,
+};
+use std::fmt;
+use std::str::FromStr;
+
+#[derive(Deserialize, Serialize, Debug, Copy, Clone, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageEmailForwarding {
+    #[default]
+    Disabled,
+    All,
+    DirectOnly,
+}
+
+impl MessageEmailForwarding {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::All => "all",
+            Self::DirectOnly => "direct_only",
+        }
+    }
+
+    pub fn should_forward_message(self, recipient_type: MessageRecipientType) -> bool {
+        match self {
+            Self::Disabled => false,
+            Self::All => true,
+            Self::DirectOnly => matches!(recipient_type, MessageRecipientType::Regular),
+        }
+    }
+}
+
+impl fmt::Display for MessageEmailForwarding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for MessageEmailForwarding {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> StdResult<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "disabled" | "none" | "off" => Ok(Self::Disabled),
+            "all" => Ok(Self::All),
+            "direct_only" | "direct-only" | "direct" => Ok(Self::DirectOnly),
+            _ => Err("invalid message_email_forwarding preference"),
+        }
+    }
+}
+
+#[test]
+fn message_email_forwarding_defaults_disabled_and_filters_recipient_types() {
+    assert_eq!(
+        MessageEmailForwarding::default(),
+        MessageEmailForwarding::Disabled
+    );
+    assert_eq!(
+        MessageEmailForwarding::from_str("disabled"),
+        Ok(MessageEmailForwarding::Disabled)
+    );
+    assert_eq!(
+        MessageEmailForwarding::from_str("direct_only"),
+        Ok(MessageEmailForwarding::DirectOnly)
+    );
+    assert_eq!(
+        MessageEmailForwarding::from_str("all"),
+        Ok(MessageEmailForwarding::All)
+    );
+    assert!(MessageEmailForwarding::from_str("invalid").is_err());
+
+    assert!(
+        !MessageEmailForwarding::Disabled
+            .should_forward_message(MessageRecipientType::Regular)
+    );
+    assert!(
+        !MessageEmailForwarding::Disabled
+            .should_forward_message(MessageRecipientType::Cc)
+    );
+    assert!(
+        MessageEmailForwarding::DirectOnly
+            .should_forward_message(MessageRecipientType::Regular)
+    );
+    assert!(
+        !MessageEmailForwarding::DirectOnly
+            .should_forward_message(MessageRecipientType::Cc)
+    );
+    assert!(
+        !MessageEmailForwarding::DirectOnly
+            .should_forward_message(MessageRecipientType::Bcc)
+    );
+    assert!(
+        MessageEmailForwarding::All.should_forward_message(MessageRecipientType::Regular)
+    );
+    assert!(MessageEmailForwarding::All.should_forward_message(MessageRecipientType::Cc));
+    assert!(
+        MessageEmailForwarding::All.should_forward_message(MessageRecipientType::Bcc)
+    );
+}
 use ftml::data::{KarmaLevel, UserInfo};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
@@ -231,6 +330,7 @@ pub struct WikijumpUserOutput {
     pub no_redirect: bool,
     pub desktop_notifications_enabled: bool,
     pub notify_forum_replies: bool,
+    pub message_email_forwarding: MessageEmailForwarding,
     pub avatar_s3_hash: Option<Vec<u8>>,
     pub forum_signature: Option<String>,
     pub real_name: Option<String>,
@@ -279,6 +379,10 @@ impl WikijumpUserOutput {
             no_redirect: user.no_redirect,
             desktop_notifications_enabled: user.desktop_notifications_enabled,
             notify_forum_replies: user.notify_forum_replies,
+            message_email_forwarding: MessageEmailForwarding::from_str(
+                &user.message_email_forwarding,
+            )
+            .unwrap_or_default(),
             avatar_s3_hash: user.avatar_s3_hash,
             forum_signature: user.forum_signature,
             real_name: user.real_name,
@@ -473,6 +577,7 @@ fn output_test_user() -> WikijumpUserModel {
         no_redirect: false,
         desktop_notifications_enabled: false,
         notify_forum_replies: true,
+        message_email_forwarding: MessageEmailForwarding::Disabled.as_str().to_owned(),
         avatar_s3_hash: None,
         forum_signature: None,
         real_name: None,
@@ -612,6 +717,7 @@ pub struct UpdateUserBody {
     pub no_redirect: Maybe<bool>,
     pub desktop_notifications_enabled: Maybe<bool>,
     pub notify_forum_replies: Maybe<bool>,
+    pub message_email_forwarding: Maybe<MessageEmailForwarding>,
     pub avatar_uploaded_blob_id: Maybe<Option<String>>,
     pub forum_signature: Maybe<Option<String>>,
     pub real_name: Maybe<Option<String>>,
@@ -801,6 +907,7 @@ fn user_serialization() {
             no_redirect: false,
             desktop_notifications_enabled: false,
             notify_forum_replies: true,
+            message_email_forwarding: str!("disabled"),
             avatar_s3_hash: None,
             forum_signature: None,
             real_name: None,
@@ -840,6 +947,7 @@ fn user_serialization() {
   "no_redirect": false,
   "desktop_notifications_enabled": false,
   "notify_forum_replies": true,
+  "message_email_forwarding": "disabled",
   "avatar_s3_hash": null,
   "forum_signature": null,
   "real_name": null,
@@ -879,6 +987,7 @@ fn user_serialization() {
             no_redirect: false,
             desktop_notifications_enabled: false,
             notify_forum_replies: true,
+            message_email_forwarding: str!("disabled"),
             avatar_s3_hash: None,
             forum_signature: None,
             real_name: None,
@@ -918,6 +1027,7 @@ fn user_serialization() {
   "no_redirect": false,
   "desktop_notifications_enabled": false,
   "notify_forum_replies": true,
+  "message_email_forwarding": "disabled",
   "avatar_s3_hash": null,
   "forum_signature": null,
   "real_name": null,
@@ -962,6 +1072,7 @@ fn user_serialization() {
             no_redirect: false,
             desktop_notifications_enabled: false,
             notify_forum_replies: true,
+            message_email_forwarding: str!("disabled"),
             avatar_s3_hash: Some(vec![0; 4]),
             forum_signature: None,
             real_name: Some(str!("Bot McMuffin")),
@@ -1007,6 +1118,7 @@ fn user_serialization() {
   "no_redirect": false,
   "desktop_notifications_enabled": false,
   "notify_forum_replies": true,
+  "message_email_forwarding": "disabled",
   "avatar_s3_hash": [
     0,
     0,

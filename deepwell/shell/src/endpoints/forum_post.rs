@@ -27,7 +27,9 @@ use crate::services::MutationAuthorization;
 use crate::services::filter::{FilterClass, FilterService, FilterType};
 use crate::services::forum_post::{
     CreateForumPost, CreateForumPostOutput, ForumPostPageSummary, ForumPostService,
-    ForumPostSource, WikidotForumPost,
+    ForumPostSource, ForumReplyNotificationListView, ListForumReplyNotifications,
+    MarkAllForumReplyNotificationsReadOutput, MarkForumReplyNotificationRead,
+    WikidotForumPost,
 };
 use crate::services::forum_thread::{ForumThreadService, GetForumThread};
 use crate::services::moderation_review::ModerationReviewService;
@@ -272,4 +274,44 @@ pub async fn forum_post_delete(
         actor_user_id,
     )
     .await
+}
+
+pub async fn forum_reply_notification_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ForumReplyNotificationListView> {
+    let input: ListForumReplyNotifications = parse!(params, ForumPost);
+    let user_id = ctx
+        .request()
+        .user_id
+        .ok_or_else(|| Error::new("not authenticated", ErrorType::NotAuthenticated))?;
+    crate::services::forum_post::list_reply_notifications(ctx, user_id, input).await
+}
+
+pub async fn forum_reply_notification_mark_read(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Option<crate::models::forum_reply_notification::Model>> {
+    let input: MarkForumReplyNotificationRead = parse!(params, ForumPost);
+    let user_id = ctx
+        .request()
+        .user_id
+        .ok_or_else(|| Error::new("not authenticated", ErrorType::NotAuthenticated))?;
+    crate::services::forum_post::mark_reply_notification_read(
+        ctx,
+        user_id,
+        input.forum_reply_notification_id,
+    )
+    .await
+}
+
+pub async fn forum_reply_notification_mark_all_read(
+    ctx: &ServiceContext<'_>,
+    _params: Params<'static>,
+) -> Result<MarkAllForumReplyNotificationsReadOutput> {
+    let user_id = ctx
+        .request()
+        .user_id
+        .ok_or_else(|| Error::new("not authenticated", ErrorType::NotAuthenticated))?;
+    crate::services::forum_post::mark_all_reply_notifications_read(ctx, user_id).await
 }

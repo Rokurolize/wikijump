@@ -752,6 +752,7 @@ impl UserService {
                 no_redirect: Maybe::Unset,
                 desktop_notifications_enabled: Maybe::Unset,
                 notify_forum_replies: Maybe::Unset,
+                message_email_forwarding: Maybe::Unset,
 
                 avatar_uploaded_blob_id: Maybe::Unset,
                 forum_signature: Maybe::Unset,
@@ -1142,6 +1143,12 @@ impl UserService {
                     Maybe::Set(user.notify_forum_replies);
                 changed_fields.notify_forum_replies = Maybe::Set(*value);
             }
+            if let Maybe::Set(value) = &input.message_email_forwarding {
+                previous_fields.message_email_forwarding =
+                    Maybe::Set(user.message_email_forwarding.clone());
+                changed_fields.message_email_forwarding =
+                    Maybe::Set(value.as_str().to_owned());
+            }
             add_changed_field!(ref real_name);
             add_changed_field!(ref gender);
             add_changed_field!(move birthday);
@@ -1375,6 +1382,11 @@ impl UserService {
 
         if let Maybe::Set(notify_forum_replies) = input.notify_forum_replies {
             model.notify_forum_replies = Set(notify_forum_replies);
+        }
+
+        if let Maybe::Set(message_email_forwarding) = input.message_email_forwarding {
+            model.message_email_forwarding =
+                Set(message_email_forwarding.as_str().to_owned());
         }
 
         if let Maybe::Set(real_name) = input.real_name {
