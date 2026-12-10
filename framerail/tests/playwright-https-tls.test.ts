@@ -12,6 +12,7 @@ import {
   writeFileSync
 } from "node:fs"
 import https from "node:https"
+import { createServer } from "node:net"
 import path from "node:path"
 import { once } from "node:events"
 import { test } from "node:test"
@@ -21,9 +22,29 @@ import {
   createOwnedTlsDirectory
 } from "./playwright-https-tls.ts"
 
-const tlsDirectoryA = "/tmp/wikijump-playwright-tls-fixture-restore-a"
-const tlsDirectoryB = "/tmp/wikijump-playwright-tls-fixture-restore-b"
 const startScript = "tests/start-playwright-https-vite.sh"
+
+const uniqueTlsDirectory = (suffix: string) =>
+  `/tmp/wikijump-playwright-tls-test-${process.pid}-${randomUUID().slice(0, 8)}-${suffix}`
+
+const allocateLoopbackPort = () =>
+  new Promise<number>((resolve, reject) => {
+    const server = createServer()
+    server.unref()
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      if (!address || typeof address === "string") {
+        server.close(() => reject(new Error("Failed to allocate loopback port")))
+        return
+      }
+      const { port } = address
+      server.close((error) => {
+        if (error) reject(error)
+        else resolve(port)
+      })
+    })
+  })
 
 const requestHttps = (port: number, requestPath = "/@vite/client") =>
   new Promise((resolve, reject) => {
@@ -91,6 +112,7 @@ const stopChild = async (child: ChildProcess) => {
 }
 
 test("Playwright HTTPS fixture rejects unsafe and already-existing TLS paths", () => {
+  const existingDirectory = uniqueTlsDirectory("existing")
   const token = randomUUID()
   assert.throws(() =>
     createOwnedTlsDirectory("/tmp/../tmp/wikijump-playwright-tls-traversal", token)
@@ -98,32 +120,36 @@ test("Playwright HTTPS fixture rejects unsafe and already-existing TLS paths", (
   assert.throws(() =>
     createOwnedTlsDirectory("/home/roku/wikijump-playwright-tls-outside", token)
   )
-  mkdirSync(tlsDirectoryA, { mode: 0o700 })
-  const occupant = path.join(tlsDirectoryA, "keep-me.txt")
+  mkdirSync(existingDirectory, { mode: 0o700 })
+  const occupant = path.join(existingDirectory, "keep-me.txt")
   writeFileSync(occupant, "pre-existing content\n", { flag: "wx", mode: 0o600 })
   try {
     assert.throws(
-      () => createOwnedTlsDirectory(tlsDirectoryA, token),
+      () => createOwnedTlsDirectory(existingDirectory, token),
       /newly-created real directory/u
     )
     assert.equal(readFileSync(occupant, "utf8"), "pre-existing content\n")
   } finally {
     unlinkSync(occupant)
-    rmdirSync(tlsDirectoryA)
+    rmdirSync(existingDirectory)
   }
 })
 
 test("two task-owned Playwright HTTPS fixtures handshake concurrently and clean only their own keys", async () => {
+  const tlsDirectoryA = uniqueTlsDirectory("a")
+  const tlsDirectoryB = uniqueTlsDirectory("b")
   const tokenA = randomUUID()
   const tokenB = randomUUID()
+  const portA = await allocateLoopbackPort()
+  const portB = await allocateLoopbackPort()
   let childA
   let childB
 
   try {
-    childA = startHttpsFixture(49473, tlsDirectoryA, tokenA)
-    childB = startHttpsFixture(49474, tlsDirectoryB, tokenB)
+    childA = startHttpsFixture(portA, tlsDirectoryA, tokenA)
+    childB = startHttpsFixture(portB, tlsDirectoryB, tokenB)
 
-    await Promise.all([waitForHttps(49473, childA), waitForHttps(49474, childB)])
+    await Promise.all([waitForHttps(portA, childA), waitForHttps(portB, childB)])
 
     for (const directory of [tlsDirectoryA, tlsDirectoryB]) {
       assert.equal(lstatSync(directory).mode & 0o777, 0o700)
