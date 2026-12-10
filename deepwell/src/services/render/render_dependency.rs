@@ -110,7 +110,6 @@ const MODULE_VIEWER_NAMES: &[&str] = &[
     "listrevisions",
     "listdrafts",
     "managesite",
-    "petitionadmin",
 ];
 const MODULE_REQUEST_NAMES: &[&str] = &["deleteaccount"];
 
@@ -791,7 +790,6 @@ mod tests {
             "[[module BrokenRedirects]]",
             "[[module PreviousPages]]",
             "[[module ManageSite]]",
-            "[[module PetitionAdmin]]",
         ] {
             let classes = classify_render_dependencies(source);
 

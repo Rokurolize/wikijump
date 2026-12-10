@@ -710,6 +710,20 @@ pub(super) async fn hydrate_forum_posts(
         return Err(make_error().into());
     }
 
+    let author_ids: Vec<i64> = candidates
+        .iter()
+        .filter(|candidate| candidate.guest_name.is_none())
+        .map(|candidate| candidate.user_id)
+        .collect();
+    let staff_positions_by_user =
+        crate::services::role::RoleService::get_staff_positions_for_users(
+            ctx,
+            site_id,
+            &author_ids,
+        )
+        .await
+        .unwrap_or_default();
+
     let mut posts = Vec::with_capacity(candidates.len());
     let mut signature_cache = BTreeMap::<String, String>::new();
     for candidate in candidates {
@@ -719,25 +733,29 @@ pub(super) async fn hydrate_forum_posts(
         else {
             return Err(make_error().into());
         };
+        let mut author = match (
+            candidate.guest_name.clone(),
+            candidate.guest_email_md5.clone(),
+        ) {
+            (Some(name), Some(md5)) => super::forum_modules::forum_guest_user(name, md5),
+            _ => forum_user(
+                candidate.user_id,
+                candidate.wikidot_user_name,
+                candidate.wikidot_user_slug,
+                candidate.local_user_name,
+                candidate.local_user_slug,
+            ),
+        };
+        if candidate.guest_name.is_none()
+            && let Some(positions) = staff_positions_by_user.get(&candidate.user_id)
+        {
+            author.staff_positions = positions.clone();
+        }
         posts.push(ForumThreadPostView {
             forum_post_id: candidate.forum_post_id,
             parent_post_id: candidate.parent_post_id,
             author_user_id: candidate.user_id,
-            user: match (
-                candidate.guest_name.clone(),
-                candidate.guest_email_md5.clone(),
-            ) {
-                (Some(name), Some(md5)) => {
-                    super::forum_modules::forum_guest_user(name, md5)
-                }
-                _ => forum_user(
-                    candidate.user_id,
-                    candidate.wikidot_user_name,
-                    candidate.wikidot_user_slug,
-                    candidate.local_user_name,
-                    candidate.local_user_slug,
-                ),
-            },
+            user: author,
             created_at: candidate.created_at,
             title: candidate.title,
             compiled_html,

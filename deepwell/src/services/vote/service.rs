@@ -29,7 +29,10 @@ use crate::models::page_vote::{self, Entity as PageVote, Model as PageVoteModel}
 use crate::services::AuditService;
 use crate::services::ServiceContext;
 use crate::services::audit::AuditEvent;
-use crate::types::{PageId, RerenderDepth};
+use crate::services::permission::{CheckPermissionContext, PermissionService};
+use crate::services::settings::PageRatingVisibility;
+use crate::services::site::SiteService;
+use crate::types::{Action, PageId, Permission, Reference, RerenderDepth, Resource};
 use crate::utils::now;
 use pastey::paste;
 use sea_orm::query::Order;
@@ -84,6 +87,97 @@ pub fn validate_batch_vote_window(
 pub struct VoteService;
 
 impl VoteService {
+    pub fn individual_votes_hidden_policy(
+        site_hide_individual_votes: bool,
+        category_visibility: PageRatingVisibility,
+        is_self_vote: bool,
+        viewer_is_moderator: bool,
+        official_capacity: bool,
+    ) -> std::result::Result<(), &'static str> {
+        if is_self_vote {
+            return Ok(());
+        }
+        if category_visibility == PageRatingVisibility::Anonymous {
+            return Err("this category keeps individual page ratings anonymous");
+        }
+        if site_hide_individual_votes {
+            if viewer_is_moderator && official_capacity {
+                return Ok(());
+            }
+            if viewer_is_moderator {
+                return Err(
+                    "individual votes are hidden on this site; moderators must explicitly request official-capacity access",
+                );
+            }
+            return Err("this site hides individual votes on pages");
+        }
+        Ok(())
+    }
+
+    pub async fn ensure_can_view_individual_votes(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        category_visibility: PageRatingVisibility,
+        is_self_vote: bool,
+        official_capacity: bool,
+    ) -> Result<()> {
+        if is_self_vote {
+            return Ok(());
+        }
+        let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
+        let viewer_user_id = ctx.request().user_id().ok();
+        let viewer_is_moderator = if site.hide_individual_votes {
+            match viewer_user_id {
+                Some(user_id) => {
+                    let perm_ctx = CheckPermissionContext {
+                        user_id: Some(user_id),
+                        site_id,
+                        page_reference: None,
+                    };
+                    let can_edit_site = PermissionService::check_user_can(
+                        ctx,
+                        &perm_ctx,
+                        Permission::new(Resource::Site, Action::Edit)
+                            .expect("site edit is a valid permission"),
+                    )
+                    .await?;
+                    if can_edit_site {
+                        true
+                    } else {
+                        PermissionService::check_user_can(
+                            ctx,
+                            &perm_ctx,
+                            Permission::new(Resource::PageLock, Action::Create)
+                                .expect("page-lock create is a valid permission"),
+                        )
+                        .await?
+                    }
+                }
+                None => false,
+            }
+        } else {
+            false
+        };
+
+        if let Err(message) = Self::individual_votes_hidden_policy(
+            site.hide_individual_votes,
+            category_visibility,
+            is_self_vote,
+            viewer_is_moderator,
+            official_capacity,
+        ) {
+            return Err(Error::new(message, ErrorType::PermissionDenied).into());
+        }
+
+        if site.hide_individual_votes && viewer_is_moderator && official_capacity {
+            info!(
+                "Moderator user ID {:?} accessed hidden individual votes on site ID {} in official capacity",
+                viewer_user_id, site_id,
+            );
+        }
+        Ok(())
+    }
+
     pub fn defer_page_refresh(ctx: &ServiceContext<'_>, page: &PageModel) -> Result<()> {
         ctx.defer_public_content_cache_invalidate_site(page.site_id)?;
         ctx.defer_rerender_page(PageId::from_page_model(page), RerenderDepth::default())
@@ -650,6 +744,7 @@ impl VoteService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::settings::PageRatingVisibility;
     use time::Duration;
 
     #[test]
@@ -676,5 +771,70 @@ mod tests {
         assert!(validate_batch_vote_window(Some(t1), Some(t1)).is_ok());
         assert!(validate_batch_vote_window(Some(t1), Some(t2)).is_ok());
         assert!(validate_batch_vote_window(Some(t2), Some(t1)).is_err());
+    }
+
+    #[test]
+    fn hidden_individual_votes_blocks_ordinary_users_and_requires_official_capacity_for_mods()
+     {
+        assert!(
+            VoteService::individual_votes_hidden_policy(
+                false,
+                PageRatingVisibility::Visible,
+                false,
+                false,
+                false,
+            )
+            .is_ok()
+        );
+        assert!(
+            VoteService::individual_votes_hidden_policy(
+                true,
+                PageRatingVisibility::Visible,
+                true,
+                false,
+                false,
+            )
+            .is_ok()
+        );
+        assert!(
+            VoteService::individual_votes_hidden_policy(
+                true,
+                PageRatingVisibility::Visible,
+                false,
+                false,
+                false,
+            )
+            .is_err()
+        );
+        assert!(
+            VoteService::individual_votes_hidden_policy(
+                true,
+                PageRatingVisibility::Visible,
+                false,
+                true,
+                false,
+            )
+            .is_err()
+        );
+        assert!(
+            VoteService::individual_votes_hidden_policy(
+                true,
+                PageRatingVisibility::Visible,
+                false,
+                true,
+                true,
+            )
+            .is_ok()
+        );
+        assert!(
+            VoteService::individual_votes_hidden_policy(
+                false,
+                PageRatingVisibility::Anonymous,
+                false,
+                true,
+                true,
+            )
+            .is_err()
+        );
     }
 }

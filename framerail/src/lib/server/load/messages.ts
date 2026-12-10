@@ -30,6 +30,7 @@ import { getRequestContext } from "$lib/server/request-context"
 import {
   DEEPWELL_SITE_BLOCK_MEMBER,
   DEEPWELL_SITE_NOT_FOUND,
+  isMessageDeletedError,
   isMessageNotFoundError,
   isRateLimitedError,
   isUserBlockedUserError,
@@ -154,13 +155,15 @@ export async function loadMessageRecord(
     return {
       ...base.parentData,
       internationalization: base.internationalization,
-      message
+      message,
+      deleted: false
     }
-  } catch {
+  } catch (error) {
     return {
       ...base.parentData,
       internationalization: base.internationalization,
-      message: null
+      message: null,
+      deleted: isMessageDeletedError(error)
     }
   }
 }

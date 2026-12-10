@@ -48,6 +48,32 @@ export interface ForumPostSourceOutput {
   content: string | null
 }
 
+export interface ForumThreadBacklinkEntry {
+  page_id: number
+  slug: string
+  title: string
+}
+
+export interface GetForumThreadBacklinksOutput {
+  forum_thread_id: number
+  pages: ForumThreadBacklinkEntry[]
+}
+
+export async function forumThreadBacklinks(
+  siteId: number,
+  forumThreadId: number,
+  requestContext: RequestContext = {}
+): Promise<GetForumThreadBacklinksOutput> {
+  return client.request(
+    "forum_thread_backlinks",
+    {
+      site_id: siteId,
+      forum_thread_id: forumThreadId
+    },
+    requestContext
+  )
+}
+
 export async function forumPostSourceGet(
   siteId: number,
   forumPostId: number,

@@ -44,9 +44,10 @@ pub use self::same_site_links::{
 };
 pub use self::service::LinkService;
 pub use self::structs::{
-    GetLinksExternalFrom, GetLinksExternalFromOutput, GetLinksExternalTo,
-    GetLinksExternalToOutput, GetLinksFrom, GetLinksFromOutput, GetLinksTo,
-    GetLinksToMissing, GetLinksToMissingOutput, GetLinksToOutput, GetMissingFilesFrom,
+    ForumThreadBacklinkEntry, GetForumThreadBacklinksOutput, GetLinksExternalFrom,
+    GetLinksExternalFromOutput, GetLinksExternalTo, GetLinksExternalToOutput,
+    GetLinksFrom, GetLinksFromOutput, GetLinksTo, GetLinksToMissing,
+    GetLinksToMissingOutput, GetLinksToOutput, GetMissingFilesFrom,
     GetMissingFilesFromOutput, GetMissingFilesTo, GetMissingFilesToOutput,
     GetSiteMissingFiles, GetSiteMissingFilesOutput,
 };

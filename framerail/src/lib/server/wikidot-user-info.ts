@@ -17,7 +17,10 @@ export interface PublicUser {
   name: string
   slug: string
   accountType?: UserType | "free"
+  isPro?: boolean
   karmaLevel?: "none" | "medium" | "high" | "very high"
+  karma?: number
+  staffPositions: string[]
   realName?: string
   gender?: string
   birthday?: string
@@ -61,6 +64,7 @@ export interface UserInfoFound {
   status: 200
   view: "user_found"
   user: PublicUser
+  karmaEnabled: boolean
   privateMessageControl: PrivateMessageControl
   contactControl: ContactControl
   abuseReportControl: ProfileActionControl
@@ -173,7 +177,9 @@ const importedWebsiteHref = (website: string): string | undefined => {
 
 const projectPublicUser = async (
   user: UserViewUser,
-  loadAvatar: LoadAvatar | undefined
+  loadAvatar: LoadAvatar | undefined,
+  staffPositions: string[],
+  karmaEnabled: boolean
 ): Promise<PublicUser> => {
   if (user.name === null || user.slug === null) {
     throw new Error("Found user view response has no public identity")
@@ -185,7 +191,10 @@ const projectPublicUser = async (
       : undefined
 
   const imported = user.user_type === "wikidot"
-  const karmaLevel = imported ? importedKarmaLevel(user.karma) : undefined
+  const isPro = imported ? Boolean(user.is_pro) : false
+  const karmaLevel =
+    karmaEnabled && imported ? importedKarmaLevel(user.karma) : undefined
+  const karma = karmaEnabled && imported ? user.karma : undefined
   const includeImportedProfile = imported && !user.is_deleted
   const realName = includeImportedProfile
     ? nonemptyPublicField(user.real_name)
@@ -214,7 +223,10 @@ const projectPublicUser = async (
         ? {}
         : { accountType: "free" }
       : { accountType: user.user_type }),
+    ...(isPro ? { isPro: true } : {}),
     ...(karmaLevel === undefined ? {} : { karmaLevel }),
+    ...(karma === undefined ? {} : { karma }),
+    staffPositions,
     ...(realName === undefined ? {} : { realName }),
     ...(gender === undefined ? {} : { gender }),
     ...(birthday === undefined ? {} : { birthday }),
@@ -254,10 +266,19 @@ export const loadWikidotUserInfo = async ({
     throw new Error(`Unexpected user view response '${responseType}'`)
   }
 
+  const karmaEnabled = response.data.karma_enabled ?? true
+  const staffPositions = response.data.staff_positions ?? []
+
   return {
     status: 200,
     view: "user_found",
-    user: await projectPublicUser(response.data.user, loadAvatar),
+    user: await projectPublicUser(
+      response.data.user,
+      loadAvatar,
+      staffPositions,
+      karmaEnabled
+    ),
+    karmaEnabled,
     privateMessageControl: PRIVATE_MESSAGE_CONTROL,
     contactControl: CONTACT_CONTROL,
     abuseReportControl: ABUSE_REPORT_CONTROL

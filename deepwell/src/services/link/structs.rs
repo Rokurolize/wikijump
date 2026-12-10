@@ -131,3 +131,16 @@ pub struct GetSiteMissingFiles {
 pub struct GetSiteMissingFilesOutput {
     pub files: Vec<PageFileMissingModel>,
 }
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct ForumThreadBacklinkEntry {
+    pub page_id: i64,
+    pub slug: String,
+    pub title: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct GetForumThreadBacklinksOutput {
+    pub forum_thread_id: i64,
+    pub pages: Vec<ForumThreadBacklinkEntry>,
+}

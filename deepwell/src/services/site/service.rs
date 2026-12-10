@@ -394,6 +394,8 @@ impl SiteService {
             custom_js_enabled: Set(false),
             custom_js: Set(None),
             delete_fragments_with_parent: Set(false),
+            hide_individual_votes: Set(false),
+            karma_enabled: Set(true),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -977,6 +979,15 @@ impl SiteService {
                     Maybe::Set(site.page_tags_help_copy.clone());
                 changed_fields.page_tags_help_copy = Maybe::Set(normalized);
             }
+            if let Maybe::Set(value) = input.hide_individual_votes {
+                previous_fields.hide_individual_votes =
+                    Maybe::Set(site.hide_individual_votes);
+                changed_fields.hide_individual_votes = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = input.karma_enabled {
+                previous_fields.karma_enabled = Maybe::Set(site.karma_enabled);
+                changed_fields.karma_enabled = Maybe::Set(value);
+            }
 
             if let Maybe::Set(value) = input.mailto_enabled {
                 previous_fields.mailto_enabled = Maybe::Set(site.mailto_enabled);
@@ -1280,6 +1291,12 @@ impl SiteService {
             let normalized =
                 normalize_page_tags_help_copy(page_tags_help_copy.as_deref())?;
             model.page_tags_help_copy = Set(normalized);
+        }
+        if let Maybe::Set(hide_individual_votes) = input.hide_individual_votes {
+            model.hide_individual_votes = Set(hide_individual_votes);
+        }
+        if let Maybe::Set(karma_enabled) = input.karma_enabled {
+            model.karma_enabled = Set(karma_enabled);
         }
 
         if let Maybe::Set(mailto_enabled) = input.mailto_enabled {

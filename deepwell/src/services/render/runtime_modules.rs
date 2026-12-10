@@ -109,7 +109,6 @@ const LISTUSERS_UNSUPPORTED_USERS_ERROR: &str =
     r#"Currently only users="." is implemented."#;
 const LISTDRAFTS_EMPTY_HTML: &str = r#"<div class="list-drafts-box">
             </div>"#;
-const SIMPLETODO_MISSING_ID_ERROR: &str = "The SimpleTodo module must have an id.";
 const REDIRECT_MISSING_DESTINATION_HTML: &str = r#"<div class="error-block">No redirection destination specified. Please use the destination="page-name" or destination="url" attribute.</div>"#;
 const SENDINVITATIONS_DISABLED_ERROR_HTML: &str = r#"<div class="error-block">Inviting users has been disabled due to severe abuse. Admins can still send email invitations via <a href="/_admin">site admin dashboard</a>.</div>"#;
 const ANONYMOUS_NOTIFICATIONS_UNSUBSCRIBE_INVALID_TOKEN_HTML: &str =
@@ -351,10 +350,6 @@ static LISTUSERS_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 static LISTDRAFTS_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)\[\[module\s+ListDrafts(?P<head>(?:[^\]"]+|"[^"]*")*)\]\]"#)
         .expect("ListDrafts module expression is valid")
-});
-static SIMPLETODO_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?is)\[\[module\s+SimpleToDo\b(?P<head>(?:[^\]"]+|"[^"]*")*)\]\]"#)
-        .expect("SimpleToDo module expression is valid")
 });
 static SENDINVITATIONS_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?is)\[\[module\s+SendInvitations\b(?:[^\]"]+|"[^"]*")*\]\]"#)
@@ -613,49 +608,6 @@ pub(crate) fn membership_email_invitation_action_count(wikitext: &str) -> usize 
         MEMBERSHIP_EMAIL_INVITATION_MODULE_NAMES,
     )
     .len()
-}
-
-fn render_simpletodo_module(head: &str, index: usize) -> String {
-    let Some(list_id) =
-        wikidot_module_argument(head, "id").filter(|value| !value.trim().is_empty())
-    else {
-        return format!(
-            r#"<div class="error-block">{SIMPLETODO_MISSING_ID_ERROR}</div>"#
-        );
-    };
-    let label = escape_list_pages_html_text(list_id);
-
-    format!(
-        concat!(
-            r#"<div class="simpletodo-box" id="simpletodo_{index}">"#,
-            r#"<div class="title">Here is a place for your title</div>"#,
-            r#"<table class="simpletodo-format-table"><tr><td>"#,
-            r#"<div class="simpletodo-sub-box" id="simpletodo_sub_{index}">"#,
-            r#"<div class="task"><span class="checkbox"><input type="checkbox" class="checkbox"/></span>"#,
-            r#"<span><span class="text">Click me to edit !</span></span>"#,
-            r#"<span class="follow-link"><a class="icon1" aria-disabled="true"><span>Follow link</span></a></span>"#,
-            r#"<span class="options"></span></div>"#,
-            r#"<div class="task"><span class="checkbox"><input type="checkbox" class="checkbox"/></span>"#,
-            r#"<span><span class="text">Drag me !</span></span>"#,
-            r#"<span class="follow-link"><a class="icon1" aria-disabled="true">Follow Link</a></span>"#,
-            r#"<span class="options"></span></div>"#,
-            r#"</div></td></tr></table>"#,
-            r#"<div class="bottom-options"></div>"#,
-            r#"<div class="label">{label}</div></div>"#,
-            "\n",
-            r#"<div id="simpletodo-data">"#,
-            "\n",
-            r#"<span id="simpletodo-data-title">Here is a place for your title</span>"#,
-            "\n",
-            r#"<span id="simpletodo-data-itemtext">Click me to edit !</span>"#,
-            "\n",
-            r#"<span id="simpletodo-data-edit-permission">false</span>"#,
-            "\n",
-            r#"</div>"#,
-        ),
-        index = index,
-        label = label,
-    )
 }
 
 async fn resolve_new_page_templates(
@@ -1102,45 +1054,6 @@ impl RenderService {
         Ok(output)
     }
 
-    fn expand_simpletodo_modules(
-        wikitext: String,
-        settings: &WikitextSettings,
-        compat_html: &mut CompatHtmlFragments,
-    ) -> String {
-        if !settings.enable_page_syntax || !SIMPLETODO_MODULE_REGEX.is_match(&wikitext) {
-            return wikitext;
-        }
-
-        let literal_regions =
-            LiteralRegionIndex::new_wikidot_module_recognition(&wikitext);
-        let mut output = String::with_capacity(wikitext.len());
-        let mut cursor = 0;
-        let mut simpletodo_index = 0usize;
-        for captures in SIMPLETODO_MODULE_REGEX.captures_iter(&wikitext) {
-            let matched = captures
-                .get(0)
-                .expect("a SimpleToDo capture always has a complete match");
-            if literal_regions.contains(matched.start()) {
-                continue;
-            }
-            output.push_str(&wikitext[cursor..matched.start()]);
-            let head = captures.name("head").map_or("", |head| head.as_str());
-            let rendered = render_simpletodo_module(head, simpletodo_index);
-            if wikidot_module_argument(head, "id")
-                .is_some_and(|value| !value.trim().is_empty())
-            {
-                simpletodo_index += 1;
-            }
-            output.push_str(&compat_html.push_block_html(rendered));
-            cursor = matched.end();
-        }
-        if cursor == 0 {
-            return wikitext;
-        }
-        output.push_str(&wikitext[cursor..]);
-        output
-    }
-
     fn expand_send_invitations_modules(
         wikitext: String,
         settings: &WikitextSettings,
@@ -1522,7 +1435,6 @@ impl RenderService {
             search_html,
             compat_html,
         );
-        wikitext = Self::expand_simpletodo_modules(wikitext, settings, compat_html);
         wikitext = expand_mail_form_modules(
             wikitext,
             settings,
@@ -2070,29 +1982,19 @@ mod runtime_module_residual_tests {
 }
 
 #[cfg(test)]
-mod simpletodo_security_tests {
-    use super::render_simpletodo_module;
-
+mod removed_legacy_module_tests {
     #[test]
-    fn valid_simpletodo_shell_contains_no_active_page_content() {
-        let html = render_simpletodo_module(r#" id="fixture""#, 0);
-
-        for forbidden in [
-            "<script",
-            "http://www.wikidot.com/common--javascript/yahooui/animation-min.js",
-            "javascript:",
-            " onclick=",
-            " onload=",
-            " onerror=",
-        ] {
-            assert!(!html.contains(forbidden), "found {forbidden:?}: {html}");
-        }
-        assert!(html.contains(r#"<div class="simpletodo-box" id="simpletodo_0">"#));
-        assert!(html.contains(r#"<div class="label">fixture</div>"#));
+    fn petition_admin_is_not_recognized_as_runtime_site_utility_module() {
         assert!(
-            html.contains(r#"<span id="simpletodo-data-edit-permission">false</span>"#)
+            !super::super::site_utility_modules::wikitext_requires_site_utility_runtime_render(
+                "[[module PetitionAdmin]]"
+            )
         );
-        assert_eq!(html.matches(r#"aria-disabled="true""#).count(), 2);
+        assert!(
+            !super::super::url_arguments::wikitext_requires_runtime_render(
+                "[[module PetitionAdmin]]"
+            )
+        );
     }
 }
 

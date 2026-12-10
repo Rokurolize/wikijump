@@ -20,6 +20,7 @@ pub use super::forum_post::Entity as ForumPost;
 pub use super::forum_post_lock::Entity as ForumPostLock;
 pub use super::forum_post_revision::Entity as ForumPostRevision;
 pub use super::forum_thread::Entity as ForumThread;
+pub use super::forum_thread_backlink::Entity as ForumThreadBacklink;
 pub use super::forum_thread_lock::Entity as ForumThreadLock;
 pub use super::gdpr_request::Entity as GdprRequest;
 pub use super::known_user::Entity as KnownUser;

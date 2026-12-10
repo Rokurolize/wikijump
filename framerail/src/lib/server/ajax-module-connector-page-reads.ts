@@ -1,3 +1,4 @@
+import { karmaBadgeSrc } from "../karma-pro-badges.ts"
 import { wikidotFileSize } from "../wikidot-file-contract.ts"
 import {
   wikidotHistoryActionTitles,
@@ -186,8 +187,9 @@ const renderWikidotRevisionAuthor = (revision: WikidotHistoryRevision) => {
     revision.author["user-profile-url"].replace(/^http:/u, "https:")
   )
   const avatarData = revision.author["user-avatar-data"]
+  const karmaBadge = karmaBadgeSrc(revision.author["user-karma"])
   const avatar = avatarData
-    ? `<a href="${profileUrl}"><img class="small" src="${escapeHtmlAttribute(avatarData.replace(/^http:/u, "https:"))}" alt="${escapeHtmlAttribute(revision.author["user-name"])}" style="background-image:url(https://www.wikidot.com/userkarma.php?u=${userId})"/></a>`
+    ? `<a href="${profileUrl}"><img class="small" src="${escapeHtmlAttribute(avatarData.replace(/^http:/u, "https:"))}" alt="${escapeHtmlAttribute(revision.author["user-name"])}" style="background-image:url(${karmaBadge})"/></a>`
     : ""
   return `<span class="printuser avatarhover">${avatar}<a href="${profileUrl}">${userName}</a></span>`
 }
@@ -245,8 +247,9 @@ const renderVersionPrintuser = (revision: WikidotHistoryRevision) => {
   )
   const linkInner = `href="${profileUrl}" onclick="WIKIDOT.page.listeners.userInfo(${userId}); return false;" `
   const avatarData = revision.author["user-avatar-data"]
+  const karmaBadge = karmaBadgeSrc(revision.author["user-karma"])
   const avatar = avatarData
-    ? `<a ${linkInner} ><img class="small" src="${escapeHtmlAttribute(avatarData.replace(/^http:/u, "https:"))}" alt="${escapeHtmlAttribute(revision.author["user-name"])}" style="background-image:url(https://www.wikidot.com/userkarma.php?u=${userId})"/></a>`
+    ? `<a ${linkInner} ><img class="small" src="${escapeHtmlAttribute(avatarData.replace(/^http:/u, "https:"))}" alt="${escapeHtmlAttribute(revision.author["user-name"])}" style="background-image:url(${karmaBadge})"/></a>`
     : ""
   return `<span class="printuser avatarhover">${avatar}<a ${linkInner}>${userName}</a></span>`
 }

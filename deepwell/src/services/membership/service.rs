@@ -2309,6 +2309,8 @@ mod tests {
             custom_js_enabled: false,
             custom_js: None,
             delete_fragments_with_parent: false,
+            hide_individual_votes: false,
+            karma_enabled: true,
             membership_by_password: by_password,
             membership_password_hash: None,
             membership_application_passcode: None,

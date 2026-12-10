@@ -199,6 +199,10 @@ pub struct SiteSettings {
     #[serde(default)]
     pub custom_js: SiteEmbeddedJsSettings,
     pub delete_fragments_with_parent: bool,
+    #[serde(default)]
+    pub hide_individual_votes: bool,
+    #[serde(default = "default_true")]
+    pub karma_enabled: bool,
 }
 
 const fn default_true() -> bool {
@@ -238,6 +242,8 @@ impl Default for SiteSettings {
             nice_score_easter_egg: false,
             custom_js: SiteEmbeddedJsSettings::default(),
             delete_fragments_with_parent: false,
+            hide_individual_votes: false,
+            karma_enabled: true,
         }
     }
 }
@@ -569,6 +575,8 @@ mod tests {
                 nice_score_easter_egg: false,
                 custom_js: SiteEmbeddedJsSettings::default(),
                 delete_fragments_with_parent: false,
+                hide_individual_votes: false,
+                karma_enabled: true,
             }
         );
     }

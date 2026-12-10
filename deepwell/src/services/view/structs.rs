@@ -297,6 +297,9 @@ pub enum GetUserViewOutput {
         sites: Vec<UserSiteMembershipView>,
         #[serde(default)]
         site_bans: Vec<UserSiteBanView>,
+        #[serde(default)]
+        staff_positions: Vec<String>,
+        karma_enabled: bool,
     },
     UserMissing,
 }

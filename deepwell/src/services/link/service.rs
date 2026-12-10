@@ -25,16 +25,18 @@ use super::resolver::{
     PageExistenceSnapshot, resolve_connection_counts, resolve_page_existence,
 };
 use super::structs::{
-    GetConnectionsFromOutput, GetLinksExternalFromOutput, GetLinksExternalToOutput,
-    GetLinksFromOutput, GetLinksToMissingOutput, GetLinksToOutput,
-    GetMissingFilesFromOutput, GetMissingFilesToOutput, GetSiteMissingFilesOutput,
-    ToExternalLink,
+    ForumThreadBacklinkEntry, GetConnectionsFromOutput, GetForumThreadBacklinksOutput,
+    GetLinksExternalFromOutput, GetLinksExternalToOutput, GetLinksFromOutput,
+    GetLinksToMissingOutput, GetLinksToOutput, GetMissingFilesFromOutput,
+    GetMissingFilesToOutput, GetSiteMissingFilesOutput, ToExternalLink,
 };
 use super::usage_warnings::{
     PageUsageAction, PageUsageAssessment, PageUsageMetrics, PageUsageWarningThresholds,
     evaluate_page_usage_warnings, is_component_or_template_slug,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::models::forum_thread::{self, Entity as ForumThread};
+use crate::models::forum_thread_backlink::{self, Entity as ForumThreadBacklink};
 use crate::models::page;
 use crate::models::page_connection::{self, Entity as PageConnection};
 use crate::models::page_connection_missing::{self, Entity as PageConnectionMissing};
@@ -46,11 +48,21 @@ use crate::types::ConnectionType;
 use crate::types::Reference;
 use crate::utils::now;
 use ftml::data::{Backlinks, PageRef};
+use regex::Regex;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait,
-    FromQueryResult, JoinType, QueryFilter, QuerySelect, RelationTrait, Statement, Value,
+    FromQueryResult, JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
+    Statement, Value,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::LazyLock;
+
+static FORUM_THREAD_LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)(?:href=["'][^"']*?)?(?:/|^|\s)forum/t-(?P<id>[0-9]+)(?:[/?#"'\s]|$)"#,
+    )
+    .expect("forum thread link expression is valid")
+});
 
 macro_rules! make_contype_condition {
     ($table_name:ident, $connection_types:expr $(,)?) => {
@@ -573,6 +585,147 @@ impl LinkService {
     ) -> Result<GetBrokenLinksOutput> {
         broken_links::get_broken_links(ctx, input).await
     }
+
+    pub fn extract_forum_thread_backlink_ids(
+        html_body: &str,
+        backlinks: &Backlinks<'_>,
+    ) -> Vec<i64> {
+        let mut thread_ids = BTreeSet::new();
+        let mut scan = |text: &str| {
+            for captures in FORUM_THREAD_LINK_REGEX.captures_iter(text) {
+                if let Some(id_match) = captures.name("id")
+                    && let Ok(thread_id) = id_match.as_str().parse::<i64>()
+                    && thread_id > 0
+                {
+                    thread_ids.insert(thread_id);
+                }
+            }
+        };
+
+        scan(html_body);
+        for url in &backlinks.external_links {
+            scan(url.as_ref());
+        }
+        for page_ref in &backlinks.internal_links {
+            scan(page_ref.page());
+        }
+        thread_ids.into_iter().collect()
+    }
+
+    pub async fn update_forum_thread_backlinks(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+        html_body: &str,
+        backlinks: &Backlinks<'_>,
+    ) -> Result<()> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to update forum thread backlinks for page ID {page_id} on site ID {site_id}"
+                ),
+                ErrorType::PageLink,
+            )
+        };
+        let txn = ctx.transaction();
+        let candidate_ids = Self::extract_forum_thread_backlink_ids(html_body, backlinks);
+
+        ForumThreadBacklink::delete_many()
+            .filter(forum_thread_backlink::Column::PageId.eq(page_id))
+            .exec(txn)
+            .await
+            .or_raise(make_error)?;
+
+        if candidate_ids.is_empty() {
+            return Ok(());
+        }
+
+        let valid_thread_ids: Vec<i64> = ForumThread::find()
+            .select_only()
+            .column(forum_thread::Column::ForumThreadId)
+            .filter(
+                Condition::all()
+                    .add(forum_thread::Column::SiteId.eq(site_id))
+                    .add(forum_thread::Column::DeletedAt.is_null())
+                    .add(forum_thread::Column::ForumThreadId.is_in(candidate_ids)),
+            )
+            .into_tuple()
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+
+        if valid_thread_ids.is_empty() {
+            return Ok(());
+        }
+
+        let rows = valid_thread_ids
+            .into_iter()
+            .map(|forum_thread_id| forum_thread_backlink::ActiveModel {
+                site_id: Set(site_id),
+                page_id: Set(page_id),
+                forum_thread_id: Set(forum_thread_id),
+            })
+            .collect::<Vec<_>>();
+        ForumThreadBacklink::insert_many(rows)
+            .exec(txn)
+            .await
+            .or_raise(make_error)?;
+        Ok(())
+    }
+
+    pub async fn get_forum_thread_backlinks(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        forum_thread_id: i64,
+    ) -> Result<GetForumThreadBacklinksOutput> {
+        #[derive(FromQueryResult)]
+        struct BacklinkRow {
+            page_id: i64,
+            slug: String,
+        }
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to get backlinks for forum thread ID {forum_thread_id} on site ID {site_id}"
+                ),
+                ErrorType::PageLink,
+            )
+        };
+        let rows = ForumThreadBacklink::find()
+            .select_only()
+            .column(page::Column::PageId)
+            .column(page::Column::Slug)
+            .join(
+                JoinType::InnerJoin,
+                forum_thread_backlink::Relation::Page.def(),
+            )
+            .filter(
+                Condition::all()
+                    .add(forum_thread_backlink::Column::SiteId.eq(site_id))
+                    .add(forum_thread_backlink::Column::ForumThreadId.eq(forum_thread_id))
+                    .add(page::Column::DeletedAt.is_null()),
+            )
+            .order_by_asc(page::Column::Slug)
+            .into_model::<BacklinkRow>()
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+
+        let pages = rows
+            .into_iter()
+            .map(|row| ForumThreadBacklinkEntry {
+                page_id: row.page_id,
+                title: row.slug.clone(),
+                slug: row.slug,
+            })
+            .collect();
+
+        Ok(GetForumThreadBacklinksOutput {
+            forum_thread_id,
+            pages,
+        })
+    }
 }
 
 async fn update_connections(
@@ -870,4 +1023,36 @@ async fn update_external_links(
     .await
     .or_raise(make_error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod forum_thread_backlink_tests {
+    use super::LinkService;
+    use ftml::data::Backlinks;
+    use std::borrow::Cow;
+
+    #[test]
+    fn extracts_deduplicated_forum_thread_ids_from_html_and_links() {
+        let html = r#"
+            <p>See <a href="/forum/t-12345/tag-suggestions">thread</a>,
+            <a href="https://example.wikijump.test/forum/t-67890#post-99">post</a>,
+            <a href="/forum/t-12345">duplicate</a>,
+            and <a href="/forum/c-55/general">category</a>.</p>
+        "#;
+        let mut backlinks = Backlinks::default();
+        backlinks.external_links.push(Cow::Borrowed(
+            "https://scp-wiki.wikidot.com/forum/t-42/discussion",
+        ));
+
+        let ids = LinkService::extract_forum_thread_backlink_ids(html, &backlinks);
+        assert_eq!(ids, vec![42, 12345, 67890]);
+    }
+
+    #[test]
+    fn ignores_non_thread_links_and_zero_ids() {
+        let html = r#"<a href="/forum/t-0">zero</a> <a href="/scp-173">page</a>"#;
+        let ids =
+            LinkService::extract_forum_thread_backlink_ids(html, &Backlinks::default());
+        assert!(ids.is_empty());
+    }
 }

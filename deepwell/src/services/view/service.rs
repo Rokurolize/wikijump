@@ -2354,6 +2354,11 @@ ORDER BY breadcrumb_chain.depth ASC
             .await
             .or_raise(make_error)?;
 
+        let karma_enabled = SiteService::get(ctx, Reference::Id(site_id))
+            .await
+            .map(|site| site.karma_enabled)
+            .unwrap_or(true);
+
         let viewer_user_id = user_session.as_ref().map(|session| session.user.user_id);
 
         let output = match user_ref {
@@ -2376,10 +2381,20 @@ ORDER BY breadcrumb_chain.depth ASC
                             )
                             .await
                             .or_raise(make_error)?;
+                        let staff_positions =
+                            crate::services::role::RoleService::get_staff_positions_for_user(
+                                ctx,
+                                site_id,
+                                target_user_id,
+                            )
+                            .await
+                            .unwrap_or_default();
                         GetUserViewOutput::UserFound {
                             user: Box::new(UserOutput::new(user, viewer_user_id)),
                             sites,
                             site_bans,
+                            staff_positions,
+                            karma_enabled,
                         }
                     }
                     None => GetUserViewOutput::UserMissing,
@@ -2393,10 +2408,20 @@ ORDER BY breadcrumb_chain.depth ASC
                         Self::load_user_site_memberships_and_bans(ctx, target_user_id)
                             .await
                             .or_raise(make_error)?;
+                    let staff_positions =
+                        crate::services::role::RoleService::get_staff_positions_for_user(
+                            ctx,
+                            site_id,
+                            target_user_id,
+                        )
+                        .await
+                        .unwrap_or_default();
                     GetUserViewOutput::UserFound {
                         user: Box::new(UserOutput::Wikijump(session.user)),
                         sites,
                         site_bans,
+                        staff_positions,
+                        karma_enabled,
                     }
                 }
                 None => GetUserViewOutput::UserMissing,

@@ -290,6 +290,8 @@ impl SiteCloneService {
         site.custom_js_enabled = Set(source.custom_js_enabled);
         site.custom_js = Set(source.custom_js);
         site.delete_fragments_with_parent = Set(source.delete_fragments_with_parent);
+        site.hide_individual_votes = Set(source.hide_individual_votes);
+        site.karma_enabled = Set(source.karma_enabled);
         site.membership_password_hash = Set(source.membership_password_hash);
         site.membership_application_passcode =
             Set(source.membership_application_passcode);

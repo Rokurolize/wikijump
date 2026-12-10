@@ -69,7 +69,7 @@ pub(super) fn select_list_pages_matched_rows(
 
 static LISTPAGES_CONTENT_CONTEXT_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-            r#"(?is)\[\[module\s+(?P<name>Clone|Backlinks|PreviousPage|NextPage|PetitionAdmin|SiteGrid|ThemePreviewer)\b(?P<head>(?:[^\]"]+|"[^"]*")*)\]\]|\[\[social(?P<social_head>\s+[^\]]*)?\]\]"#,
+            r#"(?is)\[\[module\s+(?P<name>Clone|Backlinks|PreviousPage|NextPage|SiteGrid|ThemePreviewer)\b(?P<head>(?:[^\]"]+|"[^"]*")*)\]\]|\[\[social(?P<social_head>\s+[^\]]*)?\]\]"#,
         )
         .expect("ListPages selected-content module expression is valid")
 });
@@ -342,12 +342,6 @@ fn prepare_list_pages_selected_content_runtime(
             {
                 fragments.push_block_html(
                     r#"<div class="error-block">The ListPages module does not work recursively.</div>"#
-                        .to_owned(),
-                )
-            }
-            Some(name) if name.eq_ignore_ascii_case("PetitionAdmin") => {
-                fragments.push_block_html(
-                    r#"<div class="error-block"><div class="title">Permission error</div>This tool is for use by the administrators of this site</div>"#
                         .to_owned(),
                 )
             }

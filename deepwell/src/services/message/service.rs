@@ -19,11 +19,11 @@
  */
 
 use super::structs::{
-    CreateMessageDraft, DraftRecipients, GetMessageNotifications, ListUserMessages,
-    MessageDraftListView, MessageDraftView, MessageListView, MessageNotificationItem,
-    MessageNotificationSummary, MessageRecipientView, MessageSummaryView,
-    MessageUserView, MessageView, SendMessageDraft, SendMessageOutput,
-    UpdateMessageDraft,
+    CreateMessageDraft, DraftRecipients, FirstContactContext, GetMessageNotifications,
+    ListUserMessages, MessageDraftListView, MessageDraftView, MessageListView,
+    MessageNotificationItem, MessageNotificationSummary, MessageRecipientView,
+    MessageSummaryView, MessageUserView, MessageView, MutualSiteContext,
+    SendMessageDraft, SendMessageOutput, UpdateMessageDraft,
 };
 use crate::constants::{
     ADMIN_USER_ID, WIKIDOT_ANONYMOUS_USER_SENTINEL_ID, WIKIDOT_DELETED_USER_SENTINEL_ID,
@@ -37,6 +37,8 @@ use crate::models::message_recipient::{self, Entity as MessageRecipient};
 use crate::models::message_record::{
     self, Entity as MessageRecord, Model as MessageRecordModel,
 };
+use crate::models::relation::{self, Entity as Relation};
+use crate::models::site::{self, Entity as Site};
 use crate::services::ServiceContext;
 use crate::services::email::{EmailSender, EmailService, SendEmail};
 use crate::services::filter::{
@@ -56,7 +58,7 @@ use crate::services::{
     AuthenticationAttemptService, RelationService, TextService, UserService,
 };
 use crate::types::{FilterMatchKind, Maybe, Reference};
-use crate::types::{MessageRecipientType, UserType};
+use crate::types::{MessageRecipientType, RelationObjectType, RelationType, UserType};
 use crate::utils::now;
 use crate::utils::validate_locale;
 use cuid2::cuid;
@@ -1261,6 +1263,20 @@ impl MessageService {
         )
     }
 
+    pub fn message_deleted(record_id: &str) -> Error {
+        Error::new(
+            format!("private message record {record_id} has been deleted"),
+            ErrorType::MessageDeleted,
+        )
+    }
+
+    pub fn age_days_between(
+        earlier: time::OffsetDateTime,
+        later: time::OffsetDateTime,
+    ) -> i64 {
+        (later - earlier).whole_days().max(0)
+    }
+
     async fn check_message_access(
         ctx: &ServiceContext<'_>,
         record_id: &str,
@@ -1479,18 +1495,38 @@ impl MessageService {
         record_id: &str,
         user_id: i64,
     ) -> Result<MessageView> {
-        let mut row = Self::get_message_optional(ctx, record_id, user_id)
+        let maybe_row = Self::get_message_optional(ctx, record_id, user_id)
             .await
-            .or_raise(|| Self::message_not_found("requested", record_id))?
-            .ok_or_else(|| Self::message_not_found("requested", record_id))?;
-        if row.flag_inbox && !row.flag_read {
-            Self::write_inbox_read_state(ctx, &row, true).await?;
-            row.flag_read = true;
+            .or_raise(|| Self::message_not_found("requested", record_id))?;
+        let Some(mut row) = maybe_row else {
+            if let Some(record) = Self::get_record_optional(ctx, record_id)
+                .await
+                .or_raise(|| Self::message_not_found("requested", record_id))?
+            {
+                let is_participant = record.sender_id == user_id
+                    || Self::any_recipient_exists(ctx, record_id, user_id)
+                        .await
+                        .or_raise(|| Self::message_not_found("requested", record_id))?;
+                if is_participant {
+                    bail!(Self::message_deleted(record_id));
+                }
+            }
+            bail!(Self::message_not_found("requested", record_id));
+        };
+        if row.flag_trash {
+            bail!(Self::message_deleted(record_id));
         }
         let record = Self::get_record_optional(ctx, record_id)
             .await
             .or_raise(|| Self::message_not_found("requested", record_id))?
             .ok_or_else(|| Self::message_not_found("requested", record_id))?;
+        if record.retracted_at.is_some() {
+            bail!(Self::message_deleted(record_id));
+        }
+        if row.flag_inbox && !row.flag_read {
+            Self::write_inbox_read_state(ctx, &row, true).await?;
+            row.flag_read = true;
+        }
         let recipients = Self::recipient_views_for_record(
             ctx,
             record_id,
@@ -1499,6 +1535,12 @@ impl MessageService {
         )
         .await
         .or_raise(|| Self::message_not_found("requested", record_id))?;
+        let first_contact_context = if row.flag_inbox && record.sender_id != user_id {
+            Self::build_first_contact_context(ctx, user_id, record.sender_id, record_id)
+                .await?
+        } else {
+            None
+        };
         let summary = Self::message_summary(ctx, row, record.clone(), recipients)
             .await
             .or_raise(|| Self::message_not_found("requested", record_id))?;
@@ -1507,7 +1549,152 @@ impl MessageService {
             .or_raise(|| Self::message_not_found("requested", record_id))?;
         let body_html = MediaProxyService::rewrite_message_html(ctx, &raw_body_html);
 
-        Ok(MessageView { summary, body_html })
+        Ok(MessageView {
+            summary,
+            body_html,
+            first_contact_context,
+        })
+    }
+
+    async fn build_first_contact_context(
+        ctx: &ServiceContext<'_>,
+        recipient_user_id: i64,
+        sender_user_id: i64,
+        current_record_id: &str,
+    ) -> Result<Option<FirstContactContext>> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to build first-contact context for sender ID {sender_user_id} and recipient ID {recipient_user_id}"
+                ),
+                ErrorType::Message,
+            )
+        };
+        let txn = ctx.transaction();
+
+        let prior_from_sender = Message::find()
+            .inner_join(MessageRecord)
+            .filter(
+                Condition::all()
+                    .add(message::Column::UserId.eq(recipient_user_id))
+                    .add(message::Column::RecordId.ne(current_record_id))
+                    .add(message_record::Column::SenderId.eq(sender_user_id)),
+            )
+            .count(txn)
+            .await
+            .or_raise(make_error)?;
+        if prior_from_sender > 0 {
+            return Ok(None);
+        }
+
+        let prior_to_sender = Message::find()
+            .inner_join(MessageRecord)
+            .filter(
+                Condition::all()
+                    .add(message::Column::UserId.eq(sender_user_id))
+                    .add(message::Column::RecordId.ne(current_record_id))
+                    .add(message_record::Column::SenderId.eq(recipient_user_id)),
+            )
+            .count(txn)
+            .await
+            .or_raise(make_error)?;
+        if prior_to_sender > 0 {
+            return Ok(None);
+        }
+
+        let current_time = now();
+        let account_created_at =
+            match UserService::get_optional(ctx, Reference::Id(sender_user_id))
+                .await
+                .or_raise(make_error)?
+            {
+                Some(User::Wikijump(user)) => Some(user.created_at),
+                Some(User::Wikidot(user)) => Some(user.created_at),
+                None => None,
+            };
+        let account_age_days = account_created_at
+            .map(|created| Self::age_days_between(created, current_time));
+
+        let one_hour_ago = current_time - time::Duration::hours(1);
+        let messages_sent_last_hour = MessageRecord::find()
+            .filter(
+                Condition::all()
+                    .add(message_record::Column::SenderId.eq(sender_user_id))
+                    .add(message_record::Column::CreatedAt.gte(one_hour_ago)),
+            )
+            .count(txn)
+            .await
+            .or_raise(make_error)?;
+
+        let active_member_condition = |uid: i64| {
+            Condition::all()
+                .add(relation::Column::RelationType.eq(RelationType::SiteMember))
+                .add(relation::Column::DestType.eq(RelationObjectType::Site))
+                .add(relation::Column::FromType.eq(RelationObjectType::User))
+                .add(relation::Column::FromId.eq(uid))
+                .add(relation::Column::DeletedAt.is_null())
+                .add(relation::Column::OverwrittenAt.is_null())
+        };
+        let recipient_site_ids: BTreeSet<i64> = Relation::find()
+            .select_only()
+            .column(relation::Column::DestId)
+            .filter(active_member_condition(recipient_user_id))
+            .into_tuple()
+            .all(txn)
+            .await
+            .or_raise(make_error)?
+            .into_iter()
+            .collect();
+
+        let mut mutual_sites = Vec::new();
+        if !recipient_site_ids.is_empty() {
+            let sender_memberships = Relation::find()
+                .filter(
+                    active_member_condition(sender_user_id)
+                        .add(relation::Column::DestId.is_in(recipient_site_ids)),
+                )
+                .all(txn)
+                .await
+                .or_raise(make_error)?;
+            if !sender_memberships.is_empty() {
+                let mutual_site_ids: Vec<i64> =
+                    sender_memberships.iter().map(|rel| rel.dest_id).collect();
+                let sites: std::collections::BTreeMap<i64, site::Model> = Site::find()
+                    .filter(
+                        Condition::all()
+                            .add(site::Column::SiteId.is_in(mutual_site_ids))
+                            .add(site::Column::DeletedAt.is_null()),
+                    )
+                    .all(txn)
+                    .await
+                    .or_raise(make_error)?
+                    .into_iter()
+                    .map(|site| (site.site_id, site))
+                    .collect();
+                for membership in sender_memberships {
+                    if let Some(site) = sites.get(&membership.dest_id) {
+                        mutual_sites.push(MutualSiteContext {
+                            site_id: site.site_id,
+                            site_slug: site.slug.clone(),
+                            site_name: site.name.clone(),
+                            sender_joined_at: membership.created_at,
+                            sender_membership_age_days: Self::age_days_between(
+                                membership.created_at,
+                                current_time,
+                            ),
+                        });
+                    }
+                }
+                mutual_sites.sort_by(|a, b| a.site_slug.cmp(&b.site_slug));
+            }
+        }
+
+        Ok(Some(FirstContactContext {
+            account_created_at,
+            account_age_days,
+            mutual_sites,
+            messages_sent_last_hour,
+        }))
     }
 
     pub async fn get_notification_summary(
@@ -1915,6 +2102,21 @@ mod tests {
                 format!("the {purpose} message record with ID record-1 does not exist"),
             );
         }
+    }
+
+    #[test]
+    fn message_deleted_returns_distinct_deleted_error_type() {
+        let error = MessageService::message_deleted("record-deleted-1");
+        assert_eq!(error.error_type, ErrorType::MessageDeleted);
+        assert!(error.message.contains("deleted"));
+    }
+
+    #[test]
+    fn age_days_between_clamps_negative_deltas_to_zero() {
+        let later = time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        let earlier = later - time::Duration::days(45);
+        assert_eq!(MessageService::age_days_between(earlier, later), 45);
+        assert_eq!(MessageService::age_days_between(later, earlier), 0);
     }
 
     #[test]

@@ -159,10 +159,31 @@ pub struct MessageListView {
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct MutualSiteContext {
+    pub site_id: i64,
+    pub site_slug: String,
+    pub site_name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub sender_joined_at: time::OffsetDateTime,
+    pub sender_membership_age_days: i64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct FirstContactContext {
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub account_created_at: Option<time::OffsetDateTime>,
+    pub account_age_days: Option<i64>,
+    pub mutual_sites: Vec<MutualSiteContext>,
+    pub messages_sent_last_hour: u64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct MessageView {
     #[serde(flatten)]
     pub summary: MessageSummaryView,
     pub body_html: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_contact_context: Option<FirstContactContext>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
