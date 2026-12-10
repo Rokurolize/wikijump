@@ -62,6 +62,17 @@ jobs:
           restore-keys: |
             cargo-registry-${{ runner.os }}-
 
+      - name: Check Deepwell CI deps cache
+        id: deps-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deepwell/target/ci/.fingerprint
+            deepwell/target/ci/build
+            deepwell/target/ci/deps
+          key: deepwell-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
+          lookup-only: true
+
       - name: Compile the Deepwell PR-check shape
         env:
           RUSTC_WRAPPER: sccache
@@ -69,3 +80,74 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci --no-run
+
+      - name: Prune workspace artifacts before caching CI deps
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rm -rf \
+            deepwell/target/ci/.fingerprint/deepwell-* \
+            deepwell/target/ci/deps/deepwell-* \
+            deepwell/target/ci/deps/libdeepwell-* \
+            deepwell/target/ci/deps/deepwell_core-* \
+            deepwell/target/ci/deps/libdeepwell_core-* \
+            deepwell/target/ci/deps/deepwell_relation_impl_derive-* \
+            deepwell/target/ci/deps/libdeepwell_relation_impl_derive-*
+
+      - name: Save Deepwell CI deps cache
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deepwell/target/ci/.fingerprint
+            deepwell/target/ci/build
+            deepwell/target/ci/deps
+          key: deepwell-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
+
+  framerail:
+    name: Warm Framerail ESLint cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out develop
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+
+      - name: Enable pnpm via Corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.28.0 --activate
+
+      - name: Cache the pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-framerail-${{ runner.os }}-${{ hashFiles('framerail/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-framerail-${{ runner.os }}-
+
+      - name: Install Framerail dependencies
+        working-directory: framerail
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache ESLint results
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: framerail/node_modules/.cache/eslint/.eslintcache
+          key: framerail-eslint-${{ runner.os }}-${{ hashFiles('framerail/pnpm-lock.yaml', 'framerail/eslint.config.mjs') }}-${{ github.sha }}
+          restore-keys: |
+            framerail-eslint-${{ runner.os }}-${{ hashFiles('framerail/pnpm-lock.yaml', 'framerail/eslint.config.mjs') }}-
+            framerail-eslint-${{ runner.os }}-
+
+      - name: Warm Framerail ESLint cache
+        working-directory: framerail
+        run: |
+          set -euo pipefail
+          pnpm exec svelte-kit sync
+          pnpm exec eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/.eslintcache .

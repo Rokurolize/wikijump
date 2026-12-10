@@ -77,6 +77,17 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.doesNotMatch(warmer, /cargo clippy\b/u)
   assert.doesNotMatch(warmer, /path: wikijump/u)
   assert.doesNotMatch(warmer, /SCCACHE_GHA_RW_MODE/u)
+
+  // Deepwell CI deps cache (proc-macros, build scripts, third-party deps) is
+  // restored read-only in PR checks and populated by the develop warmer.
+  assert.match(prChecks, /actions\/cache\/restore@[0-9a-f]{40}/u)
+  assert.match(prChecks, /deepwell-ci-deps-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('deepwell\/Cargo\.lock', 'rust-toolchain\.toml'\) \}\}/u)
+  assert.match(warmer, /actions\/cache\/save@[0-9a-f]{40}/u)
+  assert.match(warmer, /deepwell-ci-deps-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('deepwell\/Cargo\.lock', 'rust-toolchain\.toml'\) \}\}/u)
+
+  // Framerail runs in a parallel job with content-hashed ESLint caching.
+  assert.match(prChecks, /^\s{2}framerail:\n\s{4}name: Framerail targeted checks/mu)
+  assert.match(prChecks, /eslint --cache --cache-strategy content/u)
 })
 
 test("Deepwell validation selects the workspace including the shell and derive packages", () => {
