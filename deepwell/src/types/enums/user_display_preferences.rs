@@ -86,9 +86,57 @@ impl UserFontPreference {
     }
 }
 
+#[derive(
+    EnumIter,
+    Serialize,
+    Deserialize,
+    Debug,
+    Default,
+    Copy,
+    Clone,
+    Hash,
+    PartialEq,
+    Eq,
+    DeriveValueType,
+    EnumString,
+    Display,
+)]
+#[sea_orm(value_type = "String")]
+#[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab_case", ascii_case_insensitive)]
+pub enum UserNotificationDisplayMode {
+    #[default]
+    Standard,
+    Subtle,
+    BadgeOnly,
+    Muted,
+}
+
+impl UserNotificationDisplayMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UserNotificationDisplayMode::Standard => "standard",
+            UserNotificationDisplayMode::Subtle => "subtle",
+            UserNotificationDisplayMode::BadgeOnly => "badge-only",
+            UserNotificationDisplayMode::Muted => "muted",
+        }
+    }
+
+    pub fn suppresses_flashing(self) -> bool {
+        !matches!(self, UserNotificationDisplayMode::Standard)
+    }
+
+    pub fn suppresses_desktop_popups(self) -> bool {
+        matches!(
+            self,
+            UserNotificationDisplayMode::BadgeOnly | UserNotificationDisplayMode::Muted
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{UserColorScheme, UserFontPreference};
+    use super::{UserColorScheme, UserFontPreference, UserNotificationDisplayMode};
     use sea_orm::{Value, sea_query::ValueType};
 
     #[test]
@@ -131,11 +179,46 @@ mod tests {
                 value,
             );
         }
+
+        for (value, canonical) in [
+            (UserNotificationDisplayMode::Standard, "standard"),
+            (UserNotificationDisplayMode::Subtle, "subtle"),
+            (UserNotificationDisplayMode::BadgeOnly, "badge-only"),
+            (UserNotificationDisplayMode::Muted, "muted"),
+        ] {
+            let json = serde_json::to_string(&value)
+                .expect("serialize notification display mode");
+            assert_eq!(json, format!(r#""{canonical}""#));
+            assert_eq!(
+                serde_json::from_str::<UserNotificationDisplayMode>(&json)
+                    .expect("deserialize notification display mode"),
+                value,
+            );
+            let database_value: Value = value.into();
+            assert_eq!(database_value, Value::String(Some(canonical.to_owned())));
+            assert_eq!(
+                <UserNotificationDisplayMode as ValueType>::try_from(database_value)
+                    .expect("round-trip notification display mode database value"),
+                value,
+            );
+        }
+    }
+
+    #[test]
+    fn notification_display_mode_helpers_match_expected_behavior() {
+        assert!(!UserNotificationDisplayMode::Standard.suppresses_flashing());
+        assert!(UserNotificationDisplayMode::Subtle.suppresses_flashing());
+        assert!(!UserNotificationDisplayMode::Subtle.suppresses_desktop_popups());
+        assert!(UserNotificationDisplayMode::BadgeOnly.suppresses_desktop_popups());
+        assert!(UserNotificationDisplayMode::Muted.suppresses_desktop_popups());
     }
 
     #[test]
     fn invalid_display_preference_values_are_rejected() {
         assert!(serde_json::from_str::<UserColorScheme>(r#""blue""#).is_err());
         assert!(serde_json::from_str::<UserFontPreference>(r#""comic-sans""#).is_err());
+        assert!(
+            serde_json::from_str::<UserNotificationDisplayMode>(r#""flashing""#).is_err()
+        );
     }
 }

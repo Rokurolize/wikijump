@@ -293,6 +293,9 @@ pub enum ErrorType {
     PageContentRuleViolation {
         missing: Vec<String>,
     },
+    SiteFeatureDisabled {
+        feature: String,
+    },
 
     BlobNotUploaded,
     BlobTooBig,
@@ -576,6 +579,7 @@ impl ErrorType {
             ErrorType::PageDeletionMessageRequired => 5109,
             ErrorType::ContentRuleRegexInvalid { .. } => 5110,
             ErrorType::PageContentRuleViolation { .. } => 5111,
+            ErrorType::SiteFeatureDisabled { .. } => 5112,
 
             ErrorType::BlobNotUploaded => 5200,
             ErrorType::BlobTooBig => 5202,
@@ -910,6 +914,9 @@ impl ErrorType {
             ErrorType::PageContentRuleViolation { .. } => {
                 "Page content does not satisfy required site content rules"
             }
+            ErrorType::SiteFeatureDisabled { .. } => {
+                "This feature is disabled for this site"
+            }
 
             ErrorType::BlobNotUploaded => "Blob not uploaded",
             ErrorType::BlobTooBig => "Uploaded blob is too big for this operation",
@@ -1053,6 +1060,9 @@ impl ErrorType {
             }),
             ErrorType::PageContentRuleViolation { missing } => json!({
                 "missing": missing,
+            }),
+            ErrorType::SiteFeatureDisabled { feature } => json!({
+                "feature": feature,
             }),
             ErrorType::BlobSizeMismatch { expected, actual } => json!({
                 "expected": expected,

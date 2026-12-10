@@ -22,6 +22,7 @@ use super::structs::{
     AliasCollisionPolicy, DomainCollisionPolicy, FileCollisionPolicy, ImportSiteBackup,
     ImportSiteBackupOutput, PageCollisionPolicy,
 };
+use crate::constants::SYSTEM_IP_ADDRESS;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::hash::sha512_hash;
 use crate::models::alias::{self, Entity as Alias};
@@ -51,7 +52,7 @@ use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::str::FromStr;
 use wikidot_normalize::normalize;
 
@@ -457,7 +458,7 @@ impl SiteBackupService {
         input: ImportSiteBackup<'_>,
     ) -> Result<ImportSiteBackupOutput> {
         let make_error = || Error::new("failed to import site backup", ErrorType::Site);
-        let ip_address = input.ip_address.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        let ip_address = input.ip_address.unwrap_or(SYSTEM_IP_ADDRESS);
 
         let entries = TarReader::parse(input.archive.as_ref())?;
         let manifest_bytes = entries.get("manifest.json").ok_or_else(|| {

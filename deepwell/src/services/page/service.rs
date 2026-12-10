@@ -830,6 +830,17 @@ WHERE page.site_id = $1
         }
         let decision = decision_result.or_raise(make_error)?;
 
+        if lease.mode != PageEditLockMode::Page {
+            let site = crate::services::SiteService::get(ctx, Reference::Id(site_id))
+                .await
+                .or_raise(make_error)?;
+            page_edit_lock::check_site_edit_mode_enabled(
+                site.enable_section_editing,
+                site.enable_append_editing,
+                lease.mode,
+            )?;
+        }
+
         let latest_wikitext = match lease.mode {
             PageEditLockMode::Page => None,
             _ => Some(

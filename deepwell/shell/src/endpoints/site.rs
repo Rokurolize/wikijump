@@ -27,8 +27,9 @@ use crate::services::SiteCloneService;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::site::{
     BootstrapNewSite, CloneSite, CloneSiteOutput, CreateSite, CreateSiteOutput,
-    DeleteSite, GetSite, GetSiteBackup, GetSiteIcon, GetSiteIconOutput, GetSiteOutput,
-    ImportSiteBackup, ImportSiteBackupOutput, SetSiteIcon, SetSiteIconOutput, UpdateSite,
+    DeleteSite, EstimateSiteCost, GetSite, GetSiteBackup, GetSiteIcon, GetSiteIconOutput,
+    GetSiteOutput, ImportSiteBackup, ImportSiteBackupOutput, SetSiteIcon,
+    SetSiteIconOutput, SiteCostEstimate, UpdateSite,
 };
 use crate::types::{Action, AliasType, Bytes, Permission, Reference, Resource};
 
@@ -341,4 +342,15 @@ pub async fn site_icon_get(
     SiteService::get_site_icon(ctx, site, &kind)
         .await
         .or_raise(|| Error::new("failed to get site icon", ErrorType::Site))
+}
+
+pub async fn site_cost_estimate(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SiteCostEstimate> {
+    let input: EstimateSiteCost = parse!(params, Site);
+
+    SiteService::estimate_cost(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to estimate site cost", ErrorType::Site))
 }

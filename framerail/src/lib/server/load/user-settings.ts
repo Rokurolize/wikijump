@@ -82,6 +82,8 @@ export async function loadUserSettings(parent: PreloadDataAsync, locals?: App.Lo
       desktopNotificationsEnabled:
         parentData.user_session.user.desktop_notifications_enabled ?? false,
       notifyForumReplies: parentData.user_session.user.notify_forum_replies ?? true,
+      notificationDisplayMode:
+        parentData.user_session.user.notification_display_mode ?? "standard",
       expectedUserRevision: parentData.user_session.user.revision
     },
     valibot(userDisplaySettingsSchema)
@@ -168,6 +170,7 @@ export async function userDisplaySettingsAction({
         noRedirect: form.data.noRedirect,
         desktopNotificationsEnabled: form.data.desktopNotificationsEnabled,
         notifyForumReplies: form.data.notifyForumReplies,
+        notificationDisplayMode: form.data.notificationDisplayMode,
         expectedUserRevision: form.data.expectedUserRevision
       },
       getRequestContext(locals)
@@ -195,7 +198,11 @@ export const userDisplaySettingsSchema = object({
   fontPreference: picklist(["default", "open-dyslexic"]),
   noRedirect: boolean(),
   desktopNotificationsEnabled: boolean(),
-  notifyForumReplies: optional(boolean(), true)
+  notifyForumReplies: optional(boolean(), true),
+  notificationDisplayMode: optional(
+    picklist(["standard", "subtle", "badge-only", "muted"]),
+    "standard"
+  )
 })
 
 export async function userContentWarningTagSetAction({

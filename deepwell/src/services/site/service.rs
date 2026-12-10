@@ -379,6 +379,9 @@ impl SiteService {
             block_cross_site_includes: Set(false),
             enable_legacy_includes: Set(true),
             allow_ad_hoc_tags: Set(true),
+            enable_section_editing: Set(true),
+            enable_append_editing: Set(true),
+            enable_data_forms: Set(true),
             initial_score: Set(0),
             require_deletion_message: Set(false),
             restrict_new_category_creation: Set(false),
@@ -866,6 +869,20 @@ impl SiteService {
                     Maybe::Set(site.restrict_new_category_creation);
                 changed_fields.restrict_new_category_creation = Maybe::Set(value);
             }
+            if let Maybe::Set(value) = input.enable_section_editing {
+                previous_fields.enable_section_editing =
+                    Maybe::Set(site.enable_section_editing);
+                changed_fields.enable_section_editing = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = input.enable_append_editing {
+                previous_fields.enable_append_editing =
+                    Maybe::Set(site.enable_append_editing);
+                changed_fields.enable_append_editing = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = input.enable_data_forms {
+                previous_fields.enable_data_forms = Maybe::Set(site.enable_data_forms);
+                changed_fields.enable_data_forms = Maybe::Set(value);
+            }
 
             if let Maybe::Set(value) = input.mailto_enabled {
                 previous_fields.mailto_enabled = Maybe::Set(site.mailto_enabled);
@@ -1105,6 +1122,15 @@ impl SiteService {
             input.restrict_new_category_creation
         {
             model.restrict_new_category_creation = Set(restrict_new_category_creation);
+        }
+        if let Maybe::Set(enable_section_editing) = input.enable_section_editing {
+            model.enable_section_editing = Set(enable_section_editing);
+        }
+        if let Maybe::Set(enable_append_editing) = input.enable_append_editing {
+            model.enable_append_editing = Set(enable_append_editing);
+        }
+        if let Maybe::Set(enable_data_forms) = input.enable_data_forms {
+            model.enable_data_forms = Set(enable_data_forms);
         }
 
         if let Maybe::Set(mailto_enabled) = input.mailto_enabled {

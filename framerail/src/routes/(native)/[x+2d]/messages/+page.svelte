@@ -14,6 +14,7 @@
       "New private message"
     observeInboxDesktopNotifications({
       enabled: Boolean(data.user_session?.user.desktop_notifications_enabled),
+      displayMode: data.user_session?.user.notification_display_mode ?? "standard",
       messages: data.list.messages.map((message) => ({
         record_id: message.record_id,
         subject: message.subject,

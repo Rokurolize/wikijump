@@ -61,6 +61,7 @@ export interface UserGetOutput {
   desktop_notifications_enabled?: UserModel["desktop_notifications_enabled"]
   notify_forum_replies?: UserModel["notify_forum_replies"]
   message_email_forwarding?: UserModel["message_email_forwarding"]
+  notification_display_mode?: UserModel["notification_display_mode"]
 }
 
 export async function userGet(
@@ -100,6 +101,7 @@ interface UserEditParams {
   desktopNotificationsEnabled?: Optional<boolean>
   notifyForumReplies?: Optional<boolean>
   messageEmailForwarding?: Optional<UserModel["message_email_forwarding"]>
+  notificationDisplayMode?: Optional<UserModel["notification_display_mode"]>
   avatar?: Optional<File>
   removeAvatar?: boolean
   forumSignature?: Optional<Nullable<string>>
@@ -123,7 +125,8 @@ const directUserEditFields = [
   ["noRedirect", "no_redirect"],
   ["desktopNotificationsEnabled", "desktop_notifications_enabled"],
   ["notifyForumReplies", "notify_forum_replies"],
-  ["messageEmailForwarding", "message_email_forwarding"]
+  ["messageEmailForwarding", "message_email_forwarding"],
+  ["notificationDisplayMode", "notification_display_mode"]
 ] as const
 
 const nullableUserEditFields = [

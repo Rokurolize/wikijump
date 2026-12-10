@@ -162,6 +162,7 @@ fn update_body() -> UpdateUserBody {
         desktop_notifications_enabled: Maybe::Unset,
         notify_forum_replies: Maybe::Unset,
         message_email_forwarding: Maybe::Unset,
+        notification_display_mode: Maybe::Unset,
         avatar_uploaded_blob_id: Maybe::Unset,
         forum_signature: Maybe::Unset,
         real_name: Maybe::Unset,

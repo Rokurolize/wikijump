@@ -123,10 +123,20 @@ pub struct SiteSettings {
     pub block_cross_site_includes: bool,
     pub enable_legacy_includes: bool,
     pub allow_ad_hoc_tags: bool,
+    #[serde(default = "default_true")]
+    pub enable_section_editing: bool,
+    #[serde(default = "default_true")]
+    pub enable_append_editing: bool,
+    #[serde(default = "default_true")]
+    pub enable_data_forms: bool,
     #[serde(default)]
     pub initial_score: i64,
     pub require_deletion_message: bool,
     pub restrict_new_category_creation: bool,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 impl Default for SiteSettings {
@@ -148,6 +158,9 @@ impl Default for SiteSettings {
             block_cross_site_includes: false,
             enable_legacy_includes: true,
             allow_ad_hoc_tags: true,
+            enable_section_editing: true,
+            enable_append_editing: true,
+            enable_data_forms: true,
             initial_score: 0,
             require_deletion_message: false,
             restrict_new_category_creation: false,
@@ -452,6 +465,9 @@ mod tests {
                 block_cross_site_includes: false,
                 enable_legacy_includes: true,
                 allow_ad_hoc_tags: true,
+                enable_section_editing: true,
+                enable_append_editing: true,
+                enable_data_forms: true,
                 initial_score: 0,
                 require_deletion_message: false,
                 restrict_new_category_creation: false,

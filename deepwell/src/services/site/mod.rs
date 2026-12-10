@@ -21,6 +21,7 @@
 mod backup;
 mod bootstrap;
 mod clone;
+mod cost;
 mod icons;
 mod service;
 mod structs;
@@ -28,6 +29,12 @@ mod structs;
 pub use self::backup::SiteBackupService;
 pub use self::bootstrap::{BootstrapNewSite, STANDARD_TEMPLATE_PAGES};
 pub use self::clone::{CloneSite, CloneSiteOutput, SiteCloneService};
+pub use self::cost::{
+    BYTES_PER_GIB, DEFAULT_BANDWIDTH_USD_PER_GIB, DEFAULT_BASE_MONTHLY_USD,
+    DEFAULT_ESTIMATED_BANDWIDTH_MULTIPLIER, DEFAULT_STORAGE_USD_PER_GIB_MONTH,
+    EstimateSiteCost, SiteCostEstimate, SiteCostRates, SiteStorageBreakdown,
+    SiteStorageMetrics, calculate_site_cost_estimate,
+};
 pub use self::service::SiteService;
 pub use self::structs::{
     AliasCollisionPolicy, CreateSite, CreateSiteOutput, DeleteSite,

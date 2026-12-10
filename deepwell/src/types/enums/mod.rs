@@ -62,5 +62,7 @@ pub use self::slug_quarantine::{SlugQuarantineEntityType, SlugQuarantineStatus};
 pub use self::slug_rule::SlugRuleKind;
 pub use self::text_block_type::TextBlockType;
 pub use self::user_content_warning::UserContentWarningMode;
-pub use self::user_display_preferences::{UserColorScheme, UserFontPreference};
+pub use self::user_display_preferences::{
+    UserColorScheme, UserFontPreference, UserNotificationDisplayMode,
+};
 pub use self::user_type::UserType;
