@@ -270,6 +270,10 @@ impl SiteCloneService {
         site.forum_signatures_enabled = Set(source.forum_signatures_enabled);
         site.block_cross_site_includes = Set(source.block_cross_site_includes);
         site.membership_password_hash = Set(source.membership_password_hash);
+        site.membership_application_passcode =
+            Set(source.membership_application_passcode);
+        site.membership_application_decline_message =
+            Set(source.membership_application_decline_message);
         site.master_admin_user_id = Set(Some(actor_user_id));
         site.educational = Set(source.educational);
         site.educational_organization = Set(source.educational_organization);

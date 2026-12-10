@@ -29,6 +29,7 @@ pub enum MembershipPasswordOutcome {
 #[serde(rename_all = "snake_case")]
 pub enum MembershipApplicationOutcome {
     Submitted,
+    Declined,
     AlreadyApplied,
     AlreadyMember,
     NoText,
@@ -146,6 +147,8 @@ pub struct MembershipApplicationView {
     pub user_name: String,
     pub status: MembershipApplicationStatus,
     pub comment: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

@@ -62,6 +62,12 @@ impl SettingsService {
                 application_enabled: site.membership_by_application,
                 password_enabled: site.membership_by_password,
                 password_configured: site.membership_password_hash.is_some(),
+                application_passcode_configured: site
+                    .membership_application_passcode
+                    .is_some(),
+                application_decline_message: site
+                    .membership_application_decline_message
+                    .clone(),
             },
             ban_search_enabled: site.ban_search_enabled,
             forum_enabled: site.forum_enabled,

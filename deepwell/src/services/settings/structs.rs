@@ -19,7 +19,7 @@
  */
 
 use crate::error::prelude::{Error, ErrorType, Result};
-use crate::types::AccessPolicy;
+use crate::types::{AccessPolicy, Maybe};
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct GoogleAnalyticsSettings {
@@ -88,6 +88,10 @@ pub struct MembershipSettings {
     pub application_enabled: bool,
     pub password_enabled: bool,
     pub password_configured: bool,
+    #[serde(default)]
+    pub application_passcode_configured: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_decline_message: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
@@ -95,6 +99,10 @@ pub struct UpdateMembershipSettings {
     pub application_enabled: bool,
     pub password_enabled: bool,
     pub password: Option<String>,
+    #[serde(default)]
+    pub application_passcode: Maybe<Option<String>>,
+    #[serde(default)]
+    pub application_decline_message: Maybe<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -454,6 +462,49 @@ mod tests {
             }
             .validate()
             .is_err()
+        );
+    }
+
+    #[test]
+    fn update_membership_settings_deserializes_passcode_and_decline_message_tri_state() {
+        let omitted: UpdateMembershipSettings =
+            serde_json::from_value(serde_json::json!({
+                "application_enabled": true,
+                "password_enabled": false,
+                "password": null
+            }))
+            .expect("omitted passcode fields should deserialize");
+        assert_eq!(omitted.application_passcode, Maybe::Unset);
+        assert_eq!(omitted.application_decline_message, Maybe::Unset);
+
+        let cleared: UpdateMembershipSettings =
+            serde_json::from_value(serde_json::json!({
+                "application_enabled": true,
+                "password_enabled": false,
+                "password": null,
+                "application_passcode": null,
+                "application_decline_message": null
+            }))
+            .expect("null passcode fields should deserialize as explicit clear");
+        assert_eq!(cleared.application_passcode, Maybe::Set(None));
+        assert_eq!(cleared.application_decline_message, Maybe::Set(None));
+
+        let configured: UpdateMembershipSettings =
+            serde_json::from_value(serde_json::json!({
+                "application_enabled": true,
+                "password_enabled": false,
+                "password": null,
+                "application_passcode": "amber fox",
+                "application_decline_message": "Include the passcode from the guide."
+            }))
+            .expect("configured passcode fields should deserialize");
+        assert_eq!(
+            configured.application_passcode,
+            Maybe::Set(Some("amber fox".to_owned()))
+        );
+        assert_eq!(
+            configured.application_decline_message,
+            Maybe::Set(Some("Include the passcode from the guide.".to_owned()))
         );
     }
 }
