@@ -243,6 +243,34 @@ export async function memberRemove(
   )
 }
 
+export async function memberRemoveAndBan(
+  input: {
+    siteId: number
+    userId: number
+    createdBy: number
+    publicReason: string
+    privateReason: string
+    ipAddress: string
+  },
+  context: Exclude<RequestContext, void>
+): Promise<unknown> {
+  return client.request(
+    "site_ban_create",
+    {
+      site_id: input.siteId,
+      user_id: input.userId,
+      metadata: {
+        banned_until: null,
+        public_reason: input.publicReason,
+        private_reason: input.privateReason
+      },
+      created_by: input.createdBy,
+      ip_address: input.ipAddress
+    },
+    context
+  )
+}
+
 export async function membershipApplicationList(
   siteId: number,
   context: Exclude<RequestContext, void>,

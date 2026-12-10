@@ -67,9 +67,11 @@ import {
 import {
   memberList,
   memberRemove,
+  memberRemoveAndBan,
   membershipApplicationList,
   membershipApplicationReview
 } from "$lib/server/deepwell/membership"
+import { validateMemberRemoveAndBanInput } from "$lib/admin/member-management"
 import {
   filterCreate,
   filterDelete,
@@ -2060,6 +2062,55 @@ export async function memberRemoveAction({
         userId: form.userId,
         removedBy: session.user_id,
         reason: form.reason,
+        ipAddress: getClientAddress()
+      },
+      { sessionToken, siteId }
+    )
+    return { ...form, res }
+  } catch (error) {
+    return failForActionError(error, form)
+  }
+}
+
+export async function memberRemoveAndBanAction({
+  request,
+  getClientAddress,
+  cookies
+}: RequestEvent) {
+  const data = await request.formData()
+  const form = {
+    memberManagement: true,
+    siteId: submittedInteger(data, "siteId"),
+    userId: submittedUserId(data),
+    publicReason: submittedText(data, "publicReason"),
+    privateReason: submittedText(data, "privateReason")
+  }
+  const sessionToken = cookies.get("wikijump_token")
+  if (!sessionToken) {
+    return fail(401, {
+      ...form,
+      message: "user does not have permission to ban members"
+    })
+  }
+
+  try {
+    const siteId = loadTrustedAdminSiteId(request, form.siteId)
+    const session = requireActionSession(await authGetSession(sessionToken))
+    const validationError = validateMemberRemoveAndBanInput({
+      userId: form.userId,
+      publicReason: form.publicReason,
+      privateReason: form.privateReason
+    })
+    if (validationError !== null) {
+      return fail(400, { ...form, message: validationError })
+    }
+    const res = await memberRemoveAndBan(
+      {
+        siteId,
+        userId: form.userId,
+        createdBy: session.user_id,
+        publicReason: form.publicReason.trim(),
+        privateReason: form.privateReason.trim(),
         ipAddress: getClientAddress()
       },
       { sessionToken, siteId }

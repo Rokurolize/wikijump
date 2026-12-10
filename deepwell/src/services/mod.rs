@@ -91,15 +91,18 @@ pub mod registration_spike;
 pub mod relation;
 pub mod render;
 pub mod report;
+pub mod revert_monitor;
 pub mod role;
 pub mod score;
 pub mod search;
 pub mod session;
 pub mod settings;
 pub mod settings_transfer;
+pub mod shared_ip_registration;
 pub mod short_link;
 pub mod site;
 pub mod site_family;
+pub mod site_username_rule;
 pub mod slug_quarantine;
 pub mod slug_rule;
 pub mod tag;
@@ -186,16 +189,26 @@ pub use self::registration_spike::{
 };
 pub use self::relation::RelationService;
 pub use self::render::RenderService;
+pub use self::revert_monitor::{
+    REVERT_MONITOR_SETTING_KEY, RevertMonitorConfig, RevertMonitorService,
+};
 pub use self::role::RoleService;
 pub use self::score::ScoreService;
 pub use self::session::SessionService;
 pub use self::settings::{SettingsService, ThemeSetting};
 pub use self::settings_transfer::SettingsTransferService;
+pub use self::shared_ip_registration::{
+    SharedIpRegistrationAlert, SharedIpRegistrationService, SiteSharedIpAlertView,
+};
 pub use self::short_link::ShortLinkService;
 pub use self::site::{
     CloneSite, CloneSiteOutput, SiteBackupService, SiteCloneService, SiteService,
 };
 pub use self::site_family::SiteFamilyService;
+pub use self::site_username_rule::{
+    CreateSiteUsernameRule, SiteUsernameRuleService, SiteUsernameRuleView,
+    UsernameRuleMatchKind,
+};
 pub use self::slug_quarantine::SlugQuarantineService;
 pub use self::slug_rule::SlugRuleService;
 pub use self::tag::TagService;

@@ -25,6 +25,38 @@ fn default_heuristic_version() -> String {
     "heuristic-v1".to_owned()
 }
 
+fn default_auto_revert_threshold() -> f64 {
+    0.75
+}
+
+fn default_rate_limit_threshold() -> f64 {
+    0.80
+}
+
+fn default_block_posting_threshold() -> f64 {
+    0.85
+}
+
+fn default_freeze_user_threshold() -> f64 {
+    0.92
+}
+
+fn default_prior_flag_escalation_step() -> f64 {
+    0.05
+}
+
+fn default_send_notice_pm() -> bool {
+    true
+}
+
+fn default_rate_limit_multiplier() -> f64 {
+    3.0
+}
+
+fn default_posting_block_hours() -> i64 {
+    24
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct VandalismWeights {
     #[serde(default = "default_account_age_weight")]
@@ -113,6 +145,22 @@ pub struct VandalismConfig {
     pub heuristic_version: String,
     #[serde(default)]
     pub automatic_action_enabled: bool,
+    #[serde(default = "default_auto_revert_threshold")]
+    pub auto_revert_threshold: f64,
+    #[serde(default = "default_rate_limit_threshold")]
+    pub rate_limit_threshold: f64,
+    #[serde(default = "default_block_posting_threshold")]
+    pub block_posting_threshold: f64,
+    #[serde(default = "default_freeze_user_threshold")]
+    pub freeze_user_threshold: f64,
+    #[serde(default = "default_prior_flag_escalation_step")]
+    pub prior_flag_escalation_step: f64,
+    #[serde(default = "default_send_notice_pm")]
+    pub send_notice_pm: bool,
+    #[serde(default = "default_rate_limit_multiplier")]
+    pub rate_limit_multiplier: f64,
+    #[serde(default = "default_posting_block_hours")]
+    pub posting_block_hours: i64,
 }
 
 impl Default for VandalismConfig {
@@ -125,6 +173,14 @@ impl Default for VandalismConfig {
             model_version: default_model_version(),
             heuristic_version: default_heuristic_version(),
             automatic_action_enabled: false,
+            auto_revert_threshold: default_auto_revert_threshold(),
+            rate_limit_threshold: default_rate_limit_threshold(),
+            block_posting_threshold: default_block_posting_threshold(),
+            freeze_user_threshold: default_freeze_user_threshold(),
+            prior_flag_escalation_step: default_prior_flag_escalation_step(),
+            send_notice_pm: default_send_notice_pm(),
+            rate_limit_multiplier: default_rate_limit_multiplier(),
+            posting_block_hours: default_posting_block_hours(),
         }
     }
 }
@@ -161,6 +217,34 @@ impl VandalismConfigService {
     pub async fn scoring_enabled(ctx: &ServiceContext<'_>, site_id: i64) -> Result<bool> {
         let config = Self::get(ctx).await?;
         Ok(config.enabled && !config.disabled_site_ids.contains(&site_id))
+    }
+
+    pub async fn toggle(
+        ctx: &ServiceContext<'_>,
+        actor_user_id: i64,
+        site_id: Option<i64>,
+        enabled: bool,
+        automatic_action_enabled: Option<bool>,
+        ip_address: IpAddr,
+    ) -> Result<VandalismConfig> {
+        let mut config = Self::get(ctx).await?;
+        match site_id {
+            Some(target_site_id) => {
+                if enabled {
+                    config.disabled_site_ids.retain(|id| *id != target_site_id);
+                } else if !config.disabled_site_ids.contains(&target_site_id) {
+                    config.disabled_site_ids.push(target_site_id);
+                }
+            }
+            None => {
+                config.enabled = enabled;
+            }
+        }
+        if let Some(auto_enabled) = automatic_action_enabled {
+            config.automatic_action_enabled = auto_enabled;
+        }
+        Self::set(ctx, actor_user_id, &config, ip_address).await?;
+        Ok(config)
     }
 
     pub async fn set(

@@ -255,7 +255,7 @@ impl FilterMatcher {
         Ok(())
     }
 
-    fn matched_filters<'a>(&'a self, value: &str) -> Vec<&'a FilterSummary> {
+    pub(crate) fn matched_filters<'a>(&'a self, value: &str) -> Vec<&'a FilterSummary> {
         let normalized = normalize_substring_text(value);
         let mut matched: Vec<&FilterSummary> = self
             .regex_set

@@ -18,11 +18,18 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod badwords;
 mod matcher;
 mod service;
 mod structs;
 
+pub use self::badwords::{
+    BadwordEntry, BadwordsConfig, BadwordsService, BadwordsSyncSummary,
+    parse_badwords_toml,
+};
 pub(crate) use self::matcher::normalize_substring_text;
 pub use self::matcher::{FilterFlag, FilterMatcher, FilterSummary};
-pub use self::service::FilterService;
+pub use self::service::{
+    FILTER_REGEX_COMPILED_SIZE_LIMIT, FILTER_REGEX_MAX_BYTES, FilterService,
+};
 pub use self::structs::{CreateFilter, FilterClass, FilterType, UpdateFilter};

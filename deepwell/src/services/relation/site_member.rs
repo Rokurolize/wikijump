@@ -111,6 +111,29 @@ impl RelationService {
             .await
             .or_raise(make_error)?;
 
+        if !matches!(
+            metadata.accepted,
+            crate::services::relation::SiteMemberAccepted::CreatedSite
+                | crate::services::relation::SiteMemberAccepted::Imported
+        ) && let Ok(user) =
+            crate::services::UserService::get(ctx, crate::types::Reference::Id(user_id))
+                .await
+        {
+            let (username, slug) = match &user {
+                crate::services::user::User::Wikijump(u) => {
+                    (u.name.as_str(), u.slug.as_str())
+                }
+                crate::services::user::User::Wikidot(u) => (
+                    u.name.as_deref().unwrap_or(""),
+                    u.slug.as_deref().unwrap_or(""),
+                ),
+            };
+            crate::services::SiteUsernameRuleService::check_username_for_site(
+                ctx, site_id, username, slug,
+            )
+            .await?;
+        }
+
         Self::create_site_member_inner(
             ctx,
             CreateSiteMemberInner {

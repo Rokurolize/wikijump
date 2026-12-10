@@ -38,6 +38,7 @@ use crate::models::page_category::Model as PageCategoryModel;
 use crate::models::page_revision::{
     self as page_revision, Entity as PageRevision, Model as PageRevisionModel,
 };
+use crate::services::RevertMonitorService;
 use crate::services::ServiceContext;
 use crate::services::audit::{
     AuditEvent, AuditService, ObjectScope, PageEditDenialCause, PageThemeFields,
@@ -718,6 +719,16 @@ WHERE page.site_id = $1
             )
             .await
             .or_raise(make_error)?;
+            RevertMonitorService::check_tag_change_for_revision(
+                ctx,
+                site_id,
+                page_id,
+                output.revision_id,
+                user_id,
+                ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
         }
 
         AuditService::log(
@@ -1036,6 +1047,16 @@ WHERE page.site_id = $1
                     tiered_flag_count,
                     ip_address,
                 },
+            )
+            .await
+            .or_raise(make_error)?;
+            RevertMonitorService::check_tag_change_for_revision(
+                ctx,
+                site_id,
+                page_id,
+                output.revision_id,
+                user_id,
+                ip_address,
             )
             .await
             .or_raise(make_error)?;
@@ -2273,6 +2294,20 @@ WHERE page.site_id = $1
         .await
         .or_raise(make_error)?;
 
+        if let Some(ref output) = revision_output {
+            RevertMonitorService::check_reversion(
+                ctx,
+                site_id,
+                page_id,
+                output.revision_id,
+                user_id,
+                None,
+                ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
+
         Ok(revision_output)
     }
 
@@ -2490,6 +2525,19 @@ WHERE page.site_id = $1
         )
         .await
         .or_raise(make_error)?;
+        if let Some(ref output) = revision_output {
+            RevertMonitorService::check_reversion(
+                ctx,
+                site_id,
+                page_id,
+                output.revision_id,
+                user_id,
+                None,
+                ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+        }
         Ok(revision_output)
     }
 

@@ -91,6 +91,7 @@ pub mod all {
     pub use super::site_family::*;
     pub use super::site_member::*;
     pub use super::site_settings_transfer::*;
+    pub use super::site_username_rule::*;
     pub use super::slug_quarantine::*;
     pub use super::slug_rule::*;
     pub use super::tag::*;
@@ -158,6 +159,7 @@ pub mod site_block;
 pub mod site_family;
 pub mod site_member;
 pub mod site_settings_transfer;
+pub mod site_username_rule;
 pub mod slug_quarantine;
 pub mod slug_rule;
 pub mod tag;

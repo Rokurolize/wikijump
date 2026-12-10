@@ -895,6 +895,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("filter_list", filter_list);
     register!("filter_delete", filter_delete);
     register!("filter_restore", filter_restore);
+    register!("filter_import_badwords", filter_import_badwords);
 
     // Slug rules
     register!("slug_rule_list", slug_rule_list);
@@ -905,12 +906,27 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("content_rule_delete", content_rule_delete);
     register!("content_rule_check", content_rule_check);
 
+    // Site username rules
+    register!("site_username_rule_list", site_username_rule_list);
+    register!("site_username_rule_create", site_username_rule_create);
+    register!("site_username_rule_delete", site_username_rule_delete);
+
     // Moderation review
     register!("moderation_review_list", moderation_review_list);
     register!("moderation_review_get", moderation_review_get);
     register!("moderation_review_resolve", moderation_review_resolve);
     register!("vandalism_config_get", vandalism_config_get);
     register!("vandalism_config_update", vandalism_config_update);
+    register!("vandalism_toggle", vandalism_toggle);
+    register!("vandalism_action_list", vandalism_action_list);
+    register!("vandalism_action_review", vandalism_action_review);
+    register!(
+        "vandalism_user_restriction_get",
+        vandalism_user_restriction_get
+    );
+    register!("revert_monitor_config_get", revert_monitor_config_get);
+    register!("revert_monitor_config_update", revert_monitor_config_update);
+    register!("site_shared_ip_alerts", site_shared_ip_alerts);
 
     // Reports
     register!("report_create", report_create);

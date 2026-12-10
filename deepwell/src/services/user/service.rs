@@ -43,7 +43,8 @@ use crate::services::filter::{FilterClass, FilterFlag, FilterType};
 use crate::services::moderation_review::ModerationReviewService;
 use crate::services::{
     AliasService, FilterService, PasswordService, RegistrationSpikeService,
-    RelationService, SessionService,
+    RelationService, SessionService, SharedIpRegistrationService,
+    SiteUsernameRuleService,
 };
 use crate::types::{AliasType, UserType};
 use crate::types::{Maybe, Reference};
@@ -623,6 +624,9 @@ impl UserService {
             )
             .await
             .or_raise(make_error)?;
+            SharedIpRegistrationService::check_and_notify(ctx, user_id, ip_address)
+                .await
+                .or_raise(make_error)?;
         }
 
         Ok(CreateUserOutput {
@@ -1858,6 +1862,15 @@ impl UserService {
                 ));
             }
         }
+
+        SiteUsernameRuleService::check_username_for_user_sites(
+            ctx,
+            user.user_id,
+            &new_name,
+            &new_slug,
+        )
+        .await
+        .or_raise(make_error)?;
 
         model.last_renamed_at = Set(Some(current_time));
         model.name = Set(new_name.clone());
