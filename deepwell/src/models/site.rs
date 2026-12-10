@@ -63,6 +63,11 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    #[serde(skip_serializing)]
+    pub membership_application_passcode: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub membership_application_decline_message: Option<String>,
     #[serde(skip_serializing)]
     pub master_admin_user_id: Option<i64>,
     pub educational: bool,

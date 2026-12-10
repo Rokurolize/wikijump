@@ -21,7 +21,7 @@ use super::structs::{
     SiteMemberRoleView, SiteMemberView, SubmitMembershipApplication,
     SubmitMembershipPassword,
 };
-use crate::constants::ADMIN_USER_ID;
+use crate::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::models::relation::{self, Entity as RelationEntry};
 use crate::models::role::{self, Entity as Role};
@@ -52,6 +52,17 @@ use uuid::Uuid;
 const EMAIL_INVITATION_TOKEN_HEX_LENGTH: usize = 20;
 pub const MAX_MEMBERSHIP_APPLICATION_COMMENT_CHARS: usize = 2_000;
 pub const MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS: usize = 2_000;
+pub const MAX_MEMBERSHIP_APPLICATION_PASSCODE_CHARS: usize = 200;
+pub const MAX_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE_CHARS: usize =
+    MAX_MEMBERSHIP_APPLICATION_REPLY_CHARS;
+pub const DEFAULT_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE: &str = "Your application was automatically declined because it did not include the required site passcode.";
+
+fn normalize_passcode_match_text(text: &str) -> String {
+    text.split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 #[derive(Debug, FromQueryResult)]
 struct EmailInvitationRow {
@@ -795,6 +806,78 @@ WHERE invitation_id = $1 AND accepted = FALSE
         Ok(reply)
     }
 
+    pub fn validate_application_passcode(
+        passcode: Option<&str>,
+    ) -> Result<Option<String>> {
+        let Some(trimmed) = passcode.map(str::trim).filter(|value| !value.is_empty())
+        else {
+            return Ok(None);
+        };
+        let char_count = trimmed.chars().count();
+        if char_count > MAX_MEMBERSHIP_APPLICATION_PASSCODE_CHARS {
+            return Err(Error::new(
+                format!(
+                    "membership application passcode is {char_count} characters, which exceeds the maximum of {MAX_MEMBERSHIP_APPLICATION_PASSCODE_CHARS} characters"
+                ),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        Ok(Some(trimmed.to_owned()))
+    }
+
+    pub fn validate_application_decline_message(
+        message: Option<&str>,
+    ) -> Result<Option<String>> {
+        let Some(trimmed) = message.map(str::trim).filter(|value| !value.is_empty())
+        else {
+            return Ok(None);
+        };
+        let char_count = trimmed.chars().count();
+        if char_count > MAX_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE_CHARS {
+            return Err(Error::new(
+                format!(
+                    "membership application decline message is {char_count} characters, which exceeds the maximum of {MAX_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE_CHARS} characters"
+                ),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        Ok(Some(trimmed.to_owned()))
+    }
+
+    pub fn application_matches_passcode(
+        comment: &str,
+        required_passcode: Option<&str>,
+    ) -> bool {
+        let Some(passcode) = required_passcode else {
+            return true;
+        };
+        let normalized_passcode = normalize_passcode_match_text(passcode);
+        if normalized_passcode.is_empty() {
+            return true;
+        }
+        let normalized_comment = normalize_passcode_match_text(comment);
+        normalized_comment.contains(&normalized_passcode)
+    }
+
+    pub fn evaluate_application_passcode(
+        required_passcode: Option<&str>,
+        decline_message: Option<&str>,
+        comment: &str,
+    ) -> Option<String> {
+        if Self::application_matches_passcode(comment, required_passcode) {
+            return None;
+        }
+        Some(
+            decline_message
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(DEFAULT_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE)
+                .to_owned(),
+        )
+    }
+
     pub async fn submit_application(
         ctx: &ServiceContext<'_>,
         input: SubmitMembershipApplication,
@@ -843,6 +926,27 @@ WHERE invitation_id = $1 AND accepted = FALSE
                 return Ok(MembershipApplicationOutcome::AlreadyApplied);
             }
             Some(MembershipApplicationStatus::Declined) | None => {}
+        }
+        if let Some(decline_reply) = Self::evaluate_application_passcode(
+            site.membership_application_passcode.as_deref(),
+            site.membership_application_decline_message.as_deref(),
+            comment,
+        ) {
+            RelationService::create(
+                ctx,
+                RelationType::SiteApplication,
+                RelationObject::Site(site_id),
+                RelationObject::User(actor_user_id),
+                SYSTEM_USER_ID,
+                &MembershipApplicationData {
+                    status: MembershipApplicationStatus::Declined,
+                    comment: comment.to_owned(),
+                    reply: Some(decline_reply),
+                },
+            )
+            .await
+            .or_raise(Self::denied)?;
+            return Ok(MembershipApplicationOutcome::Declined);
         }
         RelationService::create(
             ctx,
@@ -964,12 +1068,17 @@ WHERE invitation_id = $1 AND accepted = FALSE
                 continue;
             }
             applicant_ids.insert(relation.from_id);
-            listed.push((relation.from_id, metadata.status, metadata.comment));
+            listed.push((
+                relation.from_id,
+                metadata.status,
+                metadata.comment,
+                metadata.reply,
+            ));
         }
 
         let identities = UserService::get_public_identities(ctx, &applicant_ids).await?;
         let mut applications = Vec::with_capacity(listed.len());
-        for (user_id, status, comment) in listed {
+        for (user_id, status, comment, reply) in listed {
             let Some(identity) = identities.get(&user_id) else {
                 continue;
             };
@@ -978,6 +1087,7 @@ WHERE invitation_id = $1 AND accepted = FALSE
                 user_name: identity.user_name.to_string(),
                 status,
                 comment,
+                reply,
             });
         }
         Ok(applications)
@@ -1378,6 +1488,8 @@ mod tests {
             block_cross_site_includes: false,
             membership_by_password: by_password,
             membership_password_hash: None,
+            membership_application_passcode: None,
+            membership_application_decline_message: None,
             promote_on_other_sites: false,
         }
     }
@@ -1510,5 +1622,203 @@ mod tests {
         let err = MembershipService::validate_application_reply(&over_limit)
             .expect_err("reply over limit should fail");
         assert_eq!(err.error_type, ErrorType::BadRequest);
+    }
+
+    #[test]
+    fn application_passcode_validation_trims_clears_and_enforces_limit() {
+        assert_eq!(
+            MembershipService::validate_application_passcode(None)
+                .expect("None passcode should clear"),
+            None
+        );
+        assert_eq!(
+            MembershipService::validate_application_passcode(Some("   \n\t "))
+                .expect("whitespace passcode should clear"),
+            None
+        );
+        assert_eq!(
+            MembershipService::validate_application_passcode(Some("  pine apple  "))
+                .expect("valid passcode should trim"),
+            Some("pine apple".to_owned())
+        );
+
+        let exact_ascii = "p".repeat(MAX_MEMBERSHIP_APPLICATION_PASSCODE_CHARS);
+        assert_eq!(
+            MembershipService::validate_application_passcode(Some(&exact_ascii))
+                .expect("passcode at exact ASCII limit should pass"),
+            Some(exact_ascii)
+        );
+
+        let exact_multibyte =
+            "\u{79d8}".repeat(MAX_MEMBERSHIP_APPLICATION_PASSCODE_CHARS);
+        assert_eq!(
+            MembershipService::validate_application_passcode(Some(&exact_multibyte))
+                .expect("passcode at exact multibyte limit should pass"),
+            Some(exact_multibyte)
+        );
+
+        let over_limit = "p".repeat(MAX_MEMBERSHIP_APPLICATION_PASSCODE_CHARS + 1);
+        let err = MembershipService::validate_application_passcode(Some(&over_limit))
+            .expect_err("passcode over limit should fail");
+        assert_eq!(err.error_type, ErrorType::BadRequest);
+    }
+
+    #[test]
+    fn application_decline_message_validation_trims_clears_and_enforces_limit() {
+        assert_eq!(
+            MembershipService::validate_application_decline_message(None)
+                .expect("None decline message should clear"),
+            None
+        );
+        assert_eq!(
+            MembershipService::validate_application_decline_message(Some("  \n\t "))
+                .expect("whitespace decline message should clear"),
+            None
+        );
+        assert_eq!(
+            MembershipService::validate_application_decline_message(Some(
+                "  Please read the rules and include the passcode.  "
+            ))
+            .expect("valid decline message should trim"),
+            Some("Please read the rules and include the passcode.".to_owned())
+        );
+
+        let exact_limit = "d".repeat(MAX_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE_CHARS);
+        assert_eq!(
+            MembershipService::validate_application_decline_message(Some(&exact_limit))
+                .expect("decline message at exact limit should pass"),
+            Some(exact_limit)
+        );
+
+        let over_limit = "d".repeat(MAX_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE_CHARS + 1);
+        let err =
+            MembershipService::validate_application_decline_message(Some(&over_limit))
+                .expect_err("decline message over limit should fail");
+        assert_eq!(err.error_type, ErrorType::BadRequest);
+    }
+
+    #[test]
+    fn application_passcode_matching_handles_case_whitespace_and_unicode() {
+        assert!(MembershipService::application_matches_passcode(
+            "Any application text",
+            None
+        ));
+        assert!(MembershipService::application_matches_passcode(
+            "Any application text",
+            Some("   \t ")
+        ));
+        assert!(MembershipService::application_matches_passcode(
+            "Hello, I read the guide. PINEAPPLE! Thanks.",
+            Some("pineapple")
+        ));
+        assert!(MembershipService::application_matches_passcode(
+            "I read the rules:\nthe   blue\towl flies at dawn.",
+            Some("The Blue Owl")
+        ));
+        assert!(MembershipService::application_matches_passcode(
+            "規約を読みました。秘密の合言葉です。",
+            Some("秘密の合言葉")
+        ));
+        assert!(!MembershipService::application_matches_passcode(
+            "I really want to join this wiki!",
+            Some("pineapple")
+        ));
+        assert!(!MembershipService::application_matches_passcode(
+            "pine only without the rest",
+            Some("pine apple")
+        ));
+    }
+
+    #[test]
+    fn evaluate_application_passcode_returns_custom_or_default_decline_message() {
+        assert_eq!(
+            MembershipService::evaluate_application_passcode(
+                None,
+                Some("Custom decline"),
+                "No passcode needed"
+            ),
+            None
+        );
+        assert_eq!(
+            MembershipService::evaluate_application_passcode(
+                Some("amber fox"),
+                Some("Custom decline"),
+                "My application includes Amber Fox."
+            ),
+            None
+        );
+        assert_eq!(
+            MembershipService::evaluate_application_passcode(
+                Some("amber fox"),
+                Some("  Please reread the joining guide for the passcode.  "),
+                "Please let me join!"
+            ),
+            Some("Please reread the joining guide for the passcode.".to_owned())
+        );
+        assert_eq!(
+            MembershipService::evaluate_application_passcode(
+                Some("amber fox"),
+                None,
+                "Please let me join!"
+            ),
+            Some(DEFAULT_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE.to_owned())
+        );
+        assert_eq!(
+            MembershipService::evaluate_application_passcode(
+                Some("amber fox"),
+                Some("   "),
+                "Please let me join!"
+            ),
+            Some(DEFAULT_MEMBERSHIP_APPLICATION_DECLINE_MESSAGE.to_owned())
+        );
+    }
+
+    #[test]
+    fn site_model_serialization_omits_application_passcode_and_outcome_serializes_declined()
+     {
+        let mut site = site_for_policy(false, true, false, false);
+        site.membership_application_passcode = Some("super-secret-passcode".to_owned());
+        site.membership_application_decline_message =
+            Some("Read the rules first.".to_owned());
+        let serialized =
+            serde_json::to_value(&site).expect("site model should serialize");
+        assert!(serialized.get("membership_application_passcode").is_none());
+        assert_eq!(
+            serialized
+                .get("membership_application_decline_message")
+                .and_then(serde_json::Value::as_str),
+            Some("Read the rules first.")
+        );
+
+        assert_eq!(
+            serde_json::to_value(MembershipApplicationOutcome::Declined)
+                .expect("outcome should serialize"),
+            serde_json::json!("declined")
+        );
+
+        let pending_view = serde_json::to_value(MembershipApplicationView {
+            user_id: 42,
+            user_name: "applicant".to_owned(),
+            status: MembershipApplicationStatus::Pending,
+            comment: "hi".to_owned(),
+            reply: None,
+        })
+        .expect("pending view should serialize");
+        assert!(pending_view.get("reply").is_none());
+
+        let declined_view = serde_json::to_value(MembershipApplicationView {
+            user_id: 42,
+            user_name: "applicant".to_owned(),
+            status: MembershipApplicationStatus::Declined,
+            comment: "hi".to_owned(),
+            reply: Some("Missing passcode".to_owned()),
+        })
+        .expect("declined view should serialize");
+        assert_eq!(
+            declined_view
+                .get("reply")
+                .and_then(serde_json::Value::as_str),
+            Some("Missing passcode")
+        );
     }
 }

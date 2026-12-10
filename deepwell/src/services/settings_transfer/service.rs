@@ -439,6 +439,9 @@ impl SettingsTransferService {
             membership: MembershipSettingsDocument {
                 application_enabled: site.membership_by_application,
                 password_enabled: site.membership_by_password,
+                application_decline_message: site
+                    .membership_application_decline_message
+                    .clone(),
             },
             ban_search_enabled: site.ban_search_enabled,
             forum_enabled: site.forum_enabled,
@@ -2382,6 +2385,14 @@ ON CONFLICT (site_id, email) DO UPDATE SET
                 application_enabled: general.membership.application_enabled,
                 password_enabled: general.membership.password_enabled,
                 password: None,
+                application_passcode: Maybe::Unset,
+                application_decline_message: match &general
+                    .membership
+                    .application_decline_message
+                {
+                    Some(message) => Maybe::Set(Some(message.clone())),
+                    None => Maybe::Unset,
+                },
             }),
             ban_search_enabled: Maybe::Set(general.ban_search_enabled),
             forum_enabled: Maybe::Set(general.forum_enabled),

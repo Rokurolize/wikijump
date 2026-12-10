@@ -31,7 +31,8 @@ use crate::services::domain::{DEFAULT_SITE_SLUG, DomainService, canonicalize_dom
 use crate::services::relation::CreateSiteUser;
 use crate::services::user::{CreateUser, UpdateUserBody};
 use crate::services::{
-    AliasService, OutdateService, PasswordService, RelationService, UserService,
+    AliasService, MembershipService, OutdateService, PasswordService, RelationService,
+    UserService,
 };
 use crate::types::{AccessPolicy, AliasType, UserType};
 use crate::types::{Maybe, Reference, RerenderDepth};
@@ -612,7 +613,11 @@ impl SiteService {
         if let Maybe::Set(analytics) = &input.google_analytics {
             analytics.validate()?;
         }
-        let membership_password_hash = match &input.membership {
+        let (
+            membership_password_hash,
+            membership_application_passcode,
+            membership_application_decline_message,
+        ) = match &input.membership {
             Maybe::Set(membership) => {
                 if membership.password_enabled
                     && membership.password.is_none()
@@ -623,13 +628,35 @@ impl SiteService {
                         ErrorType::BadRequest,
                     ));
                 }
-                membership
+                let password_hash = membership
                     .password
                     .as_deref()
                     .map(PasswordService::new_hash)
-                    .transpose()?
+                    .transpose()?;
+                let application_passcode = match &membership.application_passcode {
+                    Maybe::Set(passcode) => {
+                        Maybe::Set(MembershipService::validate_application_passcode(
+                            passcode.as_deref(),
+                        )?)
+                    }
+                    Maybe::Unset => Maybe::Unset,
+                };
+                let application_decline_message =
+                    match &membership.application_decline_message {
+                        Maybe::Set(message) => Maybe::Set(
+                            MembershipService::validate_application_decline_message(
+                                message.as_deref(),
+                            )?,
+                        ),
+                        Maybe::Unset => Maybe::Unset,
+                    };
+                (
+                    password_hash,
+                    application_passcode,
+                    application_decline_message,
+                )
             }
-            Maybe::Unset => None,
+            Maybe::Unset => (None, Maybe::Unset, Maybe::Unset),
         };
         if let Maybe::Set(page_slug) = &input.default_page
             && page_slug != &site.default_page
@@ -781,6 +808,21 @@ impl SiteService {
                     membership.password.is_some()
                         || site.membership_password_hash.is_some(),
                 );
+                if let Maybe::Set(passcode) = &membership_application_passcode {
+                    previous_fields.membership_application_passcode_configured =
+                        Maybe::Set(site.membership_application_passcode.is_some());
+                    changed_fields.membership_application_passcode_configured =
+                        Maybe::Set(passcode.is_some());
+                }
+                if let Maybe::Set(decline_message) =
+                    &membership_application_decline_message
+                {
+                    previous_fields.membership_application_decline_message = Maybe::Set(
+                        site.membership_application_decline_message.as_deref(),
+                    );
+                    changed_fields.membership_application_decline_message =
+                        Maybe::Set(decline_message.as_deref());
+                }
             }
 
             if let Maybe::Set(value) = input.ban_search_enabled {
@@ -914,6 +956,12 @@ impl SiteService {
             model.membership_by_password = Set(membership.password_enabled);
             if let Some(password_hash) = membership_password_hash {
                 model.membership_password_hash = Set(Some(password_hash));
+            }
+            if let Maybe::Set(passcode) = membership_application_passcode {
+                model.membership_application_passcode = Set(passcode);
+            }
+            if let Maybe::Set(decline_message) = membership_application_decline_message {
+                model.membership_application_decline_message = Set(decline_message);
             }
         }
 

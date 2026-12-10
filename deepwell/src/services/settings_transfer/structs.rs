@@ -137,6 +137,8 @@ pub struct GeneralSettingsDocument {
 pub struct MembershipSettingsDocument {
     pub application_enabled: bool,
     pub password_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_decline_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
