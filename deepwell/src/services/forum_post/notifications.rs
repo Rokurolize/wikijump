@@ -6,6 +6,7 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::forum_reply_notification::{
     self, Entity as ForumReplyNotification, Model as ForumReplyNotificationModel,
 };
+use crate::models::user::Entity as User;
 use crate::services::ServiceContext;
 use crate::utils::now;
 use sea_orm::{
@@ -60,6 +61,14 @@ pub fn should_notify_reply_author(parent_author_id: i64, replier_user_id: i64) -
     )
 }
 
+pub fn should_notify_reply_author_with_preference(
+    parent_author_id: i64,
+    replier_user_id: i64,
+    notify_forum_replies: bool,
+) -> bool {
+    notify_forum_replies && should_notify_reply_author(parent_author_id, replier_user_id)
+}
+
 fn clamp_notification_limit(limit: Option<u64>) -> u64 {
     limit
         .unwrap_or(DEFAULT_NOTIFICATION_LIMIT)
@@ -90,6 +99,27 @@ pub async fn record_reply_notification(
     }: RecordReplyNotification<'_>,
 ) -> Result<Option<ForumReplyNotificationModel>> {
     if !should_notify_reply_author(parent_author_id, replier_user_id) {
+        return Ok(None);
+    }
+
+    let recipient = User::find_by_id(parent_author_id)
+        .one(ctx.transaction())
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!(
+                    "failed to look up forum reply notification preference for user ID {parent_author_id}"
+                ),
+                ErrorType::ForumPost,
+            )
+        })?;
+    if let Some(recipient) = recipient
+        && !should_notify_reply_author_with_preference(
+            parent_author_id,
+            replier_user_id,
+            recipient.notify_forum_replies,
+        )
+    {
         return Ok(None);
     }
 
@@ -236,7 +266,7 @@ pub async fn mark_all_reply_notifications_read(
 mod tests {
     use super::{
         DEFAULT_NOTIFICATION_LIMIT, MAX_NOTIFICATION_LIMIT, clamp_notification_limit,
-        should_notify_reply_author,
+        should_notify_reply_author, should_notify_reply_author_with_preference,
     };
     use crate::constants::{
         ANONYMOUS_USER_ID, SYSTEM_USER_ID, WIKIDOT_ANONYMOUS_USER_SENTINEL_ID,
@@ -257,6 +287,18 @@ mod tests {
         assert!(!should_notify_reply_author(
             WIKIDOT_ANONYMOUS_USER_SENTINEL_ID,
             99
+        ));
+    }
+
+    #[test]
+    fn reply_notification_respects_user_preference() {
+        assert!(should_notify_reply_author_with_preference(42, 99, true));
+        assert!(!should_notify_reply_author_with_preference(42, 99, false));
+        assert!(!should_notify_reply_author_with_preference(42, 42, true));
+        assert!(!should_notify_reply_author_with_preference(
+            SYSTEM_USER_ID,
+            99,
+            true
         ));
     }
 

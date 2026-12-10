@@ -639,6 +639,7 @@ impl SiteService {
             membership_minimum_age,
             membership_application_cooldown_days,
             membership_application_instructions,
+            membership_required_read_page,
         ) = match &input.membership {
             Maybe::Set(membership) => {
                 if membership.password_enabled
@@ -694,6 +695,12 @@ impl SiteService {
                     }
                     Maybe::Unset => Maybe::Unset,
                 };
+                let required_read_page = match &membership.required_read_page {
+                    Maybe::Set(slug) => Maybe::Set(
+                        MembershipService::validate_required_read_page(slug.as_deref())?,
+                    ),
+                    Maybe::Unset => Maybe::Unset,
+                };
                 (
                     password_hash,
                     application_passcode,
@@ -701,10 +708,12 @@ impl SiteService {
                     minimum_age,
                     application_cooldown_days,
                     application_instructions,
+                    required_read_page,
                 )
             }
             Maybe::Unset => (
                 None,
+                Maybe::Unset,
                 Maybe::Unset,
                 Maybe::Unset,
                 Maybe::Unset,
@@ -893,6 +902,12 @@ impl SiteService {
                         Maybe::Set(site.membership_application_instructions.as_deref());
                     changed_fields.membership_application_instructions =
                         Maybe::Set(instructions.as_deref());
+                }
+                if let Maybe::Set(required_page) = &membership_required_read_page {
+                    previous_fields.membership_required_read_page =
+                        Maybe::Set(site.membership_required_read_page.as_deref());
+                    changed_fields.membership_required_read_page =
+                        Maybe::Set(required_page.as_deref());
                 }
             }
 
@@ -1142,6 +1157,9 @@ impl SiteService {
             }
             if let Maybe::Set(instructions) = membership_application_instructions {
                 model.membership_application_instructions = Set(instructions);
+            }
+            if let Maybe::Set(required_page) = membership_required_read_page {
+                model.membership_required_read_page = Set(required_page);
             }
         }
 

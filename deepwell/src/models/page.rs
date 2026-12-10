@@ -43,6 +43,7 @@ pub struct Model {
     pub history_import_mode: String,
     #[serde(with = "time::serde::rfc3339::option")]
     pub watchers_imported_at: Option<TimeDateTimeWithTimeZone>,
+    pub max_source_length_override: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

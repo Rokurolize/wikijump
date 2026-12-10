@@ -36,6 +36,16 @@
     currentEditorLabels,
     formatEditorLabel
   } from "$lib/wikidot/editor-labels-client"
+  import {
+    insertAltTextIntoWikitext,
+    scanMissingAltText
+  } from "$lib/wikidot/editor-alt-text"
+  import {
+    detectHorizontalSwipe,
+    nextMobilePaneForSwipe,
+    type MobileEditorPane,
+    type TouchPoint
+  } from "$lib/wikidot/mobile-editor"
   import { wikitextAssistExtensions } from "$lib/wikidot/wikitext-editor-assist"
   import {
     applyToolbarOperation,
@@ -51,7 +61,9 @@
     label = "Page source",
     placeholder = "",
     id = "wikitext-editor",
-    storageKey = ""
+    storageKey = "",
+    previewHtml = "",
+    onRequestPreview
   }: {
     value?: string
     name?: string
@@ -59,6 +71,8 @@
     placeholder?: string
     id?: string
     storageKey?: string
+    previewHtml?: string
+    onRequestPreview?: () => void
   } = $props()
 
   let host: HTMLDivElement
@@ -66,6 +80,12 @@
   let hintCount = $state(0)
   let direction = $state<"ltr" | "rtl">("ltr")
   let sheafSettings = $state<SheafSettings>({ ...DEFAULT_SHEAF_SETTINGS })
+  let altTextDraft = $state("")
+  let altPromptDismissed = $state(false)
+  let mobilePane = $state<MobileEditorPane>("write")
+  let mobileLintOpen = $state(false)
+  let swipeStart: TouchPoint | null = null
+  const altReport = $derived(scanMissingAltText(value))
   let view: EditorView | undefined
   let composing = false
   let pendingExternalValue: string | null = null
@@ -292,6 +312,42 @@
     if (enhanced) view?.focus()
   }
 
+  const applyQuickAltText = () => {
+    const firstMissing = altReport.missingAltItems[0]
+    if (!firstMissing || !altTextDraft.trim()) return
+    value = insertAltTextIntoWikitext(value, firstMissing, altTextDraft)
+    altTextDraft = ""
+  }
+
+  const selectMobilePane = (pane: MobileEditorPane) => {
+    mobilePane = pane
+    if (pane === "preview") {
+      onRequestPreview?.()
+    }
+  }
+
+  const handleTouchStart = (event: TouchEvent) => {
+    const touch = event.changedTouches[0]
+    if (!touch) return
+    swipeStart = { x: touch.clientX, y: touch.clientY, timeMs: Date.now() }
+  }
+
+  const handleTouchEnd = (event: TouchEvent) => {
+    const touch = event.changedTouches[0]
+    if (!touch || !swipeStart) return
+    const directionDetected = detectHorizontalSwipe(swipeStart, {
+      x: touch.clientX,
+      y: touch.clientY,
+      timeMs: Date.now()
+    })
+    swipeStart = null
+    if (!directionDetected) return
+    const nextPane = nextMobilePaneForSwipe(mobilePane, directionDetected)
+    if (nextPane !== mobilePane) {
+      selectMobilePane(nextPane)
+    }
+  }
+
   $effect(() => {
     if (!view) return
     if (composing || view.composing) {
@@ -310,8 +366,31 @@
   class="wikitext-editor"
   class:wikitext-editor-enhanced={enhanced}
   class:wikitext-editor-dark={sheafSettings.darkMode}
+  data-mobile-pane={mobilePane}
   dir={effectiveDirection}
+  role="region"
+  aria-label={label}
+  ontouchstart={handleTouchStart}
+  ontouchend={handleTouchEnd}
 >
+  <div class="wikitext-editor-mobile-tabs" role="tablist" aria-label="Editor view">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={mobilePane === "write"}
+      onclick={() => selectMobilePane("write")}
+    >
+      Write
+    </button>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={mobilePane === "preview"}
+      onclick={() => selectMobilePane("preview")}
+    >
+      Preview
+    </button>
+  </div>
   {#if enhanced}
     <SheafSettingsMenu bind:settings={sheafSettings} onChange={applySettingsToView} />
     <WikitextEditorToolbar
@@ -319,6 +398,28 @@
       {labels}
       onOperate={runToolbarOperation}
     />
+  {/if}
+  {#if !altPromptDismissed && altReport.missingAltItems.length > 0}
+    <div class="wikitext-editor-alt-prompt" role="status" aria-live="polite">
+      <span>
+        Accessibility tip: {altReport.missingAltItems.length}
+        {altReport.missingAltItems.length === 1 ? "image is" : "images are"} missing alt text
+        (line {altReport.missingAltItems[0].line}).
+      </span>
+      <input
+        type="text"
+        aria-label="Describe this image for screen readers"
+        placeholder="Describe this image..."
+        bind:value={altTextDraft}
+      />
+      <button type="button" onclick={applyQuickAltText}>Add alt text</button>
+      <button type="button" onclick={() => (altPromptDismissed = true)}>Dismiss</button>
+    </div>
+  {:else if altReport.allHaveAlt}
+    <p class="wikitext-editor-alt-reward" role="status" aria-live="polite">
+      Great job! All {altReport.totalMediaCount}
+      {altReport.totalMediaCount === 1 ? "image includes" : "images include"} alt text.
+    </p>
   {/if}
   <textarea
     {id}
@@ -331,21 +432,44 @@
     {placeholder}
     onfocus={focusEnhancedEditor}
     bind:value></textarea>
-  <div class="wikitext-editor-cm" bind:this={host}></div>
+  <div
+    class="wikitext-editor-cm"
+    class:wikitext-editor-mobile-hidden={mobilePane === "preview"}
+    bind:this={host}
+  ></div>
   {#if enhanced && sheafSettings.debugMode}
     <p class="wikitext-editor-debug-bar" role="status">
       dir={effectiveDirection} · chars={value.length} · lines={value.split("\n").length}
     </p>
   {/if}
+  <div
+    class="wikitext-editor-mobile-preview"
+    class:wikitext-editor-mobile-hidden={mobilePane !== "preview"}
+    aria-live="polite"
+  >
+    {#if previewHtml}
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -- server-rendered preview markup -->
+      {@html previewHtml}
+    {:else}
+      <p class="wikitext-editor-mobile-preview-empty">
+        Swipe right to return to editing.
+      </p>
+    {/if}
+  </div>
   {#if enhanced && hintCount > 0}
-    <p
+    <button
+      type="button"
       class="wikitext-editor-hint-notice"
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
+      aria-expanded={mobileLintOpen}
+      onclick={() => (mobileLintOpen = !mobileLintOpen)}
     >
       {formatEditorLabel(labels, "hintNotice", { count: hintCount })}
-    </p>
+    </button>
+    {#if mobileLintOpen}
+      <div class="wikitext-editor-mobile-lint-tooltip" role="tooltip">
+        {formatEditorLabel(labels, "hintNotice", { count: hintCount })}
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -423,6 +547,47 @@
   .wikitext-editor-cm {
     width: 100%;
     max-width: 100%;
+  }
+
+  .wikitext-editor-mobile-tabs {
+    display: none;
+    gap: 0.25rem;
+    margin-bottom: 0.25rem;
+  }
+
+  .wikitext-editor-mobile-preview {
+    display: none;
+    min-height: 14rem;
+    padding: 0.75rem;
+    border: 1px solid var(--col-border, rgb(180, 180, 180));
+  }
+
+  .wikitext-editor-alt-prompt,
+  .wikitext-editor-alt-reward {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+    padding: 0.4rem 0.6rem;
+    margin: 0 0 0.35rem;
+    font-size: 0.86em;
+    background: var(--col-background, rgb(246, 246, 246));
+    border: 1px solid var(--col-border, rgb(180, 180, 180));
+    border-radius: 3px;
+  }
+
+  @media (max-width: 768px) {
+    .wikitext-editor-mobile-tabs {
+      display: flex;
+    }
+
+    .wikitext-editor-mobile-preview {
+      display: block;
+    }
+
+    .wikitext-editor-mobile-hidden {
+      display: none;
+    }
   }
 
   .wikitext-editor .cm-editor {

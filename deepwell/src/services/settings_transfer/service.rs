@@ -447,6 +447,7 @@ impl SettingsTransferService {
                 application_instructions: site
                     .membership_application_instructions
                     .clone(),
+                required_read_page: site.membership_required_read_page.clone(),
             },
             ban_search_enabled: site.ban_search_enabled,
             forum_enabled: site.forum_enabled,
@@ -2424,6 +2425,9 @@ ON CONFLICT (site_id, email) DO UPDATE SET
                 ),
                 application_instructions: Maybe::Set(
                     general.membership.application_instructions.clone(),
+                ),
+                required_read_page: Maybe::Set(
+                    general.membership.required_read_page.clone(),
                 ),
             }),
             ban_search_enabled: Maybe::Set(general.ban_search_enabled),

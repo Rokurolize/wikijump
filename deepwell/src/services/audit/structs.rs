@@ -439,6 +439,22 @@ pub enum AuditEvent<'a> {
         page_id: i64,
         bot_access: Option<&'a str>,
     },
+    PageLengthExtensionUpdate {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        max_source_length_override: Option<i32>,
+    },
+    WikidotUsernameCapture {
+        actor_user_id: i64,
+        beneficiary_user_id: i64,
+        captured_wikidot_slug: &'a str,
+    },
+    WikidotUsernameCaptureRelease {
+        actor_user_id: i64,
+        beneficiary_user_id: i64,
+        captured_wikidot_slug: &'a str,
+    },
     PageThemeUpdate {
         user_id: i64,
         site_id: i64,
@@ -1776,6 +1792,55 @@ impl<'a> AuditEvent<'a> {
                 extra_id_1: None,
                 extra_id_2: None,
                 extra_string_1: bot_access.map(|s| cow!(s)),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::PageLengthExtensionUpdate {
+                user_id,
+                site_id,
+                page_id,
+                max_source_length_override,
+            } => RawAuditEvent {
+                event_type: "page_length_extension.update",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: None,
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: max_source_length_override,
+            },
+            AuditEvent::WikidotUsernameCapture {
+                actor_user_id,
+                beneficiary_user_id,
+                captured_wikidot_slug,
+            } => RawAuditEvent {
+                event_type: "wikidot_username_capture.create",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(beneficiary_user_id),
+                extra_id_2: None,
+                extra_string_1: Some(cow!(captured_wikidot_slug)),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::WikidotUsernameCaptureRelease {
+                actor_user_id,
+                beneficiary_user_id,
+                captured_wikidot_slug,
+            } => RawAuditEvent {
+                event_type: "wikidot_username_capture.release",
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(beneficiary_user_id),
+                extra_id_2: None,
+                extra_string_1: Some(cow!(captured_wikidot_slug)),
                 extra_string_2: None,
                 extra_number: None,
             },
@@ -3324,6 +3389,8 @@ pub struct SiteFields<'a> {
     pub membership_application_cooldown_days: Maybe<Option<i32>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub membership_application_instructions: Maybe<Option<&'a str>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub membership_required_read_page: Maybe<Option<&'a str>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub ban_search_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]

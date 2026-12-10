@@ -18,12 +18,17 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+pub mod default_avatar;
 mod locale;
 mod service;
 mod structs;
 mod username_history;
 mod wikidot_claim;
 
+pub use self::default_avatar::{
+    DEFAULT_AVATAR_PALETTES, DefaultAvatarPalette, default_avatar_data_uri,
+    default_avatar_palette, render_default_avatar_svg,
+};
 pub use self::service::UserService;
 pub(crate) use self::service::nfkc_email_eq;
 pub use self::structs::{

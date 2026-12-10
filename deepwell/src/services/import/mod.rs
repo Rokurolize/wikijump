@@ -21,6 +21,7 @@
 mod admin_bridge;
 mod attribution;
 mod bridge;
+pub mod capture;
 mod discussion;
 mod discussion_structs;
 mod forum;
@@ -45,6 +46,11 @@ pub use self::bridge::{
     ConfigureWikidotBridge, WikidotBridgeBatch, WikidotBridgeCursorView,
     WikidotBridgeEventView, WikidotBridgeIngestReport, WikidotBridgeService,
     bridge_entity_enabled, compute_bridge_content_hash, summarize_bridge_outcomes,
+};
+pub use self::capture::{
+    CaptureWikidotUsername, CheckWikidotBridgeClaim, ReleaseWikidotUsernameCapture,
+    WikidotBridgeClaimCheck, WikidotUsernameCaptureService, evaluate_bridge_claim,
+    normalize_wikidot_capture_slug,
 };
 pub use self::discussion_structs::{
     ActorProfileGap, DiscussionActor, DiscussionBodyUser, DiscussionCategory,

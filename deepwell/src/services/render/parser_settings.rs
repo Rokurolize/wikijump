@@ -258,6 +258,7 @@ mod tests {
             membership_minimum_age: None,
             membership_application_cooldown_days: None,
             membership_application_instructions: None,
+            membership_required_read_page: None,
             master_admin_user_id: None,
             educational: false,
             educational_organization: None,

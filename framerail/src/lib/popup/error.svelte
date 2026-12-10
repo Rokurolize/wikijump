@@ -111,6 +111,10 @@
       <div class="button-bar modal-footer">
         <button
           class="btn btn-default button button-close-message"
+          aria-label={errorPopupState.current.closeLabel ??
+            page.data?.internationalization?.close ??
+            page.error?.internationalization?.close ??
+            "Close"}
           onclick={containerExitPrompt}
           onkeydown={escKeydown}
           type="button"

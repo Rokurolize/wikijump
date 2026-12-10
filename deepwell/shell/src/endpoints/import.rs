@@ -397,3 +397,79 @@ pub async fn import_wikidot_watchers(
             )
         })
 }
+
+pub async fn wikidot_username_capture(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<deepwell_core::models::wikidot_username_capture::Model> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "capture legacy Wikidot username in user-bridge",
+    )?;
+    let input: deepwell_core::services::import::CaptureWikidotUsername =
+        parse!(params, DatabaseImport);
+    deepwell_core::services::import::WikidotUsernameCaptureService::capture(ctx, input)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to capture Wikidot username",
+                ErrorType::DatabaseImport,
+            )
+        })
+}
+
+pub async fn wikidot_username_capture_release(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<bool> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "release captured Wikidot username in user-bridge",
+    )?;
+    let input: deepwell_core::services::import::ReleaseWikidotUsernameCapture =
+        parse!(params, DatabaseImport);
+    deepwell_core::services::import::WikidotUsernameCaptureService::release(ctx, input)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to release captured Wikidot username",
+                ErrorType::DatabaseImport,
+            )
+        })
+}
+
+pub async fn wikidot_username_capture_list(
+    ctx: &ServiceContext<'_>,
+    _params: Params<'static>,
+) -> Result<Vec<deepwell_core::models::wikidot_username_capture::Model>> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "list captured Wikidot usernames",
+    )?;
+    deepwell_core::services::import::WikidotUsernameCaptureService::list(ctx)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to list captured Wikidot usernames",
+                ErrorType::DatabaseImport,
+            )
+        })
+}
+
+pub async fn wikidot_username_capture_check(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<deepwell_core::services::import::WikidotBridgeClaimCheck> {
+    let input: deepwell_core::services::import::CheckWikidotBridgeClaim =
+        parse!(params, DatabaseImport);
+    deepwell_core::services::import::WikidotUsernameCaptureService::check_bridge_claim(
+        ctx, input,
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check Wikidot username capture",
+            ErrorType::DatabaseImport,
+        )
+    })
+}

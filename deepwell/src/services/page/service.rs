@@ -26,10 +26,11 @@ use super::policy::{
 use super::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
     EditPageLease, EditPageOutput, GetPageBotAccess, GetPageBotAccessOutput,
-    GetPageLicense, GetPageLicenseOutput, MovePage, MovePageOutput,
-    PageLifecycleIdentity, RestorePage, RestorePageOutput, RollbackPage,
-    SetPageBotAccess, SetPageLayout, SetPageLicense, SetPageRatingDisabled,
-    SetPageRestrictions, SetPageTheme, UndoPage,
+    GetPageLengthExtension, GetPageLicense, GetPageLicenseOutput, MovePage,
+    MovePageOutput, PageLengthExtensionOutput, PageLifecycleIdentity, RestorePage,
+    RestorePageOutput, RollbackPage, SetPageBotAccess, SetPageLayout,
+    SetPageLengthExtension, SetPageLicense, SetPageRatingDisabled, SetPageRestrictions,
+    SetPageTheme, UndoPage,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, Result, ResultExt};
 use crate::license::validate_wikidot_license_override;
@@ -95,18 +96,65 @@ use wikidot_normalize::normalize;
 /// found was 199,898 characters).
 pub const MAX_PAGE_SOURCE_LENGTH: usize = 200_001;
 
-fn check_page_source_length(wikitext: &str) -> Result<()> {
-    let length = wikitext.chars().count();
-    if length > MAX_PAGE_SOURCE_LENGTH {
+/// Hard platform safety ceiling for moderator-approved page length extensions.
+pub const MAX_EXTENDED_PAGE_SOURCE_LENGTH: usize = 2_000_000;
+
+pub fn effective_max_page_source_length(
+    max_source_length_override: Option<i32>,
+) -> usize {
+    match max_source_length_override {
+        Some(limit) if limit > 0 => (limit as usize)
+            .clamp(MAX_PAGE_SOURCE_LENGTH, MAX_EXTENDED_PAGE_SOURCE_LENGTH),
+        _ => MAX_PAGE_SOURCE_LENGTH,
+    }
+}
+
+pub fn validate_page_length_extension(
+    max_source_length_override: Option<i32>,
+) -> Result<Option<i32>> {
+    let Some(limit) = max_source_length_override else {
+        return Ok(None);
+    };
+    if limit <= 0 {
+        return Err(Error::new(
+            "page length extension must be a positive character limit",
+            ErrorType::Page,
+        )
+        .into());
+    }
+    let limit_usize = limit as usize;
+    if !(MAX_PAGE_SOURCE_LENGTH..=MAX_EXTENDED_PAGE_SOURCE_LENGTH).contains(&limit_usize)
+    {
         return Err(Error::new(
             format!(
-                "page source is {length} characters, which exceeds the maximum of {MAX_PAGE_SOURCE_LENGTH} characters"
+                "page length extension {limit_usize} must be between {MAX_PAGE_SOURCE_LENGTH} and {MAX_EXTENDED_PAGE_SOURCE_LENGTH} characters"
+            ),
+            ErrorType::Page,
+        )
+        .into());
+    }
+    Ok(Some(limit))
+}
+
+pub fn check_page_source_length_with_limit(
+    wikitext: &str,
+    max_length: usize,
+) -> Result<()> {
+    let length = wikitext.chars().count();
+    if length > max_length {
+        return Err(Error::new(
+            format!(
+                "page source is {length} characters, which exceeds the maximum of {max_length} characters"
             ),
             ErrorType::Page,
         )
         .into());
     }
     Ok(())
+}
+
+fn check_page_source_length(wikitext: &str) -> Result<()> {
+    check_page_source_length_with_limit(wikitext, MAX_PAGE_SOURCE_LENGTH)
 }
 
 #[derive(Debug)]
@@ -498,10 +546,6 @@ WHERE page.site_id = $1
             system_writer,
         }: EditPage<'_>,
     ) -> Result<Option<EditPageOutput>> {
-        if let Some(wikitext) = wikitext.to_option() {
-            check_page_source_length(wikitext)?;
-        }
-
         if let Some(lease) = lease {
             return Self::edit_with_lease(
                 ctx,
@@ -533,10 +577,18 @@ WHERE page.site_id = $1
             page_category_id: category_id,
             latest_revision_id,
             slug,
+            max_source_length_override,
             ..
         } = Self::get(ctx, site_id, reference)
             .await
             .or_raise(|| Error::new("failed to edit page", ErrorType::Page))?;
+
+        if let Some(wikitext) = wikitext.to_option() {
+            check_page_source_length_with_limit(
+                wikitext,
+                effective_max_page_source_length(max_source_length_override),
+            )?;
+        }
 
         let id = PageId {
             site_id,
@@ -810,6 +862,7 @@ WHERE page.site_id = $1
             page_id,
             page_category_id: category_id,
             slug,
+            max_source_length_override,
             ..
         } = Self::get(ctx, site_id, reference)
             .await
@@ -930,7 +983,10 @@ WHERE page.site_id = $1
         };
 
         if let Some(text) = effective_wikitext.to_option() {
-            check_page_source_length(text)?;
+            check_page_source_length_with_limit(
+                text,
+                effective_max_page_source_length(max_source_length_override),
+            )?;
         }
 
         let (filter_title, filter_alt_title) = match lease.mode {
@@ -2476,7 +2532,14 @@ WHERE page.site_id = $1
                 Ok(wikitext) => wikitext,
                 Err(_) => bail!(undo_conflict("wikitext has conflicting later edits")),
             };
-        check_page_source_length(&merged_wikitext)?;
+        check_page_source_length_with_limit(
+            &merged_wikitext,
+            effective_max_page_source_length(
+                locked_page
+                    .as_ref()
+                    .and_then(|page_model| page_model.max_source_length_override),
+            ),
+        )?;
 
         macro_rules! undo_scalar {
             ($field:ident) => {
@@ -2839,6 +2902,83 @@ WHERE page.site_id = $1
             page_id,
             bot_access: canonical,
             policy,
+        })
+    }
+
+    pub async fn get_length_extension(
+        ctx: &ServiceContext<'_>,
+        GetPageLengthExtension { site_id, page_id }: GetPageLengthExtension,
+    ) -> Result<PageLengthExtensionOutput> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to get page length extension for page ID {page_id} in site ID {site_id}"
+                ),
+                ErrorType::Page,
+            )
+        };
+        let page = Self::get(ctx, site_id, Reference::Id(page_id))
+            .await
+            .or_raise(make_error)?;
+        Ok(PageLengthExtensionOutput {
+            page_id,
+            default_max_source_length: MAX_PAGE_SOURCE_LENGTH,
+            max_source_length_override: page.max_source_length_override,
+            effective_max_source_length: effective_max_page_source_length(
+                page.max_source_length_override,
+            ),
+        })
+    }
+
+    pub async fn set_length_extension(
+        ctx: &ServiceContext<'_>,
+        SetPageLengthExtension {
+            site_id,
+            page_id,
+            max_source_length_override,
+            user_id,
+            ip_address,
+        }: SetPageLengthExtension,
+    ) -> Result<PageLengthExtensionOutput> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to set page length extension for page ID {page_id} in site ID {site_id}, performed by user ID {user_id}"
+                ),
+                ErrorType::Page,
+            )
+        };
+        let validated = validate_page_length_extension(max_source_length_override)?;
+        let _page = Self::get(ctx, site_id, Reference::Id(page_id))
+            .await
+            .or_raise(make_error)?;
+        let txn = ctx.transaction();
+        let model = page::ActiveModel {
+            page_id: Set(page_id),
+            max_source_length_override: Set(validated),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        };
+        model.update(txn).await.or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::PageLengthExtensionUpdate {
+                user_id,
+                site_id,
+                page_id,
+                max_source_length_override: validated,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(PageLengthExtensionOutput {
+            page_id,
+            default_max_source_length: MAX_PAGE_SOURCE_LENGTH,
+            max_source_length_override: validated,
+            effective_max_source_length: effective_max_page_source_length(validated),
         })
     }
 
@@ -3613,5 +3753,47 @@ mod tests {
         assert!(check_page_source_length(&source).is_ok());
         let source = "\u{3042}".repeat(MAX_PAGE_SOURCE_LENGTH + 1);
         assert!(check_page_source_length(&source).is_err());
+    }
+
+    #[test]
+    fn page_length_extension_allows_approved_limit_and_enforces_ceiling() {
+        use super::{
+            MAX_EXTENDED_PAGE_SOURCE_LENGTH, check_page_source_length_with_limit,
+            effective_max_page_source_length, validate_page_length_extension,
+        };
+
+        assert_eq!(
+            effective_max_page_source_length(None),
+            MAX_PAGE_SOURCE_LENGTH
+        );
+        assert_eq!(effective_max_page_source_length(Some(400_000)), 400_000);
+        assert_eq!(
+            effective_max_page_source_length(Some(9_999_999)),
+            MAX_EXTENDED_PAGE_SOURCE_LENGTH
+        );
+
+        assert_eq!(validate_page_length_extension(None).unwrap(), None);
+        assert_eq!(
+            validate_page_length_extension(Some(500_000)).unwrap(),
+            Some(500_000)
+        );
+        assert!(validate_page_length_extension(Some(0)).is_err());
+        assert!(validate_page_length_extension(Some(100_000)).is_err());
+        assert!(
+            validate_page_length_extension(Some(
+                (MAX_EXTENDED_PAGE_SOURCE_LENGTH + 1) as i32
+            ))
+            .is_err()
+        );
+
+        let extended_source = "a".repeat(MAX_PAGE_SOURCE_LENGTH + 500);
+        assert!(check_page_source_length(&extended_source).is_err());
+        assert!(
+            check_page_source_length_with_limit(
+                &extended_source,
+                effective_max_page_source_length(Some(250_000))
+            )
+            .is_ok()
+        );
     }
 }

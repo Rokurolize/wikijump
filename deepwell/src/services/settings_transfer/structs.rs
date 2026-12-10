@@ -183,6 +183,8 @@ pub struct MembershipSettingsDocument {
     pub application_cooldown_days: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_read_page: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

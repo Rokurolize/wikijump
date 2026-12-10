@@ -221,6 +221,10 @@ pub enum ErrorType {
         minimum: usize,
     },
     UserPasswordTooCommon,
+    UserPasswordBreached {
+        breach_count: u64,
+    },
+    CaptchaVerificationFailed,
     UserRevisionConflict {
         expected_revision: i64,
         current_revision: i64,
@@ -560,6 +564,8 @@ impl ErrorType {
             ErrorType::ExpectedWikidotUser { .. } => 4108,
             ErrorType::UserPasswordTooShort { .. } => 4109,
             ErrorType::UserPasswordTooCommon => 4116,
+            ErrorType::UserPasswordBreached { .. } => 4117,
+            ErrorType::CaptchaVerificationFailed => 4118,
             ErrorType::UserRevisionConflict { .. } => 4112,
 
             ErrorType::SiteSlugEmpty => 4200,
@@ -860,6 +866,10 @@ impl ErrorType {
             ErrorType::Email => "Email service error",
             ErrorType::UserPasswordTooShort { .. } => "The user's password is too short",
             ErrorType::UserPasswordTooCommon => "The user's password is too common",
+            ErrorType::UserPasswordBreached { .. } => {
+                "The user's password has been exposed in a known data breach"
+            }
+            ErrorType::CaptchaVerificationFailed => "CAPTCHA verification failed",
             ErrorType::UserRevisionConflict { .. } => {
                 "The user record changed since this edit was loaded"
             }
@@ -1067,6 +1077,9 @@ impl ErrorType {
             } => json!({
                 "expected_revision": expected_revision,
                 "current_revision": current_revision,
+            }),
+            ErrorType::UserPasswordBreached { breach_count } => json!({
+                "breach_count": breach_count,
             }),
             ErrorType::LocaleInvalid { locale } | ErrorType::LocaleMissing { locale } => {
                 json!({ "locale": locale })
@@ -1346,6 +1359,8 @@ mod tests {
                 4109,
             ),
             (ErrorType::UserPasswordTooCommon, 4116),
+            (ErrorType::UserPasswordBreached { breach_count: 42 }, 4117),
+            (ErrorType::CaptchaVerificationFailed, 4118),
             (
                 ErrorType::UserRevisionConflict {
                     expected_revision: 2,

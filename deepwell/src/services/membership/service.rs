@@ -957,6 +957,36 @@ WHERE invitation_id = $1 AND accepted = FALSE
         Ok(Some(trimmed.to_owned()))
     }
 
+    pub fn validate_required_read_page(slug: Option<&str>) -> Result<Option<String>> {
+        let Some(raw) = slug else {
+            return Ok(None);
+        };
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let mut normalized = trimmed.to_owned();
+        wikidot_normalize::normalize(&mut normalized);
+        if normalized.is_empty() {
+            return Err(Error::new(
+                "required read page slug is invalid",
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+        Ok(Some(normalized))
+    }
+
+    pub fn has_acknowledged_required_read_page(
+        required_read_page: Option<&str>,
+        required_page_read: bool,
+    ) -> bool {
+        match required_read_page.map(str::trim) {
+            Some(slug) if !slug.is_empty() => required_page_read,
+            _ => true,
+        }
+    }
+
     /// Computes the calendar date on which a user born on `birthday` reaches
     /// `minimum_age` full years. For Feb 29 birthdays in non-leap target years,
     /// eligibility starts on March 1 so the user has strictly reached the required age.
@@ -1092,6 +1122,12 @@ WHERE invitation_id = $1 AND accepted = FALSE
         .await?
         {
             return Ok(MembershipApplicationOutcome::AlreadyMember);
+        }
+        if !Self::has_acknowledged_required_read_page(
+            site.membership_required_read_page.as_deref(),
+            input.required_page_read,
+        ) {
+            return Ok(MembershipApplicationOutcome::RequiredPageNotRead);
         }
         if RelationService::active_site_ban_exists(
             ctx,
@@ -2279,6 +2315,7 @@ mod tests {
             membership_minimum_age: None,
             membership_application_cooldown_days: None,
             membership_application_instructions: None,
+            membership_required_read_page: None,
             promote_on_other_sites: false,
             watchers_imported_at: None,
         }
@@ -2759,6 +2796,26 @@ mod tests {
             MembershipService::validate_application_instructions(Some("   ")).unwrap(),
             None
         );
+        assert_eq!(
+            MembershipService::validate_required_read_page(Some("  Guide:Join-Rules  "))
+                .unwrap(),
+            Some(str!("guide:join-rules"))
+        );
+        assert_eq!(
+            MembershipService::validate_required_read_page(Some("   ")).unwrap(),
+            None
+        );
+        assert!(MembershipService::has_acknowledged_required_read_page(
+            None, false
+        ));
+        assert!(!MembershipService::has_acknowledged_required_read_page(
+            Some("guide:join-rules"),
+            false
+        ));
+        assert!(MembershipService::has_acknowledged_required_read_page(
+            Some("guide:join-rules"),
+            true
+        ));
     }
 
     #[test]

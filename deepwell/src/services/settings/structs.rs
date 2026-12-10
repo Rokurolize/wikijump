@@ -133,6 +133,8 @@ pub struct MembershipSettings {
     pub application_cooldown_days: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_read_page: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
@@ -150,6 +152,8 @@ pub struct UpdateMembershipSettings {
     pub application_cooldown_days: Maybe<Option<i32>>,
     #[serde(default)]
     pub application_instructions: Maybe<Option<String>>,
+    #[serde(default)]
+    pub required_read_page: Maybe<Option<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
