@@ -38,6 +38,7 @@ use native_list::{
     render_list_pages_table_inline_html, render_native_list_page_link,
 };
 
+use super::collapse_all::expand_collapse_all_buttons;
 use super::compat::CompatHtmlFragments;
 use super::compat::color_and_inline_protection::{
     ProtectedWikidotColorSpans, ProtectedWikidotInlineHtml, decode_numeric_html_entity,
@@ -74,6 +75,7 @@ use super::compat::wikidot_iframe::{
 use super::compat::wikidot_link_protection::{
     WikidotWikipediaLink, build_wikidot_wikipedia_link,
 };
+use super::compat::wikitext_syntax_compat::normalize_wikitext_syntax_compat;
 use super::compat::{
     CompatCodeBlock, WikidotHtmlBlockEmission, mark_comment_wrapped_code_blocks,
     scan_compat_code_blocks,
@@ -91,6 +93,11 @@ use super::date_defaults::{expand_plaintext_date_blocks, normalize_empty_date_bl
 use super::diagnostics::{
     CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace,
     StageGuard,
+};
+use super::embedded_html_iframe::rewrite_html_blocks_to_srcdoc_iframes;
+use super::figure_elements::{
+    expand_figure_blocks, extract_image_caption_attributes,
+    upgrade_wikijump_images_to_figure,
 };
 use super::footnote_refs::resolve_footnote_references;
 use super::forum_modules::resolve_typed_root_recent_threads_runtime_modules;
@@ -172,6 +179,7 @@ use super::render_options::{
     RenderContext, RenderExpansionOptions, RenderInnerOptions, RenderLifecycle,
     RenderPageOptions,
 };
+use super::render_substitutions::apply_render_time_substitutions;
 use super::runtime::{
     AuthorizedIncludeSource, CachedIncludeExpansion, InFlightIncludeSource,
     IncludeSourceCache, RenderRuntime, SharedExpandedIncludeCache,
@@ -182,6 +190,7 @@ use super::runtime_modules::{
 };
 use super::site_utility_modules::resolve_typed_root_site_grid_runtime_modules;
 use super::structs::{RenderOutput, RenderPageOutput};
+use super::stylesheet_links::{PageStylesheetLink, extract_stylesheet_links};
 use super::unified_conditionals::{
     UnifiedConditionalContext, inspect_unified_if_dependencies,
     resolve_unified_conditionals,
@@ -794,11 +803,71 @@ impl RenderService {
                 current_page_data_form_values: None,
                 inflight_include_wikitext: None,
                 max_include_expansions: public_include_expansion_limit(ctx.config()),
+                include_mode: IncludeMode::All,
                 trusted_corpus_render: false,
                 render_cost_budget,
                 expanded_include_cache: SharedExpandedIncludeCache::default(),
                 trace: None,
                 persist_compiled_text: true,
+                url: UrlArguments::default(),
+            },
+        ))
+        .await
+        .or_raise(make_error)?;
+
+        Ok(RenderOutput {
+            html_output,
+            errors,
+            compiled_hash,
+            compiled_at: now(),
+            compiled_generator: COMPILED_GENERATOR.clone(),
+        })
+    }
+
+    /// Renders wikitext using Wikijump's [`super::parser_settings::ParserBridgeSettings`],
+    /// honoring the configured tri-state [`IncludeMode`] (#3221).
+    pub async fn render_with_bridge_settings(
+        ctx: &ServiceContext<'_>,
+        wikitext: String,
+        page_info: &PageInfo<'_>,
+        bridge: &super::parser_settings::ParserBridgeSettings,
+    ) -> Result<RenderOutput> {
+        let wikitext_len = wikitext.len();
+        let render_cost_budget = RenderCostBudget::new_default();
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to render with bridge settings (wikitext {} bytes, info {:?})",
+                    wikitext_len, page_info,
+                ),
+                ErrorType::Render,
+            )
+        };
+
+        let RenderInnerOutput {
+            html_output,
+            errors,
+            compiled_hash,
+            ..
+        } = Box::pin(Self::render_inner(
+            ctx,
+            wikitext,
+            page_info,
+            &bridge.wikitext,
+            RenderInnerOptions {
+                observed_user_info: None,
+                render_context: RenderContext::none(),
+                viewer_user_id: None,
+                viewer_identity_is_actual: false,
+                current_page_data_form_values: None,
+                inflight_include_wikitext: None,
+                max_include_expansions: public_include_expansion_limit(ctx.config()),
+                include_mode: bridge.effective_include_mode(),
+                trusted_corpus_render: false,
+                render_cost_budget,
+                expanded_include_cache: SharedExpandedIncludeCache::default(),
+                trace: None,
+                persist_compiled_text: false,
                 url: UrlArguments::default(),
             },
         ))
@@ -852,6 +921,7 @@ impl RenderService {
                 current_page_data_form_values: None,
                 inflight_include_wikitext: None,
                 max_include_expansions: public_include_expansion_limit(ctx.config()),
+                include_mode: IncludeMode::All,
                 trusted_corpus_render: false,
                 render_cost_budget,
                 expanded_include_cache: SharedExpandedIncludeCache::default(),
@@ -905,6 +975,7 @@ impl RenderService {
                 current_page_data_form_values: None,
                 inflight_include_wikitext: None,
                 max_include_expansions: public_include_expansion_limit(ctx.config()),
+                include_mode: IncludeMode::All,
                 trusted_corpus_render: false,
                 render_cost_budget: RenderCostBudget::new_default(),
                 expanded_include_cache: SharedExpandedIncludeCache::default(),
@@ -972,6 +1043,7 @@ impl RenderService {
                 current_page_data_form_values: None,
                 inflight_include_wikitext: None,
                 max_include_expansions: public_include_expansion_limit(ctx.config()),
+                include_mode: IncludeMode::All,
                 trusted_corpus_render: false,
                 render_cost_budget: RenderCostBudget::new_default(),
                 expanded_include_cache: SharedExpandedIncludeCache::default(),
@@ -1144,6 +1216,7 @@ impl RenderService {
                 current_page_data_form_values: None,
                 inflight_include_wikitext: None,
                 max_include_expansions,
+                include_mode: IncludeMode::All,
                 trusted_corpus_render,
                 render_cost_budget,
                 expanded_include_cache: SharedExpandedIncludeCache::default(),
@@ -1311,6 +1384,7 @@ impl RenderService {
             compiled_hash: compiled_body_html_hash,
             theme_previewer_blank,
             theme_previewer_url,
+            stylesheet_links,
             ..
         } = Self::render_inner(
             ctx,
@@ -1329,6 +1403,7 @@ impl RenderService {
                 current_page_data_form_values: current_page_data_form_values.clone(),
                 inflight_include_wikitext,
                 max_include_expansions,
+                include_mode: IncludeMode::All,
                 trusted_corpus_render,
                 render_cost_budget: render_cost_budget.clone(),
                 expanded_include_cache: SharedExpandedIncludeCache::default(),
@@ -1378,6 +1453,7 @@ impl RenderService {
                                 current_page_data_form_values,
                                 inflight_include_wikitext: None,
                                 max_include_expansions,
+                                include_mode: IncludeMode::All,
                                 trusted_corpus_render,
                                 render_cost_budget: render_cost_budget.clone(),
                                 expanded_include_cache:
@@ -1429,10 +1505,11 @@ impl RenderService {
         html_output.styles = top_bar_styles;
         html_output.styles.extend(side_bar_styles);
         html_output.styles.extend(body_styles);
-        let styles_json = super::compiled_styles::encode(
+        let styles_json = super::compiled_styles::encode_with_links(
             &html_output.styles,
             theme_previewer_blank,
             theme_previewer_url.as_deref(),
+            &stylesheet_links,
         )
         .or_raise(make_error)?;
         let compiled_body_styles_hash = Self::persist_or_hash_compiled_text(
@@ -1485,6 +1562,7 @@ impl RenderService {
                 current_page_data_form_values: None,
                 inflight_include_wikitext: None,
                 max_include_expansions: corpus_include_expansion_limit(ctx.config()),
+                include_mode: IncludeMode::All,
                 trusted_corpus_render: true,
                 render_cost_budget: render_cost_budget.clone(),
                 expanded_include_cache: SharedExpandedIncludeCache::default(),
@@ -1613,6 +1691,7 @@ impl RenderService {
             current_page_data_form_values,
             inflight_include_wikitext,
             max_include_expansions,
+            include_mode,
             trusted_corpus_render,
             render_cost_budget,
             expanded_include_cache,
@@ -1699,7 +1778,7 @@ impl RenderService {
                     omit_iftags_branches: preview_omit_iftags,
                     budget: include_budget,
                     render_cost_budget: render_cost_budget.clone(),
-                    include_mode: IncludeMode::All,
+                    include_mode,
                 },
             )
             .await
@@ -2179,6 +2258,8 @@ impl RenderService {
             &mut wikidot_compat_text,
             &mut wikidot_compat_html,
         );
+        expand_figure_blocks(&mut wikitext, &mut wikidot_compat_html);
+        expand_collapse_all_buttons(&mut wikitext, &mut wikidot_compat_html);
 
         if let Some((trace, CorpusRenderScope::Body)) = trace {
             trace.set_dimension(CorpusRenderDimension::ExpandedBytes, wikitext.len());
@@ -2374,6 +2455,16 @@ impl RenderService {
 
         observer(CorpusReplayPreparationStage::InnerProtection);
         let started = Instant::now();
+        normalize_wikitext_syntax_compat(
+            &mut outer.wikitext,
+            &mut outer.protection.wikidot_compat_text,
+            true,
+        );
+        let image_captions = if settings.layout == Layout::Wikijump {
+            extract_image_caption_attributes(&mut outer.wikitext)
+        } else {
+            Vec::new()
+        };
         let wikidot_compat_links =
             Self::protect_wikidot_compat_links(&mut outer.wikitext, settings);
         let wikidot_wikipedia_links =
@@ -2394,6 +2485,7 @@ impl RenderService {
             wikidot_compat_links,
             wikidot_wikipedia_links,
             wikidot_embed_iframes,
+            image_captions,
             timings: outer.timings,
         }
     }
@@ -2414,6 +2506,7 @@ impl RenderService {
             current_page_data_form_values,
             inflight_include_wikitext,
             max_include_expansions,
+            include_mode,
             trusted_corpus_render,
             render_cost_budget,
             expanded_include_cache,
@@ -2474,6 +2567,7 @@ impl RenderService {
                 current_page_data_form_values,
                 inflight_include_wikitext,
                 max_include_expansions,
+                include_mode,
                 trusted_corpus_render,
                 render_cost_budget: render_cost_budget.clone(),
                 expanded_include_cache,
@@ -2605,6 +2699,8 @@ impl RenderService {
         let expanded_include_count = expanded.expanded_include_count;
         let nested_list_pages_suppressed = expanded.nested_list_pages_suppressed;
         let mut expanded = expanded;
+        let stylesheet_links =
+            extract_stylesheet_links(&mut expanded.wikitext, settings.enable_page_syntax);
         if !allow_wikidot_styleframe {
             Self::neutralize_untrusted_wikidot_styleframe_embeds(&mut expanded.wikitext);
         }
@@ -2928,6 +3024,7 @@ impl RenderService {
             return Ok(RenderInnerOutput {
                 theme_previewer_blank,
                 theme_previewer_url,
+                stylesheet_links,
                 html_output,
                 errors: Vec::new(),
                 compiled_hash,
@@ -3098,6 +3195,7 @@ impl RenderService {
                 wikidot_compat_links,
                 wikidot_wikipedia_links,
                 wikidot_embed_iframes,
+                image_captions,
                 timings: _,
             } = prepared;
             let (html_block_texts, code_blocks) = {
@@ -3202,6 +3300,22 @@ impl RenderService {
                             &html_block_texts,
                             render_html_block_owner_slug.as_deref(),
                         );
+                    } else if render_settings.layout == Layout::Wikijump {
+                        html_output.body = upgrade_wikijump_images_to_figure(
+                            std::mem::take(&mut html_output.body),
+                            &image_captions,
+                        );
+                        if render_settings.enable_html_blocks
+                            && !html_block_texts.is_empty()
+                        {
+                            html_output.body = rewrite_html_blocks_to_srcdoc_iframes(
+                                std::mem::take(&mut html_output.body),
+                                &render_page_info,
+                                &html_block_texts,
+                            );
+                        }
+                        html_output.body =
+                            apply_render_time_substitutions(&html_output.body);
                     }
                     let code_blocks = restored_code_blocks;
                     (html_block_texts, code_blocks)
@@ -3381,6 +3495,7 @@ impl RenderService {
         Ok(RenderInnerOutput {
             theme_previewer_blank,
             theme_previewer_url,
+            stylesheet_links,
             html_output,
             errors,
             compiled_hash,
@@ -4602,6 +4717,7 @@ fn corpus_replay_syntax_features(wikitext: &str) -> CorpusReplaySyntaxFeatures {
 pub(super) struct RenderInnerOutput {
     pub(super) theme_previewer_blank: bool,
     pub(super) theme_previewer_url: Option<String>,
+    pub(super) stylesheet_links: Vec<PageStylesheetLink>,
     pub(super) html_output: HtmlOutput,
     pub(super) errors: Vec<ParseError>,
     pub(super) compiled_hash: TextHash,

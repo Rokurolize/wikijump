@@ -1,9 +1,31 @@
+export interface PageStylesheetLink {
+  href: string
+  media?: string | null
+  integrity?: string | null
+  crossorigin?: string | null
+}
+
 // Escape only a `<` that could open markup in a raw-text `<style>` element
 // (tag name, `/`, `!`, or `?` follows), keeping `</style>` breakout
 // neutralized case-insensitively while preserving Media/Container Queries
 // range operators (`width <= 767px`, `width<40rem`) whose `<` is followed
 // by whitespace, `=`, or a digit (#4528).
 const escapeStyleRawText = (css: string) => css.replace(/<(?=[A-Za-z/!?])/g, "\\3C ")
+
+const escapeHtmlAttr = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+
+const isSafeStylesheetHref = (href: string): boolean => {
+  const trimmed = href.trim()
+  if (!trimmed || trimmed.length > 2048) return false
+  if (/[\s"'<>\\]/.test(trimmed)) return false
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true
+  return trimmed.startsWith("https://") && trimmed.length > "https://".length
+}
 
 const cjkUnifiedIdeograph =
   /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3134f}\u{2f800}-\u{2fa1f}]/u
@@ -50,6 +72,27 @@ export function buildGeneratedPageStylesHead(
 ): string {
   return styles
     .map((css) => `<style${styleAttributes}>${escapeStyleRawText(css)}</style>`)
+    .join("")
+}
+
+export function buildGeneratedStylesheetLinksHead(
+  links: readonly PageStylesheetLink[]
+): string {
+  return links
+    .filter((link) => isSafeStylesheetHref(link.href))
+    .map((link) => {
+      const attrs = [`rel="stylesheet"`, `href="${escapeHtmlAttr(link.href.trim())}"`]
+      if (link.media?.trim()) {
+        attrs.push(`media="${escapeHtmlAttr(link.media.trim())}"`)
+      }
+      if (link.integrity?.trim()) {
+        attrs.push(`integrity="${escapeHtmlAttr(link.integrity.trim())}"`)
+      }
+      if (link.crossorigin === "anonymous" || link.crossorigin === "use-credentials") {
+        attrs.push(`crossorigin="${link.crossorigin}"`)
+      }
+      return `<link ${attrs.join(" ")} />`
+    })
     .join("")
 }
 

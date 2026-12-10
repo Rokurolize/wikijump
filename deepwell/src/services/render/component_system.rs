@@ -61,6 +61,18 @@ static SLOT_BLOCK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     .expect("slot block regex is valid")
 });
 
+static SLOT_OUTLET_BLOCK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?is)\[\[slot(?P<head>(?:[ \t]+[^\r\n\]/]+)?)[ \t]*\]\](?P<fallback>.*?)\[\[/slot\]\]"#,
+    )
+    .expect("slot outlet block regex is valid")
+});
+
+static SLOT_OUTLET_VOID_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\[\[slot(?P<head>(?:[ \t]+[^\r\n\]/]+)?)[ \t]*/?\]\]"#)
+        .expect("slot outlet void regex is valid")
+});
+
 static FOREACH_TOKEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)(?P<open>\[\[foreach[ \t]+(?P<item>[a-z_][a-z0-9_-]*)[ \t]+in[ \t]+(?P<list>[a-z_][a-z0-9_-]*)[ \t]*\]\])|(?P<close>\[\[/foreach\]\])",
@@ -319,14 +331,18 @@ fn expand_component_calls(
             continue;
         }
 
-        let (target_name, mut provided_args) = parse_component_invocation_head(head);
+        let is_self_closing = head.trim_end().ends_with('/');
+        let clean_head = head.trim_end().trim_end_matches('/').trim_end();
+        let (target_name, mut provided_args) =
+            parse_component_invocation_head(clean_head);
         if target_name.is_empty() {
             continue;
         }
 
         // Check if this is a block-form `[[component ...]]...[[/component]]` invocation.
-        let (invocation_end, slots) = if let Some((body_slice, close_end)) =
-            find_matching_component_close(source, open_end, &literal_regions)
+        let (invocation_end, slots) = if !is_self_closing
+            && let Some((body_slice, close_end)) =
+                find_matching_component_close(source, open_end, &literal_regions)
         {
             let mut slots = BTreeMap::new();
             let mut unnamed_body = String::new();
@@ -350,22 +366,31 @@ fn expand_component_calls(
             }
             unnamed_body.push_str(&body_slice[slot_cursor..]);
             let unnamed_trimmed = unnamed_body.trim();
-            if !unnamed_trimmed.is_empty() && !slots.contains_key("body") {
-                slots.insert("body".to_owned(), unnamed_trimmed.to_owned());
+            if !unnamed_trimmed.is_empty() {
+                slots
+                    .entry("default".to_owned())
+                    .or_insert_with(|| unnamed_trimmed.to_owned());
+                slots
+                    .entry("body".to_owned())
+                    .or_insert_with(|| unnamed_trimmed.to_owned());
+                slots
+                    .entry("content".to_owned())
+                    .or_insert_with(|| unnamed_trimmed.to_owned());
             }
             (close_end, slots)
         } else {
             (open_end, BTreeMap::new())
         };
 
-        for (slot_name, slot_value) in slots {
-            provided_args.insert(slot_name, slot_value);
+        for (slot_name, slot_value) in &slots {
+            provided_args.insert(slot_name.clone(), slot_value.clone());
         }
 
         output.push_str(&source[cursor..open_start]);
         let rendered = render_component_invocation(
             &target_name,
             &provided_args,
+            &slots,
             registry,
             external_lookup,
             call_stack,
@@ -456,9 +481,36 @@ fn find_component_open(source: &str, start: usize) -> Option<(usize, usize, &str
     None
 }
 
+/// Renders a parsed [`ComponentDefinition`] directly with explicit arguments
+/// and named/default slots (used by component-based `_template` composition
+/// as well as `[[component]]` invocations).
+pub fn render_component_definition(
+    def: &ComponentDefinition,
+    provided_args: &BTreeMap<String, String>,
+    provided_slots: &BTreeMap<String, String>,
+) -> String {
+    let mut merged_args = provided_args.clone();
+    for (slot_name, slot_value) in provided_slots {
+        merged_args
+            .entry(slot_name.to_ascii_lowercase())
+            .or_insert_with(|| slot_value.clone());
+    }
+    let mut call_stack = Vec::new();
+    render_parsed_component(
+        def,
+        &merged_args,
+        provided_slots,
+        &BTreeMap::new(),
+        &|_| None,
+        &mut call_stack,
+        0,
+    )
+}
+
 fn render_component_invocation(
     target_name: &str,
     provided_args: &BTreeMap<String, String>,
+    provided_slots: &BTreeMap<String, String>,
     registry: &BTreeMap<String, ComponentDefinition>,
     external_lookup: &dyn Fn(&str) -> Option<String>,
     call_stack: &mut Vec<String>,
@@ -486,6 +538,28 @@ fn render_component_invocation(
         );
     };
 
+    render_parsed_component(
+        &def,
+        provided_args,
+        provided_slots,
+        registry,
+        external_lookup,
+        call_stack,
+        depth,
+    )
+}
+
+fn render_parsed_component(
+    def: &ComponentDefinition,
+    provided_args: &BTreeMap<String, String>,
+    provided_slots: &BTreeMap<String, String>,
+    registry: &BTreeMap<String, ComponentDefinition>,
+    external_lookup: &dyn Fn(&str) -> Option<String>,
+    call_stack: &mut Vec<String>,
+    depth: usize,
+) -> String {
+    let target_name = &def.name;
+    let key = target_name.to_ascii_lowercase();
     // Bind and type-check parameters hygienically into a fresh local scope.
     let mut scope: BTreeMap<String, BoundValue> = BTreeMap::new();
     for spec in &def.params {
@@ -523,9 +597,17 @@ fn render_component_invocation(
         }
     }
 
-    // Expand `[[foreach item in list_param]]...[[/foreach]]` first, then `{{$param}}`.
+    // Expose provided slots in scope as wikitext if not already explicitly declared.
+    for (slot_name, slot_val) in provided_slots {
+        scope
+            .entry(slot_name.to_ascii_lowercase())
+            .or_insert_with(|| BoundValue::Wikitext(slot_val.clone()));
+    }
+
+    // Expand `[[foreach]]`, declarative `[[slot]]` outlets, then `{{$param}}`.
     let after_loops = expand_foreach_blocks(&def.body, &scope);
-    let after_vars = substitute_hygienic_params(&after_loops, &scope);
+    let after_slots = expand_slot_outlets(&after_loops, provided_slots);
+    let after_vars = substitute_hygienic_params(&after_slots, &scope);
 
     call_stack.push(key);
     let expanded = expand_component_calls(
@@ -537,6 +619,61 @@ fn render_component_invocation(
     );
     call_stack.pop();
     expanded
+}
+
+/// Expands Cogwork declarative slot outlets inside a component definition body:
+/// - `[[slot]]` / `[[slot/]]` -> unnamed default slot
+/// - `[[slot]]fallback[[/slot]]` -> unnamed default slot with fallback
+/// - `[[slot header]]` / `[[slot name="header"]]` -> named slot
+/// - `[[slot header]]fallback[[/slot]]` -> named slot with fallback
+fn expand_slot_outlets(
+    source: &str,
+    provided_slots: &BTreeMap<String, String>,
+) -> String {
+    if !source.to_ascii_lowercase().contains("[[slot") {
+        return source.to_owned();
+    }
+    let resolve_slot_name = |head: &str| -> String {
+        let trimmed = head.trim();
+        if trimmed.is_empty() {
+            return "default".to_owned();
+        }
+        let attrs = parse_attributes(trimmed);
+        if let Some(name) = attrs.get("name").filter(|n| !n.is_empty()) {
+            return name.to_ascii_lowercase();
+        }
+        trimmed
+            .split_whitespace()
+            .next()
+            .unwrap_or("default")
+            .to_ascii_lowercase()
+    };
+    let lookup_slot = |name: &str| -> Option<&str> {
+        if name == "default" {
+            provided_slots
+                .get("default")
+                .or_else(|| provided_slots.get("body"))
+                .or_else(|| provided_slots.get("content"))
+                .map(String::as_str)
+        } else {
+            provided_slots.get(name).map(String::as_str)
+        }
+    };
+
+    let after_blocks =
+        SLOT_OUTLET_BLOCK_REGEX.replace_all(source, |caps: &regex::Captures<'_>| {
+            let head = caps.name("head").map_or("", |m| m.as_str());
+            let fallback = caps.name("fallback").map_or("", |m| m.as_str());
+            let name = resolve_slot_name(head);
+            lookup_slot(&name).unwrap_or(fallback).to_owned()
+        });
+    SLOT_OUTLET_VOID_REGEX
+        .replace_all(&after_blocks, |caps: &regex::Captures<'_>| {
+            let head = caps.name("head").map_or("", |m| m.as_str());
+            let name = resolve_slot_name(head);
+            lookup_slot(&name).unwrap_or("").to_owned()
+        })
+        .into_owned()
 }
 
 fn validate_and_bind(
@@ -836,5 +973,28 @@ mod tests {
             })
         });
         assert_eq!(text, "[Card: SCP-173]");
+    }
+
+    #[test]
+    fn issue_3229_cogwork_component_slot_outlets_and_fallbacks() {
+        let mut text = concat!(
+            "[[define-component name=\"panel\"]]\n",
+            "Header: [[slot header]]Default Header[[/slot]]\n",
+            "Body: [[slot]]\n",
+            "Footer: [[slot name=\"footer\"]]Default Footer[[/slot]]",
+            "[[/define-component]]\n",
+            "[[component panel]]\n",
+            "[[slot header]]Custom Title[[/slot]]\n",
+            "Main panel content\n",
+            "[[/component]]\n",
+            "[[component panel /]]",
+        )
+        .to_owned();
+
+        expand_wikitext_components(&mut text, &|_| None);
+        assert!(text.contains("Header: Custom Title"), "{text}");
+        assert!(text.contains("Body: Main panel content"), "{text}");
+        assert!(text.contains("Footer: Default Footer"), "{text}");
+        assert!(text.contains("Header: Default Header"), "{text}");
     }
 }
