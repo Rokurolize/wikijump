@@ -855,11 +855,14 @@ export async function rolePermissionsUpdateAction({
   cookies
 }: RequestEvent) {
   const data = await request.formData()
+  const cascadeRaw = data.get("cascadeRemovals")
   const form = {
     siteId: submittedInteger(data, "siteId"),
     roleId: submittedInteger(data, "roleId"),
     expectedRoleRevision: submittedRevision(data, "expectedRoleRevision"),
-    permissions: data.get("permissions")
+    permissions: data.get("permissions"),
+    cascadeRemovals:
+      cascadeRaw === null ? true : cascadeRaw === "true" || cascadeRaw === "on"
   }
   const sessionToken = cookies.get("wikijump_token")
   if (!sessionToken) {
@@ -890,7 +893,7 @@ export async function rolePermissionsUpdateAction({
         roleId: form.roleId,
         expectedRoleRevision: form.expectedRoleRevision,
         permissions,
-        cascadeRemovals: true,
+        cascadeRemovals: form.cascadeRemovals,
         updatingUserId: session.user_id,
         ipAddress: getClientAddress()
       },

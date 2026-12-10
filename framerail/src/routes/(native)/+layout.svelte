@@ -100,6 +100,14 @@
     void import("$lib/wikidot/wikidot-article-preload").then((module) => {
       if (!disposed) uninstallArticlePreload = module.installArticleDataPreload(document)
     })
+    let uninstallUserInfoTooltips: (() => void) | undefined
+    let uninstallLinkPreviews: (() => void) | undefined
+    void import("$lib/user-info-tooltip").then((module) => {
+      if (!disposed) uninstallUserInfoTooltips = module.installUserInfoTooltips(document)
+    })
+    void import("$lib/link-preview").then((module) => {
+      if (!disposed) uninstallLinkPreviews = module.installLinkPreviews(document)
+    })
     void import("$lib/wikidot/wikidot-code-highlighting").then((module) => {
       if (!disposed) stop = module.observeWikidotCodeBlocks(document)
     })
@@ -110,6 +118,8 @@
       disposed = true
       stop?.()
       uninstallArticlePreload?.()
+      uninstallUserInfoTooltips?.()
+      uninstallLinkPreviews?.()
       uninstallJavascriptAnchorGuard()
       uninstallOdates()
       uninstallMathCopy()

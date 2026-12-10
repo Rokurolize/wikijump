@@ -1,5 +1,12 @@
 <script lang="ts">
   import { refreshAll } from "$app/navigation"
+  import {
+    formatPermissionCategory,
+    groupRolePermissions,
+    initialSelectedRolePermissions,
+    permissionKey,
+    resolveParentRoleName
+  } from "$lib/admin/role-permissions"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { untrack } from "svelte"
   import { superForm } from "sveltekit-superforms"
@@ -39,15 +46,7 @@
     }
   )
 
-  let selectedPermissions = $state(
-    untrack(() =>
-      data.rolePermissions.map((permissions) =>
-        permissions
-          .filter((entry) => entry.active || entry.addable)
-          .map((entry) => entry.permission)
-      )
-    )
-  )
+  let selectedPermissions = $derived(initialSelectedRolePermissions(data.rolePermissions))
 
   $effect(() => {
     $form.siteId = data.site.site_id
@@ -102,12 +101,22 @@
   {:else}
     <div class="role-list">
       {#each data.roles as role, index (role.role_id)}
+        {@const parentRoleName = resolveParentRoleName(role, data.roles)}
+        {@const permissionGroups = groupRolePermissions(
+          data.rolePermissions[index] ?? []
+        )}
         <div class="role" data-role-id={role.role_id}>
           <h4>
             {role.name}{#if role.is_virtual}
               <span class="muted">(built-in)</span>{/if}
           </h4>
           <p>{role.description}</p>
+          <p class="role-meta muted">
+            {#if parentRoleName}
+              Inherits from: {parentRoleName} ·
+            {/if}
+            Revision {role.revision}
+          </p>
           {#if !role.is_virtual}
             <form class="role-details" action="?/roleUpdateInfo" method="POST">
               <input name="siteId" type="hidden" value={data.site.site_id} />
@@ -133,18 +142,36 @@
                 type="hidden"
                 value={JSON.stringify(selectedPermissions[index] ?? [])}
               />
-              {#each data.rolePermissions[index] ?? [] as decorated (`${decorated.permission.resource_type}:${String(decorated.permission.resource_category)}:${decorated.permission.action}`)}
-                <label class="checkbox-label">
-                  <input
-                    type="checkbox"
-                    value={decorated.permission}
-                    bind:group={selectedPermissions[index]}
-                    disabled={!decorated.addable && !decorated.removable}
-                  />
-                  {decorated.permission.resource_type}:{decorated.permission
-                    .resource_category ?? "*"}:{decorated.permission.action}
-                </label>
+              {#each permissionGroups as group (group.resourceType)}
+                <fieldset class="permission-group">
+                  <legend>
+                    {group.resourceType}
+                    <span class="muted">
+                      ({group.activeCount}/{group.entries.length} active)
+                    </span>
+                  </legend>
+                  {#each group.entries as decorated (permissionKey(decorated.permission))}
+                    <label class="checkbox-label">
+                      <input
+                        type="checkbox"
+                        value={decorated.permission}
+                        bind:group={selectedPermissions[index]}
+                        disabled={!decorated.addable && !decorated.removable}
+                      />
+                      {decorated.permission.resource_type}:{formatPermissionCategory(
+                        decorated.permission.resource_category
+                      )}:{decorated.permission.action}
+                      {#if !decorated.addable && !decorated.removable}
+                        <span class="muted">(locked)</span>
+                      {/if}
+                    </label>
+                  {/each}
+                </fieldset>
               {/each}
+              <label class="checkbox-label">
+                <input name="cascadeRemovals" type="checkbox" value="true" checked />
+                Cascade permission removals to child roles
+              </label>
               <div class="action-row">
                 <button type="submit">Save permissions</button>
               </div>
@@ -181,6 +208,21 @@
   .role {
     padding: 1rem;
     border: 1px solid #ccc;
+  }
+
+  .role-meta {
+    margin-top: -0.25rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.9em;
+  }
+
+  .permission-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid #ddd;
   }
 
   .role-details,
