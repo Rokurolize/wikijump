@@ -24,7 +24,9 @@ use crate::services::page_revision::CreatePageRevisionOutput;
 use crate::services::render::ContentLintDiagnostic;
 use crate::services::score::ScoreValue;
 use crate::services::settings::ThemeSetting;
-use crate::types::{BotAccessPolicy, Maybe, PageEditLockMode, Reference};
+use crate::types::{
+    BotAccessPolicy, Maybe, PageEditLockMode, PageVisibilityPolicy, Reference,
+};
 use crate::types::{PageDetails, PageMilestoneSort, PageRevisionType};
 use ftml::layout::Layout;
 use ftml::parsing::ParseError;
@@ -371,6 +373,53 @@ pub struct SetPageRestrictions {
     pub history_restricted: bool,
     pub user_id: i64,
     pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Copy, Clone)]
+pub struct SetPageVisibilityPolicy {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub visibility_policy: PageVisibilityPolicy,
+    pub user_id: i64,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct ListUserPageHistory {
+    pub user_id: i64,
+    #[serde(default)]
+    pub site_id: Option<i64>,
+    #[serde(default = "default_include_deleted")]
+    pub include_deleted: bool,
+    #[serde(default)]
+    pub limit: Option<u64>,
+    #[serde(default)]
+    pub offset: Option<u64>,
+}
+
+const fn default_include_deleted() -> bool {
+    true
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct UserPageHistoryEntry {
+    pub page_id: i64,
+    pub site_id: i64,
+    pub slug: String,
+    pub title: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub deleted_at: Option<OffsetDateTime>,
+    pub is_deleted: bool,
+    pub link_valid: bool,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct UserPageHistoryOutput {
+    pub user_id: i64,
+    pub total_count: u64,
+    pub entries: Vec<UserPageHistoryEntry>,
 }
 
 #[derive(Deserialize, Debug, Clone)]

@@ -65,6 +65,7 @@ fn converts_page_model_to_page_id() {
         rating_disabled: false,
         source_restricted: false,
         history_restricted: false,
+        visibility_policy: crate::types::PageVisibilityPolicy::Default,
         license: None,
         license_other: None,
         bot_access: None,

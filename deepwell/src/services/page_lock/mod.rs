@@ -25,5 +25,6 @@ pub use self::service::PageLockService;
 pub use self::structs::{
     CreatePageLockInput, GetPageLockHistoryInput, GetPageLockReleasesInput,
     GetPageLockWhitelistInput, GrantPageLockReleaseInput, PageLockStatus,
-    RemovePageLockInput, RevokePageLockReleaseInput, SetPageLockWhitelistInput,
+    RemovePageLockInput, RevokePageLockReleaseInput, SetPageLockAllowedRolesInput,
+    SetPageLockWhitelistInput,
 };

@@ -22,7 +22,8 @@ use super::structs::{
     CountPageRevisions, CreateFirstPageRevision, CreateFirstPageRevisionOutput,
     CreatePageRevision, CreatePageRevisionBody, CreatePageRevisionOutput,
     CreateResurrectionPageRevision, CreateTombstonePageRevision, FirstRevisionFollowups,
-    GetPageRevision, GetPageRevisionDiff, GetPageRevisionRange, PageRevisionCoordinate,
+    GetPageRevision, GetPageRevisionBlame, GetPageRevisionDiff, GetPageRevisionRange,
+    PageRevisionBlameLine, PageRevisionBlameOutput, PageRevisionCoordinate,
     PageRevisionDiffLine, PageRevisionDiffLineKind, PageRevisionDiffOutput, RerenderType,
     UpdatePageRevision,
 };
@@ -82,6 +83,7 @@ use std::sync::LazyLock;
 const MAX_REVISION_DIFF_LINES: usize = 20_000;
 const MAX_REVISION_DIFF_CELLS: usize = 4_000_000;
 const MAX_REVISION_DIFF_COMPARISON_BYTES: usize = 64 * 1024 * 1024;
+const MAX_BLAME_REVISIONS: usize = 500;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 enum RerenderIncludeCeiling {
@@ -2445,6 +2447,97 @@ impl PageRevisionService {
         }))
     }
 
+    pub async fn get_blame(
+        ctx: &ServiceContext<'_>,
+        GetPageRevisionBlame {
+            site_id,
+            page_id,
+            revision_number,
+        }: GetPageRevisionBlame,
+    ) -> Result<Option<PageRevisionBlameOutput>> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to compute revision blame for page ID {page_id} in site ID {site_id}"
+                ),
+                ErrorType::PageRevision,
+            )
+        };
+
+        let mut query = PageRevision::find()
+            .filter(page_revision::Column::SiteId.eq(site_id))
+            .filter(page_revision::Column::PageId.eq(page_id))
+            .order_by_asc(page_revision::Column::RevisionNumber);
+        if let Some(max_rev) = revision_number {
+            query = query.filter(page_revision::Column::RevisionNumber.lte(max_rev));
+        }
+        let mut revisions = query.all(ctx.transaction()).await.or_raise(make_error)?;
+        if revisions.is_empty() {
+            return Ok(None);
+        }
+        if let Some(requested_rev) = revision_number
+            && revisions
+                .last()
+                .is_none_or(|rev| rev.revision_number != requested_rev)
+        {
+            return Ok(None);
+        }
+        let target = revisions.last().cloned().expect("revisions non-empty");
+        if target.hidden.iter().any(|field| field == "wikitext") {
+            return Ok(None);
+        }
+        if revisions.len() > MAX_BLAME_REVISIONS {
+            let drop_count = revisions.len() - MAX_BLAME_REVISIONS;
+            revisions.drain(0..drop_count);
+        }
+
+        let mut inputs = Vec::with_capacity(revisions.len());
+        for rev in revisions {
+            if rev.hidden.iter().any(|field| field == "wikitext") {
+                continue;
+            }
+            let wikitext = TextService::get(ctx, &rev.wikitext_hash)
+                .await
+                .or_raise(make_error)?;
+            let comments = if rev.hidden.iter().any(|field| field == "comments") {
+                String::new()
+            } else {
+                rev.comments
+            };
+            inputs.push(BlameRevisionInput {
+                revision_id: rev.revision_id,
+                revision_number: rev.revision_number,
+                user_id: rev.user_id,
+                created_at: rev.created_at,
+                comments,
+                wikitext,
+            });
+        }
+
+        let lines = tokio::time::timeout(
+            ctx.config().render_timeout,
+            tokio::task::spawn_blocking(move || compute_revision_blame(&inputs)),
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to compute revision blame due to timeout",
+                ErrorType::RenderTimeout,
+            )
+        })?
+        .or_raise(|| {
+            Error::new("failed to join revision blame task", ErrorType::Render)
+        })??;
+
+        Ok(Some(PageRevisionBlameOutput {
+            site_id,
+            page_id,
+            revision_id: target.revision_id,
+            revision_number: target.revision_number,
+            lines,
+        }))
+    }
+
     #[inline]
     pub async fn get(
         ctx: &ServiceContext<'_>,
@@ -2611,7 +2704,10 @@ impl PageRevisionService {
     }
 }
 
-fn build_revision_diff(from: &str, to: &str) -> Result<Vec<PageRevisionDiffLine>> {
+pub(crate) fn build_revision_diff(
+    from: &str,
+    to: &str,
+) -> Result<Vec<PageRevisionDiffLine>> {
     let from_lines = from.lines().count() + usize::from(from.ends_with('\n'));
     let to_lines = to.lines().count() + usize::from(to.ends_with('\n'));
     let cells = from_lines.checked_mul(to_lines);
@@ -2650,6 +2746,93 @@ fn build_revision_diff(from: &str, to: &str) -> Result<Vec<PageRevisionDiffLine>
             },
         })
         .collect())
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct BlameRevisionInput {
+    pub revision_id: i64,
+    pub revision_number: i32,
+    pub user_id: i64,
+    pub created_at: time::OffsetDateTime,
+    pub comments: String,
+    pub wikitext: String,
+}
+
+pub(crate) fn compute_revision_blame(
+    revisions: &[BlameRevisionInput],
+) -> Result<Vec<PageRevisionBlameLine>> {
+    let Some((first, rest)) = revisions.split_first() else {
+        return Ok(Vec::new());
+    };
+
+    let split_lines = |src: &str| -> Vec<String> {
+        if src.is_empty() {
+            return Vec::new();
+        }
+        src.lines().map(ToOwned::to_owned).collect()
+    };
+
+    let mut current: Vec<PageRevisionBlameLine> = split_lines(&first.wikitext)
+        .into_iter()
+        .enumerate()
+        .map(|(idx, text)| PageRevisionBlameLine {
+            line_number: idx + 1,
+            text,
+            revision_id: first.revision_id,
+            revision_number: first.revision_number,
+            user_id: first.user_id,
+            created_at: first.created_at,
+            comments: first.comments.clone(),
+        })
+        .collect();
+
+    for rev in rest {
+        let prev_lines: Vec<&str> =
+            current.iter().map(|line| line.text.as_str()).collect();
+        let next_lines_owned = split_lines(&rev.wikitext);
+        let next_lines: Vec<&str> = next_lines_owned.iter().map(String::as_str).collect();
+
+        let cells = prev_lines.len().checked_mul(next_lines.len());
+        if prev_lines.len() > MAX_REVISION_DIFF_LINES
+            || next_lines.len() > MAX_REVISION_DIFF_LINES
+            || cells.is_none_or(|c| c > MAX_REVISION_DIFF_CELLS)
+        {
+            bail!(Error::new(
+                "revision blame exceeds the bounded line budget",
+                ErrorType::BadRequest,
+            ));
+        }
+
+        let mut next_blame = Vec::with_capacity(next_lines.len());
+        let mut prev_idx = 0usize;
+        for step in diff::slice(&prev_lines, &next_lines) {
+            match step {
+                diff::Result::Left(_) => {
+                    prev_idx += 1;
+                }
+                diff::Result::Both(_, _) => {
+                    let mut existing = current[prev_idx].clone();
+                    prev_idx += 1;
+                    existing.line_number = next_blame.len() + 1;
+                    next_blame.push(existing);
+                }
+                diff::Result::Right(text) => {
+                    next_blame.push(PageRevisionBlameLine {
+                        line_number: next_blame.len() + 1,
+                        text: (*text).to_owned(),
+                        revision_id: rev.revision_id,
+                        revision_number: rev.revision_number,
+                        user_id: rev.user_id,
+                        created_at: rev.created_at,
+                        comments: rev.comments.clone(),
+                    });
+                }
+            }
+        }
+        current = next_blame;
+    }
+
+    Ok(current)
 }
 
 #[cfg(test)]
@@ -2913,5 +3096,69 @@ mod revision_metadata_edit_tests {
         );
         assert!(edit.hidden);
         assert!(edit.comments.is_none());
+    }
+}
+
+#[cfg(test)]
+mod revision_blame_tests {
+    use super::{BlameRevisionInput, compute_revision_blame};
+    use time::OffsetDateTime;
+
+    fn make_rev(
+        revision_id: i64,
+        revision_number: i32,
+        user_id: i64,
+        comments: &str,
+        wikitext: &str,
+    ) -> BlameRevisionInput {
+        BlameRevisionInput {
+            revision_id,
+            revision_number,
+            user_id,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            comments: comments.to_owned(),
+            wikitext: wikitext.to_owned(),
+        }
+    }
+
+    #[test]
+    fn blame_tracks_line_origins_across_edits_insertions_and_deletions() {
+        let revs = vec![
+            make_rev(10, 0, 100, "initial", "alpha\nbeta\ngamma"),
+            make_rev(11, 1, 200, "edit beta", "alpha\nbeta-v2\ngamma\ndelta"),
+            make_rev(12, 2, 300, "drop alpha", "beta-v2\ngamma\ndelta"),
+        ];
+        let blame = compute_revision_blame(&revs).expect("blame should succeed");
+        assert_eq!(blame.len(), 3);
+
+        assert_eq!(blame[0].line_number, 1);
+        assert_eq!(blame[0].text, "beta-v2");
+        assert_eq!(blame[0].revision_id, 11);
+        assert_eq!(blame[0].user_id, 200);
+
+        assert_eq!(blame[1].line_number, 2);
+        assert_eq!(blame[1].text, "gamma");
+        assert_eq!(blame[1].revision_id, 10);
+        assert_eq!(blame[1].user_id, 100);
+
+        assert_eq!(blame[2].line_number, 3);
+        assert_eq!(blame[2].text, "delta");
+        assert_eq!(blame[2].revision_id, 11);
+        assert_eq!(blame[2].user_id, 200);
+    }
+
+    #[test]
+    fn blame_handles_empty_history_and_empty_wikitext() {
+        assert!(
+            compute_revision_blame(&[])
+                .expect("empty history")
+                .is_empty()
+        );
+        let revs = vec![make_rev(1, 0, 10, "blank", "")];
+        assert!(
+            compute_revision_blame(&revs)
+                .expect("empty source")
+                .is_empty()
+        );
     }
 }

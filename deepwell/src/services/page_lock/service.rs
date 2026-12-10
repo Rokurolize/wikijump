@@ -30,6 +30,7 @@ use crate::models::page_lock_release::{
     self, Entity as PageLockRelease, Model as PageLockReleaseModel,
 };
 use crate::models::page_lock_whitelist::{self, Entity as PageLockWhitelist};
+use crate::models::user_role::{self, Entity as UserRole};
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
 use crate::services::permission::{
@@ -99,6 +100,17 @@ impl PageLockService {
         user_id: i64,
         page_ref: Reference<'_>,
         input: CreatePageLockInput,
+    ) -> Result<PageLockModel> {
+        Self::create_with_roles(ctx, site_id, user_id, page_ref, input, Vec::new()).await
+    }
+
+    pub async fn create_with_roles(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+        page_ref: Reference<'_>,
+        input: CreatePageLockInput,
+        allowed_role_ids: Vec<i64>,
     ) -> Result<PageLockModel> {
         let txn = ctx.transaction();
 
@@ -179,6 +191,7 @@ impl PageLockService {
             reason: Set(input.reason.unwrap_or_default()),
             expires_at: Set(input.expires_at),
             from_wikidot: Set(input.from_wikidot),
+            allowed_role_ids: Set(normalize_role_ids(allowed_role_ids)),
             created_at: Set(now()),
             deleted_at: Set(None),
             updated_at: Set(None),
@@ -206,6 +219,45 @@ impl PageLockService {
             .or_raise(make_error)?;
 
         Ok(new_lock)
+    }
+
+    pub async fn set_allowed_roles(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_ref: Reference<'_>,
+        allowed_role_ids: Vec<i64>,
+    ) -> Result<PageLockModel> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to update allowed roles for page lock on {:?}",
+                    page_ref
+                ),
+                ErrorType::PageLock,
+            )
+        };
+        let page_id = PageService::get(ctx, site_id, page_ref.borrow())
+            .await
+            .or_raise(make_error)?
+            .page_id;
+        let Some(active_lock) = Self::get_active_lock_for_page(ctx, page_id)
+            .await
+            .or_raise(make_error)?
+        else {
+            bail!(Error::new(
+                "no active lock exists for this page",
+                ErrorType::PageLock,
+            ));
+        };
+        page_lock::ActiveModel {
+            page_lock_id: Set(active_lock.page_lock_id),
+            allowed_role_ids: Set(normalize_role_ids(allowed_role_ids)),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        }
+        .update(ctx.transaction())
+        .await
+        .or_raise(make_error)
     }
 
     pub async fn remove(
@@ -990,31 +1042,113 @@ impl PageLockService {
         }
 
         match lock.lock_type {
-            PageLockType::PermissionOnly | PageLockType::Wikidot => {
-                Ok(can_bypass_permission)
-            }
+            PageLockType::PermissionOnly | PageLockType::Wikidot => Ok(
+                evaluate_lock_bypass(lock.lock_type, false, false, can_bypass_permission),
+            ),
             PageLockType::AuthorOrPermissionOnly => {
-                let is_member = RelationService::site_member_exists(
-                    ctx,
-                    crate::services::relation::GetSiteMember { site_id, user_id },
-                )
-                .await
-                .or_raise(make_error)?;
-                let attributions = RelationService::get_page_attributions(
-                    ctx,
-                    GetPageAttributions {
-                        site_id,
-                        page: page_id.into(),
-                    },
-                )
-                .await
-                .or_raise(make_error)?;
-
                 let is_author =
-                    is_member && attributions.iter().any(|attr| attr.user_id == user_id);
-                Ok(is_author || can_bypass_permission)
+                    Self::user_is_member_author(ctx, site_id, page_id, user_id)
+                        .await
+                        .or_raise(make_error)?;
+                Ok(evaluate_lock_bypass(
+                    lock.lock_type,
+                    is_author,
+                    false,
+                    can_bypass_permission,
+                ))
+            }
+            PageLockType::RoleOrPermissionOnly => {
+                let has_allowed_role = Self::user_has_any_allowed_role(
+                    ctx,
+                    site_id,
+                    user_id,
+                    &lock.allowed_role_ids,
+                )
+                .await
+                .or_raise(make_error)?;
+                Ok(evaluate_lock_bypass(
+                    lock.lock_type,
+                    false,
+                    has_allowed_role,
+                    can_bypass_permission,
+                ))
+            }
+            PageLockType::AuthorOrRoleOrPermissionOnly => {
+                let is_author =
+                    Self::user_is_member_author(ctx, site_id, page_id, user_id)
+                        .await
+                        .or_raise(make_error)?;
+                let has_allowed_role = if is_author {
+                    false
+                } else {
+                    Self::user_has_any_allowed_role(
+                        ctx,
+                        site_id,
+                        user_id,
+                        &lock.allowed_role_ids,
+                    )
+                    .await
+                    .or_raise(make_error)?
+                };
+                Ok(evaluate_lock_bypass(
+                    lock.lock_type,
+                    is_author,
+                    has_allowed_role,
+                    can_bypass_permission,
+                ))
             }
         }
+    }
+
+    async fn user_is_member_author(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+        user_id: i64,
+    ) -> Result<bool> {
+        let is_member = RelationService::site_member_exists(
+            ctx,
+            crate::services::relation::GetSiteMember { site_id, user_id },
+        )
+        .await?;
+        if !is_member {
+            return Ok(false);
+        }
+        let attributions = RelationService::get_page_attributions(
+            ctx,
+            GetPageAttributions {
+                site_id,
+                page: page_id.into(),
+            },
+        )
+        .await?;
+        Ok(attributions.iter().any(|attr| attr.user_id == user_id))
+    }
+
+    async fn user_has_any_allowed_role(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+        allowed_role_ids: &[i64],
+    ) -> Result<bool> {
+        if allowed_role_ids.is_empty() {
+            return Ok(false);
+        }
+        let current_time = now();
+        let matching = UserRole::find()
+            .filter(user_role::Column::SiteId.eq(site_id))
+            .filter(user_role::Column::UserId.eq(user_id))
+            .filter(user_role::Column::RoleId.is_in(allowed_role_ids.iter().copied()))
+            .filter(user_role::Column::DeletedAt.is_null())
+            .filter(
+                Condition::any()
+                    .add(user_role::Column::ExpiresAt.is_null())
+                    .add(user_role::Column::ExpiresAt.gt(current_time)),
+            )
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| Error::new("failed to query user roles", ErrorType::PageLock))?;
+        Ok(matching.is_some())
     }
 
     pub async fn can_user_bypass_lock(
@@ -1121,5 +1255,77 @@ impl PageLockService {
             reason: lock.reason,
             expires_at: lock.expires_at,
         })
+    }
+}
+
+fn normalize_role_ids(role_ids: Vec<i64>) -> Vec<i64> {
+    let unique: BTreeSet<i64> = role_ids.into_iter().filter(|id| *id > 0).collect();
+    unique.into_iter().collect()
+}
+
+pub(crate) fn evaluate_lock_bypass(
+    lock_type: PageLockType,
+    is_author: bool,
+    has_allowed_role: bool,
+    can_bypass_permission: bool,
+) -> bool {
+    match lock_type {
+        PageLockType::Wikidot | PageLockType::PermissionOnly => can_bypass_permission,
+        PageLockType::AuthorOrPermissionOnly => is_author || can_bypass_permission,
+        PageLockType::RoleOrPermissionOnly => has_allowed_role || can_bypass_permission,
+        PageLockType::AuthorOrRoleOrPermissionOnly => {
+            is_author || has_allowed_role || can_bypass_permission
+        }
+    }
+}
+
+#[cfg(test)]
+mod fine_grained_lock_tests {
+    use super::{evaluate_lock_bypass, normalize_role_ids};
+    use crate::types::PageLockType;
+
+    #[test]
+    fn evaluate_lock_bypass_enforces_fine_grained_policies() {
+        assert!(!evaluate_lock_bypass(
+            PageLockType::RoleOrPermissionOnly,
+            true,
+            false,
+            false,
+        ));
+        assert!(evaluate_lock_bypass(
+            PageLockType::RoleOrPermissionOnly,
+            false,
+            true,
+            false,
+        ));
+        assert!(evaluate_lock_bypass(
+            PageLockType::AuthorOrRoleOrPermissionOnly,
+            true,
+            false,
+            false,
+        ));
+        assert!(evaluate_lock_bypass(
+            PageLockType::AuthorOrRoleOrPermissionOnly,
+            false,
+            true,
+            false,
+        ));
+        assert!(!evaluate_lock_bypass(
+            PageLockType::AuthorOrRoleOrPermissionOnly,
+            false,
+            false,
+            false,
+        ));
+        assert!(evaluate_lock_bypass(
+            PageLockType::AuthorOrRoleOrPermissionOnly,
+            false,
+            false,
+            true,
+        ));
+    }
+
+    #[test]
+    fn normalize_role_ids_deduplicates_sorts_and_filters_non_positive() {
+        assert_eq!(normalize_role_ids(vec![5, 2, 5, 0, -1, 3]), vec![2, 3, 5]);
     }
 }

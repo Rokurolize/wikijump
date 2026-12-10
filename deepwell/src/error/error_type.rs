@@ -111,6 +111,8 @@ pub enum ErrorType {
     WikidotBridge,
     SlotRange,
     ContentGate,
+    PagePullRequest,
+    PageSeries,
 
     AliasNotFound,
     RelationNotFound,
@@ -152,6 +154,8 @@ pub enum ErrorType {
     WikidotBridgeNotFound,
     SlotRangeNotFound,
     ContentGateNotFound,
+    PagePullRequestNotFound,
+    PageSeriesNotFound,
 
     UserExists,
     UserMfaExists,
@@ -172,6 +176,7 @@ pub enum ErrorType {
     SiteFamilyExists,
     SiteFamilyMemberExists,
     PagePartExists,
+    PageSeriesExists,
 
     InvalidAuthentication,
     InvalidSessionToken,
@@ -251,6 +256,12 @@ pub enum ErrorType {
     PageEditLockConflict,
     PageEditLockMissing,
     PageUndoConflict,
+    PageEmptyDenied,
+    PageEmptyConfirmationRequired,
+    PageDraftDisabled,
+    PageDraftDiscardConfirmationRequired,
+    PagePullRequestsDisabled,
+    PagePullRequestNotOpen,
 
     FileNameEmpty,
     FileNameTooLong {
@@ -495,6 +506,8 @@ impl ErrorType {
             ErrorType::WikidotBridge => 1340,
             ErrorType::SlotRange => 1341,
             ErrorType::ContentGate => 1342,
+            ErrorType::PagePullRequest => 1343,
+            ErrorType::PageSeries => 1344,
 
             ErrorType::AliasNotFound => 2001,
             ErrorType::RelationNotFound => 2002,
@@ -534,6 +547,8 @@ impl ErrorType {
             ErrorType::WikidotBridgeNotFound => 2035,
             ErrorType::SlotRangeNotFound => 2036,
             ErrorType::ContentGateNotFound => 2037,
+            ErrorType::PagePullRequestNotFound => 2038,
+            ErrorType::PageSeriesNotFound => 2039,
 
             ErrorType::UserExists => 2100,
             ErrorType::UserMfaExists => 2101,
@@ -549,6 +564,7 @@ impl ErrorType {
             ErrorType::SiteFamilyExists => 2111,
             ErrorType::SiteFamilyMemberExists => 2112,
             ErrorType::PagePartExists => 2113,
+            ErrorType::PageSeriesExists => 2114,
 
             ErrorType::InvalidAuthentication => 3000,
             ErrorType::InvalidSessionToken => 3001,
@@ -602,6 +618,12 @@ impl ErrorType {
             ErrorType::PageEditLockConflict => 4304,
             ErrorType::PageEditLockMissing => 4305,
             ErrorType::PageUndoConflict => 4306,
+            ErrorType::PageEmptyDenied => 4307,
+            ErrorType::PageEmptyConfirmationRequired => 4308,
+            ErrorType::PageDraftDisabled => 4309,
+            ErrorType::PageDraftDiscardConfirmationRequired => 4310,
+            ErrorType::PagePullRequestsDisabled => 4311,
+            ErrorType::PagePullRequestNotOpen => 4312,
 
             ErrorType::FileNameEmpty => 4400,
             ErrorType::FileNameTooLong { .. } => 4401,
@@ -773,6 +795,8 @@ impl ErrorType {
             ErrorType::WikidotBridge => "Wikidot user bridge operation failed",
             ErrorType::SlotRange => "Slot range operation failed",
             ErrorType::ContentGate => "Content gate operation failed",
+            ErrorType::PagePullRequest => "Page pull request operation failed",
+            ErrorType::PageSeries => "Page series operation failed",
 
             ErrorType::AliasNotFound => "Alias does not exist",
             ErrorType::RelationNotFound => "Relation value does not exist",
@@ -814,6 +838,8 @@ impl ErrorType {
             ErrorType::WikidotBridgeNotFound => "Wikidot user bridge does not exist",
             ErrorType::SlotRangeNotFound => "Slot range does not exist",
             ErrorType::ContentGateNotFound => "Content gate does not exist",
+            ErrorType::PagePullRequestNotFound => "Page pull request does not exist",
+            ErrorType::PageSeriesNotFound => "Page series does not exist",
 
             ErrorType::UserExists => "Cannot perform, user already exists",
             ErrorType::UserMfaExists => "Cannot set up user MFA, already set up",
@@ -833,6 +859,7 @@ impl ErrorType {
                 "Cannot perform, site is already a member of a site family"
             }
             ErrorType::PagePartExists => "Cannot perform, page part already exists",
+            ErrorType::PageSeriesExists => "Cannot perform, page series already exists",
 
             ErrorType::InvalidAuthentication => {
                 "Invalid username, password, or TOTP code"
@@ -929,6 +956,22 @@ impl ErrorType {
             }
             ErrorType::PageUndoConflict => {
                 "The revision cannot be undone cleanly against the latest page state"
+            }
+            ErrorType::PageEmptyDenied => {
+                "This site does not allow creating or saving empty pages"
+            }
+            ErrorType::PageEmptyConfirmationRequired => {
+                "Saving a blank page requires explicit confirmation"
+            }
+            ErrorType::PageDraftDisabled => "Page drafts are disabled on this site",
+            ErrorType::PageDraftDiscardConfirmationRequired => {
+                "Discarding a page draft requires explicit confirmation on this site"
+            }
+            ErrorType::PagePullRequestsDisabled => {
+                "Proposed revisions (pull requests) are not enabled for this category"
+            }
+            ErrorType::PagePullRequestNotOpen => {
+                "This proposed revision is no longer open"
             }
 
             ErrorType::FileNameEmpty => "File name cannot be empty",

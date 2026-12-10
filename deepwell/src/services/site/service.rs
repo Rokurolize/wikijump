@@ -404,6 +404,10 @@ impl SiteService {
             hide_score_before_vote: Set(false),
             self_vote_blocked_values: Set(Vec::new()),
             editor_layout: Set(None),
+            deny_empty_pages: Set(false),
+            drafts_enabled: Set(true),
+            draft_expiry_days: Set(None),
+            draft_require_discard_confirm: Set(false),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -1116,6 +1120,27 @@ impl SiteService {
                 changed_fields.forum_collapsible_word_limit = Maybe::Set(value);
             }
 
+            if let Maybe::Set(value) = input.deny_empty_pages {
+                previous_fields.deny_empty_pages = Maybe::Set(site.deny_empty_pages);
+                changed_fields.deny_empty_pages = Maybe::Set(value);
+            }
+
+            if let Maybe::Set(value) = input.drafts_enabled {
+                previous_fields.drafts_enabled = Maybe::Set(site.drafts_enabled);
+                changed_fields.drafts_enabled = Maybe::Set(value);
+            }
+
+            if let Maybe::Set(value) = input.draft_expiry_days {
+                previous_fields.draft_expiry_days = Maybe::Set(site.draft_expiry_days);
+                changed_fields.draft_expiry_days = Maybe::Set(value);
+            }
+
+            if let Maybe::Set(value) = input.draft_require_discard_confirm {
+                previous_fields.draft_require_discard_confirm =
+                    Maybe::Set(site.draft_require_discard_confirm);
+                changed_fields.draft_require_discard_confirm = Maybe::Set(value);
+            }
+
             if let Maybe::Set(value) = input.forum_max_nest_level {
                 previous_fields.forum_max_nest_level =
                     Maybe::Set(site.forum_max_nest_level);
@@ -1466,6 +1491,32 @@ impl SiteService {
                 ));
             }
             model.forum_collapsible_word_limit = Set(forum_collapsible_word_limit);
+        }
+
+        if let Maybe::Set(deny_empty_pages) = input.deny_empty_pages {
+            model.deny_empty_pages = Set(deny_empty_pages);
+        }
+
+        if let Maybe::Set(drafts_enabled) = input.drafts_enabled {
+            model.drafts_enabled = Set(drafts_enabled);
+        }
+
+        if let Maybe::Set(draft_expiry_days) = input.draft_expiry_days {
+            if let Some(days) = draft_expiry_days
+                && days <= 0
+            {
+                bail!(Error::new(
+                    "draft_expiry_days must be greater than zero",
+                    ErrorType::BadRequest,
+                ));
+            }
+            model.draft_expiry_days = Set(draft_expiry_days);
+        }
+
+        if let Maybe::Set(draft_require_discard_confirm) =
+            input.draft_require_discard_confirm
+        {
+            model.draft_require_discard_confirm = Set(draft_require_discard_confirm);
         }
 
         if let Maybe::Set(forum_max_nest_level) = input.forum_max_nest_level {

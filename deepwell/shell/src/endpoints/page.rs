@@ -46,16 +46,18 @@ use crate::services::page::{
     GetDeletedPageOutput, GetPageAnyDetails, GetPageBotAccess, GetPageBotAccessOutput,
     GetPageLengthExtension, GetPageLicense, GetPageLicenseOutput, GetPageMilestones,
     GetPageMilestonesOutput, GetPageOutput, GetPageReference, GetPageReferenceDetails,
-    GetPageScoreOutput, GetPageSlug, MovePage, MovePageOutput,
+    GetPageScoreOutput, GetPageSlug, ListUserPageHistory, MovePage, MovePageOutput,
     PageCreatePermissionOutput, PageDeletePermissionOutput, PageEditPermissionOutput,
     PageLengthExtensionOutput, PageLifecycleIdentity, PageMovePermissionOutput,
     RestorePage, RestorePageOutput, RollbackPage, SetPageBotAccess, SetPageLayout,
     SetPageLengthExtension, SetPageLicense, SetPageRatingDisabled, SetPageRestrictions,
-    SetPageTheme, UndoPage,
+    SetPageTheme, SetPageVisibilityPolicy, UndoPage, UserPageHistoryOutput,
 };
 use crate::services::page_draft::{
-    PageDraftContent, PageDraftIdentity, PageDraftService, SavePageDraft,
+    ConvertDraftToPullRequest, DiscardPageDraft, ListUserPageDrafts, PageDraftContent,
+    PageDraftDetail, PageDraftIdentity, PageDraftService, SavePageDraft,
 };
+use crate::services::page_pull_request::PagePullRequestDetail;
 use crate::services::page_query::PageQueryService;
 use crate::services::page_revision::RerenderType;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
@@ -987,6 +989,114 @@ pub async fn page_draft_remove(
     PageDraftService::remove(ctx, input)
         .await
         .or_raise(|| Error::new("failed to remove page draft", ErrorType::Page))
+}
+
+pub async fn page_draft_list_user(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<PageDraftDetail>> {
+    let input: ListUserPageDrafts = parse!(params, Page);
+    PageDraftService::list_for_user(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to list user page drafts", ErrorType::Page))
+}
+
+pub async fn page_draft_discard(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<bool> {
+    let input: DiscardPageDraft = parse!(params, Page);
+    PageDraftService::discard(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to discard page draft", ErrorType::Page))
+}
+
+pub async fn page_draft_convert_to_pull_request(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PagePullRequestDetail> {
+    let input: ConvertDraftToPullRequest = parse!(params, Page);
+    PageDraftService::convert_to_pull_request(ctx, input)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to convert page draft to pull request",
+                ErrorType::PagePullRequest,
+            )
+        })
+}
+
+#[derive(serde::Deserialize, Debug, Clone)]
+struct CheckEmptyPagePolicyInput {
+    site_id: i64,
+    #[serde(default)]
+    page_id: Option<i64>,
+    user_id: i64,
+    wikitext: String,
+    #[serde(default)]
+    confirm_empty: bool,
+}
+
+pub async fn page_check_empty_policy(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<bool> {
+    let input: CheckEmptyPagePolicyInput = parse!(params, Page);
+    PageService::check_empty_page_policy(
+        ctx,
+        input.site_id,
+        input.page_id,
+        input.user_id,
+        &input.wikitext,
+        input.confirm_empty,
+    )
+    .await?;
+    Ok(true)
+}
+
+pub async fn user_page_history(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<UserPageHistoryOutput> {
+    let input: ListUserPageHistory = parse!(params, Page);
+    PageService::list_user_page_history(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to load user page history", ErrorType::Page))
+}
+
+pub async fn page_set_visibility_policy(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::types::PageVisibilityPolicy> {
+    let input: SetPageVisibilityPolicy = parse!(params, Page);
+    let _actor =
+        require_authenticated_mutation_actor(ctx, input.user_id).or_raise(|| {
+            Error::new(
+                "failed to authenticate page visibility policy actor",
+                ErrorType::Page,
+            )
+        })?;
+    crate::services::MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::BypassLock,
+        },
+        "set page visibility policy",
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check page visibility policy permission",
+            ErrorType::Page,
+        )
+    })?;
+    PageService::set_visibility_policy(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to set page visibility policy", ErrorType::Page))
 }
 
 pub async fn page_get(

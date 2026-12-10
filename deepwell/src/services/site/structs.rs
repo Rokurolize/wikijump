@@ -271,5 +271,9 @@ pub struct UpdateSiteBody {
     pub hide_score_before_vote: Maybe<bool>,
     pub self_vote_blocked_values: Maybe<Vec<i16>>,
     pub editor_layout: Maybe<Option<EditorLayoutConfig>>,
+    pub deny_empty_pages: Maybe<bool>,
+    pub drafts_enabled: Maybe<bool>,
+    pub draft_expiry_days: Maybe<Option<i32>>,
+    pub draft_require_discard_confirm: Maybe<bool>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

@@ -51,6 +51,7 @@ pub struct Model {
     pub redirect_allowed_role_ids: Vec<i64>,
     pub offsite_redirect_allowed_role_ids: Vec<i64>,
     pub require_redirect_confirmation: bool,
+    pub pull_requests_enabled: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

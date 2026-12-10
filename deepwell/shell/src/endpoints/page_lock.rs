@@ -24,7 +24,7 @@ use crate::models::page_lock_release::Model as PageLockReleaseModel;
 use crate::services::page_lock::{
     CreatePageLockInput, GetPageLockHistoryInput, GetPageLockReleasesInput,
     GetPageLockWhitelistInput, GrantPageLockReleaseInput, RemovePageLockInput,
-    RevokePageLockReleaseInput, SetPageLockWhitelistInput,
+    RevokePageLockReleaseInput, SetPageLockAllowedRolesInput, SetPageLockWhitelistInput,
 };
 use crate::services::permission::PermissionService;
 use crate::services::{MutationAuthorization, PageLockService};
@@ -97,11 +97,22 @@ async fn require_page_view_permission(
         .into())
     }
 }
+#[derive(serde::Deserialize, Debug, Clone)]
+struct CreatePageLockRequest {
+    #[serde(flatten)]
+    input: CreatePageLockInput,
+    #[serde(default)]
+    allowed_role_ids: Vec<i64>,
+}
+
 pub async fn page_lock_create(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<()> {
-    let input: CreatePageLockInput = parse!(params, PageLock);
+    let CreatePageLockRequest {
+        input,
+        allowed_role_ids,
+    } = parse!(params, PageLock);
 
     let request = ctx.request();
     let site_id = request
@@ -124,11 +135,46 @@ pub async fn page_lock_create(
         input.lock_type, page_id, site_id,
     );
 
-    PageLockService::create(ctx, site_id, user_id, Reference::Id(page_id), input)
-        .await
-        .or_raise(|| Error::new("failed to create page lock", ErrorType::PageLock))?;
+    PageLockService::create_with_roles(
+        ctx,
+        site_id,
+        user_id,
+        Reference::Id(page_id),
+        input,
+        allowed_role_ids,
+    )
+    .await
+    .or_raise(|| Error::new("failed to create page lock", ErrorType::PageLock))?;
 
     Ok(())
+}
+
+pub async fn page_lock_set_allowed_roles(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageLockModel> {
+    let input: SetPageLockAllowedRolesInput = parse!(params, PageLock);
+    let request = ctx.request();
+    let site_id = request
+        .site_id()
+        .or_raise(|| Error::new("no site ID found", ErrorType::PageLock))?;
+    MutationAuthorization::require_authenticated(ctx, "update page lock allowed roles")?;
+    let page_id = resolve_page_id(ctx, site_id, input.page.borrow()).await?;
+    require_page_lock_permission(
+        ctx,
+        site_id,
+        Reference::Id(page_id),
+        "update page lock allowed roles",
+    )
+    .await?;
+    PageLockService::set_allowed_roles(
+        ctx,
+        site_id,
+        Reference::Id(page_id),
+        input.allowed_role_ids,
+    )
+    .await
+    .or_raise(|| Error::new("failed to set page lock allowed roles", ErrorType::PageLock))
 }
 
 pub async fn page_lock_remove(

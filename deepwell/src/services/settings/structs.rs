@@ -218,6 +218,14 @@ pub struct SiteSettings {
     pub self_vote_blocked_values: Vec<i16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor_layout: Option<EditorLayoutConfig>,
+    #[serde(default)]
+    pub deny_empty_pages: bool,
+    #[serde(default = "default_true")]
+    pub drafts_enabled: bool,
+    #[serde(default)]
+    pub draft_expiry_days: Option<i32>,
+    #[serde(default)]
+    pub draft_require_discard_confirm: bool,
 }
 
 const fn default_true() -> bool {
@@ -267,6 +275,10 @@ impl Default for SiteSettings {
             hide_score_before_vote: false,
             self_vote_blocked_values: Vec::new(),
             editor_layout: None,
+            deny_empty_pages: false,
+            drafts_enabled: true,
+            draft_expiry_days: None,
+            draft_require_discard_confirm: false,
         }
     }
 }
@@ -614,6 +626,10 @@ mod tests {
                 hide_score_before_vote: false,
                 self_vote_blocked_values: Vec::new(),
                 editor_layout: None,
+                deny_empty_pages: false,
+                drafts_enabled: true,
+                draft_expiry_days: None,
+                draft_require_discard_confirm: false,
             }
         );
     }

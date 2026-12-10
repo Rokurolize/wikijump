@@ -3787,6 +3787,14 @@ pub struct SiteFields<'a> {
     pub nice_score_easter_egg: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub delete_fragments_with_parent: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub deny_empty_pages: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub drafts_enabled: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub draft_expiry_days: Maybe<Option<i32>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub draft_require_discard_confirm: Maybe<bool>,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
@@ -3830,6 +3838,8 @@ pub struct PageCategoryFields<'a> {
     pub autonumber_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub is_theme_category: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub pull_requests_enabled: Maybe<bool>,
 }
 
 #[derive(Serialize, Debug, Clone)]

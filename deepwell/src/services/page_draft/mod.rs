@@ -15,5 +15,6 @@ mod structs;
 
 pub use self::service::PageDraftService;
 pub use self::structs::{
-    PageDraftContent, PageDraftIdentity, PageDraftPageType, PageDraftView, SavePageDraft,
+    ConvertDraftToPullRequest, DiscardPageDraft, ListUserPageDrafts, PageDraftContent,
+    PageDraftDetail, PageDraftIdentity, PageDraftPageType, PageDraftView, SavePageDraft,
 };

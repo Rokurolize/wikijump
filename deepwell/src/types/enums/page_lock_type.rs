@@ -50,6 +50,8 @@ pub enum PageLockType {
         to_string = "author-or-permission-only"
     )]
     AuthorOrPermissionOnly,
+    RoleOrPermissionOnly,
+    AuthorOrRoleOrPermissionOnly,
 }
 
 #[cfg(test)]
@@ -65,6 +67,14 @@ mod tests {
             (PageLockType::Wikidot, "wikidot"),
             (PageLockType::PermissionOnly, "permission-only"),
             (AUTHOR_LOCK, "author-or-permission-only"),
+            (
+                PageLockType::RoleOrPermissionOnly,
+                "role-or-permission-only",
+            ),
+            (
+                PageLockType::AuthorOrRoleOrPermissionOnly,
+                "author-or-role-or-permission-only",
+            ),
         ] {
             let json =
                 serde_json::to_string(&lock_type).expect("serialize page lock JSON");
