@@ -35,7 +35,7 @@ femme = "2"
 filemagic = "0.13"
 fluent = "0.17"
 fluent-syntax = "0"
-ftml = { git = "https://github.com/Rokurolize/ftml", rev = "25fa5125989c135342cbbab1ca0454139c59c47d", version = "1.42.1" }
+ftml = { git = "https://github.com/Rokurolize/ftml", rev = "e172c96d292b923d7d2b2d512d9e55d62265bc41", version = "1.42.1" }
 futures = { version = "0.3", features = ["async-await"], default-features = false }
 hex = { version = "0.4", features = ["serde"] }
 intl-memoizer = "0.5"
@@ -85,7 +85,7 @@ deepwell-relation-impl-derive = { path = "relation-impl-derive" }
 aho-corasick = "1.1.4"
 
 [dev-dependencies]
-ftml = { git = "https://github.com/Rokurolize/ftml", rev = "25fa5125989c135342cbbab1ca0454139c59c47d", features = ["test-support"] }
+ftml = { git = "https://github.com/Rokurolize/ftml", rev = "e172c96d292b923d7d2b2d512d9e55d62265bc41", features = ["test-support"] }
 maplit = "1"
 pretty_assertions = "1"
 self_cell = "1"
