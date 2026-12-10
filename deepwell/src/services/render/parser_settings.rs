@@ -190,6 +190,7 @@ mod tests {
             educational: false,
             educational_organization: None,
             educational_purpose: None,
+            watchers_imported_at: None,
         }
     }
 

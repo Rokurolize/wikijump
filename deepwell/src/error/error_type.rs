@@ -339,6 +339,7 @@ pub enum ErrorType {
     SiteMemberRelation,
     SiteUserRelation,
     SiteBlockRelation,
+    SiteWatchRelation,
     PageAttributionRelation,
     PageStarRelation,
     PageWatchRelation,
@@ -622,6 +623,7 @@ impl ErrorType {
             ErrorType::SiteMemberRelation => 6021,
             ErrorType::SiteUserRelation => 6022,
             ErrorType::SiteBlockRelation => 6023,
+            ErrorType::SiteWatchRelation => 6024,
 
             ErrorType::PageAttributionRelation => 6030,
             ErrorType::PageStarRelation => 6031,
@@ -985,6 +987,7 @@ impl ErrorType {
             ErrorType::SiteMemberRelation => "Failed to act on a site membership",
             ErrorType::SiteUserRelation => "Failed to act on a site user",
             ErrorType::SiteBlockRelation => "Failed to act on a site block",
+            ErrorType::SiteWatchRelation => "Failed to act on a site watch",
 
             ErrorType::PageAttributionRelation => {
                 "Failed to act on a page attribution entry"
@@ -1456,6 +1459,7 @@ mod tests {
             (ErrorType::SiteMemberRelation, 6021),
             (ErrorType::SiteUserRelation, 6022),
             (ErrorType::SiteBlockRelation, 6023),
+            (ErrorType::SiteWatchRelation, 6024),
             (ErrorType::PageAttributionRelation, 6030),
             (ErrorType::PageStarRelation, 6031),
             (ErrorType::PageWatchRelation, 6032),

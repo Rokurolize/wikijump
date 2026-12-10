@@ -38,6 +38,9 @@ fn ordering_page(page_id: i64, slug: &str) -> page::Model {
         license_other: None,
         bot_access: None,
         base_theme_page_id: None,
+        source_revision_count: None,
+        history_import_mode: String::from("none"),
+        watchers_imported_at: None,
     }
 }
 

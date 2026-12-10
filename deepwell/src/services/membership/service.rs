@@ -2280,6 +2280,7 @@ mod tests {
             membership_application_cooldown_days: None,
             membership_application_instructions: None,
             promote_on_other_sites: false,
+            watchers_imported_at: None,
         }
     }
 

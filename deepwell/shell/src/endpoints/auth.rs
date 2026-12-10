@@ -25,7 +25,10 @@ use crate::services::authentication::{
     AuthenticateUserOutput, AuthenticationService, LoginOutcome, LoginUser, LoginUserMfa,
     LoginUserOutput, MultiFactorAuthenticateOutput, MultiFactorAuthenticateUser,
 };
-use crate::services::authorization_token::AuthorizationTokenService;
+use crate::services::authorization_token::{
+    AuthorizationTokenService, AuthorizationTokenSummary, ListAuthorizationTokens,
+    PurgeExpiredAuthorizationTokens, RevokeAuthorizationToken, VerifyAuthorizationToken,
+};
 use crate::services::login_history::{
     LoginHistoryPage, LoginHistoryService, RecordLoginAttempt,
 };
@@ -456,6 +459,66 @@ pub async fn auth_token_issue(
     };
 
     AuthorizationTokenService::create(ctx, input)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn auth_token_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<AuthorizationTokenSummary>> {
+    let input: ListAuthorizationTokens = parse!(params, AuthorizationToken);
+    let make_error =
+        || Error::new("failed to list authorization tokens", ErrorType::Request);
+
+    AuthorizationTokenService::list(ctx, input)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn auth_token_revoke(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<bool> {
+    let input: RevokeAuthorizationToken = parse!(params, AuthorizationToken);
+    let make_error =
+        || Error::new("failed to revoke authorization token", ErrorType::Request);
+
+    AuthorizationTokenService::revoke(ctx, input)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn auth_token_purge_expired(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<u64> {
+    let input: PurgeExpiredAuthorizationTokens = parse!(params, AuthorizationToken);
+    let make_error = || {
+        Error::new(
+            "failed to purge expired authorization tokens",
+            ErrorType::Request,
+        )
+    };
+
+    AuthorizationTokenService::purge_expired(ctx, input)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn auth_token_verify(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let VerifyAuthorizationToken {
+        token,
+        r#type,
+        ip_address,
+    } = parse!(params, AuthorizationToken);
+    let make_error =
+        || Error::new("failed to verify authorization token", ErrorType::Request);
+
+    AuthorizationTokenService::verify(ctx, &token, r#type, ip_address)
         .await
         .or_raise(make_error)
 }

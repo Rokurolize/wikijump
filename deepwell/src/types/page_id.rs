@@ -69,6 +69,9 @@ fn converts_page_model_to_page_id() {
         license_other: None,
         bot_access: None,
         base_theme_page_id: None,
+        source_revision_count: None,
+        history_import_mode: str!("none"),
+        watchers_imported_at: None,
     };
 
     let page_id = PageId::from_page_model(&model);

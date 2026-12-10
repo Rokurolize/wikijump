@@ -23,12 +23,14 @@ use crate::services::MutationAuthorization;
 use crate::services::import::{
     ConfigureWikidotBridge, ImportAdminBridgeOutput, ImportDiscussion,
     ImportDiscussionOutput, ImportFile, ImportFileDelete, ImportFileDeleteOutput,
-    ImportFileOutput, ImportPage, ImportPageAttributions, ImportPageAttributionsOutput,
-    ImportPageFilesVerify, ImportPageFilesVerifyOutput, ImportPageMetaTags,
-    ImportPageMetaTagsOutput, ImportPageOutput, ImportPageRevision,
-    ImportPageRevisionOutput, ImportPageVotes, ImportPageVotesOutput, ImportService,
-    ImportSite, ImportSiteOutput, ImportSiteRoster, ImportSiteRosterOutput, ImportUser,
-    ImportUserOutput, ImportWikicommaPageOutput, PromoteObservedIdentity,
+    ImportFileOutput, ImportForumGraph, ImportForumGraphOutput, ImportPage,
+    ImportPageAttributions, ImportPageAttributionsOutput, ImportPageFilesVerify,
+    ImportPageFilesVerifyOutput, ImportPageMetaTags, ImportPageMetaTagsOutput,
+    ImportPageOutput, ImportPageRevision, ImportPageRevisionOutput,
+    ImportPageRevisionTimeline, ImportPageRevisionTimelineOutput, ImportPageVotes,
+    ImportPageVotesOutput, ImportService, ImportSite, ImportSiteOutput, ImportSiteRoster,
+    ImportSiteRosterOutput, ImportUser, ImportUserOutput, ImportWatchers,
+    ImportWatchersOutput, ImportWikicommaPageOutput, PromoteObservedIdentity,
     PromoteObservedIdentityOutput, WikicommaPageDump, WikidotAdminBridgeBundle,
     WikidotBridgeBatch, WikidotBridgeCursorView, WikidotBridgeEventView,
     WikidotBridgeIngestReport, WikidotBridgeService,
@@ -337,4 +339,61 @@ pub async fn wikidot_bridge_events(
     )?;
     let input: WikidotBridgeEventsInput = parse!(params, DatabaseImport);
     WikidotBridgeService::list_events(ctx, input.site_id, input.limit).await
+}
+
+pub async fn import_wikidot_forum(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ImportForumGraphOutput> {
+    let actor = MutationAuthorization::require_platform_staff(
+        ctx,
+        "import Wikidot forum graph data",
+    )?;
+    let input: ImportForumGraph = parse!(params, DatabaseImport);
+    ImportService::import_forum_graph(ctx, input, actor)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to import wikidot forum graph",
+                ErrorType::DatabaseImport,
+            )
+        })
+}
+
+pub async fn import_wikidot_page_revision_timeline(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ImportPageRevisionTimelineOutput> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "import Wikidot page revision timeline data",
+    )?;
+    let input: ImportPageRevisionTimeline = parse!(params, DatabaseImport);
+    ImportService::sync_page_revision_timeline(ctx, input)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to import wikidot page revision timeline",
+                ErrorType::DatabaseImport,
+            )
+        })
+}
+
+pub async fn import_wikidot_watchers(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ImportWatchersOutput> {
+    let actor = MutationAuthorization::require_platform_staff(
+        ctx,
+        "import Wikidot watcher roster data",
+    )?;
+    let input: ImportWatchers = parse!(params, DatabaseImport);
+    ImportService::sync_watchers(ctx, input, actor)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to import wikidot watchers",
+                ErrorType::DatabaseImport,
+            )
+        })
 }

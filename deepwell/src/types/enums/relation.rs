@@ -49,6 +49,7 @@ pub enum RelationType {
     SiteApplication,
     #[strum(to_string = "member", serialize = "site-member")]
     SiteMember,
+    SiteWatch,
     #[strum(to_string = "star", serialize = "page-star")]
     PageStar,
     #[strum(to_string = "watch", serialize = "page-watch")]
@@ -82,6 +83,7 @@ impl RelationType {
             RelationType::SiteBan => &["ban", "site-ban"],
             RelationType::SiteApplication => &["application", "site-application"],
             RelationType::SiteMember => &["member", "site-member"],
+            RelationType::SiteWatch => &["site-watch"],
             RelationType::PageStar => &["star", "page-star"],
             RelationType::PageWatch => &["watch", "page-watch"],
             RelationType::PageAttribution => &["page-attribution"],
@@ -128,7 +130,7 @@ mod tests {
     use sea_orm::{Value, sea_query::ValueType};
     use std::str::FromStr;
 
-    fn relation_cases() -> [(RelationType, &'static str, &'static str); 15] {
+    fn relation_cases() -> [(RelationType, &'static str, &'static str); 16] {
         [
             (RelationType::SiteUser, "user", "site-user"),
             (RelationType::SiteBlock, "site-block", "site-block"),
@@ -139,6 +141,7 @@ mod tests {
                 "site-application",
             ),
             (RelationType::SiteMember, "member", "site-member"),
+            (RelationType::SiteWatch, "site-watch", "site-watch"),
             (RelationType::PageStar, "star", "page-star"),
             (RelationType::PageWatch, "watch", "page-watch"),
             (
@@ -176,6 +179,7 @@ mod tests {
             (RelationType::SiteBan, "ban"),
             (RelationType::SiteApplication, "application"),
             (RelationType::SiteMember, "member"),
+            (RelationType::SiteWatch, "site-watch"),
             (RelationType::PageStar, "star"),
             (RelationType::PageWatch, "watch"),
             (RelationType::PageAttribution, "page-attribution"),

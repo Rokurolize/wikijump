@@ -198,7 +198,7 @@ pub struct ImportPageOutput {
     pub page_id: i64,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Clone)]
 pub struct ImportPageRevision {
     pub revision_id: i64,
     pub revision_type: PageRevisionType,

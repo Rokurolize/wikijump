@@ -23,14 +23,20 @@ mod structs;
 
 pub(crate) use self::service::normalize_and_validate_file_name;
 pub use self::service::{
-    FileService, MAXIMUM_FILE_DESCRIPTION_LENGTH, normalize_file_description,
+    FileService, MAXIMUM_FILE_ALT_TEXT_LENGTH, MAXIMUM_FILE_AUTHOR_ATTRIBUTION_LENGTH,
+    MAXIMUM_FILE_CUSTOM_METADATA_ENTRIES, MAXIMUM_FILE_CUSTOM_METADATA_KEY_LENGTH,
+    MAXIMUM_FILE_CUSTOM_METADATA_VALUE_LENGTH, MAXIMUM_FILE_DESCRIPTION_LENGTH,
+    MAXIMUM_FILE_LICENSE_OTHER_LENGTH, MAXIMUM_FILE_SOURCE_URL_LENGTH,
+    normalize_file_custom_metadata, normalize_file_description,
+    normalize_file_source_url,
 };
 pub use self::structs::{
     CreateFile, CreateFileBatch, CreateFileBatchItem, CreateFileBatchOutput,
     CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
-    EditFileOutput, FileBlobUsage, FileDeletionMode, GetFile, GetFileDetails,
-    GetFileOutput, GetPageFiles, HardDeleteFileOutput, MoveFile, MoveFileOutput,
+    EditFileOutput, FileBlobUsage, FileDeletionMode, FileMetadata, FileMetadataPatch,
+    FilePresentationOutput, FileRevisionSummary, GetFile, GetFileDetails, GetFileOutput,
+    GetFilePresentation, GetPageFiles, HardDeleteFileOutput, MoveFile, MoveFileOutput,
     RestoreFile, RestoreFileOutput, RollbackFile, SetFileDescription,
-    SetFileDescriptionOutput, SetFileLicense, SetFileLicenseOutput, VisibleFileRow,
-    is_fully_imported_page,
+    SetFileDescriptionOutput, SetFileLicense, SetFileLicenseOutput, SetFileMetadata,
+    SetFileMetadataOutput, VisibleFileRow, is_fully_imported_page,
 };

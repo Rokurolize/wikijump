@@ -21,6 +21,16 @@ pub struct Model {
     pub license: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub license_note: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub license_other: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub author_attribution: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub source_url: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub alt_text: Option<String>,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub custom_metadata: Json,
     pub page_id: i64,
     pub site_id: i64,
 }

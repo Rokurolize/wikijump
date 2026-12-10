@@ -1,0 +1,7 @@
+ALTER TABLE file
+    ADD COLUMN IF NOT EXISTS license TEXT,
+    ADD COLUMN IF NOT EXISTS license_other TEXT,
+    ADD COLUMN IF NOT EXISTS author_attribution TEXT,
+    ADD COLUMN IF NOT EXISTS source_url TEXT,
+    ADD COLUMN IF NOT EXISTS alt_text TEXT,
+    ADD COLUMN IF NOT EXISTS custom_metadata JSONB NOT NULL DEFAULT '{}'::jsonb;

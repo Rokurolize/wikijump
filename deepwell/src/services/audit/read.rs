@@ -71,6 +71,7 @@ const ACTOR_USER_ID_EVENTS: &[&str] = &[
     "page_hold.create",
     "page_hold.lift",
     "authorization_token.create",
+    "authorization_token.revoke",
     "platform-setting.update",
     "registration-passcode.issue",
     "registration-passcode.revoke",
@@ -628,6 +629,9 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
         "authorization_token.verify" => {
             json_object([("object_type", json!(model.extra_string_1))])
         }
+        "authorization_token.revoke" => {
+            json_object([("object_type", json!(model.extra_string_1))])
+        }
         "import.user" => json_object([
             ("user_slug", json!(model.extra_string_1)),
             ("user_name", json!(model.extra_string_2)),
@@ -705,6 +709,9 @@ fn project_audit_event(model: &audit_log::Model, include_ip: bool) -> AuditEvent
                 entries.insert("page_hold_id".into(), json!(model.extra_id_1));
             }
             "authorization_token.verify" => {
+                entries.insert("token_id".into(), json!(model.extra_id_1));
+            }
+            "authorization_token.revoke" => {
                 entries.insert("token_id".into(), json!(model.extra_id_1));
             }
             "import.file" | "import.file-delete" => {
