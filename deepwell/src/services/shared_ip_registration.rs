@@ -1,0 +1,356 @@
+/*
+ * services/shared_ip_registration.rs
+ *
+ * DEEPWELL - Wikijump API provider and database manager
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::models::audit_log::{self, Entity as AuditLog};
+use crate::models::moderation_review_item::{
+    self, ActiveModel as ItemActiveModel, Entity as ModerationReviewItem,
+};
+use crate::models::relation::{self, Entity as Relation};
+use crate::services::ServiceContext;
+use crate::services::audit::{AuditEvent, AuditService};
+use crate::services::relation::relation_type_condition;
+use crate::types::{RelationObjectType, RelationType};
+use crate::utils::now;
+use sea_orm::prelude::{IpNetwork, TimeDateTimeWithTimeZone};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+
+const DEFAULT_SITE_ALERT_LIMIT: u64 = 50;
+const MAX_SITE_ALERT_LIMIT: u64 = 200;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SharedIpRegistrationAlert {
+    pub review_item_id: i64,
+    pub user_id: i64,
+    pub other_user_ids: Vec<i64>,
+    pub total_account_count: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct SiteSharedIpAlertView {
+    pub event_id: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: TimeDateTimeWithTimeZone,
+    pub review_item_id: Option<i64>,
+    pub user_id: i64,
+    pub other_user_ids: Vec<i64>,
+    pub total_account_count: u64,
+    pub site_member_user_ids: Vec<i64>,
+}
+
+pub fn collect_shared_ip_peers(
+    new_user_id: i64,
+    prior_user_ids: impl IntoIterator<Item = i64>,
+) -> Vec<i64> {
+    let mut peers = BTreeSet::new();
+    for user_id in prior_user_ids {
+        if user_id != new_user_id {
+            peers.insert(user_id);
+        }
+    }
+    peers.into_iter().collect()
+}
+
+pub fn filter_site_relevant_shared_ip_alert(
+    user_id: i64,
+    other_user_ids: &[i64],
+    site_member_ids: &BTreeSet<i64>,
+) -> Option<Vec<i64>> {
+    let mut matched = BTreeSet::new();
+    if site_member_ids.contains(&user_id) {
+        matched.insert(user_id);
+    }
+    for &other_id in other_user_ids {
+        if site_member_ids.contains(&other_id) {
+            matched.insert(other_id);
+        }
+    }
+    if matched.is_empty() {
+        None
+    } else {
+        Some(matched.into_iter().collect())
+    }
+}
+
+fn shared_ip_dedupe_key(ip_address: IpAddr) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("shared-ip-registration:{ip_address}").as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+#[derive(Debug)]
+pub struct SharedIpRegistrationService;
+
+impl SharedIpRegistrationService {
+    pub async fn check_and_notify(
+        ctx: &ServiceContext<'_>,
+        user_id: i64,
+        ip_address: IpAddr,
+    ) -> Result<Option<SharedIpRegistrationAlert>> {
+        let txn = ctx.transaction();
+        let ip_network = IpNetwork::from(ip_address);
+
+        let prior_events = AuditLog::find()
+            .filter(
+                Condition::all()
+                    .add(audit_log::Column::EventType.eq("user.create"))
+                    .add(audit_log::Column::IpAddress.eq(ip_network)),
+            )
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to query prior account creations for shared IP check",
+                    ErrorType::AuditLog,
+                )
+            })?;
+
+        let other_user_ids = collect_shared_ip_peers(
+            user_id,
+            prior_events.into_iter().filter_map(|event| event.user_id),
+        );
+        if other_user_ids.is_empty() {
+            return Ok(None);
+        }
+
+        let total_account_count = (other_user_ids.len() + 1) as u64;
+        let dedupe_key = shared_ip_dedupe_key(ip_address);
+
+        let existing_item = ModerationReviewItem::find()
+            .filter(
+                Condition::all()
+                    .add(moderation_review_item::Column::DedupeKey.eq(dedupe_key.clone()))
+                    .add(moderation_review_item::Column::Status.eq("open")),
+            )
+            .one(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to query shared IP registration review item",
+                    ErrorType::ModerationReview,
+                )
+            })?;
+
+        let review_item_id = match existing_item {
+            Some(item) => {
+                ItemActiveModel {
+                    review_item_id: Set(item.review_item_id),
+                    object_id: Set(user_id.to_string()),
+                    occurrence_count: Set(item.occurrence_count + 1),
+                    updated_at: Set(now()),
+                    ..Default::default()
+                }
+                .update(txn)
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "failed to update shared IP registration review item",
+                        ErrorType::ModerationReview,
+                    )
+                })?;
+                item.review_item_id
+            }
+            None => {
+                let created = ItemActiveModel {
+                    site_id: Set(None),
+                    item_type: Set(str!("shared_ip_registration")),
+                    object_type: Set(str!("user")),
+                    object_id: Set(user_id.to_string()),
+                    filter_id: Set(None),
+                    field: Set(Some(str!("registration_ip"))),
+                    status: Set(str!("open")),
+                    dedupe_key: Set(dedupe_key),
+                    occurrence_count: Set(1),
+                    ..Default::default()
+                }
+                .insert(txn)
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "failed to create shared IP registration review item",
+                        ErrorType::ModerationReview,
+                    )
+                })?;
+                created.review_item_id
+            }
+        };
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::UserCreateSharedIp {
+                user_id,
+                review_item_id,
+                other_user_ids: other_user_ids.clone(),
+                total_account_count: total_account_count as i64,
+            },
+        )
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to audit shared IP account creation",
+                ErrorType::AuditLog,
+            )
+        })?;
+
+        Ok(Some(SharedIpRegistrationAlert {
+            review_item_id,
+            user_id,
+            other_user_ids,
+            total_account_count,
+        }))
+    }
+
+    /// Exposes privacy-safe shared-IP registration alerts relevant to a specific site's
+    /// administrators (without disclosing raw IP addresses to site-level staff).
+    pub async fn list_for_site(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        limit: Option<u64>,
+    ) -> Result<Vec<SiteSharedIpAlertView>> {
+        let txn = ctx.transaction();
+        let limit = limit
+            .unwrap_or(DEFAULT_SITE_ALERT_LIMIT)
+            .clamp(1, MAX_SITE_ALERT_LIMIT);
+
+        let member_ids: BTreeSet<i64> = Relation::find()
+            .filter(relation_type_condition(RelationType::SiteMember))
+            .filter(relation::Column::DestType.eq(RelationObjectType::Site))
+            .filter(relation::Column::DestId.eq(site_id))
+            .filter(relation::Column::FromType.eq(RelationObjectType::User))
+            .filter(relation::Column::DeletedAt.is_null())
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load site members for shared IP alerts",
+                    ErrorType::AuditLog,
+                )
+            })?
+            .into_iter()
+            .map(|rel| rel.from_id)
+            .collect();
+
+        if member_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let events = AuditLog::find()
+            .filter(audit_log::Column::EventType.eq("user.create_shared_ip"))
+            .order_by_desc(audit_log::Column::EventId)
+            .limit(limit * 4)
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to query shared IP registration audit events",
+                    ErrorType::AuditLog,
+                )
+            })?;
+
+        let mut results = Vec::new();
+        for event in events {
+            let Some(user_id) = event.user_id else {
+                continue;
+            };
+            let other_user_ids: Vec<i64> = event
+                .extra_string_1
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_default();
+            if let Some(site_member_user_ids) = filter_site_relevant_shared_ip_alert(
+                user_id,
+                &other_user_ids,
+                &member_ids,
+            ) {
+                let total_account_count = event
+                    .extra_id_2
+                    .and_then(|v| u64::try_from(v).ok())
+                    .unwrap_or((other_user_ids.len() + 1) as u64);
+                results.push(SiteSharedIpAlertView {
+                    event_id: event.event_id,
+                    created_at: event.created_at,
+                    review_item_id: event.extra_id_1,
+                    user_id,
+                    other_user_ids,
+                    total_account_count,
+                    site_member_user_ids,
+                });
+                if results.len() as u64 >= limit {
+                    break;
+                }
+            }
+        }
+
+        Ok(results)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn collect_shared_ip_peers_deduplicates_sorts_and_excludes_self() {
+        let peers = collect_shared_ip_peers(42, [10, 42, 3, 10, 7, 42]);
+        assert_eq!(peers, vec![3, 7, 10]);
+    }
+
+    #[test]
+    fn collect_shared_ip_peers_empty_when_only_self() {
+        let peers = collect_shared_ip_peers(42, [42]);
+        assert!(peers.is_empty());
+    }
+
+    #[test]
+    fn filter_site_relevant_shared_ip_alert_matches_site_members() {
+        let site_members = BTreeSet::from([7, 99]);
+        assert_eq!(
+            filter_site_relevant_shared_ip_alert(42, &[3, 7, 10], &site_members),
+            Some(vec![7]),
+        );
+        assert_eq!(
+            filter_site_relevant_shared_ip_alert(99, &[3, 7], &site_members),
+            Some(vec![7, 99]),
+        );
+        assert_eq!(
+            filter_site_relevant_shared_ip_alert(42, &[3, 10], &site_members),
+            None,
+        );
+    }
+
+    #[test]
+    fn shared_ip_dedupe_key_is_64_hex_chars_and_deterministic() {
+        let ip = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 5));
+        let key1 = shared_ip_dedupe_key(ip);
+        let key2 = shared_ip_dedupe_key(ip);
+        assert_eq!(key1, key2);
+        assert_eq!(key1.len(), 64);
+        assert!(key1.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+}

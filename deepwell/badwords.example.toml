@@ -1,0 +1,21 @@
+# Example tiered badword / slur detection list for Deepwell (`filter_import_badwords`).
+# Severity "flag" allows the action and opens a moderation review item with the reason.
+# Severity "block" prevents the action and reports the reason to the user.
+
+[[entries]]
+text = "example-flagged-term"
+severity = "flag"
+reason = "Flagged for moderator review"
+affects_user = true
+affects_page = true
+affects_forum = true
+affects_message = true
+
+[[entries]]
+text = "example-blocked-slur"
+severity = "block"
+reason = "Disallowed language"
+affects_user = true
+affects_page = true
+affects_forum = true
+affects_message = true

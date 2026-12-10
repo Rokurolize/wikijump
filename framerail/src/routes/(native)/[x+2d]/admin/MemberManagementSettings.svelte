@@ -242,35 +242,44 @@
                   {#if assignableRoles.length === 0}
                     {label("admin-members.no-assignable-roles")}
                   {:else}
-                    <form class="member-roles-form" action="?/memberRoles" method="POST">
-                      <input name="siteId" type="hidden" value={data.site.site_id} />
-                      <input name="userId" type="hidden" value={member.user_id} />
-                      <span class="member-role-options">
-                        {#each assignableRoles as role (role.role_id)}
-                          <label class="checkbox-label">
-                            <input
-                              type="checkbox"
-                              name="roleIds"
-                              value={role.role_id}
-                              checked={member.roles.some(
-                                (memberRole) => memberRole.role_id === role.role_id
-                              )}
-                            />
-                            <span class="member-role-checkbox-text">
-                              {role.name}
-                              {#if isStaffRole(role.name)}
-                                <span class="member-role-designation-label">
-                                  {label("admin-members.staff-designation")}
-                                </span>
-                              {/if}
-                            </span>
-                          </label>
-                        {/each}
-                      </span>
-                      <button class="btn btn-primary btn-small" type="submit">
-                        {label("admin-members.save-roles")}
-                      </button>
-                    </form>
+                    <details class="member-promotion-menu">
+                      <summary class="member-menu-summary member-promotion-summary">
+                        Promotion &amp; roles
+                      </summary>
+                      <form
+                        class="member-roles-form"
+                        action="?/memberRoles"
+                        method="POST"
+                      >
+                        <input name="siteId" type="hidden" value={data.site.site_id} />
+                        <input name="userId" type="hidden" value={member.user_id} />
+                        <span class="member-role-options">
+                          {#each assignableRoles as role (role.role_id)}
+                            <label class="checkbox-label">
+                              <input
+                                type="checkbox"
+                                name="roleIds"
+                                value={role.role_id}
+                                checked={member.roles.some(
+                                  (memberRole) => memberRole.role_id === role.role_id
+                                )}
+                              />
+                              <span class="member-role-checkbox-text">
+                                {role.name}
+                                {#if isStaffRole(role.name)}
+                                  <span class="member-role-designation-label">
+                                    {label("admin-members.staff-designation")}
+                                  </span>
+                                {/if}
+                              </span>
+                            </label>
+                          {/each}
+                        </span>
+                        <button class="btn btn-primary btn-small" type="submit">
+                          {label("admin-members.save-roles")}
+                        </button>
+                      </form>
+                    </details>
                     {#if member.roles.some((role) => role.expires_at !== null)}
                       <div class="member-role-expiry">
                         {#each member.roles.filter((role) => role.expires_at !== null) as role (role.role_id)}
@@ -285,30 +294,79 @@
                   {/if}
                 </td>
                 <td>
-                  <form class="member-remove-form" action="?/memberRemove" method="POST">
-                    <input name="siteId" type="hidden" value={data.site.site_id} />
-                    <input name="userId" type="hidden" value={member.user_id} />
-                    <label
-                      class="control-label"
-                      for="member-remove-reason-{member.user_id}"
-                    >
-                      {label("admin-members.remove-reason")}
-                    </label>
-                    <input
-                      id="member-remove-reason-{member.user_id}"
-                      class="text"
-                      name="reason"
-                      type="text"
-                      maxlength="200"
-                      required
-                    />
-                    <button class="btn btn-danger btn-small" type="submit">
-                      {label("admin-members.remove-member")}
-                    </button>
-                  </form>
-                  <a class="member-ban-link" href="#wikidot-blocks-settings">
-                    Manage ban
-                  </a>
+                  <details class="member-discipline-menu">
+                    <summary class="member-menu-summary member-discipline-summary">
+                      Disciplinary actions
+                    </summary>
+                    <div class="member-discipline-panel">
+                      <form
+                        class="member-remove-form"
+                        action="?/memberRemove"
+                        method="POST"
+                      >
+                        <input name="siteId" type="hidden" value={data.site.site_id} />
+                        <input name="userId" type="hidden" value={member.user_id} />
+                        <label
+                          class="control-label"
+                          for="member-remove-reason-{member.user_id}"
+                        >
+                          {label("admin-members.remove-reason")}
+                        </label>
+                        <input
+                          id="member-remove-reason-{member.user_id}"
+                          class="text"
+                          name="reason"
+                          type="text"
+                          maxlength="200"
+                          required
+                        />
+                        <button class="btn btn-warning btn-small" type="submit">
+                          {label("admin-members.remove-member")}
+                        </button>
+                      </form>
+                      <form
+                        class="member-ban-form"
+                        action="?/memberRemoveAndBan"
+                        method="POST"
+                      >
+                        <input name="siteId" type="hidden" value={data.site.site_id} />
+                        <input name="userId" type="hidden" value={member.user_id} />
+                        <label
+                          class="control-label"
+                          for="member-ban-reason-{member.user_id}"
+                        >
+                          Ban reason
+                        </label>
+                        <input
+                          id="member-ban-reason-{member.user_id}"
+                          class="text"
+                          name="publicReason"
+                          type="text"
+                          maxlength="200"
+                          required
+                        />
+                        <label
+                          class="control-label"
+                          for="member-ban-private-reason-{member.user_id}"
+                        >
+                          Private staff note (optional)
+                        </label>
+                        <input
+                          id="member-ban-private-reason-{member.user_id}"
+                          class="text"
+                          name="privateReason"
+                          type="text"
+                          maxlength="500"
+                        />
+                        <button class="btn btn-danger btn-small" type="submit">
+                          Remove &amp; ban
+                        </button>
+                      </form>
+                      <a class="member-ban-link" href="#wikidot-blocks-settings">
+                        Manage ban
+                      </a>
+                    </div>
+                  </details>
                 </td>
               </tr>
             {/each}
@@ -413,11 +471,44 @@
   }
 
   .member-roles-form,
-  .member-remove-form {
+  .member-remove-form,
+  .member-ban-form {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
     align-items: flex-start;
+  }
+
+  .member-promotion-menu,
+  .member-discipline-menu {
+    padding: 0.35rem 0.5rem;
+    border-radius: 0.25rem;
+  }
+
+  .member-promotion-menu {
+    background: #f5f8ff;
+    border: 1px solid #bfd1ee;
+  }
+
+  .member-discipline-menu {
+    background: #fff7f7;
+    border: 1px solid #e6b8b8;
+  }
+
+  .member-menu-summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .member-discipline-summary {
+    color: #8b1e1e;
+  }
+
+  .member-discipline-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
   }
 
   .member-role-options {

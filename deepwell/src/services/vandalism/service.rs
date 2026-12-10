@@ -1,3 +1,4 @@
+use super::actions::VandalismActionService;
 use super::config::VandalismConfigService;
 use super::structs::{ScorePageEdit, VandalismScoreView};
 use crate::constants::ADMIN_USER_ID;
@@ -93,9 +94,16 @@ impl VandalismScoringService {
         })?;
 
         if flagged {
-            ModerationReviewService::commit_vandalism_score(
+            let review_item_id = ModerationReviewService::commit_vandalism_score(
                 ctx,
                 &model,
+                input.ip_address,
+            )
+            .await?;
+            VandalismActionService::execute_for_flagged_score(
+                ctx,
+                &model,
+                review_item_id,
                 input.ip_address,
             )
             .await?;

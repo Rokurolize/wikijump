@@ -51,3 +51,25 @@ export function summarizeMemberRoles(
     unassignedCount
   }
 }
+
+export interface MemberRemoveAndBanInput {
+  userId: number
+  publicReason: string
+  privateReason: string
+}
+
+export function validateMemberRemoveAndBanInput(
+  input: MemberRemoveAndBanInput
+): string | null {
+  if (!Number.isSafeInteger(input.userId) || input.userId === 0) {
+    return "Invalid member target."
+  }
+  const trimmedPublic = input.publicReason.trim()
+  if (trimmedPublic.length === 0 || trimmedPublic.length > 200) {
+    return "Ban reason is required and must be 200 characters or fewer."
+  }
+  if (input.privateReason.trim().length > 500) {
+    return "Private ban note must be 500 characters or fewer."
+  }
+  return null
+}

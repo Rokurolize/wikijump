@@ -119,3 +119,34 @@ pub async fn audit_monitor_delete(
     let input: AuditMonitorDeleteInput = parse!(params, BadRequest);
     audit::delete_audit_monitor(ctx, input.monitor_id, input.ip_address).await
 }
+
+#[derive(Deserialize, Debug, Clone)]
+struct SiteSharedIpAlertsInput {
+    site_id: i64,
+    limit: Option<u64>,
+}
+
+pub async fn site_shared_ip_alerts(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<crate::services::SiteSharedIpAlertView>> {
+    let input: SiteSharedIpAlertsInput = parse!(params, BadRequest);
+    crate::services::MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        None,
+        crate::types::Permission {
+            resource_type: crate::types::Resource::Site,
+            resource_category: None,
+            action: crate::types::Action::Edit,
+        },
+        "view site shared-IP registration alerts",
+    )
+    .await?;
+    crate::services::SharedIpRegistrationService::list_for_site(
+        ctx,
+        input.site_id,
+        input.limit,
+    )
+    .await
+}

@@ -226,6 +226,23 @@ pub async fn filter_create(
     Ok(filter.into())
 }
 
+#[derive(Deserialize, Debug, Clone)]
+struct FilterImportBadwordsInput {
+    site_id: Option<i64>,
+    toml_content: String,
+}
+
+pub async fn filter_import_badwords(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::filter::BadwordsSyncSummary> {
+    let input: FilterImportBadwordsInput = parse!(params, Filter);
+    MutationAuthorization::require_platform_staff(ctx, "import badwords filter list")?;
+    let entries = crate::services::filter::parse_badwords_toml(&input.toml_content)?;
+    crate::services::filter::BadwordsService::sync_entries(ctx, input.site_id, entries)
+        .await
+}
+
 pub async fn filter_update(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
