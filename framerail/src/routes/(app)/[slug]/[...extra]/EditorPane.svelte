@@ -309,8 +309,6 @@
   let saveInFlight = $state(false)
   let saveCancelNotice = $state<string | null>(null)
 
-  const insecureHttpAssets = $derived(findInsecureHttpAssetUrls($form.wikitext ?? ""))
-
   function cancelInFlightSave() {
     if (!saveController.cancel()) return
     saveInFlight = false
@@ -465,6 +463,8 @@
       }
     }
   )
+
+  const insecureHttpAssets = $derived(findInsecureHttpAssetUrls($form.wikitext ?? ""))
 
   const { submit: submitParentForm, enhance: parentEnhance } = superForm(
     untrack(() => data.forms.pageParentForm),

@@ -16,7 +16,7 @@ export const GET: RequestHandler = async ({ params, request, cookies }) => {
   try {
     const preview = await pagePreviewHtmlView(siteId, slug, {
       siteId,
-      page: { slug },
+      page: slug,
       sessionToken
     })
     return new Response(preview.preview_html, {

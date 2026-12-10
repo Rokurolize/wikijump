@@ -836,7 +836,9 @@
       <div class="wj-component-deprecation-notices" role="alert">
         {#each data.component_deprecations as notice (notice.component_page_id)}
           <div class="wj-component-deprecation-banner">
-            <a href={`/${notice.component_slug}`}>{notice.component_slug}</a>:
+            <a href={resolveWikidotPageRoute(notice.component_slug)}>
+              {notice.component_slug}
+            </a>:
             {notice.banner_text}
           </div>
         {/each}
@@ -1290,7 +1292,9 @@
       <div class="wj-component-deprecation-notices" role="alert">
         {#each data.component_deprecations as notice (notice.component_page_id)}
           <div class="wj-component-deprecation-banner">
-            <a href={`/${notice.component_slug}`}>{notice.component_slug}</a>:
+            <a href={resolveWikidotPageRoute(notice.component_slug)}>
+              {notice.component_slug}
+            </a>:
             {notice.banner_text}
           </div>
         {/each}

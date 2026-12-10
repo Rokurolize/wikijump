@@ -122,7 +122,7 @@ test("#4542: #side-bar mounts wikidotFoldableLists without nesting under #page-c
   const source = await readSource("../src/lib/sigma-esque/wikidot.svelte")
   assert.match(source, /import \{ wikidotFoldableLists \}/u)
   assert.match(
-    /<div id="side-bar"[^>]*>/u.exec(source)?.[0] ?? "",
+    /<div\s+id="side-bar"[^>]*>/u.exec(source)?.[0] ?? "",
     /use:wikidotFoldableLists/u
   )
   assert.doesNotMatch(
