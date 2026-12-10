@@ -463,7 +463,7 @@ impl UserService {
                 if password.is_empty() {
                     str!(DISABLED_PASSWORD_HASH)
                 } else {
-                    PasswordService::new_account_hash(&password)
+                    PasswordService::new_account_hash_with_config(ctx.config(), &password)
                         .await
                         .or_raise(make_error)?
                 }
@@ -1344,7 +1344,10 @@ impl UserService {
         if let Maybe::Set(password) = input.password {
             let password_hash = match user.user_type {
                 UserType::Regular if password.is_empty() => str!(DISABLED_PASSWORD_HASH),
-                UserType::Regular => PasswordService::new_account_hash(&password).await?,
+                UserType::Regular => {
+                    PasswordService::new_account_hash_with_config(ctx.config(), &password)
+                        .await?
+                }
                 _ => PasswordService::new_hash_async(password.clone()).await?,
             };
             model.password = Set(password_hash);
@@ -1489,7 +1492,10 @@ impl UserService {
         new_password: String,
         ip_address: IpAddr,
     ) -> Result<PasswordChangeOutcome> {
-        PasswordService::validate_account_password(&new_password)?;
+        PasswordService::validate_account_password_with_config(
+            ctx.config(),
+            &new_password,
+        )?;
 
         let user = Self::get_real_for_update(ctx, Reference::Id(user_id))
             .await

@@ -127,6 +127,11 @@ pub async fn verify_fixture_user_email(runner: &TestRunner, user_id: i64) -> Res
 }
 
 #[allow(dead_code)]
+pub fn generate_test_password() -> String {
+    cuid2::cuid()
+}
+
+#[allow(dead_code)]
 pub async fn create_verified_user(
     ctx: &ServiceContext<'_>,
     input: CreateUser,

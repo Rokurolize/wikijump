@@ -352,7 +352,7 @@ pub async fn password_reset_complete(
         .into());
     }
 
-    PasswordService::new_account_hash(&new_password).await?;
+    PasswordService::new_account_hash_with_config(ctx.config(), &new_password).await?;
     UserService::update(
         ctx,
         Reference::Id(redeemed.user_id),
