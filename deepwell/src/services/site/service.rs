@@ -401,6 +401,9 @@ impl SiteService {
             max_image_height: Set(None),
             forum_summary_wrap_length: Set(None),
             forum_post_wrap_length: Set(None),
+            hide_score_before_vote: Set(false),
+            self_vote_blocked_values: Set(Vec::new()),
+            editor_layout: Set(None),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -1026,6 +1029,26 @@ impl SiteService {
                     Maybe::Set(site.forum_post_wrap_length);
                 changed_fields.forum_post_wrap_length = Maybe::Set(validated);
             }
+            if let Maybe::Set(value) = input.hide_score_before_vote {
+                previous_fields.hide_score_before_vote =
+                    Maybe::Set(site.hide_score_before_vote);
+                changed_fields.hide_score_before_vote = Maybe::Set(value);
+            }
+            if let Maybe::Set(value) = &input.self_vote_blocked_values {
+                let validated =
+                    crate::services::vote::validate_self_vote_blocked_values(value)?;
+                previous_fields.self_vote_blocked_values =
+                    Maybe::Set(site.self_vote_blocked_values.clone());
+                changed_fields.self_vote_blocked_values = Maybe::Set(validated);
+            }
+            if let Maybe::Set(value) = &input.editor_layout {
+                if let Some(config) = value {
+                    config.validate()?;
+                }
+                previous_fields.editor_layout_configured =
+                    Maybe::Set(site.editor_layout.is_some());
+                changed_fields.editor_layout_configured = Maybe::Set(value.is_some());
+            }
 
             if let Maybe::Set(value) = input.mailto_enabled {
                 previous_fields.mailto_enabled = Maybe::Set(site.mailto_enabled);
@@ -1360,6 +1383,22 @@ impl SiteService {
                     forum_post_wrap_length,
                 )?;
             model.forum_post_wrap_length = Set(validated);
+        }
+        if let Maybe::Set(hide_score_before_vote) = input.hide_score_before_vote {
+            model.hide_score_before_vote = Set(hide_score_before_vote);
+        }
+        if let Maybe::Set(self_vote_blocked_values) = input.self_vote_blocked_values {
+            let validated = crate::services::vote::validate_self_vote_blocked_values(
+                &self_vote_blocked_values,
+            )?;
+            model.self_vote_blocked_values = Set(validated);
+        }
+        if let Maybe::Set(editor_layout) = input.editor_layout {
+            let stored = match editor_layout {
+                Some(config) => Some(config.to_json()?),
+                None => None,
+            };
+            model.editor_layout = Set(stored);
         }
 
         if let Maybe::Set(mailto_enabled) = input.mailto_enabled {

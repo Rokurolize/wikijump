@@ -1,0 +1,2 @@
+ALTER TABLE site
+    ADD COLUMN editor_layout JSONB DEFAULT NULL;

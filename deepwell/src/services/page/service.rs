@@ -800,6 +800,7 @@ WHERE page.site_id = $1
             },
         };
 
+        let edited_page_title = last_revision.title.clone();
         let persisted_revision =
             PageRevisionService::create(ctx, id, revision_input, last_revision)
                 .await
@@ -901,6 +902,19 @@ WHERE page.site_id = $1
         if let Some(rev_id) = revision_id {
             PageLockService::consume_release_for_edit(
                 ctx, site_id, page_id, user_id, rev_id, ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+            crate::services::notification::NotificationService::notify_page_watchers(
+                ctx,
+                crate::services::notification::NotifyPageWatchers {
+                    site_id,
+                    page_id,
+                    page_slug: &page.slug,
+                    page_title: &edited_page_title,
+                    actor_user_id: user_id,
+                    event: crate::services::notification::PageWatchEventKind::Edited,
+                },
             )
             .await
             .or_raise(make_error)?;
@@ -1146,6 +1160,7 @@ WHERE page.site_id = $1
             body: revision_body,
         };
 
+        let watched_page_title = last_revision.title.clone();
         let persisted_revision =
             PageRevisionService::create(ctx, id, revision_input, last_revision)
                 .await
@@ -1251,6 +1266,19 @@ WHERE page.site_id = $1
         if let Some(rev_id) = revision_id {
             PageLockService::consume_release_for_edit(
                 ctx, site_id, page_id, user_id, rev_id, ip_address,
+            )
+            .await
+            .or_raise(make_error)?;
+            crate::services::notification::NotificationService::notify_page_watchers(
+                ctx,
+                crate::services::notification::NotifyPageWatchers {
+                    site_id,
+                    page_id,
+                    page_slug: &page.slug,
+                    page_title: &watched_page_title,
+                    actor_user_id: user_id,
+                    event: crate::services::notification::PageWatchEventKind::Edited,
+                },
             )
             .await
             .or_raise(make_error)?;
@@ -1804,6 +1832,7 @@ WHERE page.site_id = $1
             },
         };
 
+        let moved_page_title = last_revision.title.clone();
         let persisted_revision =
             PageRevisionService::create(ctx, id, revision_input, last_revision)
                 .await
@@ -1873,6 +1902,22 @@ WHERE page.site_id = $1
                         revision_id,
                         old_slug: &old_slug,
                         new_slug: &new_slug,
+                    },
+                )
+                .await
+                .or_raise(make_error)?;
+
+                crate::services::notification::NotificationService::notify_page_watchers(
+                    ctx,
+                    crate::services::notification::NotifyPageWatchers {
+                        site_id,
+                        page_id,
+                        page_slug: &new_slug,
+                        page_title: &moved_page_title,
+                        actor_user_id: user_id,
+                        event: crate::services::notification::PageWatchEventKind::Moved {
+                            old_slug: &old_slug,
+                        },
                     },
                 )
                 .await
@@ -2066,6 +2111,20 @@ WHERE page.site_id = $1
         TextBlockService::delete_blocks(ctx, page_id)
             .await
             .or_raise(make_error)?;
+
+        crate::services::notification::NotificationService::notify_page_watchers(
+            ctx,
+            crate::services::notification::NotifyPageWatchers {
+                site_id,
+                page_id,
+                page_slug: &page.slug,
+                page_title: &pre_deletion_title,
+                actor_user_id: user_id,
+                event: crate::services::notification::PageWatchEventKind::Deleted,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
 
         let mut delete_output: DeletePageOutput = (output, page_id).into();
         if let Some(message_text) = validated_deletion_message

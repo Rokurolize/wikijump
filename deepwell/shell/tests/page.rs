@@ -11976,16 +11976,16 @@ async fn saved_rate_sidecar_binds_exact_revision_and_mutates_idempotently() {
     };
 
     let first = run_endpoint!(runner, wikidot_legacy_rate, activate(&actions[0]));
-    assert_eq!(first.score, ScoreValue::Integer(1));
+    assert_eq!(first.score, Some(ScoreValue::Integer(1)));
     let repeated = run_endpoint!(runner, wikidot_legacy_rate, activate(&actions[0]));
-    assert_eq!(repeated.score, ScoreValue::Integer(1));
+    assert_eq!(repeated.score, Some(ScoreValue::Integer(1)));
     let changed = run_endpoint!(runner, wikidot_legacy_rate, activate(&actions[1]));
-    assert_eq!(changed.score, ScoreValue::Integer(-1));
+    assert_eq!(changed.score, Some(ScoreValue::Integer(-1)));
     let canceled = run_endpoint!(runner, wikidot_legacy_rate, activate(&actions[2]));
-    assert_eq!(canceled.score, ScoreValue::Integer(0));
+    assert_eq!(canceled.score, Some(ScoreValue::Integer(0)));
     let repeated_cancel =
         run_endpoint!(runner, wikidot_legacy_rate, activate(&actions[2]));
-    assert_eq!(repeated_cancel.score, ScoreValue::Integer(0));
+    assert_eq!(repeated_cancel.score, Some(ScoreValue::Integer(0)));
 
     let forged = run_endpoint_err!(
         runner,
@@ -12056,7 +12056,7 @@ async fn saved_rate_sidecar_binds_exact_revision_and_mutates_idempotently() {
     .await
     .expect("Rate policy fixture actor should become a member");
     let member = run_endpoint!(runner, wikidot_legacy_rate, activate(&actions[0]));
-    assert_eq!(member.score, ScoreValue::Integer(1));
+    assert_eq!(member.score, Some(ScoreValue::Integer(1)));
 
     set_page_rating_policy(&runner, page.page_category_id, true, "registered").await;
     set_mutation_request_context(
@@ -21424,7 +21424,7 @@ async fn page_get_score_requires_view_permission_and_site_ownership() {
         page_get_score,
         json!({"site_id": site_id, "page": page.page_id}),
     );
-    assert_eq!(score.score, QueryScoreValue::Integer(3));
+    assert_eq!(score.score, Some(QueryScoreValue::Integer(3)));
 }
 
 #[tokio::test]

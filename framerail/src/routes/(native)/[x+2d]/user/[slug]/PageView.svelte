@@ -61,6 +61,17 @@
     </h1>
   {/if}
 
+  {#if data.user && "is_platform_banned" in data.user && data.user.is_platform_banned}
+    <div class="user-platform-banned-banner" role="status">
+      <strong>Account banned</strong>
+      {#if data.user.platform_ban_reason}
+        <span class="user-platform-banned-reason">
+          — {data.user.platform_ban_reason}
+        </span>
+      {/if}
+    </div>
+  {/if}
+
   {#if userData?.realName}
     <div class="user-attribute real-name">
       <span class="user-attribute-label">

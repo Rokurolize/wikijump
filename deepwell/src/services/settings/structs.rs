@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::editor_layout::EditorLayoutConfig;
 use crate::error::prelude::{Error, ErrorType, Result};
 use crate::types::{AccessPolicy, Maybe};
 use sha2::{Digest, Sha256};
@@ -211,6 +212,12 @@ pub struct SiteSettings {
     pub max_image_height: Option<i32>,
     pub forum_summary_wrap_length: Option<i32>,
     pub forum_post_wrap_length: Option<i32>,
+    #[serde(default)]
+    pub hide_score_before_vote: bool,
+    #[serde(default)]
+    pub self_vote_blocked_values: Vec<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_layout: Option<EditorLayoutConfig>,
 }
 
 const fn default_true() -> bool {
@@ -257,6 +264,9 @@ impl Default for SiteSettings {
             max_image_height: None,
             forum_summary_wrap_length: None,
             forum_post_wrap_length: None,
+            hide_score_before_vote: false,
+            self_vote_blocked_values: Vec::new(),
+            editor_layout: None,
         }
     }
 }
@@ -465,7 +475,7 @@ impl PageRatingType {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PageRatingSettings {
     pub enabled: bool,
     pub permission: PageRatingPermission,
@@ -483,6 +493,10 @@ pub struct PageRatingSettings {
     pub nice_score_easter_egg: bool,
     #[serde(default)]
     pub rating_hide_duration_seconds: Option<i64>,
+    #[serde(default)]
+    pub hide_score_before_vote: bool,
+    #[serde(default)]
+    pub self_vote_blocked_values: Vec<i16>,
 }
 
 impl Default for PageRatingSettings {
@@ -498,6 +512,8 @@ impl Default for PageRatingSettings {
             exclude_departed_user_votes: false,
             nice_score_easter_egg: false,
             rating_hide_duration_seconds: None,
+            hide_score_before_vote: false,
+            self_vote_blocked_values: Vec::new(),
         }
     }
 }
@@ -595,6 +611,9 @@ mod tests {
                 max_image_height: None,
                 forum_summary_wrap_length: None,
                 forum_post_wrap_length: None,
+                hide_score_before_vote: false,
+                self_vote_blocked_values: Vec::new(),
+                editor_layout: None,
             }
         );
     }

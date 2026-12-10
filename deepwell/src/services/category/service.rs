@@ -374,6 +374,14 @@ impl CategoryService {
                 Maybe::Set(_) => Maybe::Set(category.rating_hide_duration_seconds),
                 Maybe::Unset => Maybe::Unset,
             },
+            hide_score_before_vote: match &input.hide_score_before_vote {
+                Maybe::Set(_) => Maybe::Set(category.hide_score_before_vote),
+                Maybe::Unset => Maybe::Unset,
+            },
+            self_vote_blocked_values: match &input.self_vote_blocked_values {
+                Maybe::Set(_) => Maybe::Set(category.self_vote_blocked_values.clone()),
+                Maybe::Unset => Maybe::Unset,
+            },
             per_page_discussion: match &input.per_page_discussion {
                 Maybe::Set(_) => Maybe::Set(category.per_page_discussion),
                 Maybe::Unset => Maybe::Unset,
@@ -436,6 +444,14 @@ impl CategoryService {
                 Maybe::Unset => Maybe::Unset,
             },
             rating_hide_duration_seconds: input.rating_hide_duration_seconds.clone(),
+            hide_score_before_vote: input.hide_score_before_vote.clone(),
+            self_vote_blocked_values: match &input.self_vote_blocked_values {
+                Maybe::Set(Some(values)) => Maybe::Set(Some(
+                    crate::services::vote::validate_self_vote_blocked_values(values)?,
+                )),
+                Maybe::Set(None) => Maybe::Set(None),
+                Maybe::Unset => Maybe::Unset,
+            },
             per_page_discussion: input.per_page_discussion.clone(),
             theme_kind: theme_storage
                 .as_ref()
@@ -501,6 +517,18 @@ impl CategoryService {
             input.rating_hide_duration_seconds
         {
             model.rating_hide_duration_seconds = Set(rating_hide_duration_seconds);
+        }
+        if let Maybe::Set(hide_score_before_vote) = input.hide_score_before_vote {
+            model.hide_score_before_vote = Set(hide_score_before_vote);
+        }
+        if let Maybe::Set(self_vote_blocked_values) = input.self_vote_blocked_values {
+            let validated = match self_vote_blocked_values {
+                Some(values) => Some(
+                    crate::services::vote::validate_self_vote_blocked_values(&values)?,
+                ),
+                None => None,
+            };
+            model.self_vote_blocked_values = Set(validated);
         }
         if let Maybe::Set(per_page_discussion) = input.per_page_discussion {
             model.per_page_discussion = Set(per_page_discussion);

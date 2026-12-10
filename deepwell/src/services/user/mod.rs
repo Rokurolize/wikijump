@@ -34,7 +34,8 @@ pub(crate) use self::service::nfkc_email_eq;
 pub use self::structs::{
     ActivateUserFromWikidot, AdminResetPasswordOutcome, CreateUser, CreateUserOutput,
     DeleteUser, GetUser, GetUserOutput, MessageEmailForwarding, PasswordChangeOutcome,
-    UpdateUser, UpdateUserBody, User, UserOutput, UserStub, WikijumpUserOutput,
+    SetPlatformBan, UpdateUser, UpdateUserBody, User, UserOutput, UserStub,
+    WikijumpUserOutput, user_account_status_label,
 };
 pub use self::username_history::{
     UsernameChangeRecord, UsernameHistoryService, UsernameResolution,

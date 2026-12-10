@@ -318,6 +318,16 @@ pub struct WikijumpUserOutput {
     pub revision: i64,
     #[serde(with = "time::serde::rfc3339::option")]
     pub deleted_at: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub is_platform_banned: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub platform_banned_at: Option<OffsetDateTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform_ban_reason: Option<String>,
     pub name: String,
     pub slug: String,
     pub name_changes_left: i16,
@@ -378,6 +388,9 @@ impl WikijumpUserOutput {
             updated_at: user.updated_at,
             revision: user.revision,
             deleted_at: user.deleted_at,
+            is_platform_banned: user.platform_banned_at.is_some(),
+            platform_banned_at: user.platform_banned_at,
+            platform_ban_reason: user.platform_ban_reason,
             name: user.name,
             slug: user.slug,
             name_changes_left: user.name_changes_left,
@@ -555,6 +568,29 @@ pub struct DeleteUser<'a> {
     pub ip_address: IpAddr,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+pub struct SetPlatformBan {
+    pub user_id: i64,
+    pub actor_user_id: i64,
+    pub banned: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub ip_address: IpAddr,
+}
+
+pub fn user_account_status_label(
+    deleted_at: Option<OffsetDateTime>,
+    platform_banned_at: Option<OffsetDateTime>,
+) -> &'static str {
+    if platform_banned_at.is_some() {
+        "banned"
+    } else if deleted_at.is_some() {
+        "deleted"
+    } else {
+        "active"
+    }
+}
+
 #[test]
 fn delete_user_requires_request_ip() {
     let error = serde_json::from_str::<DeleteUser<'_>>(r#"{"user": 123}"#)
@@ -576,6 +612,9 @@ fn output_test_user() -> WikijumpUserModel {
         updated_at: None,
         revision: 0,
         deleted_at: None,
+        platform_banned_at: None,
+        platform_ban_reason: None,
+        platform_banned_by: None,
         name: str!("Output Test"),
         slug: str!("output-test"),
         name_changes_left: 3,
@@ -919,6 +958,9 @@ fn user_serialization() {
             updated_at: Some(datetime!(2026-01-01 00:00:00 UTC)),
             revision: 0,
             deleted_at: None,
+            platform_banned_at: None,
+            platform_ban_reason: None,
+            platform_banned_by: None,
             name: str!("Administrator"),
             slug: str!("administrator"),
             name_changes_left: 5,
@@ -963,6 +1005,9 @@ fn user_serialization() {
   "updated_at": "2026-01-01T00:00:00Z",
   "revision": 0,
   "deleted_at": null,
+  "platform_banned_at": null,
+  "platform_ban_reason": null,
+  "platform_banned_by": null,
   "name": "Administrator",
   "slug": "administrator",
   "name_changes_left": 5,
@@ -1010,6 +1055,9 @@ fn user_serialization() {
             updated_at: Some(datetime!(2026-02-03 04:07:55 UTC)),
             revision: 0,
             deleted_at: None,
+            platform_banned_at: None,
+            platform_ban_reason: None,
+            platform_banned_by: None,
             name: str!("site:scp-wiki"),
             slug: str!("site:scp-wiki"),
             name_changes_left: 0,
@@ -1054,6 +1102,9 @@ fn user_serialization() {
   "updated_at": "2026-02-03T04:07:55Z",
   "revision": 0,
   "deleted_at": null,
+  "platform_banned_at": null,
+  "platform_ban_reason": null,
+  "platform_banned_by": null,
   "name": "site:scp-wiki",
   "slug": "site:scp-wiki",
   "name_changes_left": 0,
@@ -1101,6 +1152,9 @@ fn user_serialization() {
             updated_at: Some(datetime!(2026-01-01 00:00:00 UTC)),
             revision: 0,
             deleted_at: Some(datetime!(2026-05-05 05:05:05 UTC)),
+            platform_banned_at: None,
+            platform_ban_reason: None,
+            platform_banned_by: None,
             name: str!("Some bot someone made"),
             slug: str!("some-bot-someone-made"),
             name_changes_left: 2,
@@ -1150,6 +1204,9 @@ fn user_serialization() {
   "updated_at": "2026-01-01T00:00:00Z",
   "revision": 0,
   "deleted_at": "2026-05-05T05:05:05Z",
+  "platform_banned_at": null,
+  "platform_ban_reason": null,
+  "platform_banned_by": null,
   "name": "Some bot someone made",
   "slug": "some-bot-someone-made",
   "name_changes_left": 2,

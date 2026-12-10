@@ -3391,7 +3391,7 @@ async fn imported_rating_baseline_adds_only_local_votes() {
     );
     assert_eq!(
         baseline.score,
-        deepwell::services::score::ScoreValue::Integer(10634)
+        Some(deepwell::services::score::ScoreValue::Integer(10634))
     );
 
     let vote = run_endpoint!(
@@ -3413,7 +3413,7 @@ async fn imported_rating_baseline_adds_only_local_votes() {
     );
     assert_eq!(
         score.score,
-        deepwell::services::score::ScoreValue::Integer(10635)
+        Some(deepwell::services::score::ScoreValue::Integer(10635))
     );
 }
 

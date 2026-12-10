@@ -32,6 +32,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub rating_type: Option<String>,
     pub rating_hide_duration_seconds: Option<i64>,
+    pub hide_score_before_vote: Option<bool>,
+    pub self_vote_blocked_values: Option<Vec<i16>>,
     pub per_page_discussion: Option<bool>,
     pub settings_revision: i64,
     #[sea_orm(column_type = "Text")]

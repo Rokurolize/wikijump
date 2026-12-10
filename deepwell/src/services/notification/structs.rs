@@ -19,6 +19,10 @@ pub enum NotificationKind {
     SiteInvitation,
     SiteApplication,
     TranslationSourceChanged,
+    PageWatchEdit,
+    PageWatchMove,
+    PageWatchDelete,
+    PageWatchDiscussion,
     System,
 }
 
@@ -31,6 +35,10 @@ impl NotificationKind {
             Self::SiteInvitation => "site_invitation",
             Self::SiteApplication => "site_application",
             Self::TranslationSourceChanged => "translation_source_changed",
+            Self::PageWatchEdit => "page_watch_edit",
+            Self::PageWatchMove => "page_watch_move",
+            Self::PageWatchDelete => "page_watch_delete",
+            Self::PageWatchDiscussion => "page_watch_discussion",
             Self::System => "system",
         }
     }
@@ -40,9 +48,13 @@ impl NotificationKind {
             Self::PrivateMessage => NotificationCategory::PrivateMessage,
             Self::SiteApplication => NotificationCategory::SiteApplication,
             Self::ForumReply | Self::ForumMention => NotificationCategory::Forum,
-            Self::SiteInvitation | Self::TranslationSourceChanged | Self::System => {
-                NotificationCategory::System
-            }
+            Self::SiteInvitation
+            | Self::TranslationSourceChanged
+            | Self::PageWatchEdit
+            | Self::PageWatchMove
+            | Self::PageWatchDelete
+            | Self::PageWatchDiscussion
+            | Self::System => NotificationCategory::System,
         }
     }
 
@@ -83,6 +95,29 @@ pub struct NotifyForumReply<'a> {
     pub forum_post_id: i64,
     pub thread_title: &'a str,
     pub post_title: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageWatchEventKind<'a> {
+    Edited,
+    Moved {
+        old_slug: &'a str,
+    },
+    Deleted,
+    DiscussionPost {
+        forum_thread_id: i64,
+        forum_post_id: i64,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NotifyPageWatchers<'a> {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub page_slug: &'a str,
+    pub page_title: &'a str,
+    pub actor_user_id: i64,
+    pub event: PageWatchEventKind<'a>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

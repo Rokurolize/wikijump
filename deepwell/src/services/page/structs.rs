@@ -215,6 +215,8 @@ pub struct GetPageScoreOutput {
         with = "time::serde::rfc3339::option"
     )]
     pub score_hidden_until: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub hide_score_hint: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]

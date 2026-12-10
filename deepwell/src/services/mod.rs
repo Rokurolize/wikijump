@@ -103,6 +103,7 @@ pub mod pseudonym;
 pub mod public_cache;
 pub mod read_history;
 pub mod read_later;
+pub mod recommendation;
 pub mod registration_challenge;
 pub mod registration_spike;
 pub mod relation;
@@ -222,6 +223,7 @@ pub use self::pseudonym::PseudonymService;
 pub use self::public_cache::PublicContentCache;
 pub use self::read_history::ReadHistoryService;
 pub use self::read_later::ReadLaterService;
+pub use self::recommendation::RecommendationService;
 pub use self::registration_challenge::RegistrationChallengeService;
 pub use self::registration_spike::{
     RegistrationSpikeConfig, RegistrationSpikeEvaluation, RegistrationSpikeService,

@@ -2,7 +2,9 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  applyEditorSnippet,
   applyToolbarOperation,
+  resolveToolbarOperations,
   toolbarOperations,
   type ToolbarOperationId,
   type ToolbarOperationOptions
@@ -270,4 +272,48 @@ test("image insertion uses the prompted source and replaces any selection", () =
     applyToolbarOperation({ text: "", from: 0, to: 0 }, "image", { imageSource: "" }),
     null
   )
+})
+
+test("per-wiki editor layouts resolve presets and custom toolbar subsets", () => {
+  assert.deepEqual(
+    resolveToolbarOperations(null).map((op) => op.id),
+    toolbarOperations.map((op) => op.id)
+  )
+  assert.deepEqual(
+    resolveToolbarOperations({ preset: "minimal" }).map((op) => op.id),
+    ["bold", "italic", "link", "bullet-list", "numbered-list"]
+  )
+  assert.deepEqual(
+    resolveToolbarOperations({
+      preset: "standard",
+      toolbar_operations: ["code", "bold", "link"]
+    }).map((op) => op.id),
+    ["code", "bold", "link"]
+  )
+})
+
+test("custom editor snippets wrap selections or insert placeholders", () => {
+  const collapsible = {
+    id: "collapsible",
+    label: "Collapsible",
+    before: '[[collapsible show="+ Show" hide="- Hide"]]\n',
+    after: "\n[[/collapsible]]",
+    placeholder: "Hidden text"
+  }
+  const inserted = applyEditorSnippet({ text: "", from: 0, to: 0 }, collapsible)
+  assert.equal(
+    inserted.text,
+    '[[collapsible show="+ Show" hide="- Hide"]]\nHidden text\n[[/collapsible]]'
+  )
+  assert.equal(inserted.text.slice(inserted.from, inserted.to), "Hidden text")
+
+  const wrapped = applyEditorSnippet(
+    { text: "secret note", from: 0, to: 11 },
+    collapsible
+  )
+  assert.equal(
+    wrapped.text,
+    '[[collapsible show="+ Show" hide="- Hide"]]\nsecret note\n[[/collapsible]]'
+  )
+  assert.equal(wrapped.text.slice(wrapped.from, wrapped.to), "secret note")
 })

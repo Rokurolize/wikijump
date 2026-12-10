@@ -89,6 +89,9 @@ pub struct Model {
     pub max_image_height: Option<i32>,
     pub forum_summary_wrap_length: Option<i32>,
     pub forum_post_wrap_length: Option<i32>,
+    pub hide_score_before_vote: bool,
+    pub self_vote_blocked_values: Vec<i16>,
+    pub editor_layout: Option<Json>,
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,

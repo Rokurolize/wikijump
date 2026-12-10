@@ -479,6 +479,12 @@ impl SettingsTransferService {
             max_image_height: site.max_image_height,
             forum_summary_wrap_length: site.forum_summary_wrap_length,
             forum_post_wrap_length: site.forum_post_wrap_length,
+            hide_score_before_vote: site.hide_score_before_vote,
+            self_vote_blocked_values: site.self_vote_blocked_values.clone(),
+            editor_layout: site
+                .editor_layout
+                .as_ref()
+                .and_then(crate::services::settings::EditorLayoutConfig::from_json),
         }
     }
 
@@ -523,6 +529,8 @@ impl SettingsTransferService {
                     .as_deref()
                     .and_then(crate::services::settings::PageRatingType::from_storage),
                 rating_hide_duration_seconds: category.rating_hide_duration_seconds,
+                hide_score_before_vote: category.hide_score_before_vote,
+                self_vote_blocked_values: category.self_vote_blocked_values.clone(),
                 per_page_discussion: category.per_page_discussion,
                 theme,
                 autonumber_enabled: category.autonumber_enabled,
@@ -2476,6 +2484,11 @@ ON CONFLICT (site_id, email) DO UPDATE SET
             max_image_height: Maybe::Set(general.max_image_height),
             forum_summary_wrap_length: Maybe::Set(general.forum_summary_wrap_length),
             forum_post_wrap_length: Maybe::Set(general.forum_post_wrap_length),
+            hide_score_before_vote: Maybe::Set(general.hide_score_before_vote),
+            self_vote_blocked_values: Maybe::Set(
+                general.self_vote_blocked_values.clone(),
+            ),
+            editor_layout: Maybe::Set(general.editor_layout.clone()),
             ..Default::default()
         };
 
@@ -2590,6 +2603,10 @@ ON CONFLICT (site_id, email) DO UPDATE SET
                 rating_type: Maybe::Set(category_doc.rating_type),
                 rating_hide_duration_seconds: Maybe::Set(
                     category_doc.rating_hide_duration_seconds,
+                ),
+                hide_score_before_vote: Maybe::Set(category_doc.hide_score_before_vote),
+                self_vote_blocked_values: Maybe::Set(
+                    category_doc.self_vote_blocked_values.clone(),
                 ),
                 per_page_discussion: Maybe::Set(category_doc.per_page_discussion),
                 theme,

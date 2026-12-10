@@ -983,6 +983,11 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("content_rule_create", content_rule_create);
     register!("content_rule_delete", content_rule_delete);
     register!("content_rule_check", content_rule_check);
+    register!("page_recommendations_similar", page_recommendations_similar);
+    register!(
+        "page_recommendations_for_user",
+        page_recommendations_for_user
+    );
 
     // Site username rules
     register!("site_username_rule_list", site_username_rule_list);
@@ -1198,6 +1203,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("user_custodian_add", user_custodian_add);
     register!("user_custodian_remove", user_custodian_remove);
     register!("user_custodian_list", user_custodian_list);
+    register!("user_platform_ban_set", user_platform_ban_set);
     register!(
         "user_content_warning_tags_get",
         user_content_warning_tags_get

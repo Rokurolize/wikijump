@@ -19,17 +19,20 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::policy::is_self_vote_blocked;
 use super::structs::{
     BatchVoteAction, BatchVoteActionOutput, CountVoteHistory, CreateVote, GetVote,
     GetVoteHistory, VoteHistoryKind,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page::{self, Model as PageModel};
+use crate::models::page_revision::{self, Entity as PageRevision};
 use crate::models::page_vote::{self, Entity as PageVote, Model as PageVoteModel};
 use crate::services::AuditService;
 use crate::services::ServiceContext;
 use crate::services::audit::AuditEvent;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
+use crate::services::relation::{GetPageAttributions, RelationService};
 use crate::services::settings::PageRatingVisibility;
 use crate::services::site::SiteService;
 use crate::types::{Action, PageId, Permission, Reference, RerenderDepth, Resource};
@@ -174,6 +177,68 @@ impl VoteService {
                 "Moderator user ID {:?} accessed hidden individual votes on site ID {} in official capacity",
                 viewer_user_id, site_id,
             );
+        }
+        Ok(())
+    }
+
+    pub async fn collect_page_author_ids(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+    ) -> Result<Vec<i64>> {
+        let make_error = || {
+            Error::new(
+                format!("failed to load author IDs for page ID {page_id}"),
+                ErrorType::PageVote,
+            )
+        };
+        let mut authors = Vec::new();
+        if let Some(first_rev) = PageRevision::find()
+            .filter(page_revision::Column::PageId.eq(page_id))
+            .order_by_asc(page_revision::Column::RevisionNumber)
+            .one(ctx.transaction())
+            .await
+            .or_raise(make_error)?
+        {
+            authors.push(first_rev.user_id);
+        }
+        let attributions = RelationService::get_page_attributions(
+            ctx,
+            GetPageAttributions {
+                site_id,
+                page: Reference::Id(page_id),
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+        for attr in attributions {
+            if !authors.contains(&attr.user_id) {
+                authors.push(attr.user_id);
+            }
+        }
+        Ok(authors)
+    }
+
+    pub async fn enforce_self_vote_policy(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+        actor_user_id: i64,
+        value: i16,
+        blocked_values: &[i16],
+    ) -> Result<()> {
+        if blocked_values.is_empty() || !blocked_values.contains(&value) {
+            return Ok(());
+        }
+        let authors = Self::collect_page_author_ids(ctx, site_id, page_id).await?;
+        if is_self_vote_blocked(actor_user_id, &authors, value, blocked_values) {
+            return Err(Error::new(
+                format!(
+                    "self-voting with score value {value} is restricted on this page"
+                ),
+                ErrorType::PermissionDenied,
+            )
+            .into());
         }
         Ok(())
     }

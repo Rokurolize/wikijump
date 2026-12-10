@@ -54,6 +54,8 @@ pub struct UpdateCategoryBody {
     pub rating_visibility: Maybe<Option<PageRatingVisibility>>,
     pub rating_type: Maybe<Option<PageRatingType>>,
     pub rating_hide_duration_seconds: Maybe<Option<i64>>,
+    pub hide_score_before_vote: Maybe<Option<bool>>,
+    pub self_vote_blocked_values: Maybe<Option<Vec<i16>>>,
     pub per_page_discussion: Maybe<Option<bool>>,
     pub theme: Maybe<ThemeSetting>,
     pub autonumber_enabled: Maybe<bool>,

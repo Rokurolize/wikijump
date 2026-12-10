@@ -181,6 +181,12 @@ pub struct GeneralSettingsDocument {
     pub forum_summary_wrap_length: Option<i32>,
     #[serde(default)]
     pub forum_post_wrap_length: Option<i32>,
+    #[serde(default)]
+    pub hide_score_before_vote: bool,
+    #[serde(default)]
+    pub self_vote_blocked_values: Vec<i16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_layout: Option<crate::services::settings::EditorLayoutConfig>,
 }
 
 const fn default_true() -> bool {
@@ -226,6 +232,10 @@ pub struct PageCategorySettingsDocument {
     pub rating_type: Option<PageRatingType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating_hide_duration_seconds: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_score_before_vote: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_vote_blocked_values: Option<Vec<i16>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_page_discussion: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

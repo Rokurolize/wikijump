@@ -18,9 +18,13 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod editor_layout;
 mod service;
 mod structs;
 
+pub use self::editor_layout::{
+    EditorLayoutConfig, EditorLayoutPreset, EditorSnippet, KNOWN_TOOLBAR_OPERATIONS,
+};
 pub use self::service::SettingsService;
 pub use self::structs::{
     GoogleAnalyticsSettings, MembershipSettings, NavigationPage, NavigationPageHtml,

@@ -1586,11 +1586,42 @@ pub async fn page_get_score(
         .await
         .or_raise(make_error)?;
 
+    let page = PageService::get_direct(ctx, page_id, false)
+        .await
+        .or_raise(make_error)?;
+    let rating_settings = SettingsService::get_page_rating_settings(
+        ctx,
+        page.site_id,
+        page.page_category_id,
+    )
+    .await
+    .or_raise(make_error)?;
+    let viewer_has_voted = if rating_settings.hide_score_before_vote {
+        match ctx.request().user_id().ok() {
+            Some(user_id) => VoteService::get_optional(
+                ctx,
+                crate::services::vote::GetVote { page_id, user_id },
+                rating_settings.rating_type.vote_store_key(),
+            )
+            .await
+            .or_raise(make_error)?
+            .is_some(),
+            None => false,
+        }
+    } else {
+        false
+    };
+    let hide_score_hint = crate::services::vote::should_hide_score_before_vote(
+        rating_settings.hide_score_before_vote,
+        viewer_has_voted,
+    );
+
     Ok(GetPageScoreOutput {
         page_id,
         score: reported.score,
         score_hidden: reported.score_hidden,
         score_hidden_until: reported.score_hidden_until,
+        hide_score_hint,
     })
 }
 

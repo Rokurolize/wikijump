@@ -99,6 +99,7 @@ pub mod all {
     pub use super::pseudonym::*;
     pub use super::read_history::*;
     pub use super::read_later::*;
+    pub use super::recommendation::*;
     pub use super::registration_challenge::*;
     pub use super::report::*;
     pub use super::role::*;
@@ -198,6 +199,7 @@ pub mod platform_settings;
 pub mod pseudonym;
 pub mod read_history;
 pub mod read_later;
+pub mod recommendation;
 pub mod registration_challenge;
 pub mod role;
 pub mod role_preview;
