@@ -22,12 +22,12 @@ use super::prelude::*;
 use crate::services::MutationAuthorization;
 use crate::services::import::{
     ImportDiscussion, ImportDiscussionOutput, ImportFile, ImportFileDelete,
-    ImportFileDeleteOutput, ImportFileOutput, ImportPage, ImportPageFilesVerify,
-    ImportPageFilesVerifyOutput, ImportPageMetaTags, ImportPageMetaTagsOutput,
-    ImportPageOutput, ImportPageRevision, ImportPageRevisionOutput, ImportPageVotes,
-    ImportPageVotesOutput, ImportService, ImportSite, ImportSiteOutput, ImportSiteRoster,
-    ImportSiteRosterOutput, ImportUser, ImportUserOutput, PromoteObservedIdentity,
-    PromoteObservedIdentityOutput,
+    ImportFileDeleteOutput, ImportFileOutput, ImportPage, ImportPageAttributions,
+    ImportPageAttributionsOutput, ImportPageFilesVerify, ImportPageFilesVerifyOutput,
+    ImportPageMetaTags, ImportPageMetaTagsOutput, ImportPageOutput, ImportPageRevision,
+    ImportPageRevisionOutput, ImportPageVotes, ImportPageVotesOutput, ImportService,
+    ImportSite, ImportSiteOutput, ImportSiteRoster, ImportSiteRosterOutput, ImportUser,
+    ImportUserOutput, PromoteObservedIdentity, PromoteObservedIdentityOutput,
 };
 
 pub async fn import_wikidot_discussion(
@@ -214,6 +214,25 @@ pub async fn import_wikidot_page_meta_tags(
         .or_raise(|| {
             Error::new(
                 "failed to import wikidot page meta tags",
+                ErrorType::DatabaseImport,
+            )
+        })
+}
+
+pub async fn import_wikidot_page_attributions(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<ImportPageAttributionsOutput> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "import Wikidot page attribution data",
+    )?;
+    let input: ImportPageAttributions = parse!(params, DatabaseImport);
+    ImportService::add_page_attributions(ctx, input)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to import wikidot page attributions",
                 ErrorType::DatabaseImport,
             )
         })

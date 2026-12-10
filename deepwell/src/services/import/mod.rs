@@ -18,11 +18,17 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod attribution;
 mod discussion;
 mod discussion_structs;
 mod service;
 mod structs;
 
+pub use self::attribution::{
+    ParsedAttributionMetadataRow, ParsedCromAttribution, parse_attribution_date,
+    parse_attribution_kind, parse_attribution_metadata_page, parse_crom_attributions,
+    validate_imported_attributions,
+};
 pub use self::discussion_structs::{
     ActorProfileGap, DiscussionActor, DiscussionBodyUser, DiscussionCategory,
     DiscussionCreator, DiscussionPost, DiscussionPostEdit, DiscussionSource,
@@ -32,7 +38,8 @@ pub use self::discussion_structs::{
 pub use self::service::{ImportService, MAX_IMPORT_FILE_BYTES};
 pub use self::structs::{
     ImportFile, ImportFileDelete, ImportFileDeleteOutput, ImportFileExpectation,
-    ImportFileOutput, ImportMetaTag, ImportPage, ImportPageFilesVerify,
+    ImportFileOutput, ImportMetaTag, ImportPage, ImportPageAttribution,
+    ImportPageAttributions, ImportPageAttributionsOutput, ImportPageFilesVerify,
     ImportPageFilesVerifyOutput, ImportPageMetaTags, ImportPageMetaTagsOutput,
     ImportPageOutput, ImportPageRevision, ImportPageRevisionOutput, ImportPageVote,
     ImportPageVotes, ImportPageVotesOutput, ImportSite, ImportSiteMember,

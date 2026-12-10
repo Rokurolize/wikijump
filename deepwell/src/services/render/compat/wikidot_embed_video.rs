@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::super::embed_settings::EmbedSourceSettings;
 use super::super::service::{RenderService, escape_list_pages_html_attr};
 use ftml::render::html::HtmlOutput;
 use quick_xml::{Reader, events::Event};
@@ -78,6 +79,13 @@ impl RenderService {
 }
 
 fn render_allowlisted_media(payload: &str) -> Option<String> {
+    render_allowlisted_media_with_settings(payload, &EmbedSourceSettings::default())
+}
+
+pub(in crate::services::render) fn render_allowlisted_media_with_settings(
+    payload: &str,
+    embed_settings: &EmbedSourceSettings,
+) -> Option<String> {
     let attributes = parse_single_iframe(payload)?;
     let src = attributes
         .iter()
@@ -87,6 +95,15 @@ fn render_allowlisted_media(payload: &str) -> Option<String> {
         return None;
     }
     let provider = media_provider(&url)?;
+    let provider_name = match provider {
+        MediaProvider::YouTube => "youtube",
+        MediaProvider::Acast => "acast",
+    };
+    if !embed_settings.is_provider_enabled(provider_name)
+        || embed_settings.matching_source(&url).is_none()
+    {
+        return None;
+    }
     let attributes = validate_media_attributes(attributes, &url, provider)?;
 
     let mut iframe = String::from("<p><iframe");

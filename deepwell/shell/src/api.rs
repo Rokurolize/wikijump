@@ -680,6 +680,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("wikidot_list_pages_feed", wikidot_list_pages_feed);
     register!("wikidot_list_pages_module", wikidot_list_pages_module);
     register!("wikidot_search_site", wikidot_search_site);
+    register!("autocomplete_query", autocomplete_query);
+    register!("page_component_usage", page_component_usage);
     register!(
         "wikidot_categories_page_list_module",
         wikidot_categories_page_list_module
@@ -973,6 +975,10 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!(
         "import_wikidot_page_meta_tags",
         import_wikidot_page_meta_tags
+    );
+    register!(
+        "import_wikidot_page_attributions",
+        import_wikidot_page_attributions
     );
     register!("mirror_scope_get", mirror_scope_get);
     register!("mirror_scope_set", mirror_scope_set);

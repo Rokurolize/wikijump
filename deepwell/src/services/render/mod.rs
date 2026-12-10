@@ -25,10 +25,12 @@ mod categories;
 mod child_pages;
 mod compat;
 pub(crate) mod compiled_styles;
+pub mod component_usage;
 mod corpus;
 mod count_pages_recognition;
 mod cross_site_files;
 mod diagnostics;
+pub mod embed_settings;
 mod file_modules;
 mod forum_comments;
 mod forum_front;
@@ -43,6 +45,7 @@ mod html_text;
 mod iftags;
 mod include_attachment_owners;
 mod include_comment_branches;
+pub mod include_mode;
 mod include_resolution;
 mod include_variable_iftags;
 mod include_variables;
@@ -94,6 +97,9 @@ mod wikidot_user_resources;
 pub use self::ahead::{RenderAheadPromotion, RenderAheadSummary};
 pub(crate) use self::ahead::{RenderAheadService, RenderAheadSettings};
 pub(crate) use self::authorized_page_selector::AuthorizedPageSelector;
+pub use self::component_usage::{
+    ComponentArgument, ComponentUsageInfo, extract_component_usage,
+};
 pub(crate) use self::corpus::{
     CorpusRenderFinalizerService, CorpusRenderInventoryService, RenderFinalizerSettings,
     RenderInventorySettings,
@@ -103,12 +109,14 @@ pub(crate) use self::diagnostics::{
     CorpusRenderStage, CorpusRenderTrace, CorpusRenderTraceSnapshot, StageGuard,
     is_corpus_render_timing,
 };
+pub use self::embed_settings::{EmbedSourceRule, EmbedSourceSettings};
 pub use self::forum_read_routes::{
     WikidotForumFeedItem, WikidotForumFeedKind, WikidotForumFeedOutput,
     WikidotForumFeedScope, WikidotForumModuleRequest, WikidotForumModuleResponse,
 };
 pub use self::generator::DEEPWELL_RENDERER_EPOCH;
 pub(crate) use self::generator::compiled_generator_is_current;
+pub use self::include_mode::IncludeMode;
 pub use self::legacy_actions::{
     LegacyActionDescriptor, LegacyActionRegistry, LegacyBrowserAction,
 };

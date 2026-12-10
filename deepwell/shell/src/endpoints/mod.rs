@@ -38,9 +38,11 @@ mod prelude {
 pub mod all {
     pub use super::audit::*;
     pub use super::auth::*;
+    pub use super::autocomplete::*;
     pub use super::basic_error::*;
     pub use super::blob::*;
     pub use super::category::*;
+    pub use super::component_usage::*;
     pub use super::content_warning::*;
     pub use super::diagnostics::*;
     pub use super::domain::*;
@@ -96,9 +98,11 @@ pub mod all {
 
 pub mod audit;
 pub mod auth;
+pub mod autocomplete;
 pub mod basic_error;
 pub mod blob;
 pub mod category;
+pub mod component_usage;
 pub mod content_warning;
 pub mod diagnostics;
 pub mod domain;
