@@ -238,6 +238,12 @@ impl UserService {
 
         let updated = model.update(txn).await.or_raise(make_error)?;
 
+        if input.banned {
+            SessionService::invalidate_all(ctx, input.user_id)
+                .await
+                .or_raise(make_error)?;
+        }
+
         AuditService::log(
             ctx,
             input.ip_address,

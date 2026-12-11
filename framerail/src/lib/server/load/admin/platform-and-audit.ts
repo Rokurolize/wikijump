@@ -103,7 +103,14 @@ export async function registrationPasscodeIssueAction({
   const expiresInSeconds =
     Number.isFinite(expiresRaw) && expiresRaw > 0 ? Math.trunc(expiresRaw) : 86400
   const maxUsesStr = String(formData.get("maxUses") ?? "").trim()
-  const maxUses = maxUsesStr ? Math.trunc(Number(maxUsesStr)) : null
+  let maxUses: number | null = null
+  if (maxUsesStr.length > 0) {
+    const parsedMaxUses = Number(maxUsesStr)
+    if (!Number.isSafeInteger(parsedMaxUses) || parsedMaxUses <= 0) {
+      return fail(400, { message: "invalid maxUses" })
+    }
+    maxUses = parsedMaxUses
+  }
   const passcode = String(formData.get("passcode") ?? "").trim() || undefined
 
   try {

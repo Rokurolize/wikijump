@@ -17,7 +17,7 @@ import { fail } from "sveltekit-superforms"
 
 import type { RequestEvent } from "@sveltejs/kit"
 
-import { filterActionContext, slugRuleActionContext } from "./shared"
+import { filterActionContext, slugRuleActionContext, submittedInteger } from "./shared"
 
 function parseFilterForm(formData: FormData):
   | {
@@ -261,11 +261,11 @@ export async function moderationReviewResolveAction({
   const context = filterActionContext(request, cookies)
   if (!context) return fail(401, { message: "moderation review session required" })
   const formData = await request.formData()
-  const reviewItemId = Number(formData.get("reviewItemId"))
+  const reviewItemId = submittedInteger(formData, "reviewItemId")
   const outcome = String(formData.get("outcome") ?? "")
   const noteText = String(formData.get("resolutionNote") ?? "").trim()
   if (
-    !Number.isInteger(reviewItemId) ||
+    reviewItemId <= 0 ||
     !["action_taken", "no_action", "invalid_spam"].includes(outcome)
   ) {
     return fail(400, { message: "invalid moderation review resolution" })

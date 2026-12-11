@@ -107,6 +107,12 @@ pub struct UserAuthInfo {
 
 impl UserAuthInfo {
     pub fn valid(user: UserModel) -> Self {
+        if user.deleted_at.is_some()
+            || user.platform_banned_at.is_some()
+            || user.user_type != crate::types::UserType::Regular
+        {
+            return Self::invalid();
+        }
         UserAuthInfo {
             user_id: user.user_id,
             password_hash: user.password,
@@ -208,5 +214,21 @@ mod tests {
             argon_parameters(&real_hash),
             "unknown identifiers should use the same encoded Argon2 cost as real accounts",
         );
+    }
+
+    #[test]
+    fn user_auth_info_rejects_platform_banned_and_deleted_users() {
+        let mut banned = user_model();
+        banned.platform_banned_at = Some(OffsetDateTime::UNIX_EPOCH);
+        let banned_auth = UserAuthInfo::valid(banned);
+        assert!(!banned_auth.valid);
+        assert_eq!(banned_auth.user_id, 0);
+        assert_eq!(banned_auth.password_hash, INVALID_PASSWORD_HASH.as_str());
+
+        let mut deleted = user_model();
+        deleted.deleted_at = Some(OffsetDateTime::UNIX_EPOCH);
+        let deleted_auth = UserAuthInfo::valid(deleted);
+        assert!(!deleted_auth.valid);
+        assert_eq!(deleted_auth.user_id, 0);
     }
 }

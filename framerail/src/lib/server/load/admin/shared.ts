@@ -14,8 +14,10 @@ export function submittedText(data: FormData, name: string): string {
 }
 
 export function submittedInteger(data: FormData, name: string): number {
-  const value = Number(data.get(name))
-  return Number.isSafeInteger(value) ? value : -1
+  const value = data.get(name)
+  if (typeof value !== "string" || value.trim() === "") return -1
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) ? parsed : -1
 }
 
 export function submittedUserId(data: FormData): number {
