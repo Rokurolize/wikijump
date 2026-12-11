@@ -1648,6 +1648,11 @@ async fn import_page_records_page_meta_tags() {
         tags,
         vec![
             PageMetaTag {
+                name: String::from("viewport"),
+                content: String::from("width=device-width, initial-scale=1.0"),
+                all_pages: true,
+            },
+            PageMetaTag {
                 name: String::from("description"),
                 content: String::from("A fixture page with head metadata"),
                 all_pages: false,
@@ -1720,6 +1725,11 @@ async fn import_site_records_site_meta_tags_for_its_pages() {
     assert_eq!(
         tags,
         vec![
+            PageMetaTag {
+                name: String::from("viewport"),
+                content: String::from("width=device-width, initial-scale=1.0"),
+                all_pages: true,
+            },
             PageMetaTag {
                 name: String::from("og:site_name"),
                 content: String::from("Fixture Foundation"),
