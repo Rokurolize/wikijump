@@ -726,6 +726,12 @@ pub struct PasswordChangeOutcome {
     pub other_sessions_revoked: u64,
 }
 
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct AdminResetPasswordOutcome {
+    pub user_id: i64,
+    pub sessions_revoked: u64,
+}
+
 #[derive(Deserialize, Debug, Default, Clone)]
 #[serde(default)]
 pub struct UpdateUserBody {

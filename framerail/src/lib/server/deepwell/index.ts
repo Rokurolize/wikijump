@@ -62,6 +62,38 @@ export async function ping(): Promise<void> {
   await client.request("ping", {})
 }
 
+export interface PostgresStatus {
+  ok: boolean
+  version: Nullable<string>
+  error: Nullable<string>
+}
+
+export interface RedisStatus {
+  ok: boolean
+  server_name: Nullable<string>
+  redis_version: Nullable<string>
+  valkey_version: Nullable<string>
+  error: Nullable<string>
+}
+
+export interface S3Status {
+  ok: boolean
+  probe_key: string
+  status_code: Nullable<number>
+  error: Nullable<string>
+}
+
+export interface InstanceStatus {
+  ok: boolean
+  postgres: PostgresStatus
+  redis: RedisStatus
+  s3: S3Status
+}
+
+export async function status(): Promise<InstanceStatus> {
+  return client.request("status", {})
+}
+
 export type RegistrationMode = "open" | "passcode" | "closed"
 
 interface Info {

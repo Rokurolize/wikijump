@@ -963,3 +963,29 @@ fn on_demand_tls_configures_acme_and_custom_domains() {
         "scpwiki.com {\n\ttls {\n\t\ton_demand\n\t\timport edge_tls_settings\n\t}"
     ));
 }
+
+#[test]
+fn hsts_header_respects_config_and_local_flag() {
+    let mut config = build_config("wikijump.test", "wjfiles.test");
+    let data = SiteData {
+        sites: vec![(1, str!("foo"), None)],
+        domains: hashmap! {
+            1 => SiteDomainData::default(),
+        },
+    };
+
+    config.enable_hsts = false;
+    let disabled = generate(&config, &test_options(), &data);
+    assert!(!disabled.contains("Strict-Transport-Security"));
+
+    config.enable_hsts = true;
+    let enabled = generate(&config, &test_options(), &data);
+    assert!(enabled.contains(
+        r#"header Strict-Transport-Security "max-age=31536000; includeSubDomains""#
+    ));
+
+    let mut local_opts = test_options();
+    local_opts.local = true;
+    let local = generate(&config, &local_opts, &data);
+    assert!(!local.contains("Strict-Transport-Security"));
+}

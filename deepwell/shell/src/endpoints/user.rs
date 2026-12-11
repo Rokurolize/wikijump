@@ -629,6 +629,39 @@ pub async fn user_password_change(
     })
 }
 
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct AdminResetUserPasswordInput<'a> {
+    user: Reference<'a>,
+    new_password: String,
+    ip_address: IpAddr,
+}
+
+pub async fn user_admin_reset_password(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::user::AdminResetPasswordOutcome> {
+    let actor_user_id = MutationAuthorization::require_platform_staff(
+        ctx,
+        "reset another user's password",
+    )?;
+    let input: AdminResetUserPasswordInput<'_> = parse!(params, User);
+
+    info!(
+        "Platform admin user ID {} resetting password for {:?}",
+        actor_user_id, input.user,
+    );
+
+    UserService::admin_reset_password(
+        ctx,
+        actor_user_id,
+        input.user,
+        input.new_password,
+        input.ip_address,
+    )
+    .await
+}
+
 pub async fn user_anonymize_pages(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,

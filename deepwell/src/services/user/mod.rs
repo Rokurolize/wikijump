@@ -26,9 +26,9 @@ mod wikidot_claim;
 pub use self::service::UserService;
 pub(crate) use self::service::nfkc_email_eq;
 pub use self::structs::{
-    ActivateUserFromWikidot, CreateUser, CreateUserOutput, DeleteUser, GetUser,
-    GetUserOutput, MessageEmailForwarding, PasswordChangeOutcome, UpdateUser,
-    UpdateUserBody, User, UserOutput, UserStub, WikijumpUserOutput,
+    ActivateUserFromWikidot, AdminResetPasswordOutcome, CreateUser, CreateUserOutput,
+    DeleteUser, GetUser, GetUserOutput, MessageEmailForwarding, PasswordChangeOutcome,
+    UpdateUser, UpdateUserBody, User, UserOutput, UserStub, WikijumpUserOutput,
 };
 pub use self::wikidot_claim::{
     IssuedWikidotClaimToken, RedeemedWikidotClaim, WikidotClaimService,

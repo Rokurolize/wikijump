@@ -12,6 +12,7 @@ seeder-path = "/opt/database/seeder"
 
 [security]
 authentication-fail-delay-ms = 100
+enable-hsts = true
 
 [security.session]
 token-prefix = "wj:"

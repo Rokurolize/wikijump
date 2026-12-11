@@ -25,7 +25,7 @@ use crate::services::page_revision::{
     CountPageRevisions, GetPageRevision, GetPageRevisionByIdDetails,
     GetPageRevisionDetails, GetPageRevisionDiff, GetPageRevisionRangeDetails,
     PageRevisionCountOutput, PageRevisionDiffOutput, PageRevisionModelFiltered,
-    UpdatePageRevisionDetails,
+    UndoPageRevision, UndoPageRevisionOutput, UpdatePageRevisionDetails,
 };
 use crate::services::permission::PermissionService;
 use crate::services::{MutationAuthorization, TextService};
@@ -299,6 +299,55 @@ pub async fn page_revision_diff(
     PageRevisionService::get_diff(ctx, input)
         .await
         .or_raise(make_error)
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct UndoPageRevisionInput {
+    site_id: i64,
+    page_id: i64,
+    target_revision_id: i64,
+    ip_address: std::net::IpAddr,
+    #[serde(default)]
+    comments: Option<String>,
+}
+
+pub async fn page_revision_undo(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<UndoPageRevisionOutput> {
+    let input: UndoPageRevisionInput = parse!(params, PageRevision);
+    let make_error =
+        || Error::new("failed to undo page revision", ErrorType::PageRevision);
+
+    let page = PageService::get(ctx, input.site_id, Reference::Id(input.page_id))
+        .await
+        .or_raise(make_error)?;
+    let user_id = MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(page.page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: Some(Reference::Id(page.page_category_id)),
+            action: Action::Edit,
+        },
+        "undo a page revision",
+    )
+    .await?;
+
+    PageRevisionService::undo(
+        ctx,
+        UndoPageRevision {
+            site_id: input.site_id,
+            page_id: page.page_id,
+            target_revision_id: input.target_revision_id,
+            user_id,
+            ip_address: input.ip_address,
+            comments: input.comments,
+        },
+    )
+    .await
 }
 
 async fn ensure_page_revision_read_permission(

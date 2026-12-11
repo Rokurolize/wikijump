@@ -28,8 +28,9 @@ pub use self::service::{
 pub use self::structs::{
     CreateFile, CreateFileBatch, CreateFileBatchItem, CreateFileBatchOutput,
     CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
-    EditFileOutput, GetFile, GetFileDetails, GetFileOutput, GetPageFiles, MoveFile,
-    MoveFileOutput, RestoreFile, RestoreFileOutput, RollbackFile, SetFileDescription,
+    EditFileOutput, FileBlobUsage, FileDeletionMode, GetFile, GetFileDetails,
+    GetFileOutput, GetPageFiles, HardDeleteFileOutput, MoveFile, MoveFileOutput,
+    RestoreFile, RestoreFileOutput, RollbackFile, SetFileDescription,
     SetFileDescriptionOutput, SetFileLicense, SetFileLicenseOutput, VisibleFileRow,
     is_fully_imported_page,
 };

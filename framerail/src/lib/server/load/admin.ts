@@ -24,6 +24,12 @@ import {
   siteDomain
 } from "$lib/server/deepwell/domain"
 import {
+  siteMetaTagDelete,
+  siteMetaTags as fetchSiteMetaTags,
+  siteMetaTagSet,
+  type PageMetaTag
+} from "$lib/server/deepwell/page"
+import {
   getDecoratedRolePermissions,
   listSiteRoles,
   roleCreate,
@@ -614,6 +620,18 @@ export async function loadAdminPage(
     isPlatformStaff,
     platformSettings,
     siteFilters,
+    siteMetaTags:
+      response.type === "site_found"
+        ? await fetchSiteMetaTags(siteId, { sessionToken, siteId }).catch(
+            (): PageMetaTag[] => [
+              {
+                name: "viewport",
+                content: "width=device-width, initial-scale=1.0",
+                all_pages: true
+              }
+            ]
+          )
+        : ([] as PageMetaTag[]),
     platformFilters,
     moderationReviews,
     slugRules
@@ -3101,5 +3119,42 @@ export async function moderationReviewResolveAction({
     return { moderationReview: true, item }
   } catch (err) {
     return failForActionError(err, { moderationReview: true })
+  }
+}
+
+export async function siteMetaTagSetAction({ request, cookies }: RequestEvent) {
+  const context = filterActionContext(request, cookies)
+  if (!context?.siteId) {
+    return fail(401, { message: "admin session required" })
+  }
+  const formData = await request.formData()
+  const name = String(formData.get("name") ?? "").trim()
+  const content = String(formData.get("content") ?? "").trim()
+  if (!name || !content) {
+    return fail(400, { message: "meta tag name and content are required" })
+  }
+  try {
+    await siteMetaTagSet(context.siteId, name, content, context)
+    return { metaTagUpdated: true }
+  } catch (err) {
+    return failForActionError(err, { metaTagUpdated: false })
+  }
+}
+
+export async function siteMetaTagDeleteAction({ request, cookies }: RequestEvent) {
+  const context = filterActionContext(request, cookies)
+  if (!context?.siteId) {
+    return fail(401, { message: "admin session required" })
+  }
+  const formData = await request.formData()
+  const name = String(formData.get("name") ?? "").trim()
+  if (!name) {
+    return fail(400, { message: "meta tag name is required" })
+  }
+  try {
+    await siteMetaTagDelete(context.siteId, name, context)
+    return { metaTagDeleted: true }
+  } catch (err) {
+    return failForActionError(err, { metaTagDeleted: false })
   }
 }

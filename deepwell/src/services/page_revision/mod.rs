@@ -22,6 +22,7 @@ mod render_ahead;
 mod service;
 mod structs;
 mod tasks;
+mod undo;
 
 pub use self::service::PageRevisionService;
 pub use self::structs::{
@@ -32,4 +33,7 @@ pub use self::structs::{
     GetPageRevisionRangeDetails, PageRevisionCoordinate, PageRevisionCountOutput,
     PageRevisionDiffLine, PageRevisionDiffLineKind, PageRevisionDiffOutput,
     PageRevisionModelFiltered, RerenderType, UpdatePageRevisionDetails,
+};
+pub use self::undo::{
+    RevisionUndoConflict, UndoPageRevision, UndoPageRevisionOutput, compute_revision_undo,
 };

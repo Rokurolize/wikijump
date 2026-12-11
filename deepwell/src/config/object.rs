@@ -72,6 +72,8 @@ pub struct Config {
 
     pub authentication_fail_delay: StdDuration,
 
+    pub enable_hsts: bool,
+
     pub password_blacklist: HashSet<String>,
 
     pub session_token_prefix: String,
@@ -293,6 +295,7 @@ impl Config {
                 "/../locales"
             )),
             authentication_fail_delay: StdDuration::from_millis(1),
+            enable_hsts: false,
             password_blacklist: HashSet::new(),
             session_token_prefix: str!("wj:"),
             session_token_length: 64,

@@ -199,6 +199,8 @@ async fn build_server_state_inner(
         (files_bucket, tblocks_bucket)
     };
 
+    crate::endpoints::health::ensure_s3_health_probe_object(&s3_files_bucket).await;
+
     // Set up reqwest client for the MailCheck API
     let mailcheck_api_client = {
         use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
@@ -474,6 +476,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
 
     // Miscellaneous
     register!("ping", ping);
+    register!("status", status);
     register!("echo", echo);
     register!("error", yield_error);
     register!("config", config_dump);
@@ -710,6 +713,9 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_meta_tags", page_meta_tags);
     register!("page_meta_tag_set", page_meta_tag_set);
     register!("page_meta_tag_delete", page_meta_tag_delete);
+    register!("site_meta_tags", site_meta_tags);
+    register!("site_meta_tag_set", site_meta_tag_set);
+    register!("site_meta_tag_delete", site_meta_tag_delete);
     register!("site_tag_get", site_tag_get);
     register!("site_tag_list", site_tag_list);
     register!("site_tag_create", site_tag_create);
@@ -863,6 +869,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_revision_count", page_revision_count);
     register!("page_revision_diff", page_revision_diff);
     register!("page_revision_range", page_revision_range);
+    register!("page_revision_undo", page_revision_undo);
 
     // Page links
     register!("page_get_links_from", page_links_from_get);
@@ -913,6 +920,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("file_set_license", file_set_license);
     register!("file_get", file_get);
     register!("file_delete", file_delete);
+    register!("file_hard_delete", file_hard_delete);
     register!("file_move", file_move);
     register!("file_restore", file_restore);
     register!("file_rollback", file_rollback);
@@ -1037,6 +1045,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("user_get", user_get);
     register!("user_edit", user_edit);
     register!("user_password_change", user_password_change);
+    register!("user_admin_reset_password", user_admin_reset_password);
     register!("user_delete", user_delete);
     register!("user_anonymize_pages", user_anonymize_pages);
     register!("user_anonymize_account", user_anonymize_account);

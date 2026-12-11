@@ -503,6 +503,51 @@ export async function pageMetaTagDelete(
   )
 }
 
+export async function siteMetaTags(
+  siteId: number,
+  requestContext: RequestContext = {}
+): Promise<PageMetaTag[]> {
+  return client.request(
+    "site_meta_tags",
+    {
+      site_id: siteId
+    },
+    requestContext
+  )
+}
+
+export async function siteMetaTagSet(
+  siteId: number,
+  name: string,
+  content: string,
+  requestContext: RequestContext = {}
+): Promise<void> {
+  return client.request(
+    "site_meta_tag_set",
+    {
+      site_id: siteId,
+      name,
+      content
+    },
+    requestContext
+  )
+}
+
+export async function siteMetaTagDelete(
+  siteId: number,
+  name: string,
+  requestContext: RequestContext = {}
+): Promise<void> {
+  return client.request(
+    "site_meta_tag_delete",
+    {
+      site_id: siteId,
+      name
+    },
+    requestContext
+  )
+}
+
 export interface WikidotSiteChangesModuleInput {
   pageId?: string
   page: string

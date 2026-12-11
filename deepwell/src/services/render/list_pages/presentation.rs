@@ -431,6 +431,16 @@ pub(in crate::services::render) fn format_list_pages_created_at(
     const SERVER_FORMAT: &str = "%d %b %Y %H:%M";
     const DEFAULT_ODATE_FORMAT: &str = "%e %b %Y, %H:%M|agohover";
     let format = format.unwrap_or(DEFAULT_ODATE_FORMAT);
+    if let Some(plain_format) =
+        crate::services::render::date_defaults::extract_plaintext_date_format(format)
+    {
+        let fmt = if plain_format.is_empty() {
+            SERVER_FORMAT
+        } else {
+            plain_format
+        };
+        return format_wikidot_list_pages_date(created_at, fmt);
+    }
     let text = format_wikidot_list_pages_date(created_at, SERVER_FORMAT);
     let mut normalized_format = String::with_capacity(format.len());
     let mut previous_was_space = false;
@@ -867,5 +877,25 @@ mod tests {
             "{identified}"
         );
         assert!(!identified.contains("userInfo(19102955)"), "{identified}");
+    }
+
+    #[test]
+    fn format_list_pages_created_at_supports_plaintext_modifiers() {
+        let ts = time::OffsetDateTime::from_unix_timestamp(1_700_000_000)
+            .expect("valid timestamp");
+        assert_eq!(
+            super::format_list_pages_created_at(Some(ts), Some("%Y-%m-%d|plain"), true),
+            "2023-11-14"
+        );
+        assert_eq!(
+            super::format_list_pages_created_at(Some(ts), Some("%s|raw"), false),
+            "1700000000"
+        );
+        assert_eq!(
+            super::format_list_pages_created_at(Some(ts), Some("plaintext"), true),
+            "14 Nov 2023 22:13"
+        );
+        let html = super::format_list_pages_created_at(Some(ts), Some("%Y-%m-%d"), true);
+        assert!(html.contains(r#"class="odate "#), "{html}");
     }
 }

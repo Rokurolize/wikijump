@@ -263,6 +263,30 @@ pub struct DeleteFileOutput {
     pub file_revision_number: i32,
 }
 
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FileDeletionMode {
+    #[default]
+    Soft,
+    Hard,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct FileBlobUsage {
+    pub file_id: i64,
+    pub site_id: i64,
+    pub page_id: i64,
+    pub file_name: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct HardDeleteFileOutput {
+    pub file_id: i64,
+    pub deleted: bool,
+    pub erased_blob_hashes: Vec<String>,
+    pub blocking_usages: Vec<FileBlobUsage>,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct RestoreFile<'a> {
     pub revision_comments: String,

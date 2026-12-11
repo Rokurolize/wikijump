@@ -79,9 +79,25 @@ const WIKIDOT_STYLEFRAME_SCRIPT_SOURCE = `'sha256-${createHash("sha256")
 const WIKIDOT_STYLEFRAME_POLICY = `default-src 'none'; script-src ${WIKIDOT_STYLEFRAME_SCRIPT_SOURCE}; style-src 'unsafe-inline'; frame-ancestors 'self'`
 
 const shouldSetHsts = (
-  deploymentEnvironment: "local" | "dev" | "prod" = parseDeploymentEnvironment()
+  deploymentEnvironment: "local" | "dev" | "prod" = parseDeploymentEnvironment(),
+  enableHstsOverride?: boolean
 ) => {
-  return deploymentEnvironment !== "local"
+  if (deploymentEnvironment === "local") {
+    return false
+  }
+  if (enableHstsOverride !== undefined) {
+    return enableHstsOverride
+  }
+  const envFlag =
+    process.env.WIKIJUMP_ENABLE_HSTS?.trim().toLowerCase() ??
+    process.env.ENABLE_HSTS?.trim().toLowerCase()
+  if (envFlag === "false" || envFlag === "0" || envFlag === "no") {
+    return false
+  }
+  if (envFlag === "true" || envFlag === "1" || envFlag === "yes") {
+    return true
+  }
+  return true
 }
 
 const wikidotInterwikiFramePolicy = (

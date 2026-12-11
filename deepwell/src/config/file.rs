@@ -103,6 +103,8 @@ fn default_database_statement_cache_capacity() -> u32 {
 struct Security {
     authentication_fail_delay_ms: u64,
     #[serde(default)]
+    enable_hsts: bool,
+    #[serde(default)]
     password_blacklist: Vec<String>,
     #[serde(default)]
     password_blacklist_path: Option<PathBuf>,
@@ -475,6 +477,7 @@ impl ConfigFile {
             security:
                 Security {
                     authentication_fail_delay_ms,
+                    enable_hsts,
                     password_blacklist,
                     password_blacklist_path: _,
                     session:
@@ -691,6 +694,7 @@ impl ConfigFile {
             authentication_fail_delay: StdDuration::from_millis(
                 authentication_fail_delay_ms,
             ),
+            enable_hsts,
             password_blacklist,
             session_token_prefix: token_prefix,
             session_token_length: token_length,
@@ -891,6 +895,7 @@ mod tests {
             },
             security: Security {
                 authentication_fail_delay_ms: 250,
+                enable_hsts: false,
                 password_blacklist: Vec::new(),
                 password_blacklist_path: None,
                 session: Session {
