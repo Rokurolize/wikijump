@@ -54,6 +54,7 @@ pub enum RelationType {
     #[strum(to_string = "watch", serialize = "page-watch")]
     PageWatch,
     PageAttribution,
+    PageTranslation,
     #[strum(to_string = "follow", serialize = "user-follow")]
     UserFollow,
     #[strum(to_string = "contact", serialize = "user-contact")]
@@ -84,6 +85,7 @@ impl RelationType {
             RelationType::PageStar => &["star", "page-star"],
             RelationType::PageWatch => &["watch", "page-watch"],
             RelationType::PageAttribution => &["page-attribution"],
+            RelationType::PageTranslation => &["page-translation"],
             RelationType::UserFollow => &["follow", "user-follow"],
             RelationType::UserContact => &["contact", "user-contact"],
             RelationType::UserContactRequest => {
@@ -126,7 +128,7 @@ mod tests {
     use sea_orm::{Value, sea_query::ValueType};
     use std::str::FromStr;
 
-    fn relation_cases() -> [(RelationType, &'static str, &'static str); 14] {
+    fn relation_cases() -> [(RelationType, &'static str, &'static str); 15] {
         [
             (RelationType::SiteUser, "user", "site-user"),
             (RelationType::SiteBlock, "site-block", "site-block"),
@@ -143,6 +145,11 @@ mod tests {
                 RelationType::PageAttribution,
                 "page-attribution",
                 "page-attribution",
+            ),
+            (
+                RelationType::PageTranslation,
+                "page-translation",
+                "page-translation",
             ),
             (RelationType::UserFollow, "follow", "user-follow"),
             (RelationType::UserContact, "contact", "user-contact"),
@@ -172,6 +179,7 @@ mod tests {
             (RelationType::PageStar, "star"),
             (RelationType::PageWatch, "watch"),
             (RelationType::PageAttribution, "page-attribution"),
+            (RelationType::PageTranslation, "page-translation"),
             (RelationType::UserFollow, "follow"),
             (RelationType::UserContact, "contact"),
             (RelationType::UserContactRequest, "contact-request"),

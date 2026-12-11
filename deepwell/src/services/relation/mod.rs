@@ -20,6 +20,7 @@
 
 mod page_attribution;
 mod page_star;
+mod page_translation;
 mod page_watch;
 mod site_ban;
 mod site_ban_sync;
@@ -38,6 +39,12 @@ pub use self::page_attribution::{
     PageAttributionKind, PageAttributionMetadata, SetPageAttributions,
 };
 pub use self::page_star::{CreatePageStar, GetPageStar, RemovePageStar};
+pub use self::page_translation::{
+    GetPageTranslations, PageTranslationEntry, PageTranslationGroup, PageTranslationKind,
+    PageTranslationMetadata, RemovePageTranslation, SetPageTranslation,
+    build_cross_wiki_page_url, normalize_language_code, sort_translation_entries,
+    validate_translation_link,
+};
 pub use self::page_watch::{CreatePageWatch, GetPageWatch, RemovePageWatch};
 pub use self::site_ban::{
     CreateSiteBan, CreateSiteBanBatch, GetSiteBan, RemoveSiteBan, RemoveSiteBanBatch,

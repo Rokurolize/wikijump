@@ -3,6 +3,7 @@ import test from "node:test"
 
 import {
   buildWikidotInterwikiFrameHtml,
+  extractNativeInterwikiLinks,
   extractWikidotInterwikiLinks
 } from "../src/lib/wikidot/wikidot-interwiki.ts"
 import { installWikidotInterwikiStyleRuntime } from "../src/lib/wikidot/wikidot-interwiki-style-runtime.ts"
@@ -592,4 +593,64 @@ test("releases a stalled theme after a timeout instead of hiding the frame forev
   timers[0]()
 
   assert.equal(pending.textContent, "")
+})
+
+test("extracts and renders native cross-wiki translation links without Crom", () => {
+  const nativeTranslations = {
+    queried_page_id: 2,
+    original: {
+      page_id: 1,
+      site_slug: "scp-wiki",
+      site_name: "SCP Foundation",
+      language: "en",
+      url: "https://scp-wiki.wikijump.com/scp-173",
+      is_original: true
+    },
+    translations: [
+      {
+        page_id: 2,
+        site_slug: "scp-jp",
+        site_name: "SCP-JP",
+        language: "ja",
+        url: "https://scp-jp.wikijump.com/scp-173",
+        is_original: false
+      },
+      {
+        page_id: 3,
+        site_slug: "scp-fr",
+        site_name: "Fondation SCP",
+        language: "fr",
+        url: "https://scp-fr.wikijump.com/scp-173",
+        is_original: false
+      }
+    ]
+  }
+
+  const links = extractNativeInterwikiLinks(nativeTranslations)
+  assert.deepEqual(links, [
+    {
+      code: "en",
+      label: "English",
+      href: "https://scp-wiki.wikijump.com/scp-173",
+      original: true
+    },
+    {
+      code: "fr",
+      label: "Français",
+      href: "https://scp-fr.wikijump.com/scp-173",
+      original: false
+    }
+  ])
+
+  const html = buildWikidotInterwikiFrameHtml({
+    community: "scp",
+    lang: "jp",
+    pagename: "scp-173",
+    page: null,
+    nativeTranslations
+  })
+  assert.ok(html.includes('class="menu-item original" name="en"'))
+  assert.ok(html.includes("https://scp-wiki.wikijump.com/scp-173"))
+  assert.ok(html.includes(">Français</a>"))
+  assert.ok(!html.includes("https://scp-jp.wikijump.com/scp-173"))
 })

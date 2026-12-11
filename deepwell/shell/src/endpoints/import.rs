@@ -21,15 +21,17 @@
 use super::prelude::*;
 use crate::services::MutationAuthorization;
 use crate::services::import::{
-    ImportAdminBridgeOutput, ImportDiscussion, ImportDiscussionOutput, ImportFile,
-    ImportFileDelete, ImportFileDeleteOutput, ImportFileOutput, ImportPage,
-    ImportPageAttributions, ImportPageAttributionsOutput, ImportPageFilesVerify,
-    ImportPageFilesVerifyOutput, ImportPageMetaTags, ImportPageMetaTagsOutput,
-    ImportPageOutput, ImportPageRevision, ImportPageRevisionOutput, ImportPageVotes,
-    ImportPageVotesOutput, ImportService, ImportSite, ImportSiteOutput, ImportSiteRoster,
-    ImportSiteRosterOutput, ImportUser, ImportUserOutput, ImportWikicommaPageOutput,
-    PromoteObservedIdentity, PromoteObservedIdentityOutput, WikicommaPageDump,
-    WikidotAdminBridgeBundle,
+    ConfigureWikidotBridge, ImportAdminBridgeOutput, ImportDiscussion,
+    ImportDiscussionOutput, ImportFile, ImportFileDelete, ImportFileDeleteOutput,
+    ImportFileOutput, ImportPage, ImportPageAttributions, ImportPageAttributionsOutput,
+    ImportPageFilesVerify, ImportPageFilesVerifyOutput, ImportPageMetaTags,
+    ImportPageMetaTagsOutput, ImportPageOutput, ImportPageRevision,
+    ImportPageRevisionOutput, ImportPageVotes, ImportPageVotesOutput, ImportService,
+    ImportSite, ImportSiteOutput, ImportSiteRoster, ImportSiteRosterOutput, ImportUser,
+    ImportUserOutput, ImportWikicommaPageOutput, PromoteObservedIdentity,
+    PromoteObservedIdentityOutput, WikicommaPageDump, WikidotAdminBridgeBundle,
+    WikidotBridgeBatch, WikidotBridgeCursorView, WikidotBridgeEventView,
+    WikidotBridgeIngestReport, WikidotBridgeService,
 };
 
 pub async fn import_wikidot_discussion(
@@ -276,4 +278,63 @@ pub async fn import_wikidot_admin_bridge(
                 ErrorType::DatabaseImport,
             )
         })
+}
+
+#[derive(Deserialize, Debug)]
+struct WikidotBridgeSiteInput {
+    site_id: i64,
+}
+
+#[derive(Deserialize, Debug)]
+struct WikidotBridgeEventsInput {
+    site_id: i64,
+    limit: Option<u64>,
+}
+
+pub async fn wikidot_bridge_configure(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<WikidotBridgeCursorView> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "configure Wikidot content bridge",
+    )?;
+    let input: ConfigureWikidotBridge = parse!(params, DatabaseImport);
+    WikidotBridgeService::configure(ctx, input).await
+}
+
+pub async fn wikidot_bridge_status(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Option<WikidotBridgeCursorView>> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "read Wikidot content bridge status",
+    )?;
+    let input: WikidotBridgeSiteInput = parse!(params, DatabaseImport);
+    WikidotBridgeService::get_status(ctx, input.site_id).await
+}
+
+pub async fn wikidot_bridge_ingest(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<WikidotBridgeIngestReport> {
+    let actor = MutationAuthorization::require_platform_staff(
+        ctx,
+        "ingest Wikidot content bridge batch",
+    )?;
+    let input: WikidotBridgeBatch = parse!(params, DatabaseImport);
+    WikidotBridgeService::ingest_batch(ctx, input, actor).await
+}
+
+pub async fn wikidot_bridge_events(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<WikidotBridgeEventView>> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "list Wikidot content bridge events",
+    )?;
+    let input: WikidotBridgeEventsInput = parse!(params, DatabaseImport);
+    WikidotBridgeService::list_events(ctx, input.site_id, input.limit).await
 }

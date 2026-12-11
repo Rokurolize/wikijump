@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use crate::services::page::{WikiOperationsCheckService, WikiOperationsReport};
 use serde_json::Value as JsonValue;
 
 pub async fn echo(
@@ -46,4 +47,17 @@ pub async fn config_dump(
 ) -> Result<String> {
     info!("Dumping raw DEEPWELL configuration for debugging");
     Ok(ctx.config().raw_toml.to_string())
+}
+
+#[derive(Deserialize, Debug)]
+struct WikiOperationsStatusInput {
+    site_id: i64,
+}
+
+pub async fn wiki_operations_status(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<WikiOperationsReport> {
+    let input: WikiOperationsStatusInput = parse!(params, HealthCheck);
+    WikiOperationsCheckService::check_site(ctx, input.site_id).await
 }

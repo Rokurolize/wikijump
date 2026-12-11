@@ -18,10 +18,16 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod operations_check;
 mod policy;
 mod service;
 mod structs;
 
+pub use self::operations_check::{
+    SiteOperationsSnapshot, WikiOperationCheckResult, WikiOperationKind,
+    WikiOperationStatus, WikiOperationsCheckService, WikiOperationsReport,
+    evaluate_wiki_operations,
+};
 pub use self::policy::{
     HttpAssetKind, HttpAssetReference, check_new_category_creation_allowed,
     check_no_insecure_http_assets, deletion_message_recipients,

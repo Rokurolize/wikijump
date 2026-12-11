@@ -82,6 +82,7 @@ const MODULE_QUERY_NAMES: &[&str] = &[
     "ratedpages",
     "childpages",
     "pagetree",
+    "interwiki",
     "pagegraph",
     "nextpage",
     "previouspage",

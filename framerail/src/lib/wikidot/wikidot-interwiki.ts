@@ -35,6 +35,88 @@ export type WikidotInterwikiLink = {
   original: boolean
 }
 
+export type NativePageTranslationEntry = {
+  page_id: number
+  site_slug: string
+  site_name: string
+  language: string
+  url: string
+  is_original: boolean
+}
+
+export type NativePageTranslationGroup = {
+  queried_page_id: number
+  original: NativePageTranslationEntry | null
+  translations: NativePageTranslationEntry[]
+}
+
+const NATIVE_LANGUAGE_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  en: "English",
+  ja: "日本語",
+  jp: "日本語",
+  zh: "中文",
+  "zh-cn": "中文",
+  cn: "中文",
+  "zh-tw": "繁體中文",
+  "zh-tr": "繁體中文",
+  fr: "Français",
+  de: "Deutsch",
+  ko: "한국어",
+  ru: "Русский",
+  es: "Español",
+  it: "Italiano",
+  pl: "Polski",
+  pt: "Português",
+  "pt-br": "Português",
+  ptbr: "Português",
+  cs: "Český",
+  th: "ภาษาไทย",
+  uk: "Українська",
+  ua: "Українська",
+  vi: "Tiếng Việt",
+  vn: "Tiếng Việt",
+  int: "International"
+})
+
+export const extractNativeInterwikiLinks = (
+  group: NativePageTranslationGroup | null | undefined
+): WikidotInterwikiLink[] => {
+  if (!group) return []
+  const candidates: NativePageTranslationEntry[] = []
+  if (group.original && group.original.page_id !== group.queried_page_id) {
+    candidates.push(group.original)
+  }
+  for (const entry of group.translations) {
+    if (entry.page_id !== group.queried_page_id) {
+      candidates.push(entry)
+    }
+  }
+
+  const seenCodes = new Set<string>()
+  const links: WikidotInterwikiLink[] = []
+  for (const entry of candidates) {
+    const code = entry.language.toLowerCase()
+    const dedupKey = `${code}:${entry.site_slug}`
+    if (seenCodes.has(dedupKey)) continue
+    seenCodes.add(dedupKey)
+    const baseCode = code.split("-")[0] ?? code
+    const label =
+      NATIVE_LANGUAGE_LABELS[code] ??
+      NATIVE_LANGUAGE_LABELS[baseCode] ??
+      (entry.site_name.trim() || code)
+    links.push({
+      code,
+      label,
+      href: entry.url,
+      original: entry.is_original
+    })
+  }
+
+  return links.sort((left, right) =>
+    left.code < right.code ? -1 : left.code > right.code ? 1 : 0
+  )
+}
+
 export type WikidotInterwikiCromPage = {
   translations?: { url?: string | null }[] | null
   translationOf?: {
@@ -304,22 +386,28 @@ export const buildWikidotInterwikiFrameHtml = ({
   lang,
   pagename,
   page,
+  nativeTranslations,
   preventWikidotBaseStyle = false
 }: {
   community: string
   lang: string
   pagename: string
   page?: WikidotInterwikiCromPage | null
+  nativeTranslations?: NativePageTranslationGroup | null
   preventWikidotBaseStyle?: boolean
 }): string => {
   const branches = branchesForCommunity(community)
   const branch = branches[lang]
-  const links = extractWikidotInterwikiLinks({
-    community,
-    lang,
-    sourcePath: pagename,
-    page
-  })
+  const nativeLinks = extractNativeInterwikiLinks(nativeTranslations)
+  const links =
+    nativeLinks.length > 0
+      ? nativeLinks
+      : extractWikidotInterwikiLinks({
+          community,
+          lang,
+          sourcePath: pagename,
+          page
+        })
   const heading = branch?.heading ?? ""
   const menuItems = links
     .map((link) => {
