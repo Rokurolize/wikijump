@@ -281,3 +281,17 @@ pub(in crate::services::render) static WIKIDOT_LOCAL_FILE_CSS_URL_REGEX: LazyLoc
     )
     .unwrap()
     });
+pub(in crate::services::render) static WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX:
+    LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"<a href="(?P<href>/local--files/[^"'<>\s]+)"><img(?P<before>[^>]*?)\bsrc="(?P<src>/local--resized-images/[^"'<>\s]+)""#,
+    )
+    .unwrap()
+});
+pub(in crate::services::render) static WIKIDOT_RELATIVE_IMAGE_SRC_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| {
+        Regex::new(
+            r#"<img(?P<before>[^>]*?)\bsrc="(?P<src>/local--(?:files|resized-images)/[^"'<>\s]+)""#,
+        )
+        .unwrap()
+    });

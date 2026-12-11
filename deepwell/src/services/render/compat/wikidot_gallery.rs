@@ -10,14 +10,17 @@
  * (at your option) any later version.
  */
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use ftml::render::html::HtmlOutput;
 use ftml::tree::{
-    Gallery, GalleryArgument, GalleryEntry, GalleryEntrySource, GallerySelection,
+    AttributeMap, Container, ContainerType, Element, Gallery, GalleryArgument,
+    GalleryEntry, GalleryEntrySource, GallerySelection,
 };
 use reqwest::Url;
+use uuid::Uuid;
 
 use super::super::AuthorizedPageSelector;
 use super::super::percent_encoding::percent_encode_path_segment;
@@ -212,10 +215,122 @@ impl<'a, 'ctx> VisibleFileLoader<'a, 'ctx> {
     }
 }
 
+fn wikidot_gallery_marker_element(id: String) -> Element<'static> {
+    let mut attributes = AttributeMap::new();
+    attributes.insert("class", Cow::Borrowed(WIKIDOT_GALLERY_MARKER));
+    attributes.insert("id", Cow::Owned(id));
+    Element::Container(Container::new(ContainerType::Div, Vec::new(), attributes))
+}
+
+/// Replaces explicit `[[gallery]]` nodes with unforgeable `wj-gallery` marker
+/// divs in Wikidot layout so they flow through Deepwell's ACL-checked,
+/// option-validated `resolve_wikidot_gallery_requirements` resolver instead of
+/// FTML's stateless direct gallery renderer.
+pub(in crate::services::render) fn extract_wikidot_explicit_galleries(
+    elements: &mut [Element<'static>],
+) -> Vec<(String, Gallery<'static>)> {
+    let mut extracted = Vec::new();
+    extract_wikidot_explicit_galleries_into(elements, &mut extracted);
+    extracted
+}
+
+fn extract_wikidot_explicit_galleries_into(
+    elements: &mut [Element<'static>],
+    extracted: &mut Vec<(String, Gallery<'static>)>,
+) {
+    for element in elements {
+        match element {
+            Element::Gallery(gallery)
+                if matches!(gallery.selection(), GallerySelection::Explicit(_)) =>
+            {
+                let id = format!("wj-gallery-explicit-{}", Uuid::new_v4().simple());
+                let owned_gallery = gallery.clone();
+                *element = wikidot_gallery_marker_element(id.clone());
+                extracted.push((id, owned_gallery));
+            }
+            Element::Container(container) => {
+                let ctype = container.ctype();
+                let attributes = container.attributes().clone();
+                let mut children: Vec<Element<'static>> = std::mem::replace(
+                    container,
+                    Container::new(ctype, Vec::new(), AttributeMap::new()),
+                )
+                .into();
+                extract_wikidot_explicit_galleries_into(&mut children, extracted);
+                *container = Container::new(ctype, children, attributes);
+            }
+            Element::Anchor { elements, .. } => {
+                extract_wikidot_explicit_galleries_into(elements, extracted);
+            }
+            Element::Collapsible {
+                elements,
+                wikidot_block_open_elements,
+                ..
+            } => {
+                extract_wikidot_explicit_galleries_into(elements, extracted);
+                extract_wikidot_explicit_galleries_into(
+                    wikidot_block_open_elements,
+                    extracted,
+                );
+            }
+            Element::WikidotBlockFrame { children, .. } => {
+                extract_wikidot_explicit_galleries_into(children, extracted);
+            }
+            Element::TabView(tabs) => {
+                for tab in tabs {
+                    extract_wikidot_explicit_galleries_into(
+                        tab.elements_mut(),
+                        extracted,
+                    );
+                }
+            }
+            Element::Table(table) => {
+                for row in &mut table.rows {
+                    for cell in &mut row.cells {
+                        extract_wikidot_explicit_galleries_into(
+                            &mut cell.elements,
+                            extracted,
+                        );
+                    }
+                }
+            }
+            Element::List { items, .. } => {
+                for item in items {
+                    match item {
+                        ftml::tree::ListItem::Elements { elements, .. } => {
+                            extract_wikidot_explicit_galleries_into(elements, extracted);
+                        }
+                        ftml::tree::ListItem::SubList { element } => {
+                            extract_wikidot_explicit_galleries_into(
+                                std::slice::from_mut(element.as_mut()),
+                                extracted,
+                            );
+                        }
+                    }
+                }
+            }
+            Element::DefinitionList(items) => {
+                for item in items {
+                    extract_wikidot_explicit_galleries_into(
+                        &mut item.key_elements,
+                        extracted,
+                    );
+                    extract_wikidot_explicit_galleries_into(
+                        &mut item.value_elements,
+                        extracted,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl RenderService {
     pub(in crate::services::render) async fn resolve_wikidot_gallery_requirements(
         ctx: &ServiceContext<'_>,
         html_output: &mut HtmlOutput,
+        explicit_galleries: &[(String, Gallery<'static>)],
         current_site_id: Option<i64>,
         current_page_id: Option<i64>,
         viewer_user_id: Option<i64>,
@@ -235,11 +350,31 @@ impl RenderService {
                 r#"<div class="{WIKIDOT_GALLERY_MARKER}" id="{}"></div>"#,
                 requirement.id(),
             );
-            if html_output.body.match_indices(&marker).count() != 1 {
+            let mut matches = html_output.body.match_indices(&marker);
+            let Some((position, _)) = matches.next() else {
+                return Ok(false);
+            };
+            if matches.next().is_some() {
                 return Ok(false);
             }
-            requirements.push((marker, requirement.gallery().clone()));
+            requirements.push((position, marker, requirement.gallery().clone()));
         }
+        for (id, gallery) in explicit_galleries {
+            if !requirement_ids.insert(id.clone()) {
+                return Ok(false);
+            }
+            let marker =
+                format!(r#"<div class="{WIKIDOT_GALLERY_MARKER}" id="{id}"></div>"#,);
+            let mut matches = html_output.body.match_indices(&marker);
+            let Some((position, _)) = matches.next() else {
+                return Ok(false);
+            };
+            if matches.next().is_some() {
+                return Ok(false);
+            }
+            requirements.push((position, marker, gallery.clone()));
+        }
+        requirements.sort_by_key(|(position, _, _)| *position);
 
         let context = current_site_id
             .zip(current_site)
@@ -257,7 +392,7 @@ impl RenderService {
             VisibleFileLoader::new(ctx, site_id, &site.slug, viewer_user_id)
         });
         let mut replacements = Vec::with_capacity(requirements.len());
-        for (index, (marker, gallery)) in requirements.into_iter().enumerate() {
+        for (index, (_, marker, gallery)) in requirements.into_iter().enumerate() {
             let replacement = match (context, loader.as_mut()) {
                 (Some((_, site)), Some(loader)) => {
                     render_gallery_requirement(

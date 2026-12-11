@@ -21,7 +21,8 @@
 use super::{
     Config, CrossSiteImportedFiles, DomainService, FileService, RenderService, Result,
     ServiceContext, SiteModel, WIKIDOT_LOCAL_FILE_CSS_URL_REGEX,
-    WIKIDOT_LOCAL_FILE_URL_REGEX, WIKIDOT_STYLE_ATTR_ENTITY_URL_REGEX,
+    WIKIDOT_LOCAL_FILE_URL_REGEX, WIKIDOT_RELATIVE_IMAGE_SRC_REGEX,
+    WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX, WIKIDOT_STYLE_ATTR_ENTITY_URL_REGEX,
     WIKIDOT_STYLE_ATTR_URL_REGEX, collect_cross_site_wdfiles_attachment_keys,
     cross_site_local_file_is_held, direct_wdfiles_local_file_url, is_wikidot_www_host,
     local_code_urls, local_file_host_site_slug, preferred_domain_host,
@@ -93,6 +94,33 @@ impl RenderService {
                     .into_owned();
 
                 format!("style=\"{content}\"")
+            })
+            .into_owned();
+
+        let html = WIKIDOT_RELATIVE_RESIZED_IMAGE_LINK_REGEX
+            .replace_all(&html, |captures: &regex::Captures<'_>| {
+                let href = localized_files_url(
+                    config,
+                    current_site.slug.as_str(),
+                    &captures["href"],
+                );
+                let src = localized_files_url(
+                    config,
+                    current_site.slug.as_str(),
+                    &captures["src"],
+                );
+                format!(r#"<a href="{href}"><img{}src="{src}""#, &captures["before"])
+            })
+            .into_owned();
+
+        let html = WIKIDOT_RELATIVE_IMAGE_SRC_REGEX
+            .replace_all(&html, |captures: &regex::Captures<'_>| {
+                let src = localized_files_url(
+                    config,
+                    current_site.slug.as_str(),
+                    &captures["src"],
+                );
+                format!(r#"<img{}src="{src}""#, &captures["before"])
             })
             .into_owned();
 

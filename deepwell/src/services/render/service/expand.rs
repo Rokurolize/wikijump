@@ -503,6 +503,70 @@ impl RenderService {
                     },
                 );
             }
+            if wikitext_has_page_contexts_or_variables(&wikitext) {
+                let root_snapshot = PageContextSnapshot::from_page_info(page_info);
+                let explicit_pages =
+                    super::super::page_context::collect_explicit_context_pages(&wikitext);
+                let mut context_snapshots = BTreeMap::new();
+                if let Some(site_id) = current_site_id {
+                    for slug in explicit_pages {
+                        if let Ok(Some(page)) =
+                            crate::services::PageService::get_optional(
+                                ctx,
+                                site_id,
+                                crate::types::Reference::Slug(Cow::Borrowed(&slug)),
+                            )
+                            .await
+                        {
+                            let title = crate::services::PageRevisionService::get_latest_title_and_wikitext_batch(
+                                ctx,
+                                site_id,
+                                &[page.page_id],
+                            )
+                            .await
+                            .ok()
+                            .and_then(|mut batch| batch.remove(&page.page_id).flatten())
+                            .map(|(title, _)| title)
+                            .unwrap_or_else(|| slug.clone());
+                            let score =
+                                crate::services::ScoreService::score(ctx, page.page_id)
+                                    .await
+                                    .unwrap_or(ftml::data::ScoreValue::Integer(0));
+                            let (category, name) = slug
+                                .split_once(':')
+                                .map_or(("_default", slug.as_str()), |(c, n)| (c, n));
+                            let rating = match score {
+                                ftml::data::ScoreValue::Integer(n) => n.to_string(),
+                                ftml::data::ScoreValue::Float(f) => format!("{f:.1}"),
+                            };
+                            context_snapshots.insert(
+                                slug.clone(),
+                                PageContextSnapshot {
+                                    fullname: slug.clone(),
+                                    name: name.to_owned(),
+                                    category: category.to_owned(),
+                                    title,
+                                    alt_title: None,
+                                    site: page_info.site.as_ref().to_owned(),
+                                    tags: Vec::new(),
+                                    rating,
+                                    language: page_info.language.as_ref().to_owned(),
+                                    parent_fullname: None,
+                                    parent_title: None,
+                                    created_by: None,
+                                    comments: None,
+                                    revisions: None,
+                                },
+                            );
+                        }
+                    }
+                }
+                resolve_page_variables_and_contexts(
+                    &mut wikitext,
+                    &root_snapshot,
+                    &|target| context_snapshots.get(target).cloned(),
+                );
+            }
             neutralize_authored_markers(&mut wikitext);
             protect_authored_runtime_marker_literals(
                 &mut wikitext,
@@ -570,69 +634,6 @@ impl RenderService {
         wikitext = expanded_wikitext;
         included_pages.extend(list_pages_included_pages);
         include_budget.consume(list_pages_expanded_include_count);
-        if wikitext_has_page_contexts_or_variables(&wikitext) {
-            let root_snapshot = PageContextSnapshot::from_page_info(page_info);
-            let explicit_pages =
-                super::super::page_context::collect_explicit_context_pages(&wikitext);
-            let mut context_snapshots = BTreeMap::new();
-            if let Some(site_id) = current_site_id {
-                for slug in explicit_pages {
-                    if let Ok(Some(page)) = crate::services::PageService::get_optional(
-                        ctx,
-                        site_id,
-                        crate::types::Reference::Slug(Cow::Borrowed(&slug)),
-                    )
-                    .await
-                    {
-                        let title = crate::services::PageRevisionService::get_latest_title_and_wikitext_batch(
-                            ctx,
-                            site_id,
-                            &[page.page_id],
-                        )
-                        .await
-                        .ok()
-                        .and_then(|mut batch| batch.remove(&page.page_id).flatten())
-                        .map(|(title, _)| title)
-                        .unwrap_or_else(|| slug.clone());
-                        let score =
-                            crate::services::ScoreService::score(ctx, page.page_id)
-                                .await
-                                .unwrap_or(ftml::data::ScoreValue::Integer(0));
-                        let (category, name) = slug
-                            .split_once(':')
-                            .map_or(("_default", slug.as_str()), |(c, n)| (c, n));
-                        let rating = match score {
-                            ftml::data::ScoreValue::Integer(n) => n.to_string(),
-                            ftml::data::ScoreValue::Float(f) => format!("{f:.1}"),
-                        };
-                        context_snapshots.insert(
-                            slug.clone(),
-                            PageContextSnapshot {
-                                fullname: slug.clone(),
-                                name: name.to_owned(),
-                                category: category.to_owned(),
-                                title,
-                                alt_title: None,
-                                site: page_info.site.as_ref().to_owned(),
-                                tags: Vec::new(),
-                                rating,
-                                language: page_info.language.as_ref().to_owned(),
-                                parent_fullname: None,
-                                parent_title: None,
-                                created_by: None,
-                                comments: None,
-                                revisions: None,
-                            },
-                        );
-                    }
-                }
-            }
-            resolve_page_variables_and_contexts(
-                &mut wikitext,
-                &root_snapshot,
-                &|target| context_snapshots.get(target).cloned(),
-            );
-        }
         let theme_previewer_blank = !page_preview
             && super::super::runtime_modules::has_theme_previewer_blank(&wikitext);
         let theme_previewer_url = if page_preview {

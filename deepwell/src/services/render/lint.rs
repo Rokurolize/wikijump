@@ -81,7 +81,10 @@ static IMAGE_DIRECTIVE_LINT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 fn offset_to_line_col(source: &str, byte_offset: usize) -> (usize, usize) {
-    let clamped = byte_offset.min(source.len());
+    let mut clamped = byte_offset.min(source.len());
+    while clamped > 0 && !source.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
     let prefix = &source[..clamped];
     let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
     let last_nl = prefix.rfind('\n').map(|idx| idx + 1).unwrap_or(0);
@@ -375,5 +378,16 @@ mod tests {
                 .iter()
                 .any(|d| d.code == LintCode::DuplicateTitleBlock && d.line == 3)
         );
+    }
+
+    #[test]
+    fn offset_to_line_col_clamps_mid_multibyte_utf8_boundaries() {
+        let source = "alpha\n間入スomega";
+        // '間' occupies bytes 6..9, '入' occupies 9..12, 'ス' occupies 12..15.
+        assert_eq!(offset_to_line_col(source, 7), (2, 1));
+        assert_eq!(offset_to_line_col(source, 8), (2, 1));
+        assert_eq!(offset_to_line_col(source, 10), (2, 2));
+        assert_eq!(offset_to_line_col(source, 13), (2, 3));
+        assert_eq!(offset_to_line_col(source, 999), (2, 9));
     }
 }
