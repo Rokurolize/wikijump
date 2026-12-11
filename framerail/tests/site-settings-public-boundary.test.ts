@@ -244,11 +244,11 @@ describe("Wikidot site settings public boundaries", () => {
     assert.doesNotMatch(siteBody, /id="collapseOne"[^>]*hidden/u)
     assert.match(
       siteBody,
-      /<div class="autocomplete-container">\s*<input[^>]+id="sm-general-start"/u
+      /<div class="wj-autocomplete[^"]*">[\s\S]*?<input[^>]+id="sm-general-start"/u
     )
     assert.match(
       siteBody,
-      /<div class="autocomplete-container">\s*<input[^>]+id="sm-general-welcome"/u
+      /<div class="wj-autocomplete[^"]*">[\s\S]*?<input[^>]+id="sm-general-welcome"/u
     )
     assert.match(siteBody, /Welcome page for new members/u)
 

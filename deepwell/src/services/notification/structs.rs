@@ -18,6 +18,7 @@ pub enum NotificationKind {
     PrivateMessage,
     SiteInvitation,
     SiteApplication,
+    TranslationSourceChanged,
     System,
 }
 
@@ -29,6 +30,7 @@ impl NotificationKind {
             Self::PrivateMessage => "private_message",
             Self::SiteInvitation => "site_invitation",
             Self::SiteApplication => "site_application",
+            Self::TranslationSourceChanged => "translation_source_changed",
             Self::System => "system",
         }
     }
@@ -38,7 +40,9 @@ impl NotificationKind {
             Self::PrivateMessage => NotificationCategory::PrivateMessage,
             Self::SiteApplication => NotificationCategory::SiteApplication,
             Self::ForumReply | Self::ForumMention => NotificationCategory::Forum,
-            Self::SiteInvitation | Self::System => NotificationCategory::System,
+            Self::SiteInvitation | Self::TranslationSourceChanged | Self::System => {
+                NotificationCategory::System
+            }
         }
     }
 

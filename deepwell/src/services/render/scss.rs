@@ -1,0 +1,496 @@
+use std::collections::HashMap;
+
+const MAX_SCSS_NESTING_DEPTH: usize = 16;
+const MAX_SCSS_MIXIN_DEPTH: usize = 8;
+const MAX_SCSS_OUTPUT_BYTES: usize = 256 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScssError {
+    pub message: String,
+}
+
+impl std::fmt::Display for ScssError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+type MixinParams = Vec<(String, Option<String>)>;
+
+#[derive(Clone, Debug)]
+struct MixinDef {
+    params: MixinParams,
+    body: String,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ScssEnv {
+    vars: HashMap<String, String>,
+    mixins: HashMap<String, MixinDef>,
+}
+
+pub fn strip_scss_comments(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut in_url = false;
+
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if !in_single && !in_double && !in_url && ch == b'/' && i + 1 < bytes.len() {
+            if bytes[i + 1] == b'/' {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+        }
+
+        if ch == b'\'' && !in_double {
+            in_single = !in_single;
+        } else if ch == b'"' && !in_single {
+            in_double = !in_double;
+        } else if !in_single && !in_double {
+            if input[i..].len() >= 4 && input[i..i + 4].eq_ignore_ascii_case("url(") {
+                in_url = true;
+            } else if in_url && ch == b')' {
+                in_url = false;
+            }
+        }
+
+        let chr = input[i..].chars().next().unwrap();
+        out.push(chr);
+        i += chr.len_utf8();
+    }
+
+    out
+}
+
+fn substitute_vars(input: &str, vars: &HashMap<String, String>) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'#'
+            && i + 1 < bytes.len()
+            && bytes[i + 1] == b'{'
+            && let Some(rel_end) = input[i + 2..].find('}')
+        {
+            let inner = input[i + 2..i + 2 + rel_end].trim();
+            let replaced = substitute_vars(inner, vars);
+            out.push_str(&replaced);
+            i = i + 2 + rel_end + 1;
+            continue;
+        }
+        if bytes[i] == b'$' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric()
+                    || bytes[end] == b'-'
+                    || bytes[end] == b'_')
+            {
+                end += 1;
+            }
+            if end > start {
+                let name = &input[start..end];
+                if let Some(val) = vars.get(name) {
+                    out.push_str(val);
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        let chr = input[i..].chars().next().unwrap();
+        out.push(chr);
+        i += chr.len_utf8();
+    }
+    out
+}
+
+fn combine_selectors(parents: &[String], child_raw: &str) -> Vec<String> {
+    let children: Vec<&str> = child_raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parents.is_empty() {
+        return children.into_iter().map(str::to_owned).collect();
+    }
+    let mut combined = Vec::with_capacity(parents.len() * children.len());
+    for parent in parents {
+        for child in &children {
+            if child.contains('&') {
+                combined.push(child.replace('&', parent));
+            } else {
+                combined.push(format!("{parent} {child}"));
+            }
+        }
+    }
+    combined
+}
+
+fn find_matching_brace(input: &str, open_idx: usize) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let mut depth = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = open_idx;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if ch == b'\'' && !in_double {
+            in_single = !in_single;
+        } else if ch == b'"' && !in_single {
+            in_double = !in_double;
+        } else if !in_single && !in_double {
+            if ch == b'{' {
+                depth += 1;
+            } else if ch == b'}' {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_statement_end(input: &str, start: usize) -> Option<(usize, char)> {
+    let bytes = input.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut paren_depth = 0usize;
+    let mut i = start;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if ch == b'\'' && !in_double {
+            in_single = !in_single;
+        } else if ch == b'"' && !in_single {
+            in_double = !in_double;
+        } else if !in_single && !in_double {
+            match ch {
+                b'(' => paren_depth += 1,
+                b')' => paren_depth = paren_depth.saturating_sub(1),
+                b';' if paren_depth == 0 => return Some((i, ';')),
+                b'{' if paren_depth == 0 => return Some((i, '{')),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_mixin_header(header: &str) -> Option<(String, MixinParams)> {
+    let rest = header.strip_prefix("@mixin")?.trim();
+    if let Some(paren_idx) = rest.find('(') {
+        let name = rest[..paren_idx].trim().to_owned();
+        let close_idx = rest.rfind(')')?;
+        let args_str = rest[paren_idx + 1..close_idx].trim();
+        let mut params = Vec::new();
+        if !args_str.is_empty() {
+            for part in args_str.split(',') {
+                let part = part.trim();
+                if let Some((p_name, default_val)) = part.split_once(':') {
+                    let key = p_name.trim().trim_start_matches('$').to_owned();
+                    params.push((key, Some(default_val.trim().to_owned())));
+                } else {
+                    let key = part.trim_start_matches('$').to_owned();
+                    if !key.is_empty() {
+                        params.push((key, None));
+                    }
+                }
+            }
+        }
+        Some((name, params))
+    } else {
+        let name = rest.to_owned();
+        (!name.is_empty()).then_some((name, Vec::new()))
+    }
+}
+
+fn parse_include_stmt(stmt: &str) -> Option<(String, Vec<String>)> {
+    let rest = stmt.strip_prefix("@include")?.trim();
+    if let Some(paren_idx) = rest.find('(') {
+        let name = rest[..paren_idx].trim().to_owned();
+        let close_idx = rest.rfind(')')?;
+        let args_str = rest[paren_idx + 1..close_idx].trim();
+        let args = if args_str.is_empty() {
+            Vec::new()
+        } else {
+            args_str.split(',').map(|s| s.trim().to_owned()).collect()
+        };
+        Some((name, args))
+    } else {
+        let name = rest.to_owned();
+        (!name.is_empty()).then_some((name, Vec::new()))
+    }
+}
+
+fn compile_block(
+    body: &str,
+    parents: &[String],
+    env: &mut ScssEnv,
+    depth: usize,
+    mixin_depth: usize,
+    output: &mut String,
+) -> Result<(), ScssError> {
+    if depth > MAX_SCSS_NESTING_DEPTH {
+        return Err(ScssError {
+            message: "SCSS nesting depth limit exceeded".to_owned(),
+        });
+    }
+    if mixin_depth > MAX_SCSS_MIXIN_DEPTH {
+        return Err(ScssError {
+            message: "SCSS mixin expansion depth limit exceeded".to_owned(),
+        });
+    }
+
+    let mut declarations = Vec::new();
+    let mut child_blocks = Vec::new();
+    let mut cursor = 0;
+
+    while cursor < body.len() {
+        while cursor < body.len() && body.as_bytes()[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor >= body.len() {
+            break;
+        }
+
+        let Some((end_idx, delim)) = find_statement_end(body, cursor) else {
+            let trailing = body[cursor..].trim();
+            if !trailing.is_empty()
+                && let Some((prop, val)) = trailing.split_once(':')
+            {
+                declarations.push(format!(
+                    "{}: {};",
+                    prop.trim(),
+                    substitute_vars(val.trim(), &env.vars)
+                ));
+            }
+            break;
+        };
+
+        let head = body[cursor..end_idx].trim();
+        if delim == ';' {
+            cursor = end_idx + 1;
+            if head.starts_with('$') {
+                if let Some((var_name, raw_val)) = head.split_once(':') {
+                    let name = var_name.trim().trim_start_matches('$').to_owned();
+                    let raw_val = raw_val.trim();
+                    let (val_str, is_default) =
+                        if let Some(stripped) = raw_val.strip_suffix("!default") {
+                            (stripped.trim(), true)
+                        } else {
+                            (raw_val, false)
+                        };
+                    if !is_default || !env.vars.contains_key(&name) {
+                        let resolved = substitute_vars(val_str, &env.vars);
+                        env.vars.insert(name, resolved);
+                    }
+                }
+            } else if head.starts_with("@include") {
+                if let Some((mixin_name, args)) = parse_include_stmt(head)
+                    && let Some(mixin) = env.mixins.get(&mixin_name).cloned()
+                {
+                    let mut child_env = env.clone();
+                    for (idx, (param_name, default_val)) in
+                        mixin.params.iter().enumerate()
+                    {
+                        let val = args
+                            .get(idx)
+                            .cloned()
+                            .or_else(|| default_val.clone())
+                            .unwrap_or_default();
+                        let resolved = substitute_vars(&val, &env.vars);
+                        child_env.vars.insert(param_name.clone(), resolved);
+                    }
+                    let mut mixin_out = String::new();
+                    compile_block(
+                        &mixin.body,
+                        parents,
+                        &mut child_env,
+                        depth,
+                        mixin_depth + 1,
+                        &mut mixin_out,
+                    )?;
+                    child_blocks.push(mixin_out);
+                }
+            } else if head.starts_with('@') {
+                let resolved = substitute_vars(head, &env.vars);
+                child_blocks.push(format!("{resolved};\n"));
+            } else if let Some((prop, val)) = head.split_once(':') {
+                declarations.push(format!(
+                    "{}: {};",
+                    substitute_vars(prop.trim(), &env.vars),
+                    substitute_vars(val.trim(), &env.vars)
+                ));
+            }
+        } else {
+            let Some(close_idx) = find_matching_brace(body, end_idx) else {
+                return Err(ScssError {
+                    message: "unclosed '{' in SCSS block".to_owned(),
+                });
+            };
+            let inner = &body[end_idx + 1..close_idx];
+            cursor = close_idx + 1;
+
+            if head.starts_with("@mixin") {
+                if let Some((name, params)) = parse_mixin_header(head) {
+                    env.mixins.insert(
+                        name,
+                        MixinDef {
+                            params,
+                            body: inner.to_owned(),
+                        },
+                    );
+                }
+            } else if head.starts_with("@media")
+                || head.starts_with("@supports")
+                || head.starts_with("@container")
+            {
+                let resolved_head = substitute_vars(head, &env.vars);
+                let mut nested_env = env.clone();
+                let mut inner_out = String::new();
+                compile_block(
+                    inner,
+                    parents,
+                    &mut nested_env,
+                    depth + 1,
+                    mixin_depth,
+                    &mut inner_out,
+                )?;
+                if !inner_out.trim().is_empty() {
+                    child_blocks.push(format!("{resolved_head} {{\n{inner_out}}}\n"));
+                }
+            } else if head.starts_with("@keyframes")
+                || head.starts_with("@-webkit-keyframes")
+                || head.starts_with("@font-face")
+            {
+                let resolved_head = substitute_vars(head, &env.vars);
+                let resolved_inner = substitute_vars(inner.trim(), &env.vars);
+                child_blocks.push(format!("{resolved_head} {{\n{resolved_inner}\n}}\n"));
+            } else {
+                let resolved_head = substitute_vars(head, &env.vars);
+                let next_parents = combine_selectors(parents, &resolved_head);
+                let mut nested_env = env.clone();
+                let mut inner_out = String::new();
+                compile_block(
+                    inner,
+                    &next_parents,
+                    &mut nested_env,
+                    depth + 1,
+                    mixin_depth,
+                    &mut inner_out,
+                )?;
+                child_blocks.push(inner_out);
+            }
+        }
+    }
+
+    if !declarations.is_empty() && !parents.is_empty() {
+        output.push_str(&parents.join(", "));
+        output.push_str(" {\n");
+        for decl in declarations {
+            output.push_str("  ");
+            output.push_str(&decl);
+            output.push('\n');
+        }
+        output.push_str("}\n");
+    }
+
+    for block in child_blocks {
+        output.push_str(&block);
+        if output.len() > MAX_SCSS_OUTPUT_BYTES {
+            return Err(ScssError {
+                message: "compiled SCSS output exceeded maximum size".to_owned(),
+            });
+        }
+    }
+
+    Ok(())
+}
+
+pub fn compile_scss(input: &str) -> Result<String, ScssError> {
+    let stripped = strip_scss_comments(input);
+    let mut env = ScssEnv::default();
+    let mut output = String::new();
+    compile_block(&stripped, &[], &mut env, 0, 0, &mut output)?;
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compiles_variables_nesting_parent_selector_and_media_bubbling() {
+        let scss = r#"
+// Theme colors
+$accent: #b01;
+$accent: #000 !default;
+
+.card {
+  color: $accent;
+  background: url(https://example.com/bg.png);
+  &:hover {
+    border-color: $accent;
+  }
+  .title {
+    font-weight: bold;
+  }
+  @media (max-width: 600px) {
+    padding: 4px;
+  }
+}
+"#;
+        let css = compile_scss(scss).expect("valid scss");
+        assert!(css.contains(".card {\n  color: #b01;"), "{css}");
+        assert!(css.contains("url(https://example.com/bg.png)"), "{css}");
+        assert!(
+            css.contains(".card:hover {\n  border-color: #b01;"),
+            "{css}"
+        );
+        assert!(
+            css.contains(".card .title {\n  font-weight: bold;"),
+            "{css}"
+        );
+        assert!(
+            css.contains("@media (max-width: 600px) {\n.card {\n  padding: 4px;\n}\n}"),
+            "{css}"
+        );
+    }
+
+    #[test]
+    fn compiles_mixins_with_defaults_and_rejects_unclosed_blocks() {
+        let scss = r#"
+@mixin pill($bg: #eee, $fg: #222) {
+  background: $bg;
+  color: $fg;
+}
+.tag {
+  @include pill(#111);
+}
+"#;
+        let css = compile_scss(scss).expect("valid mixin scss");
+        assert!(
+            css.contains(".tag {\n  background: #111;\n  color: #222;\n}"),
+            "{css}"
+        );
+        assert!(compile_scss(".broken { color: red;").is_err());
+    }
+}

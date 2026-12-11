@@ -1,0 +1,21 @@
+CREATE TABLE user_lifetime_stats (
+    user_id BIGINT PRIMARY KEY REFERENCES "user" (user_id) ON DELETE CASCADE,
+    pages_created BIGINT NOT NULL DEFAULT 0 CHECK (pages_created >= 0),
+    pages_deleted BIGINT NOT NULL DEFAULT 0 CHECK (pages_deleted >= 0),
+    page_revisions BIGINT NOT NULL DEFAULT 0 CHECK (page_revisions >= 0),
+    forum_posts_created BIGINT NOT NULL DEFAULT 0 CHECK (forum_posts_created >= 0),
+    forum_posts_deleted BIGINT NOT NULL DEFAULT 0 CHECK (forum_posts_deleted >= 0),
+    forum_post_revisions BIGINT NOT NULL DEFAULT 0 CHECK (forum_post_revisions >= 0),
+    votes_cast_up BIGINT NOT NULL DEFAULT 0 CHECK (votes_cast_up >= 0),
+    votes_cast_down BIGINT NOT NULL DEFAULT 0 CHECK (votes_cast_down >= 0),
+    votes_cast_stars BIGINT NOT NULL DEFAULT 0 CHECK (votes_cast_stars >= 0),
+    votes_removed BIGINT NOT NULL DEFAULT 0 CHECK (votes_removed >= 0),
+    tags_added BIGINT NOT NULL DEFAULT 0 CHECK (tags_added >= 0),
+    tags_removed BIGINT NOT NULL DEFAULT 0 CHECK (tags_removed >= 0),
+    logins BIGINT NOT NULL DEFAULT 0 CHECK (logins >= 0),
+    logouts BIGINT NOT NULL DEFAULT 0 CHECK (logouts >= 0),
+    pages_viewed BIGINT NOT NULL DEFAULT 0 CHECK (pages_viewed >= 0),
+    pms_sent BIGINT NOT NULL DEFAULT 0 CHECK (pms_sent >= 0),
+    pms_received BIGINT NOT NULL DEFAULT 0 CHECK (pms_received >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

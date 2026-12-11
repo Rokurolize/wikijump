@@ -159,6 +159,9 @@ impl AutocompleteService {
             AutocompleteKind::Users => {
                 Self::query_users(ctx, &contains_pattern, fetch_limit).await?
             }
+            AutocompleteKind::Members => {
+                Self::query_members(ctx, site_id, &contains_pattern, fetch_limit).await?
+            }
             AutocompleteKind::Tags => {
                 Self::query_tags(ctx, site_id, &contains_pattern, fetch_limit).await?
             }
@@ -294,6 +297,57 @@ impl AutocompleteService {
                     value: row.slug,
                     label: row.name,
                     kind: AutocompleteKind::Users,
+                    subtitle,
+                }
+            })
+            .collect())
+    }
+
+    async fn query_members(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        pattern: &str,
+        fetch_limit: i64,
+    ) -> Result<Vec<AutocompleteSuggestion>> {
+        let sql = r#"
+            SELECT DISTINCT u.slug, u.name
+            FROM user_role ur
+            INNER JOIN "user" u
+                ON u.user_id = ur.user_id
+            WHERE ur.site_id = $1
+              AND ur.deleted_at IS NULL
+              AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+              AND u.deleted_at IS NULL
+              AND (u.slug ILIKE $2 ESCAPE '\' OR u.name ILIKE $2 ESCAPE '\')
+            ORDER BY length(u.slug) ASC, u.slug ASC
+            LIMIT $3
+        "#;
+
+        let stmt = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            sql,
+            vec![
+                Value::from(site_id),
+                Value::from(pattern.to_owned()),
+                Value::from(fetch_limit),
+            ],
+        );
+
+        let rows = UserCandidateRow::find_by_statement(stmt)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new("failed to autocomplete site members", ErrorType::PageQuery)
+            })?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let subtitle = (row.name != row.slug).then(|| format!("@{}", row.slug));
+                AutocompleteSuggestion {
+                    value: row.slug,
+                    label: row.name,
+                    kind: AutocompleteKind::Members,
                     subtitle,
                 }
             })

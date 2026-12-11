@@ -42,6 +42,7 @@ pub(super) mod scanner;
 pub(super) mod substitution;
 pub(super) mod template;
 mod titles;
+pub mod user_vote;
 
 #[cfg(test)]
 pub(super) use self::ajax::{

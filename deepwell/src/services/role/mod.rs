@@ -36,11 +36,16 @@ pub enum SystemRole {
     Banned,
 }
 
+pub mod preview;
 mod service;
 mod structs;
 mod sync;
 mod validation;
 
+pub use self::preview::{
+    RolePreviewTarget, RolePreviewTier, can_preview_permission_set,
+    resolve_preview_permissions,
+};
 pub use self::service::RoleService;
 pub use self::service::{
     has_independent_staff_role, is_staff_role_name, user_has_staff_designation,

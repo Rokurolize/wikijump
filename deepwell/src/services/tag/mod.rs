@@ -18,12 +18,18 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+pub mod declarations;
 pub mod migration;
 pub mod rules;
 mod service;
 mod structs;
 pub mod validation;
 
+pub use self::declarations::{
+    CategoryTagConfig, CategoryTagFieldSpec, TagDeclarationEntry, TagDeclarationFile,
+    TagDeclarationValidationReport, TagDeclarationViolation, TagExpansionDirection,
+    parse_category_tag_config, parse_tag_declaration_file,
+};
 pub use self::migration::{
     TagMigrationExecuteInput, TagMigrationExecuteResult, TagMigrationOperation,
     TagMigrationPageDiff, TagMigrationPagePreview, TagMigrationPreview,
