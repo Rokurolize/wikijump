@@ -1,0 +1,12 @@
+{
+  "name": "@wikijump/ftml-components",
+  "version": "0.1.0",
+  "description": "FTML web components and per-component SCSS styles for Wikijump",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./lib/index.css": "./src/styles/index.scss",
+    "./styles": "./src/styles/index.scss"
+  }
+}

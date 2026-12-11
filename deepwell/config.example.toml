@@ -515,3 +515,16 @@ register-ip-max-attempts = 20
 
 # Account registrations across the deployment per hour.
 register-global-max-attempts = 100
+
+[datadog]
+
+# Optional Datadog APM and DogStatsD integration for DEEPWELL.
+# Disabled by default so local and offline deployments incur zero overhead.
+enabled = false
+agent-url = "http://127.0.0.1:8126"
+dogstatsd-addr = "127.0.0.1:8125"
+service = "deepwell"
+env = "development"
+# version = "2026.12.11"
+sample-rate = 1.0
+tags = []

@@ -20,6 +20,7 @@
 
 use super::file::ConfigFile;
 use crate::error::prelude::*;
+use crate::middleware::DatadogConfig;
 use femme::LevelFilter;
 use ftml::layout::Layout;
 use std::collections::HashSet;
@@ -220,6 +221,8 @@ pub struct Config {
     pub public_max_gallery_requirements: usize,
 
     pub corpus_max_gallery_requirements: usize,
+
+    pub datadog: DatadogConfig,
 }
 
 impl Config {
@@ -367,6 +370,7 @@ impl Config {
             corpus_max_include_expansions: 4096,
             public_max_gallery_requirements: 32,
             corpus_max_gallery_requirements: 128,
+            datadog: DatadogConfig::default(),
         }
     }
 }

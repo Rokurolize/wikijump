@@ -30,7 +30,9 @@ use crate::config::{Config, EmailProvider, Secrets};
 use crate::endpoints::all::*;
 use crate::error::prelude::*;
 use crate::locales::Localizations;
-use crate::middleware::{RequestContextHeaders, RequestContextLayer, RpcAuthLayer};
+use crate::middleware::{
+    DatadogLayer, RequestContextHeaders, RequestContextLayer, RpcAuthLayer,
+};
 use crate::runtime::{ServerStateInner, ServerStateParts};
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
@@ -309,10 +311,12 @@ pub async fn build_server_at(
 ) -> Result<(SocketAddr, ServerHandle)> {
     let make_error = || Error::new("failed to build server", ErrorType::ServerSetup);
     let rpc_token_digest = app_state.rpc_token_digest();
+    let datadog_config = app_state.config.datadog.clone();
     let server = Server::builder()
         .set_config(ServerConfig::builder().http_only().build())
         .set_http_middleware(
             tower::ServiceBuilder::new()
+                .layer(DatadogLayer::new(datadog_config))
                 .layer(RpcAuthLayer::new(rpc_token_digest))
                 .layer(RequestContextLayer),
         )

@@ -20,6 +20,7 @@
     "test:wikidot-typography-https": "../scripts/run-browser-test-no-external-network.sh node tests/playwright-runner.ts --config playwright.wikidot-typography-https.config.ts",
     "test:wikidot-typography-parity": "../scripts/run-browser-test-no-external-network.sh node tests/playwright-runner.ts --config playwright.wikidot-typography-parity.config.ts",
     "test:unit": "../scripts/run-framerail-unit-tests.sh",
+    "test:vitest": "vitest run --config vitest.config.ts",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:inc": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --incremental",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",

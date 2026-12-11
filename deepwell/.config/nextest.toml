@@ -62,3 +62,12 @@ slow-timeout = { period = "120s", terminate-after = 1 }
 
 [profile.preflight]
 fail-fast = false
+
+[profile.ci]
+fail-fast = false
+status-level = "pass"
+final-status-level = "flaky"
+
+[profile.low-mem]
+test-threads = 2
+fail-fast = false

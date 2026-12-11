@@ -48,6 +48,7 @@ mod ftml_render;
 pub mod ftml_schema;
 mod ftml_user_info;
 mod generator;
+pub mod html_hygiene;
 mod html_text;
 pub mod ifcontext;
 mod iflocked;
