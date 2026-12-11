@@ -41,16 +41,54 @@ mkdir -p "$WORK"
 cp "$HERE/EditLock.tla" "$WORK/"
 python3 -I "$HERE/extract.py" || exit 2
 
-tlc_run() { # name cfgfile [module] [dir]
+CPUS="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+JOBS="${EDIT_LOCK_JOBS:-$(( CPUS > 8 ? 8 : CPUS ))}"
+(( JOBS < 1 )) && JOBS=1
+BATCH_WORKERS="${EDIT_LOCK_BATCH_WORKERS:-$(( CPUS >= JOBS * 2 ? 2 : 1 ))}"
+SOLO_WORKERS="${EDIT_LOCK_WORKERS:-$CPUS}"
+
+tlc_run() { # name cfgfile [module] [dir] [workers]
   local dir="${4:-$WORK}"
-  (cd "$dir" && java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -deadlock -workers 8 \
+  local workers="${5:-$SOLO_WORKERS}"
+  local tmpdir="$WORK/tmp-$1"
+  mkdir -p "$tmpdir"
+  (cd "$dir" && java -Xmx512m -XX:+UseParallelGC -Djava.io.tmpdir="$tmpdir" -cp "$JAR" tlc2.TLC \
+      -deadlock -nowarning -cleanup -workers "$workers" \
       -config "$2" -metadir "$dir/states-$1" "${3:-EditLock}.tla") > "$WORK/$1.log" 2>&1
   return $?
 }
 
-expect_fail() { # name cfgfile [module] [dir]
+TASK_PIDS=()
+TASK_IDS=()
+
+launch_task() { # id fn [args...]
+  local id="$1"; shift
+  while (( $(jobs -rp | wc -l) >= JOBS )); do
+    sleep 0.05
+  done
+  "$@" > "$WORK/out-$id.stdout" 2> "$WORK/out-$id.stderr" &
+  TASK_PIDS+=("$!")
+  TASK_IDS+=("$id")
+}
+
+wait_tasks() {
+  local rc=0 i id
+  for i in "${!TASK_PIDS[@]}"; do
+    if ! wait "${TASK_PIDS[$i]}"; then
+      rc=1
+    fi
+    id="${TASK_IDS[$i]}"
+    [[ -s "$WORK/out-$id.stdout" ]] && cat "$WORK/out-$id.stdout"
+    [[ -s "$WORK/out-$id.stderr" ]] && cat "$WORK/out-$id.stderr" >&2
+  done
+  TASK_PIDS=()
+  TASK_IDS=()
+  return $rc
+}
+
+expect_fail() { # name cfgfile [module] [dir] [workers]
   local start=$SECONDS
-  tlc_run "$1" "$2" "${3:-}" "${4:-}"; local rc=$?
+  tlc_run "$1" "$2" "${3:-}" "${4:-}" "${5:-}"; local rc=$?
   if [[ $rc -ne 0 ]] && grep -q 'violated' "$WORK/$1.log"; then
     echo "EXPECTED-FAIL $1 ($((SECONDS-start))s, $(grep -oE '[0-9,]+ distinct states found' "$WORK/$1.log" | head -1))"
     grep -m1 'violated' "$WORK/$1.log"
@@ -61,9 +99,9 @@ expect_fail() { # name cfgfile [module] [dir]
   return 1
 }
 
-expect_pass() { # name cfgfile [module] [dir]
+expect_pass() { # name cfgfile [module] [dir] [workers]
   local start=$SECONDS
-  tlc_run "$1" "$2" "${3:-}" "${4:-}"; local rc=$?
+  tlc_run "$1" "$2" "${3:-}" "${4:-}" "${5:-}"; local rc=$?
   if [[ $rc -eq 0 ]]; then
     echo "PASS $1 ($((SECONDS-start))s, $(grep -oE '[0-9,]+ distinct states found' "$WORK/$1.log" | head -1))"
     return 0
@@ -73,9 +111,9 @@ expect_pass() { # name cfgfile [module] [dir]
   return 1
 }
 
-expect_no_witness() { # name cfgfile module dir: mutation made the trace unreachable
+expect_no_witness() { # name cfgfile module dir [workers]: mutation made the trace unreachable
   local start=$SECONDS
-  tlc_run "$1" "$2" "$3" "$4"; local rc=$?
+  tlc_run "$1" "$2" "$3" "$4" "${5:-}"; local rc=$?
   if [[ $rc -eq 0 ]]; then
     echo "MUTATION CAUGHT $1 ($((SECONDS-start))s, witness unreachable)"
     return 0
@@ -237,30 +275,39 @@ PY
   status=0
   for m in M1 M2 M3 M5 M7 M8; do mkdir -p "$WORK/$m-dir" && cp "$WORK/$m.tla" "$WORK/$m-dir/"; done
   cfg "$WORK/M1-dir/M1.cfg" TRUE FALSE FALSE TRUE FALSE 2 2 "A, B" "1" yes NeverCommitDisjoint
-  expect_no_witness mut-m1-t3 M1.cfg M1 "$WORK/M1-dir" || status=1
-  cfg "$WORK/M1-dir/M1b.cfg" TRUE FALSE FALSE TRUE FALSE 2 2 "A" "1" yes NeverCommitAfterMeta
-  expect_no_witness mut-m1-c1 M1b.cfg M1 "$WORK/M1-dir" || status=1
+  echo "VIEW OracleView" >> "$WORK/M1-dir/M1.cfg"
+  launch_task mut-m1-t3 expect_no_witness mut-m1-t3 M1.cfg M1 "$WORK/M1-dir" "$BATCH_WORKERS"
+  cfg "$WORK/M1-dir/M1b.cfg" TRUE FALSE FALSE TRUE FALSE 2 2 "A" "1" no NeverCommitAfterMeta
+  echo "VIEW OracleView" >> "$WORK/M1-dir/M1b.cfg"
+  launch_task mut-m1-c1 expect_no_witness mut-m1-c1 M1b.cfg M1 "$WORK/M1-dir" "$BATCH_WORKERS"
   cfg "$WORK/M2-dir/M2.cfg" TRUE FALSE FALSE TRUE FALSE 1 2 "A, B" "1" yes NeverDecideBothPC
-  expect_no_witness mut-m2-a M2.cfg M2 "$WORK/M2-dir" || status=1
+  echo "VIEW OracleView" >> "$WORK/M2-dir/M2.cfg"
+  launch_task mut-m2-a expect_no_witness mut-m2-a M2.cfg M2 "$WORK/M2-dir" "$BATCH_WORKERS"
   cfg "$WORK/M3-dir/M3.cfg" TRUE FALSE FALSE FALSE FALSE 2 2 "A, B" "1" yes $MAIN_INVS
-  expect_fail mut-m3 M3.cfg M3 "$WORK/M3-dir" || status=1
+  echo "VIEW MainView" >> "$WORK/M3-dir/M3.cfg"
+  launch_task mut-m3 expect_fail mut-m3 M3.cfg M3 "$WORK/M3-dir" "$BATCH_WORKERS"
   cfg "$WORK/M4.cfg" FALSE FALSE FALSE FALSE FALSE 2 2 "A, B" "1" yes NoSilentOverwrite RivalBlocks
-  expect_fail mut-m4 M4.cfg || status=1
+  launch_task mut-m4 expect_fail mut-m4 M4.cfg "" "" "$BATCH_WORKERS"
   cfg "$WORK/M5-dir/M5.cfg" TRUE FALSE FALSE TRUE FALSE 1 2 "A, B" "1" yes NeverAcqOverExpired
-  expect_no_witness mut-m5 M5.cfg M5 "$WORK/M5-dir" || status=1
+  echo "VIEW OracleView" >> "$WORK/M5-dir/M5.cfg"
+  launch_task mut-m5 expect_no_witness mut-m5 M5.cfg M5 "$WORK/M5-dir" "$BATCH_WORKERS"
   cfg "$WORK/M6.cfg" TRUE TRUE TRUE FALSE TRUE 2 2 "A, B" "1" yes NoSilentOverwrite RivalBlocks
-  expect_fail mut-m6 M6.cfg || status=1
+  launch_task mut-m6 expect_fail mut-m6 M6.cfg "" "" "$BATCH_WORKERS"
   cfg "$WORK/M7-dir/M7.cfg" TRUE FALSE FALSE FALSE FALSE 2 2 "A, B" "1" yes $MAIN_INVS
-  expect_fail mut-m7 M7.cfg M7 "$WORK/M7-dir" || status=1
+  echo "VIEW MainView" >> "$WORK/M7-dir/M7.cfg"
+  launch_task mut-m7 expect_fail mut-m7 M7.cfg M7 "$WORK/M7-dir" "$BATCH_WORKERS"
   cfg "$WORK/M8-dir/M8.cfg" TRUE FALSE TRUE FALSE FALSE 2 1 "A" "1, 2" no NeverT7
-  expect_no_witness mut-m8-t7 M8.cfg M8 "$WORK/M8-dir" || status=1
+  launch_task mut-m8-t7 expect_no_witness mut-m8-t7 M8.cfg M8 "$WORK/M8-dir" "$BATCH_WORKERS"
   cfg "$WORK/M8-dir/M8b.cfg" TRUE FALSE FALSE FALSE FALSE 2 1 "A" "1, 2" no OneCommitPerRequest
-  expect_fail mut-m8-inv M8b.cfg M8 "$WORK/M8-dir" || status=1
+  echo "VIEW MainView" >> "$WORK/M8-dir/M8b.cfg"
+  launch_task mut-m8-inv expect_fail mut-m8-inv M8b.cfg M8 "$WORK/M8-dir" "$BATCH_WORKERS"
+  wait_tasks || status=1
   exit $status
 fi
 
 cfg "$WORK/Main.cfg" TRUE FALSE FALSE FALSE FALSE 2 2 "A, B" "1" yes $MAIN_INVS
-expect_pass main Main.cfg || exit 1
+echo "VIEW MainView" >> "$WORK/Main.cfg"
+expect_pass main Main.cfg "" "" "$SOLO_WORKERS" || exit 1
 
 wparams() { # witness -> maxrev maxl aux pres clients slots symm
   case $1 in
@@ -300,12 +347,17 @@ wparams() { # witness -> maxrev maxl aux pres clients slots symm
 }
 
 status=0
-for w in T1 T2 T3 T4 T5 T6 T8 WA WB WC1 WC2 WD WE1 WE2 WE3 WF1 WF2 \
-         WG1 WG2 WG3 WH1 WH2 WH3 WP1 WP5 WRename WRevert WI8 WX1 WX2 WX3; do
+# Schedule slowest witnesses first (LPT) to avoid a long tail.
+for w in WD WX2 WG1 WH2 WA T6 T3 WE1 \
+         T1 T2 T4 T5 T8 WB WC1 WC2 WE2 WE3 WF1 WF2 \
+         WG2 WG3 WH1 WH3 WP1 WP5 WRename WRevert WI8 WX1 WX3; do
   set -- $(wparams $w)
   cfg "$WORK/W$w.cfg" TRUE FALSE $3 FALSE $4 $1 $2 "$5" "$6" $7 "Never$w"
   [[ $w == WD ]] && echo "CONSTRAINT WitnessPrune" >> "$WORK/W$w.cfg"
-  expect_fail "witness-$w" "W$w.cfg" || status=1
+  case $w in WD|WX2) echo "VIEW WitnessView" >> "$WORK/W$w.cfg" ;; esac
+  w_workers="$BATCH_WORKERS"
+  case $w in WD|WX2) w_workers="$(( BATCH_WORKERS * 2 ))" ;; esac
+  launch_task "witness-$w" expect_fail "witness-$w" "W$w.cfg" "" "" "$w_workers"
 done
 # T7 (P7b) restated over save slots (RULING-3): one client, two slots,
 # MaxRev 2, MaxL 1, exhaustive. The same frozen credentials and
@@ -313,9 +365,11 @@ done
 # latest = 1. The slot run also proves the D5 race invariant over the
 # two-slot graph: at most one commit per frozen (lock id, presented id).
 cfg "$WORK/SlotInv.cfg" TRUE FALSE TRUE FALSE FALSE 2 1 "A" "1, 2" no OneCommitPerRequest
-expect_pass slot-inv SlotInv.cfg || status=1
+echo "VIEW MainView" >> "$WORK/SlotInv.cfg"
+launch_task slot-inv expect_pass slot-inv SlotInv.cfg "" "" "$BATCH_WORKERS"
 cfg "$WORK/WT7.cfg" TRUE FALSE TRUE FALSE FALSE 2 1 "A" "1, 2" no NeverT7
-expect_fail witness-T7 WT7.cfg || status=1
+launch_task witness-T7 expect_fail witness-T7 WT7.cfg "" "" "$BATCH_WORKERS"
+wait_tasks || status=1
 for pair in "t2 T2" "t3 T3" "wg1 WG1" "wh2 WH2" "we2 WE2"; do
   set -- $pair
   shape_check "$WORK/witness-$2.log" "$1" || status=1

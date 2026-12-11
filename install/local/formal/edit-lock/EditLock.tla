@@ -543,6 +543,31 @@ TotalOutcome == \A c \in Clients : outcome[c] = "untyped" => pageGone
 \* that use an auxiliary event (expiry, delete, revert, a meta writer, a
 \* blocked rename or revert) or record a non-commit save outcome. The
 \* probe-D trace uses none of them, so its reachability is unaffected.
+\* Bisimulation state views for exhaustive invariant and no-witness checks.
+\* Project away write-only witness/auxiliary flags, stale idle snapshots, and
+\* unissued/removed lease metadata that no action guard or checked invariant reads.
+ActiveLeases ==
+    [l \in LeaseIds |-> IF lstate[l] = "none" THEN "none"
+                        ELSE <<lstate[l], lmode[l], lbase[l]>>]
+ActiveSlots ==
+    [x \in Clients \X Slots |-> IF spc[x] = "begun"
+                                THEN <<snapCid[x], snapSec[x], snapMode[x], snapPres[x]>>
+                                ELSE "idle"]
+MainView ==
+    << ActiveLeases, nextL,
+       chain[0], [i \in 1..MaxRev |-> chain[i] # "none"],
+       latest, regionRev, cid, csec, cmode, pres, ActiveSlots,
+       commitCount, frzCount, pageGone, badOverwrite, badRival, badKill,
+       [c \in Clients |-> outcome[c] = "untyped"] >>
+OracleView ==
+    << ActiveLeases, nextL, chain, latest, regionRev,
+       cid, csec, cmode, pres, ActiveSlots, pageGone,
+       decCtx, commitDisjoint, commitAfterMeta, acqOverExpired,
+       [c \in Clients |-> outcome[c] = "page_changed"] >>
+WitnessView ==
+    << ActiveLeases, nextL, latest, regionRev,
+       cid, csec, cmode, pres, ActiveSlots,
+       outcome, recreated, commits, pageGone >>
 WitnessPrune ==
     /\ ~pageGone /\ ~reverted /\ ~renameBlocked /\ ~revertBlocked
     /\ ~didTags /\ ~didParent
