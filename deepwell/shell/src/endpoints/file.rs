@@ -23,10 +23,11 @@ use crate::models::file::Model as FileModel;
 use crate::models::file_revision::Model as FileRevisionModel;
 use crate::services::file::{
     CreateFile, CreateFileBatch, CreateFileBatchOutput, CreateFileOutput, DeleteFile,
-    DeleteFileOutput, EditFile, EditFileOutput, GetFile, GetFileDetails, GetFileOutput,
-    MoveFile, MoveFileOutput, RestoreFile, RestoreFileOutput, RollbackFile,
-    SetFileDescription, SetFileDescriptionOutput, SetFileLicense, SetFileLicenseOutput,
-    is_fully_imported_page,
+    DeleteFileOutput, EditFile, EditFileOutput, FilePresentationOutput, GetFile,
+    GetFileDetails, GetFileOutput, GetFilePresentation, MoveFile, MoveFileOutput,
+    RestoreFile, RestoreFileOutput, RollbackFile, SetFileDescription,
+    SetFileDescriptionOutput, SetFileLicense, SetFileLicenseOutput, SetFileMetadata,
+    SetFileMetadataOutput, is_fully_imported_page,
 };
 use crate::services::file_revision::GetFileRevisionRange;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
@@ -335,6 +336,93 @@ pub async fn file_set_license(
     )
     .await
     .or_raise(|| Error::new("failed to set file license", ErrorType::File))
+}
+
+pub async fn file_set_metadata(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SetFileMetadataOutput> {
+    let input: SetFileMetadata = parse!(params, File);
+
+    info!(
+        "Setting metadata for file ID {} in page ID {} in site ID {}",
+        input.file_id, input.page_id, input.site_id,
+    );
+
+    let actor_user_id = require_authenticated_file_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new(
+                "failed to authenticate file metadata edit actor",
+                ErrorType::File,
+            )
+        })?;
+    ensure_parent_page_permission(
+        ctx,
+        input.site_id,
+        input.page_id,
+        Some(actor_user_id),
+        Action::Edit,
+        "edit file metadata on this page",
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check file metadata edit permission",
+            ErrorType::File,
+        )
+    })?;
+    ensure_page_not_fully_imported(
+        ctx,
+        input.site_id,
+        input.page_id,
+        "edit file metadata",
+    )
+    .await?;
+
+    FileService::set_metadata(
+        ctx,
+        SetFileMetadata {
+            user_id: actor_user_id,
+            ..input
+        },
+    )
+    .await
+    .or_raise(|| Error::new("failed to set file metadata", ErrorType::File))
+}
+
+pub async fn file_get_presentation(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Option<FilePresentationOutput>> {
+    let input: GetFilePresentation = parse!(params, File);
+    let viewer_user_id = match input.session_token.as_deref() {
+        Some(token) => SessionService::get_optional(ctx, token)
+            .await
+            .ok()
+            .flatten()
+            .filter(|session| !session.restricted)
+            .map(|session| session.user_id),
+        None => ctx.request().user_id().ok(),
+    };
+    ensure_parent_page_permission(
+        ctx,
+        input.site_id,
+        input.page_id,
+        viewer_user_id,
+        Action::View,
+        "view this file's presentation",
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check file presentation view permission",
+            ErrorType::File,
+        )
+    })?;
+
+    FileService::get_presentation(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to get file presentation", ErrorType::File))
 }
 
 pub async fn file_delete(

@@ -596,6 +596,13 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("mfa_reset_recovery", auth_mfa_reset_recovery);
     register!("mfa_compliance_get", auth_mfa_compliance);
     register!("authorization_token_issue", auth_token_issue);
+    register!("authorization_token_list", auth_token_list);
+    register!("authorization_token_revoke", auth_token_revoke);
+    register!(
+        "authorization_token_purge_expired",
+        auth_token_purge_expired
+    );
+    register!("authorization_token_verify", auth_token_verify);
 
     // Site
     register!("site_clone", site_clone);
@@ -713,6 +720,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_view_permission", page_view_permission);
     register!("page_lifecycle_identity", page_lifecycle_identity);
     register!("page_watchers", page_watchers);
+    register!("page_watchers_roster", page_watchers_roster);
     register!("page_who_rated", page_who_rated);
     register!("page_meta_tags", page_meta_tags);
     register!("page_meta_tag_set", page_meta_tag_set);
@@ -923,6 +931,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("file_edit", file_edit);
     register!("file_set_description", file_set_description);
     register!("file_set_license", file_set_license);
+    register!("file_set_metadata", file_set_metadata);
+    register!("file_get_presentation", file_get_presentation);
     register!("file_get", file_get);
     register!("file_delete", file_delete);
     register!("file_hard_delete", file_hard_delete);
@@ -1260,6 +1270,12 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
         import_wikidot_page_files_verify
     );
     register!("import_wikidot_discussion", import_wikidot_discussion);
+    register!("import_wikidot_forum", import_wikidot_forum);
+    register!(
+        "import_wikidot_page_revision_timeline",
+        import_wikidot_page_revision_timeline
+    );
+    register!("import_wikidot_watchers", import_wikidot_watchers);
     register!("import_wikidot_page_votes", import_wikidot_page_votes);
     register!(
         "import_wikidot_page_meta_tags",

@@ -21,5 +21,12 @@
 mod service;
 mod structs;
 
-pub use self::service::AuthorizationTokenService;
-pub use self::structs::AuthorizedObject;
+pub use self::service::{
+    AUTHORIZATION_TOKEN_LENGTH, AuthorizationTokenService,
+    MAXIMUM_AUTHORIZATION_TOKEN_DESCRIPTION_LENGTH,
+};
+pub use self::structs::{
+    AuthorizationTokenSummary, AuthorizedObject, CreateAuthorizationToken,
+    ListAuthorizationTokens, PurgeExpiredAuthorizationTokens, RevokeAuthorizationToken,
+    VerifyAuthorizationToken,
+};

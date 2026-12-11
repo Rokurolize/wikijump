@@ -21,9 +21,11 @@
 use super::structs::{
     CreateFile, CreateFileBatch, CreateFileBatchItem, CreateFileBatchOutput,
     CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
-    EditFileOutput, FileBlobUsage, GetFile, HardDeleteFileOutput, MoveFile,
-    MoveFileOutput, RestoreFile, RestoreFileOutput, RollbackFile, SetFileDescription,
-    SetFileDescriptionOutput, SetFileLicense, SetFileLicenseOutput, VisibleFileRow,
+    EditFileOutput, FileBlobUsage, FileMetadata, FileMetadataPatch,
+    FilePresentationOutput, FileRevisionSummary, GetFile, GetFilePresentation,
+    HardDeleteFileOutput, MoveFile, MoveFileOutput, RestoreFile, RestoreFileOutput,
+    RollbackFile, SetFileDescription, SetFileDescriptionOutput, SetFileLicense,
+    SetFileLicenseOutput, SetFileMetadata, SetFileMetadataOutput, VisibleFileRow,
     is_fully_imported_page,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, OptionExt, Result, ResultExt};
@@ -49,10 +51,9 @@ use crate::services::{
     PageService,
 };
 use crate::types::{
-    Action, FileLicense, FileOrder, FileRevisionType, Permission, Resource,
-    normalize_file_license_note,
+    Action, Bytes, FileLicense, FileOrder, FileRevisionType, Maybe, Permission,
+    Reference, Resource, normalize_file_license_note,
 };
-use crate::types::{Maybe, Reference};
 use crate::utils::now;
 use crate::utils::trim_spaces_in_place;
 use pastey::paste;
@@ -61,12 +62,19 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait,
     FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Set, SqlErr, Statement, Value,
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
 pub const MAXIMUM_FILE_NAME_LENGTH: usize = 256;
 pub const MAXIMUM_FILE_DESCRIPTION_LENGTH: usize = 1000;
+pub const MAXIMUM_FILE_AUTHOR_ATTRIBUTION_LENGTH: usize = 256;
+pub const MAXIMUM_FILE_ALT_TEXT_LENGTH: usize = 500;
+pub const MAXIMUM_FILE_LICENSE_OTHER_LENGTH: usize = 500;
+pub const MAXIMUM_FILE_SOURCE_URL_LENGTH: usize = 2048;
+pub const MAXIMUM_FILE_CUSTOM_METADATA_ENTRIES: usize = 32;
+pub const MAXIMUM_FILE_CUSTOM_METADATA_KEY_LENGTH: usize = 64;
+pub const MAXIMUM_FILE_CUSTOM_METADATA_VALUE_LENGTH: usize = 1000;
 
 const FILE_ACTIVE_UNIQUE_INDEX: &str = "file_active_page_name_unique";
 
@@ -618,6 +626,187 @@ impl FileService {
             license,
             license_note: normalized_note,
         })
+    }
+
+    pub async fn set_metadata(
+        ctx: &ServiceContext<'_>,
+        SetFileMetadata {
+            site_id,
+            page_id,
+            file_id,
+            user_id,
+            patch,
+            ip_address,
+        }: SetFileMetadata,
+    ) -> Result<SetFileMetadataOutput> {
+        info!(
+            "Setting metadata for file ID {} on page ID {} in site ID {} by user ID {}",
+            file_id, page_id, site_id, user_id,
+        );
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to set metadata for file ID {} on page ID {} in site ID {} by user ID {}",
+                    file_id, page_id, site_id, user_id,
+                ),
+                ErrorType::File,
+            )
+        };
+
+        let txn = ctx.transaction();
+        let file = Self::lock_file_for_revision_mutation(ctx, site_id, page_id, file_id)
+            .await
+            .or_raise(make_error)?;
+
+        if file.page_id != page_id || file.deleted_at.is_some() {
+            bail!(Error::new(
+                format!(
+                    "file ID {} does not exist on page ID {} in site ID {}",
+                    file_id, page_id, site_id,
+                ),
+                ErrorType::FileNotFound,
+            ));
+        }
+
+        PageLockService::require_write_allowed(ctx, site_id, page_id, user_id).await?;
+
+        let current = FileMetadata::from_file_model(&file);
+        let updated = apply_file_metadata_patch(&current, patch).or_raise(make_error)?;
+        if updated == current {
+            return Ok(SetFileMetadataOutput {
+                file_id,
+                metadata: updated,
+            });
+        }
+
+        let custom_metadata_json =
+            serde_json::to_value(&updated.custom_metadata).or_raise(make_error)?;
+        let model = file::ActiveModel {
+            file_id: Set(file_id),
+            description: Set(updated.description.clone()),
+            license: Set(updated.license.clone()),
+            license_other: Set(updated.license_other.clone()),
+            author_attribution: Set(updated.author_attribution.clone()),
+            source_url: Set(updated.source_url.clone()),
+            alt_text: Set(updated.alt_text.clone()),
+            custom_metadata: Set(custom_metadata_json),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        };
+        model.update(txn).await.or_raise(make_error)?;
+
+        ctx.defer_public_content_cache_invalidate_site(site_id)
+            .or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::FileSetMetadata {
+                user_id,
+                site_id,
+                page_id,
+                file_id,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(SetFileMetadataOutput {
+            file_id,
+            metadata: updated,
+        })
+    }
+
+    pub async fn get_presentation(
+        ctx: &ServiceContext<'_>,
+        GetFilePresentation {
+            site_id,
+            page_id,
+            file: file_ref,
+            include_revisions,
+            session_token: _,
+        }: GetFilePresentation<'_>,
+    ) -> Result<Option<FilePresentationOutput>> {
+        let file_ref_debug = format!("{file_ref:?}");
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to get file presentation for {} on page ID {} in site ID {}",
+                    file_ref_debug, page_id, site_id,
+                ),
+                ErrorType::File,
+            )
+        };
+
+        let Some(file) = Self::get_optional(
+            ctx,
+            GetFile {
+                site_id,
+                page_id,
+                file: file_ref,
+            },
+        )
+        .await
+        .or_raise(make_error)?
+        else {
+            return Ok(None);
+        };
+
+        let revisions = crate::models::file_revision::Entity::find()
+            .filter(crate::models::file_revision::Column::SiteId.eq(site_id))
+            .filter(crate::models::file_revision::Column::FileId.eq(file.file_id))
+            .order_by_asc(crate::models::file_revision::Column::RevisionNumber)
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+
+        let Some(latest) = revisions.last() else {
+            return Ok(None);
+        };
+
+        let revision_count = revisions.len();
+        let revision_summaries = if include_revisions {
+            revisions
+                .iter()
+                .map(|rev| FileRevisionSummary {
+                    revision_id: rev.revision_id,
+                    revision_number: rev.revision_number,
+                    revision_type: rev.revision_type,
+                    created_at: rev.created_at,
+                    user_id: rev.user_id,
+                    name: rev.name.clone(),
+                    mime: rev.mime.clone(),
+                    size: rev.size,
+                    comments: rev.comments.clone(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let metadata = FileMetadata::from_file_model(&file);
+        Ok(Some(FilePresentationOutput {
+            file_id: file.file_id,
+            site_id: file.site_id,
+            page_id: file.page_id,
+            name: file.name,
+            created_at: file.created_at,
+            updated_at: file.updated_at,
+            deleted_at: file.deleted_at,
+            from_wikidot: file.from_wikidot,
+            mime: latest.mime.clone(),
+            size: latest.size,
+            content_type_label: latest.content_type_label.clone(),
+            content_type_description: latest.content_type_description.clone(),
+            s3_hash: Bytes::from(latest.s3_hash.clone()),
+            latest_revision_id: latest.revision_id,
+            latest_revision_number: latest.revision_number,
+            latest_revision_user_id: latest.user_id,
+            revision_count,
+            metadata,
+            revisions: revision_summaries,
+        }))
     }
 
     pub async fn r#move(
@@ -1888,6 +2077,132 @@ pub fn normalize_file_description(description: Option<String>) -> Result<Option<
     Ok(Some(trimmed.to_owned()))
 }
 
+fn normalize_optional_file_text(
+    value: Option<String>,
+    field_name: &str,
+    max_length: usize,
+) -> Result<Option<String>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let length = trimmed.chars().count();
+    if length > max_length {
+        bail!(Error::new(
+            format!(
+                "file {field_name} exceeds maximum length of {max_length} characters (got {length})",
+            ),
+            ErrorType::File,
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+pub fn normalize_file_source_url(url: Option<String>) -> Result<Option<String>> {
+    let Some(normalized) =
+        normalize_optional_file_text(url, "source URL", MAXIMUM_FILE_SOURCE_URL_LENGTH)?
+    else {
+        return Ok(None);
+    };
+    let parsed = reqwest::Url::parse(&normalized).map_err(|_| {
+        Error::new("file source URL must be a valid URL", ErrorType::File)
+    })?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        bail!(Error::new(
+            "file source URL must use http or https scheme",
+            ErrorType::File,
+        ));
+    }
+    Ok(Some(normalized))
+}
+
+pub fn normalize_file_custom_metadata(
+    entries: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>> {
+    let mut normalized = BTreeMap::new();
+    for (raw_key, raw_value) in entries {
+        let key = raw_key.trim();
+        if key.is_empty()
+            || key.len() > MAXIMUM_FILE_CUSTOM_METADATA_KEY_LENGTH
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        {
+            bail!(Error::new(
+                format!("invalid file custom metadata key '{key}'"),
+                ErrorType::File,
+            ));
+        }
+        let value = raw_value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let value_len = value.chars().count();
+        if value_len > MAXIMUM_FILE_CUSTOM_METADATA_VALUE_LENGTH {
+            bail!(Error::new(
+                format!(
+                    "file custom metadata value for '{key}' exceeds maximum length of {MAXIMUM_FILE_CUSTOM_METADATA_VALUE_LENGTH} characters",
+                ),
+                ErrorType::File,
+            ));
+        }
+        normalized.insert(key.to_owned(), value.to_owned());
+        if normalized.len() > MAXIMUM_FILE_CUSTOM_METADATA_ENTRIES {
+            bail!(Error::new(
+                format!(
+                    "file custom metadata cannot exceed {MAXIMUM_FILE_CUSTOM_METADATA_ENTRIES} entries",
+                ),
+                ErrorType::File,
+            ));
+        }
+    }
+    Ok(normalized)
+}
+
+pub fn apply_file_metadata_patch(
+    current: &FileMetadata,
+    patch: FileMetadataPatch,
+) -> Result<FileMetadata> {
+    let mut updated = current.clone();
+    if let Maybe::Set(description) = patch.description {
+        updated.description = normalize_file_description(description)?;
+    }
+    if let Maybe::Set(license) = patch.license {
+        updated.license = normalize_optional_file_text(license, "license", 64)?;
+    }
+    if let Maybe::Set(license_other) = patch.license_other {
+        updated.license_other = normalize_optional_file_text(
+            license_other,
+            "custom license text",
+            MAXIMUM_FILE_LICENSE_OTHER_LENGTH,
+        )?;
+    }
+    if let Maybe::Set(author_attribution) = patch.author_attribution {
+        updated.author_attribution = normalize_optional_file_text(
+            author_attribution,
+            "author attribution",
+            MAXIMUM_FILE_AUTHOR_ATTRIBUTION_LENGTH,
+        )?;
+    }
+    if let Maybe::Set(source_url) = patch.source_url {
+        updated.source_url = normalize_file_source_url(source_url)?;
+    }
+    if let Maybe::Set(alt_text) = patch.alt_text {
+        updated.alt_text = normalize_optional_file_text(
+            alt_text,
+            "alt text",
+            MAXIMUM_FILE_ALT_TEXT_LENGTH,
+        )?;
+    }
+    if let Maybe::Set(custom_metadata) = patch.custom_metadata {
+        updated.custom_metadata = normalize_file_custom_metadata(custom_metadata)?;
+    }
+    Ok(updated)
+}
+
 fn descriptor_field_is_valid(value: &str) -> bool {
     !value.is_empty() && !value.chars().any(|c| matches!(c, '\r' | '\n' | '\0'))
 }
@@ -2159,5 +2474,72 @@ mod tests {
         assert_eq!(blocking.len(), 1);
         assert_eq!(blocking[0].file_id, 20);
         assert_eq!(blocking[0].file_name, "other.png");
+    }
+
+    #[test]
+    fn normalize_file_source_url_requires_http_or_https_scheme() {
+        assert_eq!(normalize_file_source_url(None).unwrap(), None);
+        assert_eq!(
+            normalize_file_source_url(Some("   ".to_owned())).unwrap(),
+            None,
+        );
+        assert_eq!(
+            normalize_file_source_url(Some(
+                "  https://commons.wikimedia.org/wiki/File:Example.jpg  ".to_owned()
+            ))
+            .unwrap(),
+            Some("https://commons.wikimedia.org/wiki/File:Example.jpg".to_owned()),
+        );
+        assert!(
+            normalize_file_source_url(Some("javascript:alert(1)".to_owned())).is_err()
+        );
+        assert!(normalize_file_source_url(Some("not-a-url".to_owned())).is_err());
+    }
+
+    #[test]
+    fn normalize_file_custom_metadata_sanitizes_and_bounds_entries() {
+        let mut raw = BTreeMap::new();
+        raw.insert("  source_author ".to_owned(), "  Alice  ".to_owned());
+        raw.insert("empty_val".to_owned(), "   ".to_owned());
+        let normalized = normalize_file_custom_metadata(raw).unwrap();
+        assert_eq!(normalized.len(), 1);
+        assert_eq!(
+            normalized.get("source_author").map(String::as_str),
+            Some("Alice"),
+        );
+
+        let mut invalid_key = BTreeMap::new();
+        invalid_key.insert("bad key with space".to_owned(), "val".to_owned());
+        assert!(normalize_file_custom_metadata(invalid_key).is_err());
+    }
+
+    #[test]
+    fn apply_file_metadata_patch_merges_only_specified_fields() {
+        let current = FileMetadata {
+            description: Some("Original".to_owned()),
+            license: Some("cc-by-sa-3.0".to_owned()),
+            license_other: None,
+            author_attribution: Some("SeekGull".to_owned()),
+            source_url: None,
+            alt_text: None,
+            custom_metadata: BTreeMap::from([("camera".to_owned(), "35mm".to_owned())]),
+        };
+        let patch = FileMetadataPatch {
+            alt_text: Maybe::Set(Some("  Foggy harbor  ".to_owned())),
+            source_url: Maybe::Set(Some("https://example.org/photo.jpg".to_owned())),
+            ..Default::default()
+        };
+        let updated = apply_file_metadata_patch(&current, patch).unwrap();
+        assert_eq!(updated.description.as_deref(), Some("Original"));
+        assert_eq!(updated.author_attribution.as_deref(), Some("SeekGull"));
+        assert_eq!(updated.alt_text.as_deref(), Some("Foggy harbor"));
+        assert_eq!(
+            updated.source_url.as_deref(),
+            Some("https://example.org/photo.jpg")
+        );
+        assert_eq!(
+            updated.custom_metadata.get("camera").map(String::as_str),
+            Some("35mm")
+        );
     }
 }

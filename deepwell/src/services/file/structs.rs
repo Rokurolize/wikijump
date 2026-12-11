@@ -23,6 +23,7 @@ use crate::services::file_revision::{
     CreateFileRevisionOutput, CreateFirstFileRevisionOutput,
 };
 use crate::types::{Bytes, FileDetails, FileLicense, FileRevisionType, Maybe, Reference};
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
@@ -211,6 +212,123 @@ pub struct SetFileDescription {
 pub struct SetFileDescriptionOutput {
     pub file_id: i64,
     pub description: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct FileMetadata {
+    pub description: Option<String>,
+    pub license: Option<String>,
+    pub license_other: Option<String>,
+    pub author_attribution: Option<String>,
+    pub source_url: Option<String>,
+    pub alt_text: Option<String>,
+    pub custom_metadata: BTreeMap<String, String>,
+}
+
+impl FileMetadata {
+    pub fn from_file_model(file: &crate::models::file::Model) -> Self {
+        let custom_metadata = file
+            .custom_metadata
+            .as_object()
+            .map(|obj| {
+                obj.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+                    .collect::<BTreeMap<_, _>>()
+            })
+            .unwrap_or_default();
+        Self {
+            description: file.description.clone(),
+            license: file.license.clone(),
+            license_other: file.license_other.clone(),
+            author_attribution: file.author_attribution.clone(),
+            source_url: file.source_url.clone(),
+            alt_text: file.alt_text.clone(),
+            custom_metadata,
+        }
+    }
+}
+
+#[derive(Deserialize, Debug, Default, Clone)]
+#[serde(default)]
+pub struct FileMetadataPatch {
+    pub description: Maybe<Option<String>>,
+    pub license: Maybe<Option<String>>,
+    pub license_other: Maybe<Option<String>>,
+    pub author_attribution: Maybe<Option<String>>,
+    pub source_url: Maybe<Option<String>>,
+    pub alt_text: Maybe<Option<String>>,
+    pub custom_metadata: Maybe<BTreeMap<String, String>>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SetFileMetadata {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub file_id: i64,
+    pub user_id: i64,
+    #[serde(flatten)]
+    pub patch: FileMetadataPatch,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct SetFileMetadataOutput {
+    pub file_id: i64,
+    pub metadata: FileMetadata,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetFilePresentation<'a> {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub file: Reference<'a>,
+    #[serde(default)]
+    pub include_revisions: bool,
+    #[serde(default)]
+    pub session_token: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct FileRevisionSummary {
+    pub revision_id: i64,
+    pub revision_number: i32,
+    pub revision_type: FileRevisionType,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    pub user_id: i64,
+    pub name: String,
+    pub mime: String,
+    pub size: i64,
+    pub comments: String,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct FilePresentationOutput {
+    pub file_id: i64,
+    pub site_id: i64,
+    pub page_id: i64,
+    pub name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub updated_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub deleted_at: Option<OffsetDateTime>,
+    pub from_wikidot: bool,
+    pub mime: String,
+    pub size: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_type_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_type_description: Option<String>,
+    pub s3_hash: Bytes<'static>,
+    pub latest_revision_id: i64,
+    pub latest_revision_number: i32,
+    pub latest_revision_user_id: i64,
+    pub revision_count: usize,
+    pub metadata: FileMetadata,
+    pub revisions: Vec<FileRevisionSummary>,
 }
 
 #[derive(Deserialize, Debug, Clone)]

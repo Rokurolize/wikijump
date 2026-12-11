@@ -27,6 +27,7 @@ mod site_ban_sync;
 mod site_block;
 mod site_member;
 mod site_user;
+mod site_watch;
 mod structs;
 mod user_block;
 mod user_bot_owner;
@@ -62,6 +63,7 @@ pub use self::site_member::{
     SiteMemberData, SiteMemberRemovalKind, SiteMemberStoredMetadata,
 };
 pub use self::site_user::CreateSiteUser;
+pub use self::site_watch::{CreateSiteWatch, GetSiteWatch, RemoveSiteWatch};
 pub use self::structs::{
     RelationDirection, RelationObject, RelationReference, relation_condition,
     relation_type_condition,

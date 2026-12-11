@@ -144,6 +144,7 @@ impl RelationType {
             RelationType::SiteBan => t!(Site, User),
             RelationType::SiteApplication => t!(Site, User),
             RelationType::SiteMember => t!(Site, User),
+            RelationType::SiteWatch => t!(Site, User),
             RelationType::PageStar => t!(Page, User),
             RelationType::PageWatch => t!(Page, User),
             RelationType::PageAttribution => t!(Page, User),

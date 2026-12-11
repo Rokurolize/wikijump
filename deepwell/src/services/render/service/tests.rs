@@ -4209,6 +4209,7 @@ fn wikidot_site(slug: &str, preferred_domain: Option<&str>) -> SiteModel {
         layout: None,
         license: License::CcBySa30,
         forum_max_nest_level: 10,
+        watchers_imported_at: None,
     }
 }
 

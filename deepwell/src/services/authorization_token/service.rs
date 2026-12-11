@@ -18,7 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::structs::{AuthorizedObject, CreateAuthorizationToken};
+use super::structs::{
+    AuthorizationTokenSummary, AuthorizedObject, CreateAuthorizationToken,
+    ListAuthorizationTokens, PurgeExpiredAuthorizationTokens, RevokeAuthorizationToken,
+};
 use crate::constants::ADMIN_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::authorization_token::{
@@ -27,12 +30,15 @@ use crate::models::authorization_token::{
 use crate::services::ServiceContext;
 use crate::services::audit::{AuditEvent, AuditService};
 use crate::types::ArrayLength;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
+use crate::utils::now;
+use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set};
 use std::net::IpAddr;
+use time::OffsetDateTime;
 use uuid::Uuid;
 use uuid::fmt::Hyphenated;
 
 pub const AUTHORIZATION_TOKEN_LENGTH: usize = 38;
+pub const MAXIMUM_AUTHORIZATION_TOKEN_DESCRIPTION_LENGTH: usize = 1000;
 
 #[derive(Debug)]
 pub struct AuthorizationTokenService;
@@ -44,9 +50,11 @@ impl AuthorizationTokenService {
             r#type: object_type,
             description,
             ip_address,
+            expires_at,
         }: CreateAuthorizationToken,
     ) -> Result<String> {
         let creating_user_id = Self::require_platform_staff(ctx)?;
+        let description = Self::validate_create_input(&description, expires_at, now())?;
         let token = Self::generate(object_type);
         assert_eq!(token.len(), AUTHORIZATION_TOKEN_LENGTH);
 
@@ -77,6 +85,7 @@ impl AuthorizationTokenService {
             token_value: Set(token.clone()),
             created_by: Set(creating_user_id),
             description: Set(description),
+            expires_at: Set(expires_at),
             ..Default::default()
         };
 
@@ -86,6 +95,143 @@ impl AuthorizationTokenService {
             .or_raise(make_error)?;
 
         Ok(token)
+    }
+
+    pub fn validate_create_input(
+        description: &str,
+        expires_at: Option<OffsetDateTime>,
+        current_time: OffsetDateTime,
+    ) -> Result<String> {
+        let trimmed = description.trim();
+        if trimmed.is_empty() {
+            bail!(Error::new(
+                "authorization token description cannot be empty",
+                ErrorType::BadRequest,
+            ));
+        }
+        if trimmed.chars().count() > MAXIMUM_AUTHORIZATION_TOKEN_DESCRIPTION_LENGTH {
+            bail!(Error::new(
+                format!(
+                    "authorization token description exceeds {MAXIMUM_AUTHORIZATION_TOKEN_DESCRIPTION_LENGTH} characters",
+                ),
+                ErrorType::BadRequest,
+            ));
+        }
+        if let Some(expires_at) = expires_at
+            && expires_at <= current_time
+        {
+            bail!(Error::new(
+                "authorization token expiration must be in the future",
+                ErrorType::BadRequest,
+            ));
+        }
+        Ok(trimmed.to_owned())
+    }
+
+    pub async fn list(
+        ctx: &ServiceContext<'_>,
+        ListAuthorizationTokens {
+            r#type: object_type,
+            include_expired,
+        }: ListAuthorizationTokens,
+    ) -> Result<Vec<AuthorizationTokenSummary>> {
+        Self::require_platform_staff(ctx)?;
+        let current_time = now();
+        let make_error = || {
+            Error::new(
+                "failed to list authorization tokens",
+                ErrorType::AuthorizationToken,
+            )
+        };
+
+        let mut query = AuthorizationToken::find()
+            .order_by_desc(authorization_token::Column::CreatedAt)
+            .order_by_desc(authorization_token::Column::TokenId);
+        if let Some(object_type) = object_type {
+            let prefix = format!("{}-", object_type.code());
+            query =
+                query.filter(authorization_token::Column::TokenValue.starts_with(prefix));
+        }
+        if !include_expired {
+            query = query.filter(
+                Condition::any()
+                    .add(authorization_token::Column::ExpiresAt.is_null())
+                    .add(authorization_token::Column::ExpiresAt.gt(current_time)),
+            );
+        }
+
+        let models = query.all(ctx.transaction()).await.or_raise(make_error)?;
+        Ok(models
+            .into_iter()
+            .map(|model| AuthorizationTokenSummary::from_model(model, current_time))
+            .collect())
+    }
+
+    pub async fn revoke(
+        ctx: &ServiceContext<'_>,
+        RevokeAuthorizationToken {
+            token_id,
+            ip_address,
+        }: RevokeAuthorizationToken,
+    ) -> Result<bool> {
+        let acting_user_id = Self::require_platform_staff(ctx)?;
+        let make_error = || {
+            Error::new(
+                format!("failed to revoke authorization token ID {token_id}"),
+                ErrorType::AuthorizationToken,
+            )
+        };
+
+        let deleted = AuthorizationToken::delete_many()
+            .filter(authorization_token::Column::TokenId.eq(token_id))
+            .exec_with_returning(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+
+        let Some(deleted_token) = deleted.into_iter().next() else {
+            return Ok(false);
+        };
+
+        let object_type = deleted_token
+            .token_value
+            .chars()
+            .next()
+            .and_then(AuthorizedObject::from_code);
+
+        AuditService::log(
+            ctx,
+            ip_address,
+            AuditEvent::AuthorizationTokenRevoke {
+                user_id: acting_user_id,
+                token_id: deleted_token.token_id,
+                object_type,
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(true)
+    }
+
+    pub async fn purge_expired(
+        ctx: &ServiceContext<'_>,
+        PurgeExpiredAuthorizationTokens { ip_address: _ }: PurgeExpiredAuthorizationTokens,
+    ) -> Result<u64> {
+        Self::require_platform_staff(ctx)?;
+        let current_time = now();
+        let make_error = || {
+            Error::new(
+                "failed to purge expired authorization tokens",
+                ErrorType::AuthorizationToken,
+            )
+        };
+
+        let result = AuthorizationToken::delete_many()
+            .filter(authorization_token::Column::ExpiresAt.lte(current_time))
+            .exec(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+        Ok(result.rows_affected)
     }
 
     fn require_platform_staff(ctx: &ServiceContext<'_>) -> Result<i64> {
@@ -155,9 +301,15 @@ impl AuthorizationTokenService {
         }
 
         let txn = ctx.transaction();
+        let current_time = now();
         let deleted_tokens: Vec<AuthorizationTokenModel> =
             AuthorizationToken::delete_many()
                 .filter(authorization_token::Column::TokenValue.eq(token))
+                .filter(
+                    Condition::any()
+                        .add(authorization_token::Column::ExpiresAt.is_null())
+                        .add(authorization_token::Column::ExpiresAt.gt(current_time)),
+                )
                 .exec_with_returning(txn)
                 .await
                 .or_raise(make_error)?;
@@ -209,4 +361,40 @@ fn generated_tokens_match_authorized_object_format() {
     test(AuthorizedObject::Site);
     test(AuthorizedObject::User);
     test(AuthorizedObject::BotUser);
+}
+
+#[test]
+fn validate_create_input_enforces_description_and_expiry_rules() {
+    let now = OffsetDateTime::UNIX_EPOCH + time::Duration::hours(5);
+
+    assert!(AuthorizationTokenService::validate_create_input("   ", None, now).is_err());
+    assert!(
+        AuthorizationTokenService::validate_create_input(
+            &"a".repeat(MAXIMUM_AUTHORIZATION_TOKEN_DESCRIPTION_LENGTH + 1),
+            None,
+            now,
+        )
+        .is_err()
+    );
+    assert!(
+        AuthorizationTokenService::validate_create_input("expired", Some(now), now,)
+            .is_err()
+    );
+    assert!(
+        AuthorizationTokenService::validate_create_input(
+            "past",
+            Some(now - time::Duration::seconds(1)),
+            now,
+        )
+        .is_err()
+    );
+    assert_eq!(
+        AuthorizationTokenService::validate_create_input(
+            "  valid bot token  ",
+            Some(now + time::Duration::minutes(30)),
+            now,
+        )
+        .unwrap(),
+        "valid bot token",
+    );
 }

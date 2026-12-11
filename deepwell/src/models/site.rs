@@ -102,6 +102,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub educational_purpose: Option<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub watchers_imported_at: Option<TimeDateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

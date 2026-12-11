@@ -1141,7 +1141,7 @@ pub async fn page_watchers(
     };
 
     ensure_page_view_permission(ctx, site_id, page_id).await?;
-    let user_ids = RelationService::get_active_page_watcher_ids(ctx, page_id)
+    let user_ids = RelationService::get_effective_page_watcher_ids(ctx, site_id, page_id)
         .await
         .or_raise(make_error)?;
     let mut watchers = Vec::with_capacity(user_ids.len());
@@ -1150,7 +1150,7 @@ pub async fn page_watchers(
             .await
             .or_raise(make_error)?;
         let Some(user) = user else {
-            return Err(make_error().into());
+            continue;
         };
         let Some(identity) = user.into_public_identity() else {
             continue;
@@ -1165,6 +1165,73 @@ pub async fn page_watchers(
         )
     });
     Ok(watchers)
+}
+
+#[derive(Deserialize, Debug)]
+struct PageWatchersRosterInput {
+    site_id: i64,
+    page_id: i64,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+pub async fn page_watchers_roster(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::import::PageWatchersRosterOutput> {
+    let PageWatchersRosterInput {
+        site_id,
+        page_id,
+        offset,
+        limit,
+    } = parse!(params, Page);
+    let make_error = || {
+        Error::new(
+            format!(
+                "failed to list watcher roster for page ID {page_id} in site ID {site_id}"
+            ),
+            ErrorType::PageWatchRelation,
+        )
+    };
+
+    ensure_page_view_permission(ctx, site_id, page_id).await?;
+    let page_model = PageService::get_optional(ctx, site_id, Reference::Id(page_id))
+        .await
+        .or_raise(make_error)?
+        .ok_or_else(|| Error::new("page not found", ErrorType::PageNotFound))?;
+    let site_model = SiteService::get_optional(ctx, Reference::Id(site_id))
+        .await
+        .or_raise(make_error)?
+        .ok_or_else(|| Error::new("site not found", ErrorType::SiteNotFound))?;
+
+    let user_ids = RelationService::get_effective_page_watcher_ids(ctx, site_id, page_id)
+        .await
+        .or_raise(make_error)?;
+    let mut watchers = Vec::with_capacity(user_ids.len());
+    for user_id in user_ids {
+        let user = UserService::get_optional(ctx, Reference::Id(user_id))
+            .await
+            .or_raise(make_error)?;
+        let Some(user) = user else {
+            continue;
+        };
+        let Some(identity) = user.into_public_identity() else {
+            continue;
+        };
+        watchers.push(identity);
+    }
+
+    let status = crate::services::import::determine_watcher_roster_status(
+        page_model.from_wikidot,
+        page_model.watchers_imported_at,
+        site_model.watchers_imported_at,
+        watchers.len(),
+    );
+    Ok(crate::services::import::build_watcher_roster_page(
+        watchers, offset, limit, status,
+    ))
 }
 
 pub async fn page_who_rated(

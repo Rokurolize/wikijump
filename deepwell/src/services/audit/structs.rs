@@ -489,6 +489,12 @@ pub enum AuditEvent<'a> {
         affected_votes: i32,
         reason: &'a str,
     },
+    FileSetMetadata {
+        user_id: i64,
+        site_id: i64,
+        page_id: i64,
+        file_id: i64,
+    },
     FileUndelete {
         user_id: i64,
         site_id: i64,
@@ -814,6 +820,11 @@ pub enum AuditEvent<'a> {
     AuthorizationTokenVerify {
         token_id: i32,
         object_type: AuthorizedObject,
+    },
+    AuthorizationTokenRevoke {
+        user_id: i64,
+        token_id: i32,
+        object_type: Option<AuthorizedObject>,
     },
     ImportUser {
         user_id: i32,
@@ -1910,6 +1921,23 @@ impl<'a> AuditEvent<'a> {
                 extra_string_2: None,
                 extra_number: Some(affected_votes),
             },
+            AuditEvent::FileSetMetadata {
+                user_id,
+                site_id,
+                page_id,
+                file_id,
+            } => RawAuditEvent {
+                event_type: "file.set_metadata",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: Some(site_id),
+                page_id: Some(page_id),
+                extra_id_1: Some(file_id),
+                extra_id_2: None,
+                extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
             AuditEvent::FileUndelete {
                 user_id,
                 site_id,
@@ -2951,6 +2979,22 @@ impl<'a> AuditEvent<'a> {
                 extra_id_1: Some(i64::from(token_id)),
                 extra_id_2: None,
                 extra_string_1: Some(Cow::Borrowed(object_type.name())),
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::AuthorizationTokenRevoke {
+                user_id,
+                token_id,
+                object_type,
+            } => RawAuditEvent {
+                event_type: "authorization_token.revoke",
+                ip_address,
+                user_id: Some(user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(i64::from(token_id)),
+                extra_id_2: None,
+                extra_string_1: object_type.map(|obj| Cow::Borrowed(obj.name())),
                 extra_string_2: None,
                 extra_number: None,
             },

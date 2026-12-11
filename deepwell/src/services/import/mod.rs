@@ -23,8 +23,11 @@ mod attribution;
 mod bridge;
 mod discussion;
 mod discussion_structs;
+mod forum;
+mod revision_timeline;
 mod service;
 mod structs;
+mod watchers;
 mod wikicomma;
 
 pub use self::admin_bridge::{
@@ -47,6 +50,21 @@ pub use self::discussion_structs::{
     ActorProfileGap, DiscussionActor, DiscussionBodyUser, DiscussionCategory,
     DiscussionCreator, DiscussionPost, DiscussionPostEdit, DiscussionSource,
     DiscussionThread, ImportDiscussion, ImportDiscussionOutput,
+};
+pub use self::forum::{
+    ImportForumCategory, ImportForumGraph, ImportForumGraphOutput, ImportForumGroup,
+    ImportForumPost, ImportForumThread, validate_forum_graph,
+};
+pub use self::revision_timeline::{
+    HistoryImportMode, ImportPageRevisionTimeline, ImportPageRevisionTimelineOutput,
+    ImportTimelineEntry, PlannedTimelineRevision, RevisionNumberMapping,
+    SourceRevisionEventKind, TimelinePlan, plan_revision_timeline,
+};
+pub use self::watchers::{
+    DEFAULT_WATCHER_ROSTER_LIMIT, ImportWatchers, ImportWatchersOutput,
+    MAX_WATCHER_ROSTER_LIMIT, PageWatchersRosterOutput, WatcherRosterStatus,
+    WatcherScope, build_watcher_roster_page, determine_watcher_roster_status,
+    validate_watchers_import,
 };
 
 pub use self::service::{ImportService, MAX_IMPORT_FILE_BYTES};

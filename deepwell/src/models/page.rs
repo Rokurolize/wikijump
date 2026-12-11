@@ -38,6 +38,11 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub bot_access: Option<String>,
     pub base_theme_page_id: Option<i64>,
+    pub source_revision_count: Option<i32>,
+    #[sea_orm(column_type = "Text")]
+    pub history_import_mode: String,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub watchers_imported_at: Option<TimeDateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
