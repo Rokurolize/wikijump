@@ -1,4 +1,10 @@
 import {
+  isInvalidSessionTokenError,
+  isNotAuthenticatedError,
+  isPermissionDeniedError,
+  isRateLimitedError
+} from "$lib/server/deepwell/public-error"
+import {
   resolvePrivateMessageRecipientById,
   resolvePrivateMessageRecipientByUsername
 } from "$lib/server/load/messages"
@@ -26,20 +32,33 @@ export const GET: RequestHandler = async ({ url, locals }) => {
   const rawUsername = url.searchParams.get("username") ?? url.searchParams.get("to")
 
   let recipient
-  if (rawUserId !== null) {
-    const recipientId = parseCompatibilityMessageRecipientId(rawUserId)
-    if (recipientId === null) {
+  try {
+    if (rawUserId !== null) {
+      const recipientId = parseCompatibilityMessageRecipientId(rawUserId)
+      if (recipientId === null) {
+        return textResponse(400, "Invalid recipient")
+      }
+      recipient = await resolvePrivateMessageRecipientById(recipientId, locals)
+    } else if (rawUsername !== null) {
+      const username = parseCompatibilityMessageRecipientUsername(rawUsername)
+      if (username === null) {
+        return textResponse(400, "Invalid recipient")
+      }
+      recipient = await resolvePrivateMessageRecipientByUsername(username, locals)
+    } else {
       return textResponse(400, "Invalid recipient")
     }
-    recipient = await resolvePrivateMessageRecipientById(recipientId, locals)
-  } else if (rawUsername !== null) {
-    const username = parseCompatibilityMessageRecipientUsername(rawUsername)
-    if (username === null) {
-      return textResponse(400, "Invalid recipient")
+  } catch (error) {
+    if (isNotAuthenticatedError(error) || isInvalidSessionTokenError(error)) {
+      return textResponse(401, "Authentication required")
     }
-    recipient = await resolvePrivateMessageRecipientByUsername(username, locals)
-  } else {
-    return textResponse(400, "Invalid recipient")
+    if (isPermissionDeniedError(error)) {
+      return textResponse(403, "Permission denied")
+    }
+    if (isRateLimitedError(error)) {
+      return textResponse(429, "Too many requests")
+    }
+    throw error
   }
 
   const recipientName = recipient?.slug ?? recipient?.name

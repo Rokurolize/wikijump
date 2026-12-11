@@ -19,6 +19,7 @@ export const DEEPWELL_MESSAGE_DRAFT_NOT_FOUND = 2015
 export const DEEPWELL_MESSAGE_DRAFT_ALREADY_SENT = 2030
 export const DEEPWELL_MESSAGE_DELETED = 2033
 export const DEEPWELL_SITE_NOT_FOUND = 2004
+export const DEEPWELL_PAGE_NOT_FOUND = 2005
 export const DEEPWELL_SITE_BLOCK_MEMBER = 6102
 export const DEEPWELL_FORUM_DISABLED = 1328
 export const DEEPWELL_PAGE_HOLD_ACTIVE = 2109
@@ -124,6 +125,18 @@ export const isMessageDeletedError = (error: unknown): boolean =>
   typeof error === "object" &&
   "code" in error &&
   error.code === DEEPWELL_MESSAGE_DELETED
+
+export const isSiteNotFoundError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  error.code === DEEPWELL_SITE_NOT_FOUND
+
+export const isPageNotFoundError = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  error.code === DEEPWELL_PAGE_NOT_FOUND
 
 export const isPageHoldActiveError = (error: unknown): boolean =>
   error !== null &&

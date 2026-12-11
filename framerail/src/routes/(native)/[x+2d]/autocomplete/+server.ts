@@ -1,5 +1,11 @@
 import type { AutocompleteKind } from "$lib/autocomplete"
 import { autocompleteQuery } from "$lib/server/deepwell/autocomplete"
+import {
+  isInvalidSessionTokenError,
+  isNotAuthenticatedError,
+  isPermissionDeniedError,
+  isRateLimitedError
+} from "$lib/server/deepwell/public-error"
 import { loadSiteInfo } from "$lib/server/load/site-info"
 import { json } from "@sveltejs/kit"
 
@@ -13,6 +19,8 @@ const VALID_KINDS = new Set<AutocompleteKind>([
   "categories"
 ])
 
+const NO_STORE_HEADERS = { "cache-control": "no-store" }
+
 export const GET: RequestHandler = async ({ request, cookies, url }) => {
   const rawKind = (url.searchParams.get("kind") ?? "pages").trim().toLowerCase()
   const kind: AutocompleteKind = VALID_KINDS.has(rawKind as AutocompleteKind)
@@ -23,22 +31,41 @@ export const GET: RequestHandler = async ({ request, cookies, url }) => {
   const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, rawLimit)) : 10
 
   if (!query) {
-    return json({ query, kind, suggestions: [] })
+    return json({ query, kind, suggestions: [] }, { headers: NO_STORE_HEADERS })
   }
 
   const { siteId } = loadSiteInfo(request.headers)
-  const result = await autocompleteQuery(
-    {
-      siteId,
-      kind,
-      query,
-      limit
-    },
-    {
-      siteId,
-      sessionToken: cookies.get("wikijump_token")
-    }
-  )
+  try {
+    const result = await autocompleteQuery(
+      {
+        siteId,
+        kind,
+        query,
+        limit
+      },
+      {
+        siteId,
+        sessionToken: cookies.get("wikijump_token")
+      }
+    )
 
-  return json(result)
+    return json(result, { headers: NO_STORE_HEADERS })
+  } catch (error) {
+    if (isNotAuthenticatedError(error) || isInvalidSessionTokenError(error)) {
+      return json(
+        { error: "not_authenticated" },
+        { status: 401, headers: NO_STORE_HEADERS }
+      )
+    }
+    if (isPermissionDeniedError(error)) {
+      return json(
+        { error: "permission_denied" },
+        { status: 403, headers: NO_STORE_HEADERS }
+      )
+    }
+    if (isRateLimitedError(error)) {
+      return json({ error: "rate_limited" }, { status: 429, headers: NO_STORE_HEADERS })
+    }
+    throw error
+  }
 }

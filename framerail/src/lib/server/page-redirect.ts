@@ -48,14 +48,23 @@ export function resolvePageRedirect(
   }
 }
 
+const hasRedirectControlChars = (value: string): boolean =>
+  [...value].some((character) => {
+    const code = character.charCodeAt(0)
+    return code < 0x20 || code === 0x7f
+  })
+
 function resolveWikidotModuleRedirect(
   location: string,
   extra: string | null | undefined,
   requestUrl: string
 ): ResolvedPageRedirect | null {
+  const isRelativeLocation = location.startsWith("/")
   if (
     location.startsWith("//") ||
-    (!location.startsWith("/") && !/^https?:\/\//i.test(location))
+    location.includes("\\") ||
+    hasRedirectControlChars(location) ||
+    (!isRelativeLocation && !/^https?:\/\//i.test(location))
   ) {
     return null
   }
@@ -72,25 +81,33 @@ function resolveWikidotModuleRedirect(
   if (
     !["http:", "https:"].includes(target.protocol) ||
     target.username !== "" ||
-    target.password !== ""
+    target.password !== "" ||
+    (isRelativeLocation && target.origin !== current.origin)
   ) {
     return null
   }
 
-  const mappedLocation =
+  const shouldAppendExtra =
     !location.includes("?") &&
     !location.includes("#") &&
     location.endsWith("/") &&
-    extra &&
-    !extra.includes("?") &&
-    !extra.includes("#")
-      ? `${location}${extra}`
-      : location
+    Boolean(extra) &&
+    !extra!.includes("?") &&
+    !extra!.includes("#")
+
+  if (shouldAppendExtra && (extra!.includes("\\") || hasRedirectControlChars(extra!))) {
+    return null
+  }
+
+  const mappedLocation = shouldAppendExtra ? `${location}${extra}` : location
 
   if (mappedLocation !== location) {
     try {
       target = new URL(mappedLocation, current)
     } catch {
+      return null
+    }
+    if (isRelativeLocation && target.origin !== current.origin) {
       return null
     }
   }

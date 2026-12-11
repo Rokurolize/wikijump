@@ -1,6 +1,8 @@
 import {
+  isInvalidSessionTokenError,
   isNotAuthenticatedError,
-  isPermissionDeniedError
+  isPermissionDeniedError,
+  isRateLimitedError
 } from "$lib/server/deepwell/public-error"
 import { siteSettingsImport } from "$lib/server/deepwell/site-settings-transfer"
 import { loadSiteInfo } from "$lib/server/load/site-info"
@@ -8,7 +10,7 @@ import { getRequestContext } from "$lib/server/request-context"
 
 import type { RequestHandler } from "./$types"
 
-const refusal = (status: 401 | 403, message: string) =>
+const refusal = (status: 401 | 403 | 429, message: string) =>
   Response.json({ error: message }, { status, headers: { "cache-control": "no-store" } })
 
 export const POST: RequestHandler = async ({ request, locals, getClientAddress }) => {
@@ -61,8 +63,11 @@ export const POST: RequestHandler = async ({ request, locals, getClientAddress }
       { headers: { "cache-control": "no-store" } }
     )
   } catch (error) {
-    if (isNotAuthenticatedError(error)) return refusal(401, "Authentication required")
+    if (isNotAuthenticatedError(error) || isInvalidSessionTokenError(error)) {
+      return refusal(401, "Authentication required")
+    }
     if (isPermissionDeniedError(error)) return refusal(403, "Permission denied")
+    if (isRateLimitedError(error)) return refusal(429, "Too many requests")
     throw error
   }
 }

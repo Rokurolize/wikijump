@@ -1,6 +1,8 @@
 import {
+  isInvalidSessionTokenError,
   isNotAuthenticatedError,
-  isPermissionDeniedError
+  isPermissionDeniedError,
+  isRateLimitedError
 } from "$lib/server/deepwell/public-error"
 import { siteBackupExport } from "$lib/server/deepwell/site-backup"
 import { loadSiteInfo } from "$lib/server/load/site-info"
@@ -16,7 +18,7 @@ const backupFilename = (siteId: number, siteSlug: string) => {
   return `${slug || `site-${siteId}`}-backup.tar`
 }
 
-const refusal = (status: 401 | 403, message: string) =>
+const refusal = (status: 401 | 403 | 429, message: string) =>
   new Response(`${message}\n`, {
     status,
     headers: { "cache-control": "no-store" }
@@ -41,8 +43,11 @@ export const GET: RequestHandler = async ({ request, locals }) => {
       }
     })
   } catch (error) {
-    if (isNotAuthenticatedError(error)) return refusal(401, "Authentication required")
+    if (isNotAuthenticatedError(error) || isInvalidSessionTokenError(error)) {
+      return refusal(401, "Authentication required")
+    }
     if (isPermissionDeniedError(error)) return refusal(403, "Permission denied")
+    if (isRateLimitedError(error)) return refusal(429, "Too many requests")
     throw error
   }
 }
