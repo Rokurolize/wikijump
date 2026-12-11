@@ -9,3 +9,30 @@ exclude-files = []
 
 out = ["Html", "Xml"]
 output-dir = "target/coverage"
+
+# Cargo Tarpaulin configuration for Deepwell FTML integration coverage (WJ-513 / WJ-564).
+[ftml_coverage]
+packages = ["deepwell-core"]
+lib = true
+fail-under = 94.0
+out = ["Stdout", "Lcov"]
+output-dir = "target/tarpaulin-ftml"
+include-files = [
+    "src/services/render/block_alignment.rs",
+    "src/services/render/forum_reverse_renderer.rs",
+    "src/services/render/ftml_apm.rs",
+    "src/services/render/ftml_ast_testing.rs",
+    "src/services/render/ftml_containers.rs",
+    "src/services/render/ftml_css.rs",
+    "src/services/render/ftml_remote_handle.rs",
+    "src/services/render/ftml_schema.rs",
+    "src/services/render/ifcontext.rs",
+    "src/services/render/incremental_parser.rs",
+    "src/services/render/markdown_renderer.rs",
+    "src/services/render/parse_warnings.rs",
+    "src/services/render/parser_settings.rs",
+    "src/services/render/rufoundation_compat.rs",
+    "src/services/render/source_map.rs",
+    "src/services/render/unicode_identifiers.rs",
+    "src/services/render/whitespace_renderer.rs",
+]

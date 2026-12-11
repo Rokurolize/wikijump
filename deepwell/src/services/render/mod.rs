@@ -22,6 +22,7 @@ mod ahead;
 mod authorized_page_selector;
 pub mod backend_date;
 mod backlinks;
+pub mod block_alignment;
 mod categories;
 mod child_pages;
 mod collapse_all;
@@ -45,9 +46,13 @@ mod forum_front;
 mod forum_mini;
 mod forum_modules;
 mod forum_read_routes;
+pub mod forum_reverse_renderer;
 mod forum_visibility;
+pub mod ftml_apm;
+pub mod ftml_ast_testing;
 pub mod ftml_containers;
 pub mod ftml_css;
+pub mod ftml_remote_handle;
 mod ftml_render;
 pub mod ftml_schema;
 mod ftml_user_info;
@@ -63,6 +68,7 @@ pub mod include_mode;
 mod include_resolution;
 mod include_variable_iftags;
 mod include_variables;
+pub mod incremental_parser;
 mod interwiki;
 mod legacy_actions;
 mod link_modules;
@@ -99,6 +105,7 @@ pub(crate) mod render_dependency;
 mod render_options;
 pub mod render_substitutions;
 mod replay;
+pub mod rufoundation_compat;
 mod runtime;
 mod runtime_modules;
 mod runtime_page_queries;
@@ -110,12 +117,14 @@ mod site_changes;
 mod site_changes_feed;
 mod site_utility_modules;
 mod sitemap;
+pub mod source_map;
 mod stored_body_eligibility;
 mod structs;
 pub mod stylesheet_links;
 pub mod svg_block;
 pub mod timer_module;
 pub(crate) mod transaction;
+pub mod unicode_identifiers;
 mod unified_conditionals;
 mod url_arguments;
 mod url_data;
@@ -128,6 +137,11 @@ mod wikidot_user_resources;
 pub use self::ahead::{RenderAheadPromotion, RenderAheadSummary};
 pub(crate) use self::ahead::{RenderAheadService, RenderAheadSettings};
 pub(crate) use self::authorized_page_selector::AuthorizedPageSelector;
+pub use self::block_alignment::{
+    AcceptedAlignments, BlockAlignment, BlockAlignmentError, BlockRuleAlignmentSpec,
+    IMAGE_BLOCK_ALIGNMENT_SPEC, ParsedBlockHead, TOC_BLOCK_ALIGNMENT_SPEC,
+    parse_block_head_with_alignment, split_alignment_prefix,
+};
 pub use self::component_system::{
     ComponentDefinition, ComponentParamSpec, ComponentParamType,
     parse_component_definition, render_component_definition,
@@ -152,13 +166,28 @@ pub use self::forum_read_routes::{
     WikidotForumFeedItem, WikidotForumFeedKind, WikidotForumFeedOutput,
     WikidotForumFeedScope, WikidotForumModuleRequest, WikidotForumModuleResponse,
 };
+pub use self::forum_reverse_renderer::{
+    ReverseRenderError, ReverseRenderOptions, reverse_render_forum_html,
+};
+pub use self::ftml_apm::{
+    FtmlApmMetricsSnapshot, FtmlApmRecorder, FtmlApmSpan, HandleCallType,
+    RecordedApmSpan, RenderCallType, RuleHitCounter,
+};
+pub use self::ftml_ast_testing::{
+    AstAssertion, FtmlTestCase, FtmlTestOutcome, HtmlAssertion, parse_multiline_fixture,
+    run_ftml_test_case,
+};
 pub use self::ftml_containers::{
-    HiddenContainerTag, normalize_hidden_invisible_html,
+    HiddenContainerTag, expand_hide_shorthand_blocks, normalize_hidden_invisible_html,
     recommended_hidden_container_tag, render_fallback_span,
     wrap_fallback_output_for_wikijump,
 };
 pub use self::ftml_css::{
     FTML_STANDARD_CLASSES, FTML_STANDARD_CSS, ftml_standard_css, is_standard_ftml_class,
+};
+pub use self::ftml_remote_handle::{
+    FtmlRemoteHandle, NoopRemoteHandle, PostedCodeArtifact, RemotePageMetadata,
+    SnapshotRemoteHandle,
 };
 pub use self::ftml_schema::{
     FTML_JSON_SCHEMA_DIALECT, FTML_JSON_SCHEMA_ID, ftml_json_schema,
@@ -171,6 +200,9 @@ pub use self::ifcontext::{
     wikitext_has_executable_ifcontext,
 };
 pub use self::include_mode::IncludeMode;
+pub use self::incremental_parser::{
+    IncrementalParseStats, IncrementalWikitextParser, TextEdit, partition_wikitext_chunks,
+};
 pub use self::legacy_actions::{
     LegacyActionDescriptor, LegacyActionRegistry, LegacyBrowserAction,
 };
@@ -218,6 +250,10 @@ pub use self::render_substitutions::{
 pub(crate) use self::replay::{
     RenderReplayService, RenderReplaySettings, run_worker_action,
 };
+pub use self::rufoundation_compat::{
+    assign_unique_block_ids, evaluate_ifexpr, protect_code_typography_guillemets,
+    render_rufoundation_form_blocks, resolve_rufoundation_ifexpr_blocks,
+};
 pub(crate) use self::runtime_modules::has_theme_previewer_no_ui;
 pub(crate) use self::runtime_page_queries::CascadePageQueryCache;
 pub use self::runtime_page_queries::{ViewablePageRef, view_decisions_for_scanned_pages};
@@ -240,12 +276,22 @@ pub(crate) use self::site_utility_modules::{
 pub use self::sitemap::{
     AnonymousViewer, SITEMAP_ENTRIES_PER_SHARD, WikidotSitemapEntry, WikidotSitemapOutput,
 };
+pub use self::source_map::{
+    SourceMapOptions, SourcePosition, byte_offset_to_source_position,
+    collect_source_block_positions, inject_source_map_attributes,
+    render_html_with_source_map,
+};
 pub(crate) use self::stored_body_eligibility::StoredBodyEligibilityInput;
 pub use self::structs::{
     RenderOutput, RenderPageOutput, WikidotListPagesFeedInput, WikidotListPagesFeedItem,
     WikidotListPagesFeedOutput,
 };
 pub use self::stylesheet_links::{PageStylesheetLink, validate_stylesheet_href};
+pub use self::unicode_identifiers::{
+    UnicodeToken, UnicodeTokenKind, extract_unicode_identifiers,
+    is_unicode_identifier_continue, is_unicode_identifier_start,
+    tokenize_with_unicode_identifiers,
+};
 pub use self::url_arguments::{
     UrlArgumentPair, UrlArguments, wikitext_has_visibility_sensitive_module,
     wikitext_may_compose_visibility_sensitive_module, wikitext_reads_url_arguments,

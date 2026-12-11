@@ -77,6 +77,16 @@ pub struct ParserBridgeSettings {
     /// rather than mutating source wikitext in place (#3314 / WJ-1096).
     #[serde(default)]
     pub render_time_substitutions: bool,
+    /// Whether token/warning/source-map spans should emit UTF-16 code-unit
+    /// indices (WJ-567). Defaults to `false` for native Rust callers and
+    /// `true` when constructed via [`ParserBridgeSettings::for_wasm`].
+    #[serde(default)]
+    pub enable_utf16_indices: bool,
+
+    /// Whether HTML rendering should attach 1-based `data-line` and
+    /// `data-column` source-map attributes to block elements (WJ-566).
+    #[serde(default)]
+    pub enable_source_map: bool,
 }
 
 impl ParserBridgeSettings {
@@ -95,7 +105,16 @@ impl ParserBridgeSettings {
             include_mode,
             require_blockquote_space: DEFAULT_REQUIRE_BLOCKQUOTE_SPACE,
             render_time_substitutions: layout == Layout::Wikijump,
+            enable_utf16_indices: false,
+            enable_source_map: false,
         }
+    }
+
+    /// Constructs parser settings with WASM / Sheaf defaults
+    /// (`enable_utf16_indices = true`), while still allowing callers to toggle
+    /// it off via [`Self::with_utf16_indices`].
+    pub fn for_wasm(mode: WikitextMode, layout: Layout) -> Self {
+        Self::from_mode(mode, layout).with_utf16_indices(true)
     }
 
     pub fn for_site(mode: WikitextMode, layout: Layout, site: &SiteModel) -> Self {
@@ -114,6 +133,8 @@ impl ParserBridgeSettings {
             include_mode,
             require_blockquote_space: DEFAULT_REQUIRE_BLOCKQUOTE_SPACE,
             render_time_substitutions: layout == Layout::Wikijump,
+            enable_utf16_indices: false,
+            enable_source_map: false,
         }
     }
 
@@ -122,6 +143,16 @@ impl ParserBridgeSettings {
         if !enabled {
             self.include_mode = IncludeMode::None;
         }
+        self
+    }
+
+    pub fn with_utf16_indices(mut self, enabled: bool) -> Self {
+        self.enable_utf16_indices = enabled;
+        self
+    }
+
+    pub fn with_source_map(mut self, enabled: bool) -> Self {
+        self.enable_source_map = enabled;
         self
     }
 
@@ -186,6 +217,8 @@ impl From<WikitextSettings> for ParserBridgeSettings {
             include_mode,
             require_blockquote_space: DEFAULT_REQUIRE_BLOCKQUOTE_SPACE,
             render_time_substitutions,
+            enable_utf16_indices: false,
+            enable_source_map: false,
         }
     }
 }
@@ -317,6 +350,12 @@ mod tests {
         assert!(deserialized.should_expand_legacy_includes());
         assert!(deserialized.embed_sources.is_provider_enabled("youtube"));
         assert_eq!(deserialized.effective_include_mode(), IncludeMode::All);
+        assert!(!deserialized.enable_utf16_indices);
+        assert!(!deserialized.enable_source_map);
+
+        let wasm = ParserBridgeSettings::for_wasm(WikitextMode::Page, Layout::Wikijump);
+        assert!(wasm.enable_utf16_indices);
+        assert!(!wasm.with_utf16_indices(false).enable_utf16_indices);
     }
 
     #[test]

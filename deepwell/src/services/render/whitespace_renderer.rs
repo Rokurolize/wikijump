@@ -66,6 +66,100 @@ fn find_str(chars: &[char], from: usize, pat: &str) -> Option<usize> {
     (from..=chars.len() - pat_len).find(|&pos| starts_with_str(chars, pos, pat))
 }
 
+fn starts_with_ascii_ci(chars: &[char], idx: usize, pat: &str) -> bool {
+    let pat_len = pat.chars().count();
+    if idx + pat_len > chars.len() {
+        return false;
+    }
+    pat.chars()
+        .enumerate()
+        .all(|(offset, expected)| chars[idx + offset].eq_ignore_ascii_case(&expected))
+}
+
+/// Blanks include directive scaffolding (`[[include page`, `param=`, `|`, `]]`)
+/// while preserving all include parameter values at their exact original
+/// character indices (WJ-672).
+fn blank_include_block(source: &[char], out: &mut [char], start: usize, close: usize) {
+    let mut cursor = start + 2;
+    while cursor < close && source[cursor].is_whitespace() {
+        cursor += 1;
+    }
+    cursor += "include".len();
+    while cursor < close && (source[cursor] == ' ' || source[cursor] == '\t') {
+        cursor += 1;
+    }
+    while cursor < close && !source[cursor].is_whitespace() && source[cursor] != '|' {
+        cursor += 1;
+    }
+    blank_range_preserving_newlines(out, start, cursor);
+
+    let mut seg_start = cursor;
+    while seg_start < close {
+        let mut seg_end = seg_start;
+        let mut nested_brackets = 0usize;
+        while seg_end < close {
+            if starts_with_str(source, seg_end, "[[") {
+                nested_brackets += 1;
+                seg_end += 2;
+                continue;
+            }
+            if starts_with_str(source, seg_end, "]]") && nested_brackets > 0 {
+                nested_brackets -= 1;
+                seg_end += 2;
+                continue;
+            }
+            if source[seg_end] == '|' && nested_brackets == 0 {
+                break;
+            }
+            seg_end += 1;
+        }
+
+        let mut eq_pos = None;
+        let mut p = seg_start;
+        while p < seg_end && source[p].is_whitespace() {
+            p += 1;
+        }
+        let key_start = p;
+        while p < seg_end && source[p] != '=' && source[p] != '\n' && source[p] != '\r' {
+            p += 1;
+        }
+        if p < seg_end && source[p] == '=' && p > key_start {
+            let key_ok = source[key_start..p]
+                .iter()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ' ' | '\t'));
+            if key_ok {
+                eq_pos = Some(p);
+            }
+        }
+
+        if let Some(eq) = eq_pos {
+            blank_range_preserving_newlines(out, seg_start, eq + 1);
+            if seg_end < close && source[seg_end] == '|' {
+                blank_range_preserving_newlines(out, seg_end, seg_end + 1);
+            }
+        } else if seg_end < close && source[seg_end] == '|' {
+            blank_range_preserving_newlines(out, seg_end, seg_end + 1);
+        }
+
+        seg_start = if seg_end < close { seg_end + 1 } else { close };
+    }
+
+    blank_range_preserving_newlines(out, close, close + 2);
+}
+
+fn is_include_block_start(source: &[char], idx: usize) -> bool {
+    if !starts_with_str(source, idx, "[[") || starts_with_str(source, idx, "[[[") {
+        return false;
+    }
+    let mut p = idx + 2;
+    while p < source.len() && (source[p] == ' ' || source[p] == '\t') {
+        p += 1;
+    }
+    starts_with_ascii_ci(source, p, "include")
+        && p + 7 < source.len()
+        && source[p + 7].is_whitespace()
+}
+
 /// Strips wikitext syntax into spaces while preserving exact character indices
 /// and line breaks (`\n` / `\r`).
 pub fn render_whitespace(wikitext: &str) -> String {
@@ -93,6 +187,14 @@ pub fn render_whitespace(wikitext: &str) -> String {
             }
             blank_range_preserving_newlines(&mut out, close, close + 3);
             i = close + 3;
+            continue;
+        }
+
+        if is_include_block_start(&source, i)
+            && let Some(close) = find_str(&source, i + 2, "]]")
+        {
+            blank_include_block(&source, &mut out, i, close);
+            i = close + 2;
             continue;
         }
 
@@ -218,5 +320,39 @@ mod tests {
         assert!(!actual.contains("$var"));
         assert_eq!(actual.find("見出し"), input.find("見出し"));
         assert_eq!(actual.find("彫刻"), input.find("彫刻"));
+    }
+
+    #[test]
+    fn strips_include_arguments_while_preserving_values_and_indices_wj672() {
+        let input = "\
+[[include component:info-ayers
+    lang=en |
+    page=scp-xxxx |
+    authorPage=https://scp-wiki.wikidot.com/authors-pages |
+    comments=
+**SCP-XXXX:** My wonderful SCP!
+**Author:** aismallard
+]]";
+        let actual = WhitespaceRenderer.render(input);
+        assert_eq!(actual.chars().count(), input.chars().count());
+        assert!(!actual.contains("[[include"));
+        assert!(!actual.contains("component:info-ayers"));
+        assert!(!actual.contains("lang="));
+        assert!(!actual.contains("authorPage="));
+        assert!(!actual.contains('|'));
+        assert!(!actual.contains("]]"));
+        assert_eq!(
+            actual.find("en"),
+            input.find("lang=en").map(|i| i + "lang=".len())
+        );
+        assert_eq!(actual.find("scp-xxxx"), input.find("scp-xxxx"));
+        assert_eq!(
+            actual.find("https://scp-wiki.wikidot.com/authors-pages"),
+            input.find("https://scp-wiki.wikidot.com/authors-pages")
+        );
+        assert_eq!(
+            actual.find("My wonderful SCP!"),
+            input.find("My wonderful SCP!")
+        );
     }
 }

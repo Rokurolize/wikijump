@@ -18,6 +18,7 @@ members = [".", "shell", "relation-impl-derive"]
 
 [features]
 default = []
+datadog-apm = []
 mailjet = ["missive/mailjet", "dep:reqwest-missive"]
 
 [dependencies]

@@ -11,8 +11,13 @@ rust-version = "1.95.0"
 
 [features]
 default = []
+datadog-apm = ["deepwell-core/datadog-apm"]
 mailjet = ["deepwell-core/mailjet", "dep:reqwest-missive"]
 watch = ["notify"]
+
+[[bin]]
+name = "deepwell-ftml"
+path = "src/bin/deepwell_ftml.rs"
 
 [dependencies]
 deepwell-core = { path = "..", version = "2026.10.27" }
