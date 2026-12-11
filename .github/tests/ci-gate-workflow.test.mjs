@@ -82,8 +82,13 @@ test("PR checks read the develop compile cache while the warmer writes the match
   // restored read-only in PR checks and populated by the develop warmer.
   assert.match(prChecks, /actions\/cache\/restore@[0-9a-f]{40}/u)
   assert.match(prChecks, /deepwell-ci-deps-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('deepwell\/Cargo\.lock', 'rust-toolchain\.toml'\) \}\}/u)
+  assert.match(prChecks, /^\s+target\/ci\/\.fingerprint\n\s+target\/ci\/build\n\s+target\/ci\/deps$/mu)
+  assert.doesNotMatch(prChecks, /deepwell\/target\/ci\//u)
   assert.match(warmer, /actions\/cache\/save@[0-9a-f]{40}/u)
   assert.match(warmer, /deepwell-ci-deps-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\('deepwell\/Cargo\.lock', 'rust-toolchain\.toml'\) \}\}/u)
+  assert.match(warmer, /^\s+target\/ci\/\.fingerprint\n\s+target\/ci\/build\n\s+target\/ci\/deps$/mu)
+  assert.match(warmer, /target\/ci\/deps\/deepwell_ftml_wasm-\*/u)
+  assert.doesNotMatch(warmer, /deepwell\/target\/ci\//u)
 
   // Framerail runs in a parallel job with content-hashed ESLint caching.
   assert.match(prChecks, /^\s{2}framerail:\n\s{4}name: Framerail targeted checks/mu)
@@ -93,8 +98,12 @@ test("PR checks read the develop compile cache while the warmer writes the match
 test("Deepwell validation selects the workspace including the shell and derive packages", () => {
   const manifest = read("deepwell/Cargo.toml")
   assert.match(manifest, /\[workspace\]\nmembers = \["\.", "shell", "relation-impl-derive", "ftml-wasm"\]/u)
+  const manifestChange = classifyChanges(["deepwell/Cargo.toml"])
+  assert.equal(manifestChange.deepwell, true)
+  assert.equal(manifestChange.workflow, true)
 
   const prChecks = workflow("pr-checks.yml")
+  assert.match(prChecks, /deepwell\/Cargo\.toml\)\s*deepwell=1;\s*policy=1 ;;/u)
   assert.match(prChecks, /cargo fmt --manifest-path deepwell\/Cargo\.toml --all --check/u)
   assert.match(prChecks, /cargo test --manifest-path deepwell\/Cargo\.toml --workspace --lib --locked --profile ci/u)
   assert.doesNotMatch(prChecks, /cargo clippy\b/u)
@@ -238,18 +247,25 @@ test("consolidated validation carries the formal group through its plan", () => 
   const source = workflow("consolidated-validation.yml")
   assert.match(source, /deepwell,wws,framerail,locales,workflow,verification,formal/u)
   assert.match(source, /for g in deepwell wws framerail locales workflow theme_lab verification formal compat; do/u)
+  assert.match(source, /name: Cache sqlx-cli and cargo-machete\n\s+id: cargo-tools-cache\n\s+uses: actions\/cache@[0-9a-f]{40}/u)
+  assert.match(source, /~\/\.cargo\/bin\/sqlx/u)
+  assert.match(source, /~\/\.cargo\/bin\/cargo-machete/u)
 })
 
-test("PR checks wire formal selection into the targeted gate", () => {
+test("PR checks run formal model checks in a parallel job", () => {
   const source = workflow("pr-checks.yml")
-  assert.match(source, /install\/local\/formal\/select-checks\.mjs --paths-file \/tmp\/pr-changed-files\.txt/u)
-  assert.match(source, /echo "formal=\$formal"/u)
-  assert.match(source, /name: Formal model checks/u)
-  assert.match(source, /install\/local\/formal\/run-selected\.mjs --paths-file \/tmp\/pr-changed-files\.txt/u)
+  assert.match(source, /^\s{2}formal:\n\s{4}name: Formal model checks/mu)
   assert.match(source, /install\/local\/formal\/\*\) policy=1 ;;/u)
-  assert.match(source, /bubblewrap/u)
-  assert.match(source, /apparmor_restrict_unprivileged_userns=0/u)
-  assert.ok(source.indexOf("name: Set up Node") < source.indexOf("name: Plan targeted checks"), "formal selection needs the pinned Node runtime")
+  const formalJobStart = source.indexOf("\n  formal:\n")
+  const framerailJobStart = source.indexOf("\n  framerail:\n")
+  assert.ok(formalJobStart !== -1 && framerailJobStart > formalJobStart, "formal job precedes framerail job")
+  const formalJob = source.slice(formalJobStart, framerailJobStart)
+  assert.match(formalJob, /install\/local\/formal\/select-checks\.mjs --paths-file \/tmp\/pr-changed-files\.txt/u)
+  assert.match(formalJob, /echo "formal=\$formal"/u)
+  assert.match(formalJob, /install\/local\/formal\/run-selected\.mjs --paths-file \/tmp\/pr-changed-files\.txt/u)
+  assert.match(formalJob, /bubblewrap/u)
+  assert.match(formalJob, /apparmor_restrict_unprivileged_userns=0/u)
+  assert.ok(formalJob.indexOf("name: Set up Node") < formalJob.indexOf("name: Plan formal checks"), "formal selection needs the pinned Node runtime")
 })
 
 

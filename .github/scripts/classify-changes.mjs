@@ -6,6 +6,7 @@ export const GROUPS = ["deepwell", "wws", "framerail", "locales", "workflow", "t
 /// Files outside `.github/` that workflow policy tests make assertions
 /// about. Keep in step with their `read(...)` calls.
 const WORKFLOW_POLICY_SUBJECTS = new Set([
+  "deepwell/Cargo.toml",
   "framerail/package.json",
   "framerail/playwright.config.ts",
   "scripts/check-agent-text.mjs",

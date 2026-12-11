@@ -98,19 +98,33 @@ jobs:
           rustup default "$channel"
           rustup show active-toolchain
 
+      - name: Cache sqlx-cli and cargo-machete
+        id: cargo-tools-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/sqlx
+            ~/.cargo/bin/cargo-sqlx
+            ~/.cargo/bin/cargo-machete
+          key: cargo-tools-${{ runner.os }}-sqlx-0.9.1-machete-0.10.1
+
       - name: Install sqlx-cli and cargo-machete
         run: |
           set -euo pipefail
           # sqlx-cli matches the sqlx version in deepwell/Cargo.lock
           # (0.9.1); preflight refuses the Deepwell group without sqlx.
-          cargo install sqlx-cli --version 0.9.1 --locked
-          machete="cargo-machete-v0.10.1-x86_64-unknown-linux-musl"
-          curl -fsSLO "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/${machete}.tar.gz"
-          curl -fsSLO "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/${machete}.tar.gz.sha256"
-          # The upstream .sha256 asset is a bare hash with no filename,
-          # so compare it directly instead of sha256sum --check.
-          test "$(tr -d '[:space:]' < "${machete}.tar.gz.sha256")" = "$(sha256sum "${machete}.tar.gz" | cut -d ' ' -f 1)"
-          tar -xzf "${machete}.tar.gz" --strip-components=1 -C "$HOME/.cargo/bin" "${machete}/cargo-machete"
+          if [ ! -x "$HOME/.cargo/bin/sqlx" ]; then
+            cargo install sqlx-cli --version 0.9.1 --locked
+          fi
+          if [ ! -x "$HOME/.cargo/bin/cargo-machete" ]; then
+            machete="cargo-machete-v0.10.1-x86_64-unknown-linux-musl"
+            curl -fsSLO "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/${machete}.tar.gz"
+            curl -fsSLO "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/${machete}.tar.gz.sha256"
+            # The upstream .sha256 asset is a bare hash with no filename,
+            # so compare it directly instead of sha256sum --check.
+            test "$(tr -d '[:space:]' < "${machete}.tar.gz.sha256")" = "$(sha256sum "${machete}.tar.gz" | cut -d ' ' -f 1)"
+            tar -xzf "${machete}.tar.gz" --strip-components=1 -C "$HOME/.cargo/bin" "${machete}/cargo-machete"
+          fi
           sqlx --version
           cargo machete --version
           # The Deepwell integration shards run under cargo-nextest;
