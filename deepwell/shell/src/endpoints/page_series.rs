@@ -17,6 +17,42 @@ use crate::services::page_series::{
     GetPageSeriesNavigation, ListPageSeries, PageSeriesDetail, PageSeriesNavigation,
     PageSeriesService, PageSeriesSummary, RemovePageFromSeries, ReorderPageSeries,
 };
+use crate::types::{Action, Permission, Reference, Resource};
+
+fn ensure_request_site_matches(
+    request_site_id: Option<i64>,
+    target_site_id: i64,
+    action: &str,
+) -> Result<()> {
+    if request_site_id.is_some_and(|site_id| site_id != target_site_id) {
+        bail!(Error::new(
+            format!("{action} target site does not match request site"),
+            ErrorType::BadRequest,
+        ));
+    }
+    Ok(())
+}
+
+async fn require_page_series_edit_permission<'a>(
+    ctx: &ServiceContext<'_>,
+    site_id: i64,
+    page_reference: Option<Reference<'a>>,
+    action: &str,
+) -> Result<i64> {
+    ensure_request_site_matches(ctx.request().site_id, site_id, action)?;
+    MutationAuthorization::require_permission(
+        ctx,
+        site_id,
+        page_reference,
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::Edit,
+        },
+        action,
+    )
+    .await
+}
 
 pub async fn page_series_create(
     ctx: &ServiceContext<'_>,
@@ -28,6 +64,8 @@ pub async fn page_series_create(
         input.created_by_user_id,
         "create a page series",
     )?;
+    require_page_series_edit_permission(ctx, input.site_id, None, "create a page series")
+        .await?;
     PageSeriesService::create(ctx, input).await
 }
 
@@ -57,6 +95,13 @@ pub async fn page_series_append_page(
         input.user_id,
         "append a page to a series",
     )?;
+    require_page_series_edit_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        "append a page to a series",
+    )
+    .await?;
     PageSeriesService::append_page(ctx, input).await
 }
 
@@ -65,7 +110,13 @@ pub async fn page_series_reorder(
     params: Params<'static>,
 ) -> Result<PageSeriesDetail> {
     let input: ReorderPageSeries = parse!(params, PageSeries);
-    MutationAuthorization::require_authenticated(ctx, "reorder a page series")?;
+    require_page_series_edit_permission(
+        ctx,
+        input.site_id,
+        None,
+        "reorder a page series",
+    )
+    .await?;
     PageSeriesService::reorder(ctx, input).await
 }
 
@@ -74,7 +125,13 @@ pub async fn page_series_remove_page(
     params: Params<'static>,
 ) -> Result<PageSeriesDetail> {
     let input: RemovePageFromSeries = parse!(params, PageSeries);
-    MutationAuthorization::require_authenticated(ctx, "remove a page from a series")?;
+    require_page_series_edit_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        "remove a page from a series",
+    )
+    .await?;
     PageSeriesService::remove_page(ctx, input).await
 }
 
@@ -91,6 +148,23 @@ pub async fn page_series_delete(
     params: Params<'static>,
 ) -> Result<bool> {
     let input: DeletePageSeries = parse!(params, PageSeries);
-    MutationAuthorization::require_authenticated(ctx, "delete a page series")?;
+    require_page_series_edit_permission(ctx, input.site_id, None, "delete a page series")
+        .await?;
     PageSeriesService::delete(ctx, input).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_site_guard_rejects_cross_site_page_series_mutations() {
+        assert!(ensure_request_site_matches(None, 12, "delete a page series").is_ok());
+        assert!(
+            ensure_request_site_matches(Some(12), 12, "delete a page series").is_ok()
+        );
+        let err = ensure_request_site_matches(Some(13), 12, "delete a page series")
+            .expect_err("mismatched request site_id must fail");
+        assert_eq!(err.error_type, ErrorType::BadRequest);
+    }
 }

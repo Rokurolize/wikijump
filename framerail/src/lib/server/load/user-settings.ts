@@ -242,6 +242,29 @@ export async function userContentWarningTagDeleteAction({
   }
 }
 
+export function sanitizeLocaleSwitchReturnTo(returnTo: string): string {
+  if (
+    !returnTo ||
+    !returnTo.startsWith("/") ||
+    returnTo.startsWith("//") ||
+    returnTo.includes("\\") ||
+    [...returnTo].some((character) => {
+      const code = character.charCodeAt(0)
+      return code < 0x20 || code === 0x7f
+    })
+  ) {
+    return "/"
+  }
+  try {
+    const resolved = new URL(returnTo, "https://wikijump.invalid")
+    return resolved.origin === "https://wikijump.invalid"
+      ? resolved.pathname + resolved.search + resolved.hash
+      : "/"
+  } catch {
+    return "/"
+  }
+}
+
 export async function userLocaleSwitchAction({
   request,
   cookies,
@@ -273,9 +296,7 @@ export async function userLocaleSwitchAction({
     return failForActionError(error, { form })
   }
 
-  const returnTo = form.data.returnTo
-  const safeReturnTo =
-    returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/"
+  const safeReturnTo = sanitizeLocaleSwitchReturnTo(form.data.returnTo)
   redirect(303, safeReturnTo)
 }
 
