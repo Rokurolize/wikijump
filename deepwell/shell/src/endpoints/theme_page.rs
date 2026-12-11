@@ -19,10 +19,26 @@
  */
 
 use super::prelude::*;
+use crate::services::MutationAuthorization;
 use crate::services::theme_page::{
     ExportThemePageIftags, SetPageBaseTheme, ThemePageRecord, ThemePageService,
     UpsertThemePage, export_iftags_wikitext,
 };
+use crate::types::{Action, Permission, Reference, Resource};
+
+fn ensure_request_site_matches(
+    request_site_id: Option<i64>,
+    target_site_id: i64,
+    action: &str,
+) -> Result<()> {
+    if request_site_id.is_some_and(|site_id| site_id != target_site_id) {
+        bail!(Error::new(
+            format!("{action} target site does not match request site"),
+            ErrorType::BadRequest,
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Deserialize, Debug)]
 struct PageIdParams {
@@ -55,6 +71,23 @@ pub async fn theme_page_upsert(
     params: Params<'static>,
 ) -> Result<ThemePageRecord> {
     let input: UpsertThemePage = parse!(params, Page);
+    ensure_request_site_matches(
+        ctx.request().site_id,
+        input.site_id,
+        "theme page upsert",
+    )?;
+    MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::Edit,
+        },
+        "upsert a theme page",
+    )
+    .await?;
     ThemePageService::upsert(ctx, input).await
 }
 
@@ -63,6 +96,27 @@ pub async fn theme_page_delete(
     params: Params<'static>,
 ) -> Result<bool> {
     let PageIdParams { page_id } = parse!(params, Page);
+    MutationAuthorization::require_authenticated(ctx, "delete a theme page")?;
+    let Some(existing) = ThemePageService::get(ctx, page_id).await? else {
+        return Ok(false);
+    };
+    ensure_request_site_matches(
+        ctx.request().site_id,
+        existing.site_id,
+        "theme page delete",
+    )?;
+    MutationAuthorization::require_permission(
+        ctx,
+        existing.site_id,
+        Some(Reference::Id(page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::Edit,
+        },
+        "delete a theme page",
+    )
+    .await?;
     ThemePageService::delete(ctx, page_id).await
 }
 
@@ -71,6 +125,23 @@ pub async fn page_set_base_theme(
     params: Params<'static>,
 ) -> Result<()> {
     let input: SetPageBaseTheme = parse!(params, Page);
+    ensure_request_site_matches(
+        ctx.request().site_id,
+        input.site_id,
+        "page base theme update",
+    )?;
+    MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::Edit,
+        },
+        "set a page's base theme",
+    )
+    .await?;
     ThemePageService::set_page_base_theme(ctx, input).await
 }
 
@@ -83,4 +154,19 @@ pub async fn theme_page_export_iftags(
         &input.theme_css,
         &input.demo_wikitext,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_site_guard_rejects_cross_site_theme_mutations() {
+        assert!(ensure_request_site_matches(None, 42, "theme page upsert").is_ok());
+        assert!(ensure_request_site_matches(Some(42), 42, "theme page upsert").is_ok());
+
+        let err = ensure_request_site_matches(Some(7), 42, "theme page upsert")
+            .expect_err("mismatched request site_id must fail");
+        assert_eq!(err.error_type, ErrorType::BadRequest);
+    }
 }

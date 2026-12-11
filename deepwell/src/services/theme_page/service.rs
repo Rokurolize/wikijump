@@ -213,15 +213,30 @@ impl ThemePageService {
     }
 
     pub async fn delete(ctx: &ServiceContext<'_>, page_id: i64) -> Result<bool> {
-        let deleted = ThemePage::delete_by_id(page_id)
-            .exec(ctx.transaction())
-            .await
-            .or_raise(|| {
+        let txn = ctx.transaction();
+        let Some(existing) =
+            ThemePage::find_by_id(page_id).one(txn).await.or_raise(|| {
                 Error::new(
                     format!("failed to delete theme page {page_id}"),
                     ErrorType::DatabaseQuery,
                 )
-            })?;
+            })?
+        else {
+            return Ok(false);
+        };
+        let deleted =
+            ThemePage::delete_by_id(page_id)
+                .exec(txn)
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        format!("failed to delete theme page {page_id}"),
+                        ErrorType::DatabaseQuery,
+                    )
+                })?;
+        if deleted.rows_affected > 0 {
+            ctx.defer_public_content_cache_invalidate_site(existing.site_id)?;
+        }
         Ok(deleted.rows_affected > 0)
     }
 

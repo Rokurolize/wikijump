@@ -192,7 +192,7 @@ impl CollaborativePageService {
         if !can_add_entry(allow_member_add, input.is_member, input.is_staff) {
             return Err(Error::new(
                 "user does not have permission to add entries to this collaborative page",
-                ErrorType::Permission,
+                ErrorType::PermissionDenied,
             )
             .into());
         }
@@ -276,7 +276,7 @@ impl CollaborativePageService {
         ) {
             return Err(Error::new(
                 "user does not have permission to edit this collaborative entry",
-                ErrorType::Permission,
+                ErrorType::PermissionDenied,
             )
             .into());
         }
@@ -311,7 +311,7 @@ impl CollaborativePageService {
         if !can_remove_entry(entry.author_id, input.actor_user_id, input.is_staff) {
             return Err(Error::new(
                 "members may only remove their own collaborative entries",
-                ErrorType::Permission,
+                ErrorType::PermissionDenied,
             )
             .into());
         }
