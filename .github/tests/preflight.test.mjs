@@ -92,7 +92,7 @@ case "$1" in
 esac
 `)
 
-  for (const command of ["cargo", "cargo-nextest", "pnpm", "python3"]) {
+  for (const command of ["cargo", "cargo-nextest", "npm", "pnpm", "python3"]) {
     writeExecutable(path.join(bin, command), `#!/usr/bin/env bash
 set -euo pipefail
 # One write per line, so parallel groups cannot interleave entries.
@@ -138,6 +138,7 @@ fi
     PREFLIGHT_REAL_NODE: process.execPath,
     PREFLIGHT_REMOTE_OID: remoteOid,
     PREFLIGHT_REMOTE_SCOPE: "all",
+    WIKIJUMP_BROWSER_TEST_NETNS_ACTIVE: "1",
     ...overrides
   })
 

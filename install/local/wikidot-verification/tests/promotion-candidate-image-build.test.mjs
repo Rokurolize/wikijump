@@ -11,6 +11,7 @@ import {
   APPLICATION_IMAGE_ROLES,
   CANDIDATE_IMAGE_REPOSITORY,
   PROMOTION_IMAGE_ROLES,
+  DEEPWELL_EMBEDDED_MISC_FILES,
   DEEPWELL_EMBEDDED_SEEDER_FILES,
   buildPromotionCandidateImages,
   deepwellBinaryInputHash,
@@ -650,6 +651,7 @@ test("deepwell binary input path classification is narrow and conservative", () 
     "deepwell/askama.toml",
     "deepwell/relation-impl-derive/src/lib.rs",
     "deepwell/seeder/roles.json",
+    "deepwell/misc/ftml-standard.css",
     "rust-toolchain.toml",
   ]) assert.equal(deepwellBinaryInputPath(filePath), true, filePath);
 
@@ -679,17 +681,20 @@ test("embedded seeder artifact inputs match production include_str uses", async 
     sources.push({path: filePath, contents: await fs.readFile(absolutePath, "utf8")});
   }
   const testOnly = new Set(deepwellTestOnlyModulePaths(sources));
-  const productionIncludes = new Set();
+  const productionSeederIncludes = new Set();
+  const productionMiscIncludes = new Set();
   for (const {path: filePath, contents} of sources) {
     if (testOnly.has(filePath)) continue;
     const productionSource = deepwellProductionSourceLines(contents).map((line) => line.text).join("\n");
     for (const match of productionSource.matchAll(/include_(?:str|bytes)!\(\s*"([^"]+)"/gu)) {
       const includePath = path.posix.normalize(path.posix.join(path.posix.dirname(filePath), match[1]));
-      if (includePath.startsWith("deepwell/seeder/")) productionIncludes.add(includePath);
+      if (includePath.startsWith("deepwell/seeder/")) productionSeederIncludes.add(includePath);
+      else if (includePath.startsWith("deepwell/misc/")) productionMiscIncludes.add(includePath);
       else assert.ok(includePath.startsWith("deepwell/src/"), `production include escapes the keyed binary inputs: ${includePath}`);
     }
   }
-  assert.deepEqual([...productionIncludes].sort(), [...DEEPWELL_EMBEDDED_SEEDER_FILES].sort());
+  assert.deepEqual([...productionSeederIncludes].sort(), [...DEEPWELL_EMBEDDED_SEEDER_FILES].sort());
+  assert.deepEqual([...productionMiscIncludes].sort(), [...DEEPWELL_EMBEDDED_MISC_FILES].sort());
 });
 
 test("deepwell artifact inputs omit cfg(test) modules from the promotion binary", async () => {
