@@ -124,8 +124,9 @@
             </li>
             <li>
               <strong>RTL Test Locale:</strong> Use <code>ar-x-rtl</code>
-              (<code>locales/fluent/sheaf/ar-x-rtl.ftl</code>) and CSS logical properties
-              (<code>margin-inline-start</code>, <code>padding-inline-end</code>,
+              (<code>locales/test-locales/sheaf/ar-x-rtl.ftl</code>) and CSS logical
+              properties (<code>margin-inline-start</code>,
+              <code>padding-inline-end</code>,
               <code>border-inline-end</code>).
             </li>
             <li>

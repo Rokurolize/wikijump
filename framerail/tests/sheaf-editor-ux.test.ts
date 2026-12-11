@@ -57,7 +57,7 @@ describe("RTL test locale and Sheaf logical CSS (#3142)", () => {
       "utf8"
     )
     const rtlFtl = readFileSync(
-      resolve(import.meta.dirname, "../../locales/fluent/sheaf/ar-x-rtl.ftl"),
+      resolve(import.meta.dirname, "../../locales/test-locales/sheaf/ar-x-rtl.ftl"),
       "utf8"
     )
     const extractKeys = (content: string) =>
