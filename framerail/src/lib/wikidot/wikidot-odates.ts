@@ -144,6 +144,8 @@ export function formatOdateTimestamp(
       output += `${parts.H}:${parts.M}`
     } else if (directive === "O") {
       output += dateAgoDuration(nowSeconds - timestampSeconds)
+    } else if (directive === "u") {
+      output += String(Math.trunc(timestampSeconds))
     } else if (directive in parts) {
       output += applyPad(modifier, parts[directive])
     } else {

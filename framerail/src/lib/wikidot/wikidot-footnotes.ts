@@ -1,6 +1,106 @@
 const LEGACY_SCROLL_HANDLER =
   /^\s*WIKIDOT\.page\.utils\.scrollToReference\s*\(\s*(['"])([^'"]+)\1\s*\)\s*;?\s*$/u
 const REFERENCE_TARGET_ID = /^(?:footnote(?:ref)?|bibitem|equation)-[A-Za-z0-9_-]+$/u
+const FOOTNOTE_DEF_ID = /^footnote-[A-Za-z0-9_-]+$/u
+
+export interface WikidotFootnotesOptions {
+  /**
+   * When true, clicking a footnote reference toggles a persistent
+   * interactive popover instead of immediately jumping.
+   */
+  persistentPopover?: boolean
+}
+
+export class PersistentFootnoteState {
+  private readonly pinned = new Set<string>()
+
+  toggle(targetId: string): boolean {
+    if (this.pinned.has(targetId)) {
+      this.pinned.delete(targetId)
+      return false
+    }
+    this.pinned.add(targetId)
+    return true
+  }
+
+  open(targetId: string): void {
+    this.pinned.add(targetId)
+  }
+
+  close(targetId: string): boolean {
+    return this.pinned.delete(targetId)
+  }
+
+  closeAll(): void {
+    this.pinned.clear()
+  }
+
+  isOpen(targetId: string): boolean {
+    return this.pinned.has(targetId)
+  }
+
+  openIds(): string[] {
+    return Array.from(this.pinned)
+  }
+}
+
+export function isFootnoteDefinitionId(targetId: string): boolean {
+  return FOOTNOTE_DEF_ID.test(targetId)
+}
+
+function buildFootnotePopoverElement(
+  targetId: string,
+  target: HTMLElement,
+  onJump: () => void,
+  onClose: () => void
+): HTMLDivElement {
+  const popover = document.createElement("div")
+  popover.className = "wj-footnote-popover"
+  popover.setAttribute("role", "dialog")
+  popover.setAttribute("data-footnote-id", targetId)
+  popover.style.cssText =
+    "position:relative;display:inline-block;margin:0.35rem 0;padding:0.5rem 0.75rem;border:1px solid currentColor;border-radius:4px;background:var(--wj-surface,#fff);color:inherit;max-width:34rem;box-shadow:0 2px 8px rgba(0,0,0,0.18);z-index:20;"
+
+  const content = document.createElement("span")
+  content.className = "wj-footnote-popover-content"
+  const clone = target.cloneNode(true) as HTMLElement
+  const firstAnchor = clone.querySelector("a")
+  if (firstAnchor?.getAttribute("href")?.startsWith(["javascript", ""].join(":"))) {
+    firstAnchor.remove()
+  }
+  content.innerHTML = clone.innerHTML.replace(/^\s*\.\s*/u, "")
+
+  const actions = document.createElement("span")
+  actions.className = "wj-footnote-popover-actions"
+  actions.style.cssText = "display:inline-flex;gap:0.4rem;margin-left:0.6rem;"
+
+  const jumpBtn = document.createElement("button")
+  jumpBtn.type = "button"
+  jumpBtn.className = "wj-footnote-popover-jump"
+  jumpBtn.textContent = "↓"
+  jumpBtn.title = "Jump to footnote"
+  jumpBtn.addEventListener("click", (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    onJump()
+  })
+
+  const closeBtn = document.createElement("button")
+  closeBtn.type = "button"
+  closeBtn.className = "wj-footnote-popover-close"
+  closeBtn.textContent = "×"
+  closeBtn.title = "Close footnote"
+  closeBtn.setAttribute("aria-label", "Close footnote")
+  closeBtn.addEventListener("click", (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    onClose()
+  })
+
+  actions.append(jumpBtn, closeBtn)
+  popover.append(content, actions)
+  return popover
+}
 
 export function legacyReferenceTargetId(onclick: string | null) {
   if (!onclick) return null
@@ -100,10 +200,52 @@ function revealFootnoteTarget(target: HTMLElement) {
   )
 }
 
-export function wikidotFootnotes(node: HTMLElement) {
+export function wikidotFootnotes(
+  node: HTMLElement,
+  options: WikidotFootnotesOptions = {}
+) {
   const targets = new WeakMap<HTMLAnchorElement, string>()
+  const popoverState = new PersistentFootnoteState()
+  const openPopovers = new Map<string, HTMLElement>()
   const controller = new AbortController()
   const initialize = () => initializeFootnoteLinks(node, targets)
+
+  const closePopover = (targetId: string) => {
+    popoverState.close(targetId)
+    const existing = openPopovers.get(targetId)
+    if (existing) {
+      existing.remove()
+      openPopovers.delete(targetId)
+    }
+  }
+
+  const togglePopover = (
+    anchor: HTMLAnchorElement,
+    targetId: string,
+    target: HTMLElement
+  ) => {
+    if (popoverState.isOpen(targetId)) {
+      closePopover(targetId)
+      anchor.setAttribute("aria-expanded", "false")
+      return
+    }
+    popoverState.open(targetId)
+    anchor.setAttribute("aria-expanded", "true")
+    const popover = buildFootnotePopoverElement(
+      targetId,
+      target,
+      () => {
+        if (revealHiddenFootnoteTarget(node, target)) revealFootnoteTarget(target)
+      },
+      () => {
+        closePopover(targetId)
+        anchor.setAttribute("aria-expanded", "false")
+      }
+    )
+    const host = anchor.closest("sup") ?? anchor
+    host.insertAdjacentElement("afterend", popover)
+    openPopovers.set(targetId, popover)
+  }
 
   initialize()
 
@@ -119,7 +261,27 @@ export function wikidotFootnotes(node: HTMLElement) {
       const target = scopes
         .flatMap((scope) => Array.from(scope.querySelectorAll<HTMLElement>("[id]")))
         .find((element) => element.id === footnoteLink.targetId)
-      if (target && revealHiddenFootnoteTarget(node, target)) revealFootnoteTarget(target)
+      if (!target) return
+
+      const wantPopover =
+        isFootnoteDefinitionId(footnoteLink.targetId) &&
+        (options.persistentPopover === true || event.shiftKey)
+      if (wantPopover) {
+        togglePopover(footnoteLink.link, footnoteLink.targetId, target)
+        return
+      }
+      if (revealHiddenFootnoteTarget(node, target)) revealFootnoteTarget(target)
+    },
+    { signal: controller.signal }
+  )
+
+  node.ownerDocument?.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape" || openPopovers.size === 0) return
+      for (const targetId of popoverState.openIds()) {
+        closePopover(targetId)
+      }
     },
     { signal: controller.signal }
   )
@@ -129,6 +291,9 @@ export function wikidotFootnotes(node: HTMLElement) {
 
   return {
     destroy() {
+      for (const popover of openPopovers.values()) popover.remove()
+      openPopovers.clear()
+      popoverState.closeAll()
       observer.disconnect()
       controller.abort()
     }

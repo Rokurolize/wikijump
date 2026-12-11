@@ -46,7 +46,7 @@ use super::{
     render_page_query_uses_single_scan, resolve_list_pages_first_image,
     seal_zero_row_list_pages_wrapper, seed_random_list_pages_order,
     select_list_pages_matched_rows, should_render_current_page_list_pages_row,
-    wikidot_content_section,
+    wikidot_content_section, wikidot_content_section_by_selector,
 };
 use crate::hash::k12_hash;
 use crate::services::blueprint::BlueprintPageService;
@@ -190,6 +190,7 @@ impl RenderService {
             link_to,
             unsupported_score_filter: _,
             unsupported_count_pages_filter: _,
+            sites,
         } = arguments;
         any_tags.extend(default_tags);
         let current_visible_tags = page_info
@@ -432,6 +433,39 @@ impl RenderService {
             author_resolution_cache,
         )
         .await?;
+        let mut resolved_cross_site_ids: Vec<i64> = Vec::new();
+        if !sites.is_empty() {
+            const MAX_CROSS_SITE_TARGETS: usize = 16;
+            for site_slug in sites.iter().take(MAX_CROSS_SITE_TARGETS) {
+                let target_id = if site_slug.as_ref() == "." {
+                    Some(current_site_id)
+                } else {
+                    SiteService::get(
+                        ctx,
+                        Reference::Slug(Cow::Borrowed(site_slug.as_ref())),
+                    )
+                    .await
+                    .ok()
+                    .map(|site| site.site_id)
+                };
+                if let Some(site_id) = target_id
+                    && !resolved_cross_site_ids.contains(&site_id)
+                {
+                    resolved_cross_site_ids.push(site_id);
+                }
+            }
+        }
+        let cross_site_empty = !sites.is_empty() && resolved_cross_site_ids.is_empty();
+        let single_queried_site_id = if resolved_cross_site_ids.len() == 1 {
+            Some(resolved_cross_site_ids[0])
+        } else {
+            None
+        };
+        let multi_site_ids = if resolved_cross_site_ids.len() > 1 {
+            Some(resolved_cross_site_ids)
+        } else {
+            None
+        };
         let mut query_fields = template.fields();
         query_fields.tags = true;
         query_fields.slug |= wants_first_image;
@@ -439,7 +473,7 @@ impl RenderService {
         let query = PageQuery {
             current_page_id,
             current_site_id,
-            queried_site_id: None,
+            queried_site_id: single_queried_site_id,
             page_type,
             categories: CategoriesSelector {
                 included_categories,
@@ -547,8 +581,30 @@ impl RenderService {
             || current_page_excluded_by_author
             || (same_visible_tags && current_visible_tags.is_empty())
             || link_to_has_no_viewable_targets
+            || cross_site_empty
         {
             FoundPages { pages: Vec::new() }
+        } else if let Some(ref target_site_ids) = multi_site_ids {
+            let mut merged_rows = Vec::new();
+            for &target_site_id in target_site_ids {
+                let mut site_query = query.clone();
+                site_query.queried_site_id = Some(target_site_id);
+                let found = RenderRuntime::for_viewer(ctx, viewer_user_id)
+                    .find_viewable_list_pages_rows(
+                        site_query,
+                        scan_target_usize,
+                        permission_cache,
+                        Some(score_filter_cache),
+                    )
+                    .await?;
+                merged_rows.extend(found.pages.pages);
+            }
+            row_scan_exhausted = merged_rows.len() < scan_target_usize;
+            crate::services::page_query::merge_cross_site_found_pages(
+                merged_rows,
+                order.as_ref(),
+                scan_target_usize,
+            )
         } else if current_page_only
             && should_render_current_page_list_pages_row(current_page_only, limit, offset)
         {
@@ -1526,13 +1582,14 @@ impl RenderService {
                     (page_wikitext.as_deref(), selected_page_info.as_ref())
             {
                 for section in &content_block_sections {
-                    let section_source = wikidot_content_section(wikitext, *section);
+                    let section_source =
+                        wikidot_content_section_by_selector(wikitext, section.as_ref());
                     let current_category_id = page.page_category_id.unwrap_or(0);
                     let max_include_expansions = include_budget.remaining;
                     let section_key = ListPagesContentSectionKey {
                         page_id: page.page_id,
                         page_revision_id: page.page_revision_id,
-                        section: *section,
+                        section: section.clone(),
                         section_source_hash: k12_hash(section_source.as_bytes()),
                         selected_page_hash: k12_hash(
                             format!("{selected_page_info:?}").as_bytes(),
@@ -1619,7 +1676,7 @@ impl RenderService {
                     include_budget.consume(expanded_include_count);
                     included_pages.extend(section_included_pages);
                     rendered_page_styles.append(&mut styles);
-                    page_block_content.insert(*section, body);
+                    page_block_content.insert(section.clone(), body);
                 }
             }
             let stop_after_row = summary_nested_list_pages_suppressed

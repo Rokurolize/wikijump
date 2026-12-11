@@ -38,7 +38,9 @@ use super::super::service::{
     has_include_opening_candidate, native_numbered_list_content,
 };
 use super::super::url_arguments::UrlArguments;
-use super::content_sections::wikidot_content_section;
+use super::content_sections::{
+    wikidot_content_section, wikidot_content_section_by_selector,
+};
 use super::current_data_form::{
     current_data_form_list_pages_head, load_current_page_data_form_context,
 };

@@ -777,6 +777,21 @@ fn wikidot_compatibility_fallback_renders_tabs_size_and_page_images() {
 }
 
 #[test]
+fn wikidot_compatibility_fallback_renders_empty_tabview() {
+    let html = RenderService::render_wikidot_compatibility_fallback_with_code_blocks(
+        "[[tabview]]\n[[/tabview]]\n",
+    );
+    assert!(html.contains(r#"<div class="yui-navset wikidot-compat-tabview">"#));
+    assert!(
+        html.contains(
+            r#"<ul class="yui-nav"></ul><div class="yui-content"></div></div>"#
+        )
+    );
+    assert!(!html.contains("[[tabview]]"));
+    assert!(!html.contains("[[/tabview]]"));
+}
+
+#[test]
 fn wikidot_compatibility_fallback_renders_raw_space_markers_as_spacers() {
     let html = RenderService::render_wikidot_compatibility_fallback_with_code_blocks(
         "before\n@@ @@\nafter\ninline @@ @@ stays\n",

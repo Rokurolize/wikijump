@@ -1925,6 +1925,67 @@ fn generated_list_pages_date_is_registered_before_authored_marker_neutralization
 }
 
 #[test]
+fn list_pages_date_modifier_u_renders_unix_timestamp() {
+    let created_at = time::OffsetDateTime::from_unix_timestamp(1_782_003_564)
+        .expect("fixture timestamp should be valid");
+    assert_eq!(
+        super::super::format_wikidot_list_pages_date(created_at, "%u"),
+        "1782003564"
+    );
+    let generated = format_list_pages_created_at(Some(created_at), Some("%u"), true);
+    assert!(generated.contains("time_1782003564"), "{generated}");
+    assert!(generated.contains("format_%25u"), "{generated}");
+    assert!(generated.contains(">1782003564</span>"), "{generated}");
+}
+
+#[test]
+fn list_pages_parses_cross_site_selector_and_merges_rows() {
+    use crate::services::page_query::{
+        FoundPageRow, OrderBySelector, OrderProperty, merge_cross_site_found_pages,
+    };
+    use crate::services::render::list_pages::substitution::parse_list_pages_arguments;
+
+    let args =
+        parse_list_pages_arguments(r#"sites="scp-wiki scp-jp" category="_default""#)
+            .expect("cross-site ListPages arguments should parse");
+    assert_eq!(args.sites.len(), 2);
+    assert_eq!(args.sites[0].as_ref(), "scp-wiki");
+    assert_eq!(args.sites[1].as_ref(), "scp-jp");
+
+    let row = |site_id: i64, page_id: i64, title: &str| FoundPageRow {
+        page_id,
+        site_id,
+        title: Some(title.to_owned()),
+        alt_title: None,
+        slug: Some(title.to_ascii_lowercase()),
+        page_category_id: None,
+        page_revision_id: None,
+        tags: None,
+        preview: None,
+        override_title: None,
+        override_description: None,
+        created_at: None,
+        created_by: None,
+        updated_at: None,
+        updated_by: None,
+        score: None,
+        revision_count: None,
+    };
+
+    let merged = merge_cross_site_found_pages(
+        vec![row(2, 20, "Beta"), row(1, 10, "Alpha"), row(3, 30, "Gamma")],
+        Some(&OrderBySelector {
+            property: OrderProperty::Title,
+            ascending: true,
+        }),
+        2,
+    );
+    assert_eq!(merged.pages.len(), 2);
+    assert_eq!(merged.pages[0].title.as_deref(), Some("Alpha"));
+    assert_eq!(merged.pages[1].title.as_deref(), Some("Beta"));
+}
+
+#[test]
 fn generated_list_pages_user_is_registered_without_internal_marker() {
     let generated = r#"<span class="printuser avatarhover" data-wikijump-compat-listpages-user="1"><a href="http://www.wikidot.com/user:info/example">example</a></span>"#;
     let mut fragments = CompatHtmlFragments::new("");

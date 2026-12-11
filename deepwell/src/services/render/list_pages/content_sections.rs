@@ -7,10 +7,54 @@ use super::super::include_attachment_owners::{
 #[cfg(test)]
 use super::super::literal_regions::LiteralRegionIndex;
 
-fn is_wikidot_content_separator_line(line: &str) -> bool {
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(in crate::services::render) enum ContentSectionSelector {
+    Index(usize),
+    Named(String),
+}
+
+impl ContentSectionSelector {
+    pub(in crate::services::render) fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+            return trimmed.parse::<usize>().ok().map(Self::Index);
+        }
+        if trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        {
+            return Some(Self::Named(trimmed.to_ascii_lowercase()));
+        }
+        None
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ContentSeparatorKind<'a> {
+    Unnamed,
+    Named(&'a str),
+}
+
+fn parse_wikidot_content_separator_line(line: &str) -> Option<ContentSeparatorKind<'_>> {
     let line = line.strip_suffix('\n').unwrap_or(line);
     let line = line.strip_suffix('\r').unwrap_or(line);
-    line.len() >= 4 && line.bytes().all(|character| character == b'=')
+    if line.len() >= 4 && line.bytes().all(|character| character == b'=') {
+        return Some(ContentSeparatorKind::Unnamed);
+    }
+    let eq_count = line.bytes().take_while(|byte| *byte == b'=').count();
+    if matches!(eq_count, 4 | 5) {
+        let rest = &line[eq_count..];
+        if rest.starts_with([' ', '\t']) {
+            let name = rest.trim();
+            if !name.is_empty() {
+                return Some(ContentSeparatorKind::Named(name));
+            }
+        }
+    }
+    None
 }
 
 fn wikidot_content_section_range(wikitext: &str, section: usize) -> Option<Range<usize>> {
@@ -23,7 +67,7 @@ fn wikidot_content_section_range(wikitext: &str, section: usize) -> Option<Range
     let mut line_start = 0usize;
     for line in wikitext.split_inclusive('\n') {
         let line_end = line_start + line.len();
-        if is_wikidot_content_separator_line(line) {
+        if parse_wikidot_content_separator_line(line).is_some() {
             if current_section == section {
                 return Some(section_start..line_start);
             }
@@ -36,16 +80,54 @@ fn wikidot_content_section_range(wikitext: &str, section: usize) -> Option<Range
     (current_section == section).then_some(section_start..wikitext.len())
 }
 
+fn wikidot_named_content_section_range(
+    wikitext: &str,
+    target_name: &str,
+) -> Option<Range<usize>> {
+    let mut active_start: Option<usize> = None;
+    let mut line_start = 0usize;
+    for line in wikitext.split_inclusive('\n') {
+        let line_end = line_start + line.len();
+        if let Some(kind) = parse_wikidot_content_separator_line(line) {
+            if let Some(start) = active_start {
+                return Some(start..line_start);
+            }
+            if let ContentSeparatorKind::Named(name) = kind
+                && name.eq_ignore_ascii_case(target_name)
+            {
+                active_start = Some(line_end);
+            }
+        }
+        line_start = line_end;
+    }
+    active_start.map(|start| start..wikitext.len())
+}
+
+pub(in crate::services::render) fn wikidot_content_section_by_selector(
+    wikitext: &str,
+    selector: Option<&ContentSectionSelector>,
+) -> String {
+    match selector {
+        None => wikitext.to_owned(),
+        Some(ContentSectionSelector::Index(section)) => {
+            wikidot_content_section_range(wikitext, *section)
+                .map(|range| wikitext[range].trim_matches('\n').to_owned())
+                .unwrap_or_default()
+        }
+        Some(ContentSectionSelector::Named(name)) => {
+            wikidot_named_content_section_range(wikitext, name)
+                .map(|range| wikitext[range].trim_matches('\n').to_owned())
+                .unwrap_or_default()
+        }
+    }
+}
+
 pub(in crate::services::render) fn wikidot_content_section(
     wikitext: &str,
     section: Option<usize>,
 ) -> String {
-    let Some(section) = section else {
-        return wikitext.to_owned();
-    };
-    wikidot_content_section_range(wikitext, section)
-        .map(|range| wikitext[range].trim_matches('\n').to_owned())
-        .unwrap_or_default()
+    let selector = section.map(ContentSectionSelector::Index);
+    wikidot_content_section_by_selector(wikitext, selector.as_ref())
 }
 
 #[cfg(test)]
@@ -201,5 +283,36 @@ mod tests {
             isolate_wikidot_content_section(source, 2).as_deref(),
             Some("[[include component:cell]]\r\n"),
         );
+    }
+
+    #[test]
+    fn extracts_named_sections_case_insensitively() {
+        let source =
+            "prelude\n==== intro\nHello intro\n===== license\nCC BY-SA\n====\ntrailer\n";
+        assert_eq!(
+            wikidot_content_section_by_selector(
+                source,
+                ContentSectionSelector::parse("intro").as_ref(),
+            ),
+            "Hello intro"
+        );
+        assert_eq!(
+            wikidot_content_section_by_selector(
+                source,
+                ContentSectionSelector::parse("LICENSE").as_ref(),
+            ),
+            "CC BY-SA"
+        );
+        assert_eq!(
+            wikidot_content_section_by_selector(
+                source,
+                ContentSectionSelector::parse("missing").as_ref(),
+            ),
+            ""
+        );
+        assert_eq!(wikidot_content_section(source, Some(1)), "prelude");
+        assert_eq!(wikidot_content_section(source, Some(2)), "Hello intro");
+        assert_eq!(wikidot_content_section(source, Some(3)), "CC BY-SA");
+        assert_eq!(wikidot_content_section(source, Some(4)), "trailer");
     }
 }

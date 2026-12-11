@@ -1017,6 +1017,33 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     // Role preview (#2948)
     register!("role_preview_list_targets", role_preview_list_targets);
 
+    // Site aliases
+    register!("site_alias_create", site_alias_create);
+    register!("site_alias_delete", site_alias_delete);
+    register!("site_alias_list", site_alias_list);
+    register!("site_alias_resolve", site_alias_resolve);
+
+    // Category policies and metadata-only templates
+    register!("category_policy_get", category_policy_get);
+    register!("category_policy_list", category_policy_list);
+    register!("category_policy_upsert", category_policy_upsert);
+    register!(
+        "category_policy_check_creation",
+        category_policy_check_creation
+    );
+
+    // Collaborative pages
+    register!("collaborative_page_configure", collaborative_page_configure);
+    register!(
+        "collaborative_page_get_config",
+        collaborative_page_get_config
+    );
+    register!("collaborative_entry_add", collaborative_entry_add);
+    register!("collaborative_entry_edit", collaborative_entry_edit);
+    register!("collaborative_entry_remove", collaborative_entry_remove);
+    register!("collaborative_entry_moderate", collaborative_entry_moderate);
+    register!("collaborative_entry_list", collaborative_entry_list);
+
     // Moderation review
     register!("moderation_review_list", moderation_review_list);
     register!("moderation_review_get", moderation_review_get);

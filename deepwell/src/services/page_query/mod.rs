@@ -37,8 +37,8 @@ pub use self::list_pages_diagnostics::{
     ListPagesRenderDiagnosticsInput, list_pages_render_diagnostics,
 };
 pub use self::select::{SelectedFields, SelectedPage, SelectedPages};
-pub use self::service::PageQueryService;
 pub(crate) use self::service::{PageQueryScoreFilterCache, PageQueryScoreFilterSession};
+pub use self::service::{PageQueryService, merge_cross_site_found_pages};
 pub(crate) use self::structs::MAX_PAGE_QUERY_SCORE_SELECTORS;
 pub(crate) use self::structs::wikidot_author_name_sql;
 pub use self::structs::{

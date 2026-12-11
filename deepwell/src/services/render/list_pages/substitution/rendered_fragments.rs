@@ -243,8 +243,8 @@ fn collect_html_body_ranges(
                 .strip_prefix("content{")
                 .and_then(|value| value.strip_suffix('}'))
                 .is_some_and(|section| {
-                    !section.is_empty()
-                        && section.bytes().all(|byte| byte.is_ascii_digit())
+                    super::super::content_sections::ContentSectionSelector::parse(section)
+                        .is_some()
                 })
     }
 

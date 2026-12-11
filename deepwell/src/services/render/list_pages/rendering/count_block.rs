@@ -96,6 +96,7 @@ impl RenderService {
             rss_limit: _,
             rss_only: _,
             rss_path: _,
+            sites: _,
         } = arguments;
         if unsupported_count_pages_filter
             || count_pages_explicit_limit.is_some_and(|limit| {

@@ -150,7 +150,8 @@ impl ListPagesVariable {
             Self::FormData => argument.is_some() && length.is_none() && format.is_none(),
             Self::Content => {
                 argument.is_none_or(|value| {
-                    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+                    super::content_sections::ContentSectionSelector::parse(value)
+                        .is_some()
                 }) && length.is_none()
                     && format.is_none()
             }

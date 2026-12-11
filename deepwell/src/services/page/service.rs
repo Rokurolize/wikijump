@@ -3741,6 +3741,12 @@ WHERE page.site_id = $1
         }
         let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
         if !site.restrict_new_category_creation {
+            crate::services::CategoryPolicyService::check_creation_allowed(
+                ctx,
+                site_id,
+                category_slug,
+            )
+            .await?;
             return Ok(());
         }
         let actor_is_moderator = user_id == crate::constants::ADMIN_USER_ID
@@ -3756,7 +3762,16 @@ WHERE page.site_id = $1
             category_exists,
             category_slug,
             actor_is_moderator,
-        )
+        )?;
+        if !actor_is_moderator {
+            crate::services::CategoryPolicyService::check_creation_allowed(
+                ctx,
+                site_id,
+                category_slug,
+            )
+            .await?;
+        }
+        Ok(())
     }
 }
 

@@ -136,7 +136,7 @@ use super::include_mode::{IncludeMode, protect_messy_includes, restore_messy_inc
 use super::include_resolution::{
     PreparedIncluder, align_include_directive_ranges, collect_include_display_pages,
     collect_missing_include_replacements, expand_malformed_include_targets,
-    wikidot_no_such_include_replacement,
+    extract_include_section_selectors, wikidot_no_such_include_replacement,
 };
 use super::include_variable_iftags::resolve_unbound_include_variable_iftags;
 #[cfg(test)]
@@ -3881,6 +3881,8 @@ impl RenderService {
                 });
             }
 
+            let (mut wikitext, include_section_selectors) =
+                extract_include_section_selectors(wikitext);
             let mut include_display_pages = collect_include_display_pages(&wikitext);
             let mut includes = Vec::new();
             ftml::include(
@@ -4027,6 +4029,12 @@ impl RenderService {
                     nested_include_counts.push(0);
                     continue;
                 };
+                if let Some(Some(selector)) = include_section_selectors.get(index) {
+                    source.wikitext = super::list_pages::content_sections::wikidot_content_section_by_selector(
+                        &source.wikitext,
+                        Some(selector),
+                    );
+                }
 
                 let expansion_key = Self::include_expansion_key(
                     &include,
@@ -4524,6 +4532,9 @@ pub(super) fn format_wikidot_list_pages_date(
                 created_at.hour(),
                 created_at.minute(),
             )),
+            Some('u') => {
+                output.push_str(&created_at.unix_timestamp().to_string());
+            }
             Some('%') => output.push('%'),
             Some(other) => {
                 output.push('%');
