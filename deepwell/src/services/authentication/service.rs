@@ -254,6 +254,7 @@ impl AuthenticationService {
                 Condition::all()
                     .add(user::Column::UserType.eq(UserType::Regular))
                     .add(user::Column::DeletedAt.is_null())
+                    .add(user::Column::PlatformBannedAt.is_null())
                     .add(
                         Condition::any()
                             .add(user::Column::Name.eq(name_or_email))

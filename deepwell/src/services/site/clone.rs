@@ -120,6 +120,13 @@ impl CloneMaps {
         self.get(&self.pages, id, "page")
     }
 
+    /// Resolves a `page_connection.to_page_id` target during site cloning.
+    /// Same-site targets are remapped to their cloned page ID, while cross-site
+    /// targets (pages on other sites) are preserved as-is.
+    fn connection_target_page(&self, to_page_id: i64) -> i64 {
+        self.pages.get(&to_page_id).copied().unwrap_or(to_page_id)
+    }
+
     fn revision(&self, id: i64) -> Result<i64> {
         self.get(&self.revisions, id, "revision")
     }
@@ -684,7 +691,7 @@ impl SiteCloneService {
             let to_page_id = connection.to_page_id;
             let mut active: page_connection::ActiveModel = connection.into();
             active.from_page_id = Set(maps.page(from_page_id)?);
-            active.to_page_id = Set(maps.page(to_page_id)?);
+            active.to_page_id = Set(maps.connection_target_page(to_page_id));
             active.insert(txn).await.or_raise(make_error)?;
         }
 
@@ -1357,5 +1364,17 @@ mod tests {
         assert_eq!(active.slug, Set("cloned-wiki".to_string()));
         assert_eq!(active.preferred_domain, Set(None));
         assert_eq!(active.master_admin_user_id, Set(Some(777)));
+    }
+
+    #[test]
+    fn connection_target_page_remaps_same_site_and_preserves_cross_site_targets() {
+        let mut maps = CloneMaps::default();
+        maps.pages.insert(101, 501);
+        maps.pages.insert(102, 502);
+
+        assert_eq!(maps.connection_target_page(101), 501);
+        assert_eq!(maps.connection_target_page(102), 502);
+        // Cross-site target page ID is not in source site's page map and must be preserved.
+        assert_eq!(maps.connection_target_page(9999), 9999);
     }
 }

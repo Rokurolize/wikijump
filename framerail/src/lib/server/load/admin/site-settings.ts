@@ -227,17 +227,7 @@ export async function siteIconsAction({
     )
     return { form, res }
   } catch (error) {
-    const details = error as {
-      message?: string
-      code?: string
-      data?: Record<string, unknown>
-    }
-    return fail(500, {
-      form,
-      message: details.message,
-      code: details.code,
-      data: details.data
-    })
+    return failForActionError(error, { form })
   }
 }
 
