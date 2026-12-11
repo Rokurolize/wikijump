@@ -803,7 +803,7 @@
 
   .editor-source-length {
     align-self: center;
-    margin-left: 0.25em;
+    margin-inline-start: 0.25em;
     font-size: 0.875em;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;

@@ -22,6 +22,13 @@ The default integration branch on `Rokurolize/wikijump` is `develop`. The reposi
 
 Pinned toolchains: Rust `nightly` (`rust-toolchain.toml`, edition `2024`, MSRV `1.95.0`), Node `26.15.0`, and `pnpm` `12.28.0` (`framerail/package.json`). There is no PHP runtime in this repository; `framerail/src/routes/(app)/ajax-module-connector.php` and `xml-rpc-api.php` are SvelteKit TypeScript route directories emulating Wikidot endpoints. Run `scripts/preflight.sh` (or `scripts/preflight.sh --final` for full validation) from a login shell or environment with `$HOME/.cargo/bin` on `PATH`.
 
+## Documentation and developer tooling
+
+- **Developer documentation portal**: Interactive SvelteKit documentation site at `framerail/src/routes/(native)/[x+2d]/docs/+page.svelte` (backed by `framerail/src/lib/docs/developer-docs.ts`) covering architecture, OpenAPI 3.1.0 RPC schemas, Svelte components, TypeScript TSDoc standards, Rust services, Data Forms Revitalization, and the MediaWiki Wikitext Rosetta Guide (`framerail/src/lib/docs/mediawiki-rosetta.ts`).
+- **DEEPWELL backend services**: Site-wide source search (`deepwell/src/services/wikigrep/`), operational-transformation collaborative editing (`deepwell/src/services/collaborative_edit/`), revitalized Data Forms (`deepwell/src/services/data_form/revitalized.rs`), OpenAPI 3.1.0 conversion and JSON Schema verification (`deepwell/src/services/openapi/`), and the one-time offline Wikidot administrative bridge (`deepwell/src/services/import/admin_bridge.rs` and `deepwell/importer/wikidot_admin_bridge.py`).
+- **Framerail editor and i18n**: CodeMirror 6 Sheaf editor state persistence (`framerail/src/lib/editor/state.ts`), settings menu (`framerail/src/lib/component/SheafSettingsMenu.svelte`), RTL test locale (`locales/test-locales/sheaf/ar-x-rtl.ftl` and `framerail/src/lib/editor/rtl-locale.ts`), and TSDoc conformance enforcement (`framerail/tsdoc.json` and `pnpm --dir framerail lint:tsdoc`).
+- **Core reference guides**: [Glossary](docs/glossary.md), [Contributing](docs/contributing.md), [FTML Boundary](docs/ftml-boundary.md), [DOM Compatibility](docs/dom-compatibility.md), [Limits](docs/limits.md), [Modules](docs/modules.md), [Relations](docs/relations.md), [Site Backup Format](docs/site-backup-format.md), and [Audit Log](docs/audit-log.md).
+
 ## License
 
 Wikijump is available under the [GNU Affero General Public License 3.0](https://www.gnu.org/licenses/agpl-3.0.en.html) (AGPL 3.0).

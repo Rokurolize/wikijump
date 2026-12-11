@@ -14,6 +14,8 @@ Fork changes are merged with a normal two-parent PR merge into this fork's `deve
 
 Review-bot comments on fork PRs are handled as described in [review-comment-workflow.md](agents/review-comment-workflow.md).
 
+TypeScript documentation comments in `framerail/` follow the TSDoc standard configured in `framerail/tsdoc.json` and checked via `pnpm --dir framerail lint:tsdoc` and ESLint's `tsdoc/syntax` rule. Editor and UI layout styles should use CSS logical properties (`margin-inline-start`, `padding-inline-end`, `border-inline-end`) verified against the `ar-x-rtl` RTL test locale.
+
 ## Upstream: scpwiki/wikijump
 
 The rules in this section apply to contributions to the upstream project, not to this fork.

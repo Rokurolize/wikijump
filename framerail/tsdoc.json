@@ -1,0 +1,35 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/tsdoc/v0/tsdoc.schema.json",
+  "noStandardTags": false,
+  "tagDefinitions": [
+    {
+      "tagName": "@svelte",
+      "syntaxKind": "modifier"
+    },
+    {
+      "tagName": "@wikidot",
+      "syntaxKind": "block"
+    }
+  ],
+  "supportForTags": {
+    "@param": true,
+    "@returns": true,
+    "@remarks": true,
+    "@example": true,
+    "@deprecated": true,
+    "@throws": true,
+    "@defaultValue": true,
+    "@internal": true,
+    "@public": true,
+    "@beta": true,
+    "@alpha": true,
+    "@readonly": true,
+    "@override": true,
+    "@sealed": true,
+    "@virtual": true,
+    "@typeParam": true,
+    "@see": true,
+    "@svelte": true,
+    "@wikidot": true
+  }
+}

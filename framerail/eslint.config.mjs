@@ -3,6 +3,7 @@ import svelte from "eslint-plugin-svelte"
 import globals from "globals"
 import parser from "svelte-eslint-parser"
 import ts from "typescript-eslint"
+import { tsdocPlugin } from "../scripts/tsdoc-lint.mjs"
 
 import { defineConfig, globalIgnores } from "eslint/config"
 
@@ -46,6 +47,15 @@ export default defineConfig(
     }
   },
   ts.configs.recommended,
+  {
+    files: ["**/*.ts"],
+    plugins: {
+      tsdoc: tsdocPlugin
+    },
+    rules: {
+      "tsdoc/syntax": "warn"
+    }
+  },
   {
     rules: {
       // these rules are deprecated and replaced by @stylistic/eslint-plugin.
