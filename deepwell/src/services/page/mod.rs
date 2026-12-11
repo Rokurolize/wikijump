@@ -23,9 +23,11 @@ mod service;
 mod structs;
 
 pub use self::policy::{
-    check_new_category_creation_allowed, deletion_message_recipients,
-    format_deletion_message_subject, format_deletion_message_wikitext,
-    should_show_deletion_message, validate_deletion_message,
+    HttpAssetKind, HttpAssetReference, check_new_category_creation_allowed,
+    check_no_insecure_http_assets, deletion_message_recipients,
+    find_insecure_http_asset_urls, format_deletion_message_subject,
+    format_deletion_message_wikitext, should_show_deletion_message,
+    validate_deletion_message,
 };
 pub use self::service::PageService;
 pub(in crate::services) use self::service::foreign_snapshot_exclusion_sql;

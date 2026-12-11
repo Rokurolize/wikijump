@@ -26,12 +26,15 @@ use crate::models::session::Model as SessionModel;
 use crate::models::site::Model as SiteModel;
 use crate::models::user::Model as WikijumpUserModel;
 use crate::services::DataFormEditor;
+use crate::services::component_deprecation::ComponentDeprecationNotice;
 use crate::services::content_warning::ContentWarningPageMatches;
 use crate::services::membership::MembershipBrowserAction;
 use crate::services::page_lock::PageLockStatus;
 use crate::services::page_meta_tag::PageMetaTag;
 use crate::services::relation::PageAttribution;
-use crate::services::render::{LegacyBrowserAction, RateBrowserActionRegistry};
+use crate::services::render::{
+    ArticleLengthEstimate, LegacyBrowserAction, RateBrowserActionRegistry,
+};
 use crate::services::settings::{
     PageDiscussionSettings, PageRatingSettings, ThemeSetting,
 };
@@ -64,6 +67,20 @@ pub struct GetPageRedirectStatus<'a> {
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageRedirectStatusOutput {
     pub effective: bool,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetPagePreviewView<'a> {
+    pub site_id: i64,
+    pub page: Reference<'a>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct PagePreviewHtmlOutput {
+    pub slug: String,
+    pub title: String,
+    pub preview_html: String,
+    pub has_explicit_preview: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -140,6 +157,10 @@ pub enum GetPageViewOutput {
         membership_actions: Vec<MembershipBrowserAction>,
         #[serde(default)]
         content_warning_matches: ContentWarningPageMatches,
+        #[serde(default)]
+        reading_time: Option<ArticleLengthEstimate>,
+        #[serde(default)]
+        component_deprecations: Vec<ComponentDeprecationNotice>,
         #[serde(default)]
         page_lock_status: Option<PageLockStatus>,
         #[serde(default = "default_true")]

@@ -11,6 +11,7 @@ import {
 
 const SECURITY_HEADERS = {
   "cross-origin-opener-policy": "same-origin",
+  "cross-origin-embedder-policy": "credentialless",
   "permissions-policy": [
     "accelerometer=()",
     "autoplay=()",

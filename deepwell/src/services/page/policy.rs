@@ -19,6 +19,144 @@
  */
 
 use crate::error::prelude::{Error, ErrorType, Result};
+use regex::Regex;
+use std::sync::LazyLock;
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HttpAssetKind {
+    Image,
+    Media,
+    Style,
+    Iframe,
+    Embed,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct HttpAssetReference {
+    pub url: String,
+    pub kind: HttpAssetKind,
+    pub line: usize,
+}
+
+static WIKITEXT_HTTP_IMAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\[\[(?:[=<>f]|f<|f>)*image\s+(http://[^\s\]|"']+)"#)
+        .expect("wikitext http image regex")
+});
+
+static WIKITEXT_HTTP_IFRAME_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\[\[(?:iframe|embedvideo|embedaudio)\s+(http://[^\s\]|"']+)"#)
+        .expect("wikitext http iframe regex")
+});
+
+static CSS_HTTP_URL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)(?:@import\s+(?:url\()?["']?|url\(["']?)(http://[^\s"')]+)"#)
+        .expect("css http url regex")
+});
+
+static HTML_HTTP_ASSET_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)<(img|iframe|video|audio|source|link|script|embed|object)\b[^>]*?\b(?:src|href)\s*=\s*["']?(http://[^\s"'>]+)"#,
+    )
+    .expect("html http asset regex")
+});
+
+fn is_local_dev_http_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http://localhost")
+        || lower.starts_with("http://127.0.0.1")
+        || lower.starts_with("http://[::1]")
+}
+
+pub fn find_insecure_http_asset_urls(wikitext: &str) -> Vec<HttpAssetReference> {
+    let mut refs = Vec::new();
+    let mut in_code_block = false;
+
+    for (idx, line) in wikitext.lines().enumerate() {
+        let line_no = idx + 1;
+        let trimmed_lower = line.trim().to_ascii_lowercase();
+        if trimmed_lower.starts_with("[[code") {
+            in_code_block = true;
+            continue;
+        }
+        if trimmed_lower.starts_with("[[/code") {
+            in_code_block = false;
+            continue;
+        }
+        if in_code_block {
+            continue;
+        }
+
+        for caps in WIKITEXT_HTTP_IMAGE_REGEX.captures_iter(line) {
+            if let Some(m) = caps.get(1)
+                && !is_local_dev_http_url(m.as_str())
+            {
+                refs.push(HttpAssetReference {
+                    url: m.as_str().to_owned(),
+                    kind: HttpAssetKind::Image,
+                    line: line_no,
+                });
+            }
+        }
+        for caps in WIKITEXT_HTTP_IFRAME_REGEX.captures_iter(line) {
+            if let Some(m) = caps.get(1)
+                && !is_local_dev_http_url(m.as_str())
+            {
+                refs.push(HttpAssetReference {
+                    url: m.as_str().to_owned(),
+                    kind: HttpAssetKind::Iframe,
+                    line: line_no,
+                });
+            }
+        }
+        for caps in CSS_HTTP_URL_REGEX.captures_iter(line) {
+            if let Some(m) = caps.get(1)
+                && !is_local_dev_http_url(m.as_str())
+            {
+                refs.push(HttpAssetReference {
+                    url: m.as_str().to_owned(),
+                    kind: HttpAssetKind::Style,
+                    line: line_no,
+                });
+            }
+        }
+        for caps in HTML_HTTP_ASSET_REGEX.captures_iter(line) {
+            if let (Some(tag), Some(url)) = (caps.get(1), caps.get(2))
+                && !is_local_dev_http_url(url.as_str())
+            {
+                let kind = match tag.as_str().to_ascii_lowercase().as_str() {
+                    "img" => HttpAssetKind::Image,
+                    "video" | "audio" | "source" => HttpAssetKind::Media,
+                    "link" => HttpAssetKind::Style,
+                    "iframe" => HttpAssetKind::Iframe,
+                    _ => HttpAssetKind::Embed,
+                };
+                refs.push(HttpAssetReference {
+                    url: url.as_str().to_owned(),
+                    kind,
+                    line: line_no,
+                });
+            }
+        }
+    }
+
+    refs
+}
+
+pub fn check_no_insecure_http_assets(
+    wikitext: &str,
+    enforce_block: bool,
+) -> Result<Vec<HttpAssetReference>> {
+    let refs = find_insecure_http_asset_urls(wikitext);
+    if enforce_block && !refs.is_empty() {
+        let urls: Vec<String> = refs.iter().map(|r| r.url.clone()).collect();
+        bail!(Error::new(
+            format!("page contains {} insecure http:// asset URL(s)", urls.len()),
+            ErrorType::InsecureHttpAssetDisallowed { urls },
+        ));
+    }
+    Ok(refs)
+}
 
 pub fn check_new_category_creation_allowed(
     restrict_new_category_creation: bool,
@@ -202,5 +340,28 @@ mod tests {
             format_deletion_message_wikitext("Failed voting threshold.", "scp-999", 42);
         assert!(body.contains("Failed voting threshold."));
         assert!(body.contains("/scp-999?revision=42#page-source"));
+    }
+
+    #[test]
+    fn detects_and_blocks_insecure_http_assets_outside_code_blocks() {
+        let source = concat!(
+            "[[code]]\n[[image http://ignored.example/in-code.png]]\n[[/code]]\n",
+            "[[image http://example.com/pic.png]]\n",
+            "[[image https://example.com/safe.png]]\n",
+            "@import url(http://example.com/theme.css);\n",
+            "<video src=\"http://example.com/clip.mp4\"></video>\n",
+        );
+        let found = find_insecure_http_asset_urls(source);
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[0].kind, HttpAssetKind::Image);
+        assert_eq!(found[1].kind, HttpAssetKind::Style);
+        assert_eq!(found[2].kind, HttpAssetKind::Media);
+
+        let err = check_no_insecure_http_assets(source, true)
+            .expect_err("enforced check must reject http:// assets");
+        assert!(matches!(
+            err.error_type,
+            ErrorType::InsecureHttpAssetDisallowed { ref urls } if urls.len() == 3
+        ));
     }
 }

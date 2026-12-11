@@ -33,12 +33,12 @@ use super::redirect::{
 };
 use super::structs::{
     GetAdminView, GetAdminViewOutput, GetArticleViewCacheMetadataOutput,
-    GetArticleViewOutput, GetPageRedirectStatus, GetPageView, GetPageViewOutput,
-    GetPreloadView, GetPreloadViewOutput, GetUserView, GetUserViewOutput,
-    PageRedirectKind, PageRedirectStatusOutput, PageRoute, PageTemplateSummary,
-    PromotedSiteView, UserSession, UserSiteBanView, UserSiteMembershipView, Viewer,
-    ViewerLicenseKind, WikidotPageBreadcrumbView, WikidotPageSnapshotView,
-    compute_ban_duration_days, is_reserved_admin_slug,
+    GetArticleViewOutput, GetPagePreviewView, GetPageRedirectStatus, GetPageView,
+    GetPageViewOutput, GetPreloadView, GetPreloadViewOutput, GetUserView,
+    GetUserViewOutput, PagePreviewHtmlOutput, PageRedirectKind, PageRedirectStatusOutput,
+    PageRoute, PageTemplateSummary, PromotedSiteView, UserSession, UserSiteBanView,
+    UserSiteMembershipView, Viewer, ViewerLicenseKind, WikidotPageBreadcrumbView,
+    WikidotPageSnapshotView, compute_ban_duration_days, is_reserved_admin_slug,
 };
 use crate::constants::{ADMIN_USER_ID, ANONYMOUS_USER_ID};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
@@ -356,6 +356,41 @@ impl ViewService {
         let effective = wikidot_redirect_module_allowed(layout)
             && wikidot_redirect_module_active(&wikitext, &page.slug);
         Ok(PageRedirectStatusOutput { effective })
+    }
+
+    pub async fn get_page_preview(
+        ctx: &ServiceContext<'_>,
+        input: GetPagePreviewView<'_>,
+    ) -> Result<PagePreviewHtmlOutput> {
+        let page = PageService::get(ctx, input.site_id, input.page).await?;
+        let can_view = PermissionService::check_user_can_view_page(
+            ctx,
+            ctx.request().user_id,
+            &page,
+        )
+        .await?;
+        if !can_view {
+            return Err(Error::new(
+                "user does not have permission to view this page",
+                ErrorType::PermissionDenied,
+            )
+            .into());
+        }
+
+        let page_revision =
+            PageRevisionService::get_latest(ctx, input.site_id, page.page_id).await?;
+        let wikitext = TextService::get(ctx, &page_revision.wikitext_hash).await?;
+        let explicit_html =
+            crate::services::render::extract_preview_module_html(&wikitext);
+        let has_explicit_preview = explicit_html.is_some();
+        let preview_html = explicit_html.unwrap_or_default();
+
+        Ok(PagePreviewHtmlOutput {
+            slug: page.slug,
+            title: page_revision.title,
+            preview_html,
+            has_explicit_preview,
+        })
     }
 
     pub async fn article(
@@ -1848,6 +1883,50 @@ impl ViewService {
                     )
                     .await
                     .or_raise(make_error)?;
+                let reading_time = Some(
+                    crate::services::render::estimate_article_length(&compiled_body_html),
+                );
+                let viewer_user_id =
+                    user_session.as_ref().map(|session| session.user.user_id);
+                let attribution_user_ids: Vec<i64> =
+                    attributions.iter().map(|attr| attr.user_id).collect();
+                let viewer_is_site_staff = match viewer_user_id {
+                    Some(uid) => PermissionService::check_user_can(
+                        ctx,
+                        &crate::services::permission::CheckPermissionContext {
+                            user_id: Some(uid),
+                            site_id,
+                            page_reference: None,
+                        },
+                        crate::types::Permission {
+                            resource_type: crate::types::Resource::Site,
+                            resource_category: None,
+                            action: crate::types::Action::Edit,
+                        },
+                    )
+                    .await
+                    .unwrap_or(false),
+                    None => false,
+                };
+                let component_deprecations =
+                    if crate::services::component_deprecation::should_show_deprecation_notice(
+                        viewer_user_id,
+                        Some(page_revision.user_id),
+                        &attribution_user_ids,
+                        viewer_is_site_staff,
+                    ) {
+                        crate::services::ComponentDeprecationService::list_for_page(
+                            ctx,
+                            crate::services::component_deprecation::ListPageComponentDeprecationsInput {
+                                site_id,
+                                page_id: page.page_id,
+                            },
+                        )
+                        .await
+                        .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
                 GetPageViewOutput::Found {
                     options: Box::new(options),
                     page,
@@ -1863,6 +1942,8 @@ impl ViewService {
                     rate_actions,
                     membership_actions,
                     content_warning_matches,
+                    reading_time,
+                    component_deprecations,
                     page_lock_status: Some(page_lock_status),
                     can_view_source,
                     can_view_history,

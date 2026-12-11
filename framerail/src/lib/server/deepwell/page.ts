@@ -1518,3 +1518,25 @@ export async function pageScore(requestContext: RequestContext): Promise<PageSco
     requestContext
   )
 }
+
+export interface PagePreviewHtmlOutput {
+  slug: string
+  title: string
+  preview_html: string
+  has_explicit_preview: boolean
+}
+
+export async function pagePreviewHtmlView(
+  siteId: number,
+  slug: string,
+  requestContext?: RequestContext
+): Promise<PagePreviewHtmlOutput> {
+  return client.request(
+    "page_preview_view",
+    {
+      site_id: siteId,
+      page: { slug }
+    },
+    requestContext
+  )
+}

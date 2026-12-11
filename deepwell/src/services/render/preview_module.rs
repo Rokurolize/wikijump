@@ -26,6 +26,49 @@ pub(crate) struct PreviewModuleExtraction {
     pub(crate) preview: Option<String>,
 }
 
+pub fn extract_preview_module_html(wikitext: &str) -> Option<String> {
+    let literals = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
+    let modules = scan_source_modules(wikitext, &literals, &["Preview"]);
+    for module in modules {
+        let valid = module.head.trim().is_empty()
+            && (module
+                .body
+                .is_some_and(|body| !metadata_body_has_forbidden_construct(body))
+                || module.blank_body_close_end.is_some());
+        if !valid {
+            continue;
+        }
+        return module.body.and_then(render_metadata_body_rich_html);
+    }
+    None
+}
+
+pub(super) fn render_metadata_body_rich_html(body: &str) -> Option<String> {
+    let mut source = body.trim().to_owned();
+    if source.is_empty() {
+        return None;
+    }
+    ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
+    let mut settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    settings.enable_html_blocks = false;
+    settings.enable_page_syntax = false;
+    let page_info = PageInfo {
+        page: Cow::Borrowed("preview"),
+        category: None,
+        site: Cow::Borrowed("preview"),
+        title: Cow::Borrowed("Preview"),
+        alt_title: None,
+        score: ftml::data::ScoreValue::Integer(0),
+        tags: Vec::new(),
+        language: Cow::Borrowed("en"),
+    };
+    let tokens = ftml::tokenize(&source);
+    let (tree, _) = ftml::parse(&tokens, &page_info, &settings).into();
+    let html = HtmlRender.render(&tree, &page_info, &settings).body;
+    let trimmed = html.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
 pub(crate) fn extract_preview_module_metadata(wikitext: &str) -> PreviewModuleExtraction {
     let literals = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
     let modules = scan_source_modules(wikitext, &literals, &["Preview"]);
@@ -168,5 +211,23 @@ mod tests {
 
         assert_eq!(extraction.wikitext, "\nmiddle\n");
         assert_eq!(extraction.preview, None);
+    }
+
+    #[test]
+    fn preview_module_html_renders_rich_text_without_modules() {
+        let html = super::extract_preview_module_html(
+            "[[module Preview]]\nA **bold** and //italic// summary.\n[[/module]]\nBody text.",
+        )
+        .expect("rich html preview");
+        assert!(html.contains("<strong>bold</strong>"));
+        assert!(html.contains("<em>italic</em>"));
+        assert!(!html.contains("Body text."));
+
+        assert!(
+            super::extract_preview_module_html(
+                "[[module Preview]]\n[[module Rate]]\n[[/module]]"
+            )
+            .is_none()
+        );
     }
 }

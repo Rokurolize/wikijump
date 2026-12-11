@@ -109,19 +109,16 @@
         {/if}
       </div>
       <div class="button-bar modal-footer">
-        <!-- svelte-ignore a11y_invalid_attribute -->
-        <a
+        <button
           class="btn btn-default button button-close-message"
-          href="javascript:;"
           onclick={containerExitPrompt}
           onkeydown={escKeydown}
-          role="button"
-          tabindex="0"
+          type="button"
         >
           {errorPopupState.current.closeLabel ??
             page.data?.internationalization?.close ??
             page.error?.internationalization?.close}
-        </a>
+        </button>
       </div>
     </div>
   </div>

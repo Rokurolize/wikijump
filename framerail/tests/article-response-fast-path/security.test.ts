@@ -110,6 +110,7 @@ test("article response fast path replays prepared static security headers from l
       assert.deepEqual(replay.headers, [
         ["content-security-policy", csp],
         ["content-type", "text/html; charset=utf-8"],
+        ["cross-origin-embedder-policy", "credentialless"],
         ["cross-origin-opener-policy", "same-origin"],
         [
           "permissions-policy",

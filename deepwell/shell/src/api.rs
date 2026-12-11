@@ -539,6 +539,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_view", page_view);
     register!("page_backlinks_view", page_backlinks_view);
     register!("page_children_tree_view", page_children_tree_view);
+    register!("page_preview_view", page_preview_view);
     register!("page_draft_save", page_draft_save);
     register!("page_draft_get", page_draft_get);
     register!("page_draft_exists", page_draft_exists);
@@ -1057,6 +1058,22 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("read_later_remove", read_later_remove);
     register!("read_later_reorder", read_later_reorder);
     register!("read_later_move", read_later_move);
+
+    // Component deprecation notices
+    register!("component_deprecation_set", component_deprecation_set);
+    register!("component_deprecation_clear", component_deprecation_clear);
+    register!("component_deprecation_get", component_deprecation_get);
+    register!(
+        "component_deprecation_list_for_page",
+        component_deprecation_list_for_page
+    );
+
+    // Read history
+    register!("read_history_mark", read_history_mark);
+    register!("read_history_unmark", read_history_unmark);
+    register!("read_history_list", read_history_list);
+    register!("read_history_check", read_history_check);
+    register!("read_history_clear", read_history_clear);
 
     // GDPR / CCPA compliance
     register!("gdpr_export_user_data", gdpr_export_user_data);

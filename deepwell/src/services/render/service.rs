@@ -2153,6 +2153,14 @@ impl RenderService {
         if settings.enable_page_syntax && has_wikidot_iframe_syntax(&wikitext) {
             wikitext = expand_wikidot_iframe_syntax(wikitext, &mut wikidot_compat_html);
         }
+        wikitext =
+            super::svg_block::expand_svg_blocks(wikitext, &mut wikidot_compat_html);
+        wikitext =
+            super::timer_module::expand_timer_modules(wikitext, &mut wikidot_compat_html);
+        wikitext = super::reading_time::expand_reading_time_modules(
+            wikitext,
+            &mut wikidot_compat_html,
+        );
         wikitext = Self::finalize_runtime_module_residuals(
             wikitext,
             settings,
@@ -3278,6 +3286,16 @@ impl RenderService {
                 current_site.as_ref(),
                 config,
             );
+        }
+        if settings.layout == Layout::Wikijump {
+            html_output.body =
+                super::cross_origin_images::add_crossorigin_to_external_images(
+                    &html_output.body,
+                );
+            html_output.body =
+                super::semantic_buttons::replace_javascript_anchors_with_buttons(
+                    &html_output.body,
+                );
         }
 
         if let Some((trace, CorpusRenderScope::Body)) = trace {
