@@ -1003,6 +1003,8 @@ impl ViewService {
                 attributions: Vec<PageAttribution>,
                 theme_previewer_blank: bool,
                 theme_previewer_url: Option<String>,
+                compiled_stylesheet_links:
+                    Vec<crate::services::render::PageStylesheetLink>,
             },
             Missing,
             Private,
@@ -1185,6 +1187,8 @@ impl ViewService {
                         compiled_body_styles.theme_previewer_blank;
                     let theme_previewer_url =
                         compiled_body_styles.theme_previewer_url.clone();
+                    let compiled_stylesheet_links =
+                        compiled_body_styles.stylesheet_links.clone();
                     let compiled_body_styles = compiled_body_styles.styles;
                     let attributions = RelationService::get_page_attributions(
                         ctx,
@@ -1331,6 +1335,7 @@ impl ViewService {
                             attributions,
                             theme_previewer_blank,
                             theme_previewer_url,
+                            compiled_stylesheet_links,
                         },
                         wikitext,
                         output_wikitext,
@@ -1763,6 +1768,7 @@ impl ViewService {
                 attributions,
                 theme_previewer_blank,
                 theme_previewer_url,
+                compiled_stylesheet_links,
             } => {
                 let theme_previewer_no_ui = has_theme_previewer_no_ui(&wikitext);
                 let legacy_actions = LegacyActionRegistry::from_wikidot_source_bounded(
@@ -1956,6 +1962,7 @@ impl ViewService {
                     theme_previewer_no_ui,
                     theme_previewer_blank,
                     theme_previewer_url,
+                    compiled_stylesheet_links,
                     manage_site_takeover,
                     redirect_page,
                     redirect_kind,

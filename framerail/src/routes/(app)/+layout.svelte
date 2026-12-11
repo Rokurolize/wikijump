@@ -52,7 +52,10 @@
     resolveWikidotSiteTitle,
     shouldUseSandboxWikidotChrome
   } from "$lib/wikidot/wikidot-chrome"
-  import { buildGeneratedPageStylesHead } from "$lib/generated-page-styles"
+  import {
+    buildGeneratedPageStylesHead,
+    buildGeneratedStylesheetLinksHead
+  } from "$lib/generated-page-styles"
   import {
     IOS_ICON_DECLARATIONS,
     IOS_ICON_ROUTE_PREFIX,
@@ -443,6 +446,7 @@
     {#if themePreviewUrl}
       <link data-wikidot-theme-preview href={themePreviewUrl} rel="stylesheet" />
     {/if}
+    {@html buildGeneratedStylesheetLinksHead(viewData?.compiled_stylesheet_links ?? [])}
     {@html buildGeneratedPageStylesHead(viewData?.compiled_body_styles ?? [])}
   {/if}
 </svelte:head>

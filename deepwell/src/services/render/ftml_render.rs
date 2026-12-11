@@ -22,6 +22,7 @@ use super::compat::wikidot_link_protection::ProtectedWikidotWikipediaLink;
 use super::diagnostics::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, StageGuard,
 };
+use super::figure_elements::ImageCaptionBinding;
 use super::ftml_user_info::UserInfoSnapshot;
 use super::service::{
     CorpusReplayStageTimings, ProtectedWikidotCompatLink, RenderProtectionBundle,
@@ -120,6 +121,7 @@ pub(super) struct InnerPreparedRenderWikitext {
     pub(super) wikidot_compat_links: Vec<ProtectedWikidotCompatLink>,
     pub(super) wikidot_wikipedia_links: Vec<ProtectedWikidotWikipediaLink>,
     pub(super) wikidot_embed_iframes: Vec<String>,
+    pub(super) image_captions: Vec<ImageCaptionBinding>,
     pub(super) timings: CorpusReplayStageTimings,
 }
 

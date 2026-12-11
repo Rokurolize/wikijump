@@ -24,6 +24,7 @@ pub mod backend_date;
 mod backlinks;
 mod categories;
 mod child_pages;
+mod collapse_all;
 mod compat;
 pub(crate) mod compiled_styles;
 pub mod component_system;
@@ -35,6 +36,8 @@ mod cross_site_files;
 mod date_defaults;
 mod diagnostics;
 pub mod embed_settings;
+pub mod embedded_html_iframe;
+mod figure_elements;
 mod file_modules;
 mod footnote_refs;
 mod forum_comments;
@@ -94,6 +97,7 @@ pub mod reading_time;
 mod render_budget;
 pub(crate) mod render_dependency;
 mod render_options;
+pub mod render_substitutions;
 mod replay;
 mod runtime;
 mod runtime_modules;
@@ -108,6 +112,7 @@ mod site_utility_modules;
 mod sitemap;
 mod stored_body_eligibility;
 mod structs;
+pub mod stylesheet_links;
 pub mod svg_block;
 pub mod timer_module;
 pub(crate) mod transaction;
@@ -125,7 +130,7 @@ pub(crate) use self::ahead::{RenderAheadService, RenderAheadSettings};
 pub(crate) use self::authorized_page_selector::AuthorizedPageSelector;
 pub use self::component_system::{
     ComponentDefinition, ComponentParamSpec, ComponentParamType,
-    parse_component_definition,
+    parse_component_definition, render_component_definition,
 };
 pub use self::component_usage::{
     ComponentArgument, ComponentUsageInfo, extract_component_usage,
@@ -140,6 +145,9 @@ pub(crate) use self::diagnostics::{
     is_corpus_render_timing,
 };
 pub use self::embed_settings::{EmbedSourceRule, EmbedSourceSettings};
+pub use self::embedded_html_iframe::{
+    EMBEDDED_HTML_IFRAME_SANDBOX, embedded_html_iframe_id, render_embedded_html_iframe,
+};
 pub use self::forum_read_routes::{
     WikidotForumFeedItem, WikidotForumFeedKind, WikidotForumFeedOutput,
     WikidotForumFeedScope, WikidotForumModuleRequest, WikidotForumModuleResponse,
@@ -203,6 +211,10 @@ pub use self::render_dependency::{
     RenderDependencyClass, RenderDependencyClasses,
     classify_anonymous_render_dependencies, classify_render_dependencies,
 };
+pub use self::render_substitutions::{
+    RenderSubstitutionConfig, apply_render_time_substitutions,
+    apply_render_time_substitutions_with_config,
+};
 pub(crate) use self::replay::{
     RenderReplayService, RenderReplaySettings, run_worker_action,
 };
@@ -233,6 +245,7 @@ pub use self::structs::{
     RenderOutput, RenderPageOutput, WikidotListPagesFeedInput, WikidotListPagesFeedItem,
     WikidotListPagesFeedOutput,
 };
+pub use self::stylesheet_links::{PageStylesheetLink, validate_stylesheet_href};
 pub use self::url_arguments::{
     UrlArgumentPair, UrlArguments, wikitext_has_visibility_sensitive_module,
     wikitext_may_compose_visibility_sensitive_module, wikitext_reads_url_arguments,

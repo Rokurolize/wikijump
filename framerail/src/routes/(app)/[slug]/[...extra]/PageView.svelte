@@ -15,6 +15,7 @@
   import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import {
     buildGeneratedPageStylesHead,
+    buildGeneratedStylesheetLinksHead,
     getPageFontPreloadHrefs
   } from "$lib/generated-page-styles"
   import {
@@ -190,7 +191,8 @@
   let compiledBodyStylesHead = $derived(
     pageLayoutContext.current === Layout.WIKIDOT
       ? ""
-      : buildGeneratedPageStylesHead(compiledBodyStyles)
+      : buildGeneratedStylesheetLinksHead(data.compiled_stylesheet_links ?? []) +
+          buildGeneratedPageStylesHead(compiledBodyStyles)
   )
   let renderedBodyHtml = $derived(
     showRevision

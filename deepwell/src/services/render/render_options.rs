@@ -19,6 +19,7 @@
  */
 
 use super::diagnostics::{CorpusRenderScope, CorpusRenderTrace};
+use super::include_mode::IncludeMode;
 use super::list_pages::ListPagesPagerRoute;
 use super::render_budget::SharedRenderCostBudget;
 use super::runtime::SharedExpandedIncludeCache;
@@ -53,6 +54,7 @@ pub(super) struct RenderInnerOptions<'a> {
     pub(super) current_page_data_form_values: Option<BTreeMap<String, String>>,
     pub(super) inflight_include_wikitext: Option<String>,
     pub(super) max_include_expansions: usize,
+    pub(super) include_mode: IncludeMode,
     pub(super) trusted_corpus_render: bool,
     pub(super) render_cost_budget: SharedRenderCostBudget,
     pub(super) expanded_include_cache: SharedExpandedIncludeCache,
@@ -89,6 +91,7 @@ pub(super) struct RenderExpansionOptions<'a> {
     pub(super) current_page_data_form_values: Option<BTreeMap<String, String>>,
     pub(super) inflight_include_wikitext: Option<String>,
     pub(super) max_include_expansions: usize,
+    pub(super) include_mode: IncludeMode,
     pub(super) trusted_corpus_render: bool,
     pub(super) render_cost_budget: SharedRenderCostBudget,
     pub(super) expanded_include_cache: SharedExpandedIncludeCache,

@@ -1,3 +1,5 @@
+import type { PageStylesheetLink } from "$lib/generated-page-styles"
+
 import type { PageModel, PageOptions, PageRevisionModel, ThemeSetting } from "$lib/types"
 import type {
   PageMetaTagView,
@@ -33,6 +35,7 @@ declare global {
       theme_previewer_no_ui?: boolean
       theme_previewer_blank?: boolean
       theme_previewer_url?: string | null
+      compiled_stylesheet_links?: PageStylesheetLink[]
       manage_site_takeover?: boolean
       site_file_presence?: string[]
       meta_tags?: PageMetaTagView[]

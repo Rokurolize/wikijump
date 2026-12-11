@@ -174,6 +174,8 @@ pub enum GetPageViewOutput {
         #[serde(default)]
         theme_previewer_url: Option<String>,
         #[serde(default)]
+        compiled_stylesheet_links: Vec<crate::services::render::PageStylesheetLink>,
+        #[serde(default)]
         manage_site_takeover: bool,
         redirect_page: Option<String>,
         #[serde(default)]

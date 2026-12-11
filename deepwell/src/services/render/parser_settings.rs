@@ -19,15 +19,21 @@
  */
 
 use super::embed_settings::{EmbedSourceRule, EmbedSourceSettings};
+use super::include_mode::IncludeMode;
 use crate::models::site::Model as SiteModel;
 use ftml::layout::Layout;
 use ftml::settings::{WikitextMode, WikitextSettings};
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_ENABLE_LEGACY_INCLUDES: bool = true;
+const DEFAULT_REQUIRE_BLOCKQUOTE_SPACE: bool = true;
 
 const fn default_enable_legacy_includes() -> bool {
     DEFAULT_ENABLE_LEGACY_INCLUDES
+}
+
+const fn default_require_blockquote_space() -> bool {
+    DEFAULT_REQUIRE_BLOCKQUOTE_SPACE
 }
 
 /// Wikijump-side FTML parser settings bridge.
@@ -54,16 +60,41 @@ pub struct ParserBridgeSettings {
     /// Deepwell's parser bridge (WJ-866).
     #[serde(default)]
     pub embed_sources: EmbedSourceSettings,
+
+    /// Tri-state include mode setting (#3221 / WJ-885):
+    /// - `IncludeMode::All` (messy + element includes)
+    /// - `IncludeMode::ElementsOnly` (standalone element includes only)
+    /// - `IncludeMode::None` (no includes)
+    #[serde(default)]
+    pub include_mode: IncludeMode,
+
+    /// Whether `>text` without a following space is rejected as a blockquote
+    /// and rendered literally (#4645 / WJ-1094).
+    #[serde(default = "default_require_blockquote_space")]
+    pub require_blockquote_space: bool,
+
+    /// Whether typography substitutions run at render time on HTML text nodes
+    /// rather than mutating source wikitext in place (#3314 / WJ-1096).
+    #[serde(default)]
+    pub render_time_substitutions: bool,
 }
 
 impl ParserBridgeSettings {
     pub fn from_mode(mode: WikitextMode, layout: Layout) -> Self {
         let wikitext = WikitextSettings::from_mode(mode, layout);
         let enable_legacy_includes = wikitext.enable_page_syntax;
+        let include_mode = if enable_legacy_includes {
+            IncludeMode::All
+        } else {
+            IncludeMode::None
+        };
         Self {
             wikitext,
             enable_legacy_includes,
             embed_sources: EmbedSourceSettings::default(),
+            include_mode,
+            require_blockquote_space: DEFAULT_REQUIRE_BLOCKQUOTE_SPACE,
+            render_time_substitutions: layout == Layout::Wikijump,
         }
     }
 
@@ -71,15 +102,26 @@ impl ParserBridgeSettings {
         let wikitext = WikitextSettings::from_mode(mode, layout);
         let enable_legacy_includes =
             wikitext.enable_page_syntax && site.enable_legacy_includes;
+        let include_mode = if enable_legacy_includes {
+            IncludeMode::All
+        } else {
+            IncludeMode::None
+        };
         Self {
             wikitext,
             enable_legacy_includes,
             embed_sources: EmbedSourceSettings::default(),
+            include_mode,
+            require_blockquote_space: DEFAULT_REQUIRE_BLOCKQUOTE_SPACE,
+            render_time_substitutions: layout == Layout::Wikijump,
         }
     }
 
     pub fn with_legacy_includes(mut self, enabled: bool) -> Self {
         self.enable_legacy_includes = enabled;
+        if !enabled {
+            self.include_mode = IncludeMode::None;
+        }
         self
     }
 
@@ -102,18 +144,48 @@ impl ParserBridgeSettings {
         self.embed_sources.filter_embed_blocks(wikitext)
     }
 
+    pub fn with_include_mode(mut self, mode: IncludeMode) -> Self {
+        self.include_mode = mode;
+        self.enable_legacy_includes = mode.allows_any();
+        self
+    }
+
+    pub fn with_render_time_substitutions(mut self, enabled: bool) -> Self {
+        self.render_time_substitutions = enabled;
+        self
+    }
+
+    pub const fn effective_include_mode(&self) -> IncludeMode {
+        if !self.wikitext.enable_page_syntax || !self.enable_legacy_includes {
+            IncludeMode::None
+        } else {
+            self.include_mode
+        }
+    }
+
     pub const fn should_expand_legacy_includes(&self) -> bool {
-        self.wikitext.enable_page_syntax && self.enable_legacy_includes
+        self.wikitext.enable_page_syntax
+            && self.enable_legacy_includes
+            && !matches!(self.include_mode, IncludeMode::None)
     }
 }
 
 impl From<WikitextSettings> for ParserBridgeSettings {
     fn from(wikitext: WikitextSettings) -> Self {
         let enable_legacy_includes = wikitext.enable_page_syntax;
+        let include_mode = if enable_legacy_includes {
+            IncludeMode::All
+        } else {
+            IncludeMode::None
+        };
+        let render_time_substitutions = wikitext.layout == Layout::Wikijump;
         Self {
             wikitext,
             enable_legacy_includes,
             embed_sources: EmbedSourceSettings::default(),
+            include_mode,
+            require_blockquote_space: DEFAULT_REQUIRE_BLOCKQUOTE_SPACE,
+            render_time_substitutions,
         }
     }
 }
@@ -243,6 +315,7 @@ mod tests {
         assert!(deserialized.enable_legacy_includes);
         assert!(deserialized.should_expand_legacy_includes());
         assert!(deserialized.embed_sources.is_provider_enabled("youtube"));
+        assert_eq!(deserialized.effective_include_mode(), IncludeMode::All);
     }
 
     #[test]
@@ -263,5 +336,24 @@ mod tests {
             "[[embed youtube]]<iframe src=\"https://www.youtube.com/embed/abc\"></iframe>[[/embed]]",
         );
         assert!(blocked.contains("error-block"), "{blocked}");
+    }
+
+    #[test]
+    fn issue_3221_tri_state_include_mode_setting() {
+        let all = ParserBridgeSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+            .with_include_mode(IncludeMode::All);
+        assert_eq!(all.effective_include_mode(), IncludeMode::All);
+        assert!(all.should_expand_legacy_includes());
+
+        let elements =
+            ParserBridgeSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+                .with_include_mode(IncludeMode::ElementsOnly);
+        assert_eq!(elements.effective_include_mode(), IncludeMode::ElementsOnly);
+        assert!(elements.should_expand_legacy_includes());
+
+        let none = ParserBridgeSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+            .with_include_mode(IncludeMode::None);
+        assert_eq!(none.effective_include_mode(), IncludeMode::None);
+        assert!(!none.should_expand_legacy_includes());
     }
 }

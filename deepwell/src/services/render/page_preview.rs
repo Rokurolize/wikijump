@@ -126,6 +126,7 @@ impl RenderService {
                     current_page_data_form_values: None,
                     inflight_include_wikitext: None,
                     max_include_expansions: public_include_expansion_limit(ctx.config()),
+                    include_mode: super::include_mode::IncludeMode::All,
                     trusted_corpus_render: false,
                     render_cost_budget: RenderCostBudget::new_default(),
                     expanded_include_cache: SharedExpandedIncludeCache::default(),

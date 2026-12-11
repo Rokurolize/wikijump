@@ -2,6 +2,7 @@
   import { onMount } from "svelte"
   import { installSidebarGestures } from "$lib/sidebar-gesture"
   import { wikidotCollapsibles } from "$lib/wikidot/wikidot-collapsibles"
+  import { wikidotIframeAutoresize } from "$lib/wikidot/wikidot-iframe-autoresize"
 
   let {
     header,
@@ -46,6 +47,7 @@
   class:user-color-scheme-dark={userColorScheme === "dark"}
   class:user-font-open-dyslexic={userFontPreference === "open-dyslexic"}
   use:wikidotCollapsibles
+  use:wikidotIframeAutoresize
 >
   <header class="header">
     {@render header?.()}

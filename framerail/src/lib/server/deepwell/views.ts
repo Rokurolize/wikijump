@@ -1,3 +1,5 @@
+import type { PageStylesheetLink } from "$lib/generated-page-styles"
+
 import { client } from "$lib/server/deepwell"
 import { withAnonymousSessionFallback } from "$lib/server/auth/get-session"
 
@@ -173,6 +175,7 @@ interface PageViewFound {
     theme_previewer_no_ui?: boolean
     theme_previewer_blank?: boolean
     theme_previewer_url?: string | null
+    compiled_stylesheet_links?: PageStylesheetLink[]
     manage_site_takeover?: boolean
     meta_tags: PageMetaTagView[]
   }
