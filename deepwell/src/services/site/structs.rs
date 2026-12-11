@@ -23,7 +23,7 @@ use crate::models::alias::Model as AliasModel;
 use crate::models::site::Model as SiteModel;
 use crate::models::site_domain::Model as SiteDomainModel;
 use crate::services::settings::{
-    SiteSettings, ToolbarSettings, UpdateGoogleAnalyticsSettings,
+    EditorLayoutConfig, SiteSettings, ToolbarSettings, UpdateGoogleAnalyticsSettings,
     UpdateMembershipSettings,
 };
 use crate::types::{AccessPolicy, Bytes, Maybe, Reference};
@@ -268,5 +268,8 @@ pub struct UpdateSiteBody {
     pub max_image_height: Maybe<Option<i32>>,
     pub forum_summary_wrap_length: Maybe<Option<i32>>,
     pub forum_post_wrap_length: Maybe<Option<i32>>,
+    pub hide_score_before_vote: Maybe<bool>,
+    pub self_vote_blocked_values: Maybe<Vec<i16>>,
+    pub editor_layout: Maybe<Option<EditorLayoutConfig>>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

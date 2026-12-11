@@ -879,7 +879,7 @@ async fn imported_rating_score(runner: &TestRunner, site_id: i64, slug: &str) ->
         json!({"site_id": site_id, "page": slug}),
     );
     match output.score {
-        deepwell::services::score::ScoreValue::Integer(value) => value,
+        Some(deepwell::services::score::ScoreValue::Integer(value)) => value,
         score => panic!("expected an integer combined score, got {score:?}"),
     }
 }

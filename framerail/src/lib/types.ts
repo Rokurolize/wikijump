@@ -134,6 +134,9 @@ export interface UserModel {
   updated_at: Nullable<string>
   revision: number
   deleted_at: Nullable<string>
+  is_platform_banned?: boolean
+  platform_banned_at?: Nullable<string>
+  platform_ban_reason?: Nullable<string>
   from_wikidot: boolean
   name: string
   slug: string

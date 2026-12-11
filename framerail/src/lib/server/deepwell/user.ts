@@ -55,6 +55,9 @@ export interface UserGetOutput {
   slug: Nullable<string>
   deleted_at?: Nullable<string>
   is_deleted?: boolean
+  is_platform_banned?: boolean
+  platform_banned_at?: Nullable<string>
+  platform_ban_reason?: Nullable<string>
   karma?: number
   locales?: string[]
   color_scheme?: UserModel["color_scheme"]

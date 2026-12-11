@@ -18,9 +18,14 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod policy;
 mod service;
 mod structs;
 
+pub use self::policy::{
+    is_self_vote_blocked, should_hide_score_before_vote,
+    validate_self_vote_blocked_values,
+};
 pub use self::service::{
     MAXIMUM_VOTE_INVALIDATION_REASON_LENGTH, VoteService,
     normalize_vote_invalidation_reason, validate_batch_vote_window,

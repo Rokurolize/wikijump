@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::editor_layout::EditorLayoutConfig;
 use super::structs::{
     ForumStructureSettings, GoogleAnalyticsSettings, MembershipSettings, NavigationPage,
     NavigationPageHtml, NavigationPageSlugs, NavigationPageWikitext,
@@ -118,6 +119,12 @@ impl SettingsService {
             max_image_height: site.max_image_height,
             forum_summary_wrap_length: site.forum_summary_wrap_length,
             forum_post_wrap_length: site.forum_post_wrap_length,
+            hide_score_before_vote: site.hide_score_before_vote,
+            self_vote_blocked_values: site.self_vote_blocked_values.clone(),
+            editor_layout: site
+                .editor_layout
+                .as_ref()
+                .and_then(EditorLayoutConfig::from_json),
         }
     }
 
@@ -340,6 +347,23 @@ impl SettingsService {
                     .and_then(|value| value.rating_hide_duration_seconds)
             })
             .filter(|seconds| *seconds > 0);
+        let hide_score_before_vote = category
+            .hide_score_before_vote
+            .or_else(|| {
+                default_category
+                    .as_ref()
+                    .and_then(|value| value.hide_score_before_vote)
+            })
+            .unwrap_or(site.hide_score_before_vote);
+        let self_vote_blocked_values = category
+            .self_vote_blocked_values
+            .clone()
+            .or_else(|| {
+                default_category
+                    .as_ref()
+                    .and_then(|value| value.self_vote_blocked_values.clone())
+            })
+            .unwrap_or_else(|| site.self_vote_blocked_values.clone());
 
         Ok(PageRatingSettings {
             enabled: category
@@ -359,6 +383,8 @@ impl SettingsService {
             exclude_departed_user_votes: site.exclude_departed_user_votes,
             nice_score_easter_egg: site.nice_score_easter_egg,
             rating_hide_duration_seconds,
+            hide_score_before_vote,
+            self_vote_blocked_values,
         })
     }
 

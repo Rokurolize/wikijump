@@ -1865,7 +1865,7 @@ impl ViewService {
                             .as_ref()
                             .map(|session| session.user.user_id),
                     },
-                    page_rating,
+                    page_rating.clone(),
                     page_lock_status.bypass.lock_present,
                 )
                 .await

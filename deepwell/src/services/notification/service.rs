@@ -1,7 +1,7 @@
 use super::structs::{
     CreateNotification, ListNotifications, MarkAllReadOutput, NotificationCategory,
-    NotificationKind, NotificationListView, NotifyForumReply,
-    PendingSiteApplicationSummary, UnreadCountOutput,
+    NotificationKind, NotificationListView, NotifyForumReply, NotifyPageWatchers,
+    PageWatchEventKind, PendingSiteApplicationSummary, UnreadCountOutput,
 };
 use crate::constants::ANONYMOUS_USER_ID;
 use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
@@ -21,6 +21,7 @@ use sea_orm::{
     Statement,
 };
 use sea_query::Expr;
+use std::collections::BTreeSet;
 
 #[derive(Debug, FromQueryResult)]
 struct PendingApplicationCountRow {
@@ -63,6 +64,79 @@ pub fn should_notify_forum_reply(
 
 pub fn should_deliver_site_notification(site_is_blocked: bool) -> bool {
     !site_is_blocked
+}
+
+/// Filters and deduplicates page watcher user IDs so the actor who triggered
+/// the event, anonymous users, and non-positive system IDs are never notified.
+pub fn eligible_page_watch_recipients(
+    watcher_ids: &[i64],
+    actor_user_id: i64,
+) -> Vec<i64> {
+    watcher_ids
+        .iter()
+        .copied()
+        .filter(|&uid| uid > 0 && uid != ANONYMOUS_USER_ID && uid != actor_user_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Formats the notification kind, title, body, URL, and optional forum IDs for
+/// a watched-page event.
+pub fn format_page_watch_notification(
+    page_slug: &str,
+    page_title: &str,
+    event: PageWatchEventKind<'_>,
+) -> (
+    NotificationKind,
+    String,
+    String,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+) {
+    let display_name = if page_title.trim().is_empty() {
+        page_slug
+    } else {
+        page_title.trim()
+    };
+    match event {
+        PageWatchEventKind::Edited => (
+            NotificationKind::PageWatchEdit,
+            format!("Watched page edited: {display_name}"),
+            format!("A new revision was saved on /{page_slug}."),
+            Some(format!("/{page_slug}")),
+            None,
+            None,
+        ),
+        PageWatchEventKind::Moved { old_slug } => (
+            NotificationKind::PageWatchMove,
+            format!("Watched page moved: {display_name}"),
+            format!("Moved from /{old_slug} to /{page_slug}."),
+            Some(format!("/{page_slug}")),
+            None,
+            None,
+        ),
+        PageWatchEventKind::Deleted => (
+            NotificationKind::PageWatchDelete,
+            format!("Watched page deleted: {display_name}"),
+            format!("The watched page /{page_slug} was deleted."),
+            None,
+            None,
+            None,
+        ),
+        PageWatchEventKind::DiscussionPost {
+            forum_thread_id,
+            forum_post_id,
+        } => (
+            NotificationKind::PageWatchDiscussion,
+            format!("New discussion post on watched page: {display_name}"),
+            format!("A new reply was posted in the discussion for /{page_slug}."),
+            Some(format!("/forum/t-{forum_thread_id}#post-{forum_post_id}")),
+            Some(forum_thread_id),
+            Some(forum_post_id),
+        ),
+    }
 }
 
 #[derive(Debug)]
@@ -188,6 +262,70 @@ impl NotificationService {
         .await?;
 
         Ok(Some(created))
+    }
+
+    pub async fn notify_page_watchers(
+        ctx: &ServiceContext<'_>,
+        input: NotifyPageWatchers<'_>,
+    ) -> Result<u64> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to notify page watchers for page ID {}",
+                    input.page_id
+                ),
+                ErrorType::Notification,
+            )
+        };
+
+        let watcher_ids =
+            RelationService::get_all_active_page_watcher_ids(ctx, input.page_id)
+                .await
+                .or_raise(make_error)?;
+        let candidates =
+            eligible_page_watch_recipients(&watcher_ids, input.actor_user_id);
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+
+        let active_users = User::find()
+            .filter(user::Column::UserId.is_in(candidates))
+            .filter(user::Column::DeletedAt.is_null())
+            .filter(user::Column::PlatformBannedAt.is_null())
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+
+        let (kind, title, body, url, forum_thread_id, forum_post_id) =
+            format_page_watch_notification(
+                input.page_slug,
+                input.page_title,
+                input.event,
+            );
+        let actor = (input.actor_user_id != ANONYMOUS_USER_ID && input.actor_user_id > 0)
+            .then_some(input.actor_user_id);
+
+        let mut delivered = 0u64;
+        for recipient in active_users {
+            Self::create(
+                ctx,
+                CreateNotification {
+                    user_id: recipient.user_id,
+                    site_id: Some(input.site_id),
+                    kind,
+                    title: title.clone(),
+                    body: body.clone(),
+                    url: url.clone(),
+                    actor_user_id: actor,
+                    forum_thread_id,
+                    forum_post_id,
+                },
+            )
+            .await?;
+            delivered += 1;
+        }
+
+        Ok(delivered)
     }
 
     pub async fn list_for_user(
@@ -522,6 +660,16 @@ mod tests {
             NotificationKind::SiteApplication.as_str(),
             "site_application"
         );
+        assert_eq!(NotificationKind::PageWatchEdit.as_str(), "page_watch_edit");
+        assert_eq!(NotificationKind::PageWatchMove.as_str(), "page_watch_move");
+        assert_eq!(
+            NotificationKind::PageWatchDelete.as_str(),
+            "page_watch_delete"
+        );
+        assert_eq!(
+            NotificationKind::PageWatchDiscussion.as_str(),
+            "page_watch_discussion"
+        );
         assert_eq!(NotificationKind::System.as_str(), "system");
         assert_eq!(
             serde_json::to_string(&NotificationKind::ForumReply).unwrap(),
@@ -555,5 +703,60 @@ mod tests {
             format_pending_applications_summary("SCP Wiki", 14),
             "There are 14 pending applications for your site SCP Wiki"
         );
+    }
+
+    #[test]
+    fn page_watch_recipients_exclude_actor_system_and_duplicates() {
+        let watchers = [5, 10, 5, 20, ANONYMOUS_USER_ID, 0, -1, 10];
+        assert_eq!(eligible_page_watch_recipients(&watchers, 10), vec![5, 20]);
+        assert_eq!(eligible_page_watch_recipients(&[10], 10), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn page_watch_notification_formats_each_watched_event() {
+        let (kind, title, body, url, thread_id, post_id) = format_page_watch_notification(
+            "scp-173",
+            "SCP-173",
+            PageWatchEventKind::Edited,
+        );
+        assert_eq!(kind, NotificationKind::PageWatchEdit);
+        assert!(title.contains("SCP-173"));
+        assert!(body.contains("/scp-173"));
+        assert_eq!(url.as_deref(), Some("/scp-173"));
+        assert_eq!(thread_id, None);
+        assert_eq!(post_id, None);
+
+        let (kind, _, body, url, _, _) = format_page_watch_notification(
+            "new-slug",
+            "",
+            PageWatchEventKind::Moved {
+                old_slug: "old-slug",
+            },
+        );
+        assert_eq!(kind, NotificationKind::PageWatchMove);
+        assert!(body.contains("/old-slug"));
+        assert!(body.contains("/new-slug"));
+        assert_eq!(url.as_deref(), Some("/new-slug"));
+
+        let (kind, _, _, url, _, _) = format_page_watch_notification(
+            "deleted-page",
+            "Gone",
+            PageWatchEventKind::Deleted,
+        );
+        assert_eq!(kind, NotificationKind::PageWatchDelete);
+        assert_eq!(url, None);
+
+        let (kind, _, _, url, thread_id, post_id) = format_page_watch_notification(
+            "scp-173",
+            "SCP-173",
+            PageWatchEventKind::DiscussionPost {
+                forum_thread_id: 77,
+                forum_post_id: 88,
+            },
+        );
+        assert_eq!(kind, NotificationKind::PageWatchDiscussion);
+        assert_eq!(url.as_deref(), Some("/forum/t-77#post-88"));
+        assert_eq!(thread_id, Some(77));
+        assert_eq!(post_id, Some(88));
     }
 }

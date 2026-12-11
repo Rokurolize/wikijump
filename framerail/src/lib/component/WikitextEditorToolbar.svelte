@@ -2,19 +2,28 @@
   import { currentEditorLabels } from "$lib/wikidot/editor-labels-client"
   import type { EditorLabelId, EditorLabels } from "$lib/wikidot/editor-labels"
   import {
-    toolbarOperations,
+    resolveToolbarOperations,
+    type EditorLayoutConfig,
+    type EditorSnippet,
     type ToolbarOperationId
   } from "$lib/wikidot/wikitext-editor-toolbar"
 
   let {
     onOperate,
+    onSnippet,
+    layout = null,
     labels = currentEditorLabels(),
     noteId = "wikitext-editor-toolbar-note"
   }: {
     onOperate: (operation: ToolbarOperationId) => void
+    onSnippet?: (snippet: EditorSnippet) => void
+    layout?: EditorLayoutConfig | null
     labels?: EditorLabels
     noteId?: string
   } = $props()
+
+  let visibleOperations = $derived(resolveToolbarOperations(layout))
+  let customSnippets = $derived(layout?.custom_snippets ?? [])
 
   const labelIds: Record<ToolbarOperationId, EditorLabelId> = {
     heading1: "toolbarHeading1",
@@ -49,7 +58,7 @@
   aria-describedby={noteId}
 >
   <div class="wikitext-editor-toolbar-buttons">
-    {#each toolbarOperations as operation (operation.id)}
+    {#each visibleOperations as operation (operation.id)}
       <button
         type="button"
         data-editor-action={operation.id}
@@ -62,6 +71,18 @@
         onclick={() => onOperate(operation.id)}
       >
         {operation.label}
+      </button>
+    {/each}
+    {#each customSnippets as snippet (snippet.id)}
+      <button
+        type="button"
+        data-editor-snippet={snippet.id}
+        aria-label={snippet.accessible_label ?? snippet.label}
+        title={snippet.description ?? snippet.accessible_label ?? snippet.label}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => onSnippet?.(snippet)}
+      >
+        {snippet.label}
       </button>
     {/each}
   </div>

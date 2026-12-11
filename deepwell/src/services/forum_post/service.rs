@@ -869,6 +869,34 @@ impl ForumPostService {
                 .await
                 .or_raise(make_error)?;
             }
+
+            if let Some(watched_page) = crate::models::page::Entity::find()
+                .filter(
+                    crate::models::page::Column::DiscussionThreadId
+                        .eq(thread.forum_thread_id),
+                )
+                .filter(crate::models::page::Column::DeletedAt.is_null())
+                .one(txn)
+                .await
+                .or_raise(make_error)?
+            {
+                NotificationService::notify_page_watchers(
+                    ctx,
+                    crate::services::notification::NotifyPageWatchers {
+                        site_id: watched_page.site_id,
+                        page_id: watched_page.page_id,
+                        page_slug: &watched_page.slug,
+                        page_title: &thread.title,
+                        actor_user_id: user_id,
+                        event: crate::services::notification::PageWatchEventKind::DiscussionPost {
+                            forum_thread_id: thread.forum_thread_id,
+                            forum_post_id: post.forum_post_id,
+                        },
+                    },
+                )
+                .await
+                .or_raise(make_error)?;
+            }
         }
 
         // WJ-1340 (unresolved): no watcher notifications are sent for a new post,

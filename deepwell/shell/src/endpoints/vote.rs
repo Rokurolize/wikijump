@@ -190,6 +190,17 @@ async fn ensure_actor_can_rate(
         )
         .into());
     }
+    if let Some(value) = value {
+        VoteService::enforce_self_vote_policy(
+            ctx,
+            page.site_id,
+            page.page_id,
+            actor_user_id,
+            value,
+            &settings.self_vote_blocked_values,
+        )
+        .await?;
+    }
     let page_id = page.page_id;
     Ok((
         page,
@@ -370,27 +381,39 @@ pub async fn wikidot_legacy_rate(
         })?;
 
     let rating_system = settings.rating_type.vote_store_key();
-    let changed = match descriptor {
-        LegacyActionDescriptor::Rate(value) => VoteService::add(
-            ctx,
-            CreateVote {
-                page_id: vote_key.page_id,
-                user_id: vote_key.user_id,
+    let (changed, viewer_has_voted) = match descriptor {
+        LegacyActionDescriptor::Rate(value) => {
+            VoteService::enforce_self_vote_policy(
+                ctx,
+                page.site_id,
+                page.page_id,
+                vote_key.user_id,
                 value,
-            },
-            rating_system,
-        )
-        .await?
-        .is_some(),
+                &settings.self_vote_blocked_values,
+            )
+            .await?;
+            let inserted = VoteService::add(
+                ctx,
+                CreateVote {
+                    page_id: vote_key.page_id,
+                    user_id: vote_key.user_id,
+                    value,
+                },
+                rating_system,
+            )
+            .await?
+            .is_some();
+            (inserted, true)
+        }
         LegacyActionDescriptor::CancelRate => {
             if VoteService::get_optional(ctx, vote_key, rating_system)
                 .await?
                 .is_some()
             {
                 VoteService::remove(ctx, vote_key, rating_system).await?;
-                true
+                (true, false)
             } else {
-                false
+                (false, false)
             }
         }
         _ => {
@@ -405,11 +428,16 @@ pub async fn wikidot_legacy_rate(
         defer_vote_page_refresh(ctx, &page)?;
     }
     let reported = ScoreService::reported_score(ctx, page.page_id).await?;
+    let hide_score_hint = crate::services::vote::should_hide_score_before_vote(
+        settings.hide_score_before_vote,
+        viewer_has_voted,
+    );
     Ok(GetPageScoreOutput {
         page_id: page.page_id,
         score: reported.score,
         score_hidden: reported.score_hidden,
         score_hidden_until: reported.score_hidden_until,
+        hide_score_hint,
     })
 }
 

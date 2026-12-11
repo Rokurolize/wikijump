@@ -48,6 +48,122 @@ export type ToolbarOperationOptions = {
   imageSource?: string
 }
 
+export type EditorLayoutPreset = "standard" | "compact" | "minimal" | "extended"
+
+export type EditorSnippet = {
+  id: string
+  label: string
+  accessible_label?: string | null
+  before: string
+  after?: string
+  placeholder?: string
+  description?: string | null
+}
+
+export type EditorLayoutConfig = {
+  preset?: EditorLayoutPreset
+  toolbar_operations?: ToolbarOperationId[] | null
+  custom_snippets?: EditorSnippet[]
+  show_preview_by_default?: boolean
+  show_properties_panel?: boolean
+}
+
+const PRESET_OPERATIONS: Record<EditorLayoutPreset, ToolbarOperationId[]> = {
+  minimal: ["bold", "italic", "link", "bullet-list", "numbered-list"],
+  compact: [
+    "heading1",
+    "heading2",
+    "bold",
+    "italic",
+    "strike",
+    "quote",
+    "bullet-list",
+    "numbered-list",
+    "link",
+    "image",
+    "code"
+  ],
+  standard: [
+    "heading1",
+    "heading2",
+    "heading3",
+    "heading4",
+    "heading5",
+    "heading6",
+    "bold",
+    "italic",
+    "strike",
+    "teletype",
+    "quote",
+    "bullet-list",
+    "numbered-list",
+    "horizontal-rule",
+    "raw",
+    "link",
+    "image",
+    "table",
+    "code",
+    "footnote",
+    "math",
+    "inline-math"
+  ],
+  extended: [
+    "heading1",
+    "heading2",
+    "heading3",
+    "heading4",
+    "heading5",
+    "heading6",
+    "bold",
+    "italic",
+    "strike",
+    "teletype",
+    "quote",
+    "bullet-list",
+    "numbered-list",
+    "horizontal-rule",
+    "raw",
+    "link",
+    "image",
+    "table",
+    "code",
+    "footnote",
+    "math",
+    "inline-math"
+  ]
+}
+
+export const resolveToolbarOperations = (
+  layout?: EditorLayoutConfig | null
+): ToolbarOperationDefinition[] => {
+  if (!layout) return toolbarOperations
+  const byId = new Map(toolbarOperations.map((op) => [op.id, op]))
+  const ids =
+    layout.toolbar_operations && layout.toolbar_operations.length > 0
+      ? layout.toolbar_operations
+      : PRESET_OPERATIONS[layout.preset ?? "standard"]
+  const resolved: ToolbarOperationDefinition[] = []
+  for (const id of ids) {
+    const op = byId.get(id)
+    if (op) resolved.push(op)
+  }
+  return resolved.length > 0 ? resolved : toolbarOperations
+}
+
+export const applyEditorSnippet = (
+  input: EditorTextTransformInput,
+  snippet: EditorSnippet
+): EditorTextTransformResult => {
+  const { text, from, to } = normalizedRange(input)
+  const selected = text.slice(from, to)
+  const inner = selected.length > 0 ? selected : (snippet.placeholder ?? "")
+  const after = snippet.after ?? ""
+  const replacement = `${snippet.before}${inner}${after}`
+  const nextFrom = from + snippet.before.length
+  const nextTo = nextFrom + inner.length
+  return replaceRange({ text, from, to }, replacement, nextFrom, nextTo)
+}
+
 const modShortcut = (key: string, base: string, display: string): ToolbarShortcut => ({
   key,
   display,

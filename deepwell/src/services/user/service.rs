@@ -2752,6 +2752,118 @@ pub fn evaluate_name_change_allowance(
     }
 }
 
+const MAX_PLATFORM_BAN_REASON_LEN: usize = 500;
+
+pub fn normalize_platform_ban_reason(reason: Option<&str>) -> Result<Option<String>> {
+    let Some(raw) = reason else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_PLATFORM_BAN_REASON_LEN {
+        bail!(Error::new(
+            format!(
+                "platform ban reason exceeds maximum length of {MAX_PLATFORM_BAN_REASON_LEN} characters"
+            ),
+            ErrorType::BadRequest,
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+pub fn is_protected_from_platform_ban(user_id: i64) -> bool {
+    use crate::constants::{
+        ADMIN_USER_ID, ANONYMOUS_USER_ID, SAMPLE_USER_ID, SYSTEM_USER_ID,
+    };
+    matches!(
+        user_id,
+        ADMIN_USER_ID | SYSTEM_USER_ID | ANONYMOUS_USER_ID | SAMPLE_USER_ID
+    )
+}
+
+impl UserService {
+    pub async fn set_platform_ban(
+        ctx: &ServiceContext<'_>,
+        input: super::structs::SetPlatformBan,
+    ) -> Result<WikijumpUserModel> {
+        use crate::constants::ADMIN_USER_ID;
+
+        if input.actor_user_id != ADMIN_USER_ID {
+            bail!(Error::new(
+                "only platform administrators may update platform ban status",
+                ErrorType::PermissionDenied,
+            ));
+        }
+        if is_protected_from_platform_ban(input.user_id) {
+            bail!(Error::new(
+                "system and administrator accounts cannot be platform-banned",
+                ErrorType::PermissionDenied,
+            ));
+        }
+
+        let reason = if input.banned {
+            normalize_platform_ban_reason(input.reason.as_deref())?
+        } else {
+            None
+        };
+
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to update platform ban status for user ID {}",
+                    input.user_id
+                ),
+                ErrorType::User,
+            )
+        };
+
+        let txn = ctx.transaction();
+        let existing = WikijumpUser::find_by_id(input.user_id)
+            .one(txn)
+            .await
+            .or_raise(make_error)?
+            .ok_or_raise(|| {
+                Error::new(
+                    format!("user ID {} not found", input.user_id),
+                    ErrorType::UserNotFound,
+                )
+            })?;
+
+        let next_revision = existing.revision + 1;
+        let mut model = sea_orm::IntoActiveModel::into_active_model(existing);
+        if input.banned {
+            model.platform_banned_at = Set(Some(now()));
+            model.platform_ban_reason = Set(reason.clone());
+            model.platform_banned_by = Set(Some(input.actor_user_id));
+        } else {
+            model.platform_banned_at = Set(None);
+            model.platform_ban_reason = Set(None);
+            model.platform_banned_by = Set(None);
+        }
+        model.updated_at = Set(Some(now()));
+        model.revision = Set(next_revision);
+
+        let updated = model.update(txn).await.or_raise(make_error)?;
+
+        AuditService::log(
+            ctx,
+            input.ip_address,
+            AuditEvent::UserPlatformBanUpdate {
+                user_id: input.user_id,
+                actor_user_id: input.actor_user_id,
+                banned: input.banned,
+                reason: reason.as_deref(),
+            },
+        )
+        .await
+        .or_raise(make_error)?;
+
+        Ok(updated)
+    }
+}
+
 #[cfg(test)]
 mod name_change_tests {
     use super::*;
@@ -2844,5 +2956,37 @@ mod name_change_tests {
         let err = UserService::require_platform_admin_actor(42)
             .expect_err("non-platform admin must be rejected");
         assert_eq!(err.error_type, ErrorType::PermissionDenied);
+    }
+
+    #[test]
+    fn platform_ban_reason_normalizes_and_enforces_length() {
+        assert_eq!(normalize_platform_ban_reason(None).unwrap(), None);
+        assert_eq!(normalize_platform_ban_reason(Some("   ")).unwrap(), None);
+        assert_eq!(
+            normalize_platform_ban_reason(Some("  Spam abuse  ")).unwrap(),
+            Some(String::from("Spam abuse"))
+        );
+        let too_long = "a".repeat(MAX_PLATFORM_BAN_REASON_LEN + 1);
+        assert!(normalize_platform_ban_reason(Some(&too_long)).is_err());
+    }
+
+    #[test]
+    fn platform_ban_protects_system_accounts_and_labels_status_distinct_from_deleted() {
+        use crate::constants::{
+            ADMIN_USER_ID, ANONYMOUS_USER_ID, SAMPLE_USER_ID, SYSTEM_USER_ID,
+        };
+        use crate::services::user::user_account_status_label;
+
+        assert!(is_protected_from_platform_ban(ADMIN_USER_ID));
+        assert!(is_protected_from_platform_ban(SYSTEM_USER_ID));
+        assert!(is_protected_from_platform_ban(ANONYMOUS_USER_ID));
+        assert!(is_protected_from_platform_ban(SAMPLE_USER_ID));
+        assert!(!is_protected_from_platform_ban(42));
+
+        let ts = datetime!(2026-12-10 12:00:00 UTC);
+        assert_eq!(user_account_status_label(None, None), "active");
+        assert_eq!(user_account_status_label(Some(ts), None), "deleted");
+        assert_eq!(user_account_status_label(None, Some(ts)), "banned");
+        assert_eq!(user_account_status_label(Some(ts), Some(ts)), "banned");
     }
 }

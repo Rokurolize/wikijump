@@ -168,6 +168,12 @@ pub enum AuditEvent<'a> {
         user_id: i64,
         deleting_user_id: i64,
     },
+    UserPlatformBanUpdate {
+        user_id: i64,
+        actor_user_id: i64,
+        banned: bool,
+        reason: Option<&'a str>,
+    },
     UserAnonymize {
         user_id: i64,
         actor_user_id: i64,
@@ -1067,6 +1073,27 @@ impl<'a> AuditEvent<'a> {
                 extra_id_1: Some(user_id),
                 extra_id_2: None,
                 extra_string_1: None,
+                extra_string_2: None,
+                extra_number: None,
+            },
+            AuditEvent::UserPlatformBanUpdate {
+                user_id,
+                actor_user_id,
+                banned,
+                reason,
+            } => RawAuditEvent {
+                event_type: if banned {
+                    "user.platform_ban"
+                } else {
+                    "user.platform_unban"
+                },
+                ip_address,
+                user_id: Some(actor_user_id),
+                site_id: None,
+                page_id: None,
+                extra_id_1: Some(user_id),
+                extra_id_2: None,
+                extra_string_1: reason.map(Cow::Borrowed),
                 extra_string_2: None,
                 extra_number: None,
             },
@@ -3727,6 +3754,12 @@ pub struct SiteFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_post_wrap_length: Maybe<Option<i32>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub hide_score_before_vote: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub self_vote_blocked_values: Maybe<Vec<i16>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub editor_layout_configured: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub forum_enabled: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub mailto_enabled: Maybe<bool>,
@@ -3779,6 +3812,10 @@ pub struct PageCategoryFields<'a> {
     pub rating_type: Maybe<Option<&'a str>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub rating_hide_duration_seconds: Maybe<Option<i64>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub hide_score_before_vote: Maybe<Option<bool>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub self_vote_blocked_values: Maybe<Option<Vec<i16>>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub per_page_discussion: Maybe<Option<bool>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]

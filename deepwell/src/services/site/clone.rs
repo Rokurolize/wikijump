@@ -297,6 +297,9 @@ impl SiteCloneService {
         site.max_image_height = Set(source.max_image_height);
         site.forum_summary_wrap_length = Set(source.forum_summary_wrap_length);
         site.forum_post_wrap_length = Set(source.forum_post_wrap_length);
+        site.hide_score_before_vote = Set(source.hide_score_before_vote);
+        site.self_vote_blocked_values = Set(source.self_vote_blocked_values);
+        site.editor_layout = Set(source.editor_layout);
         site.membership_password_hash = Set(source.membership_password_hash);
         site.membership_application_passcode =
             Set(source.membership_application_passcode);

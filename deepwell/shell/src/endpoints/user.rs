@@ -987,3 +987,37 @@ pub async fn user_block_list(
     let actor = MutationAuthorization::require_authenticated(ctx, "list blocked users")?;
     crate::services::RelationService::user_block_list_ids(ctx, actor).await
 }
+
+#[derive(Deserialize)]
+struct SetPlatformBanInput {
+    user_id: i64,
+    banned: bool,
+    #[serde(default)]
+    reason: Option<String>,
+    ip_address: std::net::IpAddr,
+}
+
+pub async fn user_platform_ban_set(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<WikijumpUserOutput> {
+    let input: SetPlatformBanInput = parse!(params, User);
+    let actor_user_id = ctx.request().user_id.ok_or_else(|| {
+        Error::new(
+            "updating platform ban status requires authentication",
+            ErrorType::NotAuthenticated,
+        )
+    })?;
+    let updated = UserService::set_platform_ban(
+        ctx,
+        crate::services::user::SetPlatformBan {
+            user_id: input.user_id,
+            actor_user_id,
+            banned: input.banned,
+            reason: input.reason,
+            ip_address: input.ip_address,
+        },
+    )
+    .await?;
+    Ok(WikijumpUserOutput::new(updated, Some(actor_user_id)))
+}
