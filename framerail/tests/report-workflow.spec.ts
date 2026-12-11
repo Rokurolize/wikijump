@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import { expect, test, waitForSvelteDelegatedHandler } from "./hermetic-playwright"
 
 const APP_URL = `http://localhost:${process.env.PLAYWRIGHT_APP_PORT ?? "4173"}`
@@ -9,7 +10,7 @@ const SITE_HEADERS = {
 const PROFILE_PATH = "/user:info/profile-action-probe"
 const flagAction = '[data-action="flag-user-as-abusive"]'
 
-async function useSession(page: any, token: string) {
+async function useSession(page: SsrModuleExport, token: string) {
   await page
     .context()
     .addCookies([{ name: "wikijump_token", value: token, url: `${APP_URL}/` }])
@@ -47,7 +48,7 @@ test("a profile abuse flag toggles through the Wikidot AJAX dialog and enters th
       const response = await request.get(`${FIXTURE_URL}/report-items`)
       const items = await response.json()
       return items.some(
-        (item: any) =>
+        (item: SsrModuleExport) =>
           item.status === "open" &&
           item.object_type === "user" &&
           item.object_id === "987658" &&
@@ -72,7 +73,7 @@ test("a profile abuse flag toggles through the Wikidot AJAX dialog and enters th
       const response = await request.get(`${FIXTURE_URL}/report-items`)
       const items = await response.json()
       return items.some(
-        (item: any) =>
+        (item: SsrModuleExport) =>
           item.status === "resolved" &&
           item.object_type === "user" &&
           item.object_id === "987658" &&

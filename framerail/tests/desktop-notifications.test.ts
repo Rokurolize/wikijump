@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -8,7 +9,7 @@ const root = fileURLToPath(new URL("..", import.meta.url))
 
 let previousWorkingDirectory: string
 let vite: Awaited<ReturnType<typeof createTestViteServer>>
-let decideInboxDesktopNotifications: any
+let decideInboxDesktopNotifications: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()

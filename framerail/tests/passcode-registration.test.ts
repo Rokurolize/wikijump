@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -17,26 +18,20 @@ const parentData = {
 }
 
 let previousWorkingDirectory: string
-let vite: any
-let client: any
-let originalClientRequest: any
-let registerRoute: any
-let registerPage: any
-let render: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let registerRoute: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
   process.chdir(root)
   vite = await createTestViteServer()
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  ;({ render } = await vite.ssrLoadModule("svelte/server"))
   registerRoute = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/register/+page.server.ts"
   )
-  ;({ default: registerPage } = await vite.ssrLoadModule(
-    "/src/routes/(native)/[x+2d]/register/+page.svelte"
-  ))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
 })
 
 after(async () => {
@@ -63,8 +58,8 @@ test("register load exposes tri-state registrationMode and admin load exposes pl
 })
 
 test("register action forwards passcode to user_create in passcode mode", async () => {
-  const userCreateCalls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const userCreateCalls: SsrModuleExport[] = []
+  client.request = async (method, params) => {
     if (method === "info") {
       return { registration_open: false, registration_mode: "passcode" }
     }

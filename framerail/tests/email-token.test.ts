@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
@@ -24,10 +25,10 @@ const parentData = {
 
 const WELL_FORMED = "a".repeat(EMAIL_TOKEN_LENGTH)
 
-const pageRequest = (path: any) =>
+const pageRequest = (path: SsrModuleExport) =>
   new Request(`https://wikijump.test${path}`, { headers: siteHeaders })
 
-const postRequest = (path: any, fields: Record<string, string>) => {
+const postRequest = (path: SsrModuleExport, fields: Record<string, string>) => {
   const formData = new FormData()
   for (const [name, value] of Object.entries(fields)) formData.set(name, value)
   return new Request(`https://wikijump.test${path}`, {
@@ -37,7 +38,7 @@ const postRequest = (path: any, fields: Record<string, string>) => {
   })
 }
 
-const actionEvent = (request: any) => ({
+const actionEvent = (request: SsrModuleExport) => ({
   request,
   getClientAddress: () => "192.0.2.77"
 })
@@ -66,12 +67,12 @@ describe("email-token validation contract", () => {
 })
 
 describe("email-token routes", () => {
-  let previousWorkingDirectory: any
-  let vite: any
-  let client: any
-  let originalClientRequest: any
-  let routes: any
-  let calls: any[]
+  let previousWorkingDirectory: string
+  let vite: Awaited<ReturnType<typeof createTestViteServer>>
+  let client: typeof import("../src/lib/server/deepwell/index.ts").client
+  let originalClientRequest: typeof client.request
+  let routes: SsrModuleExport
+  let calls: SsrModuleExport[]
 
   before(async () => {
     previousWorkingDirectory = process.cwd()
@@ -79,9 +80,9 @@ describe("email-token routes", () => {
     vite = await createTestViteServer()
 
     ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-    originalClientRequest = client.request
+    originalClientRequest = client.request.bind(client)
     calls = []
-    client.request = async (method: any, params: any, context: any) => {
+    client.request = async (method, params, context) => {
       calls.push({ method, params, context })
       if (method === "translate") return {}
       if (method === "session_get") {
@@ -373,7 +374,8 @@ describe("email-token routes", () => {
         request: pageRequest("/-/delete-account"),
         parent: async () => parentData
       }),
-      (error: any) => error?.status === 303 && error?.location === "/-/login"
+      (error: { status?: number; location?: string }) =>
+        error?.status === 303 && error?.location === "/-/login"
     )
 
     calls.length = 0
@@ -394,10 +396,11 @@ describe("email-token routes", () => {
   })
 
   test("delete issue binds the session actor and sends no identity", async () => {
-    const sessionEvent = (request: any) => ({
+    const sessionEvent = (request: SsrModuleExport) => ({
       request,
       cookies: {
-        get: (name: any) => (name === "wikijump_token" ? "delete-session" : undefined)
+        get: (name: SsrModuleExport) =>
+          name === "wikijump_token" ? "delete-session" : undefined
       },
       getClientAddress: () => "192.0.2.77",
       locals: { requestContext: { sessionToken: "delete-session" } }
@@ -437,10 +440,11 @@ describe("email-token routes", () => {
   })
 
   test("delete redemption exchanges the link for a grant only on POST", async () => {
-    const sessionEvent = (request: any) => ({
+    const sessionEvent = (request: SsrModuleExport) => ({
       request,
       cookies: {
-        get: (name: any) => (name === "wikijump_token" ? "delete-session" : undefined)
+        get: (name: SsrModuleExport) =>
+          name === "wikijump_token" ? "delete-session" : undefined
       },
       getClientAddress: () => "192.0.2.77",
       locals: { requestContext: { sessionToken: "delete-session" } }
@@ -478,10 +482,11 @@ describe("email-token routes", () => {
   })
 
   test("delete completion deletes on grant plus password and clears both", async () => {
-    const sessionEvent = (request: any) => ({
+    const sessionEvent = (request: SsrModuleExport) => ({
       request,
       cookies: {
-        get: (name: any) => (name === "wikijump_token" ? "delete-session" : undefined)
+        get: (name: SsrModuleExport) =>
+          name === "wikijump_token" ? "delete-session" : undefined
       },
       getClientAddress: () => "192.0.2.77",
       locals: { requestContext: { sessionToken: "delete-session" } }

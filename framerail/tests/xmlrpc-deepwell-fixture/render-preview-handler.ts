@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import { fixtureState, hasExactKeys, requestContextHeaders } from "./context.ts"
 import { pages } from "./data.ts"
 import { renderFixtureWikitext } from "./render-fixture.ts"
@@ -6,7 +7,7 @@ export const handleWikidotPagePreviewRpc = ({
   rpcRequest,
   request
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
 }) => {
   if (

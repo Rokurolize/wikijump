@@ -1,20 +1,21 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 
 import { createTestViteServer } from "./vite-test-server.ts"
 
-let vite: any
-let render: any
-let createRawSnippet: any
-let client: any
-let originalClientRequest: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let createRawSnippet: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
 
 before(async () => {
   vite = await createTestViteServer()
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ createRawSnippet } = await vite.ssrLoadModule("svelte"))
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
 })
 
 after(async () => {
@@ -56,7 +57,7 @@ test("#3338 role permissions helpers select only active permissions and group by
     { permission: forumPerm, active: true, addable: false, removable: false }
   ])
   assert.deepEqual(
-    groups.map((group: any) => [
+    groups.map((group: SsrModuleExport) => [
       group.resourceType,
       group.activeCount,
       group.entries.length
@@ -109,11 +110,11 @@ test("#3318 member management helpers filter by role and summarize counts", asyn
 
   assert.equal(filterMembersByRole(members, "all").length, 2)
   assert.deepEqual(
-    filterMembersByRole(members, "10").map((m: any) => m.user_id),
+    filterMembersByRole(members, "10").map((m: SsrModuleExport) => m.user_id),
     [1]
   )
   assert.deepEqual(
-    filterMembersByRole(members, "unassigned").map((m: any) => m.user_id),
+    filterMembersByRole(members, "unassigned").map((m: SsrModuleExport) => m.user_id),
     [2]
   )
 
@@ -177,7 +178,7 @@ test("#3218 user-info tooltip slug extraction, quick links, and viewport positio
     avatarSrc: null
   })
   assert.deepEqual(
-    links.map((l: any) => [l.kind, l.href]),
+    links.map((l: SsrModuleExport) => [l.kind, l.href]),
     [
       ["profile", "/-/user/jane-doe"],
       ["message", "/-/messages/compose?to=jane-doe"],
@@ -321,7 +322,7 @@ test("#3299 DMCA transparency archive helpers and /-/dmca page SSR", async () =>
 
   const filtered = filterDmcaNotices(notices, { noticeType: "all", query: "restored" })
   assert.deepEqual(
-    filtered.map((n: any) => n.id),
+    filtered.map((n: SsrModuleExport) => n.id),
     ["DMCA-2026-002"]
   )
 

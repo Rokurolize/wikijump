@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -22,11 +24,11 @@ const anonymousPreload = {
   user_session: null
 }
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let layout: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let layout: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -34,7 +36,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   layout = await vite.ssrLoadModule("/src/routes/+layout.server.ts")
 })
 
@@ -48,8 +50,8 @@ const logoutRequest = () =>
   new Request("https://wikijump.test/-/logout", { headers: siteHeaders })
 
 test("a stale session cookie recovers the root preload anonymously", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (params.session_token === "stale-session") {
       throw Object.assign(new Error("Session token is invalid"), { code: 3001 })
@@ -57,13 +59,13 @@ test("a stale session cookie recovers the root preload anonymously", async () =>
     return anonymousPreload
   }
 
-  const deletedCookies: any[] = []
-  const locals: any = {}
+  const deletedCookies: { name: string; options?: unknown }[] = []
+  const locals: SsrModuleExport = {}
   const data = await layout.load({
     request: logoutRequest(),
     cookies: {
       get: () => "stale-session",
-      delete: (name: any, options: any) => deletedCookies.push({ name, options })
+      delete: (name: string, options?: unknown) => deletedCookies.push({ name, options })
     },
     route: { id: "/[x+2d]/logout" },
     locals
@@ -87,8 +89,8 @@ test("a stale session cookie recovers the root preload anonymously", async () =>
 })
 
 test("an active session cookie remains attached to the root preload", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     return {
       ...anonymousPreload,
@@ -96,12 +98,12 @@ test("an active session cookie remains attached to the root preload", async () =
     }
   }
 
-  const deletedCookies: any[] = []
+  const deletedCookies: { name: string; options?: unknown }[] = []
   const data = await layout.load({
     request: logoutRequest(),
     cookies: {
       get: () => "active-session",
-      delete: (name: any, options: any) => deletedCookies.push({ name, options })
+      delete: (name: string, options?: unknown) => deletedCookies.push({ name, options })
     },
     route: { id: "/[x+2d]/logout" },
     locals: {}
@@ -125,19 +127,20 @@ test("non-session preload failures remain terminal and retain the cookie", async
   ]
 
   for (const expectedError of errors) {
-    const calls: any[] = []
-    client.request = async (method: any, params: any) => {
+    const calls: JSONRPCParams[] = []
+    client.request = async (method, params) => {
       calls.push({ method, params })
       throw expectedError
     }
 
-    const deletedCookies: any[] = []
+    const deletedCookies: { name: string; options?: unknown }[] = []
     await assert.rejects(
       layout.load({
         request: logoutRequest(),
         cookies: {
           get: () => "active-session",
-          delete: (name: any, options: any) => deletedCookies.push({ name, options })
+          delete: (name: string, options?: unknown) =>
+            deletedCookies.push({ name, options })
         },
         route: { id: "/[x+2d]/logout" },
         locals: {}
@@ -154,11 +157,11 @@ test("non-session preload failures remain terminal and retain the cookie", async
 })
 
 test("an invalid anonymous preload is terminal without retrying", async () => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   const expectedError = Object.assign(new Error("Session token is invalid"), {
     code: 3001
   })
-  client.request = async (method: any, params: any) => {
+  client.request = async (method, params) => {
     calls.push({ method, params })
     throw expectedError
   }

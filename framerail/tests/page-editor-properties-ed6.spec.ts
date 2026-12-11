@@ -38,10 +38,7 @@ const resetFixture = async (request: import("@playwright/test").APIRequestContex
   await pageWrites(request)
 }
 
-const openEditor = async (
-  page: import("@playwright/test").Page,
-  request: import("@playwright/test").APIRequestContext
-) => {
+const openEditor = async (page: import("@playwright/test").Page) => {
   await page.setExtraHTTPHeaders(AUTHENTICATED_HEADERS)
   await page.goto(EDITOR_PATH)
   await expect(page.locator(".wikitext-editor .cm-content")).toBeVisible({
@@ -70,7 +67,7 @@ test("title, tags, and parent round-trip through save into independent page stat
   page,
   request
 }) => {
-  await openEditor(page, request)
+  await openEditor(page)
   await expect(page.locator("#ed6-title")).toHaveValue("Editor CodeMirror Probe")
   await expect(page.locator("#ed6-tags")).toHaveValue("fixture")
   await expect(page.locator("#ed6-parent")).toHaveValue("")
@@ -123,7 +120,7 @@ test("parent change is a gated page-tree mutation using edit permission", async 
   expect(denied.status()).toBe(401)
   expect((await pageWrites(request)).parentUpdate).toEqual([])
 
-  await openEditor(page, request)
+  await openEditor(page)
   await page.locator("#ed6-parent").fill("main")
   await saveEditor(page)
   await expect(page).toHaveURL(new RegExp(`/${SLUG}$`, "u"))
@@ -140,7 +137,7 @@ test("a failed parent move after a successful content save is explicit and retry
   request
 }) => {
   await request.post(`${FIXTURE_URL}/set-properties-failure?step=parent&code=1308`)
-  await openEditor(page, request)
+  await openEditor(page)
   await page.locator("#ed6-title").fill("Partial Content Saved")
   await page.locator("#ed6-tags").fill("fixture partial-tag")
   await page.locator("#ed6-parent").fill("main")
@@ -167,7 +164,7 @@ test("invalid tags and parents explain the fix before saving", async ({
   page,
   request
 }) => {
-  await openEditor(page, request)
+  await openEditor(page)
   await page.locator("#ed6-tags").fill("alpha,beta")
   await expect(page.locator("#ed6-tags-error")).toContainText("Remove the comma")
   await saveEditor(page)
@@ -228,11 +225,10 @@ test("creation carries URL-supplied properties and applies the parent through th
 })
 
 test("the properties panel stays bounded at 360px without covering the primary actions", async ({
-  page,
-  request
+  page
 }) => {
   await page.setViewportSize({ width: 360, height: 640 })
-  await openEditor(page, request)
+  await openEditor(page)
 
   await expect(page.locator("#ed6-tags")).toBeVisible()
   await expect(page.locator("#ed6-parent")).toBeVisible()
@@ -280,7 +276,7 @@ test("page theme saves independently, persists across reload, and resets to inhe
   page,
   request
 }) => {
-  await openEditor(page, request)
+  await openEditor(page)
   await expect(page.locator("[data-properties='theme']")).toBeVisible()
   await expect(page.locator("#ed6-theme-type")).toHaveValue("inherit")
 
@@ -345,7 +341,7 @@ test("a failed page theme save reports the failure without discarding editor sta
   request
 }) => {
   await request.post(`${FIXTURE_URL}/set-properties-failure?step=theme&code=4000`)
-  await openEditor(page, request)
+  await openEditor(page)
   await page.locator("#ed6-title").fill("Theme Failure Keeps Title")
   await page.locator(".wikitext-editor .cm-content").click()
   await page.keyboard.press("End")

@@ -25,7 +25,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
   const rawUserId = url.searchParams.get("userId")
   const rawUsername = url.searchParams.get("username") ?? url.searchParams.get("to")
 
-  let recipient = null
+  let recipient
   if (rawUserId !== null) {
     const recipientId = parseCompatibilityMessageRecipientId(rawUserId)
     if (recipientId === null) {

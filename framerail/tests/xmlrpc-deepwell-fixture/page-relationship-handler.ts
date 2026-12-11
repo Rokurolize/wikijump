@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import { fixtureState, hasExactKeys, isFixtureSiteId } from "./context.ts"
 import {
   backlinksByPage,
@@ -12,11 +13,11 @@ export const handlePageRelationshipRpc = ({
   rpcRequest,
   request
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
 }) => {
   const { pageReadRequests } = fixtureState
-  let result: any
+  let result: unknown
 
   if (
     rpcRequest.method === "parent_get_direct_metadata" &&

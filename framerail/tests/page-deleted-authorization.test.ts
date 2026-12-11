@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 
@@ -11,9 +13,9 @@ const TRUSTED_CONTEXT = {
   sessionToken: SESSION_TOKEN
 }
 
-let client: any
-let actions: any
-let closeHarness: any
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let actions: SsrModuleExport
+let closeHarness: () => Promise<void>
 
 before(async () => {
   const harness = await startPageActionHarness()
@@ -33,11 +35,11 @@ const requestEvent = (overrides = {}) =>
     sessionToken: SESSION_TOKEN,
     requestContext: { ...TRUSTED_CONTEXT },
     ...overrides
-  } as any)
+  } as SsrModuleExport)
 
 test("deleted-page actions use the authenticated route context", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") {
       return {

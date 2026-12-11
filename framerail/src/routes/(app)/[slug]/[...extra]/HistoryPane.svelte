@@ -680,7 +680,8 @@
       />
     </div>
   </form>
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -- the scrollable revision list must be keyboard focusable -->
+  <!-- the scrollable revision list must be keyboard focusable -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     id="revision-list"
     class="revision-list"

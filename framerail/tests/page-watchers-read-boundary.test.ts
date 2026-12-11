@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -6,14 +8,14 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let watchersPane: any
-let watchersList: any
-let client: any
-let originalClientRequest: any
-let pageWatchersAction: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let watchersPane: SsrModuleExport
+let watchersList: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let pageWatchersAction: SsrModuleExport
 
 const fixtureWatchers = [
   {
@@ -41,7 +43,7 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ pageWatchersAction } = await vite.ssrLoadModule(
     "/src/lib/server/load/page/page-relation-actions.ts"
   ))
@@ -95,8 +97,8 @@ test("WatchersPane SSR exposes a lazy read pane with no roster and no denial", (
 })
 
 test("Watchers handler delegates the posted page id to the typed Deepwell view", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "page_watchers") {
       return fixtureWatchers

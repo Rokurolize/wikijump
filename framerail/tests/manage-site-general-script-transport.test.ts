@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -19,11 +21,11 @@ const capturedSite = {
   welcome_page: "system:welcome"
 }
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let route: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let route: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -31,7 +33,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   route = await vite.ssrLoadModule(
     "/src/routes/(app)/ajax-module-connector.php/+server.ts"
   )
@@ -44,8 +46,8 @@ after(async () => {
 })
 
 test("ManageSiteGeneral AMC route emits its active script over HTTPS", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "admin_view") {
       return {
@@ -79,7 +81,7 @@ test("ManageSiteGeneral AMC route emits its active script over HTTPS", async () 
   assert.equal(payload.status, "ok")
   assert.deepEqual(payload.jsInclude, [EXPECTED_SCRIPT_URL])
   assert.equal(
-    payload.jsInclude.every((url: any) => url.startsWith("https://")),
+    payload.jsInclude.every((url: SsrModuleExport) => url.startsWith("https://")),
     true
   )
   assert.deepEqual(

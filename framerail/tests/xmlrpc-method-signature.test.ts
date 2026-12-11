@@ -6,12 +6,12 @@ import { createJiti } from "jiti"
 
 const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
 const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { dispatchXmlRpcCall } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/xmlrpc/methods.ts", import.meta.url))
-)
-const { serializeMethodResponse } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/xmlrpc/protocol.ts", import.meta.url))
-)
+const { dispatchXmlRpcCall } = await jiti.import<
+  typeof import("../src/lib/server/xmlrpc/methods.ts")
+>(fileURLToPath(new URL("../src/lib/server/xmlrpc/methods.ts", import.meta.url)))
+const { serializeMethodResponse } = await jiti.import<
+  typeof import("../src/lib/server/xmlrpc/protocol.ts")
+>(fileURLToPath(new URL("../src/lib/server/xmlrpc/protocol.ts", import.meta.url)))
 
 test("system.multicall signature matches Wikidot", async () => {
   const signature = await dispatchXmlRpcCall(

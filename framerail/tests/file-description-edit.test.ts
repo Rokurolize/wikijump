@@ -47,7 +47,7 @@ test("fileSetDescription action requires a session and forwards payload to Deepw
   const harness = await startPageActionHarness()
   const { client, actions } = harness
   try {
-    const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+    const calls: { method: string; params: Record<string, unknown> }[] = []
     client.request = async (method: string, params: Record<string, unknown>) => {
       calls.push({ method, params })
       if (method === "session_get") return { user_id: 9 }

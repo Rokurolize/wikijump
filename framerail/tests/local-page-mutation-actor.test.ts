@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -7,10 +8,10 @@ import { createTestViteServer } from "./vite-test-server.ts"
 const root = fileURLToPath(new URL("..", import.meta.url))
 const LOCAL_SITE = "scpaiueouiuiuiui"
 
-let previousWorkingDirectory: any
-let vite: any
-let requirePageMutationUserId: any
-let deepwellRequestHeaders: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let requirePageMutationUserId: SsrModuleExport
+let deepwellRequestHeaders: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -30,7 +31,7 @@ after(async () => {
 })
 
 test("the local page mutation actor is wired into the trusted Deepwell request", () => {
-  const requestContext: any = { siteId: 17, page: "draft" }
+  const requestContext: SsrModuleExport = { siteId: 17, page: "draft" }
   const context = {
     requestContext,
     sessionUserId: undefined,
@@ -54,7 +55,7 @@ test("mirrors and cross-site submissions never mark a local Deepwell actor", () 
     ["scp-jp", 17, 17],
     [LOCAL_SITE, 17, 18]
   ]) {
-    const requestContext: any = { siteId: requestSiteId }
+    const requestContext: SsrModuleExport = { siteId: requestSiteId }
     const context = {
       requestContext,
       sessionUserId: undefined,
@@ -73,7 +74,7 @@ test("mirrors and cross-site submissions never mark a local Deepwell actor", () 
 })
 
 test("authenticated mutations keep their session actor and do not set the local marker", () => {
-  const requestContext: any = { siteId: 17, sessionToken: "session-token" }
+  const requestContext: SsrModuleExport = { siteId: 17, sessionToken: "session-token" }
   const context = {
     requestContext,
     sessionUserId: 42,

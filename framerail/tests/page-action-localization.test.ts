@@ -1,13 +1,14 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { after, before, test } from "node:test"
 
 import { createTestViteServer } from "./vite-test-server.ts"
 
-let vite: any
-let buildPageTranslateKeys: any
-let finalizePreloadData: any
-let getPreloadBackendLocales: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let buildPageTranslateKeys: SsrModuleExport
+let finalizePreloadData: SsrModuleExport
+let getPreloadBackendLocales: SsrModuleExport
 
 before(async () => {
   vite = await createTestViteServer()

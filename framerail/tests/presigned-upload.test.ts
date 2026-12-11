@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import { strict as assert } from "node:assert"
 import test from "node:test"
 
@@ -22,7 +23,7 @@ test("presigned uploads fulfill only after an accepted PUT", async (t) => {
   t.after(() => {
     globalThis.fetch = originalFetch
   })
-  let request: { url: unknown; init: any } | undefined
+  let request: { url: unknown; init: SsrModuleExport } | undefined
   globalThis.fetch = async (url, init) => {
     request = { url, init }
     return new Response(null, { status: 200 })

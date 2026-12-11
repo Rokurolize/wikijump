@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -11,14 +12,14 @@ import {
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let inboxPage: any
-let sentPage: any
-let draftsPage: any
-let loadMessageList: any
-let client: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let inboxPage: SsrModuleExport
+let sentPage: SsrModuleExport
+let draftsPage: SsrModuleExport
+let loadMessageList: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -132,7 +133,7 @@ test("message list loading forwards parsed offsets and limits for all folders", 
     user_session: { user: { user_id: 1001 } }
   })
   const locals = { requestContext: { sessionToken: "fixture-session" } }
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   const calls: { method: string; params: Record<string, unknown> }[] = []
   client.request = async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params })

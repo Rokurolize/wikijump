@@ -1,9 +1,10 @@
+import type { FixtureRpcRequest, FixtureState } from "./context.ts"
 export const handleInfoRpc = ({
   rpcRequest,
   fixtureState
 }: {
-  rpcRequest: any
-  fixtureState: any
+  rpcRequest: FixtureRpcRequest
+  fixtureState: FixtureState
 }) => {
   if (rpcRequest.method !== "info") return undefined
 

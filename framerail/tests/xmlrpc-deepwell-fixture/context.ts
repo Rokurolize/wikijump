@@ -1,8 +1,15 @@
 import type { IncomingMessage } from "node:http"
+import type { JSONRPCParams } from "json-rpc-2.0"
 
 import { pages } from "./data.ts"
 
-export type RpcParams = Record<string, any>
+export type RpcParams = JSONRPCParams
+
+export type FixtureRpcRequest = {
+  id?: number | string | null
+  method: string
+  params?: JSONRPCParams
+}
 
 export type FixtureFile = {
   content: Buffer
@@ -207,16 +214,16 @@ export const fixtureState = {
       updated_at: null,
       deleted_at: null
     }
-  ] as Record<string, any>[],
+  ] as Record<string, JSONRPCParams>[],
   nextFilterId: 9102,
-  moderationReviewItems: [] as Record<string, any>[],
-  moderationReviewIncidences: [] as Record<string, any>[],
+  moderationReviewItems: [] as Record<string, JSONRPCParams>[],
+  moderationReviewIncidences: [] as Record<string, JSONRPCParams>[],
   nextModerationReviewItemId: 9701,
   nextModerationReviewIncidenceId: 9801,
-  filterAuditEvents: [] as Record<string, any>[],
+  filterAuditEvents: [] as Record<string, JSONRPCParams>[],
   audit: {
     nextMonitorId: 801,
-    monitors: [] as any[],
+    monitors: [] as JSONRPCParams[],
     events: [
       {
         event_id: 902,
@@ -264,7 +271,7 @@ export const fixtureState = {
         metadata_redacted: false,
         redacted_fields: ["ip_address"]
       }
-    ] as any[]
+    ] as JSONRPCParams[]
   },
   siteBans: {
     nextRelationId: 9601,
@@ -285,7 +292,7 @@ export const fixtureState = {
         deleted_by: null,
         deleted_at: null
       }
-    ] as Record<string, any>[]
+    ] as Record<string, JSONRPCParams>[]
   },
   memberManagement: {
     roles: [
@@ -607,3 +614,5 @@ export const requestContextHeaders = (request: IncomingMessage) => ({
 export const resetRequestGroups = (requestGroups: Record<string, unknown[]>) => {
   for (const requests of Object.values(requestGroups)) requests.length = 0
 }
+
+export type FixtureState = typeof fixtureState

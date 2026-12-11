@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import { fixtureState, hasExactKeys, pageById, requestContextHeaders } from "./context.ts"
 import { sendRpcError } from "./response.ts"
 
@@ -6,7 +7,7 @@ export const handlePageThemeWriteRpc = ({
   request,
   response
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
   response: import("node:http").ServerResponse
 }) => {

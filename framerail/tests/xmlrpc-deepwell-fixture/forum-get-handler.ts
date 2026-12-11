@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import type { ServerResponse } from "node:http"
 
 import { fixtureState, isSignedI64String } from "./context.ts"
@@ -9,7 +10,7 @@ export const handleForumGetRpc = ({
   rpcRequest,
   response
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   response: ServerResponse
 }):
   | { result?: (FixtureForumPost & { fullname: string })[]; responded?: boolean }

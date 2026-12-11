@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 
@@ -14,7 +15,7 @@ const translate = (locales: string[], keys: string[]) =>
         allow_missing: true
       }
     }
-  } as any)!.result
+  } as SsrModuleExport)!.result
 
 test("a mixed profile translation batch keeps shared avatar labels", () => {
   assert.deepEqual(

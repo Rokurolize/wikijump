@@ -63,7 +63,7 @@ const historyEvent = (body: Record<string, unknown>) => ({
 })
 
 async function callHistoryAction(body: Record<string, unknown>, rows = revisions) {
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   const calls: { method: string; params: Record<string, unknown> }[] = []
   client.request = async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params })

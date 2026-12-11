@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -5,21 +6,21 @@ import { after, before, test } from "node:test"
 import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let requests: any[]
-let pageRoute: any
-let printerRoute: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let requests: SsrModuleExport[]
+let pageRoute: SsrModuleExport
+let printerRoute: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
   process.chdir(root)
   vite = await createTestViteServer()
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
-  client.request = async (method: any) => {
+  originalClientRequest = client.request.bind(client)
+  client.request = async (method) => {
     requests.push(method)
     throw new Error(`Unexpected Deepwell request: ${method}`)
   }
@@ -46,12 +47,15 @@ const request = new Request("https://site.example.test/_admin", {
 const cookies = { get: () => undefined }
 const locals = {}
 
-async function assertRedirect(load: any, params: any) {
-  await assert.rejects(load({ params, request, cookies, locals }), (thrown: any) => {
-    assert.equal(thrown.status, 303)
-    assert.equal(thrown.location, "/_admin")
-    return true
-  })
+async function assertRedirect(load: SsrModuleExport, params: SsrModuleExport) {
+  await assert.rejects(
+    load({ params, request, cookies, locals }),
+    (thrown: SsrModuleExport) => {
+      assert.equal(thrown.status, 303)
+      assert.equal(thrown.location, "/_admin")
+      return true
+    }
+  )
 }
 
 test("reserved admin no-render aliases redirect before article lookup", async () => {

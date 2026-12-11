@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -6,11 +7,11 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let SvelteMap: any
-let fileListComponent: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let SvelteMap: SsrModuleExport
+let fileListComponent: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -96,7 +97,7 @@ test("Files SSR isolates filename cells from imported themes that style .name", 
   assert.match(body, /<h1[^>]*>Files<\/h1>/u)
   assert.match(body, /Total files:\s*1/u)
   assert.match(body, /Total size:\s*42 Bytes/u)
-  const header = body.match(/<thead[^>]*>[\s\S]*<\/thead>/u)?.[0] ?? ""
+  const header = /<thead[^>]*>[\s\S]*<\/thead>/u.exec(body)?.[0] ?? ""
   assert.match(header, /File name/u)
   assert.match(header, /File type/u)
   assert.match(header, /Size/u)

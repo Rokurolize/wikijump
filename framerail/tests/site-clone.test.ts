@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -15,16 +17,16 @@ const clientIp = "192.0.2.10"
 const newSiteAuthority = "cloned-wiki.example.test"
 const newSiteOrigin = "https://cloned-wiki.example.test"
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let actions: Record<string, any>
-let clonePage: any
-let cloneSettings: any
-let render: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let actions: Record<string, JSONRPCParams>
+let clonePage: SsrModuleExport
+let cloneSettings: SsrModuleExport
+let render: typeof import("svelte/server").render
 
-const deepwellCalls: any[] = []
+const deepwellCalls: JSONRPCParams[] = []
 
 const siteHeaders = {
   "X-Wikijump-Site-Id": String(siteId),
@@ -65,7 +67,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ actions } = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/admin/clone/+page.server.ts"
   ))
@@ -86,7 +88,7 @@ after(async () => {
 
 test("a permitted administrator's submission calls site_clone with the expected arguments and lands on a success state naming the destination", async () => {
   deepwellCalls.length = 0
-  client.request = async (method: any, params: any, context: any) => {
+  client.request = async (method, params, context) => {
     deepwellCalls.push({ method, params, context })
     if (method === "site_clone") return outcome
     if (method === "site_domain") return newSiteAuthority
@@ -123,7 +125,7 @@ test("an anonymous or non-admin submission is refused by the endpoint's response
     [memberToken, 3106, "Permission denied"]
   ] as const) {
     deepwellCalls.length = 0
-    client.request = async (method: any, params: any, context: any) => {
+    client.request = async (method, params, context) => {
       deepwellCalls.push({ method, params, context })
       assert.equal(method, "site_clone")
       throw rpcError(code, "endpoint refusal")
@@ -146,7 +148,7 @@ test("an anonymous or non-admin submission is refused by the endpoint's response
 test("a slug-conflict error renders as a form error", async () => {
   deepwellCalls.length = 0
   const message = "cannot clone site, a site with slug 'cloned-wiki' already exists"
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     deepwellCalls.push({ method })
     assert.equal(method, "site_clone")
     throw rpcError(2102, message)

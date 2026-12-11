@@ -1,9 +1,10 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import { handlePageLookupRpc } from "./page-lookup-handler.ts"
 import { handlePageRelationshipRpc } from "./page-relationship-handler.ts"
 import { hasExactKeys } from "./context.ts"
 
 export const handlePageDetailRpc = (input: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
   response: import("node:http").ServerResponse
 }) => {

@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
@@ -8,10 +9,10 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let pageHeadComponent: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let pageHeadComponent: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -29,9 +30,13 @@ after(async () => {
   if (previousWorkingDirectory) process.chdir(previousWorkingDirectory)
 })
 
-const row = (name: any, content: any, all_pages: any) => ({ name, content, all_pages })
+const row = (
+  name: SsrModuleExport,
+  content: SsrModuleExport,
+  all_pages: SsrModuleExport
+) => ({ name, content, all_pages })
 
-const renderHeadMetaTags = (metaTags: any) => {
+const renderHeadMetaTags = (metaTags: SsrModuleExport) => {
   const { head } = render(pageHeadComponent, {
     props: { fontPreloadHrefs: [], compiledBodyStylesHead: "", metaTags }
   })
@@ -71,8 +76,8 @@ test("the meta tag each key is unique for every stored row", async () => {
     new URL("../src/routes/(app)/[slug]/[...extra]/PageHead.svelte", import.meta.url),
     "utf8"
   )
-  const blocks: any[] = []
-  const visit = (node: any) => {
+  const blocks: SsrModuleExport[] = []
+  const visit = (node: SsrModuleExport) => {
     if (!node || typeof node !== "object") return
     if (node.type === "EachBlock") blocks.push(node)
     for (const value of Object.values(node)) {

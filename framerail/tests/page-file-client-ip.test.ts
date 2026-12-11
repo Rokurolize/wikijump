@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import { after, before, test } from "node:test"
 
@@ -7,7 +9,7 @@ const CLIENT_IP = "192.0.2.14"
 const SITE_ID = 17
 const TRUSTED_CONTEXT = { siteId: SITE_ID, page: "main" }
 
-const formEvent = (action: any, fields: any) => {
+const formEvent = (action: SsrModuleExport, fields: SsrModuleExport) => {
   const data = new FormData()
   for (const [name, value] of Object.entries(fields)) data.set(name, String(value))
   return {
@@ -43,10 +45,14 @@ after(async () => {
 
 test("file edit, restore, and rollback actions forward getClientAddress through Deepwell", async () => {
   const { client, actions } = harness
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   try {
-    const calls: any[] = []
-    client.request = async (method: any, params: any, context: any) => {
+    const calls: JSONRPCParams[] = []
+    client.request = async (
+      method: SsrModuleExport,
+      params: SsrModuleExport,
+      context: SsrModuleExport
+    ) => {
       calls.push({ method, params, context })
       if (method === "session_get") return { user_id: 3 }
       if (["file_edit", "file_restore", "file_rollback"].includes(method)) {
@@ -94,7 +100,7 @@ test("file edit, restore, and rollback actions forward getClientAddress through 
           sessionToken: "file-session"
         },
         clientAddress: CLIENT_IP
-      } as any)
+      } as SsrModuleExport)
     )
 
     const mutations = calls.filter(({ method }) =>
@@ -123,10 +129,14 @@ test("file edit, restore, and rollback actions forward getClientAddress through 
 
 test("file delete and move actions bind the actor and routed page context", async () => {
   const { client, actions } = harness
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   try {
-    const calls: any[] = []
-    client.request = async (method: any, params: any, context: any) => {
+    const calls: JSONRPCParams[] = []
+    client.request = async (
+      method: SsrModuleExport,
+      params: SsrModuleExport,
+      context: SsrModuleExport
+    ) => {
       calls.push({ method, params, context })
       if (method === "session_get") return { user_id: 3 }
       if (method === "file_delete" || method === "file_move") return { ok: true }
@@ -146,7 +156,7 @@ test("file delete and move actions bind the actor and routed page context", asyn
         siteId: SITE_ID,
         sessionToken: "file-session",
         requestContext: { ...TRUSTED_CONTEXT, sessionToken: "file-session" }
-      } as any)
+      } as SsrModuleExport)
     )
     await actions.fileMove(
       formEvent("fileMove", {
@@ -198,10 +208,14 @@ test("file delete and move actions bind the actor and routed page context", asyn
 
 test("file revision reads forward the routed request context to Deepwell", async () => {
   const { client, actions } = harness
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   try {
-    const calls: any[] = []
-    client.request = async (method: any, params: any, context: any) => {
+    const calls: JSONRPCParams[] = []
+    client.request = async (
+      method: SsrModuleExport,
+      params: SsrModuleExport,
+      context: SsrModuleExport
+    ) => {
       calls.push({ method, params, context })
       if (method === "file_revision_range") {
         return [{ revision_id: 5, revision_number: 2 }]
@@ -209,7 +223,7 @@ test("file revision reads forward the routed request context to Deepwell", async
       throw new Error(`Unexpected Deepwell method ${method}`)
     }
 
-    const requestEvent = (body: any, siteId: any = SITE_ID) =>
+    const requestEvent = (body: SsrModuleExport, siteId: SsrModuleExport = SITE_ID) =>
       pageActionEvent({
         action: "fileHistory",
         body,

@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 
@@ -5,7 +6,7 @@ import { handleAjaxModuleConnectorRequest } from "../src/lib/server/ajax-module-
 
 const MODULE_NAME = "managesite/ManageSiteGeneralModule"
 
-const request = (body: any) =>
+const request = (body: SsrModuleExport) =>
   new Request("http://sandbox.local/ajax-module-connector.php", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },

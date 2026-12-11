@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -11,10 +12,10 @@ import {
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let userInfoPage: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let userInfoPage: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -134,7 +135,7 @@ test("UserInfo SSR presents evidenced regular accounts as Wikidot free accounts 
       siteId: 7,
       locales: ["en"],
       target: user.slug,
-      userView: async () => ({ type: "user_found", data: { user } }) as any
+      userView: async () => ({ type: "user_found", data: { user } }) as SsrModuleExport
     })
     const body = render(userInfoPage, { props: { data } }).body
 
@@ -159,15 +160,14 @@ test("UserInfo SSR presents evidenced regular accounts as Wikidot free accounts 
 })
 
 test("UserInfo projects imported free accounts and the observed none/high karma labels", async () => {
-  for (const [user, karmaLabel] of importedTargets.map((user: any, index: any) => [
-    user,
-    ["none", "high"][index]
-  ])) {
+  for (const [user, karmaLabel] of importedTargets.map(
+    (user: SsrModuleExport, index: SsrModuleExport) => [user, ["none", "high"][index]]
+  )) {
     const data = (await loadWikidotUserInfo({
       siteId: 7,
       locales: ["en"],
       target: user.slug,
-      userView: async () => ({ type: "user_found", data: { user } }) as any
+      userView: async () => ({ type: "user_found", data: { user } }) as SsrModuleExport
     })) as UserInfoFound
     const body = render(userInfoPage, { props: { data } }).body
 
@@ -194,7 +194,7 @@ test("UserInfo presents evidence-backed imported public profile fields and very 
     locales: ["en"],
     target: seekGullImportedTarget.slug,
     userView: async () =>
-      ({ type: "user_found", data: { user: seekGullImportedTarget } }) as any
+      ({ type: "user_found", data: { user: seekGullImportedTarget } }) as SsrModuleExport
   })) as UserInfoFound
   const body = render(userInfoPage, { props: { data } }).body
 
@@ -253,7 +253,8 @@ test("UserInfo renders evidenced imported birthday and location with Wikidot dis
     siteId: 7,
     locales: ["en"],
     target: birthdayUser.slug,
-    userView: async () => ({ type: "user_found", data: { user: birthdayUser } }) as any
+    userView: async () =>
+      ({ type: "user_found", data: { user: birthdayUser } }) as SsrModuleExport
   })) as UserInfoFound
   const birthdayBody = render(userInfoPage, { props: { data: birthdayData } }).body
 
@@ -283,7 +284,8 @@ test("UserInfo renders evidenced imported birthday and location with Wikidot dis
     siteId: 7,
     locales: ["en"],
     target: locationUser.slug,
-    userView: async () => ({ type: "user_found", data: { user: locationUser } }) as any
+    userView: async () =>
+      ({ type: "user_found", data: { user: locationUser } }) as SsrModuleExport
   })) as UserInfoFound
   const locationBody = render(userInfoPage, { props: { data: locationData } }).body
 
@@ -328,7 +330,7 @@ test("UserInfo renders the evidenced birthday/location field order", async () =>
     siteId: 7,
     locales: ["en"],
     target: user.slug,
-    userView: async () => ({ type: "user_found", data: { user } }) as any
+    userView: async () => ({ type: "user_found", data: { user } }) as SsrModuleExport
   })) as UserInfoFound
   const body = render(userInfoPage, { props: { data } }).body
 
@@ -359,7 +361,7 @@ test("UserInfo preserves an evidenced explicit-http imported website link", asyn
     siteId: 7,
     locales: ["en"],
     target: user.slug,
-    userView: async () => ({ type: "user_found", data: { user } }) as any
+    userView: async () => ({ type: "user_found", data: { user } }) as SsrModuleExport
   })) as UserInfoFound
   const body = render(userInfoPage, { props: { data } }).body
 
@@ -396,7 +398,7 @@ test("UserInfo omits empty and tombstone imported profile fields", async () => {
       siteId: 7,
       locales: ["en"],
       target: user.slug,
-      userView: async () => ({ type: "user_found", data: { user } }) as any
+      userView: async () => ({ type: "user_found", data: { user } }) as SsrModuleExport
     })) as UserInfoFound
     const body = render(userInfoPage, { props: { data } }).body
 
@@ -422,7 +424,7 @@ test("UserInfo omits malformed imported birthday values", async () => {
       siteId: 7,
       locales: ["en"],
       target: user.slug,
-      userView: async () => ({ type: "user_found", data: { user } }) as any
+      userView: async () => ({ type: "user_found", data: { user } }) as SsrModuleExport
     })) as UserInfoFound
     const body = render(userInfoPage, { props: { data } }).body
 
@@ -437,7 +439,7 @@ test("UserInfo keeps an imported Pro profile without inventing an account-type l
     siteId: 7,
     locales: ["en"],
     target: user.slug,
-    userView: async () => ({ type: "user_found", data: { user } }) as any
+    userView: async () => ({ type: "user_found", data: { user } }) as SsrModuleExport
   })) as UserInfoFound
   const body = render(userInfoPage, { props: { data } }).body
 
@@ -472,7 +474,7 @@ test("UserInfo projects the evidenced imported medium karma label", async () => 
       siteId: 7,
       locales: ["en"],
       target: user.slug,
-      userView: async () => ({ type: "user_found", data: { user } }) as any
+      userView: async () => ({ type: "user_found", data: { user } }) as SsrModuleExport
     })) as UserInfoFound
     const body = render(userInfoPage, { props: { data } }).body
 
@@ -494,7 +496,7 @@ test("UserInfo omits unobserved imported karma labels", async () => {
       siteId: 7,
       locales: ["en"],
       target: user.slug,
-      userView: async () => ({ type: "user_found", data: { user } }) as any
+      userView: async () => ({ type: "user_found", data: { user } }) as SsrModuleExport
     })) as UserInfoFound
     const body = render(userInfoPage, { props: { data } }).body
 

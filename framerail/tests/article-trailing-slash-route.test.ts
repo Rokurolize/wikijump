@@ -84,10 +84,10 @@ const foundPage = (slug: string, title: string, redirectPage: string | null = nu
   }
 })
 
-const articleViews: Array<{
+const articleViews: {
   method: string
   route: { slug?: string; extra?: string } | null
-}> = []
+}[] = []
 
 const rpcResult = (
   method: string,
@@ -167,7 +167,7 @@ const listen = async (server: Server) => {
       resolve()
     })
   })
-  const address = server.address()
+  const address = server.address() as import("node:net").AddressInfo
   if (address === null || typeof address === "string") {
     throw new Error("expected the test server to listen on a TCP port")
   }

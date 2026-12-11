@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import { randomUUID } from "node:crypto"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
@@ -6,12 +7,19 @@ import { handleParentWriteRpc } from "./parent-write-handler.ts"
 import { fixtureState, hasExactKeys } from "./context.ts"
 import { sendRpcError } from "./response.ts"
 
-const invalidRegistrationChallenge = (response: ServerResponse, rpcRequest: any) => {
+const invalidRegistrationChallenge = (
+  response: ServerResponse,
+  rpcRequest: FixtureRpcRequest
+) => {
   sendRpcError(response, rpcRequest.id, 4114, "invalid or expired registration challenge")
   return { responded: true }
 }
 
-const handleRegistrationChallengeIssue = ({ rpcRequest }: { rpcRequest: any }) => {
+const handleRegistrationChallengeIssue = ({
+  rpcRequest
+}: {
+  rpcRequest: FixtureRpcRequest
+}) => {
   const params = rpcRequest.params
   if (
     rpcRequest.method !== "registration_challenge_issue" ||
@@ -43,7 +51,7 @@ const handleRegistrationChallengeVerify = ({
   rpcRequest,
   response
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   response: ServerResponse
 }) => {
   const params = rpcRequest.params
@@ -85,7 +93,7 @@ const handleRegistrationChallengeVerify = ({
 const handleEmailVerifyIssue = ({
   rpcRequest
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   response: ServerResponse
 }) => {
   const params = rpcRequest.params
@@ -114,7 +122,7 @@ const handleUserCreate = ({
   rpcRequest,
   response
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   response: ServerResponse
 }) => {
   const params = rpcRequest.params
@@ -186,7 +194,7 @@ const handleUserCreate = ({
 }
 
 export const handleWriteRpc = (input: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: IncomingMessage
   response: ServerResponse
 }) => {

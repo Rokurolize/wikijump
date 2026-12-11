@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -12,16 +14,16 @@ const siteHeaders = {
 const wellFormedToken = "A".repeat(48)
 const loginPassword = "correct horse battery"
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let views: any
-let getSession: any
-let loginLoad: any
-let resetRoute: any
-let deleteRoute: any
-let verifyRoute: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let views: SsrModuleExport
+let getSession: SsrModuleExport
+let loginLoad: SsrModuleExport
+let resetRoute: SsrModuleExport
+let deleteRoute: SsrModuleExport
+let verifyRoute: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -29,7 +31,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   views = await vite.ssrLoadModule("/src/lib/server/deepwell/views.ts")
   getSession = await vite.ssrLoadModule("/src/lib/server/auth/get-session.ts")
   loginLoad = await vite.ssrLoadModule("/src/lib/server/load/login.ts")
@@ -56,14 +58,14 @@ const invalidSessionError = () => ({
 })
 
 function fakeCookies(cookieValue: string | undefined) {
-  const setCalls: any[] = []
-  const deleteCalls: any[] = []
+  const setCalls: SsrModuleExport[] = []
+  const deleteCalls: SsrModuleExport[] = []
   return {
     setCalls,
     deleteCalls,
     get: () => cookieValue,
-    set: (...args: any[]) => setCalls.push(args),
-    delete: (...args: any[]) => deleteCalls.push(args)
+    set: (...args: SsrModuleExport[]) => setCalls.push(args),
+    delete: (...args: SsrModuleExport[]) => deleteCalls.push(args)
   }
 }
 
@@ -76,8 +78,8 @@ function postRequest(url: string, fields: Record<string, string>) {
 }
 
 test("SEC-02: article view retries anonymously when the session token is invalid", async () => {
-  const calls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push([method, params])
     if (method !== "article_view") throw new Error(`unexpected method ${method}`)
     if (params.session_token === "bogus-token") throw invalidSessionError()
@@ -91,8 +93,8 @@ test("SEC-02: article view retries anonymously when the session token is invalid
 })
 
 test("SEC-02: a valid session token is used as-is, other errors are not retried", async () => {
-  const calls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push([method, params])
     if (params.session_token === "valid-token") return { resolvedSession: "valid-token" }
     throw Object.assign(new Error("unrelated failure"), { code: 5000 })
@@ -104,14 +106,14 @@ test("SEC-02: a valid session token is used as-is, other errors are not retried"
 
   await assert.rejects(
     () => views.articleView(17, ["en"], null, "other-token"),
-    (error: any) => error.code === 5000
+    (error: SsrModuleExport) => error.code === 5000
   )
   assert.equal(calls.length, 2)
 })
 
 test("SEC-02: cookie session resolution maps bogus and revoked tokens to anonymous", async () => {
-  const sessionGetCalls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const sessionGetCalls: SsrModuleExport[] = []
+  client.request = async (method, params) => {
     assert.equal(method, "session_get")
     sessionGetCalls.push(params[0])
     if (params[0] === "valid-token") {
@@ -203,9 +205,15 @@ const verifiedRegular = {
 }
 const wikidotUser = { user_type: "wikidot" }
 
-function stubLogin({ user, needsMfa = false }: { user: any; needsMfa?: boolean }) {
-  const logoutCalls: any[] = []
-  client.request = async (method: string, params: any) => {
+function stubLogin({
+  user,
+  needsMfa = false
+}: {
+  user: SsrModuleExport
+  needsMfa?: boolean
+}) {
+  const logoutCalls: SsrModuleExport[] = []
+  client.request = async (method, params) => {
     switch (method) {
       case "login":
         return { session_token: "login-token", needs_mfa: needsMfa }
@@ -230,10 +238,10 @@ const restrictedSessionError = () =>
     code: 3003
   })
 
-function stubMfaLogin({ user }: { user: any }) {
-  const logoutCalls: any[] = []
-  const userViewCalls: any[] = []
-  client.request = async (method: string, params: any) => {
+function stubMfaLogin({ user }: { user: SsrModuleExport }) {
+  const logoutCalls: SsrModuleExport[] = []
+  const userViewCalls: SsrModuleExport[] = []
+  client.request = async (method, params) => {
     switch (method) {
       case "login":
         return { session_token: "restricted-token", needs_mfa: true }
@@ -255,7 +263,7 @@ function stubMfaLogin({ user }: { user: any }) {
   return { logoutCalls, userViewCalls }
 }
 
-function loginEvent(fields: Record<string, string>, cookies: any) {
+function loginEvent(fields: Record<string, string>, cookies: SsrModuleExport) {
   return {
     request: postRequest("https://test.wikijump.localhost/-/login", fields),
     getClientAddress: () => "127.0.0.1",
@@ -307,7 +315,9 @@ test("C2W2-2: a verified MFA account completes login end to end", async () => {
   assert.equal(result.isLoggedIn, true)
   assert.equal(result.needsMfa, false)
   assert.deepEqual(logoutCalls, [])
-  assert.ok(cookies.setCalls.some(([name]: any[]) => name === "wikijump_token"))
+  assert.ok(
+    cookies.setCalls.some(([name]: SsrModuleExport[]) => name === "wikijump_token")
+  )
 })
 
 test("SEC-04: an unverified MFA account is refused at MFA completion", async () => {
@@ -355,7 +365,11 @@ test("SEC-04: verified native accounts and imported-variant users are not gated"
   )
   assert.equal(verifiedResult.isLoggedIn, true)
   assert.equal(verifiedResult.needsMfa, false)
-  assert.ok(verifiedCookies.setCalls.some(([name]: any[]) => name === "wikijump_token"))
+  assert.ok(
+    verifiedCookies.setCalls.some(
+      ([name]: SsrModuleExport[]) => name === "wikijump_token"
+    )
+  )
 
   stubLogin({ user: wikidotUser })
   const wikidotCookies = fakeCookies(undefined)
@@ -363,5 +377,7 @@ test("SEC-04: verified native accounts and imported-variant users are not gated"
     loginEvent(passwordFields, wikidotCookies)
   )
   assert.equal(wikidotResult.isLoggedIn, true)
-  assert.ok(wikidotCookies.setCalls.some(([name]: any[]) => name === "wikijump_token"))
+  assert.ok(
+    wikidotCookies.setCalls.some(([name]: SsrModuleExport[]) => name === "wikijump_token")
+  )
 })

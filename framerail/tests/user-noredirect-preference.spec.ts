@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import { expect, test, waitForSvelteDelegatedHandler } from "./hermetic-playwright"
 
 const FIXTURE_URL = `http://127.0.0.1:${process.env.PLAYWRIGHT_FIXTURE_PORT ?? "42747"}`
@@ -10,15 +11,15 @@ const SESSION_TOKEN = "fixture-authenticated-session-token"
 const ALIAS_SLUG = "PAGE-WORKFLOW-PROBE"
 const CANONICAL_SLUG = "page-workflow-probe"
 
-const addSessionCookie = async (page: any) => {
+const addSessionCookie = async (page: SsrModuleExport) => {
   await page
     .context()
     .addCookies([{ name: "wikijump_token", value: SESSION_TOKEN, url: APP_URL }])
 }
 
-const saveSettings = async (page: any) => {
+const saveSettings = async (page: SsrModuleExport) => {
   const saveResponse = page.waitForResponse(
-    (response: any) =>
+    (response: SsrModuleExport) =>
       new URL(response.url()).pathname === "/-/settings" &&
       response.request().method() === "POST"
   )
@@ -26,7 +27,7 @@ const saveSettings = async (page: any) => {
   await saveResponse
 }
 
-const openSettings = async (page: any) => {
+const openSettings = async (page: SsrModuleExport) => {
   await page.goto("/-/settings")
   await waitForSvelteDelegatedHandler(page, "#user-display-locales button")
 }

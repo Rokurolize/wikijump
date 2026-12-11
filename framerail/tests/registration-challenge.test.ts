@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -17,10 +18,10 @@ const parentData = {
 }
 
 let previousWorkingDirectory: string
-let vite: any
-let client: any
-let originalClientRequest: any
-let registerRoute: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let registerRoute: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -30,7 +31,7 @@ before(async () => {
   registerRoute = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/register/+page.server.ts"
   )
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
 })
 
 after(async () => {
@@ -46,11 +47,11 @@ function installChallengeMock({ enabled = true } = {}) {
     proofCounter: 0,
     challenges: new Map<string, { answer: string; consumed: boolean }>(),
     proofs: new Map<string, { consumed: boolean }>(),
-    calls: [] as { method: string; params: any }[],
+    calls: [] as { method: string; params: SsrModuleExport }[],
     userCreateError: null as null | { code: number; message: string }
   }
 
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     state.calls.push({ method, params })
     if (method === "translate") return {}
     if (method === "info") {
@@ -138,7 +139,7 @@ async function postRegistration(fields: Record<string, string> = {}) {
   })
 }
 
-function failureFacts(result: any) {
+function failureFacts(result: SsrModuleExport) {
   assert.equal(result.status, 400)
   const data = result.data
   return {
@@ -167,8 +168,9 @@ test("register load issues a fresh arithmetic challenge when policy requires one
   assert.equal(data.registrationChallenge.right_operand, 27)
   assert.equal(typeof data.registrationChallenge.token, "string")
   assert.deepEqual(
-    state.calls.find(({ method }: any) => method === "registration_challenge_issue")
-      ?.params,
+    state.calls.find(
+      ({ method }: { method: string }) => method === "registration_challenge_issue"
+    )?.params,
     { ip_address: "192.0.2.77" }
   )
 })
@@ -188,7 +190,9 @@ test("correct challenge creates one account with a single-use proof", async () =
   })
 
   assert.equal(result.isRegistered, true)
-  const create = state.calls.find(({ method }: any) => method === "user_create")
+  const create = state.calls.find(
+    ({ method }: { method: string }) => method === "user_create"
+  )
   assert.ok(create)
   assert.equal(typeof create.params.registration_proof, "string")
   assert.equal(create.params.ip_address, "127.0.0.99")
@@ -201,7 +205,8 @@ test("correct challenge creates one account with a single-use proof", async () =
   assert.equal(replay.status, 400)
   assert.equal(replay.data.registrationFailed, true)
   assert.equal(
-    state.calls.filter(({ method }: any) => method === "user_create").length,
+    state.calls.filter(({ method }: { method: string }) => method === "user_create")
+      .length,
     1
   )
 })
@@ -230,7 +235,7 @@ test("reload action replaces the challenge and preserves non-secret fields", asy
   assert.equal(result.form.data.challengeResponse, "")
   assert.equal(JSON.stringify(result).includes("very-secure-password-123"), false)
 
-  const methods = state.calls.map(({ method }: any) => method)
+  const methods = state.calls.map(({ method }: { method: string }) => method)
   assert.equal(
     methods.filter((method: string) => method === "registration_challenge_issue").length,
     1
@@ -238,8 +243,9 @@ test("reload action replaces the challenge and preserves non-secret fields", asy
   assert.equal(methods.includes("registration_challenge_verify"), false)
   assert.equal(methods.includes("user_create"), false)
   assert.deepEqual(
-    state.calls.find(({ method }: any) => method === "registration_challenge_issue")
-      ?.params,
+    state.calls.find(
+      ({ method }: { method: string }) => method === "registration_challenge_issue"
+    )?.params,
     { ip_address: "127.0.0.99" }
   )
 })
@@ -289,10 +295,12 @@ test("disabled policy preserves the pre-challenge registration path", async () =
 
   const result = await postRegistration()
   assert.equal(result.isRegistered, true)
-  const methods = state.calls.map(({ method }: any) => method)
+  const methods = state.calls.map(({ method }: { method: string }) => method)
   assert.equal(methods.includes("registration_challenge_issue"), false)
   assert.equal(methods.includes("registration_challenge_verify"), false)
-  const create = state.calls.find(({ method }: any) => method === "user_create")
+  const create = state.calls.find(
+    ({ method }: { method: string }) => method === "user_create"
+  )
   assert.ok(create)
   assert.equal("registration_proof" in create.params, false)
 })

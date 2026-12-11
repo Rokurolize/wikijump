@@ -33,7 +33,7 @@ const allocateLoopbackPort = () =>
     server.unref()
     server.once("error", reject)
     server.listen(0, "127.0.0.1", () => {
-      const address = server.address()
+      const address = server.address() as import("node:net").AddressInfo
       if (!address || typeof address === "string") {
         server.close(() => reject(new Error("Failed to allocate loopback port")))
         return

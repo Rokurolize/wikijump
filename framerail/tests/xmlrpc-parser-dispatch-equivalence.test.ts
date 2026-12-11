@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -16,8 +17,9 @@ assert.equal(
 )
 
 const jiti = createJiti(import.meta.url)
-const baseline = await jiti.import<any>(baselineFile)
-const current = await jiti.import<any>(
+const baseline =
+  await jiti.import<typeof import("../src/lib/server/xmlrpc/protocol.ts")>(baselineFile)
+const current = await jiti.import<typeof import("../src/lib/server/xmlrpc/protocol.ts")>(
   fileURLToPath(new URL("../src/lib/server/xmlrpc/protocol.ts", import.meta.url))
 )
 
@@ -36,15 +38,17 @@ test("XML-RPC rejects repeatedly unterminated nested tag openers without excessi
   assert.ok(performance.now() - start < 2_000, "tag scanning must remain bounded")
 })
 
-const outcome = (fn: any, xml: string) => {
+const outcome = (fn: SsrModuleExport, xml: string) => {
   try {
     return { ok: true, value: fn(xml) }
   } catch (error) {
     return {
       ok: false,
-      name: (error as any)?.constructor?.name ?? null,
-      code: (error as any)?.faultCode ?? null,
-      message: (error as any)?.faultString ?? String((error as any)?.message ?? error)
+      name: (error as SsrModuleExport)?.constructor?.name ?? null,
+      code: (error as SsrModuleExport)?.faultCode ?? null,
+      message:
+        (error as SsrModuleExport)?.faultString ??
+        String((error as SsrModuleExport)?.message ?? error)
     }
   }
 }

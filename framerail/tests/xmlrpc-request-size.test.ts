@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import http from "node:http"
 import { fileURLToPath } from "node:url"
@@ -7,19 +9,19 @@ import { createJiti } from "jiti"
 
 const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
 const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { client } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url))
-)
-const { MAX_XML_RPC_BODY_BYTES, handleXmlRpcRequest } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/xmlrpc/index.ts", import.meta.url))
-)
-const { MAX_XML_RPC_FILE_BYTES, decodeXmlRpcBase64 } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/xmlrpc/resource-methods.ts", import.meta.url))
-)
+const { client } = await jiti.import<
+  typeof import("../src/lib/server/deepwell/index.ts")
+>(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
+const { MAX_XML_RPC_BODY_BYTES, handleXmlRpcRequest } = await jiti.import<
+  typeof import("../src/lib/server/xmlrpc/index.ts")
+>(fileURLToPath(new URL("../src/lib/server/xmlrpc/index.ts", import.meta.url)))
+const { MAX_XML_RPC_FILE_BYTES, decodeXmlRpcBase64 } = await jiti.import<
+  typeof import("../src/lib/server/xmlrpc/resource-methods.ts")
+>(fileURLToPath(new URL("../src/lib/server/xmlrpc/resource-methods.ts", import.meta.url)))
 
 const basicAuth = `Basic ${Buffer.from("size-app:size-key").toString("base64")}`
 
-const xmlRpcFilesSaveOneRequest = (content: any) => `<?xml version="1.0"?>
+const xmlRpcFilesSaveOneRequest = (content: SsrModuleExport) => `<?xml version="1.0"?>
 <methodCall>
   <methodName>files.save_one</methodName>
   <params><param><value><struct>
@@ -30,7 +32,7 @@ const xmlRpcFilesSaveOneRequest = (content: any) => `<?xml version="1.0"?>
   </struct></value></param></params>
 </methodCall>`
 
-const xmlRpcRequest = (body: any) =>
+const xmlRpcRequest = (body: SsrModuleExport) =>
   new Request("http://127.0.0.1/xml-rpc-api.php", {
     body,
     headers: { authorization: basicAuth, "content-type": "text/xml" },
@@ -45,7 +47,7 @@ test("files.save_one rejects decoded content over its configured limit", () => {
 
   assert.throws(
     () => decodeXmlRpcBase64(content, configuredLimit),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error.faultCode === 413 &&
       error.httpStatus === 413 &&
       error.faultString === "files.save_one content is too large"
@@ -55,7 +57,7 @@ test("files.save_one rejects decoded content over its configured limit", () => {
 test("files.save_one fitting the configured XML envelope reaches its fixture", async (t) => {
   assert.equal(MAX_XML_RPC_BODY_BYTES, 67_108_864)
 
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   const originalEnv = {
     WIKIDOT_API_KEY: process.env.WIKIDOT_API_KEY,
     WIKIDOT_APP_NAME: process.env.WIKIDOT_APP_NAME,
@@ -81,15 +83,15 @@ test("files.save_one fitting the configured XML envelope reaches its fixture", a
     })
     request.on("end", () => response.writeHead(200).end())
   })
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve as any))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
   t.after(() => new Promise((resolve) => server.close(resolve)))
-  const address = server.address() as any
+  const address = server.address() as import("node:net").AddressInfo
   assert.equal(typeof address, "object")
 
   const contentBytes = Buffer.alloc(2048, 0x61)
   let fileGetCount = 0
-  const calls: any[] = []
-  client.request = async (method: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method) => {
     calls.push(method)
     if (method === "site_get") return { site_id: 17 }
     if (method === "page_get") {

@@ -3,7 +3,7 @@ import { after, before, test } from "node:test"
 
 import { createTestViteServer } from "./vite-test-server.ts"
 
-let vite: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
 let legalDestinations: typeof import("../src/lib/server/legal-links.ts").legalDestinations
 
 before(async () => {

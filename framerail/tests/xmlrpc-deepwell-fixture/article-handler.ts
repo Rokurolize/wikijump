@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest, RpcParams } from "./context.ts"
 import {
   fixtureState,
   hasExactKeys,
@@ -849,7 +850,7 @@ export const handleArticleRpc = ({
   rpcRequest,
   request
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
 }) => {
   const { articleReadRequests, pageReadRequests } = fixtureState
@@ -857,7 +858,7 @@ export const handleArticleRpc = ({
     rpcRequest.params?.route === null
       ? { slug: "main", extra: "" }
       : rpcRequest.params?.route
-  let result: any
+  let result: RpcParams
 
   if (
     rpcRequest.method === "article_view" &&

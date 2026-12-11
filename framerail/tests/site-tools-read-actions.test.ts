@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import test from "node:test"
@@ -10,7 +12,7 @@ import {
 } from "../src/lib/server/wikidot-site-tools.ts"
 import { requestWikidotSiteToolsModule } from "../src/lib/wikidot/wikidot-site-tools.ts"
 
-const request = (form: any) =>
+const request = (form: SsrModuleExport) =>
   new Request("http://scp-wiki.local/ajax-module-connector.php", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -18,8 +20,8 @@ const request = (form: any) =>
   })
 
 test("Site Tools AMC allows only the four observed read shapes", async () => {
-  const received: any[] = []
-  const shapes: any[] = [
+  const received: SsrModuleExport[] = []
+  const shapes: SsrModuleExport[] = [
     ["sitetools/SiteToolsModule", "1", {}],
     ["sitetools/WantedPagesModule", "2", {}],
     ["sitetools/OrphanedPagesModule", "3", {}],
@@ -86,8 +88,8 @@ test("Site Tools AMC rejects unobserved parameters before Deepwell", async () =>
 })
 
 test("Site Tools browser requests preserve exact module names and callback indices", async () => {
-  const calls: any[] = []
-  const fetcher = async (url: any, init: any) => {
+  const calls: JSONRPCParams[] = []
+  const fetcher = async (url: SsrModuleExport, init: SsrModuleExport) => {
     calls.push({ url, init, form: Object.fromEntries(new URLSearchParams(init.body)) })
     return new Response(JSON.stringify({ status: "ok", body: "<div>ok</div>" }))
   }
@@ -216,7 +218,7 @@ test("saved Wikidot Site tools action lazily activates the compatibility pane", 
 })
 
 test("Site Tools AMC fails closed when the renderer declines authorization", async () => {
-  const shapes: any[] = [
+  const shapes: SsrModuleExport[] = [
     ["sitetools/SiteToolsModule", "1", {}],
     ["sitetools/WantedPagesModule", "2", {}],
     ["sitetools/OrphanedPagesModule", "3", {}],

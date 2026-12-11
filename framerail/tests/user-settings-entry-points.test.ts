@@ -30,7 +30,7 @@ test("settings load exposes localized entry-point copy and the signed-in user's 
     const { loadUserSettings } = await vite.ssrLoadModule(
       "/src/lib/server/load/user-settings.ts"
     )
-    originalRequest = client.request
+    originalRequest = client.request.bind(client)
 
     const translateCalls: {
       messages: Record<string, unknown>

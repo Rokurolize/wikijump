@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -16,13 +18,13 @@ const parentData = {
   user_session: null
 }
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let routes: any
-let render: any
-let userProfilePage: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let routes: SsrModuleExport
+let render: typeof import("svelte/server").render
+let userProfilePage: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -34,7 +36,7 @@ before(async () => {
   ;({ default: userProfilePage } = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/user/[slug]/PageView.svelte"
   ))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   routes = {
     login: await vite.ssrLoadModule("/src/routes/(native)/[x+2d]/login/+page.server.ts"),
     logout: await vite.ssrLoadModule(
@@ -60,7 +62,7 @@ after(async () => {
   if (previousWorkingDirectory) process.chdir(previousWorkingDirectory)
 })
 
-const pageRequest = (path: any) =>
+const pageRequest = (path: SsrModuleExport) =>
   new Request(`https://wikijump.test${path}`, { headers: siteHeaders })
 
 test("account route loads expose their public SvelteKit page data", async () => {
@@ -68,9 +70,9 @@ test("account route loads expose their public SvelteKit page data", async () => 
     routes.preload.pageRouteProvidesPreload("/(native)/[x+2d]/user/[slug]"),
     true
   )
-  const userViewNames: any[] = []
-  const translateCalls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const userViewNames: SsrModuleExport[] = []
+  const translateCalls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     if (method === "translate") {
       translateCalls.push(params)
       return {}
@@ -239,7 +241,7 @@ test("public profile websites render safe actionable links and leave user pages 
     user: { user_id: 41, name: "Profile fixture", slug: "profile-fixture" },
     internationalization: { "user-profile-info.website": "Website:" }
   }
-  const userData = (website: any) => ({
+  const userData = (website: SsrModuleExport) => ({
     name: "Profile fixture",
     website,
     userPage: "other-site:profile-fixture"
@@ -268,8 +270,8 @@ test("public profile websites render safe actionable links and leave user pages 
 })
 
 test("display settings persist the forum signature through the existing account mutation", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") {
       return {
@@ -358,7 +360,7 @@ test("login shares a session across native Wikijump wiki hosts but not custom do
   process.env.FRAMERAIL_ENV = "local"
 
   try {
-    client.request = async (method: any, params: any) => {
+    client.request = async (method, params) => {
       if (method === "login") {
         assert.equal(params.name_or_email, "account-fixture")
         assert.equal(params.password, "fixture-password")
@@ -385,11 +387,11 @@ test("login shares a session across native Wikijump wiki hosts but not custom do
       throw new Error(`Unexpected Deepwell method ${method}`)
     }
 
-    const login = async (origin: any) => {
+    const login = async (origin: SsrModuleExport) => {
       const formData = new FormData()
       formData.set("nameOrEmail", "account-fixture")
       formData.set("password", "fixture-password")
-      const setCookies: any[] = []
+      const setCookies: SsrModuleExport[] = []
       const result = await routes.login.actions.default({
         request: new Request(`${origin}/-/login`, {
           method: "POST",
@@ -398,8 +400,11 @@ test("login shares a session across native Wikijump wiki hosts but not custom do
         }),
         getClientAddress: () => "192.0.2.41",
         cookies: {
-          set: (name: any, value: any, options: any) =>
-            setCookies.push({ name, value, options })
+          set: (
+            name: SsrModuleExport,
+            value: SsrModuleExport,
+            options: SsrModuleExport
+          ) => setCookies.push({ name, value, options })
         }
       })
       assert.equal(result.isLoggedIn, true)
@@ -427,8 +432,8 @@ test("login shares a session across native Wikijump wiki hosts but not custom do
 })
 
 test("register binds account creation to the request address and redacts submitted passwords", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "user_create") {
       return { user_id: 42, name: "registration-fixture", slug: "registration-fixture" }
@@ -487,8 +492,8 @@ test("register binds account creation to the request address and redacts submitt
 })
 
 test("registration succeeds when verification issuance fails after account creation", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "user_create") {
       return { user_id: 43, name: "registration-fixture", slug: "registration-fixture" }
@@ -519,14 +524,14 @@ test("registration succeeds when verification issuance fails after account creat
   assert.equal(result.form.data.password, "")
   assert.equal(result.form.data.confirmPassword, "")
   assert.deepEqual(
-    calls.map(({ method }: any) => method),
+    calls.map(({ method }: { method: string }) => method),
     ["info", "user_create", "email_verify_issue"]
   )
 })
 
 test("register offers only deployment-advertised locales and rejects others before account creation", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
@@ -555,7 +560,7 @@ test("register offers only deployment-advertised locales and rejects others befo
 })
 
 test("register load advertises Japanese alongside the supported UI locales", async () => {
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     if (method === "translate") return {}
     if (method === "info") return { registration_open: true }
     throw new Error(`Unexpected Deepwell method ${method}`)
@@ -573,7 +578,7 @@ test("register load advertises Japanese alongside the supported UI locales", asy
 })
 
 test("legacy user slug route fails closed for imported profiles", async () => {
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     if (method === "translate") return {}
     if (method === "user_view") {
       return {
@@ -614,7 +619,7 @@ test("legacy user slug route fails closed for imported profiles", async () => {
         site_file_domain: "files.wikijump.test"
       })
     }),
-    (error: any) => {
+    (error: SsrModuleExport) => {
       assert.equal(error.status, 404)
       assert.equal(error.body.view, "user_missing")
       assert.equal("user" in error.body, false)
@@ -624,8 +629,8 @@ test("legacy user slug route fails closed for imported profiles", async () => {
 })
 
 test("logout and user-edit route actions bind mutations to the server session", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "logout") return null
     if (method === "session_get") {
@@ -648,13 +653,14 @@ test("logout and user-edit route actions bind mutations to the server session", 
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
 
-  const deletedCookies: any[] = []
+  const deletedCookies: { name: string; options?: unknown }[] = []
   assert.deepEqual(
     await routes.logout.actions.logout({
       request: pageRequest("/-/logout?/logout"),
       cookies: {
         get: () => "account-session",
-        delete: (name: any, options: any) => deletedCookies.push({ name, options })
+        delete: (name: string, options?: unknown) =>
+          deletedCookies.push({ name, options })
       }
     }),
     { success: true }
@@ -707,17 +713,17 @@ test("logout and user-edit route actions bind mutations to the server session", 
 })
 
 test("logout clears a stale browser session when Deepwell reports it invalid", async () => {
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     assert.equal(method, "logout")
     throw Object.assign(new Error("Session token is invalid"), { code: 3001 })
   }
 
-  const deletedCookies: any[] = []
+  const deletedCookies: { name: string; options?: unknown }[] = []
   const result = await routes.logout.actions.logout({
     request: pageRequest("/-/logout?/logout"),
     cookies: {
       get: () => "stale-account-session",
-      delete: (name: any, options: any) => deletedCookies.push({ name, options })
+      delete: (name: string, options?: unknown) => deletedCookies.push({ name, options })
     }
   })
 
@@ -737,10 +743,10 @@ test("logout retains the browser session when invalidation otherwise fails", asy
     Object.assign(new Error("Unexpected logout failure"), { code: 3999 })
   ]
   const statuses = []
-  const deletedCookies: any[] = []
+  const deletedCookies: { name: string; options?: unknown }[] = []
 
   for (const error of errors) {
-    client.request = async (method: any) => {
+    client.request = async (method) => {
       assert.equal(method, "logout")
       throw error
     }
@@ -749,7 +755,8 @@ test("logout retains the browser session when invalidation otherwise fails", asy
       request: pageRequest("/-/logout?/logout"),
       cookies: {
         get: () => "active-account-session",
-        delete: (name: any, options: any) => deletedCookies.push({ name, options })
+        delete: (name: string, options?: unknown) =>
+          deletedCookies.push({ name, options })
       }
     })
     statuses.push(result.status)
@@ -760,7 +767,7 @@ test("logout retains the browser session when invalidation otherwise fails", asy
 })
 
 test("logout without a browser session remains a bad request", async () => {
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     assert.equal(method, "translate")
     return { "error-api.NOT_LOGGED_IN": "Not logged in" }
   }

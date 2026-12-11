@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { createServer as createHttpServer } from "node:http"
 import { fileURLToPath } from "node:url"
@@ -11,14 +12,14 @@ const siteHeaders = {
   "X-Wikijump-Site-Slug": "test"
 }
 
-let previousWorkingDirectory: any
-let vite: any
-let server: any
-let baseUrl: any
-let client: any
-let originalClientRequest: any
-let feedCalls: any[]
-let feedOutput: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let server: import("node:http").Server
+let baseUrl: string
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let feedCalls: SsrModuleExport[]
+let feedOutput: SsrModuleExport
 
 const feedItem = {
   revision_id: 3_000_000_123,
@@ -39,8 +40,8 @@ before(async () => {
   process.chdir(root)
   vite = await createTestViteServer()
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
-  client.request = async (method: any, params: any) => {
+  originalClientRequest = client.request.bind(client)
+  client.request = async (method, params) => {
     if (method === "wikidot_site_changes_feed") {
       feedCalls.push(params.site_id)
       return feedOutput === null ? null : structuredClone(feedOutput)
@@ -49,8 +50,8 @@ before(async () => {
   }
 
   server = createHttpServer((request, response) => vite.middlewares(request, response))
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  const address = server.address() as import("node:net").AddressInfo
   assert.equal(typeof address, "object")
   baseUrl = `http://127.0.0.1:${address.port}`
 })

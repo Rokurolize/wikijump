@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -7,12 +9,12 @@ import { createTestViteServer } from "./vite-test-server.ts"
 const root = fileURLToPath(new URL("..", import.meta.url))
 const clientAddress = "192.0.2.91"
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let rootActions: any
-let slugActions: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let rootActions: SsrModuleExport
+let slugActions: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -20,7 +22,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ actions: rootActions } = await vite.ssrLoadModule(
     "/src/routes/(app)/+page.server.ts"
   ))
@@ -63,10 +65,10 @@ const membershipEvent = () => ({
 })
 
 const typedMembershipEvent = (
-  action: any,
-  body: any,
-  sessionToken: any = "membership-session",
-  extra: any = undefined
+  action: SsrModuleExport,
+  body: SsrModuleExport,
+  sessionToken: SsrModuleExport = "membership-session",
+  extra: SsrModuleExport = undefined
 ) => ({
   request: new Request(`https://wikijump.test/?/${action}`, {
     method: "POST",
@@ -90,8 +92,8 @@ const typedMembershipEvent = (
 })
 
 test("root and slug page routes bind actor-verified membership Join", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") {
       return {
@@ -141,13 +143,16 @@ test("root and slug page routes bind actor-verified membership Join", async () =
 })
 
 test("malformed and unauthenticated membership Join requests fail without mutation", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
 
-  const joinEvent = (body: any, sessionToken: any = "membership-session") => ({
+  const joinEvent = (
+    body: SsrModuleExport,
+    sessionToken: SsrModuleExport = "membership-session"
+  ) => ({
     request: new Request("https://wikijump.test/?/membershipJoin", {
       method: "POST",
       body: JSON.stringify(body),
@@ -194,8 +199,8 @@ test("malformed and unauthenticated membership Join requests fail without mutati
 })
 
 test("application and password actions preserve actor-bound page context", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") {
       return {
@@ -261,13 +266,13 @@ test("application and password actions preserve actor-bound page context", async
 })
 
 test("malformed application and password action bodies fail before Deepwell mutation", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
   const fingerprint = "0123456789abcdef0123456789abcdef"
-  const invalid: any[] = [
+  const invalid: SsrModuleExport[] = [
     [
       "membershipApplication",
       { pageId: 42, lastRevisionId: 90, actionIndex: 1, actionFingerprint: fingerprint }
@@ -290,8 +295,8 @@ test("malformed application and password action bodies fail before Deepwell muta
 })
 
 test("email invitation action derives the opaque hash from the trusted route, not the request body", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 91 }
     if (method === "membership_email_invitation_accept") {

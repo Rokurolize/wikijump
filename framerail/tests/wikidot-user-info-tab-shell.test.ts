@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
@@ -14,10 +15,10 @@ const retainedArtifact = new URL(
   import.meta.url
 )
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let userInfoPage: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let userInfoPage: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -66,10 +67,11 @@ const loadFoundProfile = () =>
     siteId: 7,
     locales: ["en"],
     target: "the-administrator",
-    userView: async () => ({ type: "user_found", data: { user: publicUser } }) as any
+    userView: async () =>
+      ({ type: "user_found", data: { user: publicUser } }) as SsrModuleExport
   })
 
-const normalize = (html: any) =>
+const normalize = (html: SsrModuleExport) =>
   html
     .replace(/<!--[\s\S]*?-->/gu, "")
     .replace(/>\s+</gu, "><")
@@ -77,7 +79,9 @@ const normalize = (html: any) =>
 
 const retainedBoundedBody = async (case_id: string) => {
   const artifact = JSON.parse(await readFile(retainedArtifact, "utf8"))
-  const observation = artifact.observations.find((item: any) => item.case_id === case_id)
+  const observation = artifact.observations.find(
+    (item: SsrModuleExport) => item.case_id === case_id
+  )
   assert.ok(observation, `retained observation ${case_id} exists`)
   return normalize(observation.response.bounded_body)
 }

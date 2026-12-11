@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { createServer as createHttpServer } from "node:http"
 import { fileURLToPath } from "node:url"
@@ -11,18 +13,18 @@ const adminToken = "site-backup-admin-session"
 const memberToken = "site-backup-member-session"
 const archiveHex = "000102ff"
 
-let previousWorkingDirectory: any
-let previousDeepwellHost: any
-let previousDeepwellPort: any
-let previousDeepwellToken: any
-let vite: any
-let deepwellServer: any
-let server: any
-let baseUrl: any
-let backupComponent: any
-let render: any
+let previousWorkingDirectory: string
+let previousDeepwellHost: SsrModuleExport
+let previousDeepwellPort: SsrModuleExport
+let previousDeepwellToken: SsrModuleExport
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let deepwellServer: import("node:http").Server
+let server: import("node:http").Server
+let baseUrl: string
+let backupComponent: SsrModuleExport
+let render: typeof import("svelte/server").render
 
-const deepwellCalls: any[] = []
+const deepwellCalls: JSONRPCParams[] = []
 
 const siteHeaders = {
   "X-Wikijump-Site-Id": String(siteId),
@@ -101,8 +103,10 @@ before(async () => {
       }
     })
   })
-  await new Promise((resolve) => deepwellServer.listen(0, "127.0.0.1", resolve))
-  const deepwellAddress = deepwellServer.address()
+  await new Promise<void>((resolve) =>
+    deepwellServer.listen(0, "127.0.0.1", () => resolve())
+  )
+  const deepwellAddress = deepwellServer.address() as import("node:net").AddressInfo
   assert.equal(typeof deepwellAddress, "object")
   process.env.DEEPWELL_HOST = "127.0.0.1"
   process.env.DEEPWELL_PORT = String(deepwellAddress.port)
@@ -115,8 +119,8 @@ before(async () => {
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
 
   server = createHttpServer((request, response) => vite.middlewares(request, response))
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  const address = server.address() as import("node:net").AddressInfo
   assert.equal(typeof address, "object")
   baseUrl = `http://127.0.0.1:${address.port}`
 })

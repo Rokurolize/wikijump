@@ -18,7 +18,7 @@ test("normalizeLatexDisplay defaults to inline and detects block modes", () => {
 })
 
 test("setLatexRenderer configures and clears custom KaTeX-compatible renderer", () => {
-  const calls: Array<{ tex: string; displayMode: boolean }> = []
+  const calls: { tex: string; displayMode: boolean }[] = []
   const renderer = {
     render(tex: string, _target: HTMLElement, options: { displayMode: boolean }) {
       calls.push({ tex, displayMode: options.displayMode })

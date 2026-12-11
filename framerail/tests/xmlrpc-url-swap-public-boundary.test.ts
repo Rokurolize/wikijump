@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import { strict as assert } from "node:assert"
 import { spawn } from "node:child_process"
 import http from "node:http"
@@ -28,7 +29,12 @@ test("the standard Python XML-RPC client resolves the documented API through the
   })
 
   const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-  const { POST } = await jiti.import<any>(routePath)
+  const { POST } = await jiti.import<{
+    POST: (event: {
+      request: Request
+      getClientAddress?: () => string
+    }) => Promise<Response>
+  }>(routePath)
   const server = http.createServer(async (incoming, outgoing) => {
     if (incoming.method !== "POST" || incoming.url !== "/xml-rpc-api.php") {
       outgoing.writeHead(404).end()
@@ -37,11 +43,11 @@ test("the standard Python XML-RPC client resolves the documented API through the
 
     const chunks: Buffer[] = []
     for await (const chunk of incoming) chunks.push(Buffer.from(chunk))
-    const address = server.address() as any
+    const address = server.address() as import("node:net").AddressInfo
     assert.equal(typeof address, "object")
     const request = new Request(`http://127.0.0.1:${address.port}/xml-rpc-api.php`, {
       body: Buffer.concat(chunks),
-      headers: incoming.headers as any,
+      headers: incoming.headers as SsrModuleExport,
       method: "POST"
     })
     const response = await POST({
@@ -51,9 +57,9 @@ test("the standard Python XML-RPC client resolves the documented API through the
     outgoing.writeHead(response.status, Object.fromEntries(response.headers))
     outgoing.end(Buffer.from(await response.arrayBuffer()))
   })
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve as any))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
   t.after(() => new Promise((resolve) => server.close(resolve)))
-  const address = server.address() as any
+  const address = server.address() as import("node:net").AddressInfo
   assert.equal(typeof address, "object")
 
   const result = await runPythonClient({
@@ -92,7 +98,7 @@ test("the standard Python XML-RPC client resolves the documented API through the
   })
 })
 
-const runPythonClient = (environment: any) => {
+const runPythonClient = (environment: SsrModuleExport) => {
   return new Promise<{ code: number | null; stderr: string; stdout: string }>(
     (resolve, reject) => {
       const child = spawn("python3", [clientPath], {
@@ -115,7 +121,7 @@ const runPythonClient = (environment: any) => {
   )
 }
 
-const restoreEnvironment = (name: any, value: any) => {
+const restoreEnvironment = (name: SsrModuleExport, value: SsrModuleExport) => {
   if (value === undefined) delete process.env[name]
   else process.env[name] = value
 }

@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
@@ -8,13 +9,13 @@ import { createTestViteServer } from "./vite-test-server.ts"
 const root = fileURLToPath(new URL("..", import.meta.url))
 
 let previousWorkingDirectory: string | undefined
-let vite: any
-let render: any
-let pageComponent: any
-let revisionBannerComponent: any
-let buildPageTranslateKeys: any
-let PAGE_LAYOUT_CONTEXT_KEY: any
-let Layout: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let pageComponent: SsrModuleExport
+let revisionBannerComponent: SsrModuleExport
+let buildPageTranslateKeys: SsrModuleExport
+let PAGE_LAYOUT_CONTEXT_KEY: SsrModuleExport
+let Layout: typeof import("../src/lib/types.ts").Layout
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -76,7 +77,7 @@ const baseFoundPageData = {
   internationalization: {}
 }
 
-const renderPage = (data: any, layout: any) =>
+const renderPage = (data: SsrModuleExport, layout: SsrModuleExport) =>
   render(pageComponent, {
     props: { data },
     context: new Map([[PAGE_LAYOUT_CONTEXT_KEY, { current: layout }]])

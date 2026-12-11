@@ -84,10 +84,20 @@ const request = (
     body: options.method === "GET" ? undefined : new URLSearchParams(form)
   })
 
+const omitKeys = <T extends Record<string, unknown>, K extends keyof T>(
+  record: T,
+  ...keys: K[]
+): Omit<T, K> => {
+  const copy = { ...record }
+  for (const key of keys) {
+    delete copy[key]
+  }
+  return copy
+}
+
 const withoutTimestamp = (body: LeaseResponseBody) => {
   assert.equal(typeof body.CURRENT_TIMESTAMP, "number")
-  const { CURRENT_TIMESTAMP, ...rest } = body
-  return rest
+  return omitKeys(body, "CURRENT_TIMESTAMP")
 }
 
 test("edit open grants a lease with the acquisition base (probe P4 shape)", async () => {
@@ -320,7 +330,7 @@ test("savePage maps the typed outcomes onto the noLockError envelope", async () 
 })
 
 test("savePage without lock parameters takes the plain edit path", async () => {
-  const { lock_id, lock_secret, ...form } = SAVE_FORM
+  const form = omitKeys(SAVE_FORM, "lock_id", "lock_secret")
   const calls: SavePageInput[] = []
   const response = await handleAjaxModuleConnectorRequest(request(form), {
     siteId: 6000006,
@@ -357,8 +367,8 @@ test("savePage against a deleted page is a bare not_ok (probe H shape)", async (
 })
 
 test("savePage fails closed for half a lock and unknown fields", async () => {
-  const { lock_secret, ...noSecret } = SAVE_FORM
-  const { lock_id, ...noId } = SAVE_FORM
+  const noSecret = omitKeys(SAVE_FORM, "lock_secret")
+  const noId = omitKeys(SAVE_FORM, "lock_id")
   const invalid = [
     noSecret,
     noId,

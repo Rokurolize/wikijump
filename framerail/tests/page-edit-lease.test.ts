@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import test from "node:test"
 
@@ -30,15 +32,15 @@ const conflictOutput = () => ({
   ]
 })
 
-const recordingTransport = (handlers: any = {}) => {
-  const calls: any[] = []
+const recordingTransport = (handlers: SsrModuleExport = {}) => {
+  const calls: JSONRPCParams[] = []
   return {
     calls,
-    acquire: async (request: any) => {
+    acquire: async (request: SsrModuleExport) => {
       calls.push({ kind: "acquire", request })
       return handlers.acquire ? handlers.acquire(request) : grantOutput()
     },
-    renew: async (credentials: any) => {
+    renew: async (credentials: SsrModuleExport) => {
       calls.push({ kind: "renew", credentials })
       return handlers.renew
         ? handlers.renew(credentials)
@@ -50,7 +52,7 @@ const recordingTransport = (handlers: any = {}) => {
             expires_at: new Date(Date.now() + 900_000).toISOString()
           }
     },
-    release: async (credentials: any) => {
+    release: async (credentials: SsrModuleExport) => {
       calls.push({ kind: "release", credentials })
       return handlers.release ? handlers.release(credentials) : true
     }
@@ -115,7 +117,7 @@ test("section open passes the section index through to acquisition", async () =>
     mode: "section",
     sectionIndex: 3
   })
-  assert.equal((session.saveFields() as any).sectionIndex, 3)
+  assert.equal((session.saveFields() as SsrModuleExport).sectionIndex, 3)
 })
 
 test("save fields are a snapshot of the session state at submit time", async () => {
@@ -216,14 +218,14 @@ test("a successful save releases the lease; staying open re-acquires with the ne
       revision_id: 1547973350,
       revision_number: 12,
       lock_recreated: false
-    } as any,
+    } as SsrModuleExport,
     true
   )
 
   assert.equal(status, "held")
   assert.equal(session.lockId, 85076400)
   assert.equal(session.baseRevisionId, 1547973350)
-  assert.equal((session.saveFields() as any).lastRevisionId, 1547973350)
+  assert.equal((session.saveFields() as SsrModuleExport).lastRevisionId, 1547973350)
   assert.equal(transport.calls.filter((call) => call.kind === "acquire").length, 2)
   assert.equal(transport.calls.filter((call) => call.kind === "release").length, 0)
 })
@@ -282,7 +284,7 @@ test("a save rejected as other_locks marks the session superseded", async () => 
 })
 
 test("transport posts to the lease actions with the held secret under its key", async () => {
-  const posts: any[] = []
+  const posts: SsrModuleExport[] = []
   const transport = createEditLeaseTransport(async (action, payload) => {
     posts.push({ action, payload })
     if (action === "editLockRenew") {
@@ -322,7 +324,7 @@ test("transport posts to the lease actions with the held secret under its key", 
 })
 
 test("transport force acquisition posts to the force action", async () => {
-  const posts: any[] = []
+  const posts: SsrModuleExport[] = []
   const transport = createEditLeaseTransport(async (action, payload) => {
     posts.push({ action, payload })
     return conflictOutput()

@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import { expect, test, waitForSvelteDelegatedHandler } from "./hermetic-playwright"
 
 const FIXTURE_URL = `http://127.0.0.1:${process.env.PLAYWRIGHT_FIXTURE_PORT ?? "42747"}`
@@ -7,7 +8,7 @@ const SITE_HEADERS = {
   "X-Wikijump-Site-Slug": "scp-wiki"
 }
 
-const addSessionCookie = async (page: any, value: string) => {
+const addSessionCookie = async (page: SsrModuleExport, value: string) => {
   await page.context().addCookies([
     {
       name: "wikijump_token",
@@ -17,9 +18,9 @@ const addSessionCookie = async (page: any, value: string) => {
   ])
 }
 
-const saveDisplaySettings = async (page: any) => {
+const saveDisplaySettings = async (page: SsrModuleExport) => {
   const saveResponse = page.waitForResponse(
-    (response: any) =>
+    (response: SsrModuleExport) =>
       new URL(response.url()).pathname === "/-/settings" &&
       response.request().method() === "POST"
   )
@@ -27,13 +28,13 @@ const saveDisplaySettings = async (page: any) => {
   await saveResponse
 }
 
-const bodyColors = async (page: any) =>
+const bodyColors = async (page: SsrModuleExport) =>
   page.locator("body").evaluate((body: HTMLElement) => {
     const style = getComputedStyle(body)
     return { backgroundColor: style.backgroundColor, color: style.color }
   })
 
-const surfaceColors = async (page: any) =>
+const surfaceColors = async (page: SsrModuleExport) =>
   page
     .locator(".sigma-esque-container, #container-wrap")
     .first()
@@ -169,7 +170,7 @@ test("the chrome language widget moves the selected UI locale first", async ({
   const localeSelect = page.locator("#chrome-locale-switcher-select")
   await expect(localeSelect).toHaveValue("en")
   const switchResponse = page.waitForResponse(
-    (response: any) =>
+    (response: SsrModuleExport) =>
       new URL(response.url()).pathname === "/-/settings" &&
       response.request().method() === "POST"
   )

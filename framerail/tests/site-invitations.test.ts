@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -14,17 +16,17 @@ const recipientName = "Invited Editor"
 const invitationMessage = "Please join our wiki"
 const createdAt = "2026-11-20T09:30:00Z"
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let actions: any
-let load: any
-let invitationsPage: any
-let invitationsSettings: any
-let render: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let actions: SsrModuleExport
+let load: SsrModuleExport
+let invitationsPage: SsrModuleExport
+let invitationsSettings: SsrModuleExport
+let render: typeof import("svelte/server").render
 
-const deepwellCalls: any[] = []
+const deepwellCalls: JSONRPCParams[] = []
 
 const siteHeaders = {
   "X-Wikijump-Site-Id": String(siteId),
@@ -69,7 +71,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ actions, load } = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/admin/invitations/+page.server.ts"
   ))
@@ -98,7 +100,7 @@ test("the admin area links to the invitations section", () => {
 
 test("a permitted administrator's create submission calls the RPC with the expected arguments and shows the issued invitation", async () => {
   deepwellCalls.length = 0
-  client.request = async (method: any, params: any, context: any) => {
+  client.request = async (method, params, context) => {
     deepwellCalls.push({ method, params, context })
     if (method === "membership_email_invitation_create") {
       return { invitation_id: invitationId, hash: "issued-invitation-hash" }
@@ -137,7 +139,7 @@ test("a permitted administrator's create submission calls the RPC with the expec
 
 test("the invitations surface lists outstanding invitations with recipient, sender and creation time", async () => {
   deepwellCalls.length = 0
-  client.request = async (method: any, params: any, context: any) => {
+  client.request = async (method, params, context) => {
     deepwellCalls.push({ method, params, context })
     if (method === "membership_email_invitation_list") return [outstanding]
     throw new Error(`Unexpected Deepwell method ${method}`)
@@ -167,7 +169,7 @@ test("the invitations surface lists outstanding invitations with recipient, send
 
 test("a cancel submission calls the cancel RPC and reports the revocation", async () => {
   deepwellCalls.length = 0
-  client.request = async (method: any, params: any, context: any) => {
+  client.request = async (method, params, context) => {
     deepwellCalls.push({ method, params, context })
     if (method === "membership_email_invitation_cancel") return true
     throw new Error(`Unexpected Deepwell method ${method}`)
@@ -203,7 +205,7 @@ test("endpoint refusals on create render as form errors with the submitted value
     [adminToken, 4000, "membership email invitation requires recipient identity"]
   ] as const) {
     deepwellCalls.length = 0
-    client.request = async (method: any, params: any, context: any) => {
+    client.request = async (method, params, context) => {
       deepwellCalls.push({ method, params, context })
       assert.equal(method, "membership_email_invitation_create")
       throw rpcError(code, message)
@@ -245,7 +247,7 @@ test("endpoint refusals on cancel render as form errors with the submitted ident
     [memberToken, 3106, "Permission denied"]
   ] as const) {
     deepwellCalls.length = 0
-    client.request = async (method: any, params: any, context: any) => {
+    client.request = async (method, params, context) => {
       deepwellCalls.push({ method, params, context })
       assert.equal(method, "membership_email_invitation_cancel")
       throw rpcError(code, message)
@@ -269,7 +271,7 @@ test("endpoint refusals on cancel render as form errors with the submitted ident
 })
 
 test("an already-canceled invitation is reported as a form error", async () => {
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     assert.equal(method, "membership_email_invitation_cancel")
     return false
   }
@@ -284,7 +286,7 @@ test("an already-canceled invitation is reported as a form error", async () => {
 })
 
 test("a list refusal is surfaced as a load error instead of an empty silent page", async () => {
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     assert.equal(method, "membership_email_invitation_list")
     throw rpcError(3106, "endpoint refusal")
   }

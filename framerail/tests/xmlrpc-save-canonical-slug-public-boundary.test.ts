@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import { strict as assert } from "node:assert"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
@@ -6,10 +7,15 @@ import { createJiti } from "jiti"
 
 const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
 const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { client } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url))
-)
-const { POST } = await jiti.import<any>(
+const { client } = await jiti.import<
+  typeof import("../src/lib/server/deepwell/index.ts")
+>(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
+const { POST } = await jiti.import<{
+  POST: (event: {
+    request: Request
+    getClientAddress?: () => string
+  }) => Promise<Response>
+}>(
   fileURLToPath(
     new URL("../src/routes/(app)/xml-rpc-api.php/+server.ts", import.meta.url)
   )
@@ -133,11 +139,11 @@ for (const [description, output] of [
   })
 }
 
-const installCreateFixture = (t: any, createOutput: any) => {
+const installCreateFixture = (t: SsrModuleExport, createOutput: SsrModuleExport) => {
   const fixture = installFixture(t)
   const page = fixturePage("canonical-created-page", "Created page")
 
-  client.request = async (method: any, params: any) => {
+  client.request = async (method, params) => {
     fixture.calls.push(method)
     if (method === "site_get") return { site_id: 17 }
     if (method === "page_get") {
@@ -159,12 +165,12 @@ const installCreateFixture = (t: any, createOutput: any) => {
   return fixture
 }
 
-const installMoveFixture = (t: any, moveOutput: any) => {
+const installMoveFixture = (t: SsrModuleExport, moveOutput: SsrModuleExport) => {
   const fixture = installFixture(t)
   const sourcePage = fixturePage("existing-page", "Existing page")
   const destinationPage = fixturePage("canonical-renamed-page", "Existing page")
 
-  client.request = async (method: any, params: any) => {
+  client.request = async (method, params) => {
     fixture.calls.push(method)
     if (method === "site_get") return { site_id: 17 }
     if (method === "page_get") {
@@ -198,8 +204,8 @@ const installMoveFixture = (t: any, moveOutput: any) => {
   return fixture
 }
 
-const installFixture = (t: any) => {
-  const originalRequest = client.request
+const installFixture = (t: SsrModuleExport) => {
+  const originalRequest = client.request.bind(client)
   const originalEnvironment = {
     WIKIDOT_API_KEY: process.env.WIKIDOT_API_KEY,
     WIKIDOT_APP_NAME: process.env.WIKIDOT_APP_NAME,
@@ -223,10 +229,10 @@ const installFixture = (t: any) => {
     mutations: 0,
     pageGetReferences: [],
     pageMoveParams: null
-  } as any
+  } as SsrModuleExport
 }
 
-const fixturePage = (slug: any, title: any) => ({
+const fixturePage = (slug: SsrModuleExport, title: SsrModuleExport) => ({
   page_id: 23,
   revision_id: 29,
   page_created_at: "2026-08-13T00:00:00Z",
@@ -243,7 +249,11 @@ const fixturePage = (slug: any, title: any) => ({
   compiled_body_styles: []
 })
 
-const readFixtureResponse = (method: any, params: any, page: any) => {
+const readFixtureResponse = (
+  method: SsrModuleExport,
+  params: SsrModuleExport,
+  page: SsrModuleExport
+) => {
   if (method === "page_view") {
     return { type: "found", data: { page: { slug: params.route.slug } } }
   }
@@ -255,7 +265,7 @@ const readFixtureResponse = (method: any, params: any, page: any) => {
   throw new Error(`Unexpected Deepwell method ${method} for ${page.slug}`)
 }
 
-const postSave = ({ page, renameAs, saveMode }: any) => {
+const postSave = ({ page, renameAs, saveMode }: SsrModuleExport) => {
   const renameMember =
     renameAs === undefined
       ? ""

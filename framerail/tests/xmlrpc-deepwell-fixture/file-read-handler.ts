@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import type { IncomingMessage } from "node:http"
 
 import {
@@ -14,7 +15,7 @@ export const handleFileReadRpc = ({
   request,
   port
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: IncomingMessage
   port: number
 }) => {

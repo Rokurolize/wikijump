@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import { fixtureState, hasExactKeys, requestContextHeaders } from "./context.ts"
 import { pages } from "./data.ts"
 import {
@@ -19,7 +20,7 @@ export const handlePageCreateRpc = ({
   request,
   response
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
   response: import("node:http").ServerResponse
 }) => {

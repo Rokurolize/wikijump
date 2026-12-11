@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import { expect, test } from "./hermetic-playwright"
 
 const APP_URL = `http://localhost:${process.env.PLAYWRIGHT_APP_PORT ?? "4173"}`
@@ -6,7 +8,7 @@ const SITE_HEADERS = {
   "X-Wikijump-Site-Slug": "scp-wiki"
 }
 
-async function useSession(page: any, token: string) {
+async function useSession(page: SsrModuleExport, token: string) {
   await page.context().addCookies([
     {
       name: "wikijump_token",
@@ -133,18 +135,18 @@ test("an authorized override saves the page and produces audit evidence", async 
 
   await page.waitForURL((url) => url.pathname === `/${slug}`, { timeout: 15000 })
 
-  const auditEvents: Record<string, any>[] = await request
+  const auditEvents: Record<string, JSONRPCParams>[] = await request
     .get(`${fixtureUrl}/filter-audit-events`)
     .then((response) => response.json())
   expect(
     auditEvents.some(
-      (event: Record<string, any>) =>
+      (event: Record<string, JSONRPCParams>) =>
         event.event_type === "filter.violation" && event.filter_ids.includes(9101)
     )
   ).toBe(true)
   expect(
     auditEvents.some(
-      (event: Record<string, any>) =>
+      (event: Record<string, JSONRPCParams>) =>
         event.event_type === "filter.override" &&
         event.filter_ids.includes(9101) &&
         event.scopes.includes("site")

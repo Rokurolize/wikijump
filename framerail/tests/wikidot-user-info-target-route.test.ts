@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { access, readFile } from "node:fs/promises"
 import { test } from "node:test"
@@ -89,7 +90,7 @@ test("UserInfo rejects unsupported user-view response variants", async () => {
       siteId: 7,
       locales: ["en"],
       target: "the-administrator",
-      userView: async () => ({ type: "unexpected", data: undefined }) as any
+      userView: async () => ({ type: "unexpected", data: undefined }) as SsrModuleExport
     }),
     /Unexpected user view response 'unexpected'/u
   )
@@ -100,7 +101,8 @@ test("UserInfo projects only evidenced public identity fields", async () => {
     siteId: 7,
     locales: ["en"],
     target: "the-administrator",
-    userView: async () => ({ type: "user_found", data: { user: publicUser } }) as any
+    userView: async () =>
+      ({ type: "user_found", data: { user: publicUser } }) as SsrModuleExport
   })
 
   assert.deepEqual(result, {
@@ -140,7 +142,8 @@ test("UserInfo exposes an avatar only through the existing trusted file seam", a
     siteId: 7,
     locales: ["en"],
     target: "the-administrator",
-    userView: async () => ({ type: "user_found", data: { user: publicUser } }) as any,
+    userView: async () =>
+      ({ type: "user_found", data: { user: publicUser } }) as SsrModuleExport,
     loadAvatar
   })) as UserInfoFound
 
@@ -199,7 +202,7 @@ test("UserInfo since odate keeps the live no-JS UTC text for a zero-padded day",
             created_at: "2020-03-06T02:00:33Z"
           }
         }
-      }) as any
+      }) as SsrModuleExport
   })) as UserInfoFound
 
   assert.deepEqual(result.user.since, {

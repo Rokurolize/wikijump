@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -19,27 +21,27 @@ const parentData = {
   }
 }
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let inboxRoute: any
-let recordRoute: any
-let composeRoute: any
-let draftRoute: any
-let sentRoute: any
-let render: any
-let recordPage: any
-let messageListComponent: any
-let composeFormComponent: any
-let messagesModule: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let inboxRoute: SsrModuleExport
+let recordRoute: SsrModuleExport
+let composeRoute: SsrModuleExport
+let draftRoute: SsrModuleExport
+let sentRoute: SsrModuleExport
+let render: typeof import("svelte/server").render
+let recordPage: SsrModuleExport
+let messageListComponent: SsrModuleExport
+let composeFormComponent: SsrModuleExport
+let messagesModule: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
   process.chdir(root)
   vite = await createTestViteServer()
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   inboxRoute = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/messages/+page.server.ts"
   )
@@ -101,11 +103,12 @@ test("private message inbox requires authentication and loads only through the s
       parent: async () => ({ ...parentData, user_session: null }),
       locals
     }),
-    (error: any) => error?.status === 303 && error?.location === "/-/login"
+    (error: { status?: number; location?: string }) =>
+      error?.status === 303 && error?.location === "/-/login"
   )
 
-  const calls: any[] = []
-  client.request = async (method: string, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "translate") return { inbox: "Inbox" }
     if (method === "message_inbox_list") {
@@ -134,7 +137,7 @@ test("a message record that the service rejects is rendered as unavailable", asy
   client.request = async (method: string) => {
     if (method === "translate") return {}
     if (method === "message_get") {
-      const error: any = new Error("message record is unavailable")
+      const error: SsrModuleExport = new Error("message record is unavailable")
       error.code = 12000
       throw error
     }
@@ -150,8 +153,8 @@ test("a message record that the service rejects is rendered as unavailable", asy
 })
 
 test("compose send resolves recipient names, creates a draft as the session user, and sends it", async () => {
-  const calls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
@@ -196,7 +199,7 @@ test("compose send resolves recipient names, creates a draft as the session user
         draftId: ""
       })
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error?.status === 303 && error?.location === "/-/messages/record-fixture"
   )
 
@@ -257,7 +260,7 @@ test("compose cancel is a plain navigation link whose target depends on draft st
 })
 
 test("save and send use post-redirect-get navigation after successful writes", async () => {
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
     }
@@ -309,7 +312,7 @@ test("save and send use post-redirect-get navigation after successful writes", a
         composeKey: "prg-save-compose-key"
       })
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error?.status === 303 && error?.location === "/-/messages/drafts/draft-prg-fixture"
   )
 
@@ -325,7 +328,7 @@ test("save and send use post-redirect-get navigation after successful writes", a
         composeKey: ""
       })
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error?.status === 303 && error?.location === "/-/messages/record-prg-fixture"
   )
 })
@@ -333,9 +336,9 @@ test("save and send use post-redirect-get navigation after successful writes", a
 test("repeated submits serialize send completion before a concurrent edit can lose", async () => {
   const draftId = "draft-double-submit-fixture"
   const recordId = "record-double-submit-fixture"
-  const createCalls: any[] = []
-  const editCalls: any[] = []
-  const sendCalls: any[] = []
+  const createCalls: SsrModuleExport[] = []
+  const editCalls: SsrModuleExport[] = []
+  const sendCalls: SsrModuleExport[] = []
   const deferred = () => {
     let resolve!: () => void
     const promise = new Promise<void>((resolvePromise) => {
@@ -348,7 +351,7 @@ test("repeated submits serialize send completion before a concurrent edit can lo
   const sendCommitted = deferred()
   let draftExists = false
 
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
     }
@@ -434,7 +437,8 @@ test("repeated submits serialize send completion before a concurrent edit can lo
 
   await assert.rejects(
     composeRoute.actions.send(actionEvent(fields)),
-    (error: any) => error?.status === 303 && error?.location === `/-/messages/${recordId}`
+    (error: { status?: number; location?: string }) =>
+      error?.status === 303 && error?.location === `/-/messages/${recordId}`
   )
   assert.equal(createCalls.length, 1)
   assert.equal(editCalls.length, 0)
@@ -444,12 +448,11 @@ test("repeated submits serialize send completion before a concurrent edit can lo
 test("restart replay with the same compose key converges on the durable sent record", async () => {
   const draftId = "draft-restart-replay-fixture"
   const recordId = "record-restart-replay-fixture"
-  const createCalls: any[] = []
-  const sendCalls: any[] = []
-  let draftExists = false
+  const createCalls: SsrModuleExport[] = []
+  const sendCalls: SsrModuleExport[] = []
   let sent = false
 
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
     }
@@ -470,7 +473,6 @@ test("restart replay with the same compose key converges on the durable sent rec
         })
         throw error
       }
-      draftExists = true
       return {
         external_id: draftId,
         user_id: params.user_id,
@@ -484,7 +486,6 @@ test("restart replay with the same compose key converges on the durable sent rec
       if (sent) {
         return { external_id: recordId, sender_id: 41, subject: params.subject }
       }
-      draftExists = false
       sent = true
       return { external_id: recordId, sender_id: 41, subject: "Hello" }
     }
@@ -503,7 +504,8 @@ test("restart replay with the same compose key converges on the durable sent rec
 
   await assert.rejects(
     composeRoute.actions.send(actionEvent(fields)),
-    (error: any) => error?.status === 303 && error?.location === `/-/messages/${recordId}`
+    (error: { status?: number; location?: string }) =>
+      error?.status === 303 && error?.location === `/-/messages/${recordId}`
   )
 
   // Simulate Framerail process restart: in-memory compose session state is lost,
@@ -512,7 +514,8 @@ test("restart replay with the same compose key converges on the durable sent rec
 
   await assert.rejects(
     composeRoute.actions.send(actionEvent(fields)),
-    (error: any) => error?.status === 303 && error?.location === `/-/messages/${recordId}`
+    (error: { status?: number; location?: string }) =>
+      error?.status === 303 && error?.location === `/-/messages/${recordId}`
   )
 
   assert.equal(sendCalls.length, 1)
@@ -522,7 +525,7 @@ test("restart replay with the same compose key converges on the durable sent rec
 })
 
 test("compose send surfaces a blocked recipient as a deterministic permission error", async () => {
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
     }
@@ -573,7 +576,7 @@ test("compose send surfaces a blocked recipient as a deterministic permission er
 })
 
 test("compose send surfaces message rate limiting as a deterministic 429 form error", async () => {
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
     }
@@ -657,11 +660,13 @@ test("compose prefill send reaches recipient inbox and sender sent state exactly
     "message-session": sender.user_id,
     "recipient-message-session": recipient.user_id
   }
-  const drafts = new Map<string, any>()
-  const mailboxRows = new Map<string, any>()
+  const drafts = new Map<string, JSONRPCParams>()
+  const mailboxRows = new Map<string, JSONRPCParams>()
 
-  client.request = async (method: string, params: any, context: any) => {
-    const actorUserId = sessionUsers[context?.sessionToken]
+  client.request = async (method, params, context) => {
+    const actorUserId = context?.sessionToken
+      ? sessionUsers[context.sessionToken]
+      : undefined
     if (method === "translate") {
       return Object.fromEntries(Object.keys(params.messages).map((key) => [key, key]))
     }
@@ -775,7 +780,8 @@ test("compose prefill send reaches recipient inbox and sender sent state exactly
         draftId: ""
       })
     ),
-    (error: any) => error?.status === 303 && error?.location === `/-/messages/${recordId}`
+    (error: { status?: number; location?: string }) =>
+      error?.status === 303 && error?.location === `/-/messages/${recordId}`
   )
 
   const inbox = await inboxRoute.load({
@@ -784,7 +790,7 @@ test("compose prefill send reaches recipient inbox and sender sent state exactly
     url: new URL("https://wikijump.test/-/messages")
   })
   const inboxCopies = inbox.list.messages.filter(
-    (message: any) => message.record_id === recordId
+    (message: SsrModuleExport) => message.record_id === recordId
   )
   assert.equal(inboxCopies.length, 1)
   assert.equal(inbox.list.total, 1)
@@ -808,7 +814,7 @@ test("compose prefill send reaches recipient inbox and sender sent state exactly
     url: new URL("https://wikijump.test/-/messages/sent")
   })
   const sentCopies = sent.list.messages.filter(
-    (message: any) => message.record_id === recordId
+    (message: SsrModuleExport) => message.record_id === recordId
   )
   assert.equal(sentCopies.length, 1)
   assert.equal(sent.list.total, 1)
@@ -816,7 +822,9 @@ test("compose prefill send reaches recipient inbox and sender sent state exactly
   assert.equal(sentCopies[0].flag_inbox, false)
   assert.equal(sentCopies[0].sender.user_id, sender.user_id)
   assert.deepEqual(
-    sentCopies[0].recipients.map((recipientView: any) => recipientView.user_id),
+    sentCopies[0].recipients.map(
+      (recipientView: SsrModuleExport) => recipientView.user_id
+    ),
     [recipient.user_id]
   )
 })
@@ -857,7 +865,7 @@ test("the read surface renders server-supplied compiled body html instead of raw
     body_html: compiledBodyHtml
   }
 
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     if (method === "translate") {
       return Object.fromEntries(Object.keys(params.messages).map((key) => [key, key]))
     }
@@ -885,8 +893,8 @@ test("the read surface renders server-supplied compiled body html instead of raw
 })
 
 test("compose accepts a non-deleted imported Wikidot identity as a recipient", async () => {
-  const calls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
@@ -930,7 +938,7 @@ test("compose accepts a non-deleted imported Wikidot identity as a recipient", a
         draftId: ""
       })
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error?.status === 303 && error?.location === "/-/messages/record-imported-recipient"
   )
 
@@ -939,7 +947,7 @@ test("compose accepts a non-deleted imported Wikidot identity as a recipient", a
 })
 
 test("compose recipient lookup fails closed for missing sentinel and deleted identities", async () => {
-  const users: Record<string, any> = {
+  const users: Record<string, JSONRPCParams> = {
     "deleted-user": {
       user_id: 2_147_483_647,
       user_type: "wikidot",
@@ -976,8 +984,8 @@ test("compose recipient lookup fails closed for missing sentinel and deleted ide
     "deleted-local",
     "deleted-imported"
   ]
-  const calls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
@@ -1026,8 +1034,8 @@ test("compose recipient lookup fails closed for missing sentinel and deleted ide
 })
 
 test("compose does not confuse a numeric username with a sentinel user identity", async () => {
-  const calls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
@@ -1071,7 +1079,7 @@ test("compose does not confuse a numeric username with a sentinel user identity"
         draftId: ""
       })
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error?.status === 303 && error?.location === "/-/messages/record-numeric-username"
   )
 
@@ -1083,7 +1091,7 @@ test("a foreign draft is unavailable by direct URL and direct action", async () 
   client.request = async (method: string) => {
     if (method === "translate") return {}
     if (method === "message_draft_get") {
-      const error: any = new Error("message draft is unavailable")
+      const error: SsrModuleExport = new Error("message draft is unavailable")
       error.code = 2015
       throw error
     }
@@ -1097,14 +1105,14 @@ test("a foreign draft is unavailable by direct URL and direct action", async () 
   })
   assert.equal(data.draft, null)
 
-  const calls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "session_get") {
       return { user_id: 43, session_token: "message-session" }
     }
     if (method === "message_draft_delete") {
-      const error: any = new Error("message draft is unavailable")
+      const error: SsrModuleExport = new Error("message draft is unavailable")
       error.code = 2015
       throw error
     }
@@ -1123,8 +1131,8 @@ test("a foreign draft is unavailable by direct URL and direct action", async () 
 })
 
 test("saving an owned draft edits the existing draft before sending", async () => {
-  const calls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
@@ -1163,7 +1171,7 @@ test("saving an owned draft edits the existing draft before sending", async () =
         replyTo: ""
       })
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error?.status === 303 && error?.location === "/-/messages/record-from-edit"
   )
 
@@ -1177,8 +1185,8 @@ test("saving an owned draft edits the existing draft before sending", async () =
 })
 
 test("inbox mark-read and mark-unread actions call the matching per-record methods", async () => {
-  const calls: any[] = []
-  client.request = async (method: string, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") {
       return { user_id: 41, session_token: "message-session" }
@@ -1191,11 +1199,13 @@ test("inbox mark-read and mark-unread actions call the matching per-record metho
 
   await assert.rejects(
     inboxRoute.actions.markRead(actionEvent({ recordId: "record-read-state" })),
-    (error: any) => error?.status === 303 && error?.location === "/-/messages"
+    (error: { status?: number; location?: string }) =>
+      error?.status === 303 && error?.location === "/-/messages"
   )
   await assert.rejects(
     inboxRoute.actions.markUnread(actionEvent({ recordId: "record-read-state" })),
-    (error: any) => error?.status === 303 && error?.location === "/-/messages"
+    (error: { status?: number; location?: string }) =>
+      error?.status === 303 && error?.location === "/-/messages"
   )
 
   const markRead = calls.find(({ method }) => method === "message_mark_read")

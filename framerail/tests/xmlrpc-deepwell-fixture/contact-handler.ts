@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest, RpcParams } from "./context.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { fixtureState, hasExactKeys } from "./context.ts"
@@ -28,7 +29,7 @@ const actorUserId = (request: IncomingMessage) => {
 
 const userView = (userId: number) => CONTACT_USERS[userId]
 
-const relationView = (relation: any, viewerUserId: number) => {
+const relationView = (relation: RpcParams, viewerUserId: number) => {
   const counterpart =
     relation.relation_type === "request"
       ? relation.dest_id === viewerUserId
@@ -74,7 +75,7 @@ export const handleContactRpc = ({
   request,
   response
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: IncomingMessage
   response: ServerResponse
 }) => {

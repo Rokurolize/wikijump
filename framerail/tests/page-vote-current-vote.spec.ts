@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -31,17 +33,17 @@ const VOTE = {
   value: 1
 }
 
-let client: any
-let actions: any
-let closeHarness: any
-let originalClientRequest: any
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let actions: SsrModuleExport
+let closeHarness: () => Promise<void>
+let originalClientRequest: SsrModuleExport
 
 before(async () => {
   const harness = await startPageActionHarness()
   client = harness.client
   actions = harness.actions
   closeHarness = () => harness.close()
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
 })
 
 after(async () => {
@@ -58,20 +60,20 @@ const installedSession = () => ({
   restricted: false
 })
 
-const requestEvent = (action: any, overrides: any = {}) =>
+const requestEvent = (action: SsrModuleExport, overrides: SsrModuleExport = {}) =>
   pageActionEvent({
     action,
     siteId: SITE_ID,
     sessionToken: SESSION_TOKEN,
     requestContext: { ...TRUSTED_CONTEXT },
     ...overrides
-  } as any)
+  } as SsrModuleExport)
 
 nodeTest(
   "voteCurrent reads the session user's existing vote through the trusted route context",
   async () => {
-    const calls: any[] = []
-    client.request = async (method: any, params: any, context: any) => {
+    const calls: JSONRPCParams[] = []
+    client.request = async (method, params, context) => {
       calls.push({ method, params, context })
       if (method === "session_get") return installedSession()
       if (method === "vote_get") return VOTE
@@ -100,8 +102,8 @@ nodeTest(
 )
 
 nodeTest("voteCurrent exposes no marker for anonymous viewers", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
@@ -124,7 +126,7 @@ nodeTest(
   async (t) => {
     const previousToken = process.env.DEEPWELL_RPC_TOKEN
     const originalFetch = globalThis.fetch
-    const requests: any[] = []
+    const requests: SsrModuleExport[] = []
     process.env.DEEPWELL_RPC_TOKEN = "0".repeat(64)
     client.request = originalClientRequest
     t.after(() => {

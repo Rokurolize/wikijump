@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { after, before, test } from "node:test"
@@ -17,9 +19,9 @@ const TRUSTED_CONTEXT = {
   sessionToken: SESSION_TOKEN
 }
 
-let client: any
-let actions: any
-let closeHarness: any
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let actions: SsrModuleExport
+let closeHarness: () => Promise<void>
 
 before(async () => {
   const harness = await startPageActionHarness()
@@ -42,18 +44,18 @@ const installedSession = () => ({
   restricted: false
 })
 
-const requestEvent = (action: any, overrides: any = {}) =>
+const requestEvent = (action: SsrModuleExport, overrides: SsrModuleExport = {}) =>
   pageActionEvent({
     action,
     siteId: SITE_ID,
     sessionToken: SESSION_TOKEN,
     requestContext: { ...TRUSTED_CONTEXT },
     ...overrides
-  } as any)
+  } as SsrModuleExport)
 
 test("vote mutation actions forward the trusted route request context", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return installedSession()
     if (method === "vote_set") return { page_id: 42, value: 1, score: 1 }
@@ -93,8 +95,8 @@ test("vote mutation actions forward the trusted route request context", async ()
 })
 
 test("page score actions use only trusted route context", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "page_get_score") return { page_id: 42, score: 7 }
     throw new Error(`Unexpected Deepwell method ${method}`)
@@ -138,8 +140,8 @@ test("Wikidot WhoRated pane uses the exact AMC pageId contract", async () => {
 })
 
 test("legacy wiki actions derive the actor, client address, and revision binding from the trusted route", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return installedSession()
     if (method === "wikidot_legacy_rate") return { page_id: 42, score: 1 }

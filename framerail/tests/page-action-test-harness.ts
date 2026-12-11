@@ -10,7 +10,7 @@ export const startPageActionHarness = async () => {
   const vite = await createTestViteServer()
 
   const { client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts")
-  const originalClientRequest = client.request
+  const originalClientRequest = client.request.bind(client)
   const { actions } = await vite.ssrLoadModule(
     "/src/routes/(app)/[slug]/[...extra]/+page.server.ts"
   )

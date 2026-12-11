@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -6,13 +8,13 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let rootActions: any
-let slugActions: any
-let buildPageForms: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let rootActions: SsrModuleExport
+let slugActions: SsrModuleExport
+let buildPageForms: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -20,7 +22,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ actions: rootActions } = await vite.ssrLoadModule(
     "/src/routes/(app)/+page.server.ts"
   ))
@@ -38,7 +40,7 @@ after(async () => {
   if (previousWorkingDirectory) process.chdir(previousWorkingDirectory)
 })
 
-const parentSetEvent = (serializedPayload: any) => {
+const parentSetEvent = (serializedPayload: SsrModuleExport) => {
   const data = new FormData()
   data.set("__superform_json", serializedPayload)
 
@@ -73,8 +75,8 @@ test("page form initialization gives ParentPane only its parents field", async (
 })
 
 test("root and slug parentSet actions accept the parent pane JSON payload", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") {
       return {
@@ -128,8 +130,8 @@ test("root and slug parentSet actions accept the parent pane JSON payload", asyn
 })
 
 test("parentSet rejects a missing siteId before calling Deepwell", async () => {
-  const calls: any[] = []
-  client.request = async (...args: any[]) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (...args) => {
     calls.push(args)
     throw new Error("Deepwell must not be called for an invalid parent payload")
   }
@@ -143,8 +145,8 @@ test("parentSet rejects a missing siteId before calling Deepwell", async () => {
 })
 
 test("parentSet rejects a missing pageId before calling Deepwell", async () => {
-  const calls: any[] = []
-  client.request = async (...args: any[]) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (...args) => {
     calls.push(args)
     throw new Error("Deepwell must not be called for an invalid parent payload")
   }
@@ -158,8 +160,8 @@ test("parentSet rejects a missing pageId before calling Deepwell", async () => {
 })
 
 test("parentSet rejects malformed parent arrays before calling Deepwell", async () => {
-  const calls: any[] = []
-  client.request = async (...args: any[]) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (...args) => {
     calls.push(args)
     throw new Error("Deepwell must not be called for an invalid parent payload")
   }

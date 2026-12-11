@@ -181,7 +181,6 @@ const renderWikidotRevisionAuthor = (revision: WikidotHistoryRevision) => {
   if (!revision.author) {
     return `<span class="printuser deleted" data-id="${revision.user_id}"></span>`
   }
-  const userId = revision.author["user-id"]
   const userName = escapeHtml(revision.author["user-name"])
   const profileUrl = escapeHtmlAttribute(
     revision.author["user-profile-url"].replace(/^http:/u, "https:")

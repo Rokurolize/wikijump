@@ -35,7 +35,7 @@ export const parseCompatibilityMessageRecipientId = (value: string | null) => {
 
 export const parseCompatibilityMessageRecipientUsername = (value: string | null) => {
   if (!value) return null
-  let decoded = value
+  let decoded: string
   try {
     decoded = decodeURIComponent(value)
   } catch {

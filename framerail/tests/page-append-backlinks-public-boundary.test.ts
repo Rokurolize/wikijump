@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
@@ -7,15 +9,15 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let appendPane: any
-let backlinksPane: any
-let client: any
-let originalClientRequest: any
-let pageEditAction: any
-let pageBacklinksAction: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let appendPane: SsrModuleExport
+let backlinksPane: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let pageEditAction: SsrModuleExport
+let pageBacklinksAction: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -24,7 +26,7 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ pageEditAction } = await vite.ssrLoadModule(
     "/src/lib/server/load/page/page-edit-actions.ts"
   ))
@@ -81,8 +83,8 @@ test("Append SSR exposes only new source while preserving the current revision f
 })
 
 test("Append submission preserves metadata and commits only the appended source at the revision-bound edit action", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") {
       return {
@@ -199,8 +201,8 @@ test("Backlinks SSR exposes a lazy read pane without page identifiers", () => {
 })
 
 test("Backlinks handler delegates the current route to the typed public Deepwell view", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "page_backlinks_view") {
       return [

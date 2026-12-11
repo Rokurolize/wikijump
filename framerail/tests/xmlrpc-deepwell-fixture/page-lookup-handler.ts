@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest, RpcParams } from "./context.ts"
 import { fixtureState, hasExactKeys, isFixtureSiteId, pageById } from "./context.ts"
 import { pages, toPageResult } from "./data.ts"
 import { sendRpcError, sendRpcResult } from "./response.ts"
@@ -19,12 +20,12 @@ export const handlePageLookupRpc = ({
   request,
   response
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
   response: import("node:http").ServerResponse
 }) => {
   const { pageReadRequests } = fixtureState
-  let result: any
+  let result: unknown
 
   const pageReference = rpcRequest.params?.page
   const isStringPageViewPermission =
@@ -98,7 +99,7 @@ export const handlePageLookupRpc = ({
       },
       params: rpcRequest.params
     })
-    const page: any = pages[rpcRequest.params.page]
+    const page: RpcParams = pages[rpcRequest.params.page]
     result =
       page && page.slug !== "private-page"
         ? {

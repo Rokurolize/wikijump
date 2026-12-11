@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
@@ -8,10 +10,10 @@ const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
 const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
 const { pageFileCreate, pageFileEdit } = (await jiti.import(
   fileURLToPath(new URL("../src/lib/server/deepwell/page-file.ts", import.meta.url))
-)) as any
+)) as SsrModuleExport
 const { client } = (await jiti.import(
   fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url))
-)) as any
+)) as SsrModuleExport
 
 const requestContext = {
   sessionToken: "issue-1062-session",
@@ -30,12 +32,12 @@ const createInput = () => ({
 })
 
 const withUploadBoundaries = async (
-  t: any,
-  request: any,
-  fetchImpl: any,
-  operation: any
+  t: SsrModuleExport,
+  request: SsrModuleExport,
+  fetchImpl: SsrModuleExport,
+  operation: SsrModuleExport
 ) => {
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   const originalFetch = globalThis.fetch
   t.after(() => {
     client.request = originalRequest
@@ -47,9 +49,13 @@ const withUploadBoundaries = async (
 }
 
 test("page file create cancels its page-scoped pending blob when commit fails", async (t) => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   const commitError = new Error("file_create rejected")
-  const request = async (method: any, params: any, context: any) => {
+  const request = async (
+    method: SsrModuleExport,
+    params: SsrModuleExport,
+    context: SsrModuleExport
+  ) => {
     calls.push({ method, params, context })
     if (method === "page_edit_permission") return { can_edit: true }
     if (method === "blob_upload") {
@@ -70,7 +76,7 @@ test("page file create cancels its page-scoped pending blob when commit fails", 
       async () => new Response(null, { status: 200 }),
       () => pageFileCreate(createInput(), requestContext)
     ),
-    (error: any) => error === commitError
+    (error: SsrModuleExport) => error === commitError
   )
 
   assert.deepEqual(
@@ -91,11 +97,15 @@ test("page file create cancels its page-scoped pending blob when commit fails", 
 })
 
 test("page file create preserves the commit error when pending cleanup also fails", async (t) => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   const commitError = new Error("file_create commit sentinel")
   const cancelError = new Error("blob_cancel cleanup sentinel")
   let cancelCount = 0
-  const request = async (method: any, params: any, context: any) => {
+  const request = async (
+    method: SsrModuleExport,
+    params: SsrModuleExport,
+    context: SsrModuleExport
+  ) => {
     calls.push({ method, params, context })
     if (method === "page_edit_permission") return { can_edit: true }
     if (method === "blob_upload") {
@@ -119,7 +129,7 @@ test("page file create preserves the commit error when pending cleanup also fail
       async () => new Response(null, { status: 200 }),
       () => pageFileCreate(createInput(), requestContext)
     ),
-    (error: any) => error === commitError
+    (error: SsrModuleExport) => error === commitError
   )
 
   assert.equal(cancelCount, 1)
@@ -138,8 +148,12 @@ test("page file create preserves the commit error when pending cleanup also fail
 })
 
 test("page file create cancels after PUT failure but not before pending creation", async (t) => {
-  const calls: any[] = []
-  const request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  const request = async (
+    method: SsrModuleExport,
+    params: SsrModuleExport,
+    context: SsrModuleExport
+  ) => {
     calls.push({ method, params, context })
     if (method === "page_edit_permission") return { can_edit: true }
     if (method === "blob_upload") {
@@ -169,9 +183,13 @@ test("page file create cancels after PUT failure but not before pending creation
 })
 
 test("page file create leaves a successful committed upload alone", async (t) => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   const expected = { file_id: 31, file_revision_id: 37 }
-  const request = async (method: any, params: any, context: any) => {
+  const request = async (
+    method: SsrModuleExport,
+    params: SsrModuleExport,
+    context: SsrModuleExport
+  ) => {
     calls.push({ method, params, context })
     if (method === "page_edit_permission") return { can_edit: true }
     if (method === "blob_upload") {
@@ -199,9 +217,13 @@ test("page file create leaves a successful committed upload alone", async (t) =>
 })
 
 test("page file edit uses the same cleanup lifecycle for replacement content", async (t) => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   const editError = new Error("file_edit rejected")
-  const request = async (method: any, params: any, context: any) => {
+  const request = async (
+    method: SsrModuleExport,
+    params: SsrModuleExport,
+    context: SsrModuleExport
+  ) => {
     calls.push({ method, params, context })
     if (method === "page_edit_permission") return { can_edit: true }
     if (method === "blob_upload") {
@@ -230,7 +252,7 @@ test("page file edit uses the same cleanup lifecycle for replacement content", a
           requestContext
         )
     ),
-    (error: any) => error === editError
+    (error: SsrModuleExport) => error === editError
   )
 
   assert.deepEqual(

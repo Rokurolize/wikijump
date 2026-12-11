@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest, RpcParams } from "./context.ts"
 import {
   editorFixtureKeys,
   resolveEditorFixtureLabel
@@ -25,7 +26,11 @@ const pageLabels: Record<string, Record<string, string>> = {
   }
 }
 
-export const handlePageLabelTranslationRpc = ({ rpcRequest }: { rpcRequest: any }) => {
+export const handlePageLabelTranslationRpc = ({
+  rpcRequest
+}: {
+  rpcRequest: FixtureRpcRequest
+}) => {
   if (
     rpcRequest.method !== "translate" ||
     !Array.isArray(rpcRequest.params?.locales) ||
@@ -42,11 +47,11 @@ export const handlePageLabelTranslationRpc = ({ rpcRequest }: { rpcRequest: any 
     return undefined
   }
 
-  const japanese = rpcRequest.params.locales.some((value: any) =>
+  const japanese = rpcRequest.params.locales.some((value: string) =>
     `${value}`.toLowerCase().startsWith("ja")
   )
   const locale = japanese ? "ja" : "en"
-  const shared: any = handleSiteRpc({ rpcRequest })?.result ?? {}
+  const shared: RpcParams = handleSiteRpc({ rpcRequest })?.result ?? {}
   return {
     result: Object.fromEntries(
       keys.map((key): [string, string] => [

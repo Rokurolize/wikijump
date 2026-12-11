@@ -1,6 +1,7 @@
+import type { FixtureRpcRequest, RpcParams } from "./context.ts"
 import { fixtureState, requestContextHeaders } from "./context.ts"
 
-const draftKey = (params: any) =>
+const draftKey = (params: RpcParams) =>
   [
     params.site_id,
     params.user_id,
@@ -27,7 +28,7 @@ export const handlePageDraftRpc = ({
   rpcRequest,
   request
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
 }) => {
   if (!hasFixtureDraftContext(request)) return undefined
