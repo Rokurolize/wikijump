@@ -44,13 +44,14 @@ use crate::services::membership::MembershipBrowserAction;
 use crate::services::page::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageOutput,
     GetDeletedPageOutput, GetPageAnyDetails, GetPageBotAccess, GetPageBotAccessOutput,
-    GetPageLicense, GetPageLicenseOutput, GetPageMilestones, GetPageMilestonesOutput,
-    GetPageOutput, GetPageReference, GetPageReferenceDetails, GetPageScoreOutput,
-    GetPageSlug, MovePage, MovePageOutput, PageCreatePermissionOutput,
-    PageDeletePermissionOutput, PageEditPermissionOutput, PageLifecycleIdentity,
-    PageMovePermissionOutput, RestorePage, RestorePageOutput, RollbackPage,
-    SetPageBotAccess, SetPageLayout, SetPageLicense, SetPageRatingDisabled,
-    SetPageRestrictions, SetPageTheme, UndoPage,
+    GetPageLengthExtension, GetPageLicense, GetPageLicenseOutput, GetPageMilestones,
+    GetPageMilestonesOutput, GetPageOutput, GetPageReference, GetPageReferenceDetails,
+    GetPageScoreOutput, GetPageSlug, MovePage, MovePageOutput,
+    PageCreatePermissionOutput, PageDeletePermissionOutput, PageEditPermissionOutput,
+    PageLengthExtensionOutput, PageLifecycleIdentity, PageMovePermissionOutput,
+    RestorePage, RestorePageOutput, RollbackPage, SetPageBotAccess, SetPageLayout,
+    SetPageLengthExtension, SetPageLicense, SetPageRatingDisabled, SetPageRestrictions,
+    SetPageTheme, UndoPage,
 };
 use crate::services::page_draft::{
     PageDraftContent, PageDraftIdentity, PageDraftService, SavePageDraft,
@@ -2227,6 +2228,78 @@ pub async fn page_set_bot_access(
     )
     .await
     .or_raise(|| Error::new("failed to set page bot access", ErrorType::Page))
+}
+
+pub async fn page_get_length_extension(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageLengthExtensionOutput> {
+    let input: GetPageLengthExtension = parse!(params, Page);
+    let page = PageService::get(ctx, input.site_id, Reference::Id(input.page_id))
+        .await
+        .or_raise(|| {
+            Error::new("failed to get page for length extension", ErrorType::Page)
+        })?;
+    let can_view =
+        PermissionService::check_user_can_view_page(ctx, ctx.request().user_id, &page)
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to check page view permission",
+                    ErrorType::Permission,
+                )
+            })?;
+    if !can_view {
+        return Err(
+            Error::new("page is not viewable", ErrorType::PermissionDenied).into(),
+        );
+    }
+
+    PageService::get_length_extension(ctx, input)
+        .await
+        .or_raise(|| Error::new("failed to get page length extension", ErrorType::Page))
+}
+
+pub async fn page_set_length_extension(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageLengthExtensionOutput> {
+    let input: SetPageLengthExtension = parse!(params, Page);
+    let actor_user_id = require_authenticated_mutation_actor(ctx, input.user_id)
+        .or_raise(|| {
+            Error::new(
+                "failed to authenticate page length extension actor",
+                ErrorType::Page,
+            )
+        })?;
+    crate::services::MutationAuthorization::require_permission(
+        ctx,
+        input.site_id,
+        Some(Reference::Id(input.page_id)),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::BypassLock,
+        },
+        "set page length extension",
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check page length extension permission",
+            ErrorType::Page,
+        )
+    })?;
+
+    PageService::set_length_extension(
+        ctx,
+        SetPageLengthExtension {
+            user_id: actor_user_id,
+            ..input
+        },
+    )
+    .await
+    .or_raise(|| Error::new("failed to set page length extension", ErrorType::Page))
 }
 
 pub async fn page_get_license(

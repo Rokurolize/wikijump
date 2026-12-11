@@ -35,16 +35,21 @@ pub use self::policy::{
     format_deletion_message_wikitext, should_show_deletion_message,
     validate_deletion_message,
 };
-pub use self::service::PageService;
 pub(in crate::services) use self::service::foreign_snapshot_exclusion_sql;
+pub use self::service::{
+    MAX_EXTENDED_PAGE_SOURCE_LENGTH, MAX_PAGE_SOURCE_LENGTH, PageService,
+    check_page_source_length_with_limit, effective_max_page_source_length,
+    validate_page_length_extension,
+};
 pub use self::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
     EditPageLease, EditPageOutput, GetDeletedPageOutput, GetPageAnyDetails,
-    GetPageBotAccess, GetPageBotAccessOutput, GetPageLicense, GetPageLicenseOutput,
-    GetPageMilestones, GetPageMilestonesOutput, GetPageOutput, GetPageReference,
-    GetPageReferenceDetails, GetPageScoreOutput, GetPageSlug, MovePage, MovePageOutput,
-    PageCreatePermissionOutput, PageDeletePermissionOutput, PageEditPermissionOutput,
-    PageLifecycleIdentity, PageMovePermissionOutput, RestorePage, RestorePageOutput,
-    RollbackPage, SetPageBotAccess, SetPageLayout, SetPageLicense, SetPageRatingDisabled,
-    SetPageRestrictions, SetPageTheme, UndoPage,
+    GetPageBotAccess, GetPageBotAccessOutput, GetPageLengthExtension, GetPageLicense,
+    GetPageLicenseOutput, GetPageMilestones, GetPageMilestonesOutput, GetPageOutput,
+    GetPageReference, GetPageReferenceDetails, GetPageScoreOutput, GetPageSlug, MovePage,
+    MovePageOutput, PageCreatePermissionOutput, PageDeletePermissionOutput,
+    PageEditPermissionOutput, PageLengthExtensionOutput, PageLifecycleIdentity,
+    PageMovePermissionOutput, RestorePage, RestorePageOutput, RollbackPage,
+    SetPageBotAccess, SetPageLayout, SetPageLengthExtension, SetPageLicense,
+    SetPageRatingDisabled, SetPageRestrictions, SetPageTheme, UndoPage,
 };

@@ -700,6 +700,8 @@ impl ConfigFile {
             ),
             enable_hsts,
             password_blacklist,
+            hibp: crate::services::password::HibpConfig::default(),
+            hcaptcha: crate::services::captcha::HCaptchaConfig::default(),
             session_token_prefix: token_prefix,
             session_token_length: token_length,
             normal_session_duration: time_duration!(

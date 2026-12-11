@@ -72,6 +72,7 @@ fn converts_page_model_to_page_id() {
         source_revision_count: None,
         history_import_mode: str!("none"),
         watchers_imported_at: None,
+        max_source_length_override: None,
     };
 
     let page_id = PageId::from_page_model(&model);

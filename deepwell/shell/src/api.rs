@@ -812,6 +812,8 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_set_license", page_set_license);
     register!("page_get_bot_access", page_get_bot_access);
     register!("page_set_bot_access", page_set_bot_access);
+    register!("page_get_length_extension", page_get_length_extension);
+    register!("page_set_length_extension", page_set_length_extension);
     register!("page_set_rating_disabled", page_set_rating_disabled);
     register!("page_set_restrictions", page_set_restrictions);
     register!("page_set_theme", page_set_theme);
@@ -1356,6 +1358,19 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_translation_set", page_translation_set);
     register!("page_translation_remove", page_translation_remove);
     register!("wiki_operations_status", wiki_operations_status);
+    register!("wikidot_username_capture", wikidot_username_capture);
+    register!(
+        "wikidot_username_capture_release",
+        wikidot_username_capture_release
+    );
+    register!(
+        "wikidot_username_capture_list",
+        wikidot_username_capture_list
+    );
+    register!(
+        "wikidot_username_capture_check",
+        wikidot_username_capture_check
+    );
     register!("mirror_scope_get", mirror_scope_get);
     register!("mirror_scope_set", mirror_scope_set);
     register!("mirror_scope_reconcile", mirror_scope_reconcile);

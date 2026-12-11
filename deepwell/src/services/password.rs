@@ -22,10 +22,56 @@ use crate::config::Config;
 use crate::error::prelude::{Error, ErrorType, Result};
 use crate::services::ServiceContext;
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
 use std::collections::HashSet;
 use std::sync::OnceLock;
+use std::time::Duration;
 use tokio::task;
 use tokio::time;
+
+pub const DEFAULT_HIBP_RANGE_API_URL: &str = "https://api.pwnedpasswords.com/range/";
+pub const DEFAULT_HIBP_TIMEOUT_MS: u64 = 3_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HibpEnforcementMode {
+    #[default]
+    Deny,
+    Warn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HibpConfig {
+    pub enabled: bool,
+    pub mode: HibpEnforcementMode,
+    pub api_base_url: String,
+    pub timeout_ms: u64,
+    pub min_breach_count: u64,
+    pub fail_open: bool,
+}
+
+impl Default for HibpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: HibpEnforcementMode::Deny,
+            api_base_url: DEFAULT_HIBP_RANGE_API_URL.to_owned(),
+            timeout_ms: DEFAULT_HIBP_TIMEOUT_MS,
+            min_breach_count: 1,
+            fail_open: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "status")]
+pub enum HibpCheckOutcome {
+    Clean,
+    Breached { count: u64 },
+    Skipped,
+    Unavailable { reason: String },
+}
 
 #[derive(Debug)]
 pub struct PasswordService;
@@ -46,6 +92,137 @@ fn builtin_common_passwords() -> &'static HashSet<&'static str> {
 }
 
 impl PasswordService {
+    pub fn hibp_sha1_prefix_and_suffix(password: &str) -> (String, String) {
+        let mut hasher = Sha1::new();
+        hasher.update(password.as_bytes());
+        let digest = hex::encode_upper(hasher.finalize());
+        let (prefix, suffix) = digest.split_at(5);
+        (prefix.to_owned(), suffix.to_owned())
+    }
+
+    pub fn parse_hibp_range_response(response_body: &str, suffix: &str) -> Option<u64> {
+        let target = suffix.trim();
+        if target.is_empty() {
+            return None;
+        }
+
+        for line in response_body.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Some((candidate_suffix, count_str)) = trimmed.split_once(':') else {
+                continue;
+            };
+            if candidate_suffix.trim().eq_ignore_ascii_case(target)
+                && let Ok(count) = count_str.trim().parse::<u64>()
+            {
+                return if count > 0 { Some(count) } else { None };
+            }
+        }
+
+        None
+    }
+
+    pub fn evaluate_hibp_response(
+        config: &HibpConfig,
+        password: &str,
+        range_body: &str,
+    ) -> Result<HibpCheckOutcome> {
+        if !config.enabled {
+            return Ok(HibpCheckOutcome::Skipped);
+        }
+
+        let (_prefix, suffix) = Self::hibp_sha1_prefix_and_suffix(password);
+        let Some(count) = Self::parse_hibp_range_response(range_body, &suffix) else {
+            return Ok(HibpCheckOutcome::Clean);
+        };
+
+        if count < config.min_breach_count.max(1) {
+            return Ok(HibpCheckOutcome::Clean);
+        }
+
+        match config.mode {
+            HibpEnforcementMode::Deny => {
+                bail!(Error::new(
+                    format!(
+                        "account password has appeared in {count} known data breaches"
+                    ),
+                    ErrorType::UserPasswordBreached {
+                        breach_count: count,
+                    },
+                ));
+            }
+            HibpEnforcementMode::Warn => {
+                warn!(
+                    "account password matched HIBP breach corpus (count={count}); allowing in warn mode"
+                );
+                Ok(HibpCheckOutcome::Breached { count })
+            }
+        }
+    }
+
+    pub async fn check_hibp_breach(
+        config: &HibpConfig,
+        password: &str,
+    ) -> Result<HibpCheckOutcome> {
+        if !config.enabled || std::env::var_os("OFFLINE_LOCK").is_some() {
+            return Ok(HibpCheckOutcome::Skipped);
+        }
+
+        let (prefix, _suffix) = Self::hibp_sha1_prefix_and_suffix(password);
+        let base = config.api_base_url.trim_end_matches('/');
+        let url = format!("{base}/{prefix}");
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(config.timeout_ms.max(100)))
+            .user_agent("Wikijump-Deepwell-HIBP-Check")
+            .build()
+            .map_err(|err| {
+                Error::new(
+                    format!("failed to build HIBP client: {err}"),
+                    ErrorType::User,
+                )
+            })?;
+
+        let response = match client
+            .get(&url)
+            .header("Add-Padding", "true")
+            .send()
+            .await
+            .and_then(|resp| resp.error_for_status())
+        {
+            Ok(resp) => match resp.text().await {
+                Ok(body) => body,
+                Err(err) if config.fail_open => {
+                    warn!("HIBP response body read failed (fail-open): {err}");
+                    return Ok(HibpCheckOutcome::Unavailable {
+                        reason: err.to_string(),
+                    });
+                }
+                Err(err) => {
+                    bail!(Error::new(
+                        format!("HIBP response body read failed: {err}"),
+                        ErrorType::User,
+                    ));
+                }
+            },
+            Err(err) if config.fail_open => {
+                warn!("HIBP range lookup failed (fail-open): {err}");
+                return Ok(HibpCheckOutcome::Unavailable {
+                    reason: err.to_string(),
+                });
+            }
+            Err(err) => {
+                bail!(Error::new(
+                    format!("HIBP range lookup failed: {err}"),
+                    ErrorType::User,
+                ));
+            }
+        };
+
+        Self::evaluate_hibp_response(config, password, &response)
+    }
+
     pub fn is_common_password(password: &str) -> bool {
         let normalized = password.trim().to_lowercase();
         !normalized.is_empty() && builtin_common_passwords().contains(normalized.as_str())
@@ -120,6 +297,7 @@ impl PasswordService {
         password: &str,
     ) -> Result<String> {
         Self::validate_account_password_with_config(config, password)?;
+        Self::check_hibp_breach(&config.hibp, password).await?;
 
         // Argon2 is deliberately expensive, so it runs on a blocking
         // thread rather than on a runtime worker.
@@ -407,5 +585,71 @@ mod tests {
                 .await
                 .unwrap();
         PasswordService::verify_internal(&strong_password, &hash).unwrap();
+    }
+
+    #[test]
+    fn hibp_sha1_k_anonymity_splits_prefix_and_suffix() {
+        let (prefix, suffix) = PasswordService::hibp_sha1_prefix_and_suffix("password");
+        assert_eq!(prefix, "5BAA6");
+        assert_eq!(suffix, "1E4C9B93F3F0682250B6CF8331B7EE68FD8");
+        assert_eq!(prefix.len(), 5);
+        assert_eq!(suffix.len(), 35);
+    }
+
+    #[test]
+    fn hibp_range_parser_handles_matches_padding_and_missing_entries() {
+        let (_prefix, suffix) =
+            PasswordService::hibp_sha1_prefix_and_suffix("correct-horse-hibp-test");
+        let body = format!(
+            "00000000000000000000000000000000000:0\r\n{}:1337\r\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:4\n",
+            suffix.to_lowercase()
+        );
+        assert_eq!(
+            PasswordService::parse_hibp_range_response(&body, &suffix),
+            Some(1337)
+        );
+
+        let padded_only = format!("{suffix}:0\n");
+        assert_eq!(
+            PasswordService::parse_hibp_range_response(&padded_only, &suffix),
+            None
+        );
+    }
+
+    #[test]
+    fn hibp_evaluate_response_enforces_deny_and_warn_modes() {
+        let candidate = "uncommon-breached-passphrase-2026";
+        let (_prefix, suffix) = PasswordService::hibp_sha1_prefix_and_suffix(candidate);
+        let body = format!("{suffix}:25\n");
+
+        let deny_cfg = HibpConfig {
+            enabled: true,
+            mode: HibpEnforcementMode::Deny,
+            min_breach_count: 1,
+            ..HibpConfig::default()
+        };
+        let err = PasswordService::evaluate_hibp_response(&deny_cfg, candidate, &body)
+            .unwrap_err();
+        assert!(matches!(
+            err.error_type,
+            ErrorType::UserPasswordBreached { breach_count: 25 }
+        ));
+
+        let warn_cfg = HibpConfig {
+            mode: HibpEnforcementMode::Warn,
+            ..deny_cfg.clone()
+        };
+        let outcome =
+            PasswordService::evaluate_hibp_response(&warn_cfg, candidate, &body).unwrap();
+        assert_eq!(outcome, HibpCheckOutcome::Breached { count: 25 });
+
+        let high_threshold = HibpConfig {
+            min_breach_count: 50,
+            ..deny_cfg
+        };
+        let outcome =
+            PasswordService::evaluate_hibp_response(&high_threshold, candidate, &body)
+                .unwrap();
+        assert_eq!(outcome, HibpCheckOutcome::Clean);
     }
 }

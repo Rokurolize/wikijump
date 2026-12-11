@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+pub mod accessibility;
 mod ahead;
 mod authorized_page_selector;
 pub mod backend_date;

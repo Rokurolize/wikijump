@@ -21,6 +21,8 @@
 use super::file::ConfigFile;
 use crate::error::prelude::*;
 use crate::middleware::DatadogConfig;
+use crate::services::captcha::HCaptchaConfig;
+use crate::services::password::HibpConfig;
 use femme::LevelFilter;
 use ftml::layout::Layout;
 use std::collections::HashSet;
@@ -76,6 +78,10 @@ pub struct Config {
     pub enable_hsts: bool,
 
     pub password_blacklist: HashSet<String>,
+
+    pub hibp: HibpConfig,
+
+    pub hcaptcha: HCaptchaConfig,
 
     pub session_token_prefix: String,
 
@@ -300,6 +306,8 @@ impl Config {
             authentication_fail_delay: StdDuration::from_millis(1),
             enable_hsts: false,
             password_blacklist: HashSet::new(),
+            hibp: HibpConfig::default(),
+            hcaptcha: HCaptchaConfig::default(),
             session_token_prefix: str!("wj:"),
             session_token_length: 64,
             normal_session_duration: time::Duration::minutes(30),

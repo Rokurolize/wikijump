@@ -91,6 +91,7 @@ export interface SiteSettings {
     minimum_age?: Nullable<number>
     application_cooldown_days?: Nullable<number>
     application_instructions?: Nullable<string>
+    required_read_page?: Nullable<string>
   }
   ban_search_enabled: boolean
   forum_enabled: boolean

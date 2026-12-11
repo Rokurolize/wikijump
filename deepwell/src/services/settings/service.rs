@@ -74,6 +74,7 @@ impl SettingsService {
                 application_instructions: site
                     .membership_application_instructions
                     .clone(),
+                required_read_page: site.membership_required_read_page.clone(),
             },
             ban_search_enabled: site.ban_search_enabled,
             forum_enabled: site.forum_enabled,

@@ -400,6 +400,29 @@ pub struct GetPageBotAccessOutput {
     pub policy: Option<BotAccessPolicy>,
 }
 
+#[derive(Deserialize, Debug, Copy, Clone)]
+pub struct GetPageLengthExtension {
+    pub site_id: i64,
+    pub page_id: i64,
+}
+
+#[derive(Deserialize, Debug, Copy, Clone)]
+pub struct SetPageLengthExtension {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub max_source_length_override: Option<i32>,
+    pub user_id: i64,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Serialize, Debug, Copy, Clone, PartialEq, Eq)]
+pub struct PageLengthExtensionOutput {
+    pub page_id: i64,
+    pub default_max_source_length: usize,
+    pub max_source_length_override: Option<i32>,
+    pub effective_max_source_length: usize,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct SetPageTheme {
     pub site_id: i64,

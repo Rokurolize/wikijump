@@ -110,3 +110,4 @@ pub mod wikidot_bridge_event;
 pub mod wikidot_claim_token;
 pub mod wikidot_user;
 pub mod wikidot_user_bridge;
+pub mod wikidot_username_capture;

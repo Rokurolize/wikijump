@@ -41,6 +41,7 @@ fn ordering_page(page_id: i64, slug: &str) -> page::Model {
         source_revision_count: None,
         history_import_mode: String::from("none"),
         watchers_imported_at: None,
+        max_source_length_override: None,
     }
 }
 

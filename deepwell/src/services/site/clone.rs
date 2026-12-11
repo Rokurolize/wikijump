@@ -299,6 +299,7 @@ impl SiteCloneService {
             Set(source.membership_application_cooldown_days);
         site.membership_application_instructions =
             Set(source.membership_application_instructions);
+        site.membership_required_read_page = Set(source.membership_required_read_page);
         site.master_admin_user_id = Set(Some(actor_user_id));
         site.educational = Set(source.educational);
         site.educational_organization = Set(source.educational_organization);

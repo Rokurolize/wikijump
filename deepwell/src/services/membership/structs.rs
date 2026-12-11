@@ -32,6 +32,7 @@ pub enum MembershipApplicationOutcome {
     Declined,
     UnderageTempBanned,
     CooldownActive,
+    RequiredPageNotRead,
     AlreadyApplied,
     AlreadyMember,
     NoText,
@@ -224,6 +225,8 @@ pub struct SubmitMembershipApplication {
     pub comment: String,
     #[serde(default)]
     pub ip_address: Option<std::net::IpAddr>,
+    #[serde(default)]
+    pub required_page_read: bool,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
