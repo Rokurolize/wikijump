@@ -33,10 +33,17 @@ use sea_orm::{
     Set,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::net::IpAddr;
 use time::Duration;
 
 pub const REGISTRATION_SPIKE_SETTING_KEY: &str = "registration_spike_detection";
+
+fn registration_spike_dedupe_key(user_id: i64) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("registration_spike:user:{user_id}").as_bytes());
+    hex::encode(hasher.finalize())
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct RegistrationSpikeConfig {
@@ -247,7 +254,7 @@ impl RegistrationSpikeService {
             return Ok(None);
         }
 
-        let dedupe_key = format!("registration_spike:user:{user_id}");
+        let dedupe_key = registration_spike_dedupe_key(user_id);
         let existing = ModerationReviewItem::find()
             .filter(moderation_review_item::Column::DedupeKey.eq(dedupe_key.clone()))
             .one(ctx.transaction())
@@ -368,5 +375,16 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    #[test]
+    fn registration_spike_dedupe_key_is_64_hex_chars_and_deterministic() {
+        let key1 = registration_spike_dedupe_key(42);
+        let key2 = registration_spike_dedupe_key(42);
+        let other = registration_spike_dedupe_key(43);
+        assert_eq!(key1.len(), 64);
+        assert!(key1.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(key1, key2);
+        assert_ne!(key1, other);
     }
 }

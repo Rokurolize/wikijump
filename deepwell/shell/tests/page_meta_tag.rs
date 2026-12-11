@@ -102,6 +102,14 @@ async fn get_tags(runner: &TestRunner, site_id: i64, page_id: i64) -> Vec<PageMe
     )
 }
 
+fn default_viewport_tag() -> PageMetaTag {
+    PageMetaTag {
+        name: "viewport".into(),
+        content: "width=device-width, initial-scale=1.0".into(),
+        all_pages: true,
+    }
+}
+
 #[tokio::test]
 async fn page_meta_tags_support_site_and_page_round_trips() {
     let mut runner = TestRunner::setup().await;
@@ -113,6 +121,7 @@ async fn page_meta_tags_support_site_and_page_round_trips() {
     assert_eq!(
         get_tags(&runner, site_id, page.page_id).await,
         vec![
+            default_viewport_tag(),
             PageMetaTag {
                 name: "robots".into(),
                 content: "index".into(),
@@ -145,6 +154,7 @@ async fn page_meta_tags_support_site_and_page_round_trips() {
     assert_eq!(
         get_tags(&runner, site_id, page.page_id).await,
         vec![
+            default_viewport_tag(),
             PageMetaTag {
                 name: "robots".into(),
                 content: "index".into(),
@@ -175,11 +185,14 @@ async fn page_meta_tags_support_site_and_page_round_trips() {
     );
     assert_eq!(
         get_tags(&runner, site_id, page.page_id).await,
-        vec![PageMetaTag {
-            name: "robots".into(),
-            content: "index".into(),
-            all_pages: true,
-        }],
+        vec![
+            default_viewport_tag(),
+            PageMetaTag {
+                name: "robots".into(),
+                content: "index".into(),
+                all_pages: true,
+            },
+        ],
     );
 }
 
@@ -192,11 +205,14 @@ async fn page_meta_tag_overrides_site_tag_in_effective_reads_and_article_view() 
 
     assert_eq!(
         get_tags(&runner, site_id, page.page_id).await,
-        vec![PageMetaTag {
-            name: "description".into(),
-            content: "page".into(),
-            all_pages: false,
-        }],
+        vec![
+            default_viewport_tag(),
+            PageMetaTag {
+                name: "description".into(),
+                content: "page".into(),
+                all_pages: false,
+            },
+        ],
     );
 
     let article = run_endpoint!(
@@ -427,11 +443,14 @@ async fn page_editor_cannot_mutate_site_wide_meta_tags() {
     set_tag(&runner, site_id, page.page_id, "description", "page", false).await;
     assert_eq!(
         get_tags(&runner, site_id, page.page_id).await,
-        vec![PageMetaTag {
-            name: "description".into(),
-            content: "page".into(),
-            all_pages: false,
-        }],
+        vec![
+            default_viewport_tag(),
+            PageMetaTag {
+                name: "description".into(),
+                content: "page".into(),
+                all_pages: false,
+            },
+        ],
     );
     let error = run_endpoint_err!(
         runner,
@@ -486,11 +505,14 @@ async fn page_editor_cannot_mutate_site_wide_meta_tags() {
     });
     assert_eq!(
         get_tags(&runner, site_id, page.page_id).await,
-        vec![PageMetaTag {
-            name: "description".into(),
-            content: "page".into(),
-            all_pages: false,
-        }],
+        vec![
+            default_viewport_tag(),
+            PageMetaTag {
+                name: "description".into(),
+                content: "page".into(),
+                all_pages: false,
+            },
+        ],
         "denied anonymous requests must not change page or site metadata"
     );
 }
@@ -534,6 +556,7 @@ async fn page_meta_tags_allow_multiple_values_for_one_name() {
     assert_eq!(
         get_tags(&runner, site_id, page.page_id).await,
         vec![
+            default_viewport_tag(),
             PageMetaTag {
                 name: "og:locale:alternate".into(),
                 content: "en_GB".into(),
@@ -568,6 +591,7 @@ async fn page_meta_tags_allow_multiple_values_for_one_name() {
     assert_eq!(
         get_tags(&runner, site_id, page.page_id).await,
         vec![
+            default_viewport_tag(),
             PageMetaTag {
                 name: "og:locale:alternate".into(),
                 content: "de_DE".into(),
