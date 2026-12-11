@@ -1,5 +1,6 @@
 import { authGetSession } from "$lib/server/auth/get-session"
 import { reportCreate } from "$lib/server/deepwell/report"
+import { userBlockRemove, userBlockSet } from "$lib/server/deepwell/user-block"
 import { loadMessageRecord } from "$lib/server/load/messages"
 import { getRequestContext } from "$lib/server/request-context"
 import { fail } from "@sveltejs/kit"
@@ -35,6 +36,51 @@ export const actions = {
       return { reported: true, reportId: result.report_id, created: result.created }
     } catch {
       return fail(400, { reportError: "Could not submit message report." })
+    }
+  },
+  blockSender: async ({ request, cookies, locals, getClientAddress }) => {
+    const sessionToken = cookies.get("wikijump_token")
+    if (!sessionToken || !(await authGetSession(sessionToken))) {
+      return fail(401, { blockError: "You must be logged in to block a user." })
+    }
+    const formData = await request.formData()
+    const targetUserId = Number(formData.get("targetUserId"))
+    if (!Number.isSafeInteger(targetUserId) || targetUserId <= 0) {
+      return fail(400, { blockError: "Invalid sender." })
+    }
+    try {
+      await userBlockSet(
+        targetUserId,
+        "Blocked from private message",
+        getClientAddress(),
+        {
+          ...getRequestContext(locals),
+          sessionToken
+        }
+      )
+      return { senderBlocked: true }
+    } catch {
+      return fail(400, { blockError: "Could not block sender." })
+    }
+  },
+  unblockSender: async ({ request, cookies, locals, getClientAddress }) => {
+    const sessionToken = cookies.get("wikijump_token")
+    if (!sessionToken || !(await authGetSession(sessionToken))) {
+      return fail(401, { blockError: "You must be logged in to unblock a user." })
+    }
+    const formData = await request.formData()
+    const targetUserId = Number(formData.get("targetUserId"))
+    if (!Number.isSafeInteger(targetUserId) || targetUserId <= 0) {
+      return fail(400, { blockError: "Invalid sender." })
+    }
+    try {
+      await userBlockRemove(targetUserId, getClientAddress(), {
+        ...getRequestContext(locals),
+        sessionToken
+      })
+      return { senderUnblocked: true }
+    } catch {
+      return fail(400, { blockError: "Could not unblock sender." })
     }
   }
 }

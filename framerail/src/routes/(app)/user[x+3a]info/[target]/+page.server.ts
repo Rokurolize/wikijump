@@ -2,6 +2,11 @@ import { contactList, contactRequestSend } from "$lib/server/deepwell/contacts"
 import { getFileByHash } from "$lib/server/deepwell/file"
 import { translate } from "$lib/server/deepwell/translate"
 import { userView } from "$lib/server/deepwell/user"
+import {
+  userBlockRemove,
+  userBlockSet,
+  userBlockStatus
+} from "$lib/server/deepwell/user-block"
 import { failForActionError } from "$lib/server/load/action-error"
 import { loadSiteInfo } from "$lib/server/load/site-info"
 import { getRequestContext } from "$lib/server/request-context"
@@ -138,6 +143,25 @@ export async function load({ params, request, parent, locals }) {
       ...(state.relationId === undefined ? {} : { relationId: state.relationId }),
       label: labelForContactState(state.state, labels)
     }
+    let blockedByMe = false
+    if (actorUserId !== undefined && actorUserId !== result.user.userId) {
+      try {
+        const status = await userBlockStatus(
+          result.user.userId,
+          getRequestContext(locals)
+        )
+        blockedByMe = status.blocked_by_me
+      } catch {
+        blockedByMe = false
+      }
+    }
+    return {
+      ...result,
+      blockControl: {
+        canBlock: actorUserId !== undefined && actorUserId !== result.user.userId,
+        blockedByMe
+      }
+    }
   }
 
   return result
@@ -153,6 +177,38 @@ export const actions = {
     try {
       await contactRequestSend(targetUserId, getRequestContext(locals))
       return { contactRequestSent: true }
+    } catch (error) {
+      return failForActionError(error)
+    }
+  },
+  blockUser: async ({ request, locals, getClientAddress }) => {
+    const formData = await request.formData()
+    const targetUserId = Number(formData.get("targetUserId"))
+    const reason = String(formData.get("reason") ?? "").trim()
+    if (!Number.isSafeInteger(targetUserId) || targetUserId <= 0) {
+      return fail(400, { message: "Invalid block target." })
+    }
+    try {
+      await userBlockSet(
+        targetUserId,
+        reason,
+        getClientAddress(),
+        getRequestContext(locals)
+      )
+      return { userBlocked: true }
+    } catch (error) {
+      return failForActionError(error)
+    }
+  },
+  unblockUser: async ({ request, locals, getClientAddress }) => {
+    const formData = await request.formData()
+    const targetUserId = Number(formData.get("targetUserId"))
+    if (!Number.isSafeInteger(targetUserId) || targetUserId <= 0) {
+      return fail(400, { message: "Invalid unblock target." })
+    }
+    try {
+      await userBlockRemove(targetUserId, getClientAddress(), getRequestContext(locals))
+      return { userUnblocked: true }
     } catch (error) {
       return failForActionError(error)
     }

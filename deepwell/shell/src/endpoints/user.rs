@@ -888,3 +888,102 @@ pub async fn user_resolve_username(
     let ResolveUsernameParam { username } = parse!(params, User);
     crate::services::user::UsernameHistoryService::resolve_username(ctx, &username).await
 }
+
+pub async fn user_activity_timeline(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<crate::services::user_contributions::UserActivityTimelineOutput> {
+    let input: crate::services::user_contributions::UserActivityTimelineInput =
+        parse!(params, User);
+    UserContributionsService::activity_timeline(ctx, input).await
+}
+
+#[derive(Deserialize, Debug)]
+struct UserBlockSetInput {
+    target_user_id: i64,
+    #[serde(default)]
+    reason: String,
+    #[serde(default = "default_user_block_ip")]
+    ip_address: std::net::IpAddr,
+}
+
+#[derive(Deserialize, Debug)]
+struct UserBlockRemoveInput {
+    target_user_id: i64,
+    #[serde(default = "default_user_block_ip")]
+    ip_address: std::net::IpAddr,
+}
+
+#[derive(Deserialize, Debug)]
+struct UserBlockStatusInput {
+    target_user_id: i64,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct UserBlockStatusOutput {
+    pub blocked_by_me: bool,
+    pub blocked_by_them: bool,
+}
+
+fn default_user_block_ip() -> std::net::IpAddr {
+    std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+}
+
+pub async fn user_block_set(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let input: UserBlockSetInput = parse!(params, User);
+    let actor = MutationAuthorization::require_authenticated(ctx, "block a user")?;
+    crate::services::RelationService::user_block_set(
+        ctx,
+        actor,
+        input.target_user_id,
+        input.reason,
+        input.ip_address,
+    )
+    .await
+}
+
+pub async fn user_block_remove(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<bool> {
+    let input: UserBlockRemoveInput = parse!(params, User);
+    let actor = MutationAuthorization::require_authenticated(ctx, "unblock a user")?;
+    crate::services::RelationService::user_block_remove(
+        ctx,
+        actor,
+        input.target_user_id,
+        input.ip_address,
+    )
+    .await
+}
+
+pub async fn user_block_status(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<UserBlockStatusOutput> {
+    let input: UserBlockStatusInput = parse!(params, User);
+    let actor =
+        MutationAuthorization::require_authenticated(ctx, "check user block status")?;
+    let (blocked_by_me, blocked_by_them) =
+        crate::services::RelationService::user_block_status(
+            ctx,
+            actor,
+            input.target_user_id,
+        )
+        .await?;
+    Ok(UserBlockStatusOutput {
+        blocked_by_me,
+        blocked_by_them,
+    })
+}
+
+pub async fn user_block_list(
+    ctx: &ServiceContext<'_>,
+    _params: Params<'static>,
+) -> Result<Vec<i64>> {
+    let actor = MutationAuthorization::require_authenticated(ctx, "list blocked users")?;
+    crate::services::RelationService::user_block_list_ids(ctx, actor).await
+}

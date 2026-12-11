@@ -214,6 +214,35 @@ impl AuditService {
             }
         };
 
+        let page_slug = crate::models::page::Entity::find_by_id(page_id)
+            .one(&txn)
+            .await
+            .ok()
+            .flatten()
+            .map(|p| p.slug)
+            .unwrap_or_else(|| format!("page-{page_id}"));
+        let reason_str = match cause {
+            PageEditDenialCause::PageLock => "page_locked",
+            PageEditDenialCause::Permission => "permission_denied",
+            _ => "other",
+        };
+        let source_ip_hash = crate::hash::text_hash_to_hex(
+            crate::hash::k12_hash(ip_address.to_string().as_bytes()).as_slice(),
+        )
+        .to_string();
+        let _ = crate::models::page_edit_denied_attempt::ActiveModel {
+            site_id: Set(site_id),
+            page_id: Set(Some(page_id)),
+            slug: Set(page_slug),
+            user_id: Set(user_id),
+            reason: Set(reason_str.to_owned()),
+            source_ip_hash: Set(Some(source_ip_hash)),
+            attempted_at: Set(occurred_at),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await;
+
         txn.commit().await.or_raise(make_error)?;
         Ok(event_id)
     }

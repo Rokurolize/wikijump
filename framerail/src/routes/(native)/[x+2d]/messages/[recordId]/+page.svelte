@@ -57,6 +57,31 @@
       </a>
     </p>
     {#if data.message.flag_inbox}
+      <section class="private-message-block-sender">
+        {#if form?.senderBlocked}
+          <p class="private-message-block-status">Sender blocked.</p>
+          <form method="POST" action="?/unblockSender">
+            <input
+              type="hidden"
+              name="targetUserId"
+              value={data.message.sender.user_id}
+            />
+            <button type="submit" data-action="unblock-sender">Unblock sender</button>
+          </form>
+        {:else}
+          <form method="POST" action="?/blockSender">
+            <input
+              type="hidden"
+              name="targetUserId"
+              value={data.message.sender.user_id}
+            />
+            {#if form?.blockError}
+              <p class="error-block">{form.blockError}</p>
+            {/if}
+            <button type="submit" data-action="block-sender">Block sender</button>
+          </form>
+        {/if}
+      </section>
       <section class="private-message-report">
         {#if form?.reported}
           <p class="private-message-report-status">Message reported to administration.</p>

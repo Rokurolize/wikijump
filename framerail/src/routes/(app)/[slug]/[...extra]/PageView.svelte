@@ -783,7 +783,11 @@
   {/if}
 
   {#if !showRevision && !contentWarningDismissed && data.content_warning_matches?.warned_tags?.length}
-    <div class="content-warning-notice" role="note">
+    <div
+      class="content-warning-notice content-warning-splash"
+      role="alertdialog"
+      aria-label="Content warning"
+    >
       <p>{data.internationalization?.["wiki-page-content-warning"]}</p>
       <button
         type="button"
@@ -806,7 +810,10 @@
   {:else}
     <div
       id="page-content"
-      class:hidden={dataFormEditing}
+      class:hidden={dataFormEditing ||
+        (!showRevision &&
+          !contentWarningDismissed &&
+          Boolean(data.content_warning_matches?.warned_tags?.length))}
       use:wikidotGalleryLightbox={showRevision ? revision?.wikitext : data.wikitext}
       use:wikidotLegacyActions={legacyActionParameters}
       use:wikidotSiteChanges={siteChangesActionParameters}

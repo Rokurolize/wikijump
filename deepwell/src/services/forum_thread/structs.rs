@@ -152,3 +152,36 @@ pub struct ListSiteForumThreadsOutput {
     pub threads: Vec<ForumThreadSummary>,
     pub total_count: u64,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForumThreadSoftDeleteInput {
+    pub forum_thread_id: i64,
+    #[serde(default)]
+    pub actor_user_id: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForumThreadHardDeleteInput {
+    pub forum_thread_id: i64,
+    /// Explicit molly-guard boolean confirming permanent, irreversible deletion.
+    pub confirm_hard_delete: bool,
+    /// Must match the thread's title (case-insensitive trimmed) or `DELETE <thread_id>`.
+    pub confirmation_phrase: String,
+    pub reason: String,
+    #[serde(default)]
+    pub actor_user_id: i64,
+    #[serde(default = "default_loopback")]
+    pub ip_address: std::net::IpAddr,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForumThreadHardDeleteOutput {
+    pub forum_thread_id: i64,
+    pub site_id: i64,
+    pub title: String,
+    pub deleted_post_count: i64,
+}
+
+fn default_loopback() -> std::net::IpAddr {
+    std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+}
