@@ -380,6 +380,7 @@ impl SandboxExportService {
                 wikitext: rewritten_main_wikitext,
                 title: bundle.target_title,
                 alt_title: bundle.source_revision.alt_title,
+                secondary_title: bundle.source_revision.secondary_title,
                 tags: bundle.target_tags,
                 slug: bundle.target_slug.clone(),
                 layout: bundle
@@ -390,6 +391,7 @@ impl SandboxExportService {
                 revision_comments: comment.clone(),
                 user_id: input.user_id,
                 bypass_filter: input.override_warnings_as_staff,
+                confirm_redirect: false,
                 ip_address: input.ip_address,
             },
         )
@@ -412,6 +414,7 @@ impl SandboxExportService {
                     wikitext: rewritten_frag_wikitext,
                     title: source_frag_rev.title,
                     alt_title: source_frag_rev.alt_title,
+                    secondary_title: source_frag_rev.secondary_title,
                     tags: source_frag_rev.tags,
                     slug: mapping.target_slug.clone(),
                     layout: source_frag
@@ -421,6 +424,7 @@ impl SandboxExportService {
                     revision_comments: comment.clone(),
                     user_id: input.user_id,
                     bypass_filter: input.override_warnings_as_staff,
+                    confirm_redirect: false,
                     ip_address: input.ip_address,
                 },
             )
