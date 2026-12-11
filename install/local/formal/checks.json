@@ -46,7 +46,7 @@
       "script": "install/local/formal/edit-lock/check.sh",
       "paths": [
         "deepwell/src/services/page/service.rs",
-        "deepwell/src/error/error_type.rs",
+        "deepwell/src/error/error_type/code.rs",
         "deepwell/src/services/legacy_action.rs",
         "deepwell/src/services/import/service.rs",
         "deepwell/src/services/page_lock/service.rs",
