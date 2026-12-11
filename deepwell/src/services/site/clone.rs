@@ -279,6 +279,7 @@ impl SiteCloneService {
         site.enable_section_editing = Set(source.enable_section_editing);
         site.enable_append_editing = Set(source.enable_append_editing);
         site.enable_data_forms = Set(source.enable_data_forms);
+        site.page_tags_help_copy = Set(source.page_tags_help_copy.clone());
         site.initial_score = Set(source.initial_score);
         site.require_deletion_message = Set(source.require_deletion_message);
         site.restrict_new_category_creation = Set(source.restrict_new_category_creation);

@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import {
+  computeHistoryTagDeltas,
+  historyEntryMatchesTypes,
   wikidotHistoryActionTitles,
   wikidotHistoryHeaders,
   wikidotRevisionDate,
@@ -114,4 +116,60 @@ test("wikidotRevisionDate returns UTC timestamp, text, and class for valid dates
 test("wikidotRevisionDate returns null for invalid dates", () => {
   assert.equal(wikidotRevisionDate("not-a-date"), null)
   assert.equal(wikidotRevisionDate(new Date("invalid")), null)
+})
+
+test("wikidotRevisionFlags includes A flag when a page is created with tags", () => {
+  assert.deepEqual(
+    wikidotRevisionFlags({ revision_type: "create", tags: ["scp", "safe"] }, "en"),
+    [
+      { code: "N", title: "new page created" },
+      { code: "A", title: "tags changed" }
+    ]
+  )
+  assert.equal(
+    historyEntryMatchesTypes(
+      { revision_type: "create", changes: ["wikitext"], tags: ["scp"] },
+      ["tags"]
+    ),
+    true
+  )
+})
+
+test("computeHistoryTagDeltas tracks creation-time tags and subsequent additions/removals", () => {
+  const deltas = computeHistoryTagDeltas([
+    {
+      history_row_id: "rev-2",
+      revision_number: 2,
+      revision_type: "regular",
+      tags: ["scp", "euclid", "featured"]
+    },
+    {
+      history_row_id: "rev-0",
+      revision_number: 0,
+      revision_type: "create",
+      tags: ["scp", "safe"]
+    },
+    {
+      history_row_id: "rev-1",
+      revision_number: 1,
+      revision_type: "regular",
+      tags: ["scp", "safe"]
+    }
+  ])
+
+  assert.deepEqual(deltas.get("rev-0"), {
+    added: ["safe", "scp"],
+    removed: [],
+    createdWithTags: true
+  })
+  assert.deepEqual(deltas.get("rev-1"), {
+    added: [],
+    removed: [],
+    createdWithTags: false
+  })
+  assert.deepEqual(deltas.get("rev-2"), {
+    added: ["euclid", "featured"],
+    removed: ["safe"],
+    createdWithTags: false
+  })
 })

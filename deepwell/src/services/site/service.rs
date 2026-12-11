@@ -383,6 +383,7 @@ impl SiteService {
             enable_section_editing: Set(true),
             enable_append_editing: Set(true),
             enable_data_forms: Set(true),
+            page_tags_help_copy: Set(None),
             initial_score: Set(0),
             require_deletion_message: Set(false),
             restrict_new_category_creation: Set(false),
@@ -954,6 +955,12 @@ impl SiteService {
                 previous_fields.custom_js = Maybe::Set(site.custom_js.as_deref());
                 changed_fields.custom_js = Maybe::Set(value.as_deref());
             }
+            if let Maybe::Set(ref value) = input.page_tags_help_copy {
+                let normalized = normalize_page_tags_help_copy(value.as_deref())?;
+                previous_fields.page_tags_help_copy =
+                    Maybe::Set(site.page_tags_help_copy.clone());
+                changed_fields.page_tags_help_copy = Maybe::Set(normalized);
+            }
 
             if let Maybe::Set(value) = input.mailto_enabled {
                 previous_fields.mailto_enabled = Maybe::Set(site.mailto_enabled);
@@ -1243,6 +1250,11 @@ impl SiteService {
         }
         if let Maybe::Set(custom_js) = input.custom_js {
             model.custom_js = Set(custom_js);
+        }
+        if let Maybe::Set(page_tags_help_copy) = input.page_tags_help_copy {
+            let normalized =
+                normalize_page_tags_help_copy(page_tags_help_copy.as_deref())?;
+            model.page_tags_help_copy = Set(normalized);
         }
 
         if let Maybe::Set(mailto_enabled) = input.mailto_enabled {
@@ -1800,6 +1812,28 @@ pub(crate) fn is_reserved_platform_hostname_slug(slug: &str) -> bool {
         .any(|reserved| canonical.eq_ignore_ascii_case(reserved))
 }
 
+const MAX_PAGE_TAGS_HELP_COPY_CHARS: usize = 4000;
+
+fn normalize_page_tags_help_copy(raw: Option<&str>) -> Result<Option<String>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_PAGE_TAGS_HELP_COPY_CHARS {
+        return Err(Error::new(
+            format!(
+                "page tags help copy must be at most {MAX_PAGE_TAGS_HELP_COPY_CHARS} characters"
+            ),
+            ErrorType::BadRequest,
+        )
+        .into());
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1959,5 +1993,21 @@ mod tests {
             !is_valid_site_slug(&too_long),
             "64-byte slug should be invalid"
         );
+    }
+
+    #[test]
+    fn page_tags_help_copy_normalization_trims_and_bounds_length() {
+        assert_eq!(super::normalize_page_tags_help_copy(None).unwrap(), None);
+        assert_eq!(
+            super::normalize_page_tags_help_copy(Some("   \n  ")).unwrap(),
+            None
+        );
+        assert_eq!(
+            super::normalize_page_tags_help_copy(Some("  Use lowercase tags.  "))
+                .unwrap(),
+            Some("Use lowercase tags.".to_owned())
+        );
+        let too_long = "x".repeat(super::MAX_PAGE_TAGS_HELP_COPY_CHARS + 1);
+        assert!(super::normalize_page_tags_help_copy(Some(&too_long)).is_err());
     }
 }

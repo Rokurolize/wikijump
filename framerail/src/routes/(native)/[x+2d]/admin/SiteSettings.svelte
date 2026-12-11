@@ -228,3 +228,50 @@
     </div>
   </form>
 </section>
+
+<section id="page-tags-settings" class="admin-section">
+  <div class="page-header">
+    <h2>Page tags settings</h2>
+  </div>
+  <p>
+    Configure whether ad-hoc tags are permitted and customize the help copy shown in the
+    page tag editor.
+  </p>
+  <form class="editor" action="?/pageTagsSettings" method="POST">
+    <input name="siteId" type="hidden" value={data.site.site_id} />
+    <input
+      name="expectedSettingsRevision"
+      type="hidden"
+      value={data.site.settings_revision}
+    />
+    <div class="control-group">
+      <label class="checkbox-label" for="allow-ad-hoc-tags">
+        <input
+          id="allow-ad-hoc-tags"
+          name="allowAdHocTags"
+          type="checkbox"
+          value="on"
+          checked={data.site.allow_ad_hoc_tags ?? true}
+        />
+        Allow ad-hoc tags not registered in the site tag catalog
+      </label>
+    </div>
+    <div class="control-group">
+      <label class="control-label" for="page-tags-help-copy">
+        Page tags editor help copy
+      </label>
+      <div class="controls">
+        <textarea
+          id="page-tags-help-copy"
+          name="pageTagsHelpCopy"
+          cols="50"
+          rows="4"
+          placeholder="Explain your site's tagging guidelines and valid tags..."
+          value={data.site.page_tags_help_copy ?? ""}></textarea>
+      </div>
+    </div>
+    <div class="action-row">
+      <button type="submit" class="btn btn-primary">Save tag settings</button>
+    </div>
+  </form>
+</section>

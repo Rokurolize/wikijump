@@ -166,6 +166,7 @@ export type WikidotHistoryEntry = {
   history_kind?: string | null
   revision_type?: string | null
   changes?: Iterable<string> | null
+  tags?: readonly string[] | null
 }
 
 export const wikidotRevisionFlags = (
@@ -174,7 +175,15 @@ export const wikidotRevisionFlags = (
 ): { code: string; title: string }[] => {
   const titles = FLAG_TITLES[localeKey(locale)]
   if (revision.history_kind === "file") return [{ code: "F", title: titles.files }]
-  if (revision.revision_type === "create") return [{ code: "N", title: titles.create }]
+  if (revision.revision_type === "create") {
+    const hasCreationTags = (revision.tags?.length ?? 0) > 0
+    return hasCreationTags
+      ? [
+          { code: "N", title: titles.create },
+          { code: "A", title: titles.tags }
+        ]
+      : [{ code: "N", title: titles.create }]
+  }
   if (revision.revision_type === "move") return [{ code: "R", title: titles.move }]
 
   const changes = new Set(revision.changes ?? [])
@@ -183,6 +192,61 @@ export const wikidotRevisionFlags = (
     ...(changes.has("tags") ? [{ code: "A", title: titles.tags }] : []),
     ...(changes.has("files") ? [{ code: "F", title: titles.files }] : [])
   ]
+}
+
+export interface HistoryTagDelta {
+  added: string[]
+  removed: string[]
+  createdWithTags: boolean
+}
+
+export type HistoryTagDeltaEntry = {
+  history_kind?: string | null
+  history_row_id?: string | null
+  revision_id?: number
+  revision_number: number
+  revision_type?: string | null
+  tags?: readonly string[] | null
+}
+
+export const computeHistoryTagDeltas = (
+  entries: readonly HistoryTagDeltaEntry[]
+): Map<string, HistoryTagDelta> => {
+  const pageEntries = entries
+    .filter((entry) => (entry.history_kind ?? "page") === "page")
+    .sort((a, b) => a.revision_number - b.revision_number)
+
+  const result = new Map<string, HistoryTagDelta>()
+  let previousTags: Set<string> | null = null
+
+  for (const entry of pageEntries) {
+    const rowId =
+      entry.history_row_id ?? String(entry.revision_id ?? entry.revision_number)
+    const currentList = (entry.tags ?? [])
+      .map((tag) => tag.trim().toLowerCase())
+      .filter((tag) => tag.length > 0)
+    const currentSet = new Set(currentList)
+
+    if (entry.revision_type === "create" || previousTags === null) {
+      const added = [...currentSet].sort()
+      result.set(rowId, {
+        added,
+        removed: [],
+        createdWithTags: entry.revision_type === "create" && added.length > 0
+      })
+    } else {
+      const added = [...currentSet].filter((tag) => !previousTags!.has(tag)).sort()
+      const removed = [...previousTags].filter((tag) => !currentSet.has(tag)).sort()
+      result.set(rowId, {
+        added,
+        removed,
+        createdWithTags: false
+      })
+    }
+    previousTags = currentSet
+  }
+
+  return result
 }
 
 export const HISTORY_FILTER_TYPES = ["source", "title", "move", "tags", "meta", "files"]
@@ -198,11 +262,13 @@ export const historyEntryMatchesTypes = (
   if (entry?.history_kind === "file") return active.has("files")
   if (entry?.revision_type === "move") return active.has("move")
   const changes = new Set(entry?.changes ?? [])
+  const createdWithTags =
+    entry?.revision_type === "create" && (entry.tags?.length ?? 0) > 0
   return (
     (active.has("source") && changes.has("wikitext")) ||
     (active.has("title") && (changes.has("title") || changes.has("alt_title"))) ||
     (active.has("move") && changes.has("slug")) ||
-    (active.has("tags") && changes.has("tags")) ||
+    (active.has("tags") && (changes.has("tags") || createdWithTags)) ||
     (active.has("meta") && changes.has("parent"))
   )
 }

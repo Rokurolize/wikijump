@@ -18,23 +18,41 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::migration::{
+    DEFAULT_MIGRATION_PREVIEW_LIMIT, MAX_MIGRATION_PREVIEW_LIMIT,
+    TagMigrationExecuteInput, TagMigrationExecuteResult, TagMigrationOperation,
+    TagMigrationPagePreview, TagMigrationPreview, TagMigrationPreviewInput,
+    apply_migration_operations, format_migration_comment, validate_migration_operations,
+};
+use super::rules::{
+    CreateSiteTagRule, DeleteSiteTagRule, SiteTagRuleDefinition, TagRuleType,
+    UpdateSiteTagRule, evaluate_site_tag_rules, normalize_rule_name, normalize_rule_tags,
+    validate_rule_spec,
+};
 use super::structs::{
     AddTagRelation, CreateSiteTag, DeleteSiteTag, RemoveTagRelation,
     TagApplicationCheckInput, TagApplicationCheckResult, TagDefinition, TagRelation,
-    TagRelationRule, TagRelationType, TagRuleSnapshot, UpdateSiteTag,
+    TagRelationRule, TagRelationType, TagRuleSnapshot, TagViolation, UpdateSiteTag,
 };
 use super::validation::{
     check_tag_graph_satisfiability, evaluate_tag_application, filter_recommendable_tags,
     normalize_tag_name, validate_description_wikitext, validate_relation_note,
     validate_time_lock_window,
 };
+use crate::constants::ADMIN_USER_ID;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::models::{role, site_tag, site_tag_relation, site_tag_role_lock};
+use crate::models::{
+    page, page_revision, role, site_tag, site_tag_relation, site_tag_role_lock,
+    site_tag_rule, user_role,
+};
+use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::{ServiceContext, SiteService};
-use crate::types::{Maybe, Reference};
+use crate::types::{Action, Maybe, PageRevisionType, Permission, Reference, Resource};
+use crate::utils::split_category;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait,
-    IntoActiveModel, QueryFilter, QueryOrder, Set, Statement,
+    FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set,
+    Statement, Value,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::str::FromStr;
@@ -448,7 +466,7 @@ impl TagService {
             .collect();
 
         let now = input.now.unwrap_or_else(OffsetDateTime::now_utc);
-        Ok(evaluate_tag_application(
+        let mut result = evaluate_tag_application(
             site.allow_ad_hoc_tags,
             &defined_map,
             &relation_rules,
@@ -457,7 +475,643 @@ impl TagService {
             &input.user_role_ids,
             input.can_override_locks,
             now,
-        ))
+        );
+
+        let rules = Self::list_rules(ctx, input.site_id).await?;
+        let rule_violations = evaluate_site_tag_rules(
+            &rules,
+            input.category.as_deref(),
+            &input.proposed_tags,
+        );
+        if !rule_violations.is_empty() {
+            result.violations.extend(rule_violations);
+            result.allowed = false;
+        }
+
+        Ok(result)
+    }
+
+    /// Enforce site tag rules, locks, ad-hoc policy, and inter-tag relations on a page tag change.
+    pub async fn enforce_page_tags(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        category: Option<&str>,
+        current_tags: &[String],
+        proposed_tags: &[String],
+        actor_user_id: Option<i64>,
+    ) -> Result<()> {
+        let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
+        let rules_count = site_tag_rule::Entity::find()
+            .filter(site_tag_rule::Column::SiteId.eq(site_id))
+            .filter(site_tag_rule::Column::Enabled.eq(true))
+            .count(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?;
+        let defined_count = site_tag::Entity::find()
+            .filter(site_tag::Column::SiteId.eq(site_id))
+            .count(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?;
+
+        if site.allow_ad_hoc_tags && rules_count == 0 && defined_count == 0 {
+            return Ok(());
+        }
+
+        let (user_role_ids, can_override_locks) = match actor_user_id {
+            Some(ADMIN_USER_ID) => (Vec::new(), true),
+            Some(uid) => {
+                let roles = user_role::Entity::find()
+                    .filter(user_role::Column::UserId.eq(uid))
+                    .all(ctx.transaction())
+                    .await
+                    .or_raise(Self::make_error)?;
+                let role_ids: Vec<i64> = roles.into_iter().map(|r| r.role_id).collect();
+                let can_override = PermissionService::check_user_can(
+                    ctx,
+                    &CheckPermissionContext {
+                        user_id: Some(uid),
+                        site_id,
+                        page_reference: None,
+                    },
+                    Permission {
+                        resource_type: Resource::Site,
+                        resource_category: None,
+                        action: Action::Edit,
+                    },
+                )
+                .await
+                .unwrap_or(false);
+                (role_ids, can_override)
+            }
+            None => (Vec::new(), false),
+        };
+
+        let check = Self::check_tag_application(
+            ctx,
+            TagApplicationCheckInput {
+                site_id,
+                category: category.map(ToOwned::to_owned),
+                current_tags: current_tags.to_vec(),
+                proposed_tags: proposed_tags.to_vec(),
+                user_role_ids,
+                can_override_locks,
+                now: None,
+            },
+        )
+        .await?;
+
+        if !check.allowed {
+            let summary = format_tag_violations(&check.violations);
+            return Err(Error::new(
+                format!("tag validation failed: {summary}"),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+
+        Ok(())
+    }
+
+    /// List all configured tag rules on a site ordered by priority and ID.
+    pub async fn list_rules(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+    ) -> Result<Vec<SiteTagRuleDefinition>> {
+        let models = site_tag_rule::Entity::find()
+            .filter(site_tag_rule::Column::SiteId.eq(site_id))
+            .order_by_asc(site_tag_rule::Column::Priority)
+            .order_by_asc(site_tag_rule::Column::SiteTagRuleId)
+            .all(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?;
+        models
+            .into_iter()
+            .map(Self::model_to_rule_definition)
+            .collect()
+    }
+
+    /// Create a new site tag rule.
+    pub async fn create_rule(
+        ctx: &ServiceContext<'_>,
+        input: CreateSiteTagRule,
+    ) -> Result<SiteTagRuleDefinition> {
+        let name = normalize_rule_name(&input.name)?;
+        let trigger_tags = normalize_rule_tags(&input.trigger_tags)?;
+        let tags = normalize_rule_tags(&input.tags)?;
+        let message = input.message.unwrap_or_default().trim().to_owned();
+        let category_pattern = input
+            .category_pattern
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let pattern = input
+            .pattern
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+
+        validate_rule_spec(
+            input.rule_type,
+            &trigger_tags,
+            &tags,
+            input.min_count,
+            input.max_count,
+            pattern.as_deref(),
+            &message,
+        )?;
+
+        let existing = site_tag_rule::Entity::find()
+            .filter(site_tag_rule::Column::SiteId.eq(input.site_id))
+            .filter(site_tag_rule::Column::Name.eq(name.clone()))
+            .one(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?;
+        if existing.is_some() {
+            return Err(Error::new(
+                format!("tag rule '{name}' already exists on site {}", input.site_id),
+                ErrorType::BadRequest,
+            )
+            .into());
+        }
+
+        let now = OffsetDateTime::now_utc();
+        let inserted = site_tag_rule::ActiveModel {
+            site_id: Set(input.site_id),
+            name: Set(name),
+            rule_type: Set(input.rule_type.as_str().to_owned()),
+            category_pattern: Set(category_pattern),
+            trigger_tags: Set(trigger_tags),
+            tags: Set(tags),
+            min_count: Set(input.min_count),
+            max_count: Set(input.max_count),
+            pattern: Set(pattern),
+            message: Set(message),
+            enabled: Set(input.enabled),
+            priority: Set(input.priority),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(ctx.transaction())
+        .await
+        .or_raise(Self::make_error)?;
+
+        Self::model_to_rule_definition(inserted)
+    }
+
+    /// Update an existing site tag rule.
+    pub async fn update_rule(
+        ctx: &ServiceContext<'_>,
+        input: UpdateSiteTagRule,
+    ) -> Result<SiteTagRuleDefinition> {
+        let model = site_tag_rule::Entity::find_by_id(input.site_tag_rule_id)
+            .filter(site_tag_rule::Column::SiteId.eq(input.site_id))
+            .one(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?
+            .ok_or_else(|| {
+                Error::new(
+                    format!(
+                        "tag rule {} not found on site {}",
+                        input.site_tag_rule_id, input.site_id
+                    ),
+                    ErrorType::Page,
+                )
+            })?;
+
+        let name = match input.name {
+            Maybe::Set(raw) => normalize_rule_name(&raw)?,
+            Maybe::Unset => model.name.clone(),
+        };
+        let rule_type = match input.rule_type {
+            Maybe::Set(rt) => rt,
+            Maybe::Unset => TagRuleType::from_str(&model.rule_type).map_err(|()| {
+                Error::new(
+                    format!("unknown stored tag rule type '{}'", model.rule_type),
+                    ErrorType::Page,
+                )
+            })?,
+        };
+        let category_pattern = match input.category_pattern {
+            Maybe::Set(val) => val.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
+            Maybe::Unset => model.category_pattern.clone(),
+        };
+        let trigger_tags = match input.trigger_tags {
+            Maybe::Set(tags) => normalize_rule_tags(&tags)?,
+            Maybe::Unset => model.trigger_tags.clone(),
+        };
+        let tags = match input.tags {
+            Maybe::Set(tags) => normalize_rule_tags(&tags)?,
+            Maybe::Unset => model.tags.clone(),
+        };
+        let min_count = match input.min_count {
+            Maybe::Set(val) => val,
+            Maybe::Unset => model.min_count,
+        };
+        let max_count = match input.max_count {
+            Maybe::Set(val) => val,
+            Maybe::Unset => model.max_count,
+        };
+        let pattern = match input.pattern {
+            Maybe::Set(val) => val.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
+            Maybe::Unset => model.pattern.clone(),
+        };
+        let message = match input.message {
+            Maybe::Set(val) => val.trim().to_owned(),
+            Maybe::Unset => model.message.clone(),
+        };
+        let enabled = match input.enabled {
+            Maybe::Set(val) => val,
+            Maybe::Unset => model.enabled,
+        };
+        let priority = match input.priority {
+            Maybe::Set(val) => val,
+            Maybe::Unset => model.priority,
+        };
+
+        validate_rule_spec(
+            rule_type,
+            &trigger_tags,
+            &tags,
+            min_count,
+            max_count,
+            pattern.as_deref(),
+            &message,
+        )?;
+
+        let mut active = model.into_active_model();
+        active.name = Set(name);
+        active.rule_type = Set(rule_type.as_str().to_owned());
+        active.category_pattern = Set(category_pattern);
+        active.trigger_tags = Set(trigger_tags);
+        active.tags = Set(tags);
+        active.min_count = Set(min_count);
+        active.max_count = Set(max_count);
+        active.pattern = Set(pattern);
+        active.message = Set(message);
+        active.enabled = Set(enabled);
+        active.priority = Set(priority);
+        active.updated_at = Set(OffsetDateTime::now_utc());
+
+        let updated = active
+            .update(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?;
+        Self::model_to_rule_definition(updated)
+    }
+
+    /// Delete a site tag rule.
+    pub async fn delete_rule(
+        ctx: &ServiceContext<'_>,
+        input: DeleteSiteTagRule,
+    ) -> Result<()> {
+        let deleted = site_tag_rule::Entity::delete_many()
+            .filter(site_tag_rule::Column::SiteId.eq(input.site_id))
+            .filter(site_tag_rule::Column::SiteTagRuleId.eq(input.site_tag_rule_id))
+            .exec(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?;
+        if deleted.rows_affected == 0 {
+            return Err(Error::new(
+                format!(
+                    "tag rule {} not found on site {}",
+                    input.site_tag_rule_id, input.site_id
+                ),
+                ErrorType::Page,
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Preview an atomic bulk tag migration across a site without mutating data.
+    pub async fn preview_migration(
+        ctx: &ServiceContext<'_>,
+        input: TagMigrationPreviewInput,
+    ) -> Result<TagMigrationPreview> {
+        let ops = validate_migration_operations(&input.operations)?;
+        let limit = input
+            .limit
+            .unwrap_or(DEFAULT_MIGRATION_PREVIEW_LIMIT)
+            .clamp(1, MAX_MIGRATION_PREVIEW_LIMIT);
+        let rules = Self::list_rules(ctx, input.site_id).await?;
+        let pages = Self::load_migration_candidate_pages(
+            ctx,
+            input.site_id,
+            input.category.as_deref(),
+            input.page_ids.as_deref(),
+        )
+        .await?;
+
+        let total_pages_scanned = pages.len();
+        let mut affected_pages = Vec::new();
+        let mut affected_pages_count = 0usize;
+        let mut has_violations = false;
+
+        for candidate in pages {
+            let diff = apply_migration_operations(&candidate.tags, &ops);
+            if !diff.changed {
+                continue;
+            }
+            affected_pages_count += 1;
+            let (category_slug, _) = split_category(&candidate.slug);
+            let violations =
+                evaluate_site_tag_rules(&rules, category_slug, &diff.after_tags);
+            if !violations.is_empty() {
+                has_violations = true;
+            }
+            if affected_pages.len() < limit {
+                affected_pages.push(TagMigrationPagePreview {
+                    page_id: candidate.page_id,
+                    slug: candidate.slug,
+                    title: candidate.title,
+                    before_tags: diff.before_tags,
+                    after_tags: diff.after_tags,
+                    added: diff.added,
+                    removed: diff.removed,
+                    violations,
+                });
+            }
+        }
+
+        Ok(TagMigrationPreview {
+            total_pages_scanned,
+            affected_pages_count,
+            affected_pages,
+            has_violations,
+        })
+    }
+
+    /// Execute a bulk tag migration atomically within the active database transaction.
+    pub async fn execute_migration(
+        ctx: &ServiceContext<'_>,
+        input: TagMigrationExecuteInput,
+        actor_user_id: i64,
+    ) -> Result<TagMigrationExecuteResult> {
+        let ops = validate_migration_operations(&input.operations)?;
+        let comment = format_migration_comment(&ops, input.comments.as_deref());
+        let pages = Self::load_migration_candidate_pages(
+            ctx,
+            input.site_id,
+            input.category.as_deref(),
+            input.page_ids.as_deref(),
+        )
+        .await?;
+
+        let now = OffsetDateTime::now_utc();
+        let mut affected_page_ids = Vec::new();
+        let mut skipped_page_count = 0usize;
+
+        for candidate in pages {
+            let diff = apply_migration_operations(&candidate.tags, &ops);
+            if !diff.changed {
+                skipped_page_count += 1;
+                continue;
+            }
+
+            let latest = page_revision::Entity::find_by_id(candidate.latest_revision_id)
+                .one(ctx.transaction())
+                .await
+                .or_raise(Self::make_error)?
+                .ok_or_else(|| {
+                    Error::new(
+                        format!(
+                            "latest revision {} missing for page {}",
+                            candidate.latest_revision_id, candidate.page_id
+                        ),
+                        ErrorType::PageRevision,
+                    )
+                })?;
+
+            let inserted = page_revision::ActiveModel {
+                revision_type: Set(PageRevisionType::Regular),
+                created_at: Set(now),
+                revision_number: Set(latest.revision_number + 1),
+                page_id: Set(latest.page_id),
+                site_id: Set(latest.site_id),
+                user_id: Set(actor_user_id),
+                changes: Set(vec!["tags".to_owned()]),
+                wikitext_hash: Set(latest.wikitext_hash),
+                compiled_body_html_hash: Set(latest.compiled_body_html_hash),
+                compiled_body_styles_hash: Set(latest.compiled_body_styles_hash),
+                compiled_top_bar_html_hash: Set(latest.compiled_top_bar_html_hash),
+                compiled_side_bar_html_hash: Set(latest.compiled_side_bar_html_hash),
+                compiled_at: Set(latest.compiled_at),
+                compiled_generator: Set(latest.compiled_generator),
+                preview: Set(latest.preview),
+                override_title: Set(latest.override_title),
+                override_description: Set(latest.override_description),
+                override_header_main: Set(latest.override_header_main),
+                override_header_sub: Set(latest.override_header_sub),
+                override_noindex: Set(latest.override_noindex),
+                comments: Set(comment.clone()),
+                hidden: Set(Vec::new()),
+                title: Set(latest.title),
+                alt_title: Set(latest.alt_title),
+                slug: Set(latest.slug),
+                tags: Set(diff.after_tags),
+                ..Default::default()
+            }
+            .insert(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?;
+
+            let page_model = page::Entity::find_by_id(candidate.page_id)
+                .one(ctx.transaction())
+                .await
+                .or_raise(Self::make_error)?
+                .ok_or_else(|| {
+                    Error::new(
+                        format!(
+                            "page {} disappeared during tag migration",
+                            candidate.page_id
+                        ),
+                        ErrorType::Page,
+                    )
+                })?;
+            let mut active_page = page_model.into_active_model();
+            active_page.latest_revision_id = Set(Some(inserted.revision_id));
+            active_page.updated_at = Set(Some(now));
+            active_page
+                .update(ctx.transaction())
+                .await
+                .or_raise(Self::make_error)?;
+
+            affected_page_ids.push(candidate.page_id);
+        }
+
+        let mut updated_catalog_tags = 0usize;
+        if input.update_tag_catalog {
+            updated_catalog_tags =
+                Self::apply_migration_to_catalog(ctx, input.site_id, &ops, now).await?;
+        }
+
+        if !affected_page_ids.is_empty() {
+            ctx.defer_public_content_cache_invalidate_site(input.site_id)
+                .or_raise(Self::make_error)?;
+        }
+
+        Ok(TagMigrationExecuteResult {
+            migrated_page_count: affected_page_ids.len(),
+            skipped_page_count,
+            updated_catalog_tags,
+            affected_page_ids,
+        })
+    }
+
+    async fn load_migration_candidate_pages(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        category: Option<&str>,
+        page_ids: Option<&[i64]>,
+    ) -> Result<Vec<MigrationCandidatePage>> {
+        let mut values: Vec<Value> = vec![site_id.into()];
+        let mut clauses = vec![
+            "p.site_id = $1".to_owned(),
+            "p.deleted_at IS NULL".to_owned(),
+            "p.latest_revision_id IS NOT NULL".to_owned(),
+        ];
+        if let Some(cat) = category.map(str::trim).filter(|s| !s.is_empty()) {
+            values.push(cat.to_lowercase().into());
+            clauses.push(format!("lower(pc.slug) = ${}", values.len()));
+        }
+        if let Some(ids) = page_ids
+            && !ids.is_empty()
+        {
+            values.push(Value::from(ids.to_vec()));
+            clauses.push(format!("p.page_id = ANY(${}::BIGINT[])", values.len()));
+        }
+
+        let sql = format!(
+            "SELECT p.page_id, p.latest_revision_id, p.slug, pr.title, pr.tags \
+             FROM page p \
+             JOIN page_revision pr ON pr.page_revision_id = p.latest_revision_id \
+             JOIN page_category pc ON pc.category_id = p.page_category_id \
+             WHERE {} \
+             ORDER BY p.slug ASC, p.page_id ASC",
+            clauses.join(" AND ")
+        );
+        let stmt = Statement::from_sql_and_values(DatabaseBackend::Postgres, sql, values);
+        MigrationCandidatePage::find_by_statement(stmt)
+            .all(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)
+    }
+
+    async fn apply_migration_to_catalog(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        ops: &[TagMigrationOperation],
+        now: OffsetDateTime,
+    ) -> Result<usize> {
+        let mut updated = 0usize;
+        for op in ops {
+            match op {
+                TagMigrationOperation::Rename { from, to } => {
+                    let source = site_tag::Entity::find()
+                        .filter(site_tag::Column::SiteId.eq(site_id))
+                        .filter(site_tag::Column::Name.eq(from.clone()))
+                        .one(ctx.transaction())
+                        .await
+                        .or_raise(Self::make_error)?;
+                    if let Some(src_model) = source {
+                        let target = site_tag::Entity::find()
+                            .filter(site_tag::Column::SiteId.eq(site_id))
+                            .filter(site_tag::Column::Name.eq(to.clone()))
+                            .one(ctx.transaction())
+                            .await
+                            .or_raise(Self::make_error)?;
+                        if target.is_some() {
+                            site_tag::Entity::delete_by_id(src_model.site_tag_id)
+                                .exec(ctx.transaction())
+                                .await
+                                .or_raise(Self::make_error)?;
+                        } else {
+                            let mut active = src_model.into_active_model();
+                            active.name = Set(to.clone());
+                            active.updated_at = Set(now);
+                            active
+                                .update(ctx.transaction())
+                                .await
+                                .or_raise(Self::make_error)?;
+                        }
+                        updated += 1;
+                    }
+                }
+                TagMigrationOperation::Remove { tag } => {
+                    let res = site_tag::Entity::delete_many()
+                        .filter(site_tag::Column::SiteId.eq(site_id))
+                        .filter(site_tag::Column::Name.eq(tag.clone()))
+                        .exec(ctx.transaction())
+                        .await
+                        .or_raise(Self::make_error)?;
+                    if res.rows_affected > 0 {
+                        updated += 1;
+                    }
+                }
+                TagMigrationOperation::Replace { from, to } => {
+                    let res = site_tag::Entity::delete_many()
+                        .filter(site_tag::Column::SiteId.eq(site_id))
+                        .filter(site_tag::Column::Name.eq(from.clone()))
+                        .exec(ctx.transaction())
+                        .await
+                        .or_raise(Self::make_error)?;
+                    if res.rows_affected > 0 {
+                        updated += 1;
+                    }
+                    for target in to {
+                        let exists = site_tag::Entity::find()
+                            .filter(site_tag::Column::SiteId.eq(site_id))
+                            .filter(site_tag::Column::Name.eq(target.clone()))
+                            .one(ctx.transaction())
+                            .await
+                            .or_raise(Self::make_error)?;
+                        if exists.is_none() {
+                            site_tag::ActiveModel {
+                                site_id: Set(site_id),
+                                name: Set(target.clone()),
+                                description_wikitext: Set(String::new()),
+                                created_at: Set(now),
+                                updated_at: Set(now),
+                                ..Default::default()
+                            }
+                            .insert(ctx.transaction())
+                            .await
+                            .or_raise(Self::make_error)?;
+                            updated += 1;
+                        }
+                    }
+                }
+                TagMigrationOperation::AddIfPresent { .. } => {}
+            }
+        }
+        Ok(updated)
+    }
+
+    fn model_to_rule_definition(
+        model: site_tag_rule::Model,
+    ) -> Result<SiteTagRuleDefinition> {
+        let rule_type = TagRuleType::from_str(&model.rule_type).map_err(|()| {
+            Error::new(
+                format!("unknown tag rule type '{}'", model.rule_type),
+                ErrorType::Page,
+            )
+        })?;
+        Ok(SiteTagRuleDefinition {
+            site_tag_rule_id: model.site_tag_rule_id,
+            site_id: model.site_id,
+            name: model.name,
+            rule_type,
+            category_pattern: model.category_pattern,
+            trigger_tags: model.trigger_tags,
+            tags: model.tags,
+            min_count: model.min_count,
+            max_count: model.max_count,
+            pattern: model.pattern,
+            message: model.message,
+            enabled: model.enabled,
+            priority: model.priority,
+            created_at: model.created_at,
+            updated_at: model.updated_at,
+        })
     }
 
     async fn find_tag_target(
@@ -618,4 +1272,56 @@ impl TagService {
     fn make_error() -> Error {
         Error::new("failed to access site tags", ErrorType::Page)
     }
+}
+
+#[derive(Debug, FromQueryResult)]
+struct MigrationCandidatePage {
+    page_id: i64,
+    latest_revision_id: i64,
+    slug: String,
+    title: String,
+    tags: Vec<String>,
+}
+
+fn format_tag_violations(violations: &[TagViolation]) -> String {
+    violations
+        .iter()
+        .map(|v| match v {
+            TagViolation::AdHocTagDisallowed { tag } => {
+                format!("ad-hoc tag '{tag}' is not allowed")
+            }
+            TagViolation::RoleLocked { tag, .. } => {
+                format!("tag '{tag}' is locked to specific roles")
+            }
+            TagViolation::TimeLocked { tag, .. } => {
+                format!("tag '{tag}' is currently time-locked")
+            }
+            TagViolation::MissingRequiredTag {
+                tag,
+                required_tag,
+                note,
+            } => {
+                if note.is_empty() {
+                    format!("tag '{tag}' requires '{required_tag}'")
+                } else {
+                    format!("tag '{tag}' requires '{required_tag}' ({note})")
+                }
+            }
+            TagViolation::ConflictingTags {
+                tag,
+                conflicting_tag,
+                note,
+            } => {
+                if note.is_empty() {
+                    format!("tag '{tag}' conflicts with '{conflicting_tag}'")
+                } else {
+                    format!("tag '{tag}' conflicts with '{conflicting_tag}' ({note})")
+                }
+            }
+            TagViolation::RuleViolated {
+                rule_name, message, ..
+            } => format!("[{rule_name}] {message}"),
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }

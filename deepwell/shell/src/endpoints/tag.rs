@@ -23,9 +23,11 @@ use crate::constants::ADMIN_USER_ID;
 use crate::services::MutationAuthorization;
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::tag::{
-    AddTagRelation, CreateSiteTag, DeleteSiteTag, RemoveTagRelation,
-    TagApplicationCheckInput, TagApplicationCheckResult, TagDefinition, TagRelation,
-    TagService, UpdateSiteTag,
+    AddTagRelation, CreateSiteTag, CreateSiteTagRule, DeleteSiteTag, DeleteSiteTagRule,
+    RemoveTagRelation, SiteTagRuleDefinition, TagApplicationCheckInput,
+    TagApplicationCheckResult, TagDefinition, TagMigrationExecuteInput,
+    TagMigrationExecuteResult, TagMigrationPreview, TagMigrationPreviewInput,
+    TagRelation, TagService, UpdateSiteTag, UpdateSiteTagRule,
 };
 use crate::types::{Action, Permission, Resource};
 use serde::Deserialize;
@@ -187,6 +189,73 @@ pub async fn site_tag_check_application(
     let input: TagApplicationCheckInput = parse!(params, Page);
     require_site_view_permission(ctx, input.site_id).await?;
     TagService::check_tag_application(ctx, input)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn site_tag_rule_list(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<SiteTagRuleDefinition>> {
+    let input: ListSiteTagsInput = parse!(params, Page);
+    require_site_view_permission(ctx, input.site_id).await?;
+    TagService::list_rules(ctx, input.site_id)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn site_tag_rule_create(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SiteTagRuleDefinition> {
+    let input: CreateSiteTagRule = parse!(params, Page);
+    require_site_tag_admin(ctx, input.site_id, "create site tag rule").await?;
+    TagService::create_rule(ctx, input)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn site_tag_rule_update(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<SiteTagRuleDefinition> {
+    let input: UpdateSiteTagRule = parse!(params, Page);
+    require_site_tag_admin(ctx, input.site_id, "update site tag rule").await?;
+    TagService::update_rule(ctx, input)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn site_tag_rule_delete(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<()> {
+    let input: DeleteSiteTagRule = parse!(params, Page);
+    require_site_tag_admin(ctx, input.site_id, "delete site tag rule").await?;
+    TagService::delete_rule(ctx, input)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn site_tag_migration_preview(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<TagMigrationPreview> {
+    let input: TagMigrationPreviewInput = parse!(params, Page);
+    require_site_tag_admin(ctx, input.site_id, "preview site tag migration").await?;
+    TagService::preview_migration(ctx, input)
+        .await
+        .or_raise(make_error)
+}
+
+pub async fn site_tag_migration_execute(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<TagMigrationExecuteResult> {
+    let input: TagMigrationExecuteInput = parse!(params, Page);
+    let actor_user_id =
+        require_site_tag_admin(ctx, input.site_id, "execute site tag migration").await?;
+    TagService::execute_migration(ctx, input, actor_user_id)
         .await
         .or_raise(make_error)
 }

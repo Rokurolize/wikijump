@@ -719,6 +719,12 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("site_tag_relation_add", site_tag_relation_add);
     register!("site_tag_relation_remove", site_tag_relation_remove);
     register!("site_tag_check_application", site_tag_check_application);
+    register!("site_tag_rule_list", site_tag_rule_list);
+    register!("site_tag_rule_create", site_tag_rule_create);
+    register!("site_tag_rule_update", site_tag_rule_update);
+    register!("site_tag_rule_delete", site_tag_rule_delete);
+    register!("site_tag_migration_preview", site_tag_migration_preview);
+    register!("site_tag_migration_execute", site_tag_migration_execute);
     register!("page_get_direct", page_get_direct);
     register!("page_get_deleted", page_get_deleted);
     register!("page_milestones", page_milestones);
@@ -748,6 +754,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("ftml_json_schema", ftml_json_schema_endpoint);
     register!("ftml_render_markdown", ftml_render_markdown);
     register!("search_forum_posts", search_forum_posts);
+    register!("site_tag_search", site_tag_search);
     register!(
         "wikidot_categories_page_list_module",
         wikidot_categories_page_list_module

@@ -150,6 +150,8 @@ pub struct GeneralSettingsDocument {
     #[serde(default = "default_true")]
     pub enable_data_forms: bool,
     #[serde(default)]
+    pub page_tags_help_copy: Option<String>,
+    #[serde(default)]
     pub initial_score: i64,
     #[serde(default)]
     pub require_deletion_message: bool,

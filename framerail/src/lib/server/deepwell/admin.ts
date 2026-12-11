@@ -459,6 +459,29 @@ export async function siteMailtoEnabledUpdate(
   )
 }
 
+export async function sitePageTagsSettingsUpdate(
+  siteId: number,
+  expectedSettingsRevision: number,
+  userId: number,
+  userIpAddr: string,
+  allowAdHocTags: boolean,
+  pageTagsHelpCopy: string | null,
+  requestContext: SiteUpdateRequestContext
+): Promise<SiteModel> {
+  return client.request(
+    "site_update",
+    {
+      site: siteId,
+      expected_settings_revision: expectedSettingsRevision,
+      user_id: userId,
+      allow_ad_hoc_tags: allowAdHocTags,
+      page_tags_help_copy: pageTagsHelpCopy,
+      ip_address: userIpAddr
+    },
+    requestContext
+  )
+}
+
 export async function siteForumSignaturesEnabledUpdate(
   siteId: number,
   expectedSettingsRevision: number,
