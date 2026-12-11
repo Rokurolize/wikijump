@@ -18,6 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::broken_links::{self, GetBrokenLinks, GetBrokenLinksOutput};
+use super::external_backlinks::resolve_external_wiki_backlinks;
 use super::missing_files;
 use super::resolver::{
     PageExistenceSnapshot, resolve_connection_counts, resolve_page_existence,
@@ -439,6 +441,10 @@ impl LinkService {
             )
         };
         let redirect_page_refs = redirect_page_ref.into_iter().collect::<Vec<_>>();
+        let external_wiki_page_refs =
+            resolve_external_wiki_backlinks(ctx, site_id, &backlinks.external_links)
+                .await
+                .or_raise(make_error)?;
         let mut batches = vec![
             (
                 backlinks.included_pages.as_slice(),
@@ -446,6 +452,9 @@ impl LinkService {
             ),
             (backlinks.internal_links.as_slice(), ConnectionType::Link),
         ];
+        if !external_wiki_page_refs.is_empty() {
+            batches.push((external_wiki_page_refs.as_slice(), ConnectionType::Link));
+        }
         if !redirect_page_refs.is_empty() {
             batches.push((redirect_page_refs.as_slice(), ConnectionType::Redirect));
         }
@@ -556,6 +565,13 @@ impl LinkService {
                 )
             })?;
         Ok(GetSiteMissingFilesOutput { files })
+    }
+
+    pub async fn get_broken_links(
+        ctx: &ServiceContext<'_>,
+        input: GetBrokenLinks<'_>,
+    ) -> Result<GetBrokenLinksOutput> {
+        broken_links::get_broken_links(ctx, input).await
     }
 }
 

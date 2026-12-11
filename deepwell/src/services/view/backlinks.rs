@@ -14,6 +14,7 @@ use super::service::ViewService;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page::{self, Entity as Page};
 use crate::models::page_connection::{self, Entity as PageConnection};
+use crate::models::site::{self, Entity as Site};
 use crate::services::page::foreign_snapshot_exclusion_sql;
 use crate::services::permission::PermissionService;
 use crate::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
@@ -36,6 +37,8 @@ pub struct GetPageBacklinksView<'a> {
 pub struct PageBacklinkView {
     pub slug: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_slug: Option<String>,
 }
 
 fn backlinks_scan_saturated(visible_count: usize) -> bool {
@@ -102,7 +105,6 @@ impl ViewService {
             last_from_page_id = from_page_ids.last().copied();
 
             let mut pages_by_id = Page::find()
-                .filter(page::Column::SiteId.eq(input.site_id))
                 .filter(page::Column::DeletedAt.is_null())
                 .filter(page::Column::PageId.is_in(from_page_ids.iter().copied()))
                 .filter(Expr::cust(foreign_snapshot_exclusion_sql(
@@ -119,6 +121,28 @@ impl ViewService {
                 .iter()
                 .filter_map(|from_page_id| pages_by_id.remove(from_page_id))
                 .collect::<Vec<_>>();
+
+            let foreign_site_ids = ordered_pages
+                .iter()
+                .map(|page| page.site_id)
+                .filter(|&site_id| site_id != input.site_id)
+                .collect::<std::collections::HashSet<_>>();
+            let foreign_site_slugs = if foreign_site_ids.is_empty() {
+                HashMap::new()
+            } else {
+                Site::find()
+                    .select_only()
+                    .column(site::Column::SiteId)
+                    .column(site::Column::Slug)
+                    .filter(site::Column::SiteId.is_in(foreign_site_ids))
+                    .filter(site::Column::DeletedAt.is_null())
+                    .into_tuple::<(i64, String)>()
+                    .all(ctx.transaction())
+                    .await
+                    .or_raise(make_error)?
+                    .into_iter()
+                    .collect::<HashMap<_, _>>()
+            };
 
             let viewable = view_decisions_for_scanned_pages(
                 ctx,
@@ -143,7 +167,7 @@ impl ViewService {
                 }
 
                 let revision =
-                    PageRevisionService::get_latest(ctx, input.site_id, page.page_id)
+                    PageRevisionService::get_latest(ctx, page.site_id, page.page_id)
                         .await
                         .or_raise(make_error)?;
                 if revision
@@ -153,9 +177,18 @@ impl ViewService {
                 {
                     continue;
                 }
+                let site_slug = if page.site_id == input.site_id {
+                    None
+                } else {
+                    match foreign_site_slugs.get(&page.site_id) {
+                        Some(slug) => Some(slug.clone()),
+                        None => continue,
+                    }
+                };
                 backlinks.push(PageBacklinkView {
                     slug: revision.slug,
                     title: revision.title,
+                    site_slug,
                 });
                 if backlinks_scan_saturated(backlinks.len()) {
                     return Err(Error::new(

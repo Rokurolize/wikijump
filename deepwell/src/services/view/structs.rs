@@ -18,7 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::authorship::PageAuthorshipView;
 use super::options::PageOptions;
+use super::reading_time::PageReadingTime;
 use crate::models::page::Model as PageModel;
 use crate::models::page_category::Model as PageCategoryModel;
 use crate::models::page_revision::Model as PageRevisionModel;
@@ -141,6 +143,10 @@ pub enum GetPageViewOutput {
         wikidot_snapshot: Option<WikidotPageSnapshotView>,
         wikidot_breadcrumbs: Vec<WikidotPageBreadcrumbView>,
         attributions: Vec<PageAttribution>,
+        #[serde(default)]
+        authorship: Option<PageAuthorshipView>,
+        #[serde(default)]
+        page_reading_time: Option<PageReadingTime>,
         #[serde(default)]
         meta_tags: Vec<PageMetaTag>,
         #[serde(default)]

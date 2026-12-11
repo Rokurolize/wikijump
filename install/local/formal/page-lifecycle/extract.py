@@ -82,7 +82,11 @@ def page_constants(facts: list[str]) -> dict[str, bool]:
     require(REVISION, number_start, number, "previous.revision_number + 1")
     facts.append(f"next revision {REVISION}:{number_start}")
 
-    delete_start, delete = text(PAGE, "pub async fn delete(")
+    delete_entry_start, delete_entry = text(PAGE, "pub async fn delete(")
+    if "Self::delete_with_fragment_override(" in delete_entry:
+        delete_start, delete = text(PAGE, "pub async fn delete_with_fragment_override(")
+    else:
+        delete_start, delete = delete_entry_start, delete_entry
     require(PAGE, delete_start, delete, "PageRevisionService::create_tombstone(")
     delete_sets = "deleted_at: Set(Some(now()))" in delete
     if not delete_sets and "deleted_at:" not in delete:

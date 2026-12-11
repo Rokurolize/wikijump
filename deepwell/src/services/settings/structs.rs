@@ -198,6 +198,7 @@ pub struct SiteSettings {
     pub nice_score_easter_egg: bool,
     #[serde(default)]
     pub custom_js: SiteEmbeddedJsSettings,
+    pub delete_fragments_with_parent: bool,
 }
 
 const fn default_true() -> bool {
@@ -236,6 +237,7 @@ impl Default for SiteSettings {
             exclude_departed_user_votes: false,
             nice_score_easter_egg: false,
             custom_js: SiteEmbeddedJsSettings::default(),
+            delete_fragments_with_parent: false,
         }
     }
 }
@@ -566,6 +568,7 @@ mod tests {
                 exclude_departed_user_votes: false,
                 nice_score_easter_egg: false,
                 custom_js: SiteEmbeddedJsSettings::default(),
+                delete_fragments_with_parent: false,
             }
         );
     }

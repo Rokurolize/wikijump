@@ -471,6 +471,7 @@ impl SettingsTransferService {
             exclude_banned_user_votes: site.exclude_banned_user_votes,
             exclude_departed_user_votes: site.exclude_departed_user_votes,
             nice_score_easter_egg: site.nice_score_easter_egg,
+            delete_fragments_with_parent: site.delete_fragments_with_parent,
         }
     }
 
@@ -2458,6 +2459,9 @@ ON CONFLICT (site_id, email) DO UPDATE SET
             exclude_banned_user_votes: Maybe::Set(general.exclude_banned_user_votes),
             exclude_departed_user_votes: Maybe::Set(general.exclude_departed_user_votes),
             nice_score_easter_egg: Maybe::Set(general.nice_score_easter_egg),
+            delete_fragments_with_parent: Maybe::Set(
+                general.delete_fragments_with_parent,
+            ),
             ..Default::default()
         };
 

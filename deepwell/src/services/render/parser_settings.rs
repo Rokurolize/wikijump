@@ -277,6 +277,7 @@ mod tests {
             exclude_banned_user_votes: false,
             exclude_departed_user_votes: false,
             nice_score_easter_egg: false,
+            delete_fragments_with_parent: false,
             forum_allow_self_delete: false,
             forum_necropost_threshold_days: None,
             forum_necropost_block: false,

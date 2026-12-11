@@ -18,6 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::fragments::{
+    collect_active_fragment_children, fragment_cascade_delete_comment,
+    resolve_fragment_cascade,
+};
 use super::policy::{
     check_new_category_creation_allowed, deletion_message_recipients,
     format_deletion_message_subject, format_deletion_message_wikitext,
@@ -1820,6 +1824,13 @@ WHERE page.site_id = $1
 
     pub async fn delete(
         ctx: &ServiceContext<'_>,
+        input: DeletePage<'_>,
+    ) -> Result<DeletePageOutput> {
+        Self::delete_with_fragment_override(ctx, input, None).await
+    }
+
+    pub async fn delete_with_fragment_override(
+        ctx: &ServiceContext<'_>,
         DeletePage {
             site_id,
             page: reference,
@@ -1829,6 +1840,7 @@ WHERE page.site_id = $1
             ip_address,
             deletion_message,
         }: DeletePage<'_>,
+        delete_fragments_override: Option<bool>,
     ) -> Result<DeletePageOutput> {
         let txn = ctx.transaction();
 
@@ -1851,6 +1863,22 @@ WHERE page.site_id = $1
                 ErrorType::Page,
             )
         };
+
+        let site = SiteService::get(ctx, Reference::Id(site_id))
+            .await
+            .or_raise(make_error)?;
+        let should_delete_fragments = resolve_fragment_cascade(
+            site.delete_fragments_with_parent,
+            delete_fragments_override,
+        );
+        let fragment_children = if should_delete_fragments {
+            collect_active_fragment_children(ctx, site_id, page_id)
+                .await
+                .or_raise(make_error)?
+        } else {
+            Vec::new()
+        };
+        let parent_comment_for_fragments = comments.clone();
 
         let last_revision = PageRevisionService::get_latest(ctx, site_id, page_id)
             .await
@@ -2007,6 +2035,80 @@ WHERE page.site_id = $1
             delete_output.deletion_message_sent = true;
         }
 
+        let mut deleted_fragment_page_ids = Vec::with_capacity(fragment_children.len());
+        let fragment_comment =
+            fragment_cascade_delete_comment(&page.slug, &parent_comment_for_fragments);
+        for fragment in fragment_children {
+            let fragment_id = fragment.page_id;
+            let locked_fragment =
+                Self::get_direct_optional_for_update(ctx, fragment_id, false)
+                    .await
+                    .or_raise(make_error)?;
+            let Some(locked_fragment) = locked_fragment else {
+                continue;
+            };
+
+            PageHoldService::require_not_held(ctx, fragment_id).await?;
+            PageLockService::require_write_allowed_for_page(
+                ctx,
+                &locked_fragment,
+                user_id,
+            )
+            .await?;
+
+            let fragment_last_revision =
+                PageRevisionService::get_latest(ctx, site_id, fragment_id)
+                    .await
+                    .or_raise(make_error)?;
+            let fragment_output = PageRevisionService::create_tombstone(
+                ctx,
+                CreateTombstonePageRevision {
+                    site_id,
+                    page_id: fragment_id,
+                    user_id,
+                    comments: fragment_comment.clone(),
+                },
+                fragment_last_revision,
+            )
+            .await
+            .or_raise(make_error)?;
+
+            let fragment_model = page::ActiveModel {
+                page_id: Set(fragment_id),
+                latest_revision_id: Set(Some(fragment_output.revision_id)),
+                deleted_at: Set(Some(now())),
+                ..Default::default()
+            };
+            let deleted_fragment =
+                fragment_model.update(txn).await.or_raise(make_error)?;
+            assert_latest_revision(&deleted_fragment);
+
+            PageEditLockService::delete_all_for_page(ctx, fragment_id)
+                .await
+                .or_raise(make_error)?;
+
+            AuditService::log(
+                ctx,
+                ip_address,
+                AuditEvent::PageDelete {
+                    site_id,
+                    page_id: fragment_id,
+                    user_id,
+                    revision_id: fragment_output.revision_id,
+                    page_slug: &deleted_fragment.slug,
+                },
+            )
+            .await
+            .or_raise(make_error)?;
+
+            TextBlockService::delete_blocks(ctx, fragment_id)
+                .await
+                .or_raise(make_error)?;
+
+            deleted_fragment_page_ids.push(fragment_id);
+        }
+
+        delete_output.deleted_fragment_page_ids = deleted_fragment_page_ids;
         Ok(delete_output)
     }
 

@@ -110,6 +110,7 @@ impl SettingsService {
                 },
                 script: site.custom_js.clone(),
             },
+            delete_fragments_with_parent: site.delete_fragments_with_parent,
         }
     }
 

@@ -106,6 +106,7 @@ pub mod report;
 pub mod revert_monitor;
 pub mod role;
 pub mod saml;
+pub mod sandbox_export;
 pub mod score;
 pub mod search;
 pub mod session;
@@ -223,6 +224,7 @@ pub use self::revert_monitor::{
 };
 pub use self::role::RoleService;
 pub use self::saml::SamlService;
+pub use self::sandbox_export::SandboxExportService;
 pub use self::score::ScoreService;
 pub use self::session::SessionService;
 pub use self::settings::{SettingsService, ThemeSetting};

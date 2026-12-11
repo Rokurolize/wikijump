@@ -3738,6 +3738,8 @@ pub struct SiteFields<'a> {
     pub exclude_departed_user_votes: Maybe<bool>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub nice_score_easter_egg: Maybe<bool>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub delete_fragments_with_parent: Maybe<bool>,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
