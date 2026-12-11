@@ -114,6 +114,9 @@
     void import("$lib/dom/wj-tabs").then((module) => {
       module.installWjTabs()
     })
+    void import("$lib/dom/wj-latex").then((module) => {
+      module.installWjLatex()
+    })
     return () => {
       disposed = true
       stop?.()

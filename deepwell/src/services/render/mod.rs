@@ -44,6 +44,7 @@ mod forum_visibility;
 mod ftml_render;
 mod ftml_user_info;
 mod generator;
+pub mod html_hygiene;
 mod html_text;
 mod iflocked;
 mod iftags;

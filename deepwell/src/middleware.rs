@@ -26,8 +26,14 @@ use tower::{Layer, Service};
 use crate::error::StdResult;
 use crate::types::Reference;
 
+mod datadog;
 mod rpc_auth;
 
+pub use self::datadog::{
+    DATADOG_PARENT_ID_HEADER, DATADOG_SAMPLING_PRIORITY_HEADER, DATADOG_TRACE_ID_HEADER,
+    DatadogConfig, DatadogLayer, DatadogService, DatadogSpan, DatadogTraceContext,
+    DatadogTracer, DogStatsdMetric, DogStatsdMetricKind,
+};
 pub use self::rpc_auth::{RpcAuthLayer, RpcTokenDigest};
 
 #[derive(Debug, Clone)]

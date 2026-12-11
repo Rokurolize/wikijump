@@ -8,6 +8,7 @@ import { resolve } from "path"
 
 import type { UserConfig } from "vite"
 
+import { svelteDocsPlugin } from "./src/lib/component/showcase/vite-plugin-svelte-docs.ts"
 import svelteKitOptions, { FONT_ASSET_VERSION } from "./sveltekit-options.ts"
 
 const pnpmVersion = pkg.packageManager?.startsWith("pnpm@")
@@ -69,7 +70,15 @@ const config: UserConfig = {
   },
   // SvelteKit 3 no longer reads svelte.config.js; the kit/adapter/CSP/CSRF/
   // preprocess options are passed here (see sveltekit-options.ts).
-  plugins: [sveltekit(svelteKitOptions)],
+  resolve: {
+    alias: {
+      "@wikijump/ftml-components/lib/index.css": resolve(
+        "packages/ftml-components/src/styles/index.scss"
+      ),
+      "@wikijump/ftml-components": resolve("packages/ftml-components/src/index.ts")
+    }
+  },
+  plugins: [svelteDocsPlugin(), sveltekit(svelteKitOptions)],
   define: {
     // also update $lib/vite-env.d.ts if these defines are changed
     serverInfo: {

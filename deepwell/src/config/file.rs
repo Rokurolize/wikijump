@@ -20,6 +20,7 @@
 
 use super::Config;
 use crate::error::prelude::*;
+use crate::middleware::DatadogConfig;
 use femme::LevelFilter;
 use ftml::layout::Layout;
 use std::collections::HashSet;
@@ -52,6 +53,8 @@ pub struct ConfigFile {
     issuance_caps: IssuanceCaps,
     #[serde(default)]
     render_limits: RenderLimits,
+    #[serde(default)]
+    datadog: DatadogConfig,
 }
 
 #[derive(Debug, Clone)]
@@ -589,6 +592,7 @@ impl ConfigFile {
                     public_max_gallery_requirements,
                     corpus_max_gallery_requirements,
                 },
+            datadog,
         } = self;
 
         const RSMQ_DELAY_LIMIT: u64 = 9999999;
@@ -802,6 +806,7 @@ impl ConfigFile {
             corpus_max_include_expansions,
             public_max_gallery_requirements,
             corpus_max_gallery_requirements,
+            datadog,
         }
     }
 }
@@ -1002,6 +1007,7 @@ mod tests {
                 public_max_gallery_requirements: 512,
                 corpus_max_gallery_requirements: 128,
             },
+            datadog: DatadogConfig::default(),
         }
     }
 

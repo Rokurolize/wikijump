@@ -1,0 +1,18 @@
+wj-latex,
+.wj-math {
+  &.wj-math-inline {
+    display: inline-block;
+    vertical-align: baseline;
+  }
+
+  &.wj-math-block {
+    display: block;
+    margin: 1rem 0;
+    overflow-x: auto;
+    text-align: center;
+  }
+
+  .wj-math-source {
+    display: none;
+  }
+}
