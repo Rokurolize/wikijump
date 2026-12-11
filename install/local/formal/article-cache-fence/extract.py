@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[4]
 VIEW_SERVICE = "deepwell/src/services/view/service.rs"
 ARTICLE_CACHE = "deepwell/src/services/view/article_cache.rs"
 CONTEXT = "deepwell/src/services/context.rs"
-API = "deepwell/shell/src/api.rs"
+API = "deepwell/shell/src/endpoints/routes/mod.rs"
 PAGE_LOAD = "framerail/src/lib/server/load/page/page.ts"
 HOOKS = "framerail/src/hooks.server.ts"
 
