@@ -160,6 +160,15 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     if (method === "filter_list") return { filters: [filterRule], next_cursor: null }
     if (method === "moderation_review_list") return { items: [], next_cursor: null }
     if (method === "slug_rule_list") return { rules: [slugRule] }
+    if (method === "site_meta_tags") {
+      return [
+        {
+          name: "viewport",
+          content: "width=device-width, initial-scale=1.0",
+          all_pages: true
+        }
+      ]
+    }
     if (method === "filter_create") return filterRule
     if (method === "filter_update") return filterRule
     if (method === "filter_delete") {
@@ -329,7 +338,8 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
       "get_decorated_role_permissions",
       "filter_list",
       "moderation_review_list",
-      "slug_rule_list"
+      "slug_rule_list",
+      "site_meta_tags"
     ]
   )
   assert.deepEqual(calls.find((call) => call.method === "site_domain").params, [siteId])
