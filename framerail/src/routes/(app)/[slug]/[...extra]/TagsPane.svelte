@@ -182,9 +182,9 @@
 <style lang="scss">
   .page-tags-help {
     margin: 0.4rem 0 0.85rem;
-    color: #444;
     font-size: 0.92em;
     line-height: 1.45;
+    color: #444;
   }
 
   .page-tags-form {
@@ -196,45 +196,45 @@
   }
 
   .tag-chips-empty {
-    color: #666;
-    font-style: italic;
     font-size: 0.9em;
+    font-style: italic;
+    color: #666;
   }
 
   .tag-chip-list {
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem;
-    list-style: none;
-    margin: 0;
     padding: 0;
+    margin: 0;
+    list-style: none;
   }
 
   .tag-chip {
     display: inline-flex;
-    align-items: center;
     gap: 0.35rem;
+    align-items: center;
     padding: 0.2rem 0.55rem;
-    border-radius: 999px;
-    border: 1px solid #ccc;
-    background: #f5f5f5;
-    color: #222;
     font-size: 0.9em;
+    color: #222;
     cursor: pointer;
+    background: #f5f5f5;
+    border: 1px solid #ccc;
+    border-radius: 999px;
   }
 
   .tag-chip--added {
+    font-weight: 600;
+    color: #137333;
     background: #e6f4ea;
     border-color: #34a853;
-    color: #137333;
-    font-weight: 600;
   }
 
   .tag-chip--removed {
-    background: #fce8e6;
-    border-color: #ea4335;
     color: #c5221f;
     text-decoration: line-through;
+    background: #fce8e6;
+    border-color: #ea4335;
   }
 
   .tag-chip-action {
@@ -252,13 +252,13 @@
   }
 
   .tag-diff-count--added {
-    color: #137333;
     font-weight: 600;
+    color: #137333;
   }
 
   .tag-diff-count--removed {
-    color: #c5221f;
     font-weight: 600;
+    color: #c5221f;
   }
 
   .tag-add-row {
@@ -268,15 +268,15 @@
   }
 
   #page-tags-add-input {
-    flex: 1;
     box-sizing: border-box;
+    flex: 1;
   }
 
   .page-tags-raw-label {
     display: block;
+    margin-bottom: 0.25rem;
     font-size: 0.85em;
     color: #555;
-    margin-bottom: 0.25rem;
   }
 
   #page-tags-input {

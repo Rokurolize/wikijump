@@ -547,8 +547,8 @@
   }
 
   .member-menu-summary {
-    cursor: pointer;
     font-weight: 600;
+    cursor: pointer;
   }
 
   .member-discipline-summary {

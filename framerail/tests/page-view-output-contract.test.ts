@@ -6,7 +6,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 
 const STRUCTS_PATH = "../../deepwell/src/services/view/structs.rs"
 const VIEWS_PATH = "../src/lib/server/deepwell/views.ts"
-const USER_PATH = "../src/lib/server/deepwell/user.ts"
+const USER_PATH = "../src/lib/server/deepwell/user/view.ts"
 
 const block = (source: string, opening: string) => {
   const start = source.indexOf(opening)

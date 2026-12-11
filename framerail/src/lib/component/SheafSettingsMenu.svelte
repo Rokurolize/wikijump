@@ -127,9 +127,9 @@
   }
 
   .sheaf-settings-reset {
-    margin-inline-start: auto;
     padding-block: 0.15rem;
     padding-inline: 0.45rem;
+    margin-inline-start: auto;
     font-size: 0.82em;
     cursor: pointer;
   }
