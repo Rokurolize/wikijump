@@ -90,3 +90,132 @@ pub(super) fn direct_wdfiles_local_file_url(host: &str, path: &str) -> Option<St
 
     Some(format!("https://{site_slug}.wdfiles.com{path}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    #[test]
+    fn preferred_domain_host_normalizes_schemes_ports_paths_and_dots() {
+        assert_eq!(
+            preferred_domain_host("  HTTPS://SCP-Wiki.Wikidot.COM:8443/scp-173  "),
+            Some("https".to_owned())
+        );
+        assert_eq!(
+            preferred_domain_host("https://SCP-Wiki.Wikidot.COM:8443/scp-173"),
+            Some("scp-wiki.wikidot.com".to_owned())
+        );
+        assert_eq!(
+            preferred_domain_host("http://Example.Org./path"),
+            Some("example.org".to_owned())
+        );
+        assert_eq!(preferred_domain_host("   ...  "), None);
+        assert_eq!(preferred_domain_host(""), None);
+    }
+
+    #[test]
+    fn preferred_domain_wikidot_slug_extracts_non_empty_subdomains_only() {
+        assert_eq!(
+            preferred_domain_wikidot_slug("https://scp-jp.wikidot.com/start"),
+            Some("scp-jp".to_owned())
+        );
+        assert_eq!(preferred_domain_wikidot_slug(".wikidot.com"), None);
+        assert_eq!(preferred_domain_wikidot_slug("wikidot.com"), None);
+        assert_eq!(preferred_domain_wikidot_slug("example.com"), None);
+    }
+
+    #[test]
+    fn local_file_host_site_slug_handles_known_and_configured_domains() {
+        let mut config = Config::integration_testing();
+        config.files_domain = ".files.wikijump.test".to_owned();
+
+        assert_eq!(
+            local_file_host_site_slug("SCP-Wiki.wikidot.com.", &config),
+            Some("scp-wiki".to_owned())
+        );
+        assert_eq!(
+            local_file_host_site_slug("scp-jp.wdfiles.com", &config),
+            Some("scp-jp".to_owned())
+        );
+        assert_eq!(
+            local_file_host_site_slug("sandbox.wjfiles.com", &config),
+            Some("sandbox".to_owned())
+        );
+        assert_eq!(
+            local_file_host_site_slug("alpha.FILES.wikijump.test", &config),
+            Some("alpha".to_owned())
+        );
+        assert_eq!(local_file_host_site_slug(".wikidot.com", &config), None);
+        assert_eq!(
+            local_file_host_site_slug(".files.wikijump.test", &config),
+            None
+        );
+        assert_eq!(
+            local_file_host_site_slug("unrelated.example", &config),
+            None
+        );
+    }
+
+    #[test]
+    fn is_wikidot_www_host_matches_exact_www_hosts_case_insensitively() {
+        assert!(is_wikidot_www_host("www.wikidot.com"));
+        assert!(is_wikidot_www_host(" WWW.WDFILES.COM. "));
+        assert!(!is_wikidot_www_host("scp-wiki.wikidot.com"));
+        assert!(!is_wikidot_www_host("sub.www.wikidot.com"));
+    }
+
+    #[test]
+    fn direct_wdfiles_local_file_url_enforces_path_host_and_slug_boundaries() {
+        assert_eq!(
+            direct_wdfiles_local_file_url(
+                "SCP-Wiki.wikidot.com.",
+                "/local--files/scp-173/a.png"
+            ),
+            Some("https://scp-wiki.wdfiles.com/local--files/scp-173/a.png".to_owned())
+        );
+        assert_eq!(
+            direct_wdfiles_local_file_url(
+                "scp-wiki.wikidot.com",
+                "/not-local-files/a.png"
+            ),
+            None
+        );
+        assert_eq!(
+            direct_wdfiles_local_file_url("www.wikidot.com", "/local--files/start/a.png"),
+            None
+        );
+        assert_eq!(
+            direct_wdfiles_local_file_url(
+                "scp-wiki.wdfiles.com",
+                "/local--files/start/a.png"
+            ),
+            None
+        );
+        assert_eq!(
+            direct_wdfiles_local_file_url(
+                "-bad.wikidot.com",
+                "/local--files/start/a.png"
+            ),
+            None
+        );
+        assert_eq!(
+            direct_wdfiles_local_file_url(
+                "bad-.wikidot.com",
+                "/local--files/start/a.png"
+            ),
+            None
+        );
+        assert_eq!(
+            direct_wdfiles_local_file_url(
+                "bad_slug.wikidot.com",
+                "/local--files/start/a.png"
+            ),
+            None
+        );
+        assert_eq!(
+            direct_wdfiles_local_file_url(".wikidot.com", "/local--files/start/a.png"),
+            None
+        );
+    }
+}
