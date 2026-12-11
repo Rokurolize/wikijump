@@ -147,9 +147,12 @@ elif kind == "wg1":
     assert final["outcome"].get("A") == "commit", final
     print("wg1 shape ok: presented id ignored; the server-side base decided")
 elif kind == "wh2":
-    assert any({s["lmode"].get(l) for l in s["lstate"]
-                if s["lstate"].get(l) == "live"} >= {"s1", "append"}
-               for s in states), "append never coexisted with a section lease"
+    assert any(
+        "append" in (modes := {s["lmode"].get(l) for l in s["lstate"]
+                               if s["lstate"].get(l) == "live"})
+        and bool(modes & {"s1", "s2"})
+        for s in states
+    ), "append never coexisted with a section lease"
     assert final["outcome"].get("A") == "commit" \
         and final["outcome"].get("B") == "commit", final
     print("wh2 shape ok: append coexisted with a section lease; both committed")
