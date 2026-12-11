@@ -233,17 +233,17 @@
   }
 
   .file-dropzone {
-    border: 2px dashed var(--border-color, #999);
-    border-radius: 6px;
-    padding: 12px;
     display: flex;
     flex-direction: column;
     gap: 8px;
+    padding: 12px;
+    border: 2px dashed var(--border-color, #999);
+    border-radius: 6px;
   }
 
   .file-dropzone.dragging {
-    border-color: var(--accent-color, #2b6cb0);
     background-color: rgba(43, 108, 176, 0.08);
+    border-color: var(--accent-color, #2b6cb0);
   }
 
   .file-dropzone-hint {
@@ -258,18 +258,18 @@
   }
 
   .file-upload-queue {
-    list-style: none;
-    margin: 8px 0 0;
-    padding: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
+    padding: 0;
+    margin: 8px 0 0;
+    list-style: none;
   }
 
   .file-upload-queue-item {
     display: flex;
-    align-items: center;
     gap: 8px;
+    align-items: center;
   }
 
   .file-upload-queue-name {

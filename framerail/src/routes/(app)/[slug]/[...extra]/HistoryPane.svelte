@@ -1237,26 +1237,26 @@
   }
 
   .revision-tag-changes-label {
-    color: #555;
     font-weight: 600;
+    color: #555;
   }
 
   .revision-tag-delta {
     display: inline-block;
     padding: 0.05rem 0.35rem;
-    border-radius: 3px;
     font-family: monospace;
+    border-radius: 3px;
   }
 
   .revision-tag-delta--added {
-    background-color: #e6f4ea;
     color: #137333;
+    background-color: #e6f4ea;
   }
 
   .revision-tag-delta--removed {
-    background-color: #fce8e6;
     color: #c5221f;
     text-decoration: line-through;
+    background-color: #fce8e6;
   }
 
   .revision-comment-edit-input {

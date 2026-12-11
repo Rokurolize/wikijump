@@ -227,14 +227,14 @@
 <style lang="scss">
   .dev-docs-shell {
     max-width: 76rem;
-    margin-inline: auto;
     padding-block: 1.5rem;
     padding-inline: 1rem;
+    margin-inline: auto;
   }
 
   .dev-docs-header {
-    margin-block-end: 1.5rem;
     padding-block-end: 1rem;
+    margin-block-end: 1.5rem;
     border-block-end: 1px solid var(--col-border, rgb(200, 200, 200));
   }
 
@@ -285,16 +285,16 @@
 
   .dev-docs-table {
     width: 100%;
-    border-collapse: collapse;
     font-size: 0.9em;
+    border-collapse: collapse;
   }
 
   .dev-docs-table th,
   .dev-docs-table td {
     padding-block: 0.45rem;
     padding-inline: 0.6rem;
-    text-align: start;
     vertical-align: top;
+    text-align: start;
     border: 1px solid var(--col-border, rgb(210, 210, 210));
   }
 

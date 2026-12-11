@@ -91,8 +91,8 @@
 <style>
   .wj-sheaf-editor {
     min-height: 12rem;
+    background: var(--wj-editor-bg, #fff);
     border: 1px solid var(--wj-border-color, #ccc);
     border-radius: 4px;
-    background: var(--wj-editor-bg, #fff);
   }
 </style>

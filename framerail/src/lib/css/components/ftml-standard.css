@@ -30,11 +30,11 @@
 }
 
 .wj-fallback {
+  padding: 0 0.15em;
   color: var(--wj-fallback-color);
   background-color: var(--wj-fallback-bg);
   border-bottom: 1px dashed var(--wj-fallback-border);
   border-radius: 2px;
-  padding: 0 0.15em;
 }
 
 .wj-monospace {
@@ -46,11 +46,11 @@
 }
 
 .wj-note {
+  padding: 0.75rem 1rem;
+  margin: 0.75rem 0;
   background-color: var(--wj-note-bg);
   border: 1px solid var(--wj-note-border);
   border-radius: 4px;
-  padding: 0.75rem 1rem;
-  margin: 0.75rem 0;
 }
 
 .wj-align-left {
@@ -77,14 +77,14 @@
 
 .wj-float-right {
   float: right;
-  margin-left: 1rem;
   margin-bottom: 0.5rem;
+  margin-left: 1rem;
 }
 
 .wj-float-center {
   display: block;
-  margin-left: auto;
   margin-right: auto;
+  margin-left: auto;
   text-align: center;
 }
 
@@ -191,21 +191,21 @@
 }
 
 .wj-table {
-  border-collapse: collapse;
   max-width: 100%;
+  border-collapse: collapse;
 }
 
 .wj-table-simple th,
 .wj-table-simple td,
 .wj-table-advanced th,
 .wj-table-advanced td {
-  border: 1px solid var(--wj-table-border);
   padding: 0.35rem 0.6rem;
+  border: 1px solid var(--wj-table-border);
 }
 
 .wj-title {
-  font-weight: 700;
   margin-bottom: 0.5rem;
+  font-weight: 700;
 }
 
 .wj-footnote-ref,
@@ -224,11 +224,11 @@
 .wj-footnote-ref-tooltip,
 .wj-bibliography-ref-tooltip,
 .wj-equation-ref-tooltip {
-  background-color: var(--wj-tooltip-bg);
-  color: var(--wj-tooltip-color);
-  border-radius: 4px;
   padding: 0.4rem 0.6rem;
   font-size: 0.875em;
+  color: var(--wj-tooltip-color);
+  background-color: var(--wj-tooltip-bg);
+  border-radius: 4px;
 }
 
 .wj-footnote-ref-tooltip-label,
@@ -243,8 +243,8 @@
 
 .wj-footnote-list,
 .wj-bibliography {
-  margin: 1rem 0;
   padding-top: 0.5rem;
+  margin: 1rem 0;
   border-top: 1px solid var(--wj-table-border);
 }
 
@@ -255,8 +255,8 @@
 
 .wj-footnote-list-item-marker,
 .wj-bibliography-item-marker {
-  font-weight: 600;
   margin-right: 0.25rem;
+  font-weight: 600;
 }
 
 .wj-footnote-sep,
@@ -269,8 +269,8 @@
 }
 
 .wj-bibliography-title {
-  font-weight: 700;
   margin-bottom: 0.5rem;
+  font-weight: 700;
 }
 
 .wj-math {
@@ -279,8 +279,8 @@
 
 .wj-math-block {
   display: block;
-  overflow-x: auto;
   margin: 0.75rem 0;
+  overflow-x: auto;
   text-align: center;
 }
 
@@ -365,8 +365,8 @@
 
 .wj-user-info {
   display: inline-flex;
-  align-items: center;
   gap: 0.25rem;
+  align-items: center;
 }
 
 .wj-user-info-name {
