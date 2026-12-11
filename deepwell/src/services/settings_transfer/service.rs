@@ -472,6 +472,8 @@ impl SettingsTransferService {
             exclude_departed_user_votes: site.exclude_departed_user_votes,
             nice_score_easter_egg: site.nice_score_easter_egg,
             delete_fragments_with_parent: site.delete_fragments_with_parent,
+            hide_individual_votes: site.hide_individual_votes,
+            karma_enabled: site.karma_enabled,
         }
     }
 
@@ -2462,6 +2464,8 @@ ON CONFLICT (site_id, email) DO UPDATE SET
             delete_fragments_with_parent: Maybe::Set(
                 general.delete_fragments_with_parent,
             ),
+            hide_individual_votes: Maybe::Set(general.hide_individual_votes),
+            karma_enabled: Maybe::Set(general.karma_enabled),
             ..Default::default()
         };
 

@@ -1383,6 +1383,15 @@ impl PageRevisionService {
             )
             .await
             .or_raise(make_error)?;
+            LinkService::update_forum_thread_backlinks(
+                ctx,
+                site_id,
+                page_id,
+                &output.html_output.body,
+                &output.html_output.backlinks,
+            )
+            .await
+            .or_raise(make_error)?;
         }
 
         {

@@ -88,6 +88,16 @@
     </a>
     <a href={resolve("-/login")}>{data.internationalization?.login}</a>
   </p>
+  <div class="register-account-scope-notice" data-testid="register-account-scope-notice">
+    <p>
+      You now have a Wikijump account, which does not automatically make you a member of
+      individual wikis. After signing in, join each site you want to participate in.
+    </p>
+    <p>
+      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- site join page on current wiki -->
+      <a href="/system:join">Join this site</a>
+    </p>
+  </div>
 {:else}
   <form id="register" class="register-form" action="?/register" method="POST" use:enhance>
     <label for="username">

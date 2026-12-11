@@ -39,8 +39,24 @@ export interface MessageListView {
   limit: number
 }
 
+export interface MutualSiteContext {
+  site_id: number
+  site_slug: string
+  site_name: string
+  sender_joined_at: string
+  sender_membership_age_days: number
+}
+
+export interface FirstContactContext {
+  account_created_at: string | null
+  account_age_days: number | null
+  mutual_sites: MutualSiteContext[]
+  messages_sent_last_hour: number
+}
+
 export interface MessageView extends MessageSummaryView {
   body_html: string
+  first_contact_context?: FirstContactContext | null
 }
 
 export interface MessageDraftView {

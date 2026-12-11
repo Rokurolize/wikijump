@@ -29,7 +29,7 @@ use crate::services::page::GetPageScoreOutput;
 use crate::services::relation::{GetSiteMember, RelationService};
 use crate::services::render::LegacyActionDescriptor;
 use crate::services::settings::{
-    PageRatingPermission, PageRatingSettings, PageRatingType, PageRatingVisibility,
+    PageRatingPermission, PageRatingSettings, PageRatingType,
 };
 use crate::services::vote::{
     BatchVoteAction, BatchVoteActionOutput, CountVoteHistory, CreateVote, GetVote,
@@ -244,16 +244,15 @@ pub async fn vote_get(
     let page_id = input.page_id;
     let user_id = input.user_id;
 
-    let (_, settings) = page_rating_settings(ctx, page_id).await?;
-    if settings.visibility == PageRatingVisibility::Anonymous
-        && ctx.request().user_id().ok() != Some(user_id)
-    {
-        return Err(Error::new(
-            "this category keeps individual page ratings anonymous",
-            ErrorType::PermissionDenied,
-        )
-        .into());
-    }
+    let (page, settings) = page_rating_settings(ctx, page_id).await?;
+    VoteService::ensure_can_view_individual_votes(
+        ctx,
+        page.site_id,
+        settings.visibility,
+        ctx.request().user_id().ok() == Some(user_id),
+        false,
+    )
+    .await?;
 
     VoteService::get_optional(ctx, input, settings.rating_type.vote_store_key())
         .await
@@ -522,14 +521,15 @@ pub async fn vote_list_get(
     }
     let rating_system =
         if let crate::services::vote::VoteHistoryKind::Page(page_id) = input.kind {
-            let (_, settings) = page_rating_settings(ctx, page_id).await?;
-            if settings.visibility == PageRatingVisibility::Anonymous {
-                return Err(Error::new(
-                    "this category keeps individual page ratings anonymous",
-                    ErrorType::PermissionDenied,
-                )
-                .into());
-            }
+            let (page, settings) = page_rating_settings(ctx, page_id).await?;
+            VoteService::ensure_can_view_individual_votes(
+                ctx,
+                page.site_id,
+                settings.visibility,
+                false,
+                false,
+            )
+            .await?;
             Some(settings.rating_type.vote_store_key())
         } else {
             None

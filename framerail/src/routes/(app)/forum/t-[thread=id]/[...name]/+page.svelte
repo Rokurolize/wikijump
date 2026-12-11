@@ -28,3 +28,16 @@
   threadId={data.forumThreadId}
   copiedMessage={data.internationalization?.["forum-post-permalink-copied"]}
 />
+{#if data.backlinks && data.backlinks.length > 0}
+  <section class="forum-thread-backlinks" aria-label="Pages linking to this thread">
+    <h2>Pages linking to this thread</h2>
+    <ul>
+      {#each data.backlinks as backlink (backlink.page_id)}
+        <li>
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic wiki page slug -->
+          <a href={`/${backlink.slug}`}>{backlink.title}</a>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}

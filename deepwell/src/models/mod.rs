@@ -23,6 +23,7 @@ pub mod forum_post_lock;
 pub mod forum_post_revision;
 pub mod forum_reply_notification;
 pub mod forum_thread;
+pub mod forum_thread_backlink;
 pub mod forum_thread_lock;
 pub mod gdpr_request;
 pub mod known_user;

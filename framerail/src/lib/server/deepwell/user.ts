@@ -38,6 +38,8 @@ export interface UserViewFound {
     user: UserViewUser
     sites?: UserSiteMembershipView[]
     site_bans?: UserSiteBanView[]
+    staff_positions?: string[]
+    karma_enabled?: boolean
   }
 }
 export interface UserViewMissing {

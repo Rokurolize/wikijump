@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { karmaBadgeSrc } from "$lib/karma-pro-badges.js"
   import type { Nullable, UserInfo } from "$lib/types"
 
   interface Props {
@@ -19,7 +20,7 @@
           class="small"
           src={author["user-avatar-data"].replace(/^http:/u, "https:")}
           alt={author["user-name"]}
-          style={`background-image:url(https://www.wikidot.com/userkarma.php?u=${author["user-id"]})`}
+          style={`background-image:url(${karmaBadgeSrc(author["user-karma"])})`}
         />
       </a>
     {/if}

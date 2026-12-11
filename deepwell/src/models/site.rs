@@ -82,6 +82,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub custom_js: Option<String>,
     pub delete_fragments_with_parent: bool,
+    pub hide_individual_votes: bool,
+    pub karma_enabled: bool,
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,

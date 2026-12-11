@@ -174,6 +174,7 @@ pub(super) struct ForumUserDisplay {
     slug: Option<String>,
     wikidot_profile: bool,
     guest_gravatar_md5: Option<String>,
+    pub(super) staff_positions: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -369,6 +370,7 @@ pub(super) fn forum_user(
             slug: wikidot_user_slug,
             wikidot_profile: true,
             guest_gravatar_md5: None,
+            staff_positions: Vec::new(),
         }
     } else if let Some(name) = local_user_name.or_else(|| local_user_slug.clone()) {
         ForumUserDisplay {
@@ -377,6 +379,7 @@ pub(super) fn forum_user(
             slug: local_user_slug,
             wikidot_profile: false,
             guest_gravatar_md5: None,
+            staff_positions: Vec::new(),
         }
     } else {
         ForumUserDisplay {
@@ -385,6 +388,7 @@ pub(super) fn forum_user(
             slug: None,
             wikidot_profile: false,
             guest_gravatar_md5: None,
+            staff_positions: Vec::new(),
         }
     }
 }
@@ -396,7 +400,25 @@ pub(super) fn forum_guest_user(name: String, gravatar_md5: String) -> ForumUserD
         slug: None,
         wikidot_profile: false,
         guest_gravatar_md5: Some(gravatar_md5),
+        staff_positions: Vec::new(),
     }
+}
+
+pub(super) fn render_staff_positions_html(staff_positions: &[String]) -> String {
+    if staff_positions.is_empty() {
+        return String::new();
+    }
+    let badges = staff_positions
+        .iter()
+        .map(|position| {
+            format!(
+                r#"<span class="staff-position">{}</span>"#,
+                escape_list_pages_html_text(position)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(r#"<div class="user-staff-positions">{badges}</div>"#)
 }
 
 pub(super) fn render_forum_user(
@@ -414,8 +436,9 @@ pub(super) fn render_forum_user(
             gravatar_md5, name,
         );
     }
+    let staff_html = render_staff_positions_html(&user.staff_positions);
     let Some(slug) = user.slug.as_deref().filter(|_| user.wikidot_profile) else {
-        return format!(r#"<span class="printuser">{name}</span>"#);
+        return format!(r#"<span class="printuser">{name}</span>{staff_html}"#);
     };
     let slug = escape_list_pages_html_attr(slug);
     let name_attr = escape_list_pages_html_attr(&user.name);
@@ -425,7 +448,7 @@ pub(super) fn render_forum_user(
             r#"onclick="WIKIDOT.page.listeners.userInfo({user_id}); return false;"  >"#,
             r#"<img class="small" src="{avatar_base}/avatar.php?userid={user_id}&amp;amp;size=small&amp;amp;timestamp={avatar_timestamp}" "#,
             r#"alt="{name_attr}" style="background-image:url({avatar_base}/userkarma.php?u={user_id})"/></a>"#,
-            r#"<a href="{user_info}{slug}" onclick="WIKIDOT.page.listeners.userInfo({user_id}); return false;" >{name}</a></span>"#,
+            r#"<a href="{user_info}{slug}" onclick="WIKIDOT.page.listeners.userInfo({user_id}); return false;" >{name}</a></span>{staff_html}"#,
         ),
         user_info = WIKIDOT_USER_INFO_URL,
         avatar_base = WIKIDOT_AVATAR_BASE,
@@ -434,6 +457,7 @@ pub(super) fn render_forum_user(
         avatar_timestamp = avatar_timestamp,
         name_attr = name_attr,
         name = name,
+        staff_html = staff_html,
     )
 }
 
@@ -1289,6 +1313,7 @@ mod tests {
                 slug: None,
                 wikidot_profile: false,
                 guest_gravatar_md5: None,
+                staff_positions: Vec::new(),
             },
             created_at: time::OffsetDateTime::UNIX_EPOCH,
             title: "Post".to_owned(),
@@ -1460,5 +1485,33 @@ mod tests {
                 "{head:?} must fail closed",
             );
         }
+    }
+
+    #[test]
+    fn render_forum_user_displays_staff_positions_under_name_when_present() {
+        let mut user = forum_user(
+            42,
+            None,
+            None,
+            Some("Alice".to_owned()),
+            Some("alice".to_owned()),
+        );
+        assert_eq!(
+            render_forum_user(&user, 0),
+            r#"<span class="printuser">Alice</span>"#
+        );
+
+        user.staff_positions =
+            vec!["Administrator".to_owned(), "Technical <Staff>".to_owned()];
+        assert_eq!(
+            render_forum_user(&user, 0),
+            concat!(
+                r#"<span class="printuser">Alice</span>"#,
+                r#"<div class="user-staff-positions">"#,
+                r#"<span class="staff-position">Administrator</span> "#,
+                r#"<span class="staff-position">Technical &lt;Staff&gt;</span>"#,
+                r#"</div>"#,
+            )
+        );
     }
 }

@@ -1052,6 +1052,7 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("forum_thread_necropost_check", forum_thread_necropost_check);
     register!("forum_thread_soft_delete", forum_thread_soft_delete);
     register!("forum_thread_hard_delete", forum_thread_hard_delete);
+    register!("forum_thread_backlinks", forum_thread_backlinks);
 
     // Forum tier locks
     register!("forum_category_lock_create", forum_category_lock_create);

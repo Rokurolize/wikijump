@@ -607,11 +607,7 @@ mod tests {
 
     #[test]
     fn actor_sensitive_site_utility_modules_require_runtime_rendering() {
-        for source in [
-            "[[module Clone]]",
-            "[[module ManageSite]]",
-            "[[module PetitionAdmin]]",
-        ] {
+        for source in ["[[module Clone]]", "[[module ManageSite]]"] {
             assert!(wikitext_requires_runtime_render(source));
             assert!(!wikitext_reads_url_arguments(source));
         }

@@ -28,7 +28,7 @@ use ftml::settings::WikitextSettings;
 use ftml::tree::{AttributeMap, Container, ContainerType, Element, Module, SyntaxTree};
 use regex::Regex;
 
-use self::admin_read_models::{MANAGE_SITE_ADMIN_HTML, PETITION_ADMIN_ADMIN_HTML};
+use self::admin_read_models::MANAGE_SITE_ADMIN_HTML;
 use super::compat::CompatHtmlFragments;
 use super::literal_regions::LiteralRegionIndex;
 use super::module_arguments::wikidot_module_arguments;
@@ -78,14 +78,13 @@ const MANAGE_SITE_NON_ADMIN_HTML: &str = concat!(
     "\t\t<h3>You're not signed in or you are not an administrator of this Wiki.</h3>\n",
     "\t\t\t</div>\n</div>",
 );
-const PETITION_ADMIN_ANONYMOUS_HTML: &str = r#"<div class="error-block"><div class="title">Permission error</div>This tool is for use by the administrators of this site</div>"#;
 const SITE_GRID_EMPTY_MESSAGE: &str = "No sites provided.";
 const SITE_GRID_EMPTY_HTML: &str = r#"<div class="error-block">No sites provided.</div>"#;
 const MAX_SITE_UTILITY_MODULES_PER_RENDER: usize = 32;
 
 static SITE_UTILITY_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)\[\[module[ \t]+(?P<name>Clone|ManageSite|PetitionAdmin|PreviousPages|SiteGrid)\b(?P<head>(?:[^\]"\r\n]+|"[^"\r\n]*")*)\]\]"#,
+        r#"(?i)\[\[module[ \t]+(?P<name>Clone|ManageSite|PreviousPages|SiteGrid)\b(?P<head>(?:[^\]"\r\n]+|"[^"\r\n]*")*)\]\]"#,
     )
     .expect("site utility module expression is valid")
 });
@@ -106,7 +105,6 @@ pub(super) fn wikitext_requires_site_utility_runtime_render(wikitext: &str) -> b
             captures.name("name").is_some_and(|name| {
                 name.as_str().eq_ignore_ascii_case("Clone")
                     || name.as_str().eq_ignore_ascii_case("ManageSite")
-                    || name.as_str().eq_ignore_ascii_case("PetitionAdmin")
                     || name.as_str().eq_ignore_ascii_case("PreviousPages")
             })
         })
@@ -279,8 +277,7 @@ pub(super) async fn expand_site_utility_modules(
                 !literal_regions.contains(matched.start())
                     && head.trim().is_empty()
                     && !opens_module_body(last_module_close_start, matched.end())
-                    && (name.eq_ignore_ascii_case("ManageSite")
-                        || name.eq_ignore_ascii_case("PetitionAdmin"))
+                    && name.eq_ignore_ascii_case("ManageSite")
             });
     let viewer_can_edit_site =
         match (requires_admin_gate, current_site_id, viewer_user_id) {
@@ -331,14 +328,6 @@ pub(super) async fn expand_site_utility_modules(
                     Some(MANAGE_SITE_NON_ADMIN_HTML.to_owned())
                 }
                 (true, Some(_), Some(true)) => Some(MANAGE_SITE_ADMIN_HTML.to_owned()),
-                _ => None,
-            }
-        } else if name.eq_ignore_ascii_case("PetitionAdmin") {
-            match (is_standalone, viewer_user_id, viewer_can_edit_site) {
-                (true, None, _) | (true, Some(_), Some(false)) => {
-                    Some(PETITION_ADMIN_ANONYMOUS_HTML.to_owned())
-                }
-                (true, Some(_), Some(true)) => Some(PETITION_ADMIN_ADMIN_HTML.to_owned()),
                 _ => None,
             }
         } else if name.eq_ignore_ascii_case("PreviousPages") {

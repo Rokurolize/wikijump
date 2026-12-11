@@ -106,10 +106,12 @@ test("UserInfo projects only evidenced public identity fields", async () => {
   assert.deepEqual(result, {
     status: 200,
     view: "user_found",
+    karmaEnabled: true,
     user: {
       userId: 169306,
       name: publicUser.name,
       slug: "the-administrator",
+      staffPositions: [],
       accountType: "regular",
       createdAt: "2008-07-19T21:26:10Z",
       since: {

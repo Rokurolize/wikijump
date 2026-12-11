@@ -1121,6 +1121,118 @@ impl RoleService {
         }
         Ok(is_staff)
     }
+
+    /// Formats non-virtual active site roles into displayable staff position labels.
+    pub fn format_staff_positions(roles: &[RoleModel]) -> Vec<String> {
+        let mut positions: Vec<String> = Vec::new();
+        let mut seen_lower = std::collections::BTreeSet::new();
+
+        for role in roles {
+            if role.is_virtual || role.deleted_at.is_some() {
+                continue;
+            }
+            let name = role.name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if seen_lower.insert(lower) {
+                positions.push(name.to_owned());
+            }
+        }
+
+        positions.sort_by(|a, b| {
+            let rank = |label: &str| match label.to_ascii_lowercase().as_str() {
+                "master admin" | "master administrator" => 0,
+                "admin" | "administrator" | "site administrator" => 1,
+                "moderator" | "site moderator" => 2,
+                _ => 3,
+            };
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
+        });
+
+        positions
+    }
+
+    /// Batch-loads displayable staff positions for multiple users on a site.
+    pub async fn get_staff_positions_for_users(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_ids: &[i64],
+    ) -> Result<std::collections::BTreeMap<i64, Vec<String>>> {
+        let mut result = std::collections::BTreeMap::new();
+        let unique_ids: Vec<i64> = user_ids
+            .iter()
+            .copied()
+            .filter(|id| *id > 0)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if unique_ids.is_empty() {
+            return Ok(result);
+        }
+
+        let txn = ctx.transaction();
+        let make_error = || {
+            Error::new(
+                format!("failed to load staff positions for site ID {site_id}"),
+                ErrorType::Role,
+            )
+        };
+
+        let assignments = UserRole::find()
+            .filter(
+                Condition::all()
+                    .add(user_role::Column::UserId.is_in(unique_ids.clone()))
+                    .add(user_role::Column::DeletedAt.is_null())
+                    .add(
+                        Condition::any()
+                            .add(user_role::Column::ExpiresAt.is_null())
+                            .add(user_role::Column::ExpiresAt.gt(now())),
+                    ),
+            )
+            .find_also_related(Role)
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+
+        let mut roles_by_user: std::collections::BTreeMap<i64, Vec<RoleModel>> =
+            std::collections::BTreeMap::new();
+        for (assignment, role_opt) in assignments {
+            let Some(role) = role_opt else {
+                continue;
+            };
+            if role.site_id != site_id || role.is_virtual || role.deleted_at.is_some() {
+                continue;
+            }
+            roles_by_user
+                .entry(assignment.user_id)
+                .or_default()
+                .push(role);
+        }
+
+        for (user_id, roles) in roles_by_user {
+            let formatted = Self::format_staff_positions(&roles);
+            if !formatted.is_empty() {
+                result.insert(user_id, formatted);
+            }
+        }
+
+        Ok(result)
+    }
+
+    /// Loads displayable staff positions for a single user on a site.
+    pub async fn get_staff_positions_for_user(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+    ) -> Result<Vec<String>> {
+        let mut map =
+            Self::get_staff_positions_for_users(ctx, site_id, &[user_id]).await?;
+        Ok(map.remove(&user_id).unwrap_or_default())
+    }
 }
 
 #[cfg(test)]
@@ -1143,5 +1255,46 @@ mod tests {
         assert!(user_has_staff_designation(&["moderator"]));
         assert!(user_has_staff_designation(&["admin"]));
         assert!(!user_has_staff_designation(&["member", "registered"]));
+    }
+}
+
+#[cfg(test)]
+mod staff_position_tests {
+    use super::*;
+
+    fn make_role(name: &str, is_virtual: bool, deleted: bool) -> RoleModel {
+        RoleModel {
+            role_id: 1,
+            site_id: 1,
+            parent_role_id: None,
+            name: name.to_owned(),
+            description: String::new(),
+            is_virtual,
+            from_wikidot: false,
+            require_mfa: false,
+            revision: 0,
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+            updated_at: None,
+            deleted_at: deleted.then_some(time::OffsetDateTime::UNIX_EPOCH),
+        }
+    }
+
+    #[test]
+    fn format_staff_positions_filters_virtual_deleted_and_orders_staff() {
+        let roles = vec![
+            make_role("Member", true, false),
+            make_role("Technical Staff", false, false),
+            make_role("Moderator", false, false),
+            make_role("Administrator", false, false),
+            make_role("moderator", false, false),
+            make_role("Retired Staff", false, true),
+            make_role("   ", false, false),
+        ];
+
+        let formatted = RoleService::format_staff_positions(&roles);
+        assert_eq!(
+            formatted,
+            vec!["Administrator", "Moderator", "Technical Staff"]
+        );
     }
 }

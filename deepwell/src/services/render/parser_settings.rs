@@ -286,6 +286,8 @@ mod tests {
             forum_collapsible_word_limit: None,
             custom_js_enabled: false,
             custom_js: None,
+            hide_individual_votes: false,
+            karma_enabled: true,
             membership_password_hash: None,
             membership_application_passcode: None,
             membership_application_decline_message: None,

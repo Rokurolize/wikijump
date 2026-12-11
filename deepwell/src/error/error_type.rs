@@ -124,6 +124,7 @@ pub enum ErrorType {
     FilterNotFound,
     CustomDomainNotFound,
     MessageNotFound,
+    MessageDeleted,
     MessageDraftNotFound,
     MessageDraftAlreadySent {
         record_id: String,
@@ -489,6 +490,7 @@ impl ErrorType {
             ErrorType::FilterNotFound => 2012,
             ErrorType::CustomDomainNotFound => 2013,
             ErrorType::MessageNotFound => 2014,
+            ErrorType::MessageDeleted => 2033,
             ErrorType::MessageDraftNotFound => 2015,
             ErrorType::MessageDraftAlreadySent { .. } => 2030,
             ErrorType::BlobNotFound => 2016,
@@ -757,6 +759,7 @@ impl ErrorType {
             ErrorType::FilterNotFound => "Filter does not exist",
             ErrorType::CustomDomainNotFound => "Custom domain does not exist",
             ErrorType::MessageNotFound => "Message does not exist",
+            ErrorType::MessageDeleted => "This private message has been deleted",
             ErrorType::MessageDraftNotFound => "Message draft does not exist",
             ErrorType::MessageDraftAlreadySent { .. } => "Message draft was already sent",
             ErrorType::BlobNotFound => "Blob item does not exist",
@@ -1263,6 +1266,7 @@ mod tests {
             (ErrorType::FilterNotFound, 2012),
             (ErrorType::CustomDomainNotFound, 2013),
             (ErrorType::MessageNotFound, 2014),
+            (ErrorType::MessageDeleted, 2033),
             (ErrorType::MessageDraftNotFound, 2015),
             (
                 ErrorType::MessageDraftAlreadySent {

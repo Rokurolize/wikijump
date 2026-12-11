@@ -398,6 +398,28 @@ pub async fn forum_thread_necropost_check(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ForumThreadBacklinksInput {
+    site_id: i64,
+    forum_thread_id: i64,
+}
+
+pub async fn forum_thread_backlinks(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<deepwell_core::services::link::GetForumThreadBacklinksOutput> {
+    let input: ForumThreadBacklinksInput = parse!(params, ForumThread);
+    require_matching_site(ctx, input.site_id)?;
+    ForumAccessService::require_enabled(ctx, input.site_id).await?;
+    deepwell_core::services::link::LinkService::get_forum_thread_backlinks(
+        ctx,
+        input.site_id,
+        input.forum_thread_id,
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ForumThreadListInput {
     site_id: i64,
     #[serde(default)]

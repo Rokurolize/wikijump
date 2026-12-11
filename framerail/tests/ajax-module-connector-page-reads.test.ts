@@ -293,7 +293,7 @@ test("renders typed Deepwell revisions in the wikidot.py history parser boundary
   assert.match(body, /title="Revert to revision"[^>]*>R<\/a>/u)
   assert.match(
     body,
-    /<span class="printuser avatarhover"><a href="https:\/\/www\.wikidot\.com\/user:info\/test-user"><img class="small" src="https:\/\/www\.wikidot\.com\/avatar\.php\?userid=12345&amp;amp;size=small" alt="Test &lt;User&gt;" style="background-image:url\(https:\/\/www\.wikidot\.com\/userkarma\.php\?u=12345\)"\/><\/a><a href="https:\/\/www\.wikidot\.com\/user:info\/test-user">Test &lt;User&gt;<\/a><\/span>/u
+    /<span class="printuser avatarhover"><a href="https:\/\/www\.wikidot\.com\/user:info\/test-user"><img class="small" src="https:\/\/www\.wikidot\.com\/avatar\.php\?userid=12345&amp;amp;size=small" alt="Test &lt;User&gt;" style="background-image:url\(\/wikijump\/badges\/karma-5\.svg\)"\/><\/a><a href="https:\/\/www\.wikidot\.com\/user:info\/test-user">Test &lt;User&gt;<\/a><\/span>/u
   )
   assert.match(
     body,
@@ -491,7 +491,7 @@ test("wraps the historical compiled body in the page-version-info table", () => 
     compiled_body_html: compiledBody
   }
   const printuser =
-    '<span class="printuser avatarhover"><a href="https://www.wikidot.com/user:info/doctor-cimmerian" onclick="WIKIDOT.page.listeners.userInfo(1414765); return false;"  ><img class="small" src="https://www.wikidot.com/avatar.php?userid=1414765&amp;size=small" alt="Doctor &lt;Cimmerian&gt;" style="background-image:url(https://www.wikidot.com/userkarma.php?u=1414765)"/></a><a href="https://www.wikidot.com/user:info/doctor-cimmerian" onclick="WIKIDOT.page.listeners.userInfo(1414765); return false;" >Doctor &lt;Cimmerian&gt;</a></span>'
+    '<span class="printuser avatarhover"><a href="https://www.wikidot.com/user:info/doctor-cimmerian" onclick="WIKIDOT.page.listeners.userInfo(1414765); return false;"  ><img class="small" src="https://www.wikidot.com/avatar.php?userid=1414765&amp;size=small" alt="Doctor &lt;Cimmerian&gt;" style="background-image:url(/wikijump/badges/karma-1.svg)"/></a><a href="https://www.wikidot.com/user:info/doctor-cimmerian" onclick="WIKIDOT.page.listeners.userInfo(1414765); return false;" >Doctor &lt;Cimmerian&gt;</a></span>'
 
   assert.equal(
     renderWikidotPageRevisionVersion(revision),

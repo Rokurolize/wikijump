@@ -167,6 +167,10 @@ pub struct GeneralSettingsDocument {
     pub nice_score_easter_egg: bool,
     #[serde(default)]
     pub delete_fragments_with_parent: bool,
+    #[serde(default)]
+    pub hide_individual_votes: bool,
+    #[serde(default = "default_true")]
+    pub karma_enabled: bool,
 }
 
 const fn default_true() -> bool {

@@ -9,14 +9,19 @@
   } from "$lib/user-info-tabs.js"
   import { showUserProfileActionAuthenticationGuard } from "$lib/user-profile-action-auth-guard.js"
   import { activateWikidotFlagUser } from "$lib/wikidot/wikidot-flag-user.js"
+  import {
+    PRO_BADGE_SRC,
+    karmaBadgeSrc,
+    karmaBadgeSrcForLabel
+  } from "$lib/karma-pro-badges.js"
 
   import type { PageProps } from "./$types"
 
   let { data }: PageProps = $props()
 
   const WIKIDOT_KARMA_DOC_URL = "https://www.wikidot.com/doc:karma"
-  const karmaImageSrc = (userId: number) =>
-    `//www.wikidot.com/userkarma.php?u=${userId}&onlyKarma=true`
+  const karmaImageSrc = (karma: number | undefined, karmaLevel: string | undefined) =>
+    karma !== undefined ? karmaBadgeSrc(karma) : karmaBadgeSrcForLabel(karmaLevel)
 
   let tabState = $state(initialUserInfoTabState())
 
@@ -168,6 +173,13 @@
         {/if}
         {data.user.name}
       </h1>
+      {#if data.user.staffPositions.length > 0}
+        <div class="user-staff-positions" data-testid="user-staff-positions">
+          {#each data.user.staffPositions as position (position)}
+            <span class="staff-position">{position}</span>
+          {/each}
+        </div>
+      {/if}
 
       <div id="user-info-area">
         <div class="profile-box">
@@ -207,18 +219,35 @@
               {/if}
             </dd>
 
-            {#if data.user.accountType}
+            {#if data.user.accountType || data.user.isPro}
               <dt>Account type:</dt>
               <dd>
-                {data.user.accountType === "regular" ? "free" : data.user.accountType}
+                {#if data.user.isPro}
+                  Pro
+                  <img
+                    src={PRO_BADGE_SRC}
+                    alt="Pro account"
+                    class="pro-badge-svg"
+                    width="28"
+                    height="12"
+                  />
+                {:else if data.user.accountType}
+                  {data.user.accountType === "regular" ? "free" : data.user.accountType}
+                {/if}
               </dd>
             {/if}
 
-            {#if data.user.karmaLevel}
+            {#if data.karmaEnabled && data.user.karmaLevel}
               <dt>Karma level:</dt>
               <dd>
                 {data.user.karmaLevel}
-                <img src={karmaImageSrc(data.user.userId)} alt="karma level" />
+                <img
+                  src={karmaImageSrc(data.user.karma, data.user.karmaLevel)}
+                  alt="karma level"
+                  class="karma-badge-svg"
+                  width="26"
+                  height="12"
+                />
                 <!-- eslint-disable-next-line svelte/no-navigation-without-resolve, svelte/no-target-blank -- live profile karma link is target="_blank" with no rel -->
                 (<a href={WIKIDOT_KARMA_DOC_URL} target="_blank">what is this?</a>)
               </dd>

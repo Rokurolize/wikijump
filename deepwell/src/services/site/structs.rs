@@ -261,5 +261,7 @@ pub struct UpdateSiteBody {
     pub custom_js_enabled: Maybe<bool>,
     pub custom_js: Maybe<Option<String>>,
     pub delete_fragments_with_parent: Maybe<bool>,
+    pub hide_individual_votes: Maybe<bool>,
+    pub karma_enabled: Maybe<bool>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

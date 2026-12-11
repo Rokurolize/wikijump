@@ -67,7 +67,6 @@ use crate::services::render::{
     WikidotSiteChangesFilter, WikidotSiteChangesModuleRequest,
     WikidotSiteChangesModuleResponse, WikidotSitemapOutput,
 };
-use crate::services::settings::PageRatingVisibility;
 use crate::services::{
     ForumAccessService, MutationAuthorization, PageLockService, SettingsService,
     SiteService, TextService,
@@ -167,6 +166,8 @@ struct PageWatchersInput {
 struct PageWhoRatedInput {
     site_id: i64,
     page_id: i64,
+    #[serde(default)]
+    official_capacity: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1239,7 +1240,11 @@ pub async fn page_who_rated(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<Vec<PageWhoRatedVote>> {
-    let PageWhoRatedInput { site_id, page_id } = parse!(params, Page);
+    let PageWhoRatedInput {
+        site_id,
+        page_id,
+        official_capacity,
+    } = parse!(params, Page);
     let make_error = || {
         Error::new(
             format!(
@@ -1257,13 +1262,14 @@ pub async fn page_who_rated(
     )
     .await
     .or_raise(make_error)?;
-    if settings.visibility == PageRatingVisibility::Anonymous {
-        return Err(Error::new(
-            "this category keeps individual page ratings anonymous",
-            ErrorType::PermissionDenied,
-        )
-        .into());
-    }
+    VoteService::ensure_can_view_individual_votes(
+        ctx,
+        page.site_id,
+        settings.visibility,
+        false,
+        official_capacity,
+    )
+    .await?;
 
     let votes = VoteService::get_current_page_votes(
         ctx,
