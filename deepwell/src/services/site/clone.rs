@@ -55,8 +55,9 @@ use crate::services::site::{CreateSite, SiteService};
 use crate::types::{AccessPolicy, Reference, RelationObjectType, RelationType};
 use ftml::layout::Layout;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::NotSet, ActiveValue::Set, ColumnTrait, Condition,
-    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
+    ActiveModelTrait, ActiveValue::NotSet, ActiveValue::Set, ActiveValue::Unchanged,
+    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+    TransactionTrait,
 };
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -146,6 +147,28 @@ impl CloneMaps {
     fn post_revision(&self, id: i64) -> Result<i64> {
         self.get(&self.post_revisions, id, "forum post revision")
     }
+}
+
+/// Builds the destination `site::ActiveModel` for a cloned site by copying all
+/// settings from `source` and overriding only destination identity, lifecycle
+/// timestamps, and clone-specific defaults.
+fn build_cloned_site_active_model(
+    source: site::Model,
+    dest: site::Model,
+    slug: String,
+    actor_user_id: i64,
+) -> site::ActiveModel {
+    let mut site = site::ActiveModel::from(source).reset_all();
+    site.site_id = Unchanged(dest.site_id);
+    site.created_at = Unchanged(dest.created_at);
+    site.updated_at = Unchanged(dest.updated_at);
+    site.deleted_at = Unchanged(dest.deleted_at);
+    site.watchers_imported_at = Unchanged(dest.watchers_imported_at);
+    site.access_policy = Set(AccessPolicy::Private);
+    site.slug = Set(slug);
+    site.preferred_domain = Set(None);
+    site.master_admin_user_id = Set(Some(actor_user_id));
+    site
 }
 
 #[derive(Debug)]
@@ -238,87 +261,8 @@ impl SiteCloneService {
             .await
             .or_raise(make_error)?
             .ok_or_raise(make_error)?;
-        let mut site: site::ActiveModel = dest.into();
-        site.access_policy = Set(AccessPolicy::Private);
-        site.from_wikidot = Set(source.from_wikidot);
-        site.slug = Set(slug.clone());
-        site.name = Set(source.name.clone());
-        site.tagline = Set(source.tagline.clone());
-        site.description = Set(source.description.clone());
-        site.locale = Set(source.locale);
-        site.default_page = Set(source.default_page);
-        site.top_bar_page = Set(source.top_bar_page);
-        site.side_bar_page = Set(source.side_bar_page);
-        site.preferred_domain = Set(None);
-        site.layout = Set(source.layout);
-        site.license = Set(source.license);
-        site.forum_max_nest_level = Set(source.forum_max_nest_level);
-        site.favicon_source = Set(source.favicon_source);
-        site.ios_icon_source = Set(source.ios_icon_source);
-        site.windows_tile_source = Set(source.windows_tile_source);
-        site.settings_revision = Set(source.settings_revision);
-        site.welcome_page = Set(source.welcome_page);
-        site.google_analytics_enabled = Set(source.google_analytics_enabled);
-        site.google_analytics_profile = Set(source.google_analytics_profile);
-        site.show_top_toolbar = Set(source.show_top_toolbar);
-        site.show_bottom_toolbar = Set(source.show_bottom_toolbar);
-        site.promote_on_other_sites = Set(source.promote_on_other_sites);
-        site.membership_by_application = Set(source.membership_by_application);
-        site.membership_by_password = Set(source.membership_by_password);
-        site.ban_search_enabled = Set(source.ban_search_enabled);
-        site.forum_enabled = Set(source.forum_enabled);
-        site.mailto_enabled = Set(source.mailto_enabled);
-        site.forum_signatures_enabled = Set(source.forum_signatures_enabled);
-        site.forum_allow_self_delete = Set(source.forum_allow_self_delete);
-        site.forum_necropost_threshold_days = Set(source.forum_necropost_threshold_days);
-        site.forum_necropost_block = Set(source.forum_necropost_block);
-        site.forum_collapsible_word_limit = Set(source.forum_collapsible_word_limit);
-        site.block_cross_site_includes = Set(source.block_cross_site_includes);
-        site.enable_legacy_includes = Set(source.enable_legacy_includes);
-        site.allow_ad_hoc_tags = Set(source.allow_ad_hoc_tags);
-        site.enable_section_editing = Set(source.enable_section_editing);
-        site.enable_append_editing = Set(source.enable_append_editing);
-        site.enable_data_forms = Set(source.enable_data_forms);
-        site.page_tags_help_copy = Set(source.page_tags_help_copy.clone());
-        site.initial_score = Set(source.initial_score);
-        site.require_deletion_message = Set(source.require_deletion_message);
-        site.restrict_new_category_creation = Set(source.restrict_new_category_creation);
-        site.exclude_deleted_user_votes = Set(source.exclude_deleted_user_votes);
-        site.exclude_banned_user_votes = Set(source.exclude_banned_user_votes);
-        site.exclude_departed_user_votes = Set(source.exclude_departed_user_votes);
-        site.nice_score_easter_egg = Set(source.nice_score_easter_egg);
-        site.custom_js_enabled = Set(source.custom_js_enabled);
-        site.custom_js = Set(source.custom_js);
-        site.delete_fragments_with_parent = Set(source.delete_fragments_with_parent);
-        site.hide_individual_votes = Set(source.hide_individual_votes);
-        site.karma_enabled = Set(source.karma_enabled);
-        site.max_image_file_size_bytes = Set(source.max_image_file_size_bytes);
-        site.max_image_width = Set(source.max_image_width);
-        site.max_image_height = Set(source.max_image_height);
-        site.forum_summary_wrap_length = Set(source.forum_summary_wrap_length);
-        site.forum_post_wrap_length = Set(source.forum_post_wrap_length);
-        site.hide_score_before_vote = Set(source.hide_score_before_vote);
-        site.self_vote_blocked_values = Set(source.self_vote_blocked_values);
-        site.editor_layout = Set(source.editor_layout);
-        site.deny_empty_pages = Set(source.deny_empty_pages);
-        site.drafts_enabled = Set(source.drafts_enabled);
-        site.draft_expiry_days = Set(source.draft_expiry_days);
-        site.draft_require_discard_confirm = Set(source.draft_require_discard_confirm);
-        site.membership_password_hash = Set(source.membership_password_hash);
-        site.membership_application_passcode =
-            Set(source.membership_application_passcode);
-        site.membership_application_decline_message =
-            Set(source.membership_application_decline_message);
-        site.membership_minimum_age = Set(source.membership_minimum_age);
-        site.membership_application_cooldown_days =
-            Set(source.membership_application_cooldown_days);
-        site.membership_application_instructions =
-            Set(source.membership_application_instructions);
-        site.membership_required_read_page = Set(source.membership_required_read_page);
-        site.master_admin_user_id = Set(Some(actor_user_id));
-        site.educational = Set(source.educational);
-        site.educational_organization = Set(source.educational_organization);
-        site.educational_purpose = Set(source.educational_purpose);
+        let site =
+            build_cloned_site_active_model(source, dest, slug.clone(), actor_user_id);
         site.update(txn).await.or_raise(make_error)?;
         ctx.invalidate_site_read_cache(site_id);
 
@@ -1156,5 +1100,262 @@ impl SiteCloneService {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::License;
+    use serde_json::json;
+    use time::OffsetDateTime;
+
+    fn sample_site(site_id: i64, slug: &str) -> site::Model {
+        let ts = OffsetDateTime::from_unix_timestamp(1_700_000_000 + site_id)
+            .expect("valid timestamp");
+        site::Model {
+            site_id,
+            created_at: ts,
+            updated_at: Some(ts),
+            deleted_at: None,
+            from_wikidot: false,
+            access_policy: AccessPolicy::Open,
+            slug: slug.to_string(),
+            name: format!("Site {site_id}"),
+            tagline: "Default tagline".to_string(),
+            description: "Default description".to_string(),
+            locale: "en".to_string(),
+            default_page: "start".to_string(),
+            top_bar_page: "nav:top".to_string(),
+            side_bar_page: "nav:side".to_string(),
+            preferred_domain: None,
+            layout: None,
+            license: License::CcBySa40,
+            forum_max_nest_level: 3,
+            favicon_source: None,
+            ios_icon_source: None,
+            windows_tile_source: None,
+            settings_revision: 1,
+            welcome_page: "system:welcome".to_string(),
+            google_analytics_enabled: false,
+            google_analytics_profile: None,
+            show_top_toolbar: true,
+            show_bottom_toolbar: true,
+            promote_on_other_sites: false,
+            membership_by_application: false,
+            membership_by_password: false,
+            ban_search_enabled: false,
+            forum_enabled: true,
+            mailto_enabled: false,
+            forum_signatures_enabled: true,
+            forum_allow_self_delete: false,
+            forum_necropost_threshold_days: None,
+            forum_necropost_block: false,
+            forum_collapsible_word_limit: None,
+            block_cross_site_includes: false,
+            enable_legacy_includes: true,
+            allow_ad_hoc_tags: true,
+            enable_section_editing: true,
+            enable_append_editing: false,
+            enable_data_forms: true,
+            page_tags_help_copy: None,
+            initial_score: 0,
+            require_deletion_message: false,
+            restrict_new_category_creation: false,
+            exclude_deleted_user_votes: false,
+            exclude_banned_user_votes: false,
+            exclude_departed_user_votes: false,
+            nice_score_easter_egg: false,
+            custom_js_enabled: false,
+            custom_js: None,
+            delete_fragments_with_parent: false,
+            hide_individual_votes: false,
+            karma_enabled: false,
+            max_image_file_size_bytes: None,
+            max_image_width: None,
+            max_image_height: None,
+            forum_summary_wrap_length: None,
+            forum_post_wrap_length: None,
+            hide_score_before_vote: false,
+            self_vote_blocked_values: vec![],
+            editor_layout: None,
+            deny_empty_pages: false,
+            drafts_enabled: true,
+            draft_expiry_days: None,
+            draft_require_discard_confirm: false,
+            membership_password_hash: None,
+            membership_application_passcode: None,
+            membership_application_decline_message: None,
+            membership_minimum_age: None,
+            membership_application_cooldown_days: None,
+            membership_application_instructions: None,
+            membership_required_read_page: None,
+            master_admin_user_id: Some(1),
+            educational: false,
+            educational_organization: None,
+            educational_purpose: None,
+            watchers_imported_at: None,
+        }
+    }
+
+    #[test]
+    fn build_cloned_site_active_model_preserves_source_settings() {
+        let mut source = sample_site(10, "source-wiki");
+        source.from_wikidot = true;
+        source.name = "Source Wiki".to_string();
+        source.tagline = "Custom tagline".to_string();
+        source.description = "Custom description".to_string();
+        source.locale = "ja".to_string();
+        source.default_page = "main".to_string();
+        source.top_bar_page = "nav:custom-top".to_string();
+        source.side_bar_page = "nav:custom-side".to_string();
+        source.layout = Some("wikidot".to_string());
+        source.license = License::CcBy40;
+        source.forum_max_nest_level = 6;
+        source.favicon_source = Some("favicon.ico".to_string());
+        source.ios_icon_source = Some("ios.png".to_string());
+        source.windows_tile_source = Some("tile.png".to_string());
+        source.settings_revision = 42;
+        source.welcome_page = "welcome-home".to_string();
+        source.google_analytics_enabled = true;
+        source.google_analytics_profile = Some("G-TEST123".to_string());
+        source.show_top_toolbar = false;
+        source.show_bottom_toolbar = false;
+        source.promote_on_other_sites = true;
+        source.membership_by_application = true;
+        source.membership_by_password = true;
+        source.ban_search_enabled = true;
+        source.forum_enabled = false;
+        source.mailto_enabled = true;
+        source.forum_signatures_enabled = false;
+        source.forum_allow_self_delete = true;
+        source.forum_necropost_threshold_days = Some(90);
+        source.forum_necropost_block = true;
+        source.forum_collapsible_word_limit = Some(250);
+        source.block_cross_site_includes = true;
+        source.enable_legacy_includes = false;
+        source.allow_ad_hoc_tags = false;
+        source.enable_section_editing = false;
+        source.enable_append_editing = true;
+        source.enable_data_forms = false;
+        source.page_tags_help_copy = Some("Use canonical tags".to_string());
+        source.initial_score = 5;
+        source.require_deletion_message = true;
+        source.restrict_new_category_creation = true;
+        source.exclude_deleted_user_votes = true;
+        source.exclude_banned_user_votes = true;
+        source.exclude_departed_user_votes = true;
+        source.nice_score_easter_egg = true;
+        source.custom_js_enabled = true;
+        source.custom_js = Some("console.log('hi');".to_string());
+        source.delete_fragments_with_parent = true;
+        source.hide_individual_votes = true;
+        source.karma_enabled = true;
+        source.max_image_file_size_bytes = Some(4_194_304);
+        source.max_image_width = Some(1920);
+        source.max_image_height = Some(1080);
+        source.forum_summary_wrap_length = Some(120);
+        source.forum_post_wrap_length = Some(80);
+        source.hide_score_before_vote = true;
+        source.self_vote_blocked_values = vec![-1, 1];
+        source.editor_layout = Some(json!({ "toolbar": "compact" }));
+        source.deny_empty_pages = true;
+        source.drafts_enabled = false;
+        source.draft_expiry_days = Some(14);
+        source.draft_require_discard_confirm = true;
+        source.membership_password_hash = Some("hash123".to_string());
+        source.membership_application_passcode = Some("pass123".to_string());
+        source.membership_application_decline_message = Some("No thanks".to_string());
+        source.membership_minimum_age = Some(18);
+        source.membership_application_cooldown_days = Some(30);
+        source.membership_application_instructions = Some("Read the rules".to_string());
+        source.membership_required_read_page = Some("guide-for-newbies".to_string());
+        source.educational = true;
+        source.educational_organization = Some("Example University".to_string());
+        source.educational_purpose = Some("Research".to_string());
+
+        let dest = sample_site(99, "cloned-wiki");
+        let active = build_cloned_site_active_model(
+            source.clone(),
+            dest.clone(),
+            "cloned-wiki".to_string(),
+            777,
+        );
+
+        assert_eq!(active.from_wikidot, Set(true));
+        assert_eq!(active.name, Set("Source Wiki".to_string()));
+        assert_eq!(active.tagline, Set("Custom tagline".to_string()));
+        assert_eq!(active.description, Set("Custom description".to_string()));
+        assert_eq!(active.locale, Set("ja".to_string()));
+        assert_eq!(active.default_page, Set("main".to_string()));
+        assert_eq!(active.layout, Set(Some("wikidot".to_string())));
+        assert_eq!(active.license, Set(License::CcBy40));
+        assert_eq!(active.forum_max_nest_level, Set(6));
+        assert_eq!(active.settings_revision, Set(42));
+        assert_eq!(active.google_analytics_enabled, Set(true));
+        assert_eq!(
+            active.google_analytics_profile,
+            Set(Some("G-TEST123".to_string()))
+        );
+        assert_eq!(active.forum_necropost_threshold_days, Set(Some(90)));
+        assert_eq!(
+            active.page_tags_help_copy,
+            Set(Some("Use canonical tags".to_string()))
+        );
+        assert_eq!(active.initial_score, Set(5));
+        assert_eq!(active.custom_js_enabled, Set(true));
+        assert_eq!(
+            active.custom_js,
+            Set(Some("console.log('hi');".to_string()))
+        );
+        assert_eq!(active.max_image_file_size_bytes, Set(Some(4_194_304)));
+        assert_eq!(active.self_vote_blocked_values, Set(vec![-1, 1]));
+        assert_eq!(
+            active.editor_layout,
+            Set(Some(json!({ "toolbar": "compact" })))
+        );
+        assert_eq!(active.draft_expiry_days, Set(Some(14)));
+        assert_eq!(active.membership_minimum_age, Set(Some(18)));
+        assert_eq!(active.educational, Set(true));
+        assert_eq!(
+            active.educational_organization,
+            Set(Some("Example University".to_string()))
+        );
+        assert_eq!(
+            active.educational_purpose,
+            Set(Some("Research".to_string()))
+        );
+    }
+
+    #[test]
+    fn build_cloned_site_active_model_overrides_identity_and_clone_defaults() {
+        let mut source = sample_site(10, "source-wiki");
+        source.access_policy = AccessPolicy::Open;
+        source.preferred_domain = Some("source.example.org".to_string());
+        source.master_admin_user_id = Some(42);
+        source.watchers_imported_at = Some(
+            OffsetDateTime::from_unix_timestamp(1_700_000_500).expect("valid timestamp"),
+        );
+
+        let dest = sample_site(99, "cloned-wiki");
+        let active = build_cloned_site_active_model(
+            source,
+            dest.clone(),
+            "cloned-wiki".to_string(),
+            777,
+        );
+
+        assert_eq!(active.site_id, Unchanged(99));
+        assert_eq!(active.created_at, Unchanged(dest.created_at));
+        assert_eq!(active.updated_at, Unchanged(dest.updated_at));
+        assert_eq!(active.deleted_at, Unchanged(dest.deleted_at));
+        assert_eq!(
+            active.watchers_imported_at,
+            Unchanged(dest.watchers_imported_at)
+        );
+        assert_eq!(active.access_policy, Set(AccessPolicy::Private));
+        assert_eq!(active.slug, Set("cloned-wiki".to_string()));
+        assert_eq!(active.preferred_domain, Set(None));
+        assert_eq!(active.master_admin_user_id, Set(Some(777)));
     }
 }
