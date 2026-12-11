@@ -1273,6 +1273,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "deepwell-ftml-wasm"
+version = "2026.10.27"
+dependencies = [
+ "ftml",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "deepwell-relation-impl-derive"
 version = "1.1.0"
 dependencies = [

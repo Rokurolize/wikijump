@@ -1,0 +1,20 @@
+[package]
+name = "deepwell-ftml-wasm"
+description = "Isolated WebAssembly bindings subcrate for FTML rendering and parsing"
+license = "AGPL-3.0-or-later"
+version = "2026.10.27"
+edition = "2024"
+rust-version = "1.95.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ftml = { git = "https://github.com/Rokurolize/ftml", rev = "e172c96d292b923d7d2b2d512d9e55d62265bc41", version = "1.42.1" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "deny"

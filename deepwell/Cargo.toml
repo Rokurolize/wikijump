@@ -14,7 +14,7 @@ edition = "2024"
 rust-version = "1.95.0"
 
 [workspace]
-members = [".", "shell", "relation-impl-derive"]
+members = [".", "shell", "relation-impl-derive", "ftml-wasm"]
 
 [features]
 default = []

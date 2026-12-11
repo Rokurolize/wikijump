@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+mapfile -t STAGED_FILES < <(
+  git diff --cached --name-only --diff-filter=ACMR -- \
+    'framerail/*.js' 'framerail/*.mjs' 'framerail/*.cjs' \
+    'framerail/*.ts' 'framerail/*.tsx' 'framerail/*.svelte' \
+    'framerail/*.css' 'framerail/*.scss' 'framerail/*.json'
+)
+
+if [[ ${#STAGED_FILES[@]} -eq 0 ]]; then
+  exit 0
+fi
+
+REL_FILES=()
+for file in "${STAGED_FILES[@]}"; do
+  REL_FILES+=("${file#framerail/}")
+done
+
+pnpm --dir "${ROOT}/framerail" exec prettier --check "${REL_FILES[@]}"
