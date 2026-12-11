@@ -1,6 +1,9 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
-  import { parseCompatibilityNewMessagePrefill } from "$lib/wikidot/private-message-destination.js"
+  import {
+    parseCompatibilityNewMessagePrefill,
+    parseCompatibilityNewMessageTarget
+  } from "$lib/wikidot/private-message-destination.js"
   import ComposeForm from "../../../(native)/[x+2d]/messages/ComposeForm.svelte"
   import { onMount } from "svelte"
 
@@ -21,11 +24,17 @@
     )
     subject = prefill.subject
     wikitext = prefill.body
-    if (prefill.recipientId === null) return
+    const target = parseCompatibilityNewMessageTarget(window.location.hash)
+    if (target === null) return
+
+    const query =
+      target.kind === "userId"
+        ? `userId=${target.userId}`
+        : `username=${encodeURIComponent(target.username)}`
 
     try {
       const response = await fetch(
-        `${resolve("-/messages/compose/recipient")}?userId=${prefill.recipientId}`,
+        `${resolve("-/messages/compose/recipient")}?${query}`,
         { headers: { accept: "application/json" } }
       )
       if (!response.ok) throw new Error("Recipient lookup failed")

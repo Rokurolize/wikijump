@@ -84,6 +84,39 @@ impl UserInfoSnapshot {
             index_user_info(&mut users_by_name, &mut collisions, info);
         }
 
+        let unresolved_slugs: BTreeSet<String> = slugs
+            .iter()
+            .filter(|slug| {
+                !users_by_name.contains_key(*slug) && !collisions.contains(*slug)
+            })
+            .cloned()
+            .collect();
+        if !unresolved_slugs.is_empty() {
+            let historical = crate::services::user::UsernameHistoryService::resolve_historical_slugs_to_active_users(
+                ctx,
+                &unresolved_slugs,
+            )
+            .await?;
+            let avatar_timestamp = now().unix_timestamp();
+            for (old_slug, active_user) in historical {
+                let info = UserInfo {
+                    user_id: active_user.user_id,
+                    user_name: std::borrow::Cow::Owned(active_user.name),
+                    user_slug: std::borrow::Cow::Owned(active_user.slug.clone()),
+                    user_karma: ftml::data::KarmaLevel::Zero,
+                    user_avatar_data: std::borrow::Cow::Owned(wikidot_avatar_url(
+                        active_user.user_id,
+                        avatar_timestamp,
+                    )),
+                    user_profile_url: std::borrow::Cow::Owned(format!(
+                        "{WIKIDOT_USER_INFO_URL}{}",
+                        active_user.slug
+                    )),
+                };
+                users_by_name.entry(old_slug).or_insert(info);
+            }
+        }
+
         Ok(Self { users_by_name })
     }
 }

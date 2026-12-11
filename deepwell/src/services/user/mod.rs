@@ -21,6 +21,7 @@
 mod locale;
 mod service;
 mod structs;
+mod username_history;
 mod wikidot_claim;
 
 pub use self::service::UserService;
@@ -29,6 +30,10 @@ pub use self::structs::{
     ActivateUserFromWikidot, AdminResetPasswordOutcome, CreateUser, CreateUserOutput,
     DeleteUser, GetUser, GetUserOutput, MessageEmailForwarding, PasswordChangeOutcome,
     UpdateUser, UpdateUserBody, User, UserOutput, UserStub, WikijumpUserOutput,
+};
+pub use self::username_history::{
+    UsernameChangeRecord, UsernameHistoryService, UsernameResolution,
+    classify_user_for_slug, normalize_username_lookup,
 };
 pub use self::wikidot_claim::{
     IssuedWikidotClaimToken, RedeemedWikidotClaim, WikidotClaimService,

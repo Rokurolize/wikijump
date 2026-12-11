@@ -71,6 +71,7 @@ pub mod all {
     pub use super::moderation_review::*;
     pub use super::normalize::*;
     pub use super::notification::*;
+    pub use super::oauth2::*;
     pub use super::openapi::*;
     pub use super::page::*;
     pub use super::page_attribution::*;
@@ -90,6 +91,7 @@ pub mod all {
     pub use super::report::*;
     pub use super::role::*;
     pub use super::routing::*;
+    pub use super::saml::*;
     pub use super::search::*;
     pub use super::site::*;
     pub use super::site_ban::*;
@@ -110,6 +112,7 @@ pub mod all {
     pub use super::vandalism::*;
     pub use super::view::*;
     pub use super::vote::*;
+    pub use super::wikidot_bridge::*;
     pub use super::wikigrep::*;
 }
 
@@ -148,6 +151,7 @@ pub mod mirror_scope;
 pub mod moderation_review;
 pub mod normalize;
 pub mod notification;
+pub mod oauth2;
 pub mod openapi;
 pub mod page;
 pub mod page_attribution;
@@ -166,6 +170,7 @@ pub mod read_later;
 pub mod registration_challenge;
 pub mod role;
 pub mod routing;
+pub mod saml;
 pub mod search;
 pub mod site;
 pub mod site_ban;
@@ -186,6 +191,7 @@ pub mod user_contact;
 pub mod vandalism;
 pub mod view;
 pub mod vote;
+pub mod wikidot_bridge;
 pub mod wikigrep;
 
 pub mod report;

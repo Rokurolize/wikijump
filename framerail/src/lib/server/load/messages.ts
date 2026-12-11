@@ -360,6 +360,64 @@ export async function resolvePrivateMessageRecipientById(
   return user
 }
 
+export async function resolvePrivateMessageRecipientByUsername(
+  username: string,
+  locals: App.Locals
+) {
+  const trimmed = username.trim()
+  if (!trimmed || trimmed.length > 128) return null
+
+  const normalizedName = trimmed
+    .normalize("NFKC")
+    .toLowerCase()
+    .replaceAll(":", "-")
+    .replace(/[\s_]+/gu, "-")
+    .replace(/[^\p{Letter}\p{Number}-]+/gu, "")
+    .replace(/-+/gu, "-")
+    .replace(/^-|-$/gu, "")
+
+  const context = getRequestContext(locals)
+  const user =
+    (await userGet(trimmed, context)) ??
+    (normalizedName && normalizedName !== trimmed
+      ? await userGet(normalizedName, context)
+      : null)
+  if (!user || unavailablePrivateMessageRecipient(user)) return null
+  return user
+}
+
+export async function loadComposeMessageByUsername(
+  parent: MessageParent,
+  locals: App.Locals,
+  username: string
+) {
+  const base = await loadPrivateMessageBase(parent, locals)
+  const recipientUser = await resolvePrivateMessageRecipientByUsername(username, locals)
+  const recipientName = recipientUser?.slug ?? recipientUser?.name ?? null
+
+  if (!recipientUser || !recipientName) {
+    return {
+      ...base.parentData,
+      internationalization: base.internationalization,
+      compose: null,
+      missingRecipient: username
+    }
+  }
+
+  return {
+    ...base.parentData,
+    internationalization: base.internationalization,
+    compose: {
+      recipient: recipientName,
+      subject: "",
+      wikitext: "",
+      replyTo: null,
+      composeKey: randomUUID()
+    },
+    missingRecipient: null
+  }
+}
+
 async function resolveRecipients(recipientsText: string, locals: App.Locals) {
   const names = recipientsText
     .split(/[\n,]+/)

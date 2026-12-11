@@ -27,7 +27,7 @@ pub use self::structs::{
     CreateMessageDraft, DeleteMessageDraft, GetMessageNotifications, GetUserMessage,
     GetUserMessageDraft, ListUserMessages, MessageDraftListView, MessageDraftView,
     MessageListView, MessageNotificationItem, MessageNotificationSummary, MessageView,
-    SendMessageDraft, SendMessageOutput, UpdateMessageDraft,
+    ResolvedMessageRecipient, SendMessageDraft, SendMessageOutput, UpdateMessageDraft,
 };
 pub use self::warrant::{
     CreateMessageWarrant, ExecuteMessageWarrant, ExecuteMessageWarrantOutput,

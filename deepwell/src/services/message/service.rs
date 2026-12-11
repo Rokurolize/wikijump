@@ -1838,6 +1838,45 @@ impl MessageService {
 
         Ok(output)
     }
+
+    /// Resolves a private message recipient by current username/slug or
+    /// historical username alias, rejecting deleted or Wikidot sentinel users.
+    pub async fn resolve_recipient_by_username(
+        ctx: &ServiceContext<'_>,
+        username: &str,
+    ) -> Result<Option<super::structs::ResolvedMessageRecipient>> {
+        const WIKIDOT_SENTINEL_USER_IDS: [i64; 2] = [2_147_483_647, 2_147_483_646];
+        let resolution = crate::services::user::UsernameHistoryService::resolve_username(
+            ctx, username,
+        )
+        .await?;
+        let resolved = match resolution {
+            crate::services::user::UsernameResolution::Current {
+                user_id,
+                name,
+                slug,
+            } => Some(super::structs::ResolvedMessageRecipient {
+                user_id,
+                name,
+                slug,
+                resolved_via_previous_name: false,
+            }),
+            crate::services::user::UsernameResolution::Renamed {
+                user_id,
+                current_name,
+                current_slug,
+                ..
+            } => Some(super::structs::ResolvedMessageRecipient {
+                user_id,
+                name: current_name,
+                slug: current_slug,
+                resolved_via_previous_name: true,
+            }),
+            crate::services::user::UsernameResolution::Deleted { .. }
+            | crate::services::user::UsernameResolution::NotFound { .. } => None,
+        };
+        Ok(resolved.filter(|r| !WIKIDOT_SENTINEL_USER_IDS.contains(&r.user_id)))
+    }
 }
 
 #[derive(Debug, Copy, Clone)]

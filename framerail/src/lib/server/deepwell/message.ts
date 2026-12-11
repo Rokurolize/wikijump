@@ -234,3 +234,17 @@ export async function messageDraftDelete(
 ): Promise<void> {
   return client.request("message_draft_delete", { message_draft_id: draftId }, context)
 }
+
+export interface ResolvedMessageRecipient {
+  user_id: number
+  name: string
+  slug: string
+  resolved_via_previous_name: boolean
+}
+
+export async function messageRecipientResolve(
+  username: string,
+  context: RequestContext
+): Promise<ResolvedMessageRecipient | null> {
+  return client.request("message_recipient_resolve", { username }, context)
+}

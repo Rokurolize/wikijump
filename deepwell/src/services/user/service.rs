@@ -1825,6 +1825,20 @@ impl UserService {
         if new_slug == user.slug {
             debug!("User slug is the same, rename is free");
 
+            if new_name != user.name {
+                super::UsernameHistoryService::record_change(
+                    ctx,
+                    user.user_id,
+                    &user.name,
+                    old_slug,
+                    &new_name,
+                    &new_slug,
+                    user.user_id,
+                )
+                .await
+                .or_raise(make_error)?;
+            }
+
             model.name = Set(new_name);
             return Ok(filter_flags);
         }
@@ -1876,8 +1890,21 @@ impl UserService {
                 .await
                 .or_raise(make_error)?;
 
+            super::UsernameHistoryService::record_change(
+                ctx,
+                user.user_id,
+                &user.name,
+                old_slug,
+                &new_name,
+                &new_slug,
+                user.user_id,
+            )
+            .await
+            .or_raise(make_error)?;
+
             model.name = Set(new_name);
             model.slug = Set(new_slug);
+            model.last_renamed_at = Set(Some(now()));
 
             return Ok(filter_flags);
         }
@@ -1943,6 +1970,19 @@ impl UserService {
         model.last_renamed_at = Set(Some(current_time));
         model.name = Set(new_name.clone());
         model.slug = Set(new_slug.clone());
+        model.last_renamed_at = Set(Some(now()));
+
+        super::UsernameHistoryService::record_change(
+            ctx,
+            user.user_id,
+            &user.name,
+            old_slug,
+            &new_name,
+            &new_slug,
+            user.user_id,
+        )
+        .await
+        .or_raise(make_error)?;
 
         AliasService::create_for_pending_target_rename(
             ctx,
