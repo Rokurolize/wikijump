@@ -240,6 +240,7 @@ impl VoteContentionFixture {
                     wikitext: RATE_SOURCE.to_owned(),
                     title: String::from("Vote contention rate page"),
                     alt_title: None,
+                    secondary_title: None,
                     tags: Vec::new(),
                     slug: page_slug.clone(),
                     layout: None,
@@ -248,6 +249,7 @@ impl VoteContentionFixture {
                     ),
                     user_id: actor.user_id,
                     bypass_filter: true,
+                    confirm_redirect: false,
                     ip_address: TEST_IP,
                 },
             )
