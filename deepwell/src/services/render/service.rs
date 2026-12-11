@@ -101,6 +101,9 @@ use super::ftml_render::{
 };
 use super::ftml_user_info::UserInfoSnapshot;
 use super::generator::COMPILED_GENERATOR;
+use super::ifcontext::{
+    RenderContextKind, resolve_ifcontext_blocks, wikitext_has_executable_ifcontext,
+};
 use super::iflocked::{resolve_iflocked_blocks, wikitext_has_executable_iflocked};
 use super::iftags::{
     drop_cross_closed_mox_collapsible, enclosed_iftags_ranges,
@@ -1745,6 +1748,9 @@ impl RenderService {
                     &mut wikidot_compat_text,
                 );
             }
+            if wikitext_has_executable_ifcontext(&wikitext) {
+                resolve_ifcontext_blocks(&mut wikitext, RenderContextKind::Page);
+            }
             if wikitext_has_components(&wikitext) {
                 let external_targets = collect_external_component_targets(&wikitext);
                 let mut loaded_components = BTreeMap::new();
@@ -1765,7 +1771,14 @@ impl RenderService {
                             .await
                             && let Some(Some((_, source))) = batch.get(&page.page_id)
                         {
-                            loaded_components.insert(slug, source.clone());
+                            let mut resolved = source.clone();
+                            if wikitext_has_executable_ifcontext(&resolved) {
+                                resolve_ifcontext_blocks(
+                                    &mut resolved,
+                                    RenderContextKind::Component,
+                                );
+                            }
+                            loaded_components.insert(slug, resolved);
                         }
                     }
                 }

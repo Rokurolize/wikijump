@@ -733,6 +733,11 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("wikidot_search_site", wikidot_search_site);
     register!("autocomplete_query", autocomplete_query);
     register!("page_component_usage", page_component_usage);
+    register!("ftml_standard_css", ftml_standard_css_endpoint);
+    register!("ftml_parse_warnings", ftml_parse_warnings);
+    register!("ftml_render_whitespace", ftml_render_whitespace);
+    register!("ftml_json_schema", ftml_json_schema_endpoint);
+    register!("ftml_render_markdown", ftml_render_markdown);
     register!("search_forum_posts", search_forum_posts);
     register!(
         "wikidot_categories_page_list_module",

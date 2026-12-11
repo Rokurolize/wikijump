@@ -41,10 +41,14 @@ mod forum_mini;
 mod forum_modules;
 mod forum_read_routes;
 mod forum_visibility;
+pub mod ftml_containers;
+pub mod ftml_css;
 mod ftml_render;
+pub mod ftml_schema;
 mod ftml_user_info;
 mod generator;
 mod html_text;
+pub mod ifcontext;
 mod iflocked;
 mod iftags;
 mod include_attachment_owners;
@@ -60,6 +64,7 @@ mod list_revisions;
 mod list_threads;
 mod literal_regions;
 mod mail_form_module;
+pub mod markdown_renderer;
 mod membership_actions;
 mod metacomponent;
 mod module_arguments;
@@ -74,6 +79,7 @@ mod page_preview;
 mod page_tree;
 mod pages;
 mod pages_by_tag;
+pub mod parse_warnings;
 pub mod parser_settings;
 mod percent_encoding;
 mod preview_module;
@@ -100,6 +106,7 @@ mod unified_conditionals;
 mod url_arguments;
 mod url_data;
 mod user_directory;
+pub mod whitespace_renderer;
 mod wikidot_hosts;
 mod wikidot_user_resources;
 
@@ -127,8 +134,24 @@ pub use self::forum_read_routes::{
     WikidotForumFeedItem, WikidotForumFeedKind, WikidotForumFeedOutput,
     WikidotForumFeedScope, WikidotForumModuleRequest, WikidotForumModuleResponse,
 };
+pub use self::ftml_containers::{
+    HiddenContainerTag, normalize_hidden_invisible_html,
+    recommended_hidden_container_tag, render_fallback_span,
+    wrap_fallback_output_for_wikijump,
+};
+pub use self::ftml_css::{
+    FTML_STANDARD_CLASSES, FTML_STANDARD_CSS, ftml_standard_css, is_standard_ftml_class,
+};
+pub use self::ftml_schema::{
+    FTML_JSON_SCHEMA_DIALECT, FTML_JSON_SCHEMA_ID, ftml_json_schema,
+    ftml_json_schema_string,
+};
 pub use self::generator::DEEPWELL_RENDERER_EPOCH;
 pub(crate) use self::generator::compiled_generator_is_current;
+pub use self::ifcontext::{
+    RenderContextKind, ifcontext_conditions_match, resolve_ifcontext_blocks,
+    wikitext_has_executable_ifcontext,
+};
 pub use self::include_mode::IncludeMode;
 pub use self::legacy_actions::{
     LegacyActionDescriptor, LegacyActionRegistry, LegacyBrowserAction,
@@ -138,9 +161,18 @@ pub(crate) use self::mail_form_module::find_mail_form_definition;
 pub(crate) use self::mail_form_module::{
     MailFormDefinition, mail_form_error_message, validate_mail_form_submission,
 };
+pub use self::markdown_renderer::{
+    MarkdownFlavor, MarkdownRenderOptions, MarkdownRenderer, render_tree_to_markdown,
+    render_wikitext_to_markdown,
+};
 pub use self::membership_actions::{MembershipActionKind, MembershipActionRegistry};
 pub(crate) use self::overrides_module::extract_metadata_override_modules;
 pub use self::page_context::PageContextSnapshot;
+pub use self::parse_warnings::{
+    ParseWarning, ParseWarningKind, ParseWarningSeverity, WarningRange,
+    collect_parse_warnings, convert_parse_errors_to_warnings,
+    detect_unused_block_arguments, expand_warning_span,
+};
 pub use self::parser_settings::ParserBridgeSettings;
 pub(crate) use self::preview_module::extract_preview_module_metadata;
 pub use self::rate_actions::{
@@ -191,6 +223,7 @@ pub use self::url_arguments::{
     wikitext_requires_runtime_render,
 };
 pub use self::user_directory::WikidotMembersListModuleResponse;
+pub use self::whitespace_renderer::{WhitespaceRenderer, render_whitespace};
 
 pub fn decode_compiled_styles(input: &str) -> serde_json::Result<Vec<String>> {
     compiled_styles::decode(input).map(|compiled| compiled.styles)

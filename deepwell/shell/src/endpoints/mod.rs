@@ -54,6 +54,7 @@ pub mod all {
     pub use super::forum::*;
     pub use super::forum_lock::*;
     pub use super::forum_post::*;
+    pub use super::ftml::*;
     pub use super::gdpr::*;
     pub use super::health::*;
     pub use super::import::*;
@@ -124,6 +125,7 @@ pub mod filter;
 pub mod forum;
 pub mod forum_lock;
 pub mod forum_post;
+pub mod ftml;
 pub mod gdpr;
 pub mod health;
 pub mod import;

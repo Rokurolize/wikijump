@@ -1,0 +1,374 @@
+/*
+ * ftml-standard.css
+ *
+ * Standard FTML stylesheet defining all `wj-*` namespaced classes emitted by
+ * FTML under `Layout::Wikijump` and exposed through Deepwell's API.
+ * Copyright (C) 2019-2026 Wikijump Team (AGPL-3.0-or-later)
+ */
+
+:root {
+  --wj-error-color: #b91c1c;
+  --wj-error-bg: #fef2f2;
+  --wj-error-border: #fca5a5;
+  --wj-fallback-color: #9a3412;
+  --wj-fallback-bg: #fff7ed;
+  --wj-fallback-border: #fdba74;
+  --wj-note-bg: #f8fafc;
+  --wj-note-border: #cbd5e1;
+  --wj-missing-link-color: #b91c1c;
+  --wj-tooltip-bg: #1e293b;
+  --wj-tooltip-color: #f8fafc;
+  --wj-table-border: #cbd5e1;
+}
+
+.wj-hidden {
+  display: none;
+}
+
+.wj-invisible {
+  visibility: hidden;
+}
+
+.wj-fallback {
+  color: var(--wj-fallback-color);
+  background-color: var(--wj-fallback-bg);
+  border-bottom: 1px dashed var(--wj-fallback-border);
+  border-radius: 2px;
+  padding: 0 0.15em;
+}
+
+.wj-monospace {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.wj-raw {
+  white-space: pre-wrap;
+}
+
+.wj-note {
+  background-color: var(--wj-note-bg);
+  border: 1px solid var(--wj-note-border);
+  border-radius: 4px;
+  padding: 0.75rem 1rem;
+  margin: 0.75rem 0;
+}
+
+.wj-align-left {
+  text-align: left;
+}
+
+.wj-align-right {
+  text-align: right;
+}
+
+.wj-align-center {
+  text-align: center;
+}
+
+.wj-align-justify {
+  text-align: justify;
+}
+
+.wj-float-left {
+  float: left;
+  margin-right: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.wj-float-right {
+  float: right;
+  margin-left: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.wj-float-center {
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
+
+.wj-float-justify {
+  text-align: justify;
+}
+
+.wj-clear-float {
+  display: block;
+}
+
+.wj-clear-float-left {
+  clear: left;
+}
+
+.wj-clear-float-right {
+  clear: right;
+}
+
+.wj-clear-float-both {
+  clear: both;
+}
+
+.wj-anchor,
+.wj-link {
+  text-decoration: underline;
+}
+
+.wj-anchor-target {
+  scroll-margin-top: 2rem;
+}
+
+.wj-link-internal {
+  text-decoration-style: solid;
+}
+
+.wj-link-external {
+  text-decoration-style: solid;
+}
+
+.wj-link-anchor {
+  text-decoration-style: dotted;
+}
+
+.wj-link-interwiki {
+  text-decoration-style: dashed;
+}
+
+.wj-link-missing {
+  color: var(--wj-missing-link-color);
+}
+
+.wj-error,
+.wj-error-block,
+.wj-error-inline {
+  color: var(--wj-error-color);
+  background-color: var(--wj-error-bg);
+  border: 1px solid var(--wj-error-border);
+  border-radius: 4px;
+}
+
+.wj-error-block {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.wj-error-inline {
+  display: inline;
+  padding: 0.05rem 0.3rem;
+}
+
+.wj-collapsible {
+  margin: 0.5rem 0;
+}
+
+.wj-collapsible-button {
+  cursor: pointer;
+}
+
+.wj-collapsible-button-top {
+  margin-bottom: 0.25rem;
+}
+
+.wj-collapsible-button-bottom {
+  margin-top: 0.25rem;
+}
+
+.wj-collapsible-show-text,
+.wj-collapsible-hide-text {
+  display: inline;
+}
+
+.wj-collapsible-content {
+  padding-top: 0.25rem;
+}
+
+.wj-tabs {
+  margin: 0.75rem 0;
+}
+
+.wj-tabs-content {
+  padding: 0.5rem 0;
+}
+
+.wj-table {
+  border-collapse: collapse;
+  max-width: 100%;
+}
+
+.wj-table-simple th,
+.wj-table-simple td,
+.wj-table-advanced th,
+.wj-table-advanced td {
+  border: 1px solid var(--wj-table-border);
+  padding: 0.35rem 0.6rem;
+}
+
+.wj-title {
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+}
+
+.wj-footnote-ref,
+.wj-bibliography-ref,
+.wj-equation-ref {
+  position: relative;
+  display: inline;
+}
+
+.wj-footnote-ref-marker,
+.wj-bibliography-ref-marker,
+.wj-equation-ref-marker {
+  cursor: pointer;
+}
+
+.wj-footnote-ref-tooltip,
+.wj-bibliography-ref-tooltip,
+.wj-equation-ref-tooltip {
+  background-color: var(--wj-tooltip-bg);
+  color: var(--wj-tooltip-color);
+  border-radius: 4px;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.875em;
+}
+
+.wj-footnote-ref-tooltip-label,
+.wj-bibliography-ref-tooltip-label {
+  font-weight: 600;
+}
+
+.wj-footnote-ref-contents,
+.wj-bibliography-ref-contents {
+  display: inline;
+}
+
+.wj-footnote-list,
+.wj-bibliography {
+  margin: 1rem 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--wj-table-border);
+}
+
+.wj-footnote-list-item,
+.wj-bibliography-item {
+  margin: 0.25rem 0;
+}
+
+.wj-footnote-list-item-marker,
+.wj-bibliography-item-marker {
+  font-weight: 600;
+  margin-right: 0.25rem;
+}
+
+.wj-footnote-sep,
+.wj-bibliography-sep {
+  margin-right: 0.25rem;
+}
+
+.wj-footnote-list-item-contents {
+  display: inline;
+}
+
+.wj-bibliography-title {
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+}
+
+.wj-math {
+  max-width: 100%;
+}
+
+.wj-math-block {
+  display: block;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+  text-align: center;
+}
+
+.wj-math-inline {
+  display: inline;
+}
+
+.wj-math-source {
+  display: none;
+}
+
+.wj-math-ml {
+  display: inline-block;
+}
+
+.wj-equation-number {
+  float: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.wj-equation-paren,
+.wj-equation-paren-open,
+.wj-equation-paren-close {
+  user-select: none;
+}
+
+.wj-image-container {
+  max-width: 100%;
+  margin: 0.5rem 0;
+}
+
+.wj-image {
+  max-width: 100%;
+  height: auto;
+}
+
+.wj-audio,
+.wj-video {
+  max-width: 100%;
+}
+
+.wj-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.wj-embed,
+.wj-embed-video {
+  max-width: 100%;
+  margin: 0.75rem 0;
+}
+
+.wj-social {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.wj-standalone-button {
+  display: inline-block;
+  cursor: pointer;
+}
+
+.wj-date {
+  white-space: nowrap;
+}
+
+.wj-date-hover {
+  text-decoration: underline dotted;
+  cursor: help;
+}
+
+.wj-sprite {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+  fill: currentColor;
+}
+
+.wj-user-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.wj-user-info-name {
+  font-weight: 500;
+}
