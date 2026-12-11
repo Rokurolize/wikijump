@@ -12,6 +12,7 @@ import {promisify} from "node:util";
 import {runCliIfMain} from "../src/cli-entry.mjs";
 import {deepwellBinaryInputIdentity} from "./deepwell-binary-inputs.mjs";
 export {
+  DEEPWELL_EMBEDDED_MISC_FILES,
   DEEPWELL_EMBEDDED_SEEDER_FILES,
   deepwellBinaryInputHash,
   deepwellBinaryInputIdentity,

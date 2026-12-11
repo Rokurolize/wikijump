@@ -21,7 +21,12 @@ export const DEEPWELL_EMBEDDED_SEEDER_FILES = Object.freeze([
   "deepwell/seeder/topbar.ftml",
 ]);
 
+export const DEEPWELL_EMBEDDED_MISC_FILES = Object.freeze([
+  "deepwell/misc/ftml-standard.css",
+]);
+
 const embeddedSeederFiles = new Set(DEEPWELL_EMBEDDED_SEEDER_FILES);
+const embeddedMiscFiles = new Set(DEEPWELL_EMBEDDED_MISC_FILES);
 const DEEPWELL_BINARY_NONINPUT_FILES = new Set([
   "deepwell/.clippy.toml",
   "deepwell/.editorconfig",
@@ -37,7 +42,6 @@ const DEEPWELL_BINARY_NONINPUT_PREFIXES = Object.freeze([
   "deepwell/.config/",
   "deepwell/importer/",
   "deepwell/migrations/",
-  "deepwell/misc/",
   "deepwell/scripts/",
   "deepwell/shell/tests/",
 ]);
@@ -60,6 +64,7 @@ export function deepwellBinaryInputPath(filePath) {
   if (DEEPWELL_BINARY_NONINPUT_FILES.has(filePath)) return false;
   if (DEEPWELL_BINARY_NONINPUT_PREFIXES.some((prefix) => filePath.startsWith(prefix))) return false;
   if (filePath.startsWith("deepwell/seeder/")) return embeddedSeederFiles.has(filePath);
+  if (filePath.startsWith("deepwell/misc/")) return embeddedMiscFiles.has(filePath);
   if (filePath.startsWith("deepwell/relation-impl-derive/")) {
     return filePath === "deepwell/relation-impl-derive/Cargo.toml"
       || filePath === "deepwell/relation-impl-derive/build.rs"
