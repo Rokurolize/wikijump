@@ -3,7 +3,7 @@ import svelte from "eslint-plugin-svelte"
 import globals from "globals"
 import parser from "svelte-eslint-parser"
 import ts from "typescript-eslint"
-import { tsdocPlugin } from "./scripts/tsdoc-lint.mjs"
+import { tsdocPlugin } from "../scripts/tsdoc-lint.mjs"
 
 import { defineConfig, globalIgnores } from "eslint/config"
 

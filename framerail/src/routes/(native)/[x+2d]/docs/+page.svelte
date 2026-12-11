@@ -118,7 +118,7 @@
             <li>
               <strong>TSDoc Conformance:</strong> Enforced via
               <code>framerail/tsdoc.json</code>,
-              <code>framerail/scripts/tsdoc-lint.mjs</code>, and the
+              <code>scripts/tsdoc-lint.mjs</code>, and the
               <code>tsdoc/syntax</code>
               ESLint rule.
             </li>

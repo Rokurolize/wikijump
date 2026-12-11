@@ -89,6 +89,12 @@ impl Localizations {
                 .to_str()
                 .expect("Path is not valid UTF-8");
 
+            // Skip private-use BCP-47 test locales (e.g. ar-x-rtl) that are
+            // not representable as a unic_langid::LanguageIdentifier.
+            if locale_name.contains("-x-") {
+                continue;
+            }
+
             let locale = {
                 let result: StdResult<LanguageIdentifier, _> = locale_name.parse();
                 result.or_raise(make_error)?

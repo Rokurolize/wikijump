@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, it } from "node:test"
 
-import { lintTsdocSource, validateTsdocComment } from "../scripts/tsdoc-lint.mjs"
+import { lintTsdocSource, validateTsdocComment } from "../../scripts/tsdoc-lint.mjs"
 import {
   API_ENDPOINT_DOCS,
   COMPONENT_DOCS,
