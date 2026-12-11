@@ -80,7 +80,10 @@ pub(in crate::services::render) fn protect_messy_includes(wikitext: &mut String)
         let keyword_start = open_start + 2 + trimmed_ws_len;
         let rest = &wikitext[keyword_start..];
         let is_include = rest.len() >= 8
-            && rest[..7].eq_ignore_ascii_case("include")
+            && rest
+                .as_bytes()
+                .get(..7)
+                .is_some_and(|slice| slice.eq_ignore_ascii_case(b"include"))
             && rest
                 .as_bytes()
                 .get(7)
@@ -180,6 +183,17 @@ mod tests {
         assert_eq!(
             text,
             "[[include component:header]]\nHello [[include frag:name]]!\n  [[include component:footer]]"
+        );
+    }
+
+    #[test]
+    fn protect_messy_includes_handles_multibyte_utf8_brackets_without_panicking() {
+        let mut text = "[[日本語テスト]] Hello [[include frag:name]]!".to_owned();
+        let protected = protect_messy_includes(&mut text);
+        assert!(protected);
+        assert_eq!(
+            text,
+            "[[日本語テスト]] Hello WIKIJUMPMESSYINCLUDEOPENinclude frag:name]]!"
         );
     }
 }

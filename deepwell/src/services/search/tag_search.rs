@@ -25,7 +25,7 @@ use crate::services::tag::{TagRelationType, TagService};
 use sea_orm::{DatabaseBackend, FromQueryResult, Statement, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use time::OffsetDateTime;
+use time::{Date, Month, OffsetDateTime};
 
 pub const DEFAULT_TAG_SEARCH_LIMIT: usize = 50;
 pub const MAX_TAG_SEARCH_LIMIT: usize = 200;
@@ -148,15 +148,17 @@ fn validate_iso_date(raw: &str, field: &str) -> Result<String> {
         )
         .into());
     }
-    let month: u8 = parts[1].parse().unwrap_or(0);
+    let year: i32 = parts[0].parse().unwrap_or(0);
+    let month_num: u8 = parts[1].parse().unwrap_or(0);
     let day: u8 = parts[2].parse().unwrap_or(0);
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return Err(Error::new(
+    let invalid_date = || {
+        Error::new(
             format!("{field} is not a valid calendar date"),
             ErrorType::BadRequest,
         )
-        .into());
-    }
+    };
+    let month = Month::try_from(month_num).map_err(|_| invalid_date())?;
+    Date::from_calendar_date(year, month, day).map_err(|_| invalid_date())?;
     Ok(trimmed.to_owned())
 }
 
@@ -362,6 +364,31 @@ struct TagSearchRow {
     updated_at: OffsetDateTime,
 }
 
+fn build_advanced_tag_search_sql(clauses: &[String], order_by: &str) -> String {
+    format!(
+        "SELECT \
+            p.page_id, \
+            p.site_id, \
+            p.page_category_id, \
+            p.slug, \
+            pr.title, \
+            pr.tags, \
+            coalesce(creator_user.slug, creator_wikidot.slug) AS author_slug, \
+            p.created_at, \
+            coalesce(p.updated_at, pr.created_at) AS updated_at \
+         FROM page p \
+         JOIN page_revision pr ON pr.revision_id = p.latest_revision_id \
+         JOIN page_category pc ON pc.category_id = p.page_category_id \
+         LEFT JOIN page_revision creator ON creator.page_id = p.page_id AND creator.revision_number = 0 \
+         LEFT JOIN \"user\" creator_user ON creator_user.user_id = creator.user_id \
+         LEFT JOIN wikidot_user creator_wikidot ON creator_wikidot.user_id = creator.user_id \
+         WHERE {} \
+         ORDER BY {order_by} \
+         LIMIT 1000",
+        clauses.join(" AND ")
+    )
+}
+
 pub async fn run_advanced_tag_search(
     ctx: &ServiceContext<'_>,
     user_id: Option<i64>,
@@ -542,28 +569,7 @@ pub async fn run_advanced_tag_search(
         TagSearchSort::TitleDesc => "lower(pr.title) DESC, p.slug DESC",
     };
 
-    let sql = format!(
-        "SELECT \
-            p.page_id, \
-            p.site_id, \
-            p.page_category_id, \
-            p.slug, \
-            pr.title, \
-            pr.tags, \
-            coalesce(creator_user.slug, creator_wikidot.slug) AS author_slug, \
-            p.created_at, \
-            coalesce(p.updated_at, pr.created_at) AS updated_at \
-         FROM page p \
-         JOIN page_revision pr ON pr.page_revision_id = p.latest_revision_id \
-         JOIN page_category pc ON pc.category_id = p.page_category_id \
-         LEFT JOIN page_revision creator ON creator.page_id = p.page_id AND creator.revision_number = 0 \
-         LEFT JOIN \"user\" creator_user ON creator_user.user_id = creator.user_id \
-         LEFT JOIN wikidot_user creator_wikidot ON creator_wikidot.user_id = creator.user_id \
-         WHERE {} \
-         ORDER BY {order_by} \
-         LIMIT 1000",
-        clauses.join(" AND ")
-    );
+    let sql = build_advanced_tag_search_sql(&clauses, order_by);
 
     let stmt = Statement::from_sql_and_values(DatabaseBackend::Postgres, sql, values);
     let rows = TagSearchRow::find_by_statement(stmt)
@@ -684,5 +690,27 @@ mod tests {
     fn rejects_invalid_iso_dates() {
         assert!(parse_advanced_tag_query("created>=2025-13-01").is_err());
         assert!(parse_advanced_tag_query("updated<=not-a-date").is_err());
+    }
+
+    #[test]
+    fn rejects_impossible_calendar_dates() {
+        assert!(parse_advanced_tag_query("created>=2026-02-31").is_err());
+        assert!(parse_advanced_tag_query("created<=2026-04-31").is_err());
+        assert!(parse_advanced_tag_query("updated>=2025-02-29").is_err());
+        assert!(parse_advanced_tag_query("updated>=2024-02-29").is_ok());
+    }
+
+    #[test]
+    fn advanced_tag_search_sql_joins_page_revision_on_revision_id() {
+        let sql = build_advanced_tag_search_sql(
+            &["p.site_id = $1".to_owned()],
+            "p.created_at DESC",
+        );
+        assert!(!sql.contains("pr.page_revision_id"));
+        assert!(
+            sql.contains(
+                "JOIN page_revision pr ON pr.revision_id = p.latest_revision_id"
+            )
+        );
     }
 }
