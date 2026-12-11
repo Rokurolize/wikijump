@@ -200,6 +200,7 @@ impl LegacyActionService {
                 },
                 ip_address: input.ip_address,
                 bypass_filter: false,
+                confirm_redirect: false,
                 lease: None,
                 system_writer: true,
             },

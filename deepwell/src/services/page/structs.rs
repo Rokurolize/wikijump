@@ -21,6 +21,7 @@
 use crate::services::moderation_review::ContentFlagWarning;
 use crate::services::page_lock::PageLockStatus;
 use crate::services::page_revision::CreatePageRevisionOutput;
+use crate::services::render::ContentLintDiagnostic;
 use crate::services::score::ScoreValue;
 use crate::services::settings::ThemeSetting;
 use crate::types::{BotAccessPolicy, Maybe, PageEditLockMode, Reference};
@@ -36,6 +37,8 @@ pub struct CreatePage {
     pub wikitext: String,
     pub title: String,
     pub alt_title: Option<String>,
+    #[serde(default)]
+    pub secondary_title: Option<String>,
 
     #[serde(default)]
     pub tags: Vec<String>,
@@ -48,6 +51,9 @@ pub struct CreatePage {
     #[serde(default)]
     pub bypass_filter: bool,
 
+    #[serde(default)]
+    pub confirm_redirect: bool,
+
     pub ip_address: IpAddr,
 }
 
@@ -59,6 +65,8 @@ pub struct CreatePageOutput {
     pub revision_id: i64,
     pub parser_errors: Vec<ParseError>,
     pub content_flags: Vec<ContentFlagWarning>,
+    #[serde(default)]
+    pub lint_diagnostics: Vec<ContentLintDiagnostic>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -159,6 +167,7 @@ pub struct GetPageOutput {
     pub hidden_fields: Vec<String>,
     pub title: String,
     pub alt_title: Option<String>,
+    pub secondary_title: Option<String>,
     pub slug: String,
     pub tags: Vec<String>,
     pub rating: ScoreValue,
@@ -189,6 +198,7 @@ pub struct GetDeletedPageOutput {
     pub hidden_fields: Vec<String>,
     pub title: String,
     pub alt_title: Option<String>,
+    pub secondary_title: Option<String>,
     pub slug: String,
     pub tags: Vec<String>,
     pub rating: ScoreValue,
@@ -223,6 +233,9 @@ pub struct EditPage<'a> {
     pub bypass_filter: bool,
 
     #[serde(default)]
+    pub confirm_redirect: bool,
+
+    #[serde(default)]
     pub lease: Option<EditPageLease>,
 
     #[serde(skip)]
@@ -244,6 +257,7 @@ pub struct EditPageBody {
     pub wikitext: Maybe<String>,
     pub title: Maybe<String>,
     pub alt_title: Maybe<Option<String>>,
+    pub secondary_title: Maybe<Option<String>>,
     pub tags: Maybe<Vec<String>>,
 }
 
@@ -523,6 +537,7 @@ mod tests {
                 parser_errors: None,
                 lock_recreated: false,
                 content_flags: Vec::new(),
+                lint_diagnostics: Vec::new(),
             },
             20,
         ));
@@ -541,6 +556,7 @@ mod tests {
                 parser_errors: Some(Vec::new()),
                 lock_recreated: false,
                 content_flags: Vec::new(),
+                lint_diagnostics: Vec::new(),
             },
             str!("restored-page"),
         ));
@@ -561,6 +577,7 @@ mod tests {
                 parser_errors: None,
                 lock_recreated: false,
                 content_flags: Vec::new(),
+                lint_diagnostics: Vec::new(),
             },
             str!("restored-page"),
         ));

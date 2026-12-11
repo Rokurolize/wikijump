@@ -1036,7 +1036,7 @@ impl ViewService {
         let PageReturn {
             page_status,
             wikitext,
-            output_wikitext,
+            mut output_wikitext,
             can_view_source,
             can_view_history,
             new_page_wikitext,
@@ -1706,7 +1706,9 @@ impl ViewService {
             );
         }
 
-        let (redirect_page, redirect_kind) = if let Some(redirect_page) = redirect_page {
+        let (mut redirect_page, mut redirect_kind) = if let Some(redirect_page) =
+            redirect_page
+        {
             (Some(redirect_page), None)
         } else if let PageStatus::Found { .. } = &page_status
             && redirect_module_allowed
@@ -1809,7 +1811,7 @@ impl ViewService {
                 .await
                 .or_raise(make_error)?;
                 let rating_enabled = page_rating.enabled && !page.rating_disabled;
-                let compiled_body_html = if rating_enabled {
+                let mut compiled_body_html = if rating_enabled {
                     compiled_body_html
                 } else {
                     let message = localized_runtime_module_label(
@@ -1889,6 +1891,97 @@ impl ViewService {
                         &primary_image,
                         is_explicit_override,
                     );
+                }
+                if let Some(secondary_title) = page_revision
+                    .secondary_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    meta_tags.push(PageMetaTag {
+                        name: str!("wikijump:secondary-title"),
+                        content: secondary_title.to_owned(),
+                        all_pages: false,
+                    });
+                }
+                let has_inline_title_block =
+                    crate::services::render::body_has_inline_title_block(
+                        &compiled_body_html,
+                    );
+                let viewer_user_id =
+                    user_session.as_ref().map(|session| session.user.user_id);
+                let viewer_is_member = match viewer_user_id {
+                    Some(uid) => match crate::services::RelationService::get_site_member(
+                        ctx,
+                        crate::services::relation::GetSiteMember {
+                            site_id,
+                            user_id: uid,
+                        },
+                    )
+                    .await
+                    {
+                        Ok(_) => true,
+                        Err(err) if err.error_type == ErrorType::RelationNotFound => {
+                            false
+                        }
+                        Err(err) => return Err(err).or_raise(make_error),
+                    },
+                    None => false,
+                };
+                let content_gate =
+                    crate::services::ContentGateService::evaluate_for_page(
+                        ctx,
+                        site_id,
+                        page.page_id,
+                        viewer_user_id,
+                        viewer_is_member,
+                    )
+                    .await
+                    .or_raise(make_error)?;
+                if let Some(gate_eval) = content_gate.as_ref()
+                    && gate_eval.protects_content()
+                {
+                    output_wikitext.clear();
+                    compiled_body_html = String::from(
+                        "<div class=\"content-gate-blocked error-block\">This page is restricted by content gating rules.</div>",
+                    );
+                    redirect_page = None;
+                    redirect_kind = None;
+                }
+                if redirect_page.is_some()
+                    && redirect_kind == Some(PageRedirectKind::WikidotModule)
+                    && let Ok(category_model) = CategoryService::get(
+                        ctx,
+                        site_id,
+                        Reference::Id(page.page_category_id),
+                    )
+                    .await
+                {
+                    let policy = super::redirect::RedirectPolicy::from_db(
+                        &category_model.redirect_policy,
+                    );
+                    let should_block_redirect = match policy {
+                        super::redirect::RedirectPolicy::DisableAll => true,
+                        super::redirect::RedirectPolicy::RestrictOffsite => {
+                            let target = redirect_page.as_deref().unwrap_or("");
+                            super::redirect::is_offsite_redirect_location(target, &[])
+                                && category_model
+                                    .offsite_redirect_allowed_role_ids
+                                    .is_empty()
+                        }
+                        _ => false,
+                    };
+                    if should_block_redirect {
+                        compiled_body_html =
+                            super::redirect::wikidot_redirect_restricted_body_html(
+                                &output_wikitext,
+                                &page_revision.slug,
+                                compiled_body_html,
+                                "Redirects are restricted in this category.",
+                            );
+                        redirect_page = None;
+                        redirect_kind = None;
+                    }
                 }
                 let content_warning_matches =
                     ContentWarningPreferenceService::page_matches(
@@ -1973,6 +2066,8 @@ impl ViewService {
                     content_warning_matches,
                     reading_time,
                     component_deprecations,
+                    content_gate,
+                    has_inline_title_block,
                     page_lock_status: Some(page_lock_status),
                     can_view_source,
                     can_view_history,

@@ -44,6 +44,7 @@ pub mod checkuser;
 pub mod collaborative_edit;
 pub mod collaborative_page;
 pub mod component_deprecation;
+pub mod content_gate;
 pub mod content_rule;
 pub mod content_warning;
 pub mod data_form;
@@ -121,6 +122,7 @@ pub mod site_alias;
 pub mod site_creation_invite;
 pub mod site_family;
 pub mod site_username_rule;
+pub mod slot_range;
 pub mod slug_quarantine;
 pub mod slug_rule;
 pub mod tag;
@@ -156,6 +158,7 @@ pub use self::checkuser::CheckUserService;
 pub use self::collaborative_edit::CollaborativeEditService;
 pub use self::collaborative_page::CollaborativePageService;
 pub use self::component_deprecation::ComponentDeprecationService;
+pub use self::content_gate::ContentGateService;
 pub use self::content_rule::ContentRuleService;
 pub use self::content_warning::ContentWarningPreferenceService;
 pub use self::context::{PostCommitActions, RequestContext, ServiceContext};
@@ -248,6 +251,7 @@ pub use self::site_username_rule::{
     CreateSiteUsernameRule, SiteUsernameRuleService, SiteUsernameRuleView,
     UsernameRuleMatchKind,
 };
+pub use self::slot_range::SlotRangeService;
 pub use self::slug_quarantine::SlugQuarantineService;
 pub use self::slug_rule::SlugRuleService;
 pub use self::tag::TagService;

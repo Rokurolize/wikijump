@@ -171,6 +171,12 @@ pub struct GeneralSettingsDocument {
     pub hide_individual_votes: bool,
     #[serde(default = "default_true")]
     pub karma_enabled: bool,
+    #[serde(default)]
+    pub max_image_file_size_bytes: Option<i64>,
+    #[serde(default)]
+    pub max_image_width: Option<i32>,
+    #[serde(default)]
+    pub max_image_height: Option<i32>,
 }
 
 const fn default_true() -> bool {

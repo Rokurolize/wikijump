@@ -151,38 +151,6 @@ export type MembershipBrowserAction =
       fingerprint: string
     }
 
-interface PageViewFound {
-  type: "found"
-  data: PageViewDataBase & {
-    wikitext: string
-    page: PageModel
-    page_revision: PageRevisionModel
-    wikidot_snapshot: Nullable<WikidotPageSnapshotView>
-    wikidot_breadcrumbs: WikidotPageBreadcrumbView[]
-    attributions: PageAttribution[]
-    authorship?: Nullable<PageAuthorshipView>
-    page_reading_time?: Nullable<PageReadingTime>
-    page_rating: PageRatingSettings
-    page_discussion: PageDiscussionSettings
-    data_form: Nullable<DataFormEditor>
-    legacy_actions: LegacyBrowserAction[]
-    rate_actions: Nullable<RateBrowserActionRegistry>
-    membership_actions: MembershipBrowserAction[]
-    content_warning_matches?: ContentWarningPageMatches
-    reading_time?: ArticleLengthEstimate | null
-    component_deprecations?: ComponentDeprecationNotice[]
-    page_lock_status?: PageLockStatus | null
-    can_view_source?: boolean
-    can_view_history?: boolean
-    theme_previewer_no_ui?: boolean
-    theme_previewer_blank?: boolean
-    theme_previewer_url?: string | null
-    compiled_stylesheet_links?: PageStylesheetLink[]
-    manage_site_takeover?: boolean
-    meta_tags: PageMetaTagView[]
-  }
-}
-
 export interface PageAuthorRoleEntry {
   user_id: number
   username: Nullable<string>
@@ -219,6 +187,40 @@ export interface PageReadingTime {
   unmeasured_media_types: UnmeasuredMediaKind[]
 }
 
+interface PageViewFound {
+  type: "found"
+  data: PageViewDataBase & {
+    wikitext: string
+    page: PageModel
+    page_revision: PageRevisionModel
+    wikidot_snapshot: Nullable<WikidotPageSnapshotView>
+    wikidot_breadcrumbs: WikidotPageBreadcrumbView[]
+    attributions: PageAttribution[]
+    authorship?: Nullable<PageAuthorshipView>
+    page_reading_time?: Nullable<PageReadingTime>
+    page_rating: PageRatingSettings
+    page_discussion: PageDiscussionSettings
+    data_form: Nullable<DataFormEditor>
+    legacy_actions: LegacyBrowserAction[]
+    rate_actions: Nullable<RateBrowserActionRegistry>
+    membership_actions: MembershipBrowserAction[]
+    content_warning_matches?: ContentWarningPageMatches
+    reading_time?: ArticleLengthEstimate | null
+    component_deprecations?: ComponentDeprecationNotice[]
+    content_gate?: ContentGateEvaluation | null
+    has_inline_title_block?: boolean
+    page_lock_status?: PageLockStatus | null
+    can_view_source?: boolean
+    can_view_history?: boolean
+    theme_previewer_no_ui?: boolean
+    theme_previewer_blank?: boolean
+    theme_previewer_url?: string | null
+    compiled_stylesheet_links?: PageStylesheetLink[]
+    manage_site_takeover?: boolean
+    meta_tags: PageMetaTagView[]
+  }
+}
+
 export interface PageRatingSettings {
   enabled: boolean
   permission: "registered" | "members"
@@ -241,6 +243,27 @@ export interface ComponentDeprecationNotice {
   message?: string | null
   deadline_at?: string | null
   banner_text: string
+}
+export type ContentGateDecision =
+  | "allow"
+  | "confirm_gate"
+  | "hide"
+  | "deny_authentication"
+  | "deny_membership"
+  | "deny_age"
+export interface TriggeredContentGate {
+  content_gate_id: number
+  tag: string
+  label: string
+  warning_message: string
+  min_age: Nullable<number>
+  require_membership: boolean
+  require_authenticated: boolean
+}
+export interface ContentGateEvaluation {
+  decision: ContentGateDecision
+  gates: TriggeredContentGate[]
+  required_min_age: Nullable<number>
 }
 export interface DataFormValueDefinition {
   value: string

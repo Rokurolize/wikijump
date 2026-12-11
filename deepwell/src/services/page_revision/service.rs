@@ -40,6 +40,7 @@ use crate::services::data_form::{
 };
 use crate::services::page_query::parse_static_wikidot_data_form_values;
 use crate::services::render::render_dependency::wikitext_needs_latest_revision_for_render;
+use crate::services::render::title_block::{apply_title_block_html, extract_title_block};
 use crate::services::render::transaction::{
     apply_render_lock_timeout, classify_render_lock_error,
 };
@@ -138,6 +139,7 @@ pub struct ParsedPageRevisionHiddenFields {
     pub comments: bool,
     pub title: bool,
     pub alt_title: bool,
+    pub secondary_title: bool,
     pub slug: bool,
     pub tags: bool,
 }
@@ -149,6 +151,7 @@ enum PageRevisionHiddenField {
     Comments,
     Title,
     AltTitle,
+    SecondaryTitle,
     Slug,
     Tags,
 }
@@ -161,6 +164,7 @@ impl PageRevisionHiddenField {
             "comments" => Ok(Self::Comments),
             "title" => Ok(Self::Title),
             "alt_title" => Ok(Self::AltTitle),
+            "secondary_title" => Ok(Self::SecondaryTitle),
             "slug" => Ok(Self::Slug),
             "tags" => Ok(Self::Tags),
             _ => Err(Error::new(
@@ -212,6 +216,7 @@ struct PageRevisionDraft {
     hidden: Vec<String>,
     title: String,
     alt_title: Option<String>,
+    secondary_title: Option<String>,
     slug: String,
     tags: Vec<String>,
     old_slug: Option<String>,
@@ -227,6 +232,7 @@ impl PageRevisionDraft {
             wikitext,
             title: new_title,
             alt_title: new_alt_title,
+            secondary_title: new_secondary_title,
             slug: new_slug,
             tags: new_tags,
             parent_changed,
@@ -250,6 +256,7 @@ impl PageRevisionDraft {
             hidden,
             mut title,
             mut alt_title,
+            mut secondary_title,
             mut slug,
             mut tags,
             ..
@@ -272,6 +279,12 @@ impl PageRevisionDraft {
         {
             changes.push(PageRevisionChange::AltTitle);
             alt_title = value;
+        }
+        if let Maybe::Set(value) = new_secondary_title
+            && secondary_title != value
+        {
+            changes.push(PageRevisionChange::SecondaryTitle);
+            secondary_title = value;
         }
         if let Maybe::Set(value) = new_slug
             && slug != value
@@ -319,6 +332,7 @@ impl PageRevisionDraft {
             hidden,
             title,
             alt_title,
+            secondary_title,
             slug,
             tags,
             old_slug,
@@ -418,6 +432,7 @@ impl PageRevisionDraft {
             hidden: Set(self.hidden),
             title: Set(self.title),
             alt_title: Set(self.alt_title),
+            secondary_title: Set(self.secondary_title),
             slug: Set(self.slug),
             tags: Set(self.tags),
             ..Default::default()
@@ -549,6 +564,7 @@ impl PageRevisionService {
                 PageRevisionHiddenField::Comments => parsed.comments = true,
                 PageRevisionHiddenField::Title => parsed.title = true,
                 PageRevisionHiddenField::AltTitle => parsed.alt_title = true,
+                PageRevisionHiddenField::SecondaryTitle => parsed.secondary_title = true,
                 PageRevisionHiddenField::Slug => parsed.slug = true,
                 PageRevisionHiddenField::Tags => parsed.tags = true,
             }
@@ -675,6 +691,7 @@ impl PageRevisionService {
                 parser_errors,
                 lock_recreated: false,
                 content_flags: Vec::new(),
+                lint_diagnostics: Vec::new(),
             },
             followups,
         }))
@@ -714,6 +731,7 @@ impl PageRevisionService {
             wikitext,
             title,
             alt_title,
+            secondary_title,
             tags,
             slug,
             layout,
@@ -849,6 +867,7 @@ impl PageRevisionService {
             hidden: Set(vec![]),
             title: Set(title),
             alt_title: Set(alt_title),
+            secondary_title: Set(secondary_title),
             slug: Set(slug.clone()),
             tags: Set(tags),
             ..Default::default()
@@ -945,6 +964,7 @@ impl PageRevisionService {
             override_primary_image,
             title,
             alt_title,
+            secondary_title,
             slug,
             tags,
             ..
@@ -992,6 +1012,7 @@ impl PageRevisionService {
             hidden: Set(vec![]),
             title: Set(title),
             alt_title: Set(alt_title),
+            secondary_title: Set(secondary_title),
             slug: Set(slug),
             tags: Set(tags),
             ..Default::default()
@@ -1006,6 +1027,7 @@ impl PageRevisionService {
             parser_errors: None,
             lock_recreated: false,
             content_flags: Vec::new(),
+            lint_diagnostics: Vec::new(),
         })
     }
 
@@ -1047,6 +1069,7 @@ impl PageRevisionService {
             hidden,
             title,
             alt_title,
+            secondary_title,
             slug: old_slug,
             tags,
             ..
@@ -1179,6 +1202,7 @@ impl PageRevisionService {
             hidden: Set(hidden),
             title: Set(title),
             alt_title: Set(alt_title),
+            secondary_title: Set(secondary_title),
             slug: Set(new_slug),
             tags: Set(tags),
             ..Default::default()
@@ -1194,6 +1218,7 @@ impl PageRevisionService {
                 parser_errors: Some(errors),
                 lock_recreated: false,
                 content_flags: Vec::new(),
+                lint_diagnostics: Vec::new(),
             },
             rerender_after_latest_revision,
         })
@@ -1296,7 +1321,8 @@ impl PageRevisionService {
         let preview_extraction = extract_preview_module_metadata(&wikitext);
         let overrides_extraction =
             extract_metadata_override_modules(&preview_extraction.wikitext);
-        let wikitext = overrides_extraction.wikitext;
+        let title_block_extraction = extract_title_block(&overrides_extraction.wikitext);
+        let wikitext = title_block_extraction.wikitext;
         let page_info = PageInfo {
             page: cow!(page_slug),
             category: cow_opt!(category_slug),
@@ -1337,6 +1363,18 @@ impl PageRevisionService {
         output.override_header_sub = overrides_extraction.override_header_sub;
         output.override_noindex = overrides_extraction.override_noindex;
         output.override_primary_image = overrides_extraction.override_primary_image;
+
+        if title_block_extraction.spec.is_some() {
+            let body = apply_title_block_html(
+                std::mem::take(&mut output.html_output.body),
+                title,
+                title_block_extraction.spec.as_ref(),
+            );
+            output.compiled_body_html_hash = TextService::create(ctx, body.clone())
+                .await
+                .or_raise(make_error)?;
+            output.html_output.body = body;
+        }
 
         output
             .html_output

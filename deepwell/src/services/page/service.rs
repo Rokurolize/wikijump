@@ -23,9 +23,11 @@ use super::fragments::{
     resolve_fragment_cascade,
 };
 use super::policy::{
-    check_new_category_creation_allowed, deletion_message_recipients,
-    format_deletion_message_subject, format_deletion_message_wikitext,
-    validate_deletion_message,
+    CheckDuplicateTitles, DuplicateTitleCheckOutput, DuplicateTitleMatch,
+    MatchedTitleField, check_new_category_creation_allowed,
+    classify_duplicate_title_matches, collect_normalized_proposed_titles,
+    deletion_message_recipients, format_deletion_message_subject,
+    format_deletion_message_wikitext, validate_deletion_message,
 };
 use super::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
@@ -48,6 +50,7 @@ use crate::services::ServiceContext;
 use crate::services::audit::{
     AuditEvent, AuditService, ObjectScope, PageEditDenialCause, PageThemeFields,
 };
+use crate::services::file::{ImageSizeLimits, enforce_embedded_image_limits};
 use crate::services::filter::{FilterClass, FilterType};
 use crate::services::message::{CreateMessageDraft, SendMessageDraft};
 use crate::services::moderation_review::ModerationReviewService;
@@ -60,7 +63,12 @@ use crate::services::page_revision::{
 };
 use crate::services::permission::{PermissionService, PermissionTarget};
 use crate::services::relation::GetPageAttributions;
+use crate::services::render::{ContentLintDiagnostic, lint_wikitext};
 use crate::services::vandalism::{ScorePageEdit, VandalismScoringService};
+use crate::services::view::{
+    CategoryRedirectPolicy, RedirectPolicy, RedirectPolicyDecision,
+    evaluate_redirect_policy, inspect_redirect_module,
+};
 use crate::services::{
     CategoryService, ContentRuleService, FilterService, MessageService,
     PageEditLockService, PageHoldService, PageLockService, PageMoveHistoryService,
@@ -312,12 +320,14 @@ WHERE page.site_id = $1
             wikitext,
             title,
             alt_title,
+            secondary_title,
             tags,
             mut slug,
             layout,
             revision_comments: comments,
             user_id,
             bypass_filter,
+            confirm_redirect,
             ip_address,
         }: CreatePage,
     ) -> Result<CreatePageOutput> {
@@ -380,6 +390,14 @@ WHERE page.site_id = $1
         .await
         .or_raise(make_error)?;
         let category_id = category.category_id;
+        let category_redirect_policy = CategoryRedirectPolicy {
+            policy: RedirectPolicy::from_db(&category.redirect_policy),
+            redirect_allowed_role_ids: category.redirect_allowed_role_ids.clone(),
+            offsite_redirect_allowed_role_ids: category
+                .offsite_redirect_allowed_role_ids
+                .clone(),
+            require_redirect_confirmation: category.require_redirect_confirmation,
+        };
         if category.autonumber_enabled {
             slug = if category.slug == "_default" {
                 category.autonumber_next.to_string()
@@ -417,6 +435,19 @@ WHERE page.site_id = $1
         .await
         .or_raise(make_error)?;
 
+        let site_domains = Self::enforce_page_image_and_redirect_policies(
+            ctx,
+            site_id,
+            &category_redirect_policy,
+            &slug,
+            &wikitext,
+            user_id,
+            bypass_filter,
+            confirm_redirect,
+        )
+        .await
+        .or_raise(make_error)?;
+
         let model = page::ActiveModel {
             site_id: Set(site_id),
             page_category_id: Set(category_id),
@@ -430,6 +461,7 @@ WHERE page.site_id = $1
             wikitext,
             title,
             alt_title,
+            secondary_title,
             tags,
             slug: slug.clone(),
             layout,
@@ -519,6 +551,9 @@ WHERE page.site_id = $1
                 .or_raise(make_error)?;
         }
 
+        let lint_diagnostics =
+            lint_wikitext(&scored_wikitext, &site_domains, &parser_errors);
+
         Ok(CreatePageOutput {
             site_id,
             page_id,
@@ -526,6 +561,7 @@ WHERE page.site_id = $1
             revision_id,
             parser_errors,
             content_flags,
+            lint_diagnostics,
         })
     }
 
@@ -542,10 +578,12 @@ WHERE page.site_id = $1
                     wikitext,
                     title,
                     alt_title,
+                    secondary_title,
                     tags,
                 },
             ip_address,
             bypass_filter,
+            confirm_redirect,
             lease,
             system_writer,
         }: EditPage<'_>,
@@ -563,10 +601,12 @@ WHERE page.site_id = $1
                         wikitext,
                         title,
                         alt_title,
+                        secondary_title,
                         tags,
                     },
                     ip_address,
                     bypass_filter,
+                    confirm_redirect,
                     lease: Some(lease),
                     system_writer,
                 },
@@ -629,6 +669,7 @@ WHERE page.site_id = $1
         }
         lock_result?;
 
+        let mut edit_site_domains = Vec::new();
         if !system_writer && let Some(updated_wikitext) = wikitext.to_option() {
             let edit_category_slug = get_category_name(&slug);
             ContentRuleService::check_content_allowed(
@@ -638,6 +679,30 @@ WHERE page.site_id = $1
                 edit_category_slug,
                 updated_wikitext,
                 user_id,
+            )
+            .await
+            .or_raise(make_error)?;
+            let category_model =
+                CategoryService::get(ctx, site_id, Reference::Id(category_id))
+                    .await
+                    .or_raise(make_error)?;
+            let redirect_policy = CategoryRedirectPolicy {
+                policy: RedirectPolicy::from_db(&category_model.redirect_policy),
+                redirect_allowed_role_ids: category_model.redirect_allowed_role_ids,
+                offsite_redirect_allowed_role_ids: category_model
+                    .offsite_redirect_allowed_role_ids,
+                require_redirect_confirmation: category_model
+                    .require_redirect_confirmation,
+            };
+            edit_site_domains = Self::enforce_page_image_and_redirect_policies(
+                ctx,
+                site_id,
+                &redirect_policy,
+                &slug,
+                updated_wikitext,
+                user_id,
+                bypass_filter,
+                confirm_redirect,
             )
             .await
             .or_raise(make_error)?;
@@ -729,6 +794,7 @@ WHERE page.site_id = $1
                 wikitext,
                 title,
                 alt_title,
+                secondary_title,
                 tags,
                 ..Default::default()
             },
@@ -771,6 +837,11 @@ WHERE page.site_id = $1
             None => None,
         };
         if let Some(output) = &mut revision_output {
+            if let Some(updated_wikitext) = scored_wikitext.as_deref() {
+                let parse_errs = output.parser_errors.as_deref().unwrap_or(&[]);
+                output.lint_diagnostics =
+                    lint_wikitext(updated_wikitext, &edit_site_domains, parse_errs);
+            }
             let tiered_flag_count = filter_flags.len();
             output.content_flags = ModerationReviewService::commit_filter_flags(
                 ctx,
@@ -851,10 +922,12 @@ WHERE page.site_id = $1
                     wikitext,
                     title,
                     alt_title,
+                    secondary_title,
                     tags,
                 },
             ip_address,
             bypass_filter,
+            confirm_redirect: _,
             lease,
             system_writer: _,
         }: EditPage<'_>,
@@ -1056,6 +1129,7 @@ WHERE page.site_id = $1
                 wikitext: effective_wikitext,
                 title,
                 alt_title,
+                secondary_title,
                 tags,
                 ..Default::default()
             },
@@ -2419,6 +2493,7 @@ WHERE page.site_id = $1
                 } else {
                     Maybe::Set(alt_title)
                 },
+                secondary_title: Maybe::Unset,
                 tags: if hide_tags {
                     Maybe::Unset
                 } else {
@@ -2667,6 +2742,7 @@ WHERE page.site_id = $1
                 wikitext: Maybe::Set(merged_wikitext),
                 title,
                 alt_title,
+                secondary_title: Maybe::Unset,
                 tags,
                 slug: Maybe::Unset,
                 parent_changed: false,
@@ -3772,6 +3848,280 @@ WHERE page.site_id = $1
             .await?;
         }
         Ok(())
+    }
+
+    async fn site_domains_for_policy(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+    ) -> Result<Vec<String>> {
+        #[derive(Debug, sea_orm::FromQueryResult)]
+        struct DomainRow {
+            domain: String,
+        }
+        let rows = DomainRow::find_by_statement(sea_orm::Statement::from_sql_and_values(
+            ctx.transaction().get_database_backend(),
+            "SELECT domain FROM site_domain WHERE site_id = $1",
+            [sea_orm::Value::from(site_id)],
+        ))
+        .all(ctx.transaction())
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!("failed to load domains for site ID {site_id}"),
+                ErrorType::Site,
+            )
+        })?;
+        Ok(rows.into_iter().map(|r| r.domain).collect())
+    }
+
+    async fn actor_role_ids_for_site(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+    ) -> Result<Vec<i64>> {
+        #[derive(Debug, sea_orm::FromQueryResult)]
+        struct RoleRow {
+            role_id: i64,
+        }
+        let rows = RoleRow::find_by_statement(sea_orm::Statement::from_sql_and_values(
+            ctx.transaction().get_database_backend(),
+            "SELECT ur.role_id \
+             FROM user_role ur \
+             JOIN role r ON r.role_id = ur.role_id \
+             WHERE ur.user_id = $1 AND r.site_id = $2",
+            [sea_orm::Value::from(user_id), sea_orm::Value::from(site_id)],
+        ))
+        .all(ctx.transaction())
+        .await
+        .or_raise(|| {
+            Error::new(
+                format!(
+                    "failed to load role IDs for user ID {user_id} on site ID {site_id}"
+                ),
+                ErrorType::Role,
+            )
+        })?;
+        Ok(rows.into_iter().map(|r| r.role_id).collect())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn enforce_page_image_and_redirect_policies(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        redirect_policy: &CategoryRedirectPolicy,
+        slug: &str,
+        wikitext: &str,
+        user_id: i64,
+        bypass_filter: bool,
+        confirm_redirect: bool,
+    ) -> Result<Vec<String>> {
+        let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
+        let actor_is_admin = user_id == crate::constants::ADMIN_USER_ID
+            || user_id == crate::constants::SYSTEM_USER_ID
+            || PermissionService::check_user_can_access_admin(
+                ctx,
+                Some(user_id),
+                site_id,
+            )
+            .await?;
+
+        let image_limits = ImageSizeLimits {
+            max_file_size_bytes: site.max_image_file_size_bytes,
+            max_width: site.max_image_width,
+            max_height: site.max_image_height,
+        };
+        if image_limits.is_configured() {
+            enforce_embedded_image_limits(
+                wikitext,
+                image_limits,
+                &std::collections::HashMap::new(),
+                bypass_filter,
+                actor_is_admin,
+            )?;
+        }
+
+        let site_domains = Self::site_domains_for_policy(ctx, site_id).await?;
+        if let Some(redirect_info) =
+            inspect_redirect_module(wikitext, slug, &site_domains)
+        {
+            let role_ids = Self::actor_role_ids_for_site(ctx, site_id, user_id).await?;
+            match evaluate_redirect_policy(
+                Some(&redirect_info),
+                redirect_policy,
+                &role_ids,
+                actor_is_admin,
+                confirm_redirect,
+            ) {
+                RedirectPolicyDecision::Allowed => {}
+                RedirectPolicyDecision::Denied { reason, is_offsite } => {
+                    bail!(Error::new(
+                        reason,
+                        ErrorType::RedirectRestricted { is_offsite },
+                    ));
+                }
+                RedirectPolicyDecision::ConfirmationRequired {
+                    destination,
+                    is_offsite,
+                } => {
+                    bail!(Error::new(
+                        format!(
+                            "redirect module to '{}' requires explicit confirmation before saving",
+                            destination
+                        ),
+                        ErrorType::RedirectConfirmationRequired {
+                            destination,
+                            is_offsite,
+                        },
+                    ));
+                }
+            }
+        }
+
+        Ok(site_domains)
+    }
+
+    pub async fn lint_wikitext(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        wikitext: &str,
+    ) -> Result<Vec<ContentLintDiagnostic>> {
+        let site_domains = Self::site_domains_for_policy(ctx, site_id).await?;
+        let mut text = wikitext.to_owned();
+        ftml::preprocess(&mut text);
+        let tokens = ftml::tokenize(&text);
+        let page_info = ftml::data::PageInfo {
+            page: std::borrow::Cow::Borrowed("lint-preview"),
+            category: None,
+            site: std::borrow::Cow::Borrowed("site"),
+            title: std::borrow::Cow::Borrowed("Lint Preview"),
+            alt_title: None,
+            score: ftml::data::ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: std::borrow::Cow::Borrowed("en"),
+        };
+        let settings = ftml::settings::WikitextSettings::from_mode(
+            ftml::settings::WikitextMode::Page,
+            ftml::layout::Layout::Wikijump,
+        );
+        let parse_outcome = ftml::parse(&tokens, &page_info, &settings);
+        Ok(lint_wikitext(
+            wikitext,
+            &site_domains,
+            parse_outcome.errors(),
+        ))
+    }
+
+    pub async fn check_duplicate_titles(
+        ctx: &ServiceContext<'_>,
+        input: CheckDuplicateTitles,
+    ) -> Result<DuplicateTitleCheckOutput> {
+        let proposed = collect_normalized_proposed_titles(
+            &input.title,
+            input.alt_title.as_deref(),
+            input.secondary_title.as_deref(),
+        );
+        if proposed.is_empty() {
+            return Ok(DuplicateTitleCheckOutput::default());
+        }
+
+        #[derive(Debug, sea_orm::FromQueryResult)]
+        struct DuplicateRow {
+            site_id: i64,
+            site_slug: String,
+            site_name: String,
+            page_id: i64,
+            slug: String,
+            title: String,
+            alt_title: Option<String>,
+            secondary_title: Option<String>,
+        }
+
+        let array_values: Vec<sea_orm::Value> =
+            proposed.iter().cloned().map(sea_orm::Value::from).collect();
+        let sql = if input.include_other_sites {
+            "SELECT p.site_id, s.slug AS site_slug, s.name AS site_name, \
+                    p.page_id, pr.slug, pr.title, pr.alt_title, pr.secondary_title \
+             FROM page p \
+             JOIN page_revision pr ON pr.revision_id = p.latest_revision_id \
+             JOIN site s ON s.site_id = p.site_id \
+             WHERE p.deleted_at IS NULL AND s.deleted_at IS NULL \
+               AND (LOWER(TRIM(pr.title)) = ANY($1::TEXT[]) \
+                 OR LOWER(TRIM(COALESCE(pr.alt_title, ''))) = ANY($1::TEXT[]) \
+                 OR LOWER(TRIM(COALESCE(pr.secondary_title, ''))) = ANY($1::TEXT[])) \
+             ORDER BY (p.site_id = $2) DESC, p.page_id ASC \
+             LIMIT 100"
+        } else {
+            "SELECT p.site_id, s.slug AS site_slug, s.name AS site_name, \
+                    p.page_id, pr.slug, pr.title, pr.alt_title, pr.secondary_title \
+             FROM page p \
+             JOIN page_revision pr ON pr.revision_id = p.latest_revision_id \
+             JOIN site s ON s.site_id = p.site_id \
+             WHERE p.deleted_at IS NULL AND s.deleted_at IS NULL AND p.site_id = $2 \
+               AND (LOWER(TRIM(pr.title)) = ANY($1::TEXT[]) \
+                 OR LOWER(TRIM(COALESCE(pr.alt_title, ''))) = ANY($1::TEXT[]) \
+                 OR LOWER(TRIM(COALESCE(pr.secondary_title, ''))) = ANY($1::TEXT[])) \
+             ORDER BY p.page_id ASC \
+             LIMIT 100"
+        };
+
+        let rows =
+            DuplicateRow::find_by_statement(sea_orm::Statement::from_sql_and_values(
+                ctx.transaction().get_database_backend(),
+                sql,
+                [
+                    sea_orm::Value::Array(
+                        sea_orm::sea_query::ArrayType::String,
+                        Some(Box::new(array_values)),
+                    ),
+                    sea_orm::Value::from(input.site_id),
+                ],
+            ))
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    format!(
+                        "failed to check duplicate titles for site ID {}",
+                        input.site_id
+                    ),
+                    ErrorType::Page,
+                )
+            })?;
+
+        let candidates = rows
+            .into_iter()
+            .map(|row| {
+                let matched_field = if proposed.contains(&row.title.trim().to_lowercase())
+                {
+                    MatchedTitleField::Title
+                } else if row
+                    .alt_title
+                    .as_deref()
+                    .is_some_and(|v| proposed.contains(&v.trim().to_lowercase()))
+                {
+                    MatchedTitleField::AltTitle
+                } else {
+                    MatchedTitleField::SecondaryTitle
+                };
+                DuplicateTitleMatch {
+                    site_id: row.site_id,
+                    site_slug: row.site_slug,
+                    site_name: row.site_name,
+                    page_id: row.page_id,
+                    slug: row.slug,
+                    title: row.title,
+                    alt_title: row.alt_title,
+                    secondary_title: row.secondary_title,
+                    matched_field,
+                }
+            })
+            .collect();
+
+        Ok(classify_duplicate_title_matches(
+            input.site_id,
+            input.exclude_page_id,
+            candidates,
+        ))
     }
 }
 

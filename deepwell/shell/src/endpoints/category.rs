@@ -148,3 +148,61 @@ pub async fn category_update(
     .await
     .or_raise(|| Error::new("failed to update page category", ErrorType::PageCategory))
 }
+
+#[derive(Deserialize, Debug)]
+struct SetCategoryRedirectPolicyInput {
+    site_id: i64,
+    category: Reference<'static>,
+    policy: crate::services::view::CategoryRedirectPolicy,
+}
+
+pub async fn category_set_redirect_policy(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageCategoryModel> {
+    let input: SetCategoryRedirectPolicyInput = parse!(params, PageCategory);
+    let actor_user_id = ctx.request().user_id().or_raise(|| {
+        Error::new(
+            "updating category redirect policy requires an authenticated user",
+            ErrorType::NotAuthenticated,
+        )
+    })?;
+
+    let can_edit = PermissionService::check_user_can(
+        ctx,
+        &CheckPermissionContext {
+            user_id: Some(actor_user_id),
+            site_id: input.site_id,
+            page_reference: None,
+        },
+        Permission {
+            resource_type: Resource::Site,
+            resource_category: None,
+            action: Action::Edit,
+        },
+    )
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to check site edit permission for category redirect policy",
+            ErrorType::PageCategory,
+        )
+    })?;
+
+    if !can_edit {
+        return Err(Error::new(
+            "user does not have permission to edit this site's categories",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
+
+    CategoryService::set_redirect_policy(ctx, input.site_id, input.category, input.policy)
+        .await
+        .or_raise(|| {
+            Error::new(
+                "failed to update category redirect policy",
+                ErrorType::PageCategory,
+            )
+        })
+}

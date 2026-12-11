@@ -41,6 +41,7 @@ impl PageRevisionTasks {
                     tasks.render_and_update_links = true;
                     tasks.rerender_incoming_links = true;
                 }
+                PageRevisionChange::SecondaryTitle => {}
                 PageRevisionChange::Slug => {
                     tasks.render_and_update_links = true;
                     tasks.rerender_incoming_links = true;

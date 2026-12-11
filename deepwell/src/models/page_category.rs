@@ -44,6 +44,11 @@ pub struct Model {
     pub autonumber_enabled: bool,
     pub autonumber_next: i64,
     pub is_theme_category: bool,
+    #[sea_orm(column_type = "Text")]
+    pub redirect_policy: String,
+    pub redirect_allowed_role_ids: Vec<i64>,
+    pub offsite_redirect_allowed_role_ids: Vec<i64>,
+    pub require_redirect_confirmation: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

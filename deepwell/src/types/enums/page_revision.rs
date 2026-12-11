@@ -70,6 +70,7 @@ pub enum PageRevisionChange {
     Wikitext,
     Title,
     AltTitle,
+    SecondaryTitle,
     Slug,
     Tags,
     Parent,
@@ -81,6 +82,7 @@ impl PageRevisionChange {
             Self::Wikitext => "wikitext",
             Self::Title => "title",
             Self::AltTitle => "alt_title",
+            Self::SecondaryTitle => "secondary_title",
             Self::Slug => "slug",
             Self::Tags => "tags",
             Self::Parent => "parent",
@@ -97,6 +99,10 @@ mod tests {
         assert_eq!(PageRevisionChange::Wikitext.database_value(), "wikitext");
         assert_eq!(PageRevisionChange::Title.database_value(), "title");
         assert_eq!(PageRevisionChange::AltTitle.database_value(), "alt_title");
+        assert_eq!(
+            PageRevisionChange::SecondaryTitle.database_value(),
+            "secondary_title"
+        );
         assert_eq!(PageRevisionChange::Slug.database_value(), "slug");
         assert_eq!(PageRevisionChange::Tags.database_value(), "tags");
         assert_eq!(PageRevisionChange::Parent.database_value(), "parent");

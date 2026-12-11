@@ -263,5 +263,8 @@ pub struct UpdateSiteBody {
     pub delete_fragments_with_parent: Maybe<bool>,
     pub hide_individual_votes: Maybe<bool>,
     pub karma_enabled: Maybe<bool>,
+    pub max_image_file_size_bytes: Maybe<Option<i64>>,
+    pub max_image_width: Maybe<Option<i32>>,
+    pub max_image_height: Maybe<Option<i32>>,
     pub educational_upgrade: Maybe<EducationalUpgrade>,
 }

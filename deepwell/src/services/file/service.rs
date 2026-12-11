@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::image_limits::{ImageSizeLimits, is_image_mime_type, validate_uploaded_image};
 use super::structs::{
     CreateFile, CreateFileBatch, CreateFileBatchItem, CreateFileBatchOutput,
     CreateFileOutput, DeleteFile, DeleteFileOutput, EditFile, EditFileBody,
@@ -179,6 +180,37 @@ impl FileService {
         };
 
         let tail = async {
+            let site_row = Site::find_by_id(site_id)
+                .one(txn)
+                .await
+                .or_raise(make_error)?;
+            let image_limits = site_row
+                .as_ref()
+                .map(|s| ImageSizeLimits {
+                    max_file_size_bytes: s.max_image_file_size_bytes,
+                    max_width: s.max_image_width,
+                    max_height: s.max_image_height,
+                })
+                .unwrap_or_default();
+            let actor_is_moderator = if image_limits.is_configured() && bypass_filter {
+                user_id == crate::constants::ADMIN_USER_ID
+                    || user_id == crate::constants::SYSTEM_USER_ID
+                    || PermissionService::check_user_can_access_admin(
+                        ctx,
+                        Some(user_id),
+                        site_id,
+                    )
+                    .await
+                    .or_raise(make_error)?
+            } else {
+                false
+            };
+            let direct_bytes_snapshot = if image_limits.is_configured() {
+                direct_upload.clone()
+            } else {
+                None
+            };
+
             let FinalizeBlobUploadOutput {
                 s3_hash,
                 mime,
@@ -199,6 +231,31 @@ impl FileService {
                     .await
                     .or_raise(make_error)?,
             };
+
+            if image_limits.is_configured() && is_image_mime_type(&mime) {
+                if let Some(bytes) = direct_bytes_snapshot.as_deref() {
+                    validate_uploaded_image(
+                        bytes,
+                        &mime,
+                        image_limits,
+                        bypass_filter,
+                        actor_is_moderator,
+                    )?;
+                } else if let Some(max_bytes) = image_limits.max_file_size_bytes
+                    && size > max_bytes
+                    && !(bypass_filter && actor_is_moderator)
+                {
+                    let reason = format!(
+                        "image file size {size} bytes exceeds site limit of {max_bytes} bytes"
+                    );
+                    bail!(Error::new(
+                        reason.clone(),
+                        ErrorType::ImageSizeLimitExceeded {
+                            reasons: vec![reason],
+                        },
+                    ));
+                }
+            }
 
             let output = FileRevisionService::create_first(
                 ctx,

@@ -988,6 +988,31 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("site_username_rule_list", site_username_rule_list);
     register!("site_username_rule_create", site_username_rule_create);
     register!("site_username_rule_delete", site_username_rule_delete);
+    // Slot ranges (#2942)
+    register!("slot_range_list", slot_range_list);
+    register!("slot_range_create", slot_range_create);
+    register!("slot_range_update", slot_range_update);
+    register!("slot_range_delete", slot_range_delete);
+    register!("slot_range_pick_random", slot_range_pick_random);
+    register!("slot_range_create_page", slot_range_create_page);
+
+    // Content gating (#2946)
+    register!("content_gate_site_list", content_gate_site_list);
+    register!("content_gate_site_upsert", content_gate_site_upsert);
+    register!("content_gate_site_delete", content_gate_site_delete);
+    register!("content_gate_page_list", content_gate_page_list);
+    register!("content_gate_page_set", content_gate_page_set);
+    register!("content_gate_user_pref_list", content_gate_user_pref_list);
+    register!("content_gate_user_pref_set", content_gate_user_pref_set);
+    register!(
+        "content_gate_user_pref_remove",
+        content_gate_user_pref_remove
+    );
+
+    // Page duplicate title check (#2950), lint (#2953), and category redirect policy (#2956)
+    register!("page_check_duplicate_titles", page_check_duplicate_titles);
+    register!("page_lint_wikitext", page_lint_wikitext);
+    register!("category_set_redirect_policy", category_set_redirect_policy);
 
     // Translation links (#2925)
     register!("translation_link", translation_link);

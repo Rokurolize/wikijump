@@ -34,11 +34,13 @@ pub use self::operations_check::{
     evaluate_wiki_operations,
 };
 pub use self::policy::{
-    HttpAssetKind, HttpAssetReference, check_new_category_creation_allowed,
-    check_no_insecure_http_assets, deletion_message_recipients,
-    find_insecure_http_asset_urls, format_deletion_message_subject,
-    format_deletion_message_wikitext, should_show_deletion_message,
-    validate_deletion_message,
+    CheckDuplicateTitles, DuplicateTitleCheckOutput, DuplicateTitleMatch, HttpAssetKind,
+    HttpAssetReference, MatchedTitleField, check_new_category_creation_allowed,
+    check_no_insecure_http_assets, classify_duplicate_title_matches,
+    collect_normalized_proposed_titles, deletion_message_recipients,
+    effective_secondary_title, find_insecure_http_asset_urls,
+    format_deletion_message_subject, format_deletion_message_wikitext,
+    normalize_title_for_match, should_show_deletion_message, validate_deletion_message,
 };
 pub(in crate::services) use self::service::foreign_snapshot_exclusion_sql;
 pub use self::service::{

@@ -292,6 +292,9 @@ impl SiteCloneService {
         site.delete_fragments_with_parent = Set(source.delete_fragments_with_parent);
         site.hide_individual_votes = Set(source.hide_individual_votes);
         site.karma_enabled = Set(source.karma_enabled);
+        site.max_image_file_size_bytes = Set(source.max_image_file_size_bytes);
+        site.max_image_width = Set(source.max_image_width);
+        site.max_image_height = Set(source.max_image_height);
         site.membership_password_hash = Set(source.membership_password_hash);
         site.membership_application_passcode =
             Set(source.membership_application_passcode);
