@@ -100,6 +100,22 @@ pub struct SiteSettingsDocument {
     pub membership: Option<MembershipCategoryDocument>,
 }
 
+impl Default for SiteSettingsDocument {
+    fn default() -> Self {
+        Self {
+            format: String::from(SITE_SETTINGS_TRANSFER_FORMAT),
+            version: SITE_SETTINGS_TRANSFER_VERSION,
+            exported_at: None,
+            general: None,
+            page_categories: None,
+            bans: None,
+            roles: None,
+            forum_structure: None,
+            membership: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GeneralSettingsDocument {
     pub name: String,
@@ -197,11 +213,74 @@ pub struct GeneralSettingsDocument {
     pub draft_require_discard_confirm: bool,
 }
 
+impl Default for GeneralSettingsDocument {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            tagline: String::new(),
+            description: String::new(),
+            default_page: String::new(),
+            welcome_page: String::from("system:welcome"),
+            locale: String::new(),
+            access_policy: AccessPolicy::Open,
+            layout: None,
+            license: License::CcBySa30,
+            top_bar_page: String::new(),
+            side_bar_page: String::new(),
+            preferred_domain: None,
+            forum_max_nest_level: 0,
+            favicon_source: None,
+            ios_icon_source: None,
+            windows_tile_source: None,
+            google_analytics: GoogleAnalyticsSettings::default(),
+            toolbars: ToolbarSettings::default(),
+            membership: MembershipSettingsDocument::default(),
+            ban_search_enabled: false,
+            forum_enabled: true,
+            mailto_enabled: true,
+            forum_signatures_enabled: true,
+            forum_allow_self_delete: false,
+            forum_necropost_threshold_days: None,
+            forum_necropost_block: false,
+            forum_collapsible_word_limit: None,
+            block_cross_site_includes: false,
+            enable_legacy_includes: true,
+            allow_ad_hoc_tags: true,
+            enable_section_editing: true,
+            enable_append_editing: true,
+            enable_data_forms: true,
+            page_tags_help_copy: None,
+            initial_score: 0,
+            require_deletion_message: false,
+            restrict_new_category_creation: false,
+            exclude_deleted_user_votes: false,
+            exclude_banned_user_votes: false,
+            exclude_departed_user_votes: false,
+            nice_score_easter_egg: false,
+            delete_fragments_with_parent: false,
+            hide_individual_votes: false,
+            karma_enabled: true,
+            max_image_file_size_bytes: None,
+            max_image_width: None,
+            max_image_height: None,
+            forum_summary_wrap_length: None,
+            forum_post_wrap_length: None,
+            hide_score_before_vote: false,
+            self_vote_blocked_values: Vec::new(),
+            editor_layout: None,
+            deny_empty_pages: false,
+            drafts_enabled: true,
+            draft_expiry_days: None,
+            draft_require_discard_confirm: false,
+        }
+    }
+}
+
 const fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MembershipSettingsDocument {
     pub application_enabled: bool,
     pub password_enabled: bool,
@@ -217,7 +296,7 @@ pub struct MembershipSettingsDocument {
     pub required_read_page: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PageCategorySettingsDocument {
     pub slug: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,7 +333,7 @@ pub struct PageCategorySettingsDocument {
     pub pull_requests_enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BanSettingsDocument {
     pub user_slug: String,
     #[serde(default)]
@@ -267,7 +346,7 @@ pub struct BanSettingsDocument {
     pub created_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MembershipCategoryDocument {
     #[serde(default)]
     pub members: Vec<MembershipRecordDocument>,
@@ -275,7 +354,7 @@ pub struct MembershipCategoryDocument {
     pub invitations: Vec<MembershipInvitationDocument>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MembershipRecordDocument {
     pub user_slug: String,
     pub accepted_cause: String,
@@ -285,7 +364,7 @@ pub struct MembershipRecordDocument {
     pub joined_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MembershipInvitationDocument {
     pub email: String,
     pub sender_user_slug: String,
@@ -305,7 +384,7 @@ pub struct MembershipInvitationDocument {
     pub created_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RoleSettingsDocument {
     pub name: String,
     #[serde(default)]
@@ -317,7 +396,7 @@ pub struct RoleSettingsDocument {
     pub permissions: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ForumStructureSettingsDocument {
     #[serde(default)]
     pub groups: Vec<ForumGroupSettingsDocument>,
@@ -325,7 +404,7 @@ pub struct ForumStructureSettingsDocument {
     pub categories: Vec<ForumCategorySettingsDocument>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ForumGroupSettingsDocument {
     pub name: String,
     #[serde(default)]
@@ -334,7 +413,7 @@ pub struct ForumGroupSettingsDocument {
     pub sort_index: i32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ForumCategorySettingsDocument {
     pub name: String,
     /// Parent group portable key.
