@@ -207,6 +207,7 @@ pub mod recommendation;
 pub mod registration_challenge;
 pub mod role;
 pub mod role_preview;
+pub(crate) mod routes;
 pub mod routing;
 pub mod saml;
 pub mod sandbox_export;

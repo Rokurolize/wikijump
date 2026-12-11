@@ -12,7 +12,7 @@ REVISION_ENUM = "deepwell/src/types/enums/page_revision.rs"
 VIEW = "deepwell/src/services/view/service.rs"
 GENERATOR = "deepwell/src/services/render/generator.rs"
 CONTEXT = "deepwell/src/services/context.rs"
-API = "deepwell/shell/src/api.rs"
+API = "deepwell/shell/src/endpoints/routes/mod.rs"
 AUTH = "deepwell/shell/src/endpoints/auth.rs"
 
 
