@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::embed_settings::{EmbedSourceRule, EmbedSourceSettings};
 use crate::models::site::Model as SiteModel;
 use ftml::layout::Layout;
 use ftml::settings::{WikitextMode, WikitextSettings};
@@ -48,6 +49,11 @@ pub struct ParserBridgeSettings {
     /// independently of other page syntax.
     #[serde(default = "default_enable_legacy_includes")]
     pub enable_legacy_includes: bool,
+
+    /// Configurable `[[embed]]` / `[[embedvideo]]` provider allowlist owned by
+    /// Deepwell's parser bridge (WJ-866).
+    #[serde(default)]
+    pub embed_sources: EmbedSourceSettings,
 }
 
 impl ParserBridgeSettings {
@@ -57,6 +63,7 @@ impl ParserBridgeSettings {
         Self {
             wikitext,
             enable_legacy_includes,
+            embed_sources: EmbedSourceSettings::default(),
         }
     }
 
@@ -67,12 +74,32 @@ impl ParserBridgeSettings {
         Self {
             wikitext,
             enable_legacy_includes,
+            embed_sources: EmbedSourceSettings::default(),
         }
     }
 
     pub fn with_legacy_includes(mut self, enabled: bool) -> Self {
         self.enable_legacy_includes = enabled;
         self
+    }
+
+    pub fn with_embed_sources(mut self, embed_sources: EmbedSourceSettings) -> Self {
+        self.embed_sources = embed_sources;
+        self
+    }
+
+    pub fn with_embed_source(mut self, rule: EmbedSourceRule) -> Self {
+        self.embed_sources = self.embed_sources.with_source(rule);
+        self
+    }
+
+    pub fn disable_embed_source(mut self, name: &str) -> Self {
+        self.embed_sources = self.embed_sources.disable_source(name);
+        self
+    }
+
+    pub fn filter_embed_blocks(&self, wikitext: &str) -> String {
+        self.embed_sources.filter_embed_blocks(wikitext)
     }
 
     pub const fn should_expand_legacy_includes(&self) -> bool {
@@ -86,6 +113,7 @@ impl From<WikitextSettings> for ParserBridgeSettings {
         Self {
             wikitext,
             enable_legacy_includes,
+            embed_sources: EmbedSourceSettings::default(),
         }
     }
 }
@@ -213,5 +241,26 @@ mod tests {
             serde_json::from_value(json).expect("deserialize ParserBridgeSettings");
         assert!(deserialized.enable_legacy_includes);
         assert!(deserialized.should_expand_legacy_includes());
+        assert!(deserialized.embed_sources.is_provider_enabled("youtube"));
+    }
+
+    #[test]
+    fn parser_bridge_embed_sources_can_be_customized_and_filtered() {
+        let settings =
+            ParserBridgeSettings::from_mode(WikitextMode::Page, Layout::Wikijump)
+                .disable_embed_source("youtube")
+                .with_embed_source(EmbedSourceRule {
+                    name: "peertube".to_owned(),
+                    allowed_hosts: vec!["video.example.org".to_owned()],
+                    required_path_prefix: Some("/videos/embed/".to_owned()),
+                    enabled: true,
+                });
+        assert!(!settings.embed_sources.is_provider_enabled("youtube"));
+        assert!(settings.embed_sources.is_provider_enabled("peertube"));
+
+        let blocked = settings.filter_embed_blocks(
+            "[[embed youtube]]<iframe src=\"https://www.youtube.com/embed/abc\"></iframe>[[/embed]]",
+        );
+        assert!(blocked.contains("error-block"), "{blocked}");
     }
 }

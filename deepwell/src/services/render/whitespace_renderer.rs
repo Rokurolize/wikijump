@@ -1,0 +1,222 @@
+/*
+ * services/render/whitespace_renderer.rs
+ *
+ * DEEPWELL - Wikijump API provider and database manager
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+//! Position-preserving whitespace renderer for FTML / Wikidot wikitext.
+//!
+//! Replaces all non-pure-text wikitext syntax with ASCII spaces (`' '`) while
+//! preserving `\n`, `\r`, and exact character indices between input and output
+//! so spell-checkers and editor linters can map diagnostics 1-to-1 back to the
+//! original wikitext source.
+
+#![warn(missing_docs)]
+
+/// Position-preserving whitespace renderer for wikitext spell-checking.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WhitespaceRenderer;
+
+impl WhitespaceRenderer {
+    /// Renders `wikitext` by replacing markup tokens with spaces while keeping
+    /// every pure-text character and line break at its original character index.
+    pub fn render(&self, wikitext: &str) -> String {
+        render_whitespace(wikitext)
+    }
+}
+
+fn blank_range_preserving_newlines(chars: &mut [char], start: usize, end: usize) {
+    let clamped_end = end.min(chars.len());
+    for ch in chars.iter_mut().take(clamped_end).skip(start) {
+        if *ch != '\n' && *ch != '\r' {
+            *ch = ' ';
+        }
+    }
+}
+
+fn starts_with_str(chars: &[char], idx: usize, pat: &str) -> bool {
+    let pat_len = pat.chars().count();
+    if idx + pat_len > chars.len() {
+        return false;
+    }
+    pat.chars()
+        .enumerate()
+        .all(|(offset, expected)| chars[idx + offset] == expected)
+}
+
+fn find_str(chars: &[char], from: usize, pat: &str) -> Option<usize> {
+    let pat_len = pat.chars().count();
+    if pat_len == 0 || from + pat_len > chars.len() {
+        return None;
+    }
+    (from..=chars.len() - pat_len).find(|&pos| starts_with_str(chars, pos, pat))
+}
+
+/// Strips wikitext syntax into spaces while preserving exact character indices
+/// and line breaks (`\n` / `\r`).
+pub fn render_whitespace(wikitext: &str) -> String {
+    let source: Vec<char> = wikitext.chars().collect();
+    let mut out = source.clone();
+    let len = source.len();
+    let mut i = 0;
+
+    while i < len {
+        if starts_with_str(&source, i, "[!--") {
+            let end = find_str(&source, i + 4, "--]").map_or(len, |pos| pos + 3);
+            blank_range_preserving_newlines(&mut out, i, end);
+            i = end;
+            continue;
+        }
+
+        if starts_with_str(&source, i, "[[[")
+            && let Some(close) = find_str(&source, i + 3, "]]]")
+        {
+            let pipe = (i + 3..close).find(|&pos| source[pos] == '|');
+            if let Some(pipe_pos) = pipe {
+                blank_range_preserving_newlines(&mut out, i, pipe_pos + 1);
+            } else {
+                blank_range_preserving_newlines(&mut out, i, i + 3);
+            }
+            blank_range_preserving_newlines(&mut out, close, close + 3);
+            i = close + 3;
+            continue;
+        }
+
+        if starts_with_str(&source, i, "[[")
+            && let Some(close) = find_str(&source, i + 2, "]]")
+        {
+            blank_range_preserving_newlines(&mut out, i, close + 2);
+            i = close + 2;
+            continue;
+        }
+
+        if starts_with_str(&source, i, "{$")
+            && let Some(close) = find_str(&source, i + 2, "}")
+        {
+            blank_range_preserving_newlines(&mut out, i, close + 1);
+            i = close + 1;
+            continue;
+        }
+
+        if starts_with_str(&source, i, "##") {
+            if let Some(pipe) = (i + 2..len)
+                .take_while(|&p| source[p] != '\n' && source[p] != '\r')
+                .find(|&p| source[p] == '|')
+            {
+                blank_range_preserving_newlines(&mut out, i, pipe + 1);
+                i = pipe + 1;
+                continue;
+            }
+            blank_range_preserving_newlines(&mut out, i, i + 2);
+            i += 2;
+            continue;
+        }
+
+        let two_char_tokens = [
+            "**", "//", "__", "--", "^^", ",,", "{{", "}}", "@@", "||", "~~",
+        ];
+        if two_char_tokens
+            .iter()
+            .any(|tok| starts_with_str(&source, i, tok))
+        {
+            blank_range_preserving_newlines(&mut out, i, i + 2);
+            i += 2;
+            continue;
+        }
+
+        if source[i] == '['
+            && (starts_with_str(&source, i + 1, "http://")
+                || starts_with_str(&source, i + 1, "https://")
+                || starts_with_str(&source, i + 1, "/"))
+            && let Some(close) = (i + 1..len)
+                .take_while(|&p| source[p] != '\n' && source[p] != '\r')
+                .find(|&p| source[p] == ']')
+            && let Some(space) = (i + 1..close).find(|&p| source[p] == ' ')
+        {
+            blank_range_preserving_newlines(&mut out, i, space + 1);
+            blank_range_preserving_newlines(&mut out, close, close + 1);
+            i = close + 1;
+            continue;
+        }
+
+        let at_line_start = i == 0 || source[i - 1] == '\n';
+        if at_line_start {
+            let mut j = i;
+            while j < len && source[j] == ' ' {
+                j += 1;
+            }
+            if j < len {
+                match source[j] {
+                    '+' | '*' | '#' | '>' => {
+                        let marker = source[j];
+                        let mut k = j;
+                        while k < len && source[k] == marker {
+                            k += 1;
+                        }
+                        if k < len && source[k] == ' ' {
+                            blank_range_preserving_newlines(&mut out, j, k);
+                            i = k;
+                            continue;
+                        }
+                    }
+                    '-' if starts_with_str(&source, j, "----") => {
+                        let mut k = j;
+                        while k < len && source[k] == '-' {
+                            k += 1;
+                        }
+                        if k == len || source[k] == '\n' || source[k] == '\r' {
+                            blank_range_preserving_newlines(&mut out, j, k);
+                            i = k;
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        i += 1;
+    }
+
+    out.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_wj670_reference_example_and_preserves_char_indices() {
+        let input = "**Test ^^here!^^**\n\n[[div class=\"fruit\"]]\n* Apple\n* Banana\n* Cherry\n[[/div]]";
+        let expected = "  Test   here!    \n\n                     \n  Apple\n  Banana\n  Cherry\n        ";
+        let actual = WhitespaceRenderer.render(input);
+        assert_eq!(actual.chars().count(), input.chars().count());
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn strips_comments_links_variables_and_preserves_unicode_offsets() {
+        let input = "[!-- secret --]\n+ 見出し\n[[[scp-173|彫刻]]] {$var}";
+        let actual = render_whitespace(input);
+        assert_eq!(actual.chars().count(), input.chars().count());
+        assert!(!actual.contains("secret"));
+        assert!(!actual.contains("scp-173"));
+        assert!(!actual.contains("$var"));
+        assert_eq!(actual.find("見出し"), input.find("見出し"));
+        assert_eq!(actual.find("彫刻"), input.find("彫刻"));
+    }
+}
