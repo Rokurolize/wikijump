@@ -38,3 +38,24 @@ test("canonicalizeRequestUrl returns 308 target for non-canonical GET/HEAD paths
     null
   )
 })
+
+test("canonicalizeRequestUrl respects allowSingleTrailingSlash while collapsing repeated slashes", () => {
+  assert.equal(
+    canonicalizeRequestUrl(new URL("https://scp-wiki.net/scp-002/"), "GET", {
+      allowSingleTrailingSlash: true
+    }),
+    null
+  )
+  assert.equal(
+    canonicalizeRequestUrl(new URL("https://scp-wiki.net/scp-002//"), "GET", {
+      allowSingleTrailingSlash: true
+    }),
+    "/scp-002"
+  )
+  assert.equal(
+    canonicalizeRequestUrl(new URL("https://scp-wiki.net//scp-002//?a=1"), "GET", {
+      allowSingleTrailingSlash: true
+    }),
+    "/scp-002?a=1"
+  )
+})

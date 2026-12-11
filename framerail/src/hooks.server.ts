@@ -32,6 +32,7 @@ import type { Handle } from "@sveltejs/kit/hooks"
 
 const SITE_CONTEXT_EXEMPT_PATHS = new Set(["/xml-rpc-api.php"])
 const PRINTER_FRIENDLY_ROUTE = "/printer--friendly/[...path]"
+const ARTICLE_PAGE_ROUTE = "/(app)/[slug]/[...extra]"
 
 function withPrinterFriendlyBodyClass(html: string): string {
   return html.replace('<body id="html-body"', '<body id="html-body" class="print-body"')
@@ -160,7 +161,9 @@ export const handle: Handle = async ({ event, resolve }) => {
     return response
   }
 
-  const canonicalTarget = canonicalizeRequestUrl(event.url, request.method)
+  const canonicalTarget = canonicalizeRequestUrl(event.url, request.method, {
+    allowSingleTrailingSlash: event.route.id === ARTICLE_PAGE_ROUTE
+  })
   if (canonicalTarget !== null) {
     const response = new Response(null, {
       status: 308,
