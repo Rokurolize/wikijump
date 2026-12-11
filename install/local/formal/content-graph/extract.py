@@ -7,8 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 ALIAS = "deepwell/src/services/alias/service.rs"
-USER = "deepwell/src/services/user/service.rs"
-SITE = "deepwell/src/services/site/service.rs"
+USER = "deepwell/src/services/user/service/rename.rs"
+SITE = "deepwell/src/services/site/service/update.rs"
 THREAD = "deepwell/src/services/forum_thread/service.rs"
 POST = "deepwell/src/services/forum_post/service.rs"
 POST_REVISION = "deepwell/src/services/forum_post_revision/service.rs"

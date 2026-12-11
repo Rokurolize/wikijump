@@ -8,7 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 MEMBER = "deepwell/src/services/relation/site_member.rs"
 BAN = "deepwell/src/services/relation/site_ban.rs"
-MEMBERSHIP = "deepwell/src/services/membership/service.rs"
+MEMBERSHIP_INVITES = "deepwell/src/services/membership/service/invites.rs"
+MEMBERSHIP_APPLICATIONS = "deepwell/src/services/membership/service/applications.rs"
 ROLE = "deepwell/src/services/role/service.rs"
 PERMISSION = "deepwell/src/services/permission/service.rs"
 
@@ -117,14 +118,14 @@ def membership_constants(facts: list[str]) -> dict[str, bool]:
     remove_clears = "revoke_role_from_user(" in remove
     facts.append(f"remove member {MEMBER}:{remove_start} clears_roles={remove_clears}")
 
-    invite_start, invite = text(MEMBERSHIP, "async fn email_invitation_row(")
+    invite_start, invite = text(MEMBERSHIP_INVITES, "async fn email_invitation_row(")
     invite_once = "accepted = FALSE" in invite
-    facts.append(f"invitation row {MEMBERSHIP}:{invite_start} once={invite_once}")
+    facts.append(f"invitation row {MEMBERSHIP_INVITES}:{invite_start} once={invite_once}")
 
-    review_start, review = text(MEMBERSHIP, "pub async fn review_application(")
-    require(MEMBERSHIP, review_start, review, "MembershipApplicationReviewDecision::Accept")
+    review_start, review = text(MEMBERSHIP_APPLICATIONS, "pub async fn review_application(")
+    require(MEMBERSHIP_APPLICATIONS, review_start, review, "MembershipApplicationReviewDecision::Accept")
     review_once = "current.status != MembershipApplicationStatus::Pending" in review
-    facts.append(f"review application {MEMBERSHIP}:{review_start} once={review_once}")
+    facts.append(f"review application {MEMBERSHIP_APPLICATIONS}:{review_start} once={review_once}")
 
     return {
         "BanBlocksCreate": blocks,

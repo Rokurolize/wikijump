@@ -10,7 +10,12 @@ SESSION = "deepwell/src/services/session/service.rs"
 AUTH = "deepwell/shell/src/endpoints/auth.rs"
 API = "deepwell/shell/src/endpoints/routes/mod.rs"
 MFA = "deepwell/src/services/mfa/service.rs"
-USER = "deepwell/src/services/user/service.rs"
+USER_AUTH = "deepwell/src/services/user/service/auth.rs"
+USER_VALIDATION = "deepwell/src/services/user/service/validation.rs"
+USER_CREATION = "deepwell/src/services/user/service/creation.rs"
+USER_RENAME = "deepwell/src/services/user/service/rename.rs"
+USER_MODERATION = "deepwell/src/services/user/service/moderation.rs"
+USER_PROFILE = "deepwell/src/services/user/service/profile.rs"
 EMAIL = "deepwell/src/services/email/email_token.rs"
 EMAIL_EP = "deepwell/shell/src/endpoints/email.rs"
 PERM_CACHE = "deepwell/src/services/permission/cache.rs"
@@ -109,10 +114,10 @@ def session_constants(facts: list[str]) -> dict[str, bool]:
     require(AUTH, session_get_start, session_get, "SessionService::get_optional(ctx, &session_token)")
     facts.append(f"session_get {AUTH}:{session_get_start}")
 
-    step_start, step = rust(USER, "pub async fn advance_mfa_last_totp_step(")
-    require(USER, step_start, step, "rows_affected > 0")
+    step_start, step = rust(USER_AUTH, "pub async fn advance_mfa_last_totp_step(")
+    require(USER_AUTH, step_start, step, "rows_affected > 0")
     advances = "MultiFactorLastTotpStep.lt(step)" in step
-    facts.append(f"totp step {USER}:{step_start} advances={advances}")
+    facts.append(f"totp step {USER_AUTH}:{step_start} advances={advances}")
 
     verify_start, verify = rust(MFA, "pub async fn verify(")
     require(MFA, verify_start, verify, "advance_mfa_last_totp_step(")
@@ -180,54 +185,54 @@ def account_constants(facts: list[str]) -> dict[str, bool]:
     facts.append(f"slug index {SLUG_SQL} unique={slug_unique}")
     facts.append(f"email index {VERIFIED_EMAIL_SQL} verified_unique={email_unique} nfkc=True")
 
-    helper_start, helper = rust(USER, "fn nfkc_email_eq(")
-    require(USER, helper_start, helper, "lower(normalize(email, nfkc)) = lower(normalize($1, nfkc))")
-    facts.append(f"email key {USER}:{helper_start}")
+    helper_start, helper = rust(USER_VALIDATION, "fn nfkc_email_eq(")
+    require(USER_VALIDATION, helper_start, helper, "lower(normalize(email, nfkc)) = lower(normalize($1, nfkc))")
+    facts.append(f"email key {USER_VALIDATION}:{helper_start}")
 
-    create_start, create = rust(USER, "async fn create_internal(")
-    require(USER, create_start, create, "check_email_nfkc(&email)?")
-    require(USER, create_start, create, "user::Column::Slug.eq(slug.as_str())")
-    require(USER, create_start, create, "lock_email_claims(ctx, &email)")
-    require(USER, create_start, create, "nfkc_email_eq(&email)")
-    require(USER, create_start, create, "user::Column::EmailVerifiedAt.is_not_null()")
-    require(USER, create_start, create, "user::Column::DeletedAt.is_null()")
-    facts.append(f"create lookup {USER}:{create_start}")
+    create_start, create = rust(USER_CREATION, "async fn create_internal(")
+    require(USER_CREATION, create_start, create, "check_email_nfkc(&email)?")
+    require(USER_CREATION, create_start, create, "user::Column::Slug.eq(slug.as_str())")
+    require(USER_CREATION, create_start, create, "lock_email_claims(ctx, &email)")
+    require(USER_CREATION, create_start, create, "nfkc_email_eq(&email)")
+    require(USER_CREATION, create_start, create, "user::Column::EmailVerifiedAt.is_not_null()")
+    require(USER_CREATION, create_start, create, "user::Column::DeletedAt.is_null()")
+    facts.append(f"create lookup {USER_CREATION}:{create_start}")
 
-    rename_start, rename = rust(USER, "async fn update_name(")
-    require(USER, rename_start, rename, "user::Column::Slug.eq(new_slug.as_str())")
-    require(USER, rename_start, rename, "user::Column::DeletedAt.is_null()")
-    facts.append(f"rename lookup {USER}:{rename_start}")
+    rename_start, rename = rust(USER_RENAME, "async fn update_name(")
+    require(USER_RENAME, rename_start, rename, "user::Column::Slug.eq(new_slug.as_str())")
+    require(USER_RENAME, rename_start, rename, "user::Column::DeletedAt.is_null()")
+    facts.append(f"rename lookup {USER_RENAME}:{rename_start}")
 
-    delete_start, delete = rust(USER, "pub async fn delete(")
+    delete_start, delete = rust(USER_MODERATION, "pub async fn delete(")
     deletes = "user::Column::DeletedAt, Expr::value(Some(now()))" in delete
     if not deletes and "DeletedAt" not in delete:
-        raise ModelDrift(f"{USER}:{delete_start}: delete no longer mentions DeletedAt")
-    facts.append(f"delete {USER}:{delete_start} marks_deleted={deletes}")
+        raise ModelDrift(f"{USER_MODERATION}:{delete_start}: delete no longer mentions DeletedAt")
+    facts.append(f"delete {USER_MODERATION}:{delete_start} marks_deleted={deletes}")
 
-    update_start, update = rust(USER, "pub async fn update(")
-    require(USER, update_start, update, "lock_email_claims(ctx, &preliminary_email)")
-    require(USER, update_start, update, "check_email_nfkc(&email)?")
-    require(USER, update_start, update, "verified_email_owner_exists(")
-    require(USER, update_start, update, "input.verify_email_if_unclaimed")
-    require(USER, update_start, update, "skip_conditional_verify")
-    require(USER, update_start, update, "input.require_unverified_email")
-    require(USER, update_start, update, "displace_pending_email_claims(")
+    update_start, update = rust(USER_PROFILE, "pub async fn update(")
+    require(USER_PROFILE, update_start, update, "lock_email_claims(ctx, &preliminary_email)")
+    require(USER_PROFILE, update_start, update, "check_email_nfkc(&email)?")
+    require(USER_PROFILE, update_start, update, "verified_email_owner_exists(")
+    require(USER_PROFILE, update_start, update, "input.verify_email_if_unclaimed")
+    require(USER_PROFILE, update_start, update, "skip_conditional_verify")
+    require(USER_PROFILE, update_start, update, "input.require_unverified_email")
+    require(USER_PROFILE, update_start, update, "displace_pending_email_claims(")
     lock_at = update.find("lock_email_claims(ctx, &preliminary_email)")
     row_lock_at = update.find("get_real_for_update(ctx, reference)")
     if lock_at < 0 or row_lock_at < 0 or lock_at > row_lock_at:
-        raise ModelDrift(f"{USER}:{update_start}: email claim lock no longer precedes the user row lock")
-    displace_start, displace = rust(USER, "async fn displace_pending_email_claims(")
-    require(USER, displace_start, displace, "nfkc_email_eq(email)")
-    require(USER, displace_start, displace, "user::Column::EmailVerifiedAt.is_null()")
-    require(USER, displace_start, displace, "EmailTokenService::revoke_all_for_user(")
-    require(USER, displace_start, displace, "email: Set(String::new())")
-    facts.append(f"verify displace {USER}:{update_start}")
+        raise ModelDrift(f"{USER_PROFILE}:{update_start}: email claim lock no longer precedes the user row lock")
+    displace_start, displace = rust(USER_PROFILE, "async fn displace_pending_email_claims(")
+    require(USER_PROFILE, displace_start, displace, "nfkc_email_eq(email)")
+    require(USER_PROFILE, displace_start, displace, "user::Column::EmailVerifiedAt.is_null()")
+    require(USER_PROFILE, displace_start, displace, "EmailTokenService::revoke_all_for_user(")
+    require(USER_PROFILE, displace_start, displace, "email: Set(String::new())")
+    facts.append(f"verify displace {USER_PROFILE}:{update_start}")
 
-    recovery_update_start, recovery_update = rust(USER, "pub async fn update_unverified_email(")
-    require(USER, recovery_update_start, recovery_update, "email_verified_at.is_some()")
-    require(USER, recovery_update_start, recovery_update, "require_unverified_email: true")
-    require(USER, recovery_update_start, recovery_update, "Self::update(")
-    facts.append(f"recovery update {USER}:{recovery_update_start}")
+    recovery_update_start, recovery_update = rust(USER_PROFILE, "pub async fn update_unverified_email(")
+    require(USER_PROFILE, recovery_update_start, recovery_update, "email_verified_at.is_some()")
+    require(USER_PROFILE, recovery_update_start, recovery_update, "require_unverified_email: true")
+    require(USER_PROFILE, recovery_update_start, recovery_update, "Self::update(")
+    facts.append(f"recovery update {USER_PROFILE}:{recovery_update_start}")
 
     recovery_start, recovery = rust(EMAIL_EP, "pub async fn email_verify_recover(")
     require(EMAIL_EP, recovery_start, recovery, "AuthenticationService::auth_password(")
