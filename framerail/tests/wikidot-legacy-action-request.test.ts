@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import { strict as assert } from "node:assert"
 import test from "node:test"
 
@@ -14,12 +15,12 @@ import {
   requestMembershipPassword
 } from "../src/lib/wikidot/wikidot-membership-action-request.ts"
 
-const success = (res: any) => ({ type: "success", data: { res } })
+const success = (res: SsrModuleExport) => ({ type: "success", data: { res } })
 
-const requestRecorder = (result: any = success(null)) => {
-  const requests: any[] = []
+const requestRecorder = (result: SsrModuleExport = success(null)) => {
+  const requests: SsrModuleExport[] = []
   return {
-    fetch: async (url: any, init: any) => {
+    fetch: async (url: SsrModuleExport, init: SsrModuleExport) => {
       requests.push({ url, init })
       return { text: async () => "serialized" }
     },
@@ -37,7 +38,7 @@ test("set-tags submits only the server registry index and revision binding", asy
     actionFingerprint: "0123456789abcdef0123456789abcdef",
     tags: ["forged"],
     alterations: ["+forged"]
-  } as any)
+  } as SsrModuleExport)
 
   assert.equal(recorder.requests.length, 1)
   const [{ url, init }] = recorder.requests
@@ -66,14 +67,14 @@ test("Rate requests submit only the server registry binding", async () => {
     revisionId: 90,
     userId: 7,
     siteId: 2
-  } as any)
+  } as SsrModuleExport)
   await requestLegacyRateCancel(recorder, {
     pageId: 42,
     lastRevisionId: 90,
     actionIndex: 4,
     actionFingerprint: fingerprint,
     score: 500
-  } as any)
+  } as SsrModuleExport)
   await requestLegacyScore(recorder)
 
   const scoreRequest = recorder.requests.find(({ url }) => url === "?/score")
@@ -137,7 +138,7 @@ test("Join submits only the server registry and revision binding", async () => {
     policy: "open",
     policyRevision: 7,
     invitationToken: "secret"
-  } as any)
+  } as SsrModuleExport)
 
   assert.deepEqual(
     recorder.requests.map(({ url, init }) => [url, init.method, JSON.parse(init.body)]),
@@ -212,7 +213,7 @@ test("membership email invitation keeps the opaque route hash out of the action 
     actionIndex: 3,
     actionFingerprint: fingerprint,
     hash: "browser-must-not-forward-this"
-  } as any)
+  } as SsrModuleExport)
 
   assert.deepEqual(result, {
     status: "accepted",
@@ -247,7 +248,7 @@ test("membership requests surface server action failures", async () => {
     [requestMembershipPassword, { ...base, password: "secret" }],
     [requestMembershipApplication, { ...base, comment: "hello" }],
     [requestMembershipEmailInvitation, base]
-  ] as any[]) {
+  ] as SsrModuleExport[]) {
     await assert.rejects(request(requestRecorder(failure), input), /Membership denied\./u)
   }
 })

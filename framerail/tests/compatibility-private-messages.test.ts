@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -35,23 +37,23 @@ const locals = {
   requestContext: { sessionToken: "message-session", siteId: 17 }
 }
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let accountRoute: any
-let recipientRoute: any
-let composeByUsernameRoute: any
-let render: any
-let accountPage: any
-let composeByUsernamePage: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let accountRoute: SsrModuleExport
+let recipientRoute: SsrModuleExport
+let composeByUsernameRoute: SsrModuleExport
+let render: typeof import("svelte/server").render
+let accountPage: SsrModuleExport
+let composeByUsernamePage: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
   process.chdir(root)
   vite = await createTestViteServer()
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   accountRoute = await vite.ssrLoadModule(
     "/src/routes/(app)/account/messages/+page.server.ts"
   )
@@ -76,10 +78,10 @@ after(async () => {
   if (previousWorkingDirectory) process.chdir(previousWorkingDirectory)
 })
 
-const translations = (params: any) =>
+const translations = (params: SsrModuleExport) =>
   Object.fromEntries(Object.keys(params.messages).map((key) => [key, key]))
 
-const endpointEvent = (userId: string, eventLocals: any = locals) => ({
+const endpointEvent = (userId: string, eventLocals: SsrModuleExport = locals) => ({
   url: new URL(`https://wikijump.test/-/messages/compose/recipient?userId=${userId}`),
   locals: eventLocals
 })
@@ -139,7 +141,7 @@ test("compatibility private-message destinations support optional subject and bo
 })
 
 test("the compatibility account document is available to anonymous viewers without a server redirect", async () => {
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     if (method === "translate") return translations(params)
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
@@ -161,7 +163,7 @@ test("the compatibility account document is available to anonymous viewers witho
 })
 
 test("the authenticated compatibility document leaves fragment resolution to the client", async () => {
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     if (method === "translate") return translations(params)
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
@@ -175,8 +177,8 @@ test("the authenticated compatibility document leaves fragment resolution to the
 })
 
 test("the recipient endpoint resolves a numeric compatibility recipient through user lookup", async () => {
-  const calls: any[] = []
-  client.request = async (method: string, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "user_get") {
       assert.equal(params.user, 987658)
@@ -200,8 +202,8 @@ test("the recipient endpoint resolves a numeric compatibility recipient through 
 })
 
 test("the recipient endpoint rejects anonymous malformed missing sentinel and deleted recipients", async () => {
-  const calls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "user_get") {
       if (params.user === 999999999) return null
@@ -284,7 +286,7 @@ test("username private-message helpers parse username targets and build compose 
 })
 
 test("the recipient endpoint and username compose route resolve a recipient by username", async () => {
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     if (method === "translate") return translations(params)
     if (method === "user_get") {
       if (params.user === "alice-example" || params.user === "Alice Example") {

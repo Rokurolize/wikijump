@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { once } from "node:events"
 import { readFile } from "node:fs/promises"
@@ -13,28 +15,28 @@ const siteId = 17
 const settingsRevision = 4
 const sessionToken = "site-settings-session"
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let readable: any
-let client: any
-let originalClientRequest: any
-let adminData: any
-let siteSettingsComponent: any
-let layoutSettingsComponent: any
-let analyticsSettingsComponent: any
-let membershipSettingsComponent: any
-let rootLayoutComponent: any
-let canonicalAdminPage: any
-let legacyAdminPage: any
-let canonicalAdminError: any
-let legacyAdminError: any
-let canonicalAdminServer: any
-let legacyAdminServer: any
-let wikidotCollapsibles: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let readable: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let adminData: SsrModuleExport
+let siteSettingsComponent: SsrModuleExport
+let layoutSettingsComponent: SsrModuleExport
+let analyticsSettingsComponent: SsrModuleExport
+let membershipSettingsComponent: SsrModuleExport
+let rootLayoutComponent: SsrModuleExport
+let canonicalAdminPage: SsrModuleExport
+let legacyAdminPage: SsrModuleExport
+let canonicalAdminError: SsrModuleExport
+let legacyAdminError: SsrModuleExport
+let canonicalAdminServer: SsrModuleExport
+let legacyAdminServer: SsrModuleExport
+let wikidotCollapsibles: SsrModuleExport
 
 const requestContext = (
-  data: any,
+  data: SsrModuleExport,
   {
     error = null,
     routeId = "/[x+2d]/admin",
@@ -66,8 +68,8 @@ const requestContext = (
 }
 
 const renderComponent = (
-  component: any,
-  props: any,
+  component: SsrModuleExport,
+  props: SsrModuleExport,
   context: ReturnType<typeof requestContext> = requestContext(adminData)
 ) => {
   return render(component, { props, context })
@@ -107,10 +109,10 @@ before(async () => {
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ readable } = await vite.ssrLoadModule("svelte/store"))
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
 
   const { loadAdminPage } = await vite.ssrLoadModule("/src/lib/server/load/admin.ts")
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     if (method === "admin_view") {
       return { type: "site_found", data: { categories: [], page_templates: [] } }
     }
@@ -378,7 +380,7 @@ describe("Wikidot site settings public boundaries", () => {
   })
 
   it("server-renders analytics, theme, and toolbar settings from the request view", () => {
-    const enabledData: any = {
+    const enabledData: SsrModuleExport = {
       site: {
         name: "Rendered settings fixture",
         slug: "rendered-settings",
@@ -580,7 +582,7 @@ describe("Wikidot site settings public boundaries", () => {
   })
 
   it("serves analytics through nonce-protected full-document SSR without a remote loader", async () => {
-    client.request = async (method: any) => {
+    client.request = async (method) => {
       if (method === "preload_view") {
         return {
           site: {
@@ -632,7 +634,7 @@ describe("Wikidot site settings public boundaries", () => {
     server.listen(0, "127.0.0.1")
     await once(server, "listening")
     try {
-      const address = server.address()
+      const address = server.address() as import("node:net").AddressInfo
       assert.ok(address && typeof address === "object")
       const response = await fetch(`http://127.0.0.1:${address.port}/_admin`, {
         headers: {
@@ -687,10 +689,10 @@ describe("Wikidot site settings public boundaries", () => {
     assert.ok(scriptStart >= 0)
     assert.ok(scriptEnd > scriptStart)
 
-    const selectors: any[] = []
-    const context: any = {
+    const selectors: SsrModuleExport[] = []
+    const context: SsrModuleExport = {
       document: {
-        querySelector(selector: any) {
+        querySelector(selector: SsrModuleExport) {
           selectors.push(selector)
           return selector === 'meta[name="wikidot-site-analytics-profile"]'
             ? { content: "UA-1-2\n" }
@@ -888,10 +890,10 @@ describe("Wikidot site settings public boundaries", () => {
       }
     ]
 
-    const calls: any[] = []
+    const calls: JSONRPCParams[] = []
     let sessionExpired = false
-    let mutationFailure: any = null
-    client.request = async (method: any, params: any, context: any) => {
+    let mutationFailure: SsrModuleExport = null
+    client.request = async (method, params, context) => {
       calls.push({ method, params, context })
       if (method === "session_get") return sessionExpired ? null : { user_id: 41 }
       if (mutationFailure) throw mutationFailure
@@ -1017,8 +1019,8 @@ describe("Wikidot site settings public boundaries", () => {
     assert.equal(Object.hasOwn(data.site_settings.membership, "password"), false)
     assert.equal(Object.hasOwn(data.site_settings.membership, "password_hash"), false)
 
-    const calls: any[] = []
-    client.request = async (method: any, params: any, context: any) => {
+    const calls: JSONRPCParams[] = []
+    client.request = async (method, params, context) => {
       calls.push({ method, params, context })
       if (method === "session_get") return { user_id: 41 }
       if (method === "membership_application_review") return "accepted"
@@ -1056,8 +1058,8 @@ describe("Wikidot site settings public boundaries", () => {
   })
 
   it("page template settings bind the category mutation to the trusted site actor", async () => {
-    const calls: any[] = []
-    client.request = async (method: any, params: any, context: any) => {
+    const calls: JSONRPCParams[] = []
+    client.request = async (method, params, context) => {
       calls.push({ method, params, context })
       if (method === "session_get") return { user_id: 41 }
       if (method === "category_update") return { category_id: 23, template_page_id: 91 }
@@ -1113,7 +1115,7 @@ describe("Wikidot site settings public boundaries", () => {
       form: null,
       params: {}
     }).body
-    const formActions = (body: any) =>
+    const formActions = (body: SsrModuleExport) =>
       [...body.matchAll(/<form[^>]+action="([^"]+)"/gu)].map((match) => match[1])
     assert.deepEqual(formActions(legacyBody), formActions(canonicalBody))
     for (const id of ["sm-general-form", "wikijump-layout-settings"]) {

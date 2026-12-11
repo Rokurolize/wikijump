@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
@@ -6,12 +8,12 @@ import { createJiti } from "jiti"
 
 const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
 const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { client } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url))
-)
-const { savePageOne } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/xmlrpc/resource-methods.ts", import.meta.url))
-)
+const { client } = await jiti.import<
+  typeof import("../src/lib/server/deepwell/index.ts")
+>(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
+const { savePageOne } = await jiti.import<
+  typeof import("../src/lib/server/xmlrpc/resource-methods.ts")
+>(fileURLToPath(new URL("../src/lib/server/xmlrpc/resource-methods.ts", import.meta.url)))
 
 const page = {
   page_id: 3000173,
@@ -27,7 +29,7 @@ const page = {
   rating: 173
 }
 
-const installWriteCredentials = (t: any) => {
+const installWriteCredentials = (t: SsrModuleExport) => {
   const originalUsername = process.env.XML_RPC_WRITE_USERNAME
   const originalPassword = process.env.XML_RPC_WRITE_PASSWORD
   process.env.XML_RPC_WRITE_USERNAME = "xmlrpc-lease-user"
@@ -40,15 +42,15 @@ const installWriteCredentials = (t: any) => {
   })
 }
 
-const installStub = (t: any, overrides: any = {}) => {
+const installStub = (t: SsrModuleExport, overrides: SsrModuleExport = {}) => {
   installWriteCredentials(t)
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   t.after(() => {
     client.request = originalRequest
   })
 
-  const calls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (overrides[method]) return overrides[method](params)
     if (method === "site_get") return { site_id: 6000005 }
@@ -97,12 +99,12 @@ const installStub = (t: any, overrides: any = {}) => {
   return calls
 }
 
-const saveCall = (params: any) => ({
+const saveCall = (params: SsrModuleExport) => ({
   methodName: "pages.save_one",
   params: [{ site: "scp-wiki", page: page.slug, save_mode: "update", ...params }]
 })
 
-const methodsOf = (calls: any[]) => calls.map((call) => call.method)
+const methodsOf = (calls: SsrModuleExport[]) => calls.map((call) => call.method)
 
 test("pages.save_one acquires, presents, and releases an edit lease for a content save", async (t) => {
   const calls = installStub(t)
@@ -145,7 +147,7 @@ test("pages.save_one faults with the conflict data and writes nothing when the l
 
   await assert.rejects(
     savePageOne(saveCall({ content: "must not be written" }), "192.0.2.91"),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error.faultCode === 4304 &&
       error.faultString.includes("456") &&
       error.faultString.includes("812")
@@ -164,7 +166,7 @@ test("pages.save_one propagates a 4304 save rejection as a fault and still relea
 
   await assert.rejects(
     savePageOne(saveCall({ content: "updated body" }), "192.0.2.92"),
-    (error: any) => error.faultCode === 4304
+    (error: SsrModuleExport) => error.faultCode === 4304
   )
   const methods = methodsOf(calls)
   assert.ok(methods.indexOf("page_edit") < methods.indexOf("page_edit_lock_release"))
@@ -179,7 +181,7 @@ test("pages.save_one propagates a 4303 save rejection as a fault and still relea
 
   await assert.rejects(
     savePageOne(saveCall({ content: "updated body" }), "192.0.2.93"),
-    (error: any) => error.faultCode === 4303
+    (error: SsrModuleExport) => error.faultCode === 4303
   )
   assert.equal(methodsOf(calls).includes("page_edit_lock_release"), true)
 })

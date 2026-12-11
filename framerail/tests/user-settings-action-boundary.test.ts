@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
@@ -35,7 +37,7 @@ const requestEvent = ({
       body: data
     }),
     cookies: {
-      get(name: any) {
+      get(name: SsrModuleExport) {
         assert.equal(name, "wikijump_token")
         return sessionToken
       }
@@ -53,7 +55,7 @@ const requestEvent = ({
 test("user settings bind persistence to the server session actor", async () => {
   const previousWorkingDirectory = process.cwd()
   let vite
-  let client
+  let client: typeof import("../src/lib/server/deepwell/index.ts").client | undefined
   let originalRequest
 
   try {
@@ -63,11 +65,11 @@ test("user settings bind persistence to the server session actor", async () => {
     const { loadUserSettings, userDisplaySettingsAction } = await vite.ssrLoadModule(
       "/src/lib/server/load/user-settings.ts"
     )
-    originalRequest = client.request
+    originalRequest = client!.request.bind(client!)
 
-    const calls: any[] = []
+    const calls: JSONRPCParams[] = []
     let persistedLocales = ["en-US"]
-    client.request = async (method: any, params: any, context: any) => {
+    client!.request = async (method, params, context) => {
       calls.push({ method, params, context })
       if (method === "session_get") {
         if (params[0] === "stale-session") {
@@ -100,7 +102,8 @@ test("user settings bind persistence to the server session actor", async () => {
 
     await assert.rejects(
       loadUserSettings(async () => ({ user_session: null })),
-      (error: any) => error?.status === 303 && error?.location === "/-/login"
+      (error: { status?: number; location?: string }) =>
+        error?.status === 303 && error?.location === "/-/login"
     )
 
     const invalid = await userDisplaySettingsAction(requestEvent())

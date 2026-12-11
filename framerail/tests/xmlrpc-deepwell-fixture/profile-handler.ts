@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest, RpcParams } from "./context.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { fixtureState, requestContextHeaders } from "./context.ts"
@@ -20,7 +21,7 @@ export const handleProfileRpc = ({
   request,
   response
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: IncomingMessage
   response: ServerResponse
 }) => {
@@ -84,7 +85,7 @@ export const handleProfileRpc = ({
       "user_page"
     ] as const) {
       if (Object.hasOwn(params, key)) {
-        ;(fixtureState.authenticatedUser as Record<string, any>)[key] = params[key]
+        ;(fixtureState.authenticatedUser as Record<string, RpcParams>)[key] = params[key]
       }
     }
     return { result: fixtureState.authenticatedUser }

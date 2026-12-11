@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -8,14 +10,14 @@ const root = fileURLToPath(new URL("..", import.meta.url))
 const routedSiteId = 17
 const sessionToken = "forum-nesting-session"
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let discussionAction: any
-let forumNestingAction: any
-let ratingAction: any
-let siteIconsAction: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let discussionAction: SsrModuleExport
+let forumNestingAction: SsrModuleExport
+let ratingAction: SsrModuleExport
+let siteIconsAction: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -23,7 +25,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ discussionAction, forumNestingAction, ratingAction, siteIconsAction } =
     await vite.ssrLoadModule("/src/lib/server/load/admin.ts"))
 })
@@ -34,7 +36,11 @@ after(async () => {
   if (previousWorkingDirectory) process.chdir(previousWorkingDirectory)
 })
 
-const actionEvent = (action: any, submittedSiteId: any, fields: any) => {
+const actionEvent = (
+  action: SsrModuleExport,
+  submittedSiteId: SsrModuleExport,
+  fields: SsrModuleExport
+) => {
   const data = new FormData()
   data.set("siteId", String(submittedSiteId))
   for (const [name, value] of Object.entries(fields)) data.set(name, String(value))
@@ -54,8 +60,8 @@ const actionEvent = (action: any, submittedSiteId: any, fields: any) => {
 }
 
 test("forum nesting updates stay bound to the routed site", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 41 }
     if (method === "site_update") return { settings_revision: 5 }
@@ -93,8 +99,8 @@ test("forum nesting updates stay bound to the routed site", async () => {
 })
 
 test("discussion updates stay bound to the routed site", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 41 }
     if (method === "category_update") return { category_id: 23 }
@@ -130,8 +136,8 @@ test("discussion updates stay bound to the routed site", async () => {
 })
 
 test("rating updates stay bound to the routed site", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 41 }
     if (method === "category_update") return { category_id: 23 }
@@ -178,8 +184,8 @@ test("rating updates stay bound to the routed site", async () => {
 })
 
 test("site icon updates stay bound to the routed site", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 41 }
     if (method === "site_update") return { settings_revision: 5 }

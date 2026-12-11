@@ -1,3 +1,5 @@
+import type { IncomingMessage, ServerResponse } from "node:http"
+import type { FixtureRpcRequest } from "./context.ts"
 import { fixtureState, hasExactKeys, isFixtureSiteId } from "./context.ts"
 import { sendRpcError } from "./response.ts"
 
@@ -6,9 +8,9 @@ export const handleSiteRpc = ({
   request,
   response
 }: {
-  rpcRequest: any
-  request?: any
-  response?: any
+  rpcRequest: FixtureRpcRequest
+  request?: IncomingMessage
+  response?: ServerResponse
 }) => {
   let result
 
@@ -356,7 +358,7 @@ export const handleSiteRpc = ({
       rpcRequest.params.object_type !== "user" ||
       rpcRequest.params.object_id === String(actor)
     ) {
-      sendRpcError(response, rpcRequest.id, 4000, "Invalid report target")
+      sendRpcError(response!, rpcRequest.id, 4000, "Invalid report target")
       return { responded: true }
     }
     const existing = fixtureState.moderationReviewItems.find(
@@ -405,7 +407,7 @@ export const handleSiteRpc = ({
           ? 123
           : undefined
     if (actor === undefined) {
-      sendRpcError(response, rpcRequest.id, 4001, "not authenticated")
+      sendRpcError(response!, rpcRequest.id, 4001, "not authenticated")
       return { responded: true }
     }
     result = {
@@ -427,7 +429,7 @@ export const handleSiteRpc = ({
           ? 123
           : undefined
     if (actor === undefined) {
-      sendRpcError(response, rpcRequest.id, 4001, "not authenticated")
+      sendRpcError(response!, rpcRequest.id, 4001, "not authenticated")
       return { responded: true }
     }
     const item = fixtureState.moderationReviewItems.find(
@@ -460,8 +462,13 @@ export const handleSiteRpc = ({
     if (rpcRequest.params?.status) {
       items = items.filter((item) => item.status === rpcRequest.params.status)
     }
+    const omitDedupeKey = <T extends { dedupe_key?: unknown }>(entry: T) => {
+      const copy = { ...entry }
+      delete copy.dedupe_key
+      return copy
+    }
     result = {
-      items: items.map(({ dedupe_key, ...item }) => item),
+      items: items.map(omitDedupeKey),
       next_cursor: null
     }
   } else if (rpcRequest.method === "moderation_review_get") {
@@ -469,7 +476,8 @@ export const handleSiteRpc = ({
       (entry) => entry.review_item_id === rpcRequest.params?.review_item_id
     )
     if (!item) return undefined
-    const { dedupe_key, ...projected } = item
+    const projected = { ...item }
+    delete (projected as { dedupe_key?: unknown }).dedupe_key
     result = {
       item: projected,
       incidences: fixtureState.moderationReviewIncidences.filter(
@@ -487,7 +495,8 @@ export const handleSiteRpc = ({
     item.resolved_at = "2026-01-05T00:01:00Z"
     item.updated_at = "2026-01-05T00:01:00Z"
     item.resolved_by = 123
-    const { dedupe_key, ...projected } = item
+    const projected = { ...item }
+    delete (projected as { dedupe_key?: unknown }).dedupe_key
     result = projected
   } else if (
     rpcRequest.method === "site_domain" &&
@@ -915,7 +924,7 @@ export const handleSiteRpc = ({
     rpcRequest.params.messages !== null &&
     Array.isArray(rpcRequest.params.strip_message_keys)
   ) {
-    const isJapanese = rpcRequest.params.locales.some((locale: any) =>
+    const isJapanese = rpcRequest.params.locales.some((locale: string) =>
       `${locale}`.toLowerCase().startsWith("ja")
     )
     const authLabels: Record<string, string> = isJapanese

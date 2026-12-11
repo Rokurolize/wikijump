@@ -1,3 +1,4 @@
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -10,11 +11,11 @@ const currentRevision = 7
 const staleRevision = 2
 const sessionToken = "category-revision-session"
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let actions: Record<string, any>
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let actions: Record<string, JSONRPCParams>
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -22,7 +23,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   actions = await vite.ssrLoadModule("/src/lib/server/load/admin.ts")
 })
 
@@ -101,9 +102,9 @@ const cases: { action: string; fields: Record<string, unknown> }[] = [
 
 test("stale category settings revisions reach the five category actions and reject their writes", async () => {
   for (const { action, fields } of cases) {
-    const calls: any[] = []
+    const calls: JSONRPCParams[] = []
     let rejectStale = true
-    client.request = async (method: any, params: any, context: any) => {
+    client.request = async (method, params, context) => {
       calls.push({ method, params, context })
       if (method === "session_get") return { user_id: 41 }
       if (method === "category_update") {

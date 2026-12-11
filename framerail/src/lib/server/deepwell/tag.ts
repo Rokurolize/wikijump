@@ -59,8 +59,8 @@ export interface SiteTagRuleDefinition {
 
 export interface TagApplicationCheckResult {
   allowed: boolean
-  violations: Array<Record<string, unknown>>
-  warnings: Array<Record<string, unknown>>
+  violations: Record<string, unknown>[]
+  warnings: Record<string, unknown>[]
 }
 
 export type TagMigrationOperation =
@@ -77,7 +77,7 @@ export interface TagMigrationPagePreview {
   after_tags: string[]
   added: string[]
   removed: string[]
-  violations: Array<Record<string, unknown>>
+  violations: Record<string, unknown>[]
 }
 
 export interface TagMigrationPreview {
@@ -124,7 +124,7 @@ export interface AdvancedTagSearchInput {
 
 export interface AdvancedTagSearchOutput {
   total: number
-  pages: Array<{
+  pages: {
     page_id: number
     slug: string
     title: string
@@ -132,13 +132,13 @@ export interface AdvancedTagSearchOutput {
     author_slug: string | null
     created_at: string
     updated_at: string
-  }>
-  related_tags: Array<{
+  }[]
+  related_tags: {
     tag: string
     related_to: string
     relation_type: TagRelationType
     note: string
-  }>
+  }[]
   expanded_tags: string[]
 }
 

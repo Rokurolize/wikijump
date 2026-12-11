@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -50,7 +52,7 @@ const siteBan = {
   deleted_at: null
 }
 
-const makeMemberRoster = (roles: any[] = []) => ({
+const makeMemberRoster = (roles: SsrModuleExport[] = []) => ({
   total: 1,
   offset: 0,
   limit: 25,
@@ -92,20 +94,20 @@ const slugRule = {
 
 let memberRoster = makeMemberRoster()
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let readable: any
-let client: any
-let originalClientRequest: any
-let actions: any
-let loadAdminPage: any
-let domainComponent: any
-let rolesComponent: any
-let blocksComponent: any
-let memberComponent: any
-let transferComponent: any
-let serverModule: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let readable: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let actions: SsrModuleExport
+let loadAdminPage: SsrModuleExport
+let domainComponent: SsrModuleExport
+let rolesComponent: SsrModuleExport
+let blocksComponent: SsrModuleExport
+let memberComponent: SsrModuleExport
+let transferComponent: SsrModuleExport
+let serverModule: SsrModuleExport
 
 const parentData = async () => ({
   site: {
@@ -142,9 +144,9 @@ const adminViewData = () => ({
   role_permissions: [decoratedPermission]
 })
 
-const installRpcMock = (calls: any[], data = adminViewData()) => {
+const installRpcMock = (calls: SsrModuleExport[], data = adminViewData()) => {
   memberRoster = makeMemberRoster()
-  client.request = async (method: string, params: any, context: any) => {
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "admin_view") {
       return { type: "site_found", data: { categories: [], page_templates: [] } }
@@ -176,8 +178,9 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     }
     if (method === "filter_restore") return filterRule
     if (method === "slug_rule_create") return slugRule
-    if (method === "slug_rule_delete")
+    if (method === "slug_rule_delete") {
       return { ...slugRule, deleted_at: "2026-02-04T04:05:06Z" }
+    }
     if (method === "get_decorated_role_permissions") return data.role_permissions
     if (method === "session_get") return { user_id: 41 }
     if (method === "user_get") return { user_id: 42, name: "Test User" }
@@ -209,7 +212,7 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
     }
     if (method === "user_role_revoke") {
       memberRoster.members[0].roles = memberRoster.members[0].roles.filter(
-        (entry: any) => entry.role_id !== params.role_id
+        (entry: SsrModuleExport) => entry.role_id !== params.role_id
       )
       return undefined
     }
@@ -220,7 +223,7 @@ const installRpcMock = (calls: any[], data = adminViewData()) => {
   }
 }
 
-const adminData = async (calls: any[], data = adminViewData()) => {
+const adminData = async (calls: SsrModuleExport[], data = adminViewData()) => {
   installRpcMock(calls, data)
   const request = new Request("https://wikijump.test/--/admin", {
     headers: {
@@ -258,7 +261,7 @@ const actionEvent = (
   }
 }
 
-const requestContext = (data: any) => {
+const requestContext = (data: SsrModuleExport) => {
   const page = {
     data,
     error: null,
@@ -290,7 +293,7 @@ before(async () => {
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ readable } = await vite.ssrLoadModule("svelte/store"))
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   actions = await vite.ssrLoadModule("/src/lib/server/load/admin.ts")
   ;({ loadAdminPage } = actions)
   ;({ default: domainComponent } = await vite.ssrLoadModule(
@@ -320,7 +323,7 @@ after(async () => {
 })
 
 test("admin surfaces load from the real domain and role endpoints", async () => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   const data = await adminData(calls)
   assert.deepEqual(
     calls.map((call) => call.method),
@@ -440,7 +443,7 @@ test("admin surfaces load from the real domain and role endpoints", async () => 
 })
 
 test("admin member search query reaches the roster endpoint", async () => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   installRpcMock(calls)
   const request = new Request(
     "https://wikijump.test/--/admin?membersSearch=Fixture+Member",
@@ -471,7 +474,7 @@ test("admin member search query reaches the roster endpoint", async () => {
 })
 
 test("custom domain actions use real endpoints and reject other sites", async () => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   installRpcMock(calls)
   const created = await actions.domainCreateAction(
     actionEvent("customDomainCreate", {
@@ -529,7 +532,7 @@ test("custom domain actions use real endpoints and reject other sites", async ()
 })
 
 test("role actions use real endpoints with session attribution", async () => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   installRpcMock(calls)
   const created = await actions.roleCreateAction(
     actionEvent("roleCreate", {
@@ -641,7 +644,7 @@ test("role actions use real endpoints with session attribution", async () => {
 })
 
 test("role writes reject a missing revision before reaching deepwell", async () => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   installRpcMock(calls)
   const permissions = await actions.rolePermissionsUpdateAction(
     actionEvent("rolePermissions", {
@@ -674,7 +677,7 @@ test("role writes reject a missing revision before reaching deepwell", async () 
 })
 
 test("block actions use the site ban endpoints with matching actor and IP", async () => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   installRpcMock(calls)
   const lookup = await actions.blockLookupAction(
     actionEvent("blockLookup", { siteId, userId: 42 })
@@ -798,7 +801,7 @@ test("block actions use the site ban endpoints with matching actor and IP", asyn
 })
 
 test("member actions compare live role assignments before granting or revoking", async () => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   installRpcMock(calls)
   const granted = await actions.memberRolesAction(
     actionEvent("memberRoles", { siteId, userId: 42, roleIds: [role.role_id] })
@@ -864,7 +867,7 @@ test("member actions compare live role assignments before granting or revoking",
 })
 
 test("member removal uses the membership endpoint with actor reason and IP", async () => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   installRpcMock(calls)
   const removed = await actions.memberRemoveAction(
     actionEvent("memberRemove", { siteId, userId: 42, reason: "Left the project" })
@@ -891,7 +894,7 @@ test("member removal uses the membership endpoint with actor reason and IP", asy
 })
 
 test("filter actions use the filter endpoints with IP and authenticated context", async () => {
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   installRpcMock(calls)
   const created = await actions.filterCreateAction(
     actionEvent("filterCreate", {

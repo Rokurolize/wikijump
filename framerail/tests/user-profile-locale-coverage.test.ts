@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import { strict as assert } from "node:assert"
 import { readdirSync, readFileSync, existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -8,7 +9,7 @@ import { createTestViteServer } from "./vite-test-server.ts"
 const root = fileURLToPath(new URL("..", import.meta.url))
 const fluentRoot = fileURLToPath(new URL("../../locales/fluent", import.meta.url))
 
-const fluentSelectors = (source: any) => {
+const fluentSelectors = (source: SsrModuleExport) => {
   const selectors = new Set()
   let message = null
   for (const line of source.split("\n")) {
@@ -26,7 +27,7 @@ const fluentSelectors = (source: any) => {
   return selectors
 }
 
-const localeSelectors = (locale: any) => {
+const localeSelectors = (locale: SsrModuleExport) => {
   const selectors = new Set()
   for (const component of readdirSync(fluentRoot, { withFileTypes: true })) {
     if (!component.isDirectory()) continue
@@ -39,12 +40,15 @@ const localeSelectors = (locale: any) => {
   return selectors
 }
 
-const profileRouteTranslateKeys = async (vite: any, client: any) => {
+const profileRouteTranslateKeys = async (
+  vite: Awaited<ReturnType<typeof createTestViteServer>>,
+  client: typeof import("../src/lib/server/deepwell/index.ts").client
+) => {
   const { loadUser } = await vite.ssrLoadModule("/src/lib/server/load/user.ts")
-  const originalRequest = client.request
-  let requestedKeys: any = null
+  const originalRequest = client.request.bind(client)
+  let requestedKeys: SsrModuleExport = null
 
-  client.request = async (method: any, params: any) => {
+  client.request = async (method, params) => {
     if (method === "user_view") {
       return {
         type: "user_found",

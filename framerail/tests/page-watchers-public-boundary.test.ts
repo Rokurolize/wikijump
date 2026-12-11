@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -6,13 +8,13 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let watchersList: any
-let client: any
-let originalClientRequest: any
-let pageWatchersAction: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let watchersList: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let pageWatchersAction: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -21,7 +23,7 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ pageWatchersAction } = await vite.ssrLoadModule(
     "/src/lib/server/load/page/page-relation-actions.ts"
   ))
@@ -65,8 +67,8 @@ test("Watchers renders typed public identities without exposing an untyped ID", 
 })
 
 test("Watchers action derives the site from trusted context and remains anonymous", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "page_watchers") {
       return [

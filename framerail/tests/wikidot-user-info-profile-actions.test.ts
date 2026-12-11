@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
@@ -13,10 +14,10 @@ import { showUserProfileActionAuthenticationGuard } from "../src/lib/user-profil
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let userInfoPage: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let userInfoPage: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -51,12 +52,13 @@ const publicUser: Record<string, unknown> = {
   locales: ["en"]
 }
 
-const loadFoundProfile = (): Promise<any> =>
+const loadFoundProfile = (): Promise<SsrModuleExport> =>
   loadWikidotUserInfo({
     siteId: 7,
     locales: ["en"],
     target: "the-administrator",
-    userView: async () => ({ type: "user_found", data: { user: publicUser } }) as any
+    userView: async () =>
+      ({ type: "user_found", data: { user: publicUser } }) as SsrModuleExport
   })
 
 test("UserInfo projects the live action row as three evidenced controls", async () => {

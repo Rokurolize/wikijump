@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import type { IncomingMessage } from "node:http"
 
 import { fixtureState, hasExactKeys, requestContextHeaders } from "./context.ts"
@@ -6,7 +7,7 @@ export const handleIdentityRpc = ({
   rpcRequest,
   request
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: IncomingMessage
 }) => {
   const { pageWriteRequests } = fixtureState

@@ -3,7 +3,7 @@ import { after, before, test } from "node:test"
 
 import { createTestViteServer } from "./vite-test-server.ts"
 
-let vite: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
 let sessionCookieDomain: typeof import("../src/lib/server/auth/session-cookie.ts").sessionCookieDomain
 
 before(async () => {

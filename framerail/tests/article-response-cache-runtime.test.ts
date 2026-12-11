@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import { strict as assert } from "node:assert"
 import test from "node:test"
 
@@ -11,7 +12,7 @@ test("runtime cache stores have explicit configuration and reset ownership", () 
     responseStore: { name: "responses" },
     tokenStore: { name: "tokens" }
   }
-  const reset = configureArticleResponseCacheStores(stores as any)
+  const reset = configureArticleResponseCacheStores(stores as SsrModuleExport)
 
   assert.equal(getArticleResponseCacheStores(), stores)
   reset()

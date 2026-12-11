@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -6,11 +7,11 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let post: any
-let client: any
-let originalClientRequest: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let post: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
 
 const SITE_HEADERS = {
   "X-Wikijump-Site-Id": "6000006",
@@ -29,7 +30,7 @@ const voter = {
   value: 1
 }
 
-const whoRatedForm = (pageId: any) => {
+const whoRatedForm = (pageId: SsrModuleExport) => {
   const form = new URLSearchParams()
   form.set("moduleName", "pagerate/WhoRatedPageModule")
   form.set("pageId", String(pageId))
@@ -37,7 +38,7 @@ const whoRatedForm = (pageId: any) => {
   return form
 }
 
-const postWhoRated = (pageId: any) =>
+const postWhoRated = (pageId: SsrModuleExport) =>
   post({
     request: new Request("https://scp-wiki.wikijump.test/ajax-module-connector.php", {
       method: "POST",
@@ -57,7 +58,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ POST: post } = await vite.ssrLoadModule(
     "/src/routes/(app)/ajax-module-connector.php/+server.ts"
   ))
@@ -70,7 +71,7 @@ after(async () => {
 })
 
 test("imported page with a baseline but no local votes answers the honest unavailable roster", async () => {
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     if (method === "page_who_rated") return []
     if (method === "page_get_score") {
       return { page_id: 3000000026, score: 461 }
@@ -90,7 +91,7 @@ test("imported page with a baseline but no local votes answers the honest unavai
 })
 
 test("page with no score and no votes answers the pinned empty roster", async () => {
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     if (method === "page_who_rated") return []
     if (method === "page_get_score") {
       return { page_id: 3000000026, score: 0 }
@@ -107,7 +108,7 @@ test("page with no score and no votes answers the pinned empty roster", async ()
 })
 
 test("page with local votes answers the printuser roster", async () => {
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     if (method === "page_who_rated") return [voter]
     throw new Error(`Unexpected Deepwell method ${method}`)
   }

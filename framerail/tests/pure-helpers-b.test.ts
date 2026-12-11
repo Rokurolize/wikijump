@@ -5,7 +5,7 @@ import { urlHost } from "../src/lib/server/deepwell/url.ts"
 import { classifyWikidotSiteChangesRequest } from "../src/lib/server/wikidot-site-changes.ts"
 import { normalizeWikidotLocale } from "../src/lib/wikidot/wikidot-locale.ts"
 
-const fields = (entries: Array<[string, string]>): Map<string, string> => new Map(entries)
+const fields = (entries: [string, string][]): Map<string, string> => new Map(entries)
 
 test("normalizeWikidotLocale lowercases and normalizes separators", () => {
   assert.equal(normalizeWikidotLocale(null), "")

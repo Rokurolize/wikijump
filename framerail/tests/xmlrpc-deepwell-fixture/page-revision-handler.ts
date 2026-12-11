@@ -1,14 +1,15 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import { fixtureState, hasExactKeys, pageById, requestContextHeaders } from "./context.ts"
 
 export const handlePageRevisionRpc = ({
   rpcRequest,
   request
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
 }) => {
   const { counters, pageWriteRequests } = fixtureState
-  let result: any
+  let result: unknown
 
   if (
     rpcRequest.method === "page_rollback" &&

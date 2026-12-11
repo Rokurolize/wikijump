@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { createServer as createHttpServer } from "node:http"
 import { fileURLToPath } from "node:url"
@@ -40,7 +41,7 @@ const viewer = {
   user_session: null
 }
 
-const forumBodies: any = {
+const forumBodies: SsrModuleExport = {
   "forum/ForumStartModule": {
     status: "ok",
     body: '<section data-forum-fixture="populated"><!--forum-source-note-->forum</section>',
@@ -58,7 +59,7 @@ const forumBodies: any = {
   }
 }
 
-const pageContentBody = (html: any) => {
+const pageContentBody = (html: SsrModuleExport) => {
   const opening = /<div\b[^>]*\bid="page-content"[^>]*>/gu.exec(html)
   assert.ok(opening)
 
@@ -74,14 +75,14 @@ const pageContentBody = (html: any) => {
   assert.fail("page-content div is not closed")
 }
 
-let previousWorkingDirectory: any
-let previousDeepwellHost: any
-let previousDeepwellPort: any
-let previousDeepwellToken: any
-let vite: any
-let deepwellServer: any
-let server: any
-let baseUrl: any
+let previousWorkingDirectory: string
+let previousDeepwellHost: SsrModuleExport
+let previousDeepwellPort: SsrModuleExport
+let previousDeepwellToken: SsrModuleExport
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let deepwellServer: import("node:http").Server
+let server: import("node:http").Server
+let baseUrl: string
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -116,8 +117,10 @@ before(async () => {
       )
     })
   })
-  await new Promise((resolve) => deepwellServer.listen(0, "127.0.0.1", resolve))
-  const deepwellAddress = deepwellServer.address()
+  await new Promise<void>((resolve) =>
+    deepwellServer.listen(0, "127.0.0.1", () => resolve())
+  )
+  const deepwellAddress = deepwellServer.address() as import("node:net").AddressInfo
   assert.equal(typeof deepwellAddress, "object")
   process.env.DEEPWELL_HOST = "127.0.0.1"
   process.env.DEEPWELL_PORT = String(deepwellAddress.port)
@@ -126,8 +129,8 @@ before(async () => {
   vite = await createTestViteServer()
 
   server = createHttpServer((request, response) => vite.middlewares(request, response))
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  const address = server.address() as import("node:net").AddressInfo
   assert.equal(typeof address, "object")
   baseUrl = `http://127.0.0.1:${address.port}`
 })

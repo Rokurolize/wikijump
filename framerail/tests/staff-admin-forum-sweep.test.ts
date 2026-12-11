@@ -1,9 +1,10 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 
 import { createTestViteServer } from "./vite-test-server.ts"
 
-let vite: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
 
 before(async () => {
   vite = await createTestViteServer()
@@ -27,13 +28,17 @@ test("#2848 availableQuickPromotionRoles surfaces unheld moderator, admin, and s
 
   const plainMember = { roles: [] }
   assert.deepEqual(
-    availableQuickPromotionRoles(plainMember, assignableRoles).map((r: any) => r.name),
+    availableQuickPromotionRoles(plainMember, assignableRoles).map(
+      (r: SsrModuleExport) => r.name
+    ),
     ["admin", "moderator", "staff"]
   )
 
   const modMember = { roles: [{ role_id: 2, name: "moderator" }] }
   assert.deepEqual(
-    availableQuickPromotionRoles(modMember, assignableRoles).map((r: any) => r.name),
+    availableQuickPromotionRoles(modMember, assignableRoles).map(
+      (r: SsrModuleExport) => r.name
+    ),
     ["admin", "staff"]
   )
 })

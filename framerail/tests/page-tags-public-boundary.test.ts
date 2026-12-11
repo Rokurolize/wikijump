@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -6,13 +8,13 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let tagsPane: any
-let client: any
-let originalClientRequest: any
-let pageEditAction: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let tagsPane: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let pageEditAction: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -21,7 +23,7 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ pageEditAction } = await vite.ssrLoadModule(
     "/src/lib/server/load/page/page-edit-actions.ts"
   ))
@@ -71,8 +73,8 @@ test("Tags SSR exposes the current space-separated tags through the trusted edit
 })
 
 test("Tags submission preserves page content and changes tags at the authenticated page action", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") {
       return {

@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import { fixtureState, pageById, requestContextHeaders } from "./context.ts"
 import { pages } from "./data.ts"
 import {
@@ -66,7 +67,7 @@ export const handlePageEditRpc = ({
   request,
   response
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
   response: import("node:http").ServerResponse
 }) => {

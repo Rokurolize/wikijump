@@ -15,7 +15,7 @@ const fields = (source: string, opening: string) => {
 
 test("Framerail PageOptions names exactly Deepwell's page view option fields", () => {
   assert.deepEqual(
-    fields(read("../src/lib/types.ts"), "export interface PageOptions {"),
+    fields(read("../src/lib/types/page.ts"), "export interface PageOptions {"),
     fields(
       read("../../deepwell/src/services/view/options.rs"),
       "pub struct PageOptions {"

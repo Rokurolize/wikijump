@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { createServer as createHttpServer } from "node:http"
 import { fileURLToPath } from "node:url"
@@ -101,7 +102,7 @@ const permissionsPage = {
   data: { ...pageBase, banned: false }
 }
 
-const articleView = (route: any) => {
+const articleView = (route: SsrModuleExport) => {
   const slug = route?.slug
   const wikijumpLayout = [
     "wikijump-document",
@@ -135,7 +136,7 @@ const deepwellInfo = {
   compile_info: { rustc_version: "rustc fixture" }
 }
 
-const rpcResult = (method: any, params: any) => {
+const rpcResult = (method: SsrModuleExport, params: SsrModuleExport) => {
   if (method === "article_view") return articleView(params.route)
   if (method === "article_view_cache_metadata") {
     return {
@@ -150,21 +151,21 @@ const rpcResult = (method: any, params: any) => {
   throw new Error(`Unexpected Deepwell method ${method}`)
 }
 
-const listen = async (server: any) => {
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
+const listen = async (server: SsrModuleExport) => {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  const address = server.address() as import("node:net").AddressInfo
   assert.equal(typeof address, "object")
   return address.port
 }
 
-const readBody = async (request: any) => {
+const readBody = async (request: SsrModuleExport) => {
   const chunks: Buffer[] = []
   for await (const chunk of request) chunks.push(Buffer.from(chunk))
   return Buffer.concat(chunks).toString("utf8")
 }
 
-const deepwellHandler = async (request: any, response: any) => {
-  let rpcRequest: any
+const deepwellHandler = async (request: SsrModuleExport, response: SsrModuleExport) => {
+  let rpcRequest: SsrModuleExport
   try {
     assert.equal(request.method, "POST")
     assert.equal(request.url, "/jsonrpc")
@@ -190,7 +191,10 @@ const deepwellHandler = async (request: any, response: any) => {
   }
 }
 
-const assertWikidotLanguageDocument = (html: any, locale: any) => {
+const assertWikidotLanguageDocument = (
+  html: SsrModuleExport,
+  locale: SsrModuleExport
+) => {
   assert.match(
     html,
     new RegExp(
@@ -206,7 +210,10 @@ const assertWikidotLanguageDocument = (html: any, locale: any) => {
   )
 }
 
-const assertWikijumpLanguageDocument = (html: any, locale: any) => {
+const assertWikijumpLanguageDocument = (
+  html: SsrModuleExport,
+  locale: SsrModuleExport
+) => {
   assert.match(html, new RegExp(`<html lang="${locale}">`, "u"))
   assert.doesNotMatch(
     html,
@@ -214,12 +221,12 @@ const assertWikijumpLanguageDocument = (html: any, locale: any) => {
   )
 }
 
-let previousWorkingDirectory: any
-let previousEnvironment: any
-let deepwellServer: any
-let vite: any
-let framerailServer: any
-let baseUrl: any
+let previousWorkingDirectory: string
+let previousEnvironment: SsrModuleExport
+let deepwellServer: import("node:http").Server
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let framerailServer: SsrModuleExport
+let baseUrl: string
 
 before(async () => {
   previousWorkingDirectory = process.cwd()

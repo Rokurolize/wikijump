@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { createServer as createHttpServer } from "node:http"
 import { fileURLToPath } from "node:url"
@@ -11,15 +12,15 @@ const siteHeaders = {
   "X-Wikijump-Site-Slug": "test"
 }
 
-let previousWorkingDirectory: any
-let vite: any
-let server: any
-let baseUrl: any
-let client: any
-let originalClientRequest: any
-let feedCalls: any[]
-let feedOutput: any
-let requestedScopeOutput: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let server: import("node:http").Server
+let baseUrl: string
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let feedCalls: SsrModuleExport[]
+let feedOutput: SsrModuleExport
+let requestedScopeOutput: SsrModuleExport
 
 const feedItem = {
   forum_post_id: 91,
@@ -44,8 +45,8 @@ before(async () => {
   process.chdir(root)
   vite = await createTestViteServer()
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
-  client.request = async (method: any, params: any) => {
+  originalClientRequest = client.request.bind(client)
+  client.request = async (method, params) => {
     if (method === "wikidot_forum_feed") {
       feedCalls.push([params.kind, params.category_id, params.thread_id])
       if (feedOutput === null) return null
@@ -55,8 +56,8 @@ before(async () => {
   }
 
   server = createHttpServer((request, response) => vite.middlewares(request, response))
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  const address = server.address() as import("node:net").AddressInfo
   assert.equal(typeof address, "object")
   baseUrl = `http://127.0.0.1:${address.port}`
 })
@@ -121,7 +122,7 @@ test("forum feed reports a typed 403 when the site forums are disabled", async (
     assert.equal(response.status, 403)
     assert.equal(await response.text(), "Forums are disabled on this site.")
   } finally {
-    client.request = async (method: any, params: any) => {
+    client.request = async (method, params) => {
       feedCalls.push([params.kind, params.category_id, params.thread_id])
       if (feedOutput === null) return null
       return structuredClone({ ...feedOutput, ...requestedScopeOutput })

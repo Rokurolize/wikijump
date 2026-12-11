@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -30,13 +31,13 @@ const rawInfo = {
   future_private_field: "PRIVATE_FUTURE_FIELD_SENTINEL"
 }
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let client: any
-let originalClientRequest: any
-let aboutPage: any
-let aboutRoute: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let aboutPage: SsrModuleExport
+let aboutRoute: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -45,7 +46,7 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ default: aboutPage } = await vite.ssrLoadModule(
     "/src/routes/(native)/[x+2d]/about/+page.svelte"
   ))
@@ -61,7 +62,7 @@ after(async () => {
 })
 
 test("GET /-/about projects Deepwell info to its public fields", async () => {
-  client.request = async (method: any) => {
+  client.request = async (method) => {
     if (method === "info") return rawInfo
     if (method === "translate") return {}
     throw new Error(`Unexpected Deepwell method ${method}`)

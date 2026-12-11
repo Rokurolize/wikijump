@@ -1,8 +1,8 @@
 export interface AdvancedTagSearchFilters {
   includeTags?: readonly string[]
   excludeTags?: readonly string[]
-  anyOfTagGroups?: ReadonlyArray<readonly string[]>
-  xorTagGroups?: ReadonlyArray<readonly string[]>
+  anyOfTagGroups?: readonly (readonly string[])[]
+  xorTagGroups?: readonly (readonly string[])[]
   authors?: readonly string[]
   categories?: readonly string[]
   createdAfter?: string

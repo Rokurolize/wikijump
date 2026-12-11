@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
@@ -8,9 +10,9 @@ const root = fileURLToPath(new URL("..", import.meta.url))
 
 test("page creation binds parent follow-up to the assigned autonumbered slug", async () => {
   const previousWorkingDirectory = process.cwd()
-  let vite: any
-  let client: any
-  let originalRequest: any
+  let vite: Awaited<ReturnType<typeof createTestViteServer>> | undefined
+  let client: typeof import("../src/lib/server/deepwell/index.ts").client | undefined
+  let originalRequest: SsrModuleExport
 
   try {
     process.chdir(root)
@@ -19,10 +21,10 @@ test("page creation binds parent follow-up to the assigned autonumbered slug", a
     const { pageEditAction } = await vite.ssrLoadModule(
       "/src/lib/server/load/page/page-edit-actions.ts"
     )
-    originalRequest = client.request
+    originalRequest = client!.request.bind(client!)
 
-    const calls: any[] = []
-    client.request = async (method: any, params: any, context: any) => {
+    const calls: JSONRPCParams[] = []
+    client!.request = async (method, params, context) => {
       calls.push({ method, params, context })
       if (method === "session_get") {
         return {

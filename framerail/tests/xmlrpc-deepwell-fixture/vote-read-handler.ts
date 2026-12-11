@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import type { IncomingMessage } from "node:http"
 
 import { fixtureState, hasExactKeys, pageById, requestContextHeaders } from "./context.ts"
@@ -21,7 +22,7 @@ const handleVoteGetRpc = ({
   rpcRequest,
   request
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: IncomingMessage
 }) => {
   const pageId = rpcRequest.params?.page_id
@@ -50,7 +51,7 @@ export const handleVoteReadRpc = ({
   rpcRequest,
   request
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: IncomingMessage
 }) => {
   const voteGet = handleVoteGetRpc({ rpcRequest, request })

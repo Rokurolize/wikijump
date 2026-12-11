@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import { fixtureState, pageById, requestContextHeaders } from "./context.ts"
 import { pages } from "./data.ts"
 
@@ -38,7 +39,7 @@ export const handlePageRedirectStatusRpc = ({
   rpcRequest,
   request
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
 }) => {
   if (

@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { handleContactRpc } from "./contact-handler.ts"
@@ -15,7 +16,7 @@ export const dispatchFixtureRpc = ({
   response,
   port
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: IncomingMessage
   response: ServerResponse
   port: number

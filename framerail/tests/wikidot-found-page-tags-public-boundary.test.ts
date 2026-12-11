@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -7,13 +8,13 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let pageComponent: any
-let pageTagsComponent: any
-let PAGE_LAYOUT_CONTEXT_KEY: any
-let Layout: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let pageComponent: SsrModuleExport
+let pageTagsComponent: SsrModuleExport
+let PAGE_LAYOUT_CONTEXT_KEY: SsrModuleExport
+let Layout: typeof import("../src/lib/types.ts").Layout
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -72,47 +73,56 @@ const foundPageData = {
   internationalization: {}
 }
 
-const renderFoundPage = (data: any) =>
+const renderFoundPage = (data: SsrModuleExport) =>
   render(pageComponent, {
     props: { data },
     context: new Map([[PAGE_LAYOUT_CONTEXT_KEY, { current: Layout.WIKIDOT }]])
   }).body
 
-const assertTagTree = (body: any, tags: any, hidden: any = false) => {
+const assertTagTree = (
+  body: SsrModuleExport,
+  tags: SsrModuleExport,
+  hidden: SsrModuleExport = false
+) => {
   const tree = body.match(
     /<div class="page-tags(?: hidden)?"><span>[\s\S]*?<\/span><\/div>/u
   )
   assert.ok(tree, "tag links must retain their native div/span wrappers")
-  const root = parse(tree[0]).html.children as any[]
+  const root = parse(tree[0]).html.children as SsrModuleExport[]
   assert.equal(root.length, 1)
   assert.equal(root[0].type, "Element")
   assert.equal(root[0].name, "div")
   assert.equal(
-    root[0].attributes.find((attribute: any) => attribute.name === "class")?.value[0]
-      ?.data,
+    root[0].attributes.find((attribute: SsrModuleExport) => attribute.name === "class")
+      ?.value[0]?.data,
     `page-tags${hidden ? " hidden" : ""}`
   )
 
-  const spans = root[0].children.filter((child: any) => child.type === "Element")
+  const spans = root[0].children.filter(
+    (child: SsrModuleExport) => child.type === "Element"
+  )
   assert.equal(spans.length, 1)
   assert.equal(spans[0].name, "span")
   assert.ok(
     spans[0].children.every(
-      (child: any) => child.type === "Comment" || child.type === "Element"
+      (child: SsrModuleExport) => child.type === "Comment" || child.type === "Element"
     )
   )
 
-  const links = spans[0].children.filter((child: any) => child.type === "Element")
+  const links = spans[0].children.filter(
+    (child: SsrModuleExport) => child.type === "Element"
+  )
   assert.deepEqual(
-    links.map((link: any) => ({
-      href: link.attributes.find((attribute: any) => attribute.name === "href")?.value[0]
-        ?.data,
+    links.map((link: SsrModuleExport) => ({
+      href: link.attributes.find(
+        (attribute: SsrModuleExport) => attribute.name === "href"
+      )?.value[0]?.data,
       label: link.children
-        .filter((child: any) => child.type === "Text")
-        .map((child: any) => child.data)
+        .filter((child: SsrModuleExport) => child.type === "Text")
+        .map((child: SsrModuleExport) => child.data)
         .join("")
     })),
-    tags.map((tag: any) => ({
+    tags.map((tag: SsrModuleExport) => ({
       href: `/system:page-tags/tag/${tag}#pages`,
       label: tag
     }))
@@ -153,16 +163,16 @@ test("editing found-page route SSR preserves the hidden page-tags state", () => 
   assertTagTree(body, foundPageData.page_revision.tags, true)
 })
 
-const withoutMarkupNoise = (html: any) =>
+const withoutMarkupNoise = (html: SsrModuleExport) =>
   html
     .split("<!--")
-    .map((part: any, index: any) =>
+    .map((part: SsrModuleExport, index: SsrModuleExport) =>
       index === 0 ? part : part.slice(part.indexOf("-->") + 3)
     )
     .join("")
     .trim()
 
-const assertPageInfoBreakOrder = (body: any) => {
+const assertPageInfoBreakOrder = (body: SsrModuleExport) => {
   const breakTag = '<div id="page-info-break"></div>'
   const breakIndex = body.indexOf(breakTag)
   assert.notEqual(breakIndex, -1, "found pages must render Wikidot's #page-info-break")

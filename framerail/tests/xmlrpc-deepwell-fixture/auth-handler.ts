@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest } from "./context.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { handleIdentityRpc } from "./identity-handler.ts"
@@ -22,10 +23,10 @@ const memberManagementMethods = new Set([
 ])
 
 export const handleAuthRpc = (input: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: IncomingMessage
   response: ServerResponse
-}): { result?: any; responded?: boolean } | undefined => {
+}): { result?: unknown; responded?: boolean } | undefined => {
   if (
     memberManagementMethods.has(input.rpcRequest.method) &&
     !["fixture-session-token", "fixture-platform-session-token"].includes(

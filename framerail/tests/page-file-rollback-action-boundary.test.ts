@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 
@@ -13,8 +15,8 @@ const ROLLBACK = {
   comments: "issue 2195 test"
 }
 
-let harness: any
-let originalClientRequest: any
+let harness: SsrModuleExport
+let originalClientRequest: SsrModuleExport
 
 before(async () => {
   harness = await startPageActionHarness()
@@ -29,8 +31,12 @@ after(async () => {
 })
 
 test("forged anonymous file rollback is rejected before the mutation RPC", async () => {
-  const calls: any[] = []
-  harness.client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  harness.client.request = async (
+    method: SsrModuleExport,
+    params: SsrModuleExport,
+    context: SsrModuleExport
+  ) => {
     calls.push({ method, params, context })
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
@@ -50,8 +56,12 @@ test("forged anonymous file rollback is rejected before the mutation RPC", async
 })
 
 test("an authenticated file rollback retains its existing scoped Deepwell request", async () => {
-  const calls: any[] = []
-  harness.client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  harness.client.request = async (
+    method: SsrModuleExport,
+    params: SsrModuleExport,
+    context: SsrModuleExport
+  ) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 91 }
     if (method === "file_rollback") return { file_id: 5, revision_id: 9 }
@@ -70,7 +80,7 @@ test("an authenticated file rollback retains its existing scoped Deepwell reques
         sessionToken: "rollback-session"
       },
       clientAddress: "192.0.2.14"
-    } as any)
+    } as SsrModuleExport)
   )
 
   assert.deepEqual(result.res, { file_id: 5, revision_id: 9 })

@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
@@ -6,15 +8,15 @@ import { createJiti } from "jiti"
 
 const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
 const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { client } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url))
-)
-const { getPageOne, getPagesMeta, savePageOne } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/xmlrpc/resource-methods.ts", import.meta.url))
-)
-const { serializeMethodResponse } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/xmlrpc/protocol.ts", import.meta.url))
-)
+const { client } = await jiti.import<
+  typeof import("../src/lib/server/deepwell/index.ts")
+>(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
+const { getPageOne, getPagesMeta, savePageOne } = await jiti.import<
+  typeof import("../src/lib/server/xmlrpc/resource-methods.ts")
+>(fileURLToPath(new URL("../src/lib/server/xmlrpc/resource-methods.ts", import.meta.url)))
+const { serializeMethodResponse } = await jiti.import<
+  typeof import("../src/lib/server/xmlrpc/protocol.ts")
+>(fileURLToPath(new URL("../src/lib/server/xmlrpc/protocol.ts", import.meta.url)))
 
 const page = {
   page_id: 3000173,
@@ -31,7 +33,7 @@ const page = {
 }
 
 test("pages.get_meta publishes authoritative display names only after view authorization", async (t) => {
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   const originalUsername = process.env.XML_RPC_WRITE_USERNAME
   const originalPassword = process.env.XML_RPC_WRITE_PASSWORD
   process.env.XML_RPC_WRITE_USERNAME = "xmlrpc-lifecycle-user"
@@ -42,8 +44,8 @@ test("pages.get_meta publishes authoritative display names only after view autho
     restoreEnvironment("XML_RPC_WRITE_PASSWORD", originalPassword)
   })
 
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "site_get") return { site_id: 6000005 }
     if (method === "login") return { session_token: "fixture-session-token" }
@@ -67,9 +69,10 @@ test("pages.get_meta publishes authoritative display names only after view autho
     "192.0.2.73"
   )
 
-  assert.equal(result[page.slug].created_by, "Snapshot Creator")
-  assert.equal(result[page.slug].updated_by, "Native Updater")
-  assert.notEqual(result[page.slug].created_by, page.slug)
+  const entry = result[page.slug] as Record<string, unknown>
+  assert.equal(entry.created_by, "Snapshot Creator")
+  assert.equal(entry.updated_by, "Native Updater")
+  assert.notEqual(entry.created_by, page.slug)
   const xml = serializeMethodResponse(result)
   assert.doesNotMatch(
     xml,
@@ -83,13 +86,13 @@ test("pages.get_meta publishes authoritative display names only after view autho
 
 test("pages.get_meta faults the whole call when a required display name is unavailable", async (t) => {
   installWriteCredentials(t)
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   t.after(() => {
     client.request = originalRequest
   })
 
   const secondPage = { ...page, page_id: 3000174, slug: "scp-174" }
-  client.request = async (method: any, params: any) => {
+  client.request = async (method, params) => {
     if (method === "site_get") return { site_id: 6000005 }
     if (method === "login") return { session_token: "fixture-session-token" }
     if (method === "session_get") return { user_id: 123 }
@@ -116,7 +119,7 @@ test("pages.get_meta faults the whole call when a required display name is unava
       },
       "192.0.2.74"
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error.faultCode === -32603 &&
       error.faultString === "Page lifecycle identity unavailable"
   )
@@ -124,13 +127,13 @@ test("pages.get_meta faults the whole call when a required display name is unava
 
 test("page lifecycle lookup is not attempted when view authorization fails", async (t) => {
   installWriteCredentials(t)
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   t.after(() => {
     client.request = originalRequest
   })
 
-  const calls: any[] = []
-  client.request = async (method: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method) => {
     calls.push(method)
     if (method === "site_get") return { site_id: 6000005 }
     if (method === "login") return { session_token: "fixture-session-token" }
@@ -153,12 +156,12 @@ test("page lifecycle lookup is not attempted when view authorization fails", asy
 
 test("pages.get_one serializes display names instead of lifecycle user IDs", async (t) => {
   installWriteCredentials(t)
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   t.after(() => {
     client.request = originalRequest
   })
 
-  client.request = async (method: any, params: any) => {
+  client.request = async (method, params) => {
     if (method === "site_get") return { site_id: 6000005 }
     if (method === "login") return { session_token: "fixture-session-token" }
     if (method === "session_get") return { user_id: 123 }
@@ -203,13 +206,13 @@ test("pages.get_one serializes display names instead of lifecycle user IDs", asy
 
 test("pages.save_one performs no write when lifecycle identity preflight is unavailable", async (t) => {
   installWriteCredentials(t)
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   t.after(() => {
     client.request = originalRequest
   })
 
-  const calls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push(method)
     if (method === "site_get") return { site_id: 6000005 }
     if (method === "page_get") {
@@ -249,7 +252,7 @@ test("pages.save_one performs no write when lifecycle identity preflight is unav
       },
       "192.0.2.76"
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error.faultCode === -32603 &&
       error.faultString === "Page lifecycle identity unavailable"
   )
@@ -262,13 +265,13 @@ test("pages.save_one performs no write when lifecycle identity preflight is unav
 
 test("pages.save_one denies a view-only actor before lifecycle identity lookup", async (t) => {
   installWriteCredentials(t)
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   t.after(() => {
     client.request = originalRequest
   })
 
-  const calls: any[] = []
-  client.request = async (method: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method) => {
     calls.push(method)
     if (method === "site_get") return { site_id: 6000005 }
     if (method === "page_get") {
@@ -300,7 +303,7 @@ test("pages.save_one denies a view-only actor before lifecycle identity lookup",
       },
       "192.0.2.80"
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error.faultCode === 403 &&
       error.faultString === "XML-RPC user is not allowed to edit this page"
   )
@@ -311,13 +314,13 @@ test("pages.save_one denies a view-only actor before lifecycle identity lookup",
 
 test("pages.save_one preflights a new page actor before page creation", async (t) => {
   installWriteCredentials(t)
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   t.after(() => {
     client.request = originalRequest
   })
 
-  const calls: any[] = []
-  client.request = async (method: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method) => {
     calls.push(method)
     if (method === "site_get") return { site_id: 6000005 }
     if (method === "page_get") return null
@@ -342,7 +345,7 @@ test("pages.save_one preflights a new page actor before page creation", async (t
       },
       "192.0.2.79"
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error.faultCode === -32603 &&
       error.faultString === "Page lifecycle identity unavailable"
   )
@@ -352,13 +355,13 @@ test("pages.save_one preflights a new page actor before page creation", async (t
 
 test("pages.save_one reuses preflight names after mutation", async (t) => {
   installWriteCredentials(t)
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   t.after(() => {
     client.request = originalRequest
   })
 
-  const calls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push(method)
     if (method === "site_get") return { site_id: 6000005 }
     if (method === "page_get") {
@@ -432,7 +435,7 @@ test("pages.save_one reuses preflight names after mutation", async (t) => {
   )
 })
 
-const installWriteCredentials = (t: any) => {
+const installWriteCredentials = (t: SsrModuleExport) => {
   const originalUsername = process.env.XML_RPC_WRITE_USERNAME
   const originalPassword = process.env.XML_RPC_WRITE_PASSWORD
   process.env.XML_RPC_WRITE_USERNAME = "xmlrpc-lifecycle-user"
@@ -443,7 +446,7 @@ const installWriteCredentials = (t: any) => {
   })
 }
 
-const restoreEnvironment = (name: any, value: any) => {
+const restoreEnvironment = (name: SsrModuleExport, value: SsrModuleExport) => {
   if (value === undefined) delete process.env[name]
   else process.env[name] = value
 }

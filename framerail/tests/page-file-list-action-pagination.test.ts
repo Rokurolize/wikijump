@@ -61,7 +61,7 @@ const fileListEvent = (body: Record<string, unknown>) => ({
 })
 
 async function callFileListAction(body: Record<string, unknown>, rows = files) {
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   const calls: { method: string; params: Record<string, unknown> }[] = []
   client.request = async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params })

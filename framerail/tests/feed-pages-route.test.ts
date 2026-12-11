@@ -12,12 +12,12 @@ const siteHeaders = {
   "X-Wikijump-Site-Slug": "test"
 }
 
-let previousWorkingDirectory: any
-let vite: any
-let server: any
-let baseUrl: any
-let client: any
-let originalClientRequest: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let server: import("node:http").Server
+let baseUrl: string
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
 
 const missingArticleView = {
   site: {
@@ -85,8 +85,8 @@ before(async () => {
   process.chdir(root)
   vite = await createTestViteServer()
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
-  client.request = async (method: any) => {
+  originalClientRequest = client.request.bind(client)
+  client.request = async (method) => {
     if (method === "article_view") return structuredClone(missingArticleView)
     if (method === "translate") return {}
     if (method === "wikidot_list_pages_feed") {
@@ -96,8 +96,8 @@ before(async () => {
   }
 
   server = createHttpServer((request, response) => vite.middlewares(request, response))
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  const address = server.address() as import("node:net").AddressInfo
   assert.equal(typeof address, "object")
   baseUrl = `http://127.0.0.1:${address.port}`
 })
@@ -122,10 +122,14 @@ test("anonymous exact feed/pages renders the generic missing-page shell", async 
 })
 
 test("empty selector feeds retain the Wikidot root separator", async () => {
-  const rejectingClientRequest = client.request
-  client.request = async (method: any, ...args: any[]) => {
+  const rejectingClientRequest = client.request.bind(client)
+  client.request = async (method, ...args) => {
     if (method === "wikidot_list_pages_feed") return { items: [] }
-    return rejectingClientRequest(method, ...args)
+    return rejectingClientRequest(
+      method,
+      args[0],
+      args[1] as Parameters<typeof rejectingClientRequest>[2]
+    )
   }
 
   try {
@@ -151,8 +155,8 @@ test("empty selector feeds retain the Wikidot root separator", async () => {
 test("populated feed items retain the multiline content CDATA envelope", async () => {
   const bodyHtml = "<p>body ]]> & text</p>"
   const createdByHtml = '<span class="printuser">A & B</span>'
-  const rejectingClientRequest = client.request
-  client.request = async (method: any, ...args: any[]) => {
+  const rejectingClientRequest = client.request.bind(client)
+  client.request = async (method, ...args) => {
     if (method === "wikidot_list_pages_feed") {
       return {
         items: [
@@ -166,7 +170,11 @@ test("populated feed items retain the multiline content CDATA envelope", async (
         ]
       }
     }
-    return rejectingClientRequest(method, ...args)
+    return rejectingClientRequest(
+      method,
+      args[0],
+      args[1] as Parameters<typeof rejectingClientRequest>[2]
+    )
   }
 
   try {
@@ -205,7 +213,7 @@ test("populated feed items retain the multiline content CDATA envelope", async (
 })
 
 test("feed atom variant serves the same serializer with no XML-invalid C0 bytes", async () => {
-  const rejectingClientRequest = client.request
+  const rejectingClientRequest = client.request.bind(client)
   client.request = async (method: string, ...args: unknown[]) => {
     if (method === "wikidot_list_pages_feed") {
       return {
@@ -220,7 +228,11 @@ test("feed atom variant serves the same serializer with no XML-invalid C0 bytes"
         ]
       }
     }
-    return rejectingClientRequest(method, ...args)
+    return rejectingClientRequest(
+      method,
+      args[0],
+      args[1] as Parameters<typeof rejectingClientRequest>[2]
+    )
   }
 
   try {

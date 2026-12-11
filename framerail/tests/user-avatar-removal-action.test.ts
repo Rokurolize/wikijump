@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
@@ -6,7 +8,7 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-const editRequest = ({ json, file }: { json: any; file?: File }) => {
+const editRequest = ({ json, file }: { json: SsrModuleExport; file?: File }) => {
   const data = new FormData()
   data.set("__superform_json", JSON.stringify(json))
   data.set("__superform_id", "avatar-removal-test")
@@ -17,10 +19,10 @@ const editRequest = ({ json, file }: { json: any; file?: File }) => {
   })
 }
 
-const eventFor = (request: any) => ({
+const eventFor = (request: SsrModuleExport) => ({
   request,
   cookies: {
-    get(name: any) {
+    get(name: SsrModuleExport) {
       assert.equal(name, "wikijump_token")
       return "avatar-removal-session"
     }
@@ -37,7 +39,7 @@ const PNG_FILE = () =>
 test("only an explicit boolean removal flag clears the stored avatar", async () => {
   const previousWorkingDirectory = process.cwd()
   let vite
-  let client
+  let client: typeof import("../src/lib/server/deepwell/index.ts").client | undefined
   let originalRequest
 
   try {
@@ -45,10 +47,10 @@ test("only an explicit boolean removal flag clears the stored avatar", async () 
     vite = await createTestViteServer()
     ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
     const { userEditAction } = await vite.ssrLoadModule("/src/lib/server/load/user.ts")
-    originalRequest = client.request
+    originalRequest = client!.request.bind(client!)
 
-    const calls: any[] = []
-    client.request = async (method: any, params: any, context: any) => {
+    const calls: JSONRPCParams[] = []
+    client!.request = async (method, params, context) => {
       calls.push({ method, params, context })
       if (method === "session_get") {
         return {

@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -13,14 +14,14 @@ const paneUrl = new URL(
   import.meta.url
 )
 
-let paneSource: any
-let rowsBlock: any
-let tempDirectory: any
-let rowsComponent: any
+let paneSource: SsrModuleExport
+let rowsBlock: SsrModuleExport
+let tempDirectory: SsrModuleExport
+let rowsComponent: SsrModuleExport
 
-const findRowsBlock = (source: any) => {
-  const blocks: any[] = []
-  const visit = (node: any) => {
+const findRowsBlock = (source: SsrModuleExport) => {
+  const blocks: SsrModuleExport[] = []
+  const visit = (node: SsrModuleExport) => {
     if (!node || typeof node !== "object") return
     if (node.type === "EachBlock") blocks.push(node)
     for (const value of Object.values(node)) {
@@ -61,9 +62,14 @@ after(async () => {
   if (tempDirectory) await rm(tempDirectory, { recursive: true, force: true })
 })
 
-const row = (name: any, content: any, all_pages: any) => ({ name, content, all_pages })
+const row = (
+  name: SsrModuleExport,
+  content: SsrModuleExport,
+  all_pages: SsrModuleExport
+) => ({ name, content, all_pages })
 
-const renderRows = (rows: any) => render(rowsComponent, { props: { rows } }).body
+const renderRows = (rows: SsrModuleExport) =>
+  render(rowsComponent, { props: { rows } }).body
 
 test("editor renders two same-name rows with different values as separate rows", () => {
   const body = renderRows([

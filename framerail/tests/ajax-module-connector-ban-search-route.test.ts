@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -6,11 +8,11 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let route: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let route: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -18,7 +20,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   route = await vite.ssrLoadModule(
     "/src/routes/(app)/ajax-module-connector.php/+server.ts"
   )
@@ -45,8 +47,8 @@ const request = () =>
   })
 
 test("BanSearch route returns sign-in without a Deepwell lookup for anonymous viewers", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     throw new Error(`Unexpected Deepwell method ${method}`)
   }
@@ -68,8 +70,8 @@ test("BanSearch route returns sign-in without a Deepwell lookup for anonymous vi
 })
 
 test("BanSearch route forwards one authenticated lookup with the client IP", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "wikidot_ban_search_module") {
       return { status: "ok", outcome: "banned", public_reason: "public copy" }

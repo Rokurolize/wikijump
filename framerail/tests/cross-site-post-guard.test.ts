@@ -40,7 +40,7 @@ const endpoints: Record<string, EndpointDefinition> = {
 
 const loaded: Record<string, PostHandler> = {}
 let previousSwitch: string | undefined
-let vite: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
 
 before(async () => {
   previousSwitch = process.env.FRAMERAIL_CSRF_CHECK_ORIGIN

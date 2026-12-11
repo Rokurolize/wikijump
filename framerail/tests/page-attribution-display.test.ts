@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -6,15 +8,15 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let pageAttributionsComponent: any
-let currentPageMetadataComponent: any
-let pageAttributionUserInfo: any
-let resolvePageAttributionDisplays: any
-let client: any
-let originalClientRequest: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let pageAttributionsComponent: SsrModuleExport
+let currentPageMetadataComponent: SsrModuleExport
+let pageAttributionUserInfo: SsrModuleExport
+let resolvePageAttributionDisplays: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -23,7 +25,7 @@ before(async () => {
 
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ default: pageAttributionsComponent } = await vite.ssrLoadModule(
     "/src/routes/(app)/[slug]/[...extra]/PageAttributions.svelte"
   ))
@@ -40,7 +42,7 @@ after(async () => {
   if (previousWorkingDirectory) process.chdir(previousWorkingDirectory)
 })
 
-const attribution = (overrides: Record<string, any> = {}) => ({
+const attribution = (overrides: Record<string, JSONRPCParams> = {}) => ({
   relation_id: 77,
   page_id: 42,
   user_id: 123,
@@ -201,8 +203,8 @@ test("page attribution user info follows public identity rules", () => {
 })
 
 test("resolver deduplicates user lookups and attaches public identities", async () => {
-  const calls: any[] = []
-  client.request = async (method: string, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method !== "user_get") throw new Error(`Unexpected Deepwell method ${method}`)
     return {

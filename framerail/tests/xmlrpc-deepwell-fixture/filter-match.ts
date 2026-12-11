@@ -1,3 +1,4 @@
+import type { RpcParams } from "./context.ts"
 import { fixtureState } from "./context.ts"
 
 const FILTER_BYPASS_TOKENS = ["fixture-session-token", "fixture-platform-session-token"]
@@ -40,7 +41,7 @@ export const canBypassFilters = (token: string | string[] | undefined) =>
 export const recordFilterAudit = (
   eventType: "filter.violation" | "filter.override" | "filter.flag",
   token: string | string[] | undefined,
-  matches: Record<string, any>[],
+  matches: Record<string, RpcParams>[],
   field: string
 ) => {
   fixtureState.filterAuditEvents.push({
@@ -54,7 +55,7 @@ export const recordFilterAudit = (
 }
 
 export const recordContentFlagReview = (
-  matches: Record<string, any>[],
+  matches: Record<string, RpcParams>[],
   objectType: string,
   objectId: string,
   submittedValue: string

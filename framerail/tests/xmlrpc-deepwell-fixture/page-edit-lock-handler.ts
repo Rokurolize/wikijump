@@ -1,12 +1,13 @@
+import type { FixtureRpcRequest, RpcParams } from "./context.ts"
 import { fixtureState, pageById, requestContextHeaders } from "./context.ts"
 import { pages } from "./data.ts"
 import { sendRpcError } from "./response.ts"
 
-const resolvePage = (reference: any): any =>
+const resolvePage = (reference: RpcParams): RpcParams =>
   typeof reference === "string" ? pages[reference] : pageById(reference)
 
 const hasFixtureWriteContext = (
-  rpcRequest: any,
+  rpcRequest: FixtureRpcRequest,
   request: import("node:http").IncomingMessage
 ) =>
   request.headers["x-deepwell-session-token"] === "fixture-session-token" &&
@@ -18,7 +19,7 @@ export const handlePageEditLockRpc = ({
   request,
   response
 }: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: import("node:http").IncomingMessage
   response: import("node:http").ServerResponse
 }) => {

@@ -13,7 +13,7 @@ import { createStartupReadiness } from "../startup-readiness.ts"
 
 const listen = async (server: Server) => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve as () => void))
-  const address = server.address()
+  const address = server.address() as import("node:net").AddressInfo
   assert.equal(typeof address, "object")
   return `http://127.0.0.1:${(address as AddressInfo).port}`
 }

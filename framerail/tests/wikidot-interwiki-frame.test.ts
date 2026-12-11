@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { after, before, beforeEach, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -31,9 +33,9 @@ const recordingFetch = (calls: string[]) => async (input: RequestInfo | URL) => 
 }
 
 let previousWorkingDirectory: string
-let vite: any
-let routes: Record<string, any>
-let cache: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let routes: Record<string, JSONRPCParams>
+let cache: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()

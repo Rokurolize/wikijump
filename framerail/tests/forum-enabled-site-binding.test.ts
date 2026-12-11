@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -8,11 +10,11 @@ const root = fileURLToPath(new URL("..", import.meta.url))
 const routedSiteId = 17
 const sessionToken = "forum-enabled-session"
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let forumEnabledAction: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let forumEnabledAction: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -20,7 +22,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ forumEnabledAction } = await vite.ssrLoadModule("/src/lib/server/load/admin.ts"))
 })
 
@@ -30,7 +32,7 @@ after(async () => {
   if (previousWorkingDirectory) process.chdir(previousWorkingDirectory)
 })
 
-const actionEvent = (submittedSiteId: any, enabled: boolean) => {
+const actionEvent = (submittedSiteId: SsrModuleExport, enabled: boolean) => {
   const data = new FormData()
   data.set("siteId", String(submittedSiteId))
   data.set("expectedSettingsRevision", "4")
@@ -51,8 +53,8 @@ const actionEvent = (submittedSiteId: any, enabled: boolean) => {
 }
 
 test("forum availability updates stay bound to the routed site", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 41 }
     if (method === "site_update") return { settings_revision: 5 }

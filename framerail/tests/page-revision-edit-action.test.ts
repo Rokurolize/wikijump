@@ -56,7 +56,7 @@ const makeRevisionEditEvent = (body: Record<string, unknown>, sessionToken?: str
 })
 
 test("pageRevisionEditAction preserves existing hidden fields and sends page_revision_edit RPC", async () => {
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   const calls: { method: string; params: Record<string, unknown> }[] = []
   client.request = async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params })
@@ -125,7 +125,7 @@ test("pageRevisionEditAction preserves existing hidden fields and sends page_rev
 })
 
 test("pageRevisionEditAction requires an authenticated session", async () => {
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   let called = false
   client.request = async () => {
     called = true

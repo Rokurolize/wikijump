@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
@@ -21,11 +23,11 @@ const accountTemplates = [
   "src/routes/(native)/[x+2d]/admin/+error.svelte"
 ]
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let routes: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let routes: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -33,7 +35,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   routes = {
     register: await vite.ssrLoadModule(
       "/src/routes/(native)/[x+2d]/register/+page.server.ts"
@@ -49,7 +51,7 @@ after(async () => {
   if (previousWorkingDirectory) process.chdir(previousWorkingDirectory)
 })
 
-const pageRequest = (path: any) =>
+const pageRequest = (path: SsrModuleExport) =>
   new Request(`https://wikijump.test${path}`, { headers: siteHeaders })
 
 test("served account templates contain no UNTRANSLATED sentinel copy", async () => {
@@ -80,8 +82,8 @@ test("the inline email-validation message is localized in English and Japanese",
 })
 
 test("registration requests its inline validation and locale-label messages", async () => {
-  const translateCalls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const translateCalls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     if (method === "translate") {
       translateCalls.push(params)
       return {}
@@ -101,8 +103,8 @@ test("registration requests its inline validation and locale-label messages", as
 })
 
 test("user error bodies carry localized generic-failure copy", async () => {
-  const translateCalls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const translateCalls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     if (method === "translate") {
       translateCalls.push(params)
       return Object.fromEntries(
@@ -125,7 +127,7 @@ test("user error bodies carry localized generic-failure copy", async () => {
     })
     .then(
       () => assert.fail("missing-profile load must raise the error boundary"),
-      (error: any) => error
+      (error: SsrModuleExport) => error
     )
 
   assert.equal(thrown.status, 404)
@@ -142,8 +144,8 @@ test("user error bodies carry localized generic-failure copy", async () => {
 })
 
 test("admin permission errors carry the localized denial copy", async () => {
-  const translateCalls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const translateCalls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     if (method === "translate") {
       translateCalls.push(params)
       return Object.fromEntries(
@@ -182,7 +184,7 @@ test("admin permission errors carry the localized denial copy", async () => {
     })
     .then(
       () => assert.fail("denied admin load must raise the error boundary"),
-      (error: any) => error
+      (error: SsrModuleExport) => error
     )
 
   assert.equal(thrown.status, 401)

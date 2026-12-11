@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest, FixtureState } from "./context.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { handleForumGetRpc } from "./forum-get-handler.ts"
@@ -35,9 +36,9 @@ const fixtureThreadBody = () =>
   `<script type="text/javascript">WIKIDOT.forumThreadId = ${FIXTURE_THREAD_ID};</script>`
 
 type ForumRpcInput = {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   response: ServerResponse
-  fixtureState: any
+  fixtureState: FixtureState
   request: IncomingMessage
 }
 

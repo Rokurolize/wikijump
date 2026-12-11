@@ -1,3 +1,4 @@
+import type { FixtureRpcRequest, FixtureState } from "./context.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { handleArticleRpc } from "./article-handler.ts"
@@ -9,10 +10,10 @@ import { handleVoteReadRpc } from "./vote-read-handler.ts"
 import { handleWikidotPagePreviewRpc } from "./render-preview-handler.ts"
 
 export const handleReadRpc = (input: {
-  rpcRequest: any
+  rpcRequest: FixtureRpcRequest
   request: IncomingMessage
   response: ServerResponse
-  fixtureState: any
+  fixtureState: FixtureState
 }) => {
   return (
     handleAuthRpc(input) ??

@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -65,13 +67,13 @@ const parentData = (viewerId: number | null) => ({
         }
 })
 
-let vite: any
-let client: any
-let originalClientRequest: any
-let loadUser: any
-let parseUserVoteHistoryPage: any
-let userProfilePage: any
-let render: any
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let loadUser: SsrModuleExport
+let parseUserVoteHistoryPage: SsrModuleExport
+let userProfilePage: SsrModuleExport
+let render: typeof import("svelte/server").render
 
 before(async () => {
   process.chdir(root)
@@ -85,7 +87,7 @@ before(async () => {
     "/src/routes/(native)/[x+2d]/user/[slug]/PageView.svelte"
   ))
   ;({ render } = await vite.ssrLoadModule("svelte/server"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
 })
 
 after(async () => {
@@ -106,9 +108,9 @@ const loadFixture = (path: string, viewerId: number | null, token: string | unde
   )
 
 test("a self profile loads the current wiki's votes with page identity and timestamps", async () => {
-  const voteCalls: any[] = []
-  const translateCalls: any[] = []
-  client.request = async (method: string, params: any, context: any) => {
+  const voteCalls: SsrModuleExport[] = []
+  const translateCalls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     if (method === "user_view") {
       return { type: "user_found", data: { user: PROFILE_USER } }
     }
@@ -148,7 +150,7 @@ test("a self profile loads the current wiki's votes with page identity and times
 
 test("another user's profile and anonymous visitors never read vote history", async () => {
   const methods: string[] = []
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     methods.push(method)
     if (method === "user_view") {
       return { type: "user_found", data: { user: PROFILE_USER } }
@@ -162,7 +164,7 @@ test("another user's profile and anonymous visitors never read vote history", as
   const otherUser = await loadFixture("/-/user/account-fixture", 99, "session-99")
   assert.equal(otherUser.voteHistory, undefined)
 
-  client.request = async (method: string, params: any) => {
+  client.request = async (method, params) => {
     methods.push(method)
     if (method === "user_view") {
       return { type: "user_found", data: { user: PROFILE_USER } }

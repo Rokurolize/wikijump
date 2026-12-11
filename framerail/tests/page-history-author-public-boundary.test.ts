@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -6,11 +7,11 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let revisionAuthorComponent: any
-let wikidotRevisionAuthorComponent: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let revisionAuthorComponent: SsrModuleExport
+let wikidotRevisionAuthorComponent: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()

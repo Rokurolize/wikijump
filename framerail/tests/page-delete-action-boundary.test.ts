@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -6,11 +8,11 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let client: any
-let originalClientRequest: any
-let slugActions: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
+let slugActions: SsrModuleExport
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -18,7 +20,7 @@ before(async () => {
   vite = await createTestViteServer()
 
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
   ;({ actions: slugActions } = await vite.ssrLoadModule(
     "/src/routes/(app)/[slug]/[...extra]/+page.server.ts"
   ))
@@ -31,8 +33,8 @@ after(async () => {
 })
 
 const deleteEvent = (
-  body: any,
-  contentType: any = "application/x-www-form-urlencoded"
+  body: SsrModuleExport,
+  contentType: SsrModuleExport = "application/x-www-form-urlencoded"
 ) => ({
   request: new Request("https://wikijump.test/source-page/delete?/delete", {
     method: "POST",
@@ -64,8 +66,8 @@ const foundPage = {
 }
 
 test("native delete-pane move resolves the routed page before moving it", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 91 }
     if (method === "page_view") return foundPage
@@ -113,8 +115,8 @@ test("native delete-pane move resolves the routed page before moving it", async 
 })
 
 test("native Wikidot delete accepts an omitted comment", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 91 }
     if (method === "page_view") return foundPage
@@ -146,8 +148,8 @@ test("native Wikidot delete accepts an omitted comment", async () => {
 })
 
 test("native Wikijump delete accepts an empty comment", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params) => {
     calls.push({ method, params })
     if (method === "session_get") return { user_id: 91 }
     if (method === "page_view") return foundPage
@@ -165,8 +167,8 @@ test("native Wikijump delete accepts an empty comment", async () => {
 })
 
 test("native delete stops without mutation when the routed page is missing", async () => {
-  const calls: any[] = []
-  client.request = async (method: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method) => {
     calls.push(method)
     if (method === "session_get") return { user_id: 91 }
     if (method === "page_view") return { type: "missing", data: {} }
@@ -180,8 +182,8 @@ test("native delete stops without mutation when the routed page is missing", asy
 })
 
 test("enhanced delete preserves supplied page identity without resolving the route", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 91 }
     if (method === "page_delete") {
@@ -221,8 +223,8 @@ test("enhanced delete preserves supplied page identity without resolving the rou
 })
 
 test("enhanced delete-pane move preserves supplied page identity without resolving the route", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 91 }
     if (method === "page_move") {
@@ -268,8 +270,8 @@ test("enhanced delete-pane move preserves supplied page identity without resolvi
 })
 
 test("native delete-pane move rejects supplied identity fields before Deepwell", async () => {
-  const calls: any[] = []
-  client.request = async (...args: any[]) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (...args) => {
     calls.push(args)
     throw new Error("Deepwell must not be called for an invalid native move")
   }
@@ -283,8 +285,8 @@ test("native delete-pane move rejects supplied identity fields before Deepwell",
 })
 
 test("native delete rejects move-only fields before Deepwell", async () => {
-  const calls: any[] = []
-  client.request = async (...args: any[]) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (...args) => {
     calls.push(args)
     throw new Error("Deepwell must not be called for an invalid native delete")
   }

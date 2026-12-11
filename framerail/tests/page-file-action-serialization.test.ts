@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -6,11 +8,11 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let actions: any
-let client: any
-let originalClientRequest: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let actions: SsrModuleExport
+let client: typeof import("../src/lib/server/deepwell/index.ts").client
+let originalClientRequest: typeof client.request
 
 before(async () => {
   previousWorkingDirectory = process.cwd()
@@ -20,7 +22,7 @@ before(async () => {
     "/src/routes/(app)/[slug]/[...extra]/+page.server.ts"
   ))
   ;({ client } = await vite.ssrLoadModule("/src/lib/server/deepwell/index.ts"))
-  originalClientRequest = client.request
+  originalClientRequest = client.request.bind(client)
 })
 
 after(async () => {
@@ -99,8 +101,8 @@ test("anonymous file upload failures remain serializable action results", async 
 })
 
 test("blob upload failures before commit remain serializable action results", async () => {
-  const calls: any[] = []
-  client.request = async (method: any, params: any, context: any) => {
+  const calls: JSONRPCParams[] = []
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "session_get") return { user_id: 29 }
     if (method === "page_edit_permission") return { can_edit: true }
@@ -122,13 +124,13 @@ test("blob upload failures before commit remain serializable action results", as
 
 test("public file upload cancels a pending blob when the PUT fails", async (t) => {
   const originalFetch = globalThis.fetch
-  const events: any[] = []
+  const events: SsrModuleExport[] = []
   t.after(() => {
     client.request = originalClientRequest
     globalThis.fetch = originalFetch
   })
 
-  client.request = async (method: any, params: any, context: any) => {
+  client.request = async (method, params, context) => {
     events.push({ kind: "rpc", method, params, context })
     if (method === "session_get") return { user_id: 29 }
     if (method === "page_edit_permission") return { can_edit: true }
@@ -166,13 +168,13 @@ test("public file upload cancels a pending blob when the PUT fails", async (t) =
 
 test("public file upload commits the pending blob without returning the File object", async (t) => {
   const originalFetch = globalThis.fetch
-  const events: any[] = []
+  const events: SsrModuleExport[] = []
   t.after(() => {
     client.request = originalClientRequest
     globalThis.fetch = originalFetch
   })
 
-  client.request = async (method: any, params: any, context: any) => {
+  client.request = async (method, params, context) => {
     events.push({ kind: "rpc", method, params, context })
     if (method === "session_get") return { user_id: 29 }
     if (method === "page_edit_permission") return { can_edit: true }

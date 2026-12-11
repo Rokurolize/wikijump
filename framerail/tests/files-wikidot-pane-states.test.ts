@@ -1,3 +1,4 @@
+import type { SsrModuleExport } from "./test-types.ts"
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { after, before, test } from "node:test"
@@ -6,18 +7,24 @@ import { createTestViteServer } from "./vite-test-server.ts"
 
 import { wikidotFileSize } from "../src/lib/wikidot-file-contract.ts"
 
-const escapeRegExp = (value: any) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+const escapeRegExp = (value: SsrModuleExport) =>
+  value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-let previousWorkingDirectory: any
-let vite: any
-let render: any
-let SvelteMap: any
-let fileListComponent: any
-let fileInfoModalComponent: any
+let previousWorkingDirectory: string
+let vite: Awaited<ReturnType<typeof createTestViteServer>>
+let render: typeof import("svelte/server").render
+let SvelteMap: SsrModuleExport
+let fileListComponent: SsrModuleExport
+let fileInfoModalComponent: SsrModuleExport
 
-const fileEntry = (fileId: any, name: any, mime: any, size: number) => [
+const fileEntry = (
+  fileId: SsrModuleExport,
+  name: SsrModuleExport,
+  mime: SsrModuleExport,
+  size: number
+) => [
   fileId,
   {
     file_id: fileId,
@@ -40,7 +47,10 @@ const fileEntry = (fileId: any, name: any, mime: any, size: number) => [
   }
 ]
 
-const listProps = (fileMap: any, internationalization: any = {}) => ({
+const listProps = (
+  fileMap: SsrModuleExport,
+  internationalization: SsrModuleExport = {}
+) => ({
   data: {
     internationalization,
     page: { slug: "scp-9506", page_id: 7000005 },

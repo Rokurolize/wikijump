@@ -1,3 +1,5 @@
+import type { SsrModuleExport } from "./test-types.ts"
+import type { JSONRPCParams } from "json-rpc-2.0"
 import { strict as assert } from "node:assert"
 import http from "node:http"
 import { fileURLToPath } from "node:url"
@@ -7,12 +9,12 @@ import { createJiti } from "jiti"
 
 const libRoot = fileURLToPath(new URL("../src/lib/", import.meta.url))
 const jiti = createJiti(import.meta.url, { alias: { $lib: libRoot } })
-const { client } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url))
-)
-const { saveFileOne } = await jiti.import<any>(
-  fileURLToPath(new URL("../src/lib/server/xmlrpc/resource-methods.ts", import.meta.url))
-)
+const { client } = await jiti.import<
+  typeof import("../src/lib/server/deepwell/index.ts")
+>(fileURLToPath(new URL("../src/lib/server/deepwell/index.ts", import.meta.url)))
+const { saveFileOne } = await jiti.import<
+  typeof import("../src/lib/server/xmlrpc/resource-methods.ts")
+>(fileURLToPath(new URL("../src/lib/server/xmlrpc/resource-methods.ts", import.meta.url)))
 
 const page = {
   page_id: 23,
@@ -29,7 +31,7 @@ const page = {
 }
 
 test("XML-RPC file save preserves its commit fault when pending cleanup also fails", async (t) => {
-  const originalRequest = client.request
+  const originalRequest = client.request.bind(client)
   const originalUsername = process.env.XML_RPC_WRITE_USERNAME
   const originalPassword = process.env.XML_RPC_WRITE_PASSWORD
   process.env.XML_RPC_WRITE_USERNAME = "xmlrpc-cleanup-user"
@@ -46,16 +48,16 @@ test("XML-RPC file save preserves its commit fault when pending cleanup also fai
     request.resume()
     request.on("end", () => response.writeHead(200).end())
   })
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve as any))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
   t.after(() => new Promise((resolve) => server.close(resolve)))
-  const address = server.address() as any
+  const address = server.address() as import("node:net").AddressInfo
   assert.equal(typeof address, "object")
 
   const commitSentinel = new Error("file_create commit sentinel")
   const cancelSentinel = new Error("blob_cancel cleanup sentinel")
-  const calls: any[] = []
+  const calls: JSONRPCParams[] = []
   let cancelCount = 0
-  client.request = async (method: any, params: any, context: any) => {
+  client.request = async (method, params, context) => {
     calls.push({ method, params, context })
     if (method === "site_get") return { site_id: 17 }
     if (method === "page_get") return page
@@ -93,7 +95,7 @@ test("XML-RPC file save preserves its commit fault when pending cleanup also fai
       },
       "192.0.2.62"
     ),
-    (error: any) =>
+    (error: SsrModuleExport) =>
       error.faultCode === -32603 &&
       error.faultString === "XML-RPC Deepwell request failed: file_create"
   )

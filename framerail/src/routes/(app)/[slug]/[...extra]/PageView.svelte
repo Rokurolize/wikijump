@@ -713,8 +713,9 @@
       if (!crumb || typeof crumb !== "object") return null
       const slug = (crumb as { slug?: unknown }).slug
       const title = (crumb as { title?: unknown }).title
-      if (typeof slug !== "string" || slug.length === 0 || typeof title !== "string")
+      if (typeof slug !== "string" || slug.length === 0 || typeof title !== "string") {
         return null
+      }
       crumbs.push({ slug, title })
     }
     const current = crumbs[crumbs.length - 1]
