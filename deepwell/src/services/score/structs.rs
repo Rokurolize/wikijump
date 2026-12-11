@@ -18,9 +18,23 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use ftml::data::ScoreValue;
 use std::collections::BTreeMap;
+use time::OffsetDateTime;
 
 pub use crate::services::vote::VoteValue;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ReportedPageScore {
+    pub score: Option<ScoreValue>,
+    pub score_hidden: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub score_hidden_until: Option<OffsetDateTime>,
+}
 
 #[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq)]
 #[non_exhaustive]

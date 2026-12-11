@@ -323,6 +323,14 @@ impl SettingsService {
             })
             .and_then(PageRatingType::from_storage)
             .unwrap_or(fallback.rating_type);
+        let rating_hide_duration_seconds = category
+            .rating_hide_duration_seconds
+            .or_else(|| {
+                default_category
+                    .as_ref()
+                    .and_then(|value| value.rating_hide_duration_seconds)
+            })
+            .filter(|seconds| *seconds > 0);
 
         Ok(PageRatingSettings {
             enabled: category
@@ -341,6 +349,7 @@ impl SettingsService {
             exclude_banned_user_votes: site.exclude_banned_user_votes,
             exclude_departed_user_votes: site.exclude_departed_user_votes,
             nice_score_easter_egg: site.nice_score_easter_egg,
+            rating_hide_duration_seconds,
         })
     }
 

@@ -513,6 +513,7 @@ impl SettingsTransferService {
                     .rating_type
                     .as_deref()
                     .and_then(crate::services::settings::PageRatingType::from_storage),
+                rating_hide_duration_seconds: category.rating_hide_duration_seconds,
                 per_page_discussion: category.per_page_discussion,
                 theme,
                 autonumber_enabled: category.autonumber_enabled,
@@ -2565,6 +2566,9 @@ ON CONFLICT (site_id, email) DO UPDATE SET
                 rating_permission: Maybe::Set(category_doc.rating_permission),
                 rating_visibility: Maybe::Set(category_doc.rating_visibility),
                 rating_type: Maybe::Set(category_doc.rating_type),
+                rating_hide_duration_seconds: Maybe::Set(
+                    category_doc.rating_hide_duration_seconds,
+                ),
                 per_page_discussion: Maybe::Set(category_doc.per_page_discussion),
                 theme,
                 autonumber_enabled: Maybe::Set(category_doc.autonumber_enabled),

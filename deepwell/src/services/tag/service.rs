@@ -50,9 +50,9 @@ use crate::services::{ServiceContext, SiteService};
 use crate::types::{Action, Maybe, PageRevisionType, Permission, Reference, Resource};
 use crate::utils::split_category;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait,
-    FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set,
-    Statement, Value,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
+    EntityTrait, FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter,
+    QueryOrder, Set, Statement, Value,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::str::FromStr;
@@ -196,6 +196,181 @@ impl TagService {
                 .cloned()
                 .collect(),
         )
+    }
+
+    /// List defined tags that the specified user (or anonymous viewer) can apply
+    /// right now on `site_id`, resolving active site roles and staff override status.
+    pub async fn list_applicable_for_user(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: Option<i64>,
+    ) -> Result<Vec<TagDefinition>> {
+        let now = OffsetDateTime::now_utc();
+        let user_role_ids = match user_id {
+            Some(uid) => {
+                Self::active_user_role_ids_for_site(ctx, site_id, uid, now).await?
+            }
+            None => Vec::new(),
+        };
+        let can_override_locks =
+            Self::user_can_override_tag_locks(ctx, site_id, user_id).await?;
+        Self::list_applicable(ctx, site_id, &user_role_ids, can_override_locks, now).await
+    }
+
+    /// Enforce site tag policies (ad-hoc tag creation, role locks, time locks, and
+    /// hard inter-tag requirements/conflicts) when an actor creates or edits a page's tags.
+    pub async fn enforce_for_page_actor(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        actor_user_id: i64,
+        current_tags: &[String],
+        proposed_tags: &[String],
+    ) -> Result<()> {
+        let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
+        let definitions = Self::list(ctx, site_id).await?;
+        let relations = Self::list_relations(ctx, site_id).await?;
+        if site.allow_ad_hoc_tags && definitions.is_empty() && relations.is_empty() {
+            return Ok(());
+        }
+
+        let now = OffsetDateTime::now_utc();
+        let user_role_ids =
+            Self::active_user_role_ids_for_site(ctx, site_id, actor_user_id, now).await?;
+        let can_override_locks =
+            Self::user_can_override_tag_locks(ctx, site_id, Some(actor_user_id)).await?;
+
+        let defined_map: HashMap<String, TagRuleSnapshot> = definitions
+            .into_iter()
+            .map(|def| {
+                (
+                    def.name.clone(),
+                    TagRuleSnapshot {
+                        name: def.name,
+                        description_wikitext: def.description_wikitext,
+                        lock_start_at: def.lock_start_at,
+                        lock_end_at: def.lock_end_at,
+                        locked_role_ids: def.locked_role_ids,
+                    },
+                )
+            })
+            .collect();
+
+        let relation_rules: Vec<TagRelationRule> = relations
+            .into_iter()
+            .map(|rel| TagRelationRule {
+                source_tag: rel.source_tag_name,
+                target_tag: rel.target_tag_name,
+                relation_type: rel.relation_type,
+                note: rel.note,
+            })
+            .collect();
+
+        let result = evaluate_tag_application(
+            site.allow_ad_hoc_tags,
+            &defined_map,
+            &relation_rules,
+            current_tags,
+            proposed_tags,
+            &user_role_ids,
+            can_override_locks,
+            now,
+        );
+        if result.allowed {
+            Ok(())
+        } else {
+            Err(Self::format_tag_violation_error(&result.violations).into())
+        }
+    }
+
+    /// Format tag application violations into an actionable `Error`.
+    pub fn format_tag_violation_error(violations: &[TagViolation]) -> Error {
+        let is_permission = violations.iter().any(|violation| {
+            matches!(
+                violation,
+                TagViolation::RoleLocked { .. } | TagViolation::TimeLocked { .. }
+            )
+        });
+        let details = violations
+            .iter()
+            .map(|violation| match violation {
+                TagViolation::AdHocTagDisallowed { tag } => {
+                    format!("tag '{tag}' is not defined on this site")
+                }
+                TagViolation::RoleLocked { tag, .. } => {
+                    format!("tag '{tag}' is locked to specific roles")
+                }
+                TagViolation::TimeLocked { tag, .. } => {
+                    format!("tag '{tag}' is outside its allowed time window")
+                }
+                TagViolation::MissingRequiredTag {
+                    tag, required_tag, ..
+                } => format!("tag '{tag}' requires tag '{required_tag}'"),
+                TagViolation::ConflictingTags {
+                    tag,
+                    conflicting_tag,
+                    ..
+                } => format!("tag '{tag}' conflicts with tag '{conflicting_tag}'"),
+                TagViolation::RuleViolated {
+                    rule_name, message, ..
+                } => format!("[{rule_name}] {message}"),
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let error_type = if is_permission {
+            ErrorType::PermissionDenied
+        } else {
+            ErrorType::BadRequest
+        };
+        Error::new(format!("tag update rejected: {details}"), error_type)
+    }
+
+    async fn active_user_role_ids_for_site(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: i64,
+        now: OffsetDateTime,
+    ) -> Result<Vec<i64>> {
+        let rows = user_role::Entity::find()
+            .filter(
+                Condition::all()
+                    .add(user_role::Column::SiteId.eq(site_id))
+                    .add(user_role::Column::UserId.eq(user_id))
+                    .add(user_role::Column::DeletedAt.is_null())
+                    .add(
+                        Condition::any()
+                            .add(user_role::Column::ExpiresAt.is_null())
+                            .add(user_role::Column::ExpiresAt.gt(now)),
+                    ),
+            )
+            .all(ctx.transaction())
+            .await
+            .or_raise(Self::make_error)?;
+        Ok(rows.into_iter().map(|row| row.role_id).collect())
+    }
+
+    async fn user_can_override_tag_locks(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        user_id: Option<i64>,
+    ) -> Result<bool> {
+        if user_id == Some(ADMIN_USER_ID) {
+            return Ok(true);
+        }
+        PermissionService::check_user_can(
+            ctx,
+            &CheckPermissionContext {
+                user_id,
+                site_id,
+                page_reference: None,
+            },
+            Permission {
+                resource_type: Resource::Site,
+                resource_category: None,
+                action: Action::Edit,
+            },
+        )
+        .await
+        .or_raise(Self::make_error)
     }
 
     /// Update description, time-lock bounds, or role-lock list on a site tag.
@@ -1324,4 +1499,54 @@ fn format_tag_violations(violations: &[TagViolation]) -> String {
         })
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_tag_violation_error_maps_locks_to_permission_denied() {
+        let role_err =
+            TagService::format_tag_violation_error(&[TagViolation::RoleLocked {
+                tag: str!("in-deletion"),
+                required_role_ids: vec![7],
+                description_wikitext: str!("Staff process tag"),
+            }]);
+        assert_eq!(role_err.error_type, ErrorType::PermissionDenied);
+        assert!(role_err.to_string().contains("in-deletion"));
+
+        let time_err =
+            TagService::format_tag_violation_error(&[TagViolation::TimeLocked {
+                tag: str!("contest-2026"),
+                lock_start_at: None,
+                lock_end_at: None,
+            }]);
+        assert_eq!(time_err.error_type, ErrorType::PermissionDenied);
+        assert!(time_err.to_string().contains("contest-2026"));
+    }
+
+    #[test]
+    fn format_tag_violation_error_maps_ad_hoc_and_relations_to_bad_request() {
+        let err = TagService::format_tag_violation_error(&[
+            TagViolation::AdHocTagDisallowed {
+                tag: str!("unknown"),
+            },
+            TagViolation::MissingRequiredTag {
+                tag: str!("euclid"),
+                required_tag: str!("scp"),
+                note: String::new(),
+            },
+            TagViolation::ConflictingTags {
+                tag: str!("euclid"),
+                conflicting_tag: str!("keter"),
+                note: String::new(),
+            },
+        ]);
+        assert_eq!(err.error_type, ErrorType::BadRequest);
+        let msg = err.to_string();
+        assert!(msg.contains("unknown"));
+        assert!(msg.contains("requires tag 'scp'"));
+        assert!(msg.contains("conflicts with tag 'keter'"));
+    }
 }

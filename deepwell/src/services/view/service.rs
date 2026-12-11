@@ -609,9 +609,15 @@ impl ViewService {
         {
             return Ok(());
         }
-        let score = ScoreService::score(ctx, page.page_id).await?;
-        let formatted =
-            format_score_value_with_easter_egg(score, page_rating.nice_score_easter_egg);
+        let reported = ScoreService::reported_score(ctx, page.page_id).await?;
+        let formatted = if reported.score_hidden {
+            str!("hidden")
+        } else {
+            format_score_value_with_easter_egg(
+                reported.score.unwrap_or(ScoreValue::Integer(0)),
+                page_rating.nice_score_easter_egg,
+            )
+        };
         *compiled_body_html =
             replace_rate_widget_score_text(compiled_body_html, &formatted);
         Ok(())

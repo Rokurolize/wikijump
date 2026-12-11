@@ -1545,7 +1545,9 @@ export async function pageSetLicense(
 
 export interface PageScore {
   page_id: number
-  score: number
+  score: number | null
+  score_hidden?: boolean
+  score_hidden_until?: string | null
 }
 export async function pageScore(requestContext: RequestContext): Promise<PageScore> {
   const siteId = requestContext?.siteId
@@ -1584,4 +1586,20 @@ export async function pagePreviewHtmlView(
     },
     requestContext
   )
+}
+
+export interface PageUndoInput {
+  site_id: number
+  page: number | string
+  revision_number: number
+  revision_comments?: string
+  user_id: number
+  ip_address: string
+}
+
+export async function pageUndo(
+  input: PageUndoInput,
+  requestContext: RequestContext
+): Promise<{ page_id: number; revision_id: number; revision_number: number }> {
+  return client.request("page_undo", input, requestContext)
 }

@@ -3324,6 +3324,8 @@ pub struct PageCategoryFields<'a> {
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub rating_type: Maybe<Option<&'a str>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
+    pub rating_hide_duration_seconds: Maybe<Option<i64>>,
+    #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub per_page_discussion: Maybe<Option<bool>>,
     #[serde(skip_serializing_if = "Maybe::is_unset")]
     pub theme_kind: Maybe<&'a str>,

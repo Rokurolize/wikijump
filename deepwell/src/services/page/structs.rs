@@ -197,7 +197,14 @@ pub struct GetDeletedPageOutput {
 #[derive(Serialize, Debug, Clone)]
 pub struct GetPageScoreOutput {
     pub page_id: i64,
-    pub score: ScoreValue,
+    pub score: Option<ScoreValue>,
+    pub score_hidden: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub score_hidden_until: Option<OffsetDateTime>,
 }
 
 #[derive(Deserialize, Debug, Clone)]

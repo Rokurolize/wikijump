@@ -17,6 +17,7 @@
   let showVoteList = $state<boolean>(false)
   let voteMap = new SvelteMap<number, PageVoteModel>()
   let voteRating = $state<number>()
+  let scoreHidden = $state<boolean>(false)
   let currentVote = $state<number>()
   let currentVoteRequest = 0
   let whoRatedBody = $state<string>("")
@@ -179,7 +180,10 @@
         data: result.data.data
       }
     } else if (result.type === "success" && result.data?.res) {
-      voteRating = result.data.res.score
+      voteRating = result.data.res.score ?? undefined
+      scoreHidden = Boolean(
+        result.data.res.score_hidden || result.data.res.score === null
+      )
     }
   }
 
@@ -234,7 +238,7 @@
       <div class="page-rate-widget-box">
         <span class="rate-points">
           {data.internationalization["wiki-page-vote.score"]}&nbsp;
-          <span class="number prw54353">{voteRating}</span>
+          <span class="number prw54353">{scoreHidden ? "hidden" : voteRating}</span>
         </span><span class="rateup btn btn-default">
           <!-- svelte-ignore a11y_invalid_attribute -->
           <a

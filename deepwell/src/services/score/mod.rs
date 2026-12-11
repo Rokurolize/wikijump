@@ -25,5 +25,8 @@ mod structs;
 
 pub use self::impls::{MeanScorer, NullScorer, PercentScorer, SumScorer, TestScorer};
 pub use self::scorer::Scorer;
-pub use self::service::{ScoreService, VoteExclusionPolicy};
+pub use self::service::{
+    ScoreService, VoteExclusionPolicy, evaluate_score_visibility, score_hidden_until,
+};
+pub use self::structs::ReportedPageScore;
 pub use ftml::data::ScoreValue;

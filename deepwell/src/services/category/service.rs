@@ -270,6 +270,14 @@ impl CategoryService {
         if let Maybe::Set(theme) = &input.theme {
             theme.validate()?;
         }
+        if let Maybe::Set(Some(seconds)) = input.rating_hide_duration_seconds
+            && seconds < 0
+        {
+            bail!(Error::new(
+                "rating_hide_duration_seconds must be zero or greater",
+                ErrorType::BadRequest,
+            ));
+        }
         if let Maybe::Set(Some(template_page_id)) = &input.template_page_id {
             let template = page::Entity::find_by_id(*template_page_id)
                 .filter(page::Column::SiteId.eq(site_id))
@@ -362,6 +370,10 @@ impl CategoryService {
                 Maybe::Set(_) => Maybe::Set(category.rating_type.as_deref()),
                 Maybe::Unset => Maybe::Unset,
             },
+            rating_hide_duration_seconds: match &input.rating_hide_duration_seconds {
+                Maybe::Set(_) => Maybe::Set(category.rating_hide_duration_seconds),
+                Maybe::Unset => Maybe::Unset,
+            },
             per_page_discussion: match &input.per_page_discussion {
                 Maybe::Set(_) => Maybe::Set(category.per_page_discussion),
                 Maybe::Unset => Maybe::Unset,
@@ -423,6 +435,7 @@ impl CategoryService {
                 Maybe::Set(value) => Maybe::Set(value.map(|value| value.as_storage())),
                 Maybe::Unset => Maybe::Unset,
             },
+            rating_hide_duration_seconds: input.rating_hide_duration_seconds.clone(),
             per_page_discussion: input.per_page_discussion.clone(),
             theme_kind: theme_storage
                 .as_ref()
@@ -483,6 +496,11 @@ impl CategoryService {
         }
         if let Maybe::Set(rating_type) = input.rating_type {
             model.rating_type = Set(rating_type.map(|value| str!(value.as_storage())));
+        }
+        if let Maybe::Set(rating_hide_duration_seconds) =
+            input.rating_hide_duration_seconds
+        {
+            model.rating_hide_duration_seconds = Set(rating_hide_duration_seconds);
         }
         if let Maybe::Set(per_page_discussion) = input.per_page_discussion {
             model.per_page_discussion = Set(per_page_discussion);

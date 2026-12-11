@@ -9,7 +9,8 @@ const defaultCategory: NonNullable<Parameters<typeof ratingFormValues>[1]> = {
   rating_enabled: true,
   rating_permission: "members",
   rating_visibility: "anonymous",
-  rating_type: "stars"
+  rating_type: "stars",
+  rating_hide_duration_seconds: 86400
 }
 
 describe("Wikidot category rating settings", () => {
@@ -32,7 +33,8 @@ describe("Wikidot category rating settings", () => {
         enabled: true,
         permission: "members",
         visibility: "anonymous",
-        ratingType: "stars"
+        ratingType: "stars",
+        hideDurationSeconds: 86400
       }
     )
   })
@@ -46,7 +48,8 @@ describe("Wikidot category rating settings", () => {
           rating_enabled: false,
           rating_permission: "registered",
           rating_visibility: "visible",
-          rating_type: "plus"
+          rating_type: "plus",
+          rating_hide_duration_seconds: 3600
         },
         defaultCategory
       ),
@@ -56,7 +59,8 @@ describe("Wikidot category rating settings", () => {
         enabled: false,
         permission: "registered",
         visibility: "visible",
-        ratingType: "plus"
+        ratingType: "plus",
+        hideDurationSeconds: 3600
       }
     )
   })
@@ -80,7 +84,8 @@ describe("Wikidot category rating settings", () => {
         enabled: true,
         permission: "registered",
         visibility: "visible",
-        ratingType: "plus_minus"
+        ratingType: "plus_minus",
+        hideDurationSeconds: null
       }
     )
   })

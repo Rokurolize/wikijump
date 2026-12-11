@@ -119,6 +119,17 @@ pub async fn site_tag_list(
         .or_raise(make_error)
 }
 
+pub async fn site_tag_list_applicable(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<TagDefinition>> {
+    let input: ListSiteTagsInput = parse!(params, Page);
+    require_site_view_permission(ctx, input.site_id).await?;
+    TagService::list_applicable_for_user(ctx, input.site_id, ctx.request().user_id)
+        .await
+        .or_raise(make_error)
+}
+
 pub async fn site_tag_create(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,

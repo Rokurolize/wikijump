@@ -456,6 +456,8 @@ pub struct PageRatingSettings {
     pub exclude_departed_user_votes: bool,
     #[serde(default)]
     pub nice_score_easter_egg: bool,
+    #[serde(default)]
+    pub rating_hide_duration_seconds: Option<i64>,
 }
 
 impl Default for PageRatingSettings {
@@ -470,6 +472,7 @@ impl Default for PageRatingSettings {
             exclude_banned_user_votes: false,
             exclude_departed_user_votes: false,
             nice_score_easter_egg: false,
+            rating_hide_duration_seconds: None,
         }
     }
 }
@@ -499,6 +502,7 @@ mod tests {
         assert_eq!(defaults.visibility, PageRatingVisibility::Visible);
         assert_eq!(defaults.rating_type, PageRatingType::PlusMinus);
         assert_eq!(defaults.initial_score, 0);
+        assert_eq!(defaults.rating_hide_duration_seconds, None);
 
         for (stored, value) in [
             ("registered", PageRatingPermission::Registered),

@@ -207,6 +207,8 @@ pub struct PageCategorySettingsDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating_type: Option<PageRatingType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_hide_duration_seconds: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_page_discussion: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeSetting>,
