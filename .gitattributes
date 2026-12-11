@@ -11,3 +11,9 @@ install/local/theme-lab/ports/quand-le-soleil-se-couche/current-jp-hub.wikidot.t
 
 # Browser-captured Wikidot DOM artifacts preserve their source whitespace.
 install/local/theme-lab/evidence/**/*.dom.html -whitespace
+
+# Additive Rust barrel files use union merge to reduce parallel branch conflicts.
+deepwell/src/models/mod.rs merge=union
+deepwell/src/models/prelude.rs merge=union
+deepwell/src/services/mod.rs merge=union
+deepwell/shell/src/endpoints/mod.rs merge=union
