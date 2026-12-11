@@ -27,9 +27,16 @@ use std::sync::LazyLock;
 
 pub(crate) const MAX_PAGE_CONTEXT_DEPTH: usize = 16;
 
-static LIST_PAGES_BLOCK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)\[\[\s*module\s+listpages\b.*?\[\[/module\]\]")
-        .expect("listpages block regex is valid")
+static MODULE_TAG_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?is)(?P<open>\[\[\s*module\s+(?P<name>[a-z][a-z0-9_-]*)\b[^\]]*\]\])|(?P<close>\[\[\s*/module\s*\]\])",
+    )
+    .expect("module tag regex is valid")
+});
+
+static INCOMPLETE_LIST_PAGES_OPEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\[\[\s*module\s+listpages\b")
+        .expect("incomplete listpages regex is valid")
 });
 
 static CONTEXT_TOKEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -146,11 +153,16 @@ pub(crate) fn collect_explicit_context_pages(wikitext: &str) -> BTreeSet<String>
         return pages;
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
+    let module_ranges = protected_module_ranges(wikitext, &literal_regions);
     for captures in CONTEXT_TOKEN_REGEX.captures_iter(wikitext) {
         let Some(open) = captures.name("open") else {
             continue;
         };
-        if literal_regions.contains(open.start()) {
+        if literal_regions.contains(open.start())
+            || module_ranges
+                .iter()
+                .any(|r| open.start() >= r.start && open.start() < r.end)
+        {
             continue;
         }
         if let Some(target) =
@@ -172,7 +184,7 @@ pub(crate) fn wikitext_has_page_contexts_or_variables(wikitext: &str) -> bool {
 /// Expands explicit `[[context page="..."]]...[[/context]]` blocks and page
 /// variables (`%%fullname%%`, `%%title%%`, `%%parent::title%%`, `%%root::fullname%%`,
 /// `%%context[N]::title%%`, `%%^title%%`) outside literal regions and outside
-/// `[[module ListPages]]...[[/module]]` blocks.
+/// module bodies (including unclosed `[[module ListPages]]` blocks).
 pub(crate) fn resolve_page_variables_and_contexts(
     wikitext: &mut String,
     root: &PageContextSnapshot,
@@ -192,17 +204,11 @@ fn resolve_scope(
     lookup: &dyn Fn(&str) -> Option<PageContextSnapshot>,
 ) -> String {
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(source);
-    let list_pages_ranges: Vec<Range<usize>> = LIST_PAGES_BLOCK_REGEX
-        .find_iter(source)
-        .filter(|m| !literal_regions.contains(m.start()))
-        .map(|m| m.start()..m.end())
-        .collect();
+    let module_ranges = protected_module_ranges(source, &literal_regions);
 
     let is_protected = |pos: usize| -> bool {
         literal_regions.contains(pos)
-            || list_pages_ranges
-                .iter()
-                .any(|r| pos >= r.start && pos < r.end)
+            || module_ranges.iter().any(|r| pos >= r.start && pos < r.end)
     };
 
     // First, find top-level `[[context ...]]...[[/context]]` blocks in this scope.
@@ -291,11 +297,7 @@ fn expand_vars_in_segment(segment: &str, stack: &[PageContextSnapshot]) -> Strin
         return segment.to_owned();
     }
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(segment);
-    let list_pages_ranges: Vec<Range<usize>> = LIST_PAGES_BLOCK_REGEX
-        .find_iter(segment)
-        .filter(|m| !literal_regions.contains(m.start()))
-        .map(|m| m.start()..m.end())
-        .collect();
+    let module_ranges = protected_module_ranges(segment, &literal_regions);
 
     let mut output = String::with_capacity(segment.len());
     let mut cursor = 0usize;
@@ -305,7 +307,7 @@ fn expand_vars_in_segment(segment: &str, stack: &[PageContextSnapshot]) -> Strin
             continue;
         };
         if literal_regions.contains(full.start())
-            || list_pages_ranges
+            || module_ranges
                 .iter()
                 .any(|r| full.start() >= r.start && full.start() < r.end)
         {
@@ -325,6 +327,92 @@ fn expand_vars_in_segment(segment: &str, stack: &[PageContextSnapshot]) -> Strin
     }
     output.push_str(&segment[cursor..]);
     output
+}
+
+fn is_at_line_start(source: &str, pos: usize) -> bool {
+    let line_start = source[..pos].rfind('\n').map_or(0, |idx| idx + 1);
+    source[line_start..pos]
+        .bytes()
+        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
+}
+
+fn protected_module_ranges(
+    source: &str,
+    literal_regions: &LiteralRegionIndex,
+) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut stack: Vec<(usize, usize, bool)> = Vec::new();
+    let mut matched_open_starts = Vec::new();
+
+    for captures in MODULE_TAG_REGEX.captures_iter(source) {
+        if let Some(open) = captures.name("open") {
+            if literal_regions.contains(open.start()) {
+                continue;
+            }
+            let is_list_pages = captures
+                .name("name")
+                .is_some_and(|name| name.as_str().eq_ignore_ascii_case("listpages"));
+            matched_open_starts.push(open.start());
+            stack.push((open.start(), open.end(), is_list_pages));
+        } else if let Some(close) = captures.name("close") {
+            if literal_regions.contains(close.start()) {
+                continue;
+            }
+            let closes_top = stack.last().is_some_and(|&(_, open_end, is_list_pages)| {
+                if is_at_line_start(source, close.start()) {
+                    true
+                } else if !source[open_end..close.start()].contains('\n') {
+                    !(is_list_pages
+                        && has_later_line_start_module_close(
+                            source,
+                            close.end(),
+                            literal_regions,
+                        ))
+                } else {
+                    false
+                }
+            });
+            if closes_top && let Some((start, _, _)) = stack.pop() {
+                ranges.push(start..close.end());
+            }
+        }
+    }
+
+    if let Some(unclosed_list_pages_start) = stack
+        .into_iter()
+        .filter_map(|(start, _, is_list_pages)| is_list_pages.then_some(start))
+        .min()
+    {
+        ranges.push(unclosed_list_pages_start..source.len());
+    }
+
+    if let Some(incomplete_start) = INCOMPLETE_LIST_PAGES_OPEN_REGEX
+        .find_iter(source)
+        .filter(|m| {
+            !literal_regions.contains(m.start())
+                && !matched_open_starts.contains(&m.start())
+        })
+        .map(|m| m.start())
+        .min()
+    {
+        ranges.push(incomplete_start..source.len());
+    }
+
+    ranges
+}
+
+fn has_later_line_start_module_close(
+    source: &str,
+    after: usize,
+    literal_regions: &LiteralRegionIndex,
+) -> bool {
+    MODULE_TAG_REGEX
+        .captures_iter(&source[after..])
+        .filter_map(|captures| captures.name("close"))
+        .any(|close| {
+            let pos = after + close.start();
+            !literal_regions.contains(pos) && is_at_line_start(source, pos)
+        })
 }
 
 fn select_context_frame<'a>(
@@ -475,5 +563,42 @@ mod tests {
         });
 
         assert!(text.contains("Recursive page context detected: page-a"));
+    }
+
+    #[test]
+    fn protects_all_module_bodies_and_unclosed_listpages() {
+        let root = sample_page("scp:scp-173", "The Sculpture", "420");
+        let mut text = concat!(
+            "[[module TOC]]\n",
+            "Outside: %%title%%\n",
+            "[[module NextPage]]%%fullname%%|%%title%%[[/module]]\n",
+            "[[module PreviousPage]]%%fullname%%[[/module]]\n",
+            "[[module ListRevisions]]%%name%%[[/module]]\n",
+            "[[module ListUsers users=\".\"]]%%title%% %%name%%[[/module]]\n",
+            "[[module FrontForum category=\"1\"]]%%title%% %%link%%[[/module]]\n",
+            "[[module Rate]]Average %%rating%%[[/module]]\n",
+            "[[module Backlinks]]%%fullname%%[[/module]]\n",
+            "[[module ListPages category=\"fragment\"]]\n",
+            "Unclosed: %%title%%\n",
+        )
+        .to_owned();
+
+        resolve_page_variables_and_contexts(&mut text, &root, &|_| None);
+
+        assert!(text.contains("Outside: The Sculpture"));
+        assert!(text.contains("[[module NextPage]]%%fullname%%|%%title%%[[/module]]"));
+        assert!(text.contains("[[module PreviousPage]]%%fullname%%[[/module]]"));
+        assert!(text.contains("[[module ListRevisions]]%%name%%[[/module]]"));
+        assert!(
+            text.contains(
+                "[[module ListUsers users=\".\"]]%%title%% %%name%%[[/module]]"
+            )
+        );
+        assert!(text.contains(
+            "[[module FrontForum category=\"1\"]]%%title%% %%link%%[[/module]]"
+        ));
+        assert!(text.contains("[[module Rate]]Average %%rating%%[[/module]]"));
+        assert!(text.contains("[[module Backlinks]]%%fullname%%[[/module]]"));
+        assert!(text.contains("Unclosed: %%title%%"));
     }
 }

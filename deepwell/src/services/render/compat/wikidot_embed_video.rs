@@ -18,16 +18,88 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::super::LiteralRegionIndex;
 use super::super::embed_settings::EmbedSourceSettings;
 use super::super::service::{RenderService, escape_list_pages_html_attr};
 use ftml::render::html::HtmlOutput;
+use ftml::tree::{AttributeMap, Container, ContainerType, Element, Embed};
 use quick_xml::{Reader, events::Event};
+use regex::Regex;
 use reqwest::Url;
+use std::borrow::Cow;
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 const WIKIDOT_EMBED_VIDEO_MARKER: &str = "wj-embed-video";
 const WIKIDOT_EMBED_VIDEO_NO_MATCH: &str =
     r#"<div class="error-block">Sorry, no match for the embedded content.</div>"#;
+
+static WIKIDOT_EMBED_VIDEO_BLOCK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?is)(?P<open>\[\[\s*embedvideo\b[^\]]*\]\])(?P<body>.*?)(?P<close>\[\[\s*/embedvideo\s*\]\])",
+    )
+    .expect("wikidot embedvideo block regex is valid")
+});
+
+/// Rewrites `[[embedvideo]]` blocks whose iframe `src` uses a scheme that
+/// FTML suppresses to empty output (`javascript:` / `vbscript:`) into an
+/// explicit non-matching body so Deepwell's fail-closed error block is emitted.
+pub(in crate::services::render) fn normalize_suppressed_wikidot_embed_videos(
+    wikitext: &str,
+) -> Cow<'_, str> {
+    let lower = wikitext.to_ascii_lowercase();
+    if !lower.contains("embedvideo")
+        || (!lower.contains("javascript:") && !lower.contains("vbscript:"))
+    {
+        return Cow::Borrowed(wikitext);
+    }
+
+    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
+    let mut out = String::with_capacity(wikitext.len());
+    let mut cursor = 0usize;
+    let mut changed = false;
+
+    for captures in WIKIDOT_EMBED_VIDEO_BLOCK_REGEX.captures_iter(wikitext) {
+        let Some(full) = captures.get(0) else {
+            continue;
+        };
+        if literal_regions.contains(full.start()) {
+            continue;
+        }
+        let body = captures.name("body").map_or("", |m| m.as_str());
+        let is_suppressed = parse_single_iframe(body).is_some_and(|attrs| {
+            attrs.iter().any(|(key, value)| {
+                if key != "src" {
+                    return false;
+                }
+                let trimmed = value.trim();
+                trimmed
+                    .get(.."javascript:".len())
+                    .is_some_and(|p| p.eq_ignore_ascii_case("javascript:"))
+                    || trimmed
+                        .get(.."vbscript:".len())
+                        .is_some_and(|p| p.eq_ignore_ascii_case("vbscript:"))
+            })
+        });
+        if !is_suppressed {
+            continue;
+        }
+        let open = captures.name("open").map_or("", |m| m.as_str());
+        let close = captures.name("close").map_or("", |m| m.as_str());
+        out.push_str(&wikitext[cursor..full.start()]);
+        out.push_str(open);
+        out.push_str("\nunsupported\n");
+        out.push_str(close);
+        cursor = full.end();
+        changed = true;
+    }
+
+    if !changed {
+        return Cow::Borrowed(wikitext);
+    }
+    out.push_str(&wikitext[cursor..]);
+    Cow::Owned(out)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MediaProvider {
@@ -86,6 +158,21 @@ pub(in crate::services::render) fn render_allowlisted_media_with_settings(
     payload: &str,
     embed_settings: &EmbedSourceSettings,
 ) -> Option<String> {
+    let iframe = render_allowlisted_media_iframe_with_settings(payload, embed_settings)?;
+    Some(format!("<p>{iframe}</p>"))
+}
+
+fn render_allowlisted_media_iframe(payload: &str) -> Option<String> {
+    render_allowlisted_media_iframe_with_settings(
+        payload,
+        &EmbedSourceSettings::default(),
+    )
+}
+
+fn render_allowlisted_media_iframe_with_settings(
+    payload: &str,
+    embed_settings: &EmbedSourceSettings,
+) -> Option<String> {
     let attributes = parse_single_iframe(payload)?;
     let src = attributes
         .iter()
@@ -106,7 +193,7 @@ pub(in crate::services::render) fn render_allowlisted_media_with_settings(
     }
     let attributes = validate_media_attributes(attributes, &url, provider)?;
 
-    let mut iframe = String::from("<p><iframe");
+    let mut iframe = String::from("<iframe");
     for (key, value) in attributes {
         iframe.push(' ');
         iframe.push_str(&key);
@@ -114,8 +201,125 @@ pub(in crate::services::render) fn render_allowlisted_media_with_settings(
         iframe.push_str(&escape_list_pages_html_attr(&value));
         iframe.push('"');
     }
-    iframe.push_str("></iframe></p>");
+    iframe.push_str("></iframe>");
     Some(iframe)
+}
+
+fn wikidot_embed_no_match_element() -> Element<'static> {
+    let mut attributes = AttributeMap::new();
+    attributes.insert("class", Cow::Borrowed("error-block"));
+    Element::Container(Container::new(
+        ContainerType::Div,
+        vec![Element::Text(Cow::Borrowed(
+            "Sorry, no match for the embedded content.",
+        ))],
+        attributes,
+    ))
+}
+
+/// Enforces Deepwell's fail-closed media provider allowlist and attribute
+/// escaping on direct `Embed::Iframe` nodes emitted by FTML in Wikidot layout.
+pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist(
+    elements: &mut [Element<'static>],
+) {
+    for element in elements {
+        match element {
+            Element::Container(container) => {
+                let ctype = container.ctype();
+                if ctype == ContainerType::Paragraph
+                    && container.elements().len() == 1
+                    && matches!(
+                        &container.elements()[0],
+                        Element::Embed(Embed::Iframe { .. })
+                    )
+                {
+                    let (url, raw_html) = match &container.elements()[0] {
+                        Element::Embed(Embed::Iframe { url, html }) => {
+                            (url.clone(), html.as_ref())
+                        }
+                        _ => unreachable!(),
+                    };
+                    if let Some(sanitized) = render_allowlisted_media_iframe(raw_html) {
+                        let attributes = container.attributes().clone();
+                        *container = Container::new(
+                            ctype,
+                            vec![Element::Embed(Embed::Iframe {
+                                url,
+                                html: Cow::Owned(sanitized),
+                            })],
+                            attributes,
+                        );
+                    } else {
+                        *element = wikidot_embed_no_match_element();
+                    }
+                    continue;
+                }
+
+                let attributes = container.attributes().clone();
+                let mut children: Vec<Element<'static>> = std::mem::replace(
+                    container,
+                    Container::new(ctype, Vec::new(), AttributeMap::new()),
+                )
+                .into();
+                enforce_wikidot_embed_iframe_allowlist(&mut children);
+                *container = Container::new(ctype, children, attributes);
+            }
+            Element::Embed(Embed::Iframe { html, .. }) => {
+                if let Some(sanitized) = render_allowlisted_media_iframe(html.as_ref()) {
+                    *html = Cow::Owned(sanitized);
+                } else {
+                    *element = wikidot_embed_no_match_element();
+                }
+            }
+            Element::Anchor { elements, .. } => {
+                enforce_wikidot_embed_iframe_allowlist(elements);
+            }
+            Element::Collapsible {
+                elements,
+                wikidot_block_open_elements,
+                ..
+            } => {
+                enforce_wikidot_embed_iframe_allowlist(elements);
+                enforce_wikidot_embed_iframe_allowlist(wikidot_block_open_elements);
+            }
+            Element::WikidotBlockFrame { children, .. } => {
+                enforce_wikidot_embed_iframe_allowlist(children);
+            }
+            Element::TabView(tabs) => {
+                for tab in tabs {
+                    enforce_wikidot_embed_iframe_allowlist(tab.elements_mut());
+                }
+            }
+            Element::Table(table) => {
+                for row in &mut table.rows {
+                    for cell in &mut row.cells {
+                        enforce_wikidot_embed_iframe_allowlist(&mut cell.elements);
+                    }
+                }
+            }
+            Element::List { items, .. } => {
+                for item in items {
+                    match item {
+                        ftml::tree::ListItem::Elements { elements, .. } => {
+                            enforce_wikidot_embed_iframe_allowlist(elements);
+                        }
+                        ftml::tree::ListItem::SubList { element } => {
+                            enforce_wikidot_embed_iframe_allowlist(std::slice::from_mut(
+                                element.as_mut(),
+                            ));
+                        }
+                    }
+                }
+            }
+            Element::DefinitionList(items) => {
+                for item in items {
+                    enforce_wikidot_embed_iframe_allowlist(&mut item.key_elements);
+                    enforce_wikidot_embed_iframe_allowlist(&mut item.value_elements);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn parse_single_iframe(payload: &str) -> Option<Vec<(String, String)>> {
@@ -244,7 +448,9 @@ fn validate_media_attributes(
                 value
             }
             "allowfullscreen"
-                if provider == MediaProvider::YouTube && value.is_empty() =>
+                if provider == MediaProvider::YouTube
+                    && (value.is_empty()
+                        || value.eq_ignore_ascii_case("allowfullscreen")) =>
             {
                 has_allowfullscreen = true;
                 "allowfullscreen".to_owned()

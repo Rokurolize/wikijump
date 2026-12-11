@@ -18,6 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::compat::wikidot_embed_video::{
+    enforce_wikidot_embed_iframe_allowlist, normalize_suppressed_wikidot_embed_videos,
+};
+use super::compat::wikidot_gallery::extract_wikidot_explicit_galleries;
 use super::compat::wikidot_link_protection::ProtectedWikidotWikipediaLink;
 use super::diagnostics::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, StageGuard,
@@ -31,9 +35,10 @@ use super::service::{
 };
 use crate::services::PageExistenceSnapshot;
 use ftml::data::PageRef;
+use ftml::layout::Layout;
 use ftml::prelude::{PageInfo, ParseError, WikitextSettings};
 use ftml::render::html::{HtmlOutput, HtmlRender};
-use ftml::tree::{CodeBlock, SyntaxTree};
+use ftml::tree::{CodeBlock, Gallery, SyntaxTree};
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Default)]
@@ -130,11 +135,12 @@ pub(super) struct ParsedFtmlRender {
     pub(super) prepared: InnerPreparedRenderWikitext,
     pub(super) tree: SyntaxTree<'static>,
     pub(super) errors: Vec<ParseError>,
+    pub(super) explicit_galleries: Vec<(String, Gallery<'static>)>,
 }
 
 impl ParsedFtmlRender {
     pub(super) fn parse(
-        prepared: InnerPreparedRenderWikitext,
+        mut prepared: InnerPreparedRenderWikitext,
         page_info: &PageInfo<'_>,
         settings: &WikitextSettings,
         trace: Option<(&CorpusRenderTrace, CorpusRenderScope)>,
@@ -151,6 +157,12 @@ impl ParsedFtmlRender {
                 prepared.timings.preprocess_us,
             );
         }
+        if settings.layout == Layout::Wikidot
+            && let std::borrow::Cow::Owned(normalized) =
+                normalize_suppressed_wikidot_embed_videos(&prepared.wikitext)
+        {
+            prepared.wikitext = normalized;
+        }
         let tokens = {
             let _stage = StageGuard::new(trace, CorpusRenderStage::Tokenize);
             ftml::tokenize(&prepared.wikitext)
@@ -160,12 +172,19 @@ impl ParsedFtmlRender {
             ftml::parse(&tokens, page_info, settings)
         };
         let (tree, errors) = result.into();
-        let tree = tree.to_owned();
+        let mut tree = tree.to_owned();
+        let explicit_galleries = if settings.layout == Layout::Wikidot {
+            enforce_wikidot_embed_iframe_allowlist(&mut tree.elements);
+            extract_wikidot_explicit_galleries(&mut tree.elements)
+        } else {
+            Vec::new()
+        };
 
         Self {
             prepared,
             tree,
             errors,
+            explicit_galleries,
         }
     }
 
@@ -206,6 +225,7 @@ pub(super) struct FtmlRenderOutput {
     pub(super) errors: Vec<ParseError>,
     pub(super) html_block_texts: Vec<String>,
     pub(super) code_blocks: Vec<CodeBlock<'static>>,
+    pub(super) explicit_galleries: Vec<(String, Gallery<'static>)>,
 }
 
 #[cfg(test)]

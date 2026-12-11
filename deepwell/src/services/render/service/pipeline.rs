@@ -539,6 +539,7 @@ impl RenderService {
             if !Self::resolve_wikidot_gallery_requirements(
                 ctx,
                 &mut html_output,
+                &[],
                 current_site_id,
                 current_page_id,
                 viewer_user_id,
@@ -773,6 +774,7 @@ impl RenderService {
                 prepared,
                 tree,
                 errors,
+                explicit_galleries,
             } = parsed;
             let InnerPreparedRenderWikitext {
                 wikitext: _,
@@ -913,6 +915,7 @@ impl RenderService {
                 errors,
                 html_block_texts,
                 code_blocks,
+                explicit_galleries,
             }
         });
 
@@ -921,6 +924,7 @@ impl RenderService {
             errors,
             html_block_texts,
             code_blocks,
+            explicit_galleries,
         } = timeout(render_timeout.saturating_sub(parse_elapsed), render_task)
             .await
             .or_raise(|| {
@@ -974,6 +978,7 @@ impl RenderService {
         if !Self::resolve_wikidot_gallery_requirements(
             ctx,
             &mut html_output,
+            &explicit_galleries,
             current_site_id,
             current_page_id,
             viewer_user_id,
