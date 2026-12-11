@@ -89,6 +89,12 @@ pub struct ParserBridgeSettings {
     pub enable_source_map: bool,
 }
 
+impl Default for ParserBridgeSettings {
+    fn default() -> Self {
+        Self::from_mode(WikitextMode::Page, Layout::Wikidot)
+    }
+}
+
 impl ParserBridgeSettings {
     pub fn from_mode(mode: WikitextMode, layout: Layout) -> Self {
         let wikitext = WikitextSettings::from_mode(mode, layout);

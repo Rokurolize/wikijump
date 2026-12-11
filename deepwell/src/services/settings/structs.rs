@@ -63,7 +63,7 @@ pub struct GoogleAnalyticsSettings {
     pub profile: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct UpdateGoogleAnalyticsSettings {
     pub enabled: bool,
     pub profile: String,
@@ -358,9 +358,10 @@ impl ThemeSetting {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub enum NavigationPage {
     Enabled(String),
+    #[default]
     Disabled,
 }
 
@@ -374,13 +375,13 @@ impl From<String> for NavigationPage {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct NavigationPageSlugs {
     pub top_bar_page: NavigationPage,
     pub side_bar_page: NavigationPage,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct NavigationPageWikitext {
     pub top_bar_page: NavigationPage,
     pub side_bar_page: NavigationPage,
@@ -388,13 +389,13 @@ pub struct NavigationPageWikitext {
     pub side_bar_page_wikitext: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct NavigationPageHtml {
     pub compiled_top_bar_html: Option<String>,
     pub compiled_side_bar_html: Option<String>,
 }
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, Default)]
 pub struct ForumStructureSettings {
     pub max_nest_level: i16,
     pub per_page_discussion: bool,
@@ -405,9 +406,10 @@ pub struct PageDiscussionSettings {
     pub enabled: bool,
 }
 
-#[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Copy, Clone, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PageRatingPermission {
+    #[default]
     Registered,
     Members,
 }
@@ -429,9 +431,10 @@ impl PageRatingPermission {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Copy, Clone, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PageRatingVisibility {
+    #[default]
     Visible,
     Anonymous,
 }
@@ -453,10 +456,11 @@ impl PageRatingVisibility {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Copy, Clone, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PageRatingType {
     Plus,
+    #[default]
     PlusMinus,
     Stars,
 }
