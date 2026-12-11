@@ -2222,11 +2222,11 @@ fn table_of_contents_entry_names_do_not_inherit_protected_heading_markup() {
 
     // Entry names are plain text, exactly as live renders them.
     assert!(
-        body.contains(r##"<a href="#toc0">1 テーマ設定</a>"##),
+        body.contains(r##"<a href="#toc0">1 &#32; テーマ設定</a>"##),
         "{body}"
     );
     assert!(
-        body.contains(r##"<a href="#toc1">1.1 オンガード43</a>"##),
+        body.contains(r##"<a href="#toc1">1.1 &#32; &#32; オンガード43</a>"##),
         "{body}"
     );
     assert!(
