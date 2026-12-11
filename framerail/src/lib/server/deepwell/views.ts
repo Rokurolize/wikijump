@@ -151,40 +151,6 @@ export type MembershipBrowserAction =
       fingerprint: string
     }
 
-interface PageViewFound {
-  type: "found"
-  data: PageViewDataBase & {
-    wikitext: string
-    page: PageModel
-    page_revision: PageRevisionModel
-    wikidot_snapshot: Nullable<WikidotPageSnapshotView>
-    wikidot_breadcrumbs: WikidotPageBreadcrumbView[]
-    attributions: PageAttribution[]
-    authorship?: Nullable<PageAuthorshipView>
-    page_reading_time?: Nullable<PageReadingTime>
-    page_rating: PageRatingSettings
-    page_discussion: PageDiscussionSettings
-    data_form: Nullable<DataFormEditor>
-    legacy_actions: LegacyBrowserAction[]
-    rate_actions: Nullable<RateBrowserActionRegistry>
-    membership_actions: MembershipBrowserAction[]
-    content_warning_matches?: ContentWarningPageMatches
-    reading_time?: ArticleLengthEstimate | null
-    component_deprecations?: ComponentDeprecationNotice[]
-    content_gate?: ContentGateEvaluation | null
-    has_inline_title_block?: boolean
-    page_lock_status?: PageLockStatus | null
-    can_view_source?: boolean
-    can_view_history?: boolean
-    theme_previewer_no_ui?: boolean
-    theme_previewer_blank?: boolean
-    theme_previewer_url?: string | null
-    compiled_stylesheet_links?: PageStylesheetLink[]
-    manage_site_takeover?: boolean
-    meta_tags: PageMetaTagView[]
-  }
-}
-
 export interface PageAuthorRoleEntry {
   user_id: number
   username: Nullable<string>
@@ -219,6 +185,40 @@ export interface PageReadingTime {
   has_unmeasured_media: boolean
   unmeasured_media_count: number
   unmeasured_media_types: UnmeasuredMediaKind[]
+}
+
+interface PageViewFound {
+  type: "found"
+  data: PageViewDataBase & {
+    wikitext: string
+    page: PageModel
+    page_revision: PageRevisionModel
+    wikidot_snapshot: Nullable<WikidotPageSnapshotView>
+    wikidot_breadcrumbs: WikidotPageBreadcrumbView[]
+    attributions: PageAttribution[]
+    authorship?: Nullable<PageAuthorshipView>
+    page_reading_time?: Nullable<PageReadingTime>
+    page_rating: PageRatingSettings
+    page_discussion: PageDiscussionSettings
+    data_form: Nullable<DataFormEditor>
+    legacy_actions: LegacyBrowserAction[]
+    rate_actions: Nullable<RateBrowserActionRegistry>
+    membership_actions: MembershipBrowserAction[]
+    content_warning_matches?: ContentWarningPageMatches
+    reading_time?: ArticleLengthEstimate | null
+    component_deprecations?: ComponentDeprecationNotice[]
+    content_gate?: ContentGateEvaluation | null
+    has_inline_title_block?: boolean
+    page_lock_status?: PageLockStatus | null
+    can_view_source?: boolean
+    can_view_history?: boolean
+    theme_previewer_no_ui?: boolean
+    theme_previewer_blank?: boolean
+    theme_previewer_url?: string | null
+    compiled_stylesheet_links?: PageStylesheetLink[]
+    manage_site_takeover?: boolean
+    meta_tags: PageMetaTagView[]
+  }
 }
 
 export interface PageRatingSettings {
