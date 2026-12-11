@@ -250,6 +250,10 @@ test("consolidated validation carries the formal group through its plan", () => 
   assert.match(source, /name: Cache sqlx-cli and cargo-machete\n\s+id: cargo-tools-cache\n\s+uses: actions\/cache@[0-9a-f]{40}/u)
   assert.match(source, /~\/\.cargo\/bin\/sqlx/u)
   assert.match(source, /~\/\.cargo\/bin\/cargo-machete/u)
+  assert.match(source, /~\/\.cargo\/bin\/cargo-nextest/u)
+  assert.match(source, /~\/\.cache\/tlaplus/u)
+  assert.match(source, /bubblewrap/u)
+  assert.match(source, /apparmor_restrict_unprivileged_userns=0/u)
 })
 
 test("PR checks run formal model checks in a parallel job", () => {

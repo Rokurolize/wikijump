@@ -53,24 +53,31 @@ jobs:
       - name: Free runner disk space
         run: |
           df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/local/share/powershell
+          for dir in /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/powershell; do
+            if [ -e "$dir" ]; then sudo rm -rf "$dir" & fi
+          done
           sudo docker image prune --all --force >/dev/null 2>&1 || true
+          wait
           df -h /
 
       - name: Check out the head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: wikijump
-          fetch-depth: 0
+          fetch-depth: 100
 
       - name: Resolve the base
         id: pins
         working-directory: wikijump
         run: |
           set -euo pipefail
-          git fetch origin develop
+          git fetch --depth=100 origin develop
           base='${{ inputs.base }}'
           if [ -z "$base" ]; then base="$(git rev-parse origin/develop)"; fi
+          if ! git rev-parse --verify "${base}^{commit}" >/dev/null 2>&1; then
+            git fetch --unshallow origin || true
+            git fetch origin "$base" || true
+          fi
           echo "base=$(git rev-parse "${base}^{commit}")" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node
@@ -94,7 +101,7 @@ jobs:
           # change.
           channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
           test -n "$channel"
-          rustup toolchain install "$channel" --component clippy,rustfmt,rust-src
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt,rust-src
           rustup default "$channel"
           rustup show active-toolchain
 
@@ -106,7 +113,8 @@ jobs:
             ~/.cargo/bin/sqlx
             ~/.cargo/bin/cargo-sqlx
             ~/.cargo/bin/cargo-machete
-          key: cargo-tools-${{ runner.os }}-sqlx-0.9.1-machete-0.10.1
+            ~/.cargo/bin/cargo-nextest
+          key: cargo-tools-${{ runner.os }}-sqlx-0.9.1-machete-0.10.1-nextest-0.9.152
 
       - name: Install sqlx-cli and cargo-machete
         run: |
@@ -125,26 +133,37 @@ jobs:
             test "$(tr -d '[:space:]' < "${machete}.tar.gz.sha256")" = "$(sha256sum "${machete}.tar.gz" | cut -d ' ' -f 1)"
             tar -xzf "${machete}.tar.gz" --strip-components=1 -C "$HOME/.cargo/bin" "${machete}/cargo-machete"
           fi
-          sqlx --version
-          cargo machete --version
           # The Deepwell integration shards run under cargo-nextest;
           # install the same release the local environment uses.
-          nextest="cargo-nextest-0.9.152-x86_64-unknown-linux-gnu"
-          curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.tar.gz"
-          curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.sha256"
-          test "$(cut -d ' ' -f 1 < "${nextest}.sha256")" = "$(sha256sum "${nextest}.tar.gz" | cut -d ' ' -f 1)"
-          mkdir -p /tmp/nextest-bin
-          tar -xzf "${nextest}.tar.gz" -C /tmp/nextest-bin
-          install -m 0755 "$(find /tmp/nextest-bin -name cargo-nextest -type f | head -1)" "$HOME/.cargo/bin/cargo-nextest"
+          if [ ! -x "$HOME/.cargo/bin/cargo-nextest" ]; then
+            nextest="cargo-nextest-0.9.152-x86_64-unknown-linux-gnu"
+            curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.tar.gz"
+            curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.sha256"
+            test "$(cut -d ' ' -f 1 < "${nextest}.sha256")" = "$(sha256sum "${nextest}.tar.gz" | cut -d ' ' -f 1)"
+            mkdir -p /tmp/nextest-bin
+            tar -xzf "${nextest}.tar.gz" -C /tmp/nextest-bin
+            install -m 0755 "$(find /tmp/nextest-bin -name cargo-nextest -type f | head -1)" "$HOME/.cargo/bin/cargo-nextest"
+          fi
+          sqlx --version
+          cargo machete --version
           cargo nextest --version
 
       - name: Install system build dependencies
         run: |
           # deepwell's filemagic dependency probes libmagic via
-          # pkg-config at build time; the WSL has it, a bare runner does
-          # not.
+          # pkg-config at build time; mold speeds up Rust linking, and
+          # bubblewrap provides the network-hermetic sandbox used by
+          # preflight and formal checks.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libmagic-dev
+          sudo apt-get install -y -qq libmagic-dev mold bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --unshare-all --die-with-parent --ro-bind / / -- /bin/true
+
+      - name: Cache TLA+ tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tlaplus
+          key: tlaplus-1.7.4
 
       - name: Start sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -155,8 +174,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-registry-${{ hashFiles('wikijump/deepwell/Cargo.lock', 'wikijump/wws/Cargo.lock', 'wikijump/locales/validator/Cargo.lock') }}
-          restore-keys: cargo-registry-
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('wikijump/deepwell/Cargo.lock', 'wikijump/wws/Cargo.lock', 'wikijump/locales/validator/Cargo.lock') }}
+          restore-keys: cargo-registry-${{ runner.os }}-
 
       - name: Cache the pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
