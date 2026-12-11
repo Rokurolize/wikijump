@@ -67,9 +67,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            deepwell/target/ci/.fingerprint
-            deepwell/target/ci/build
-            deepwell/target/ci/deps
+            target/ci/.fingerprint
+            target/ci/build
+            target/ci/deps
           key: deepwell-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
           lookup-only: true
 
@@ -86,22 +86,25 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf \
-            deepwell/target/ci/.fingerprint/deepwell-* \
-            deepwell/target/ci/deps/deepwell-* \
-            deepwell/target/ci/deps/libdeepwell-* \
-            deepwell/target/ci/deps/deepwell_core-* \
-            deepwell/target/ci/deps/libdeepwell_core-* \
-            deepwell/target/ci/deps/deepwell_relation_impl_derive-* \
-            deepwell/target/ci/deps/libdeepwell_relation_impl_derive-*
+            target/ci/.fingerprint/deepwell-* \
+            target/ci/build/deepwell-* \
+            target/ci/deps/deepwell-* \
+            target/ci/deps/libdeepwell-* \
+            target/ci/deps/deepwell_core-* \
+            target/ci/deps/libdeepwell_core-* \
+            target/ci/deps/deepwell_ftml_wasm-* \
+            target/ci/deps/libdeepwell_ftml_wasm-* \
+            target/ci/deps/deepwell_relation_impl_derive-* \
+            target/ci/deps/libdeepwell_relation_impl_derive-*
 
       - name: Save Deepwell CI deps cache
         if: steps.deps-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            deepwell/target/ci/.fingerprint
-            deepwell/target/ci/build
-            deepwell/target/ci/deps
+            target/ci/.fingerprint
+            target/ci/build
+            target/ci/deps
           key: deepwell-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
 
   framerail:
