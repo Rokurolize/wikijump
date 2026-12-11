@@ -160,6 +160,8 @@ interface PageViewFound {
     wikidot_snapshot: Nullable<WikidotPageSnapshotView>
     wikidot_breadcrumbs: WikidotPageBreadcrumbView[]
     attributions: PageAttribution[]
+    authorship?: Nullable<PageAuthorshipView>
+    page_reading_time?: Nullable<PageReadingTime>
     page_rating: PageRatingSettings
     page_discussion: PageDiscussionSettings
     data_form: Nullable<DataFormEditor>
@@ -179,6 +181,42 @@ interface PageViewFound {
     manage_site_takeover?: boolean
     meta_tags: PageMetaTagView[]
   }
+}
+
+export interface PageAuthorRoleEntry {
+  user_id: number
+  username: Nullable<string>
+  slug: Nullable<string>
+  attribution_type: string
+  attribution_date: string
+}
+
+export interface PageCreatorInfo {
+  user_id: number
+  username: Nullable<string>
+  slug: Nullable<string>
+  created_at: string
+}
+
+export interface PageAuthorshipView {
+  current_authors: PageAuthorRoleEntry[]
+  publication_date: Nullable<string>
+  other_roles: PageAuthorRoleEntry[]
+  creator: Nullable<PageCreatorInfo>
+  has_explicit_attributions: boolean
+}
+
+export type UnmeasuredMediaKind = "video" | "audio" | "embed" | "interactive_iframe"
+
+export interface PageReadingTime {
+  estimated_seconds: number
+  estimated_minutes: number
+  word_count: number
+  cjk_char_count: number
+  offset_count: number
+  has_unmeasured_media: boolean
+  unmeasured_media_count: number
+  unmeasured_media_types: UnmeasuredMediaKind[]
 }
 
 export interface PageRatingSettings {
