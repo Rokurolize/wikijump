@@ -192,8 +192,7 @@ const projectPublicUser = async (
 
   const imported = user.user_type === "wikidot"
   const isPro = imported ? Boolean(user.is_pro) : false
-  const karmaLevel =
-    karmaEnabled && imported ? importedKarmaLevel(user.karma) : undefined
+  const karmaLevel = karmaEnabled && imported ? importedKarmaLevel(user.karma) : undefined
   const karma = karmaEnabled && imported ? user.karma : undefined
   const includeImportedProfile = imported && !user.is_deleted
   const realName = includeImportedProfile

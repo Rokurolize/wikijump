@@ -92,11 +92,22 @@ const importedTargets = [
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
 
-const karmaLine = (userId: number, label: string) =>
-  new RegExp(
-    `<dt>Karma level:</dt>\\s*<dd>\\s*${escapeRegExp(label)}\\s*<img src="//www\\.wikidot\\.com/userkarma\\.php\\?u=${userId}&amp;onlyKarma=true" alt="karma level"\\s*/?>\\s*\\(<a href="https://www\\.wikidot\\.com/doc:karma" target="_blank">what is this\\?</a>\\)\\s*</dd>`,
+const karmaLevelNumber: Record<string, number> = {
+  none: 0,
+  low: 1,
+  medium: 2,
+  high: 3,
+  "very high": 4,
+  guru: 5
+}
+
+const karmaLine = (_userId: number, label: string) => {
+  const level = karmaLevelNumber[label]
+  return new RegExp(
+    `<dt>Karma level:</dt>\\s*<dd>\\s*${escapeRegExp(label)}\\s*<img src="/wikijump/badges/karma-${level}\\.svg" alt="karma level"[^>]*>\\s*\\(<a href="https://www\\.wikidot\\.com/doc:karma" target="_blank">what is this\\?</a>\\)\\s*</dd>`,
     "u"
   )
+}
 
 const seekGullImportedTarget = {
   user_id: 9762095,
@@ -127,7 +138,10 @@ test("UserInfo SSR presents evidenced regular accounts as Wikidot free accounts 
     })
     const body = render(userInfoPage, { props: { data } }).body
 
-    assert.match(body, /<dt>Account type:<\/dt>\s*<dd>free<\/dd>/u)
+    assert.match(
+      body,
+      /<dt>Account type:<\/dt>\s*<dd>(?:<!--[^>]*-->)*free(?:<!--[^>]*-->)*<\/dd>/u
+    )
     assert.doesNotMatch(body, /<dd>regular<\/dd>/u)
   }
 
@@ -160,7 +174,10 @@ test("UserInfo projects imported free accounts and the observed none/high karma 
     assert.equal(data.view, "user_found")
     assert.equal(data.user.accountType, "free")
     assert.equal(data.user.karmaLevel, karmaLabel)
-    assert.match(body, /<dt>Account type:<\/dt>\s*<dd>free<\/dd>/u)
+    assert.match(
+      body,
+      /<dt>Account type:<\/dt>\s*<dd>(?:<!--[^>]*-->)*free(?:<!--[^>]*-->)*<\/dd>/u
+    )
     assert.match(body, karmaLine(user.user_id, karmaLabel))
     if (user.user_id === 169306) {
       assert.match(
@@ -193,7 +210,10 @@ test("UserInfo presents evidence-backed imported public profile fields and very 
     /<dt>Website:<\/dt>\s*<dd><a href="https:\/\/scp-wiki\.wikidot\.com\/seekgull">scp-wiki\.wikidot\.com\/seekgull<\/a><\/dd>/u
   )
   assert.match(body, karmaLine(seekGullImportedTarget.user_id, "very high"))
-  assert.match(body, /<dt>Account type:<\/dt>\s*<dd>free<\/dd>/u)
+  assert.match(
+    body,
+    /<dt>Account type:<\/dt>\s*<dd>(?:<!--[^>]*-->)*free(?:<!--[^>]*-->)*<\/dd>/u
+  )
 
   const labelOrder = [
     "Real name:",
@@ -425,7 +445,10 @@ test("UserInfo keeps an imported Pro profile without inventing an account-type l
   assert.equal("accountType" in data.user, false)
   assert.equal(data.user.karmaLevel, "high")
   assert.match(body, /The Administrator/u)
-  assert.doesNotMatch(body, /Account type:|<dd>pro<\/dd>/u)
+  assert.match(
+    body,
+    /<dt>Account type:<\/dt>\s*<dd>(?:<!--[^>]*-->)*Pro\s+<img src="\/wikijump\/badges\/pro\.svg" alt="Pro account"[^>]*>(?:<!--[^>]*-->)*<\/dd>/u
+  )
 })
 
 test("UserInfo projects the evidenced imported medium karma label", async () => {

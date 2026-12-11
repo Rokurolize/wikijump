@@ -73,10 +73,7 @@ test("WIKIDOT History author keeps the avatarhover profile and avatar structure"
     body,
     /src="https:\/\/www\.wikidot\.com\/avatar\.php\?userid=12345&amp;amp;size=small"/u
   )
-  assert.match(
-    body,
-    /style="background-image:url\(https:\/\/www\.wikidot\.com\/userkarma\.php\?u=12345\)"/u
-  )
+  assert.match(body, /style="background-image:url\(\/wikijump\/badges\/karma-5\.svg\)"/u)
   assert.match(
     body,
     /<a href="https:\/\/www\.wikidot\.com\/user:info\/history-author">History Author<\/a>/u

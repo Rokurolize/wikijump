@@ -20,10 +20,8 @@
   let { data }: PageProps = $props()
 
   const WIKIDOT_KARMA_DOC_URL = "https://www.wikidot.com/doc:karma"
-  const karmaImageSrc = (
-    karma: number | undefined,
-    karmaLevel: string | undefined
-  ) => (karma !== undefined ? karmaBadgeSrc(karma) : karmaBadgeSrcForLabel(karmaLevel))
+  const karmaImageSrc = (karma: number | undefined, karmaLevel: string | undefined) =>
+    karma !== undefined ? karmaBadgeSrc(karma) : karmaBadgeSrcForLabel(karmaLevel)
 
   let tabState = $state(initialUserInfoTabState())
 
