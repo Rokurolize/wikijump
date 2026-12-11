@@ -29,6 +29,9 @@ pub struct Model {
     pub forwarded_from: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub compose_key: Option<String>,
+    pub sender_site_id: Option<i64>,
+    pub delivered_by_user_id: Option<i64>,
+    pub is_official_staff_notice: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

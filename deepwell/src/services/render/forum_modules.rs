@@ -834,21 +834,29 @@ pub(super) async fn load_recent_posts_page(
     }))
 }
 
-fn recent_post_path(post: &RecentPost, anchor: bool) -> String {
-    let anchor_suffix = if anchor {
-        format!("#post-{}", post.forum_post_id)
-    } else {
-        String::new()
+pub(crate) fn canonical_forum_post_path(
+    forum_thread_id: i64,
+    thread_title: &str,
+    page_slug: Option<&str>,
+    forum_post_id: Option<i64>,
+) -> String {
+    let slug = match page_slug.filter(|slug| !slug.is_empty()) {
+        Some(page_slug) => page_slug.to_owned(),
+        None => normalize_slug_without_category_separator(thread_title),
     };
-    match post.page_slug.as_deref() {
-        Some(page_slug) => format!("/{page_slug}/comments/show{anchor_suffix}"),
-        None => format!(
-            "/forum/t-{}/{}{}",
-            post.forum_thread_id,
-            normalize_slug_without_category_separator(&post.thread_title),
-            anchor_suffix,
-        ),
+    match forum_post_id {
+        Some(post_id) => format!("/forum/t-{forum_thread_id}/{slug}#post-{post_id}"),
+        None => format!("/forum/t-{forum_thread_id}/{slug}"),
     }
+}
+
+fn recent_post_path(post: &RecentPost, anchor: bool) -> String {
+    canonical_forum_post_path(
+        post.forum_thread_id,
+        &post.thread_title,
+        post.page_slug.as_deref(),
+        anchor.then_some(post.forum_post_id),
+    )
 }
 
 fn push_recent_posts_pager(output: &mut String, page: &RecentPostsPage) {
@@ -1337,7 +1345,11 @@ mod tests {
         let page_post = recent_post_for_path(Some("page-comments"));
         assert_eq!(
             recent_post_path(&page_post, true),
-            "/page-comments/comments/show#post-456",
+            "/forum/t-123/page-comments#post-456",
+        );
+        assert_eq!(
+            recent_post_path(&page_post, false),
+            "/forum/t-123/page-comments",
         );
     }
 

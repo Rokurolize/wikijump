@@ -1710,6 +1710,25 @@ impl ViewService {
             redirect_page
         {
             (Some(redirect_page), None)
+        } else if let PageStatus::Found { page, .. } = &page_status
+            && !options.no_redirect
+            && is_legacy_comments_show_route(page_extra)
+        {
+            let discussion_thread = crate::models::forum_thread::Entity::find()
+                .filter(crate::models::forum_thread::Column::PageId.eq(page.page_id))
+                .filter(crate::models::forum_thread::Column::DeletedAt.is_null())
+                .one(ctx.transaction())
+                .await
+                .or_raise(make_error)?;
+            let redirect_target = discussion_thread.map(|thread| {
+                crate::services::render::canonical_forum_post_path(
+                    thread.forum_thread_id,
+                    &thread.title,
+                    Some(&page.slug),
+                    None,
+                )
+            });
+            (redirect_target, None)
         } else if let PageStatus::Found { .. } = &page_status
             && redirect_module_allowed
             && let Some(redirect_page) =
@@ -3168,5 +3187,27 @@ mod noindex_meta_tag_overlay_tests {
             assert_eq!(meta_tags.len(), 1, "{existing}");
             assert_eq!(meta_tags[0].content, existing, "{existing}");
         }
+    }
+}
+
+pub(crate) fn is_legacy_comments_show_route(page_extra: &str) -> bool {
+    let trimmed = page_extra.trim_matches('/');
+    trimmed == "comments/show" || trimmed.starts_with("comments/show/")
+}
+
+#[cfg(test)]
+mod legacy_comments_show_route_tests {
+    use super::is_legacy_comments_show_route;
+
+    #[test]
+    fn legacy_comments_show_route_detection_matches_normalized_paths() {
+        assert!(is_legacy_comments_show_route("/comments/show"));
+        assert!(is_legacy_comments_show_route("comments/show"));
+        assert!(is_legacy_comments_show_route("/comments/show/"));
+        assert!(is_legacy_comments_show_route("/comments/show/p/2"));
+        assert!(!is_legacy_comments_show_route(""));
+        assert!(!is_legacy_comments_show_route("/comments"));
+        assert!(!is_legacy_comments_show_route("/comments/showcase"));
+        assert!(!is_legacy_comments_show_route("/noredirect/true"));
     }
 }

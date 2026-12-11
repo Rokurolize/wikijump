@@ -81,7 +81,7 @@ pub use self::user_custodian::{
     RemoveUserCustodian, UserCustodian, UserCustodianMetadata,
     resolve_effective_custodians,
 };
-pub use self::user_follow::RemoveUserFollow;
+pub use self::user_follow::{RemoveUserFollow, UserFollowListView, UserFollowView};
 
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::relation::{self, Entity as Relation, Model as RelationModel};

@@ -177,6 +177,10 @@ pub struct GeneralSettingsDocument {
     pub max_image_width: Option<i32>,
     #[serde(default)]
     pub max_image_height: Option<i32>,
+    #[serde(default)]
+    pub forum_summary_wrap_length: Option<i32>,
+    #[serde(default)]
+    pub forum_post_wrap_length: Option<i32>,
 }
 
 const fn default_true() -> bool {

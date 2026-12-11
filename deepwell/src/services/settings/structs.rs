@@ -209,6 +209,8 @@ pub struct SiteSettings {
     pub max_image_width: Option<i32>,
     #[serde(default)]
     pub max_image_height: Option<i32>,
+    pub forum_summary_wrap_length: Option<i32>,
+    pub forum_post_wrap_length: Option<i32>,
 }
 
 const fn default_true() -> bool {
@@ -253,6 +255,8 @@ impl Default for SiteSettings {
             max_image_file_size_bytes: None,
             max_image_width: None,
             max_image_height: None,
+            forum_summary_wrap_length: None,
+            forum_post_wrap_length: None,
         }
     }
 }
@@ -589,6 +593,8 @@ mod tests {
                 max_image_file_size_bytes: None,
                 max_image_width: None,
                 max_image_height: None,
+                forum_summary_wrap_length: None,
+                forum_post_wrap_length: None,
             }
         );
     }

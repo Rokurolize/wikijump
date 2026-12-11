@@ -405,6 +405,7 @@ fn render_forum_category(
     category_description: &str,
     threads: &[ForumThreadView],
     page: u32,
+    summary_wrap_length: Option<i32>,
 ) -> String {
     let thread_count = threads.len();
     let post_count: i64 = threads.iter().map(|thread| thread.post_count.max(0)).sum();
@@ -445,7 +446,10 @@ fn render_forum_category(
             thread.forum_thread_id,
             escape_list_pages_html_attr(&thread_slug),
             escape_list_pages_html_text(&thread.title),
-            escape_list_pages_html_text(&thread.description),
+            super::forum_wrapping::render_wrapped_forum_summary(
+                &thread.description,
+                summary_wrap_length,
+            ),
             render_forum_user(&thread.creator, avatar_timestamp),
             render_forum_date(
                 thread.created_at,
@@ -570,6 +574,7 @@ fn render_forum_thread(
     thread: &ForumThreadView,
     posts: &str,
     can_delete_posts: bool,
+    summary_wrap_length: Option<i32>,
 ) -> String {
     let avatar_timestamp = time::OffsetDateTime::now_utc().unix_timestamp();
     let category_slug = normalize_page_slug(thread.category_name.clone());
@@ -615,13 +620,16 @@ fn render_forum_thread(
         ),
         post_count = thread.post_count,
         thread_id = thread.forum_thread_id,
-        description = render_forum_thread_description(thread),
+        description = render_forum_thread_description(thread, summary_wrap_length),
         posts = posts,
         post_options_template = render_post_options_template(can_delete_posts),
     )
 }
 
-fn render_forum_thread_description(thread: &ForumThreadView) -> String {
+fn render_forum_thread_description(
+    thread: &ForumThreadView,
+    summary_wrap_length: Option<i32>,
+) -> String {
     match thread.page_slug.as_deref() {
         Some(page_slug) => {
             let page_title = thread
@@ -637,7 +645,10 @@ fn render_forum_thread_description(thread: &ForumThreadView) -> String {
         }
         None => format!(
             "<div class=\"head\">Summary:</div>{}",
-            escape_list_pages_html_text(&thread.description),
+            super::forum_wrapping::render_wrapped_forum_summary(
+                &thread.description,
+                summary_wrap_length,
+            ),
         ),
     }
 }
@@ -687,9 +698,9 @@ pub(super) async fn hydrate_forum_posts(
 ) -> Result<Vec<ForumThreadPostView>> {
     let make_error =
         || Error::new("failed to load forum thread posts", ErrorType::Render);
-    let signatures_enabled = SiteService::get(ctx, Reference::Id(site_id))
-        .await?
-        .forum_signatures_enabled;
+    let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
+    let signatures_enabled = site.forum_signatures_enabled;
+    let post_wrap_length = site.forum_post_wrap_length;
     let hashes = candidates
         .iter()
         .map(|candidate| candidate.compiled_html_hash.clone())
@@ -751,6 +762,10 @@ pub(super) async fn hydrate_forum_posts(
         {
             author.staff_positions = positions.clone();
         }
+        let compiled_html = super::forum_wrapping::wrap_long_forum_post_html(
+            &compiled_html,
+            post_wrap_length,
+        );
         posts.push(ForumThreadPostView {
             forum_post_id: candidate.forum_post_id,
             parent_post_id: candidate.parent_post_id,
@@ -1363,6 +1378,9 @@ impl RenderService {
                 if threads.is_empty() && page > 1 {
                     return Ok(response("not_ok", String::new()));
                 }
+                let summary_wrap_length = SiteService::get(ctx, Reference::Id(site_id))
+                    .await?
+                    .forum_summary_wrap_length;
                 Ok(response(
                     "ok",
                     render_forum_category(
@@ -1372,6 +1390,7 @@ impl RenderService {
                         &category_description,
                         &threads,
                         page,
+                        summary_wrap_length,
                     ),
                 )
                 .with_category_title(category_name))
@@ -1413,9 +1432,17 @@ impl RenderService {
                 let can_delete_posts = ForumPageVisibility::new(ctx, viewer_user_id)
                     .forum_post_is_deletable(site_id)
                     .await?;
+                let summary_wrap_length = SiteService::get(ctx, Reference::Id(site_id))
+                    .await?
+                    .forum_summary_wrap_length;
                 Ok(response_with_scripts(
                     "ok",
-                    render_forum_thread(&thread, &rendered_posts, can_delete_posts),
+                    render_forum_thread(
+                        &thread,
+                        &rendered_posts,
+                        can_delete_posts,
+                        summary_wrap_length,
+                    ),
                     &[THREAD_POSTS_SCRIPT, THREAD_SCRIPT],
                 )
                 .with_thread_title(thread_title))
@@ -1642,7 +1669,7 @@ mod tests {
     fn forum_category_and_thread_rss_chrome_uses_the_same_origin_feed_icon() {
         const ICON: &str = "<img src=\"/common--theme/base/images/feed/feed-icon-14x14.png\" alt=\"rss icon\"/>";
 
-        let category = render_forum_category(7, "Group", "Category", "", &[], 1);
+        let category = render_forum_category(7, "Group", "Category", "", &[], 1, None);
         assert!(category.contains(ICON));
 
         let thread = ForumThreadView {
@@ -1659,7 +1686,7 @@ mod tests {
             creator: forum_guest_user("Guest".to_owned(), "0".repeat(32)),
             last_post: None,
         };
-        let thread_html = render_forum_thread(&thread, "", false);
+        let thread_html = render_forum_thread(&thread, "", false, None);
         assert!(thread_html.contains(ICON));
 
         for rendered in [category, thread_html] {
@@ -1684,23 +1711,27 @@ mod tests {
             last_post: None,
         };
         assert_eq!(
-            render_forum_thread_description(&thread),
+            render_forum_thread_description(&thread, None),
             r#"This is the discussion related to the wiki page <a href="/scp-9506">National Fog Safety Initiative</a>."#,
         );
-        assert!(!render_forum_thread(&thread, "", false).contains("Summary:"));
+        assert!(!render_forum_thread(&thread, "", false, None).contains("Summary:"));
 
         thread.page_title = Some(String::new());
         assert!(
-            render_forum_thread_description(&thread)
+            render_forum_thread_description(&thread, None)
                 .ends_with(r#"<a href="/scp-9506">scp-9506</a>."#)
         );
 
         thread.page_slug = None;
         thread.description = "A <plain> thread".to_owned();
         assert_eq!(
-            render_forum_thread_description(&thread),
+            render_forum_thread_description(&thread, None),
             r#"<div class="head">Summary:</div>A &lt;plain&gt; thread"#,
         );
+
+        thread.description = "Long summary ".repeat(10);
+        let wrapped = render_forum_thread_description(&thread, Some(50));
+        assert!(wrapped.contains("forum-long-summary"));
     }
 
     #[test]
@@ -1720,12 +1751,12 @@ mod tests {
             last_post: None,
         };
 
-        let without_delete = render_forum_thread(&thread, "", false);
+        let without_delete = render_forum_thread(&thread, "", false, None);
         assert!(!without_delete.contains("deletePost("));
         assert!(!without_delete.contains(">Delete</a>"));
         assert!(without_delete.contains("editPost("));
 
-        let with_delete = render_forum_thread(&thread, "", true);
+        let with_delete = render_forum_thread(&thread, "", true, None);
         assert!(with_delete.contains("deletePost("));
         assert!(with_delete.contains(">Delete</a>"));
     }

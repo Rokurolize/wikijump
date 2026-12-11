@@ -119,6 +119,42 @@
                 <td>{application.reply}</td>
               </tr>
             {/if}
+            {#if application.history && (application.history.previous_applications.length > 0 || application.history.previous_revocations.length > 0 || application.history.previous_site_bans.length > 0 || application.history.previous_usernames.length > 0)}
+              <tr>
+                <td>Applicant history:</td>
+                <td class="application-history">
+                  {#if application.history.previous_usernames.length > 0}
+                    <div>
+                      <strong>Previous usernames:</strong>
+                      {application.history.previous_usernames
+                        .map((entry) => entry.previous_name)
+                        .join(", ")}
+                    </div>
+                  {/if}
+                  {#if application.history.previous_applications.length > 0}
+                    <div>
+                      <strong>Previous applications:</strong>
+                      {application.history.previous_applications.length}
+                      ({application.history.previous_applications
+                        .map((entry) => entry.status)
+                        .join(", ")})
+                    </div>
+                  {/if}
+                  {#if application.history.previous_revocations.length > 0}
+                    <div>
+                      <strong>Previous revocations:</strong>
+                      {application.history.previous_revocations.length}
+                    </div>
+                  {/if}
+                  {#if application.history.previous_site_bans.length > 0}
+                    <div>
+                      <strong>Previous site bans:</strong>
+                      {application.history.previous_site_bans.length}
+                    </div>
+                  {/if}
+                </td>
+              </tr>
+            {/if}
             {#if application.status === "pending"}
               <tr>
                 <td>Options:</td>

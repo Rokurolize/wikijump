@@ -324,17 +324,12 @@ fn render_forum_mini_user(post: &ForumMiniPost) -> String {
 }
 
 fn forum_post_path(post: &ForumMiniPost) -> String {
-    match post.page_slug.as_deref() {
-        Some(page_slug) => {
-            format!("/{}/comments/show#post-{}", page_slug, post.forum_post_id,)
-        }
-        None => format!(
-            "/forum/t-{}/{}#post-{}",
-            post.forum_thread_id,
-            normalize_slug_without_category_separator(&post.thread_title),
-            post.forum_post_id,
-        ),
-    }
+    super::forum_modules::canonical_forum_post_path(
+        post.forum_thread_id,
+        &post.thread_title,
+        post.page_slug.as_deref(),
+        Some(post.forum_post_id),
+    )
 }
 
 fn render_forum_mini_posts(posts: &[ForumMiniPost]) -> String {

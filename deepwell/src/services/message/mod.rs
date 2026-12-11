@@ -19,10 +19,16 @@
  */
 
 mod service;
+mod staff_notice;
 mod structs;
 mod warrant;
 
 pub use self::service::MessageService;
+pub use self::staff_notice::{
+    GetStaffNotice, ListStaffNotices, SendStaffNotice, StaffNoticeListView,
+    StaffNoticeService, StaffNoticeView, format_official_staff_notice_subject,
+    format_official_staff_notice_wikitext, normalize_staff_notice_pagination,
+};
 pub use self::structs::{
     CreateMessageDraft, DeleteMessageDraft, FirstContactContext, GetMessageNotifications,
     GetUserMessage, GetUserMessageDraft, ListUserMessages, MessageDraftListView,

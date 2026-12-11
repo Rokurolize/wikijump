@@ -399,6 +399,8 @@ impl SiteService {
             max_image_file_size_bytes: Set(None),
             max_image_width: Set(None),
             max_image_height: Set(None),
+            forum_summary_wrap_length: Set(None),
+            forum_post_wrap_length: Set(None),
             master_admin_user_id: Set(actor_user_id),
             ..Default::default()
         };
@@ -1004,6 +1006,26 @@ impl SiteService {
                 previous_fields.max_image_height = Maybe::Set(site.max_image_height);
                 changed_fields.max_image_height = Maybe::Set(value);
             }
+            if let Maybe::Set(value) = input.forum_summary_wrap_length {
+                let validated =
+                    crate::services::render::forum_wrapping::validate_forum_wrap_length(
+                        "forum_summary_wrap_length",
+                        value,
+                    )?;
+                previous_fields.forum_summary_wrap_length =
+                    Maybe::Set(site.forum_summary_wrap_length);
+                changed_fields.forum_summary_wrap_length = Maybe::Set(validated);
+            }
+            if let Maybe::Set(value) = input.forum_post_wrap_length {
+                let validated =
+                    crate::services::render::forum_wrapping::validate_forum_wrap_length(
+                        "forum_post_wrap_length",
+                        value,
+                    )?;
+                previous_fields.forum_post_wrap_length =
+                    Maybe::Set(site.forum_post_wrap_length);
+                changed_fields.forum_post_wrap_length = Maybe::Set(validated);
+            }
 
             if let Maybe::Set(value) = input.mailto_enabled {
                 previous_fields.mailto_enabled = Maybe::Set(site.mailto_enabled);
@@ -1322,6 +1344,22 @@ impl SiteService {
         }
         if let Maybe::Set(max_image_height) = input.max_image_height {
             model.max_image_height = Set(max_image_height);
+        }
+        if let Maybe::Set(forum_summary_wrap_length) = input.forum_summary_wrap_length {
+            let validated =
+                crate::services::render::forum_wrapping::validate_forum_wrap_length(
+                    "forum_summary_wrap_length",
+                    forum_summary_wrap_length,
+                )?;
+            model.forum_summary_wrap_length = Set(validated);
+        }
+        if let Maybe::Set(forum_post_wrap_length) = input.forum_post_wrap_length {
+            let validated =
+                crate::services::render::forum_wrapping::validate_forum_wrap_length(
+                    "forum_post_wrap_length",
+                    forum_post_wrap_length,
+                )?;
+            model.forum_post_wrap_length = Set(validated);
         }
 
         if let Maybe::Set(mailto_enabled) = input.mailto_enabled {

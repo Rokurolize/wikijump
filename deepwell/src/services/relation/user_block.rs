@@ -173,6 +173,67 @@ impl RelationService {
         Ok(rows.into_iter().map(|r| r.dest_id).collect())
     }
 
+    pub async fn create_user_block(
+        ctx: &ServiceContext<'_>,
+        input: CreateUserBlock,
+    ) -> Result<RelationModel> {
+        let blocked_user = input.blocked_user;
+        let blocking_user = input.blocking_user;
+        let actor_user_id = input.created_by;
+        Self::create_user_block_inner(
+            ctx,
+            CreateUserBlockInner {
+                blocked_user,
+                blocking_user,
+                created_by: actor_user_id,
+                metadata: &input.metadata,
+            },
+        )
+        .await?;
+        Self::sever_social_relations_between(
+            ctx,
+            blocking_user,
+            blocked_user,
+            actor_user_id,
+        )
+        .await?;
+        Self::get_user_block(
+            ctx,
+            GetUserBlock {
+                blocked_user,
+                blocking_user,
+            },
+        )
+        .await
+    }
+
+    pub async fn sever_social_relations_between(
+        ctx: &ServiceContext<'_>,
+        user_id_1: i64,
+        user_id_2: i64,
+        removed_by: i64,
+    ) -> Result<usize> {
+        let mut removed = 0usize;
+        for relation_type in [
+            RelationType::UserContact,
+            RelationType::UserContactRequest,
+            RelationType::UserFollow,
+        ] {
+            for (dest, from) in [(user_id_1, user_id_2), (user_id_2, user_id_1)] {
+                let reference = RelationReference::Relationship {
+                    relation_type,
+                    dest: RelationObject::User(dest),
+                    from: RelationObject::User(from),
+                };
+                if Self::exists(ctx, reference).await? {
+                    Self::remove(ctx, reference, removed_by).await?;
+                    removed += 1;
+                }
+            }
+        }
+        Ok(removed)
+    }
+
     pub async fn check_user_block(
         ctx: &ServiceContext<'_>,
         user_id_1: i64,

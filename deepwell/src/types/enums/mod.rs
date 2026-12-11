@@ -28,6 +28,7 @@ mod content_rule;
 mod file_license;
 mod file_revision;
 mod filter;
+mod forum_critique_stage;
 mod license;
 mod login_attempt_outcome;
 mod message_recipient_type;
@@ -53,6 +54,7 @@ pub use self::file_license::{
 };
 pub use self::file_revision::FileRevisionType;
 pub use self::filter::{FilterMatchKind, FilterSeverity};
+pub use self::forum_critique_stage::ForumCritiqueStage;
 pub use self::license::License;
 pub use self::login_attempt_outcome::LoginAttemptOutcome;
 pub use self::message_recipient_type::MessageRecipientType;

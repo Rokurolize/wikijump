@@ -164,6 +164,55 @@ pub struct SiteMemberListView {
     pub limit: u64,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ApplicationPreviousAttemptView {
+    pub relation_id: i64,
+    pub status: MembershipApplicationStatus,
+    pub comment: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub submitted_at: time::OffsetDateTime,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ApplicationRevocationView {
+    pub relation_id: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub revoked_at: time::OffsetDateTime,
+    pub revoked_by_user_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ApplicationSiteBanView {
+    pub relation_id: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: time::OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub lifted_at: Option<time::OffsetDateTime>,
+    pub expiration: Option<time::Date>,
+    pub public_reason: String,
+    pub private_reason: String,
+    pub is_active: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ApplicationPreviousUsernameView {
+    pub previous_name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub changed_at: time::OffsetDateTime,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct MembershipApplicationUserHistory {
+    pub previous_applications: Vec<ApplicationPreviousAttemptView>,
+    pub previous_revocations: Vec<ApplicationRevocationView>,
+    pub previous_site_bans: Vec<ApplicationSiteBanView>,
+    pub previous_usernames: Vec<ApplicationPreviousUsernameView>,
+}
+
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct MembershipApplicationView {
     pub user_id: i64,
@@ -190,6 +239,7 @@ pub struct MembershipApplicationView {
     pub previously_banned: bool,
     #[serde(default)]
     pub prior_ban_count: u64,
+    pub history: MembershipApplicationUserHistory,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

@@ -3956,7 +3956,7 @@ async fn forum_start_and_recent_posts_filter_before_counts_order_and_pagination_
             && first_page.matches(r#"<div class="post" id="post-"#).count() == 20
             && first_page.contains("Public Page Comment")
             && first_page.contains(&format!(
-                r#"href="/{PUBLIC_PAGE_SLUG}/comments/show#post-{public_page_post_id}""#,
+                r#"href="/forum/t-{public_page_thread}/{PUBLIC_PAGE_SLUG}#post-{public_page_post_id}""#,
             ))
             && first_page.contains(&format!(
                 r#"href="/forum/t-{visible_thread}/read-model-visible-thread#post-{}""#,
@@ -5536,10 +5536,10 @@ async fn forum_mini_recent_posts_matches_live_post_content_rules() {
     );
     assert!(
         preview.body.contains(&format!(
-            r#"href="/fixture-forum-mini-content-page-comment/comments/show#post-{}""#,
-            page_comment.forum_post_id,
+            r#"href="/forum/t-{}/fixture-forum-mini-content-page-comment#post-{}""#,
+            page_thread.forum_thread_id, page_comment.forum_post_id,
         )),
-        "page discussion comments keep the page comments anchor live renders:\n{}",
+        "page discussion comments use the canonical forum thread URL:\n{}",
         preview.body,
     );
 }

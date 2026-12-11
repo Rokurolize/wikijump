@@ -295,6 +295,8 @@ impl SiteCloneService {
         site.max_image_file_size_bytes = Set(source.max_image_file_size_bytes);
         site.max_image_width = Set(source.max_image_width);
         site.max_image_height = Set(source.max_image_height);
+        site.forum_summary_wrap_length = Set(source.forum_summary_wrap_length);
+        site.forum_post_wrap_length = Set(source.forum_post_wrap_length);
         site.membership_password_hash = Set(source.membership_password_hash);
         site.membership_application_passcode =
             Set(source.membership_application_passcode);

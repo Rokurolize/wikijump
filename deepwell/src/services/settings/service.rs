@@ -116,6 +116,8 @@ impl SettingsService {
             max_image_file_size_bytes: site.max_image_file_size_bytes,
             max_image_width: site.max_image_width,
             max_image_height: site.max_image_height,
+            forum_summary_wrap_length: site.forum_summary_wrap_length,
+            forum_post_wrap_length: site.forum_post_wrap_length,
         }
     }
 
