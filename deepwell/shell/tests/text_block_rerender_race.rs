@@ -131,12 +131,14 @@ async fn create_fixture_page_with_slug_outcome(
             wikitext,
             title: String::from("F2 race fixture"),
             alt_title: None,
+            secondary_title: None,
             tags: Vec::new(),
             slug,
             layout: Some(Layout::Wikidot),
             revision_comments: String::from("F2 race fixture"),
             user_id: ADMIN_USER_ID,
             bypass_filter: true,
+            confirm_redirect: false,
             ip_address: IP_ADDRESS,
         };
         Box::pin(
@@ -264,6 +266,7 @@ async fn older_rerender_does_not_overwrite_newer_blocks() {
             },
             ip_address: IP_ADDRESS,
             bypass_filter: false,
+            confirm_redirect: false,
             lease: Some(lease),
             system_writer: false,
         };

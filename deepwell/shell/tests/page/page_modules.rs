@@ -8963,6 +8963,7 @@ async fn edit_listrevisions_test_page(
             body,
             ip_address: common::IP_ADDRESS,
             bypass_filter: false,
+            confirm_redirect: false,
             lease: None,
             system_writer: true,
         },

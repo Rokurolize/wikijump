@@ -316,6 +316,7 @@ async fn scp744_full_closure_render_keeps_article_body() {
                 wikitext,
                 title: slug.to_string(),
                 alt_title: None,
+                secondary_title: None,
                 tags: if *slug == PAGE_SLUG {
                     PAGE_TAGS.iter().map(|tag| tag.to_string()).collect()
                 } else {
@@ -326,6 +327,7 @@ async fn scp744_full_closure_render_keeps_article_body() {
                 revision_comments: "seed scp-744 render reproduction".to_owned(),
                 user_id: ADMIN_USER_ID,
                 bypass_filter: true,
+                confirm_redirect: false,
                 ip_address: common::IP_ADDRESS,
             },
         )
