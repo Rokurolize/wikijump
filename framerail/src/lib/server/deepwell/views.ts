@@ -171,6 +171,7 @@ interface PageViewFound {
     content_warning_matches?: ContentWarningPageMatches
     reading_time?: ArticleLengthEstimate | null
     component_deprecations?: ComponentDeprecationNotice[]
+    content_gate?: ContentGateEvaluation | null
     has_inline_title_block?: boolean
     page_lock_status?: PageLockStatus | null
     can_view_source?: boolean
@@ -242,6 +243,27 @@ export interface ComponentDeprecationNotice {
   message?: string | null
   deadline_at?: string | null
   banner_text: string
+}
+export type ContentGateDecision =
+  | "allow"
+  | "confirm_gate"
+  | "hide"
+  | "deny_authentication"
+  | "deny_membership"
+  | "deny_age"
+export interface TriggeredContentGate {
+  content_gate_id: number
+  tag: string
+  label: string
+  warning_message: string
+  min_age: Nullable<number>
+  require_membership: boolean
+  require_authenticated: boolean
+}
+export interface ContentGateEvaluation {
+  decision: ContentGateDecision
+  gates: TriggeredContentGate[]
+  required_min_age: Nullable<number>
 }
 export interface DataFormValueDefinition {
   value: string
