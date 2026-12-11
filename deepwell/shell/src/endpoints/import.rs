@@ -303,7 +303,7 @@ pub async fn wikidot_bridge_configure(
     WikidotBridgeService::configure(ctx, input).await
 }
 
-pub async fn wikidot_bridge_status(
+pub async fn wikidot_content_bridge_status(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<Option<WikidotBridgeCursorView>> {

@@ -1246,7 +1246,10 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     );
     register!("import_wikidot_admin_bridge", import_wikidot_admin_bridge);
     register!("wikidot_bridge_configure", wikidot_bridge_configure);
-    register!("wikidot_bridge_status", wikidot_bridge_status);
+    register!(
+        "wikidot_content_bridge_status",
+        wikidot_content_bridge_status
+    );
     register!("wikidot_bridge_ingest", wikidot_bridge_ingest);
     register!("wikidot_bridge_events", wikidot_bridge_events);
     register!("page_translation_get", page_translation_get);
