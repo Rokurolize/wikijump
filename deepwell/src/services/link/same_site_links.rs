@@ -188,6 +188,13 @@ pub fn extract_anchor_hrefs_from_html(html: &str) -> Vec<String> {
 
     while i < bytes.len() {
         if bytes[i] == b'<'
+            && html[i..].starts_with(r#"<div class="error-block">"#)
+            && let Some(rel_end) = html[i..].find("</div>")
+        {
+            i += rel_end + "</div>".len();
+            continue;
+        }
+        if bytes[i] == b'<'
             && i + 2 < bytes.len()
             && bytes[i + 1].eq_ignore_ascii_case(&b'a')
             && (bytes[i + 2].is_ascii_whitespace() || bytes[i + 2] == b'>')

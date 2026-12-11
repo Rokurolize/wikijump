@@ -104,6 +104,7 @@ async fn vote_moderation_requires_staff_and_matching_attribution() {
             "user_id": SAMPLE_USER_ID,
             "enable": false,
             "acting_user_id": SAMPLE_USER_ID,
+            "reason": "test vote moderation",
         }),
     );
     assert_contains_error!(non_staff_error, ErrorType::PermissionDenied);
@@ -120,6 +121,7 @@ async fn vote_moderation_requires_staff_and_matching_attribution() {
             "user_id": SAMPLE_USER_ID,
             "enable": false,
             "acting_user_id": SAMPLE_USER_ID,
+            "reason": "test vote moderation",
         }),
     );
     assert_contains_error!(spoofed_staff_error, ErrorType::PermissionDenied);
@@ -240,6 +242,7 @@ async fn unauthenticated_mutation_is_distinguishable_from_permission_denied() {
             "user_id": SAMPLE_USER_ID,
             "enable": false,
             "acting_user_id": SAMPLE_USER_ID,
+            "reason": "test vote moderation",
         }),
     );
     assert_contains_error!(moderation_error, ErrorType::PermissionDenied);

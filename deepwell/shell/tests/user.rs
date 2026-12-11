@@ -138,6 +138,10 @@ async fn user_view_resolves_only_active_imported_slugs_without_changing_local_lo
         json!({
             "type": "user_found",
             "data": {
+                "karma_enabled": true,
+                "site_bans": [],
+                "sites": [],
+                "staff_positions": [],
                 "user": {
                     "user_id": 700_011,
                     "user_type": "wikidot",

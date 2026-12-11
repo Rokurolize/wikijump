@@ -25,7 +25,10 @@ use std::sync::LazyLock;
 
 use ftml::data::PageInfo;
 use ftml::settings::WikitextSettings;
-use ftml::tree::{AttributeMap, Container, ContainerType, Element, Module, SyntaxTree};
+use ftml::tree::{
+    AnchorTarget, AttributeMap, Container, ContainerType, DefinitionListItem, Element,
+    LinkLabel, LinkLocation, LinkType, ListItem, Module, SyntaxTree,
+};
 use regex::Regex;
 
 use self::admin_read_models::MANAGE_SITE_ADMIN_HTML;
@@ -386,27 +389,158 @@ pub(super) async fn expand_site_utility_modules(
 }
 
 pub(super) fn resolve_typed_root_site_grid_runtime_modules(tree: &mut SyntaxTree<'_>) {
-    for element in &mut tree.elements {
-        let Element::Module(Module::Runtime {
-            name,
-            arguments,
-            body,
-        }) = element
-        else {
-            continue;
-        };
-        if name.as_ref() != "SiteGrid" || !arguments.is_empty() || !body.trim().is_empty()
-        {
+    let mut i = 0;
+    while i < tree.elements.len() {
+        let is_empty_site_grid = matches!(
+            &tree.elements[i],
+            Element::Module(Module::Runtime {
+                name,
+                arguments,
+                body,
+            }) if name.as_ref() == "SiteGrid"
+                && arguments.is_empty()
+                && body.trim().is_empty()
+        );
+        if !is_empty_site_grid {
+            i += 1;
             continue;
         }
 
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert("class", Cow::Borrowed("error-block")));
-        *element = Element::Container(Container::new(
+        tree.elements[i] = Element::Container(Container::new(
             ContainerType::Div,
             vec![Element::Text(Cow::Borrowed(SITE_GRID_EMPTY_MESSAGE))],
             attributes,
         ));
+        if tree.elements.get(i + 1).is_some_and(is_stray_module_closer) {
+            tree.elements.remove(i + 1);
+        }
+        i += 1;
+    }
+}
+
+fn is_stray_module_closer(element: &Element<'_>) -> bool {
+    match element {
+        Element::Text(text) => text.trim() == "[[/module]]",
+        Element::Container(container)
+            if container.ctype() == ContainerType::Paragraph =>
+        {
+            let mut combined = String::new();
+            for child in container.elements() {
+                match child {
+                    Element::Text(text) | Element::Raw(text) => combined.push_str(text),
+                    _ => return false,
+                }
+            }
+            combined.trim() == "[[/module]]"
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn resolve_unconsumed_wikidot_runtime_modules(tree: &mut SyntaxTree<'_>) {
+    resolve_unconsumed_runtime_elements(&mut tree.elements, 0);
+    resolve_unconsumed_runtime_elements(&mut tree.table_of_contents, 0);
+    for footnote in &mut tree.footnotes {
+        resolve_unconsumed_runtime_elements(footnote, 0);
+    }
+}
+
+fn wikidot_unknown_module_error<'t>(name: Cow<'t, str>) -> Element<'t> {
+    let mut attributes = AttributeMap::new();
+    assert!(attributes.insert("class", Cow::Borrowed("error-block")));
+    let emphasized_name = Element::Container(Container::new(
+        ContainerType::Italics,
+        vec![Element::Text(name)],
+        AttributeMap::new(),
+    ));
+    let documentation_link = Element::Link {
+        ltype: LinkType::Direct,
+        link: LinkLocation::Url(Cow::Borrowed("https://www.wikidot.com/doc:modules")),
+        label: LinkLabel::Text(Cow::Borrowed("check available modules")),
+        target: Some(AnchorTarget::NewTab),
+    };
+    Element::Container(Container::new(
+        ContainerType::Div,
+        vec![
+            Element::Text(Cow::Borrowed("[[module ")),
+            emphasized_name,
+            Element::Text(Cow::Borrowed("]] No such module, please ")),
+            documentation_link,
+            Element::Text(Cow::Borrowed(" and fix this page.")),
+        ],
+        attributes,
+    ))
+}
+
+fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usize) {
+    const MAX_DEPTH: usize = 64;
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let next = depth + 1;
+    for element in elements {
+        match element {
+            Element::Module(Module::Runtime { name, .. }) => {
+                let module_name = std::mem::replace(name, Cow::Borrowed(""));
+                *element = wikidot_unknown_module_error(module_name);
+            }
+            Element::Container(container) => {
+                let ctype = container.ctype();
+                let attributes = container.attributes().clone();
+                let placeholder = Container::new(ctype, Vec::new(), attributes.clone());
+                let mut children: Vec<Element<'_>> =
+                    std::mem::replace(container, placeholder).into();
+                resolve_unconsumed_runtime_elements(&mut children, next);
+                *container = Container::new(ctype, children, attributes);
+            }
+            Element::Table(table) => {
+                for row in &mut table.rows {
+                    for cell in &mut row.cells {
+                        resolve_unconsumed_runtime_elements(&mut cell.elements, next);
+                    }
+                }
+            }
+            Element::TabView(tabs) => {
+                for tab in tabs {
+                    resolve_unconsumed_runtime_elements(tab.elements_mut(), next);
+                }
+            }
+            Element::Anchor { elements, .. }
+            | Element::Collapsible { elements, .. }
+            | Element::Color { elements, .. }
+            | Element::Include { elements, .. } => {
+                resolve_unconsumed_runtime_elements(elements, next);
+            }
+            Element::List { items, .. } => {
+                for item in items {
+                    match item {
+                        ListItem::Elements { elements, .. } => {
+                            resolve_unconsumed_runtime_elements(elements, next);
+                        }
+                        ListItem::SubList { element } => {
+                            resolve_unconsumed_runtime_elements(
+                                std::slice::from_mut(element.as_mut()),
+                                next,
+                            );
+                        }
+                    }
+                }
+            }
+            Element::DefinitionList(items) => {
+                for DefinitionListItem {
+                    key_elements,
+                    value_elements,
+                    ..
+                } in items
+                {
+                    resolve_unconsumed_runtime_elements(key_elements, next);
+                    resolve_unconsumed_runtime_elements(value_elements, next);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
