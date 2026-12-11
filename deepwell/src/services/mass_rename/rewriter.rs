@@ -38,10 +38,11 @@ fn find_case_insensitive_end_tag(
 
 fn matches_literal_open(rest: &str, tag: &str) -> bool {
     let prefix = format!("[[{tag}");
-    if rest.len() < prefix.len() {
-        return false;
-    }
-    if !rest[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+    if !rest
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|slice| slice.eq_ignore_ascii_case(prefix.as_bytes()))
+    {
         return false;
     }
     let after = &rest[prefix.len()..];
@@ -133,7 +134,10 @@ pub fn rewrite_page_references(
         }
 
         if rest.len() >= 10
-            && rest[..9].eq_ignore_ascii_case("[[include")
+            && rest
+                .as_bytes()
+                .get(..9)
+                .is_some_and(|slice| slice.eq_ignore_ascii_case(b"[[include"))
             && matches!(rest.as_bytes()[9], b' ' | b'\t' | b'\n' | b'\r')
             && let Some(close_rel) = rest[9..].find("]]")
         {
@@ -398,5 +402,16 @@ and [[[https://example.com/old-slug | ext]]].";
                 .contains("[[html]]\n[/old-slug text]\n[[/html]]")
         );
         assert!(res.updated_wikitext.ends_with("[[[new-slug]]]"));
+    }
+
+    #[test]
+    fn rewrites_links_around_multibyte_utf8_without_panicking() {
+        let src = "a日本語テスト [[日本語]] [[[old-slug]]]";
+        let res = rewrite_page_references(src, "old-slug", "new-slug", None);
+        assert_eq!(res.link_replacements, 1);
+        assert_eq!(
+            res.updated_wikitext,
+            "a日本語テスト [[日本語]] [[[new-slug]]]"
+        );
     }
 }

@@ -1155,15 +1155,7 @@ impl TagService {
             clauses.push(format!("p.page_id = ANY(${}::BIGINT[])", values.len()));
         }
 
-        let sql = format!(
-            "SELECT p.page_id, p.latest_revision_id, p.slug, pr.title, pr.tags \
-             FROM page p \
-             JOIN page_revision pr ON pr.page_revision_id = p.latest_revision_id \
-             JOIN page_category pc ON pc.category_id = p.page_category_id \
-             WHERE {} \
-             ORDER BY p.slug ASC, p.page_id ASC",
-            clauses.join(" AND ")
-        );
+        let sql = build_migration_candidates_sql(&clauses);
         let stmt = Statement::from_sql_and_values(DatabaseBackend::Postgres, sql, values);
         MigrationCandidatePage::find_by_statement(stmt)
             .all(ctx.transaction())
@@ -1406,10 +1398,7 @@ impl TagService {
     ) -> Result<u64> {
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT COUNT(*)::BIGINT AS count \
-             FROM page p \
-             JOIN page_revision pr ON pr.page_revision_id = p.latest_revision_id \
-             WHERE p.site_id = $1 AND p.deleted_at IS NULL AND $2 = ANY(pr.tags)",
+            COUNT_TAG_USAGE_SQL,
             [site_id.into(), tag_name.into()],
         );
         let row = ctx
@@ -1447,6 +1436,23 @@ impl TagService {
     fn make_error() -> Error {
         Error::new("failed to access site tags", ErrorType::Page)
     }
+}
+
+const COUNT_TAG_USAGE_SQL: &str = "SELECT COUNT(*)::BIGINT AS count \
+     FROM page p \
+     JOIN page_revision pr ON pr.revision_id = p.latest_revision_id \
+     WHERE p.site_id = $1 AND p.deleted_at IS NULL AND $2 = ANY(pr.tags)";
+
+fn build_migration_candidates_sql(clauses: &[String]) -> String {
+    format!(
+        "SELECT p.page_id, p.latest_revision_id, p.slug, pr.title, pr.tags \
+         FROM page p \
+         JOIN page_revision pr ON pr.revision_id = p.latest_revision_id \
+         JOIN page_category pc ON pc.category_id = p.page_category_id \
+         WHERE {} \
+         ORDER BY p.slug ASC, p.page_id ASC",
+        clauses.join(" AND ")
+    )
 }
 
 #[derive(Debug, FromQueryResult)]
@@ -1548,5 +1554,23 @@ mod tests {
         assert!(msg.contains("unknown"));
         assert!(msg.contains("requires tag 'scp'"));
         assert!(msg.contains("conflicts with tag 'keter'"));
+    }
+
+    #[test]
+    fn tag_sql_queries_join_page_revision_on_revision_id() {
+        let migration_sql =
+            build_migration_candidates_sql(&["p.site_id = $1".to_owned()]);
+        assert!(!migration_sql.contains("pr.page_revision_id"));
+        assert!(
+            migration_sql.contains(
+                "JOIN page_revision pr ON pr.revision_id = p.latest_revision_id"
+            )
+        );
+        assert!(!COUNT_TAG_USAGE_SQL.contains("pr.page_revision_id"));
+        assert!(
+            COUNT_TAG_USAGE_SQL.contains(
+                "JOIN page_revision pr ON pr.revision_id = p.latest_revision_id"
+            )
+        );
     }
 }

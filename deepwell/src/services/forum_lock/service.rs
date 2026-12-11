@@ -44,10 +44,63 @@ use crate::services::role::{
 };
 use crate::utils::now;
 use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
+use std::collections::HashSet;
+use std::future::Future;
 use std::net::IpAddr;
 use std::str::FromStr;
 
 const MAX_POST_LOCK_ANCESTOR_DEPTH: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PostLockChainNode {
+    parent_post_id: Option<i64>,
+    active_lock: Option<(ForumPostLockType, bool)>,
+}
+
+async fn walk_post_reply_lock_chain<FLoad, FLoadFut, FCanSatisfy, FCanSatisfyFut>(
+    parent_post_id: i64,
+    mut load_node: FLoad,
+    mut can_satisfy: FCanSatisfy,
+) -> Result<ForumTierLockStatus>
+where
+    FLoad: FnMut(i64) -> FLoadFut,
+    FLoadFut: Future<Output = Result<Option<PostLockChainNode>>>,
+    FCanSatisfy: FnMut(ForumPostLockType) -> FCanSatisfyFut,
+    FCanSatisfyFut: Future<Output = Result<bool>>,
+{
+    let mut current_post_id = Some(parent_post_id);
+    let mut visited = HashSet::new();
+    let mut depth = 0usize;
+    let mut checking_direct_parent = true;
+
+    while let Some(post_id) = current_post_id {
+        if !visited.insert(post_id) || depth >= MAX_POST_LOCK_ANCESTOR_DEPTH {
+            return Ok(ForumTierLockStatus {
+                locked: true,
+                can_post: false,
+            });
+        }
+        depth += 1;
+
+        let Some(node) = load_node(post_id).await? else {
+            break;
+        };
+        if let Some((lock_type, cascading)) = node.active_lock
+            && (checking_direct_parent || cascading)
+            && !can_satisfy(lock_type).await?
+        {
+            return Ok(ForumTierLockStatus {
+                locked: true,
+                can_post: false,
+            });
+        }
+
+        current_post_id = node.parent_post_id;
+        checking_direct_parent = false;
+    }
+
+    Ok(ForumTierLockStatus::unlocked())
+}
 
 pub(crate) fn post_lock_permits_actor(
     lock_type: ForumPostLockType,
@@ -559,48 +612,37 @@ impl ForumLockService {
         parent_post_id: i64,
         user_id: i64,
     ) -> Result<ForumTierLockStatus> {
-        let mut current_post_id = Some(parent_post_id);
-        let mut depth = 0usize;
-        let mut checking_direct_parent = true;
-
-        while let Some(post_id) = current_post_id {
-            if depth >= MAX_POST_LOCK_ANCESTOR_DEPTH {
-                break;
-            }
-            depth += 1;
-
-            if let Some(lock) = Self::active_post_lock(ctx, post_id).await?
-                && (checking_direct_parent || lock.cascading)
-            {
-                let lock_type = ForumPostLockType::from_str(&lock.lock_type)
-                    .unwrap_or(ForumPostLockType::ModeratorOnly);
-                let allowed =
-                    Self::can_satisfy_post_lock(ctx, site_id, user_id, lock_type).await?;
-                if !allowed {
-                    return Ok(ForumTierLockStatus {
-                        locked: true,
-                        can_post: false,
-                    });
-                }
-            }
-
-            let post = ForumPost::find_by_id(post_id)
-                .filter(forum_post::Column::DeletedAt.is_null())
-                .one(ctx.transaction())
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        format!(
-                            "failed to load forum post ID {post_id} while checking locks"
-                        ),
-                        ErrorType::ForumPost,
-                    )
-                })?;
-            current_post_id = post.and_then(|p| p.parent_post_id);
-            checking_direct_parent = false;
-        }
-
-        Ok(ForumTierLockStatus::unlocked())
+        walk_post_reply_lock_chain(
+            parent_post_id,
+            |post_id| async move {
+                let active_lock = Self::active_post_lock(ctx, post_id).await?.map(|lock| {
+                    let lock_type = ForumPostLockType::from_str(&lock.lock_type)
+                        .unwrap_or(ForumPostLockType::ModeratorOnly);
+                    (lock_type, lock.cascading)
+                });
+                // Do not filter `deleted_at IS NULL` here: soft-deleted intermediate
+                // posts remain part of the reply tree and must still traverse upward
+                // to enforce cascading locks on their ancestors.
+                let post = ForumPost::find_by_id(post_id)
+                    .one(ctx.transaction())
+                    .await
+                    .or_raise(|| {
+                        Error::new(
+                            format!(
+                                "failed to load forum post ID {post_id} while checking locks"
+                            ),
+                            ErrorType::ForumPost,
+                        )
+                    })?;
+                let parent_post_id = post.and_then(|p| p.parent_post_id);
+                Ok(Some(PostLockChainNode {
+                    parent_post_id,
+                    active_lock,
+                }))
+            },
+            |lock_type| Self::can_satisfy_post_lock(ctx, site_id, user_id, lock_type),
+        )
+        .await
     }
 
     pub async fn lock_post(
@@ -753,7 +795,11 @@ impl ForumLockService {
 
 #[cfg(test)]
 mod tests {
-    use super::{ForumPostLockType, post_lock_permits_actor};
+    use super::{
+        ForumPostLockType, MAX_POST_LOCK_ANCESTOR_DEPTH, PostLockChainNode,
+        post_lock_permits_actor, walk_post_reply_lock_chain,
+    };
+    use std::collections::HashMap;
     use std::str::FromStr;
 
     #[test]
@@ -815,5 +861,106 @@ mod tests {
             false,
             false
         ));
+    }
+
+    #[tokio::test]
+    async fn cascading_lock_enforced_through_deleted_intermediate_post_and_depth_limit() {
+        // Post 1 (cascading ModeratorOnly lock) <- Post 2 (soft-deleted, no lock) <- Post 3 (active)
+        let mut chain = HashMap::new();
+        chain.insert(
+            1,
+            PostLockChainNode {
+                parent_post_id: None,
+                active_lock: Some((ForumPostLockType::ModeratorOnly, true)),
+            },
+        );
+        chain.insert(
+            2,
+            PostLockChainNode {
+                parent_post_id: Some(1),
+                active_lock: None,
+            },
+        );
+        chain.insert(
+            3,
+            PostLockChainNode {
+                parent_post_id: Some(2),
+                active_lock: None,
+            },
+        );
+
+        let member_status = walk_post_reply_lock_chain(
+            3,
+            |id| {
+                let node = chain.get(&id).copied();
+                async move { Ok(node) }
+            },
+            |_| async { Ok(false) },
+        )
+        .await
+        .unwrap();
+        assert!(member_status.locked);
+        assert!(!member_status.can_post);
+
+        let mod_status = walk_post_reply_lock_chain(
+            3,
+            |id| {
+                let node = chain.get(&id).copied();
+                async move { Ok(node) }
+            },
+            |_| async { Ok(true) },
+        )
+        .await
+        .unwrap();
+        assert!(!mod_status.locked);
+        assert!(mod_status.can_post);
+
+        // Non-cascading ancestor lock should NOT block replies to descendants.
+        chain.get_mut(&1).unwrap().active_lock =
+            Some((ForumPostLockType::ModeratorOnly, false));
+        let non_cascading = walk_post_reply_lock_chain(
+            3,
+            |id| {
+                let node = chain.get(&id).copied();
+                async move { Ok(node) }
+            },
+            |_| async { Ok(false) },
+        )
+        .await
+        .unwrap();
+        assert!(!non_cascading.locked);
+        assert!(non_cascading.can_post);
+
+        // Cycle or exceeding MAX_POST_LOCK_ANCESTOR_DEPTH must fail closed.
+        let cycle_status = walk_post_reply_lock_chain(
+            10,
+            |id| async move {
+                Ok(Some(PostLockChainNode {
+                    parent_post_id: Some(if id == 10 { 11 } else { 10 }),
+                    active_lock: None,
+                }))
+            },
+            |_| async { Ok(false) },
+        )
+        .await
+        .unwrap();
+        assert!(cycle_status.locked);
+        assert!(!cycle_status.can_post);
+
+        let deep_status = walk_post_reply_lock_chain(
+            1,
+            |id| async move {
+                Ok(Some(PostLockChainNode {
+                    parent_post_id: (id <= MAX_POST_LOCK_ANCESTOR_DEPTH as i64 + 5)
+                        .then_some(id + 1),
+                    active_lock: None,
+                }))
+            },
+            |_| async { Ok(false) },
+        )
+        .await
+        .unwrap();
+        assert!(deep_status.locked);
+        assert!(!deep_status.can_post);
     }
 }

@@ -19,6 +19,15 @@ use std::collections::HashSet;
 pub const MAX_SLOT_RANGE_SPAN: i32 = 100_000;
 pub const MAX_ZERO_PAD_WIDTH: i16 = 12;
 
+const OCCUPIED_SLOT_SLUGS_SQL: &str = "SELECT LOWER(pr.slug) AS slug \
+     FROM page p \
+     JOIN page_revision pr ON pr.revision_id = p.latest_revision_id \
+     WHERE p.site_id = $1 AND p.deleted_at IS NULL \
+     UNION \
+     SELECT LOWER(sq.slug) AS slug \
+     FROM slug_quarantine sq \
+     WHERE sq.site_id = $1 AND sq.entity_type = 'page' AND sq.status = 'pending'";
+
 #[derive(Debug)]
 pub struct SlotRangeService;
 
@@ -293,14 +302,7 @@ impl SlotRangeService {
 
         let occupied_rows = SlugRow::find_by_statement(Statement::from_sql_and_values(
             ctx.transaction().get_database_backend(),
-            "SELECT LOWER(pr.slug) AS slug \
-             FROM page p \
-             JOIN page_revision pr ON pr.revision_id = p.latest_revision_id \
-             WHERE p.site_id = $1 AND p.deleted_at IS NULL \
-             UNION \
-             SELECT LOWER(sq.slug) AS slug \
-             FROM slug_quarantine sq \
-             WHERE sq.site_id = $1 AND sq.expires_at > NOW()",
+            OCCUPIED_SLOT_SLUGS_SQL,
             [Value::from(site_id)],
         ))
         .all(ctx.transaction())
@@ -418,5 +420,12 @@ mod tests {
         assert!(validate_slot_range_bounds("   ", 1, 10, 3).is_err());
         assert!(validate_slot_range_bounds("Bad", 10, 5, 3).is_err());
         assert!(validate_slot_range_bounds("Huge", 0, 200_000, 3).is_err());
+    }
+
+    #[test]
+    fn occupied_slot_slugs_sql_uses_valid_slug_quarantine_schema_columns() {
+        assert!(!OCCUPIED_SLOT_SLUGS_SQL.contains("expires_at"));
+        assert!(OCCUPIED_SLOT_SLUGS_SQL.contains("sq.entity_type = 'page'"));
+        assert!(OCCUPIED_SLOT_SLUGS_SQL.contains("sq.status = 'pending'"));
     }
 }
