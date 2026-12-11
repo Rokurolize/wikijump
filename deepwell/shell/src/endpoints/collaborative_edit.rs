@@ -24,6 +24,42 @@ use crate::services::collaborative_edit::{
     CollabJoinInput, CollabOperationInput, CollabOperationOutput, CollabSessionSnapshot,
     CollaborativeEditService, TextOperation,
 };
+use crate::types::{Action, Permission, Reference, Resource};
+
+fn ensure_request_site_matches(
+    request_site_id: Option<i64>,
+    target_site_id: i64,
+    action: &str,
+) -> Result<()> {
+    if request_site_id.is_some_and(|site_id| site_id != target_site_id) {
+        bail!(Error::new(
+            format!("{action} target site does not match request site"),
+            ErrorType::BadRequest,
+        ));
+    }
+    Ok(())
+}
+
+async fn require_collab_edit_permission(
+    ctx: &ServiceContext<'_>,
+    site_id: i64,
+    page_id: Option<i64>,
+    action: &str,
+) -> Result<i64> {
+    ensure_request_site_matches(ctx.request().site_id, site_id, action)?;
+    MutationAuthorization::require_permission(
+        ctx,
+        site_id,
+        page_id.map(Reference::Id),
+        Permission {
+            resource_type: Resource::Page,
+            resource_category: None,
+            action: Action::Edit,
+        },
+        action,
+    )
+    .await
+}
 
 #[derive(Deserialize, Debug, Clone)]
 struct CollabJoinRpcInput {
@@ -57,11 +93,14 @@ pub async fn collab_edit_join(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<CollabSessionSnapshot> {
-    let actor = MutationAuthorization::require_authenticated(
-        ctx,
-        "join a collaborative editing session",
-    )?;
     let input: CollabJoinRpcInput = parse!(params);
+    let actor = require_collab_edit_permission(
+        ctx,
+        input.site_id,
+        input.page_id,
+        "join a collaborative editing session",
+    )
+    .await?;
     CollaborativeEditService::join_or_open(CollabJoinInput {
         site_id: input.site_id,
         page_id: input.page_id,
@@ -79,11 +118,19 @@ pub async fn collab_edit_submit_op(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<CollabOperationOutput> {
-    let actor = MutationAuthorization::require_authenticated(
+    let input: CollabSubmitRpcInput = parse!(params);
+    MutationAuthorization::require_authenticated(
         ctx,
         "submit a collaborative edit operation",
     )?;
-    let input: CollabSubmitRpcInput = parse!(params);
+    let snapshot = CollaborativeEditService::get_snapshot(&input.session_id)?;
+    let actor = require_collab_edit_permission(
+        ctx,
+        snapshot.site_id,
+        snapshot.page_id,
+        "submit a collaborative edit operation",
+    )
+    .await?;
     CollaborativeEditService::submit_operation(CollabOperationInput {
         session_id: input.session_id,
         user_id: actor,
@@ -96,11 +143,19 @@ pub async fn collab_edit_update_cursor(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<CollabSessionSnapshot> {
-    let actor = MutationAuthorization::require_authenticated(
+    let input: CollabCursorRpcInput = parse!(params);
+    MutationAuthorization::require_authenticated(
         ctx,
         "update collaborative edit cursor",
     )?;
-    let input: CollabCursorRpcInput = parse!(params);
+    let snapshot = CollaborativeEditService::get_snapshot(&input.session_id)?;
+    let actor = require_collab_edit_permission(
+        ctx,
+        snapshot.site_id,
+        snapshot.page_id,
+        "update collaborative edit cursor",
+    )
+    .await?;
     CollaborativeEditService::update_cursor(
         &input.session_id,
         actor,
@@ -113,18 +168,64 @@ pub async fn collab_edit_leave(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<Option<CollabSessionSnapshot>> {
+    let input: CollabSessionIdInput = parse!(params);
     let actor = MutationAuthorization::require_authenticated(
         ctx,
         "leave a collaborative editing session",
     )?;
-    let input: CollabSessionIdInput = parse!(params);
+    let snapshot = CollaborativeEditService::get_snapshot(&input.session_id)?;
+    ensure_request_site_matches(
+        ctx.request().site_id,
+        snapshot.site_id,
+        "leave a collaborative editing session",
+    )?;
     CollaborativeEditService::leave_session(&input.session_id, actor)
 }
 
 pub async fn collab_edit_snapshot(
-    _ctx: &ServiceContext<'_>,
+    ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<CollabSessionSnapshot> {
     let input: CollabSessionIdInput = parse!(params);
-    CollaborativeEditService::get_snapshot(&input.session_id)
+    MutationAuthorization::require_authenticated(
+        ctx,
+        "read a collaborative editing snapshot",
+    )?;
+    let snapshot = CollaborativeEditService::get_snapshot(&input.session_id)?;
+    require_collab_edit_permission(
+        ctx,
+        snapshot.site_id,
+        snapshot.page_id,
+        "read a collaborative editing snapshot",
+    )
+    .await?;
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_site_guard_rejects_cross_site_collaborative_edit_requests() {
+        assert!(
+            ensure_request_site_matches(None, 3, "join a collaborative editing session")
+                .is_ok()
+        );
+        assert!(
+            ensure_request_site_matches(
+                Some(3),
+                3,
+                "join a collaborative editing session"
+            )
+            .is_ok()
+        );
+        let err = ensure_request_site_matches(
+            Some(4),
+            3,
+            "read a collaborative editing snapshot",
+        )
+        .expect_err("mismatched request site_id must fail");
+        assert_eq!(err.error_type, ErrorType::BadRequest);
+    }
 }

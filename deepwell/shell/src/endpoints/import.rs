@@ -398,16 +398,36 @@ pub async fn import_wikidot_watchers(
         })
 }
 
+fn verify_capture_actor(
+    submitted_user_id: i64,
+    actor_user_id: i64,
+    action: &str,
+) -> Result<()> {
+    if submitted_user_id != actor_user_id {
+        return Err(Error::new(
+            format!("request actor does not match the user attributed to {action}"),
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub async fn wikidot_username_capture(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<deepwell_core::models::wikidot_username_capture::Model> {
-    MutationAuthorization::require_platform_staff(
+    let actor_user_id = MutationAuthorization::require_platform_staff(
         ctx,
         "capture legacy Wikidot username in user-bridge",
     )?;
     let input: deepwell_core::services::import::CaptureWikidotUsername =
         parse!(params, DatabaseImport);
+    verify_capture_actor(
+        input.approved_by_user_id,
+        actor_user_id,
+        "capture legacy Wikidot username",
+    )?;
     deepwell_core::services::import::WikidotUsernameCaptureService::capture(ctx, input)
         .await
         .or_raise(|| {
@@ -422,12 +442,17 @@ pub async fn wikidot_username_capture_release(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
 ) -> Result<bool> {
-    MutationAuthorization::require_platform_staff(
+    let actor_user_id = MutationAuthorization::require_platform_staff(
         ctx,
         "release captured Wikidot username in user-bridge",
     )?;
     let input: deepwell_core::services::import::ReleaseWikidotUsernameCapture =
         parse!(params, DatabaseImport);
+    verify_capture_actor(
+        input.actor_user_id,
+        actor_user_id,
+        "release captured Wikidot username",
+    )?;
     deepwell_core::services::import::WikidotUsernameCaptureService::release(ctx, input)
         .await
         .or_raise(|| {
@@ -472,4 +497,21 @@ pub async fn wikidot_username_capture_check(
             ErrorType::DatabaseImport,
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_capture_actor_rejects_spoofed_staff_user_ids() {
+        assert!(verify_capture_actor(1, 1, "capture legacy Wikidot username").is_ok());
+        let err = verify_capture_actor(42, 1, "capture legacy Wikidot username")
+            .expect_err("spoofed approved_by_user_id must fail");
+        assert_eq!(err.error_type, ErrorType::PermissionDenied);
+
+        let release_err = verify_capture_actor(7, 1, "release captured Wikidot username")
+            .expect_err("spoofed actor_user_id must fail");
+        assert_eq!(release_err.error_type, ErrorType::PermissionDenied);
+    }
 }
