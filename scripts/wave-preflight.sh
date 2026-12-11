@@ -2,26 +2,40 @@
 # Fail-fast pre-flight gate with 1:1 pr-checks.yml parity for wave PRs.
 #
 # Usage:
-#   scripts/wave-preflight.sh [--base <ref>] [--pr-body-file <path>] [--skip-tests] [--teardown-worktree <path>]
+#   scripts/wave-preflight.sh [--base <ref>] [--pr-body-file <path>] [--skip-tests] [--consolidated] [--teardown-worktree <path>]
 
 set -euo pipefail
 
-if ! command -v node >/dev/null 2>&1; then
-  if [[ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]]; then
-    set +u
-    # shellcheck disable=SC1091
-    . "${NVM_DIR:-$HOME/.nvm}/nvm.sh" --no-use
-    nvm use default >/dev/null 2>&1 || true
-    set -u
+ensure_toolchain_path() {
+  local cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+  if [[ -d "$cargo_bin" && ":$PATH:" != *":$cargo_bin:"* ]]; then
+    export PATH="$cargo_bin:$PATH"
   fi
-fi
-if ! command -v cargo >/dev/null 2>&1 && [[ -d "$HOME/.cargo/bin" ]]; then
-  export PATH="$HOME/.cargo/bin:$PATH"
-fi
+
+  if ! command -v node >/dev/null 2>&1; then
+    local nvm_dir="${NVM_DIR:-$HOME/.nvm}"
+    if [[ -s "$nvm_dir/nvm.sh" ]]; then
+      set +u
+      # shellcheck disable=SC1091
+      . "$nvm_dir/nvm.sh" --no-use >/dev/null 2>&1 || true
+      nvm use default >/dev/null 2>&1 || true
+      set -u
+    fi
+    if ! command -v node >/dev/null 2>&1 && [[ -d "$nvm_dir/versions/node" ]]; then
+      local latest_node_dir
+      latest_node_dir="$(ls -1 "$nvm_dir/versions/node" 2>/dev/null | sort -V | tail -n 1 || true)"
+      if [[ -n "$latest_node_dir" && -d "$nvm_dir/versions/node/$latest_node_dir/bin" ]]; then
+        export PATH="$nvm_dir/versions/node/$latest_node_dir/bin:$PATH"
+      fi
+    fi
+  fi
+}
+ensure_toolchain_path
 
 BASE="origin/develop"
 PR_BODY_FILE=""
 SKIP_TESTS=0
+CONSOLIDATED=0
 TEARDOWN_WORKTREE=""
 
 usage() {
@@ -32,6 +46,7 @@ Options:
   --base <ref>                Base ref to diff against (default: origin/develop)
   --pr-body-file <path>       Optional PR body file to validate for agent text and Fixes trailers
   --skip-tests                Run fast lint, formatting, and type checks only
+  --consolidated              Run consolidated-validation parity checks (all policy tests including preflight.test.mjs, cargo machete deepwell, and eslint/stylelint --max-warnings 0)
   --teardown-worktree <path>  Safely remove the given git worktree and prune after checks pass
   -h, --help                  Show this help message
 EOF
@@ -51,6 +66,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-tests)
       SKIP_TESTS=1
+      shift
+      ;;
+    --consolidated)
+      CONSOLIDATED=1
       shift
       ;;
     --teardown-worktree)
@@ -216,6 +235,14 @@ collect_changed_files() {
 run_deepwell_checks() {
   echo "[wave-preflight] deepwell fmt check"
   cargo fmt --manifest-path deepwell/Cargo.toml --all -- --check
+  if [[ "$CONSOLIDATED" -eq 1 ]]; then
+    if cargo machete --version >/dev/null 2>&1; then
+      echo "[wave-preflight] deepwell cargo machete"
+      cargo machete deepwell
+    else
+      echo "[wave-preflight] skipping cargo machete deepwell (cargo-machete not installed)"
+    fi
+  fi
   if [[ "$SKIP_TESTS" -eq 1 ]]; then
     echo "[wave-preflight] skipping deepwell tests (--skip-tests)"
     return 0
@@ -236,10 +263,17 @@ run_framerail_checks() {
   pnpm --dir framerail exec svelte-kit sync
 
   echo "[wave-preflight] framerail lint and typecheck"
+  local eslint_args=(--cache --cache-strategy content --cache-location node_modules/.cache/eslint/.eslintcache)
+  local stylelint_args=()
+  if [[ "$CONSOLIDATED" -eq 1 ]]; then
+    eslint_args+=(--max-warnings 0)
+    stylelint_args+=(--max-warnings=0)
+  fi
+
   local pids=()
   pnpm --dir framerail exec prettier --check . & pids+=($!)
-  pnpm --dir framerail exec eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/.eslintcache . & pids+=($!)
-  pnpm --dir framerail exec stylelint './src/**/*.{css,scss,svelte}' & pids+=($!)
+  pnpm --dir framerail exec eslint "${eslint_args[@]}" . & pids+=($!)
+  pnpm --dir framerail exec stylelint "${stylelint_args[@]}" './src/**/*.{css,scss,svelte}' & pids+=($!)
   pnpm --dir framerail exec tsc -p tsconfig.node-runtime.json & pids+=($!)
   pnpm --dir framerail exec svelte-check --tsconfig ./tsconfig.json & pids+=($!)
 
@@ -271,7 +305,9 @@ run_policy_tests() {
   local policy_tests=()
   local test_file
   for test_file in .github/tests/*.test.mjs; do
-    [[ "$test_file" == ".github/tests/preflight.test.mjs" ]] && continue
+    if [[ "$CONSOLIDATED" -ne 1 && "$test_file" == ".github/tests/preflight.test.mjs" ]]; then
+      continue
+    fi
     policy_tests+=("$test_file")
   done
   node --test "${policy_tests[@]}"
@@ -340,7 +376,13 @@ if [[ -s "$CHANGED_FILES_PATH" ]]; then
   fi
 fi
 
-echo "[wave-preflight] selected gates: deepwell=$has_deepwell framerail=$has_framerail formal=$has_formal compat=$has_compat policy=$has_policy"
+if [[ "$CONSOLIDATED" -eq 1 ]]; then
+  has_deepwell=1
+  has_framerail=1
+  has_policy=1
+fi
+
+echo "[wave-preflight] selected gates: deepwell=$has_deepwell framerail=$has_framerail formal=$has_formal compat=$has_compat policy=$has_policy consolidated=$CONSOLIDATED"
 
 if [[ "$has_deepwell" -eq 1 ]]; then
   run_deepwell_checks
