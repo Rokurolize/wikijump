@@ -1410,9 +1410,9 @@ mod tests {
             render_cost_budget: None,
         });
 
-        assert!(prepared.body.contains("Literal… 24,000\u{a0}km"));
+        assert!(prepared.body.contains("Literal… 24,000\u{fdd3}km"));
         assert!(
-            prepared.body.contains("padding: 0\u{a0}2px"),
+            prepared.body.contains("padding: 0\u{fdd3}2px"),
             "literal row/cell markup must receive text typography: {}",
             prepared.body,
         );

@@ -327,6 +327,7 @@ fn extract_wikidot_explicit_galleries_into(
 }
 
 impl RenderService {
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::services::render) async fn resolve_wikidot_gallery_requirements(
         ctx: &ServiceContext<'_>,
         html_output: &mut HtmlOutput,
