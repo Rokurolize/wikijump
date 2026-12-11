@@ -45,6 +45,7 @@
 
 #![warn(missing_docs)]
 
+use super::literal_regions::LiteralRegionIndex;
 use super::parse_warnings::ParseWarning;
 use ftml::layout::Layout;
 use ftml::tree::{Container, ContainerType, Element};
@@ -72,6 +73,44 @@ static PARAGRAPH_WRAPPING_HIDDEN_DIV_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("paragraph wrapping hidden div regex is valid")
 });
+
+static HIDE_SHORTHAND_TAG_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\[\[(?P<close>/)?hide(?P<score>_)?(?P<rest>(?:\s+[^\]]*)?)\]\]"#)
+        .expect("hide shorthand tag regex is valid")
+});
+
+/// Expands `[[hide]]...[[/hide]]` shorthand blocks into FTML's native
+/// `[[hidden]]...[[/hidden]]` container blocks (WJ-555), skipping occurrences
+/// inside literal/code/comment regions.
+pub fn expand_hide_shorthand_blocks(wikitext: &str) -> String {
+    if !wikitext.to_ascii_lowercase().contains("hide") {
+        return wikitext.to_owned();
+    }
+    let literals = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
+    let mut out = String::with_capacity(wikitext.len() + 16);
+    let mut last = 0usize;
+    for caps in HIDE_SHORTHAND_TAG_REGEX.captures_iter(wikitext) {
+        let Some(full) = caps.get(0) else {
+            continue;
+        };
+        if literals.contains(full.start()) {
+            continue;
+        }
+        out.push_str(&wikitext[last..full.start()]);
+        let close = caps.name("close").map_or("", |m| m.as_str());
+        let score = caps.name("score").map_or("", |m| m.as_str());
+        let rest = caps.name("rest").map_or("", |m| m.as_str());
+        out.push_str("[[");
+        out.push_str(close);
+        out.push_str("hidden");
+        out.push_str(score);
+        out.push_str(rest);
+        out.push_str("]]");
+        last = full.end();
+    }
+    out.push_str(&wikitext[last..]);
+    out
+}
 
 /// Recommended HTML wrapper tag for a `wj-hidden` or `wj-invisible` container.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -344,5 +383,13 @@ mod tests {
             Layout::Wikidot,
         );
         assert_eq!(wd, rendered);
+    }
+
+    #[test]
+    fn expands_hide_shorthand_blocks_outside_code_and_comments_wj555() {
+        let src = "Before [[hide]]secret[[/hide]] and [[code]]\n[[hide]]literal[[/hide]]\n[[/code]]";
+        let expanded = expand_hide_shorthand_blocks(src);
+        assert!(expanded.contains("Before [[hidden]]secret[[/hidden]]"));
+        assert!(expanded.contains("[[code]]\n[[hide]]literal[[/hide]]\n[[/code]]"));
     }
 }

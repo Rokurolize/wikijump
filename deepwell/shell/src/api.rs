@@ -772,6 +772,11 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("ftml_render_whitespace", ftml_render_whitespace);
     register!("ftml_json_schema", ftml_json_schema_endpoint);
     register!("ftml_render_markdown", ftml_render_markdown);
+    register!(
+        "ftml_render_html_with_source_map",
+        ftml_render_html_with_source_map
+    );
+    register!("ftml_reverse_render_html", ftml_reverse_render_html);
     register!("search_forum_posts", search_forum_posts);
     register!("site_tag_search", site_tag_search);
     register!(
