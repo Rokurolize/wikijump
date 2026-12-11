@@ -135,3 +135,46 @@ pub(super) fn recognize_count_pages_modules(source: &str) -> CountPagesModuleRec
     }
     recognition
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_executable_count_pages_module_and_tracks_start_offset() {
+        let source =
+            "prefix [[module CountPages category=\"scp\"]]%%total%%[[/module]] suffix";
+        let recognition = recognize_count_pages_modules(source);
+        let start = source.find("[[module").expect("module start present");
+
+        assert!(wikitext_has_executable_count_pages_module(source));
+        assert!(recognition.has_executable());
+        assert!(recognition.is_executable_at(start));
+        assert!(!recognition.is_executable_at(start + 1));
+        assert!(!recognition.is_literal_at(start));
+    }
+
+    #[test]
+    fn ignores_non_module_text_and_unclosed_modules() {
+        let plain = "just plain text without modules";
+        assert!(!wikitext_has_executable_count_pages_module(plain));
+
+        let unclosed = "[[module CountPages category=\"scp\"]]%%total%%";
+        let recognition = recognize_count_pages_modules(unclosed);
+        assert!(!recognition.has_executable());
+    }
+
+    #[test]
+    fn marks_empty_head_empty_body_and_code_fenced_modules_as_literal() {
+        let empty = "[[module CountPages]][[/module]]";
+        let empty_rec = recognize_count_pages_modules(empty);
+        assert!(!empty_rec.has_executable());
+        assert!(empty_rec.is_literal_at(0));
+
+        let fenced = "[[code]]\n[[module CountPages category=\"scp\"]]%%total%%[[/module]]\n[[/code]]";
+        let fenced_rec = recognize_count_pages_modules(fenced);
+        let start = fenced.find("[[module").expect("fenced module present");
+        assert!(!fenced_rec.has_executable());
+        assert!(fenced_rec.is_literal_at(start));
+    }
+}

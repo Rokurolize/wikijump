@@ -8,6 +8,8 @@
   import ChromeLocaleSwitcher from "$lib/ChromeLocaleSwitcher.svelte"
   import SigmaEsque from "$lib/sigma-esque/sigma-esque.svelte"
   import ErrorPopup from "$lib/popup/error.svelte"
+  import WikijumpLogo from "$lib/brand/WikijumpLogo.svelte"
+  import { WIKIJUMP_BRAND, resolveNativeFavicon } from "$lib/brand/tokens"
   import { toasts } from "$lib/component/scripts/toasts.svelte"
 
   import { page } from "$app/state"
@@ -51,6 +53,7 @@
   const documentTitle = $derived(viewData?.site?.name ?? "")
   const iconSite = $derived(iconSiteForHead(viewData?.site ?? null, false))
   const siteFavicon = $derived(faviconDeclaration(iconSite))
+  const nativeFavicon = $derived(resolveNativeFavicon(siteFavicon))
   const siteHasIosIcons = $derived(hasIosIcons(iconSite))
   const siteWindowsTile = $derived(windowsTileDeclaration(iconSite))
   const headMetaFallbacks = $derived(
@@ -156,11 +159,12 @@
   {#each headMetaFallbacks as tag (tag.name)}
     <meta name={tag.name} content={tag.content} />
   {/each}
+  <meta name="theme-color" content={WIKIJUMP_BRAND.colors.primary} />
   {#if siteFavicon}
     <link href={siteFavicon.href} rel="shortcut icon" />
     <link href={siteFavicon.href} rel="icon" type={siteFavicon.type} />
   {:else}
-    <link href="data:," rel="icon" />
+    <link href={nativeFavicon.href} rel="icon" type={nativeFavicon.type} />
   {/if}
   {#if siteHasIosIcons}
     {#each IOS_ICON_DECLARATIONS as iosIcon (iosIcon.filename)}
@@ -180,7 +184,9 @@
 
 <SigmaEsque {userColorScheme} {userFontPreference}>
   {#snippet header()}
-    <h1 class="header-wordmark">Wikijump</h1>
+    <h1 class="header-wordmark">
+      <WikijumpLogo size={42} showWordmark={true} />
+    </h1>
   {/snippet}
 
   {#snippet topBar()}
