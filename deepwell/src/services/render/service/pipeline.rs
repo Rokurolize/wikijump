@@ -33,7 +33,8 @@ use super::{
     install_cross_site_file_gate, k12_hash, mark_comment_wrapped_code_blocks, oneshot,
     persist_hosted_code_blocks, protect_ajax_module_literal_markers,
     resolve_typed_root_recent_threads_runtime_modules,
-    resolve_typed_root_site_grid_runtime_modules, restore_compat_text_in_link_targets,
+    resolve_typed_root_site_grid_runtime_modules,
+    resolve_unconsumed_wikidot_runtime_modules, restore_compat_text_in_link_targets,
     restore_html_fragments_as_text_in_table_of_contents,
     rewrite_html_blocks_to_srcdoc_iframes, scan_compat_code_blocks,
     select_code_link_allowlist, site_is_wikidot_local_asset_mirror, task, timeout,
@@ -654,6 +655,9 @@ impl RenderService {
             );
             resolve_typed_root_site_grid_runtime_modules(&mut parsed.tree);
             resolve_typed_root_recent_threads_runtime_modules(&mut parsed.tree);
+            if parse_settings.layout.legacy() {
+                resolve_unconsumed_wikidot_runtime_modules(&mut parsed.tree);
+            }
             restore_compat_text_in_link_targets(
                 &mut parsed.tree,
                 parsed.prepared.protection.compat_text(),

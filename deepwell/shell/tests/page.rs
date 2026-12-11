@@ -16735,22 +16735,16 @@ async fn simpletodo_and_sendinvitations_modules_match_live_preview_basics() {
     assert!(
         preview
             .body
-            .matches("The SimpleTodo module must have an id.")
+            .matches("[[module <em>SimpleToDo</em>]] No such module, please")
             .count()
-            == 2,
-        "SimpleToDo omitted and empty id should render the live error:\n{}",
+            == 3,
+        "SimpleToDo was removed (#3011) and should render the unknown-module error:\n{}",
         preview.body,
     );
     assert!(
-        preview.body.contains(
-            r#"<div class="simpletodo-box" id="simpletodo_0"><div class="title">Here is a place for your title</div>"#
-        ) && preview
-            .body
-            .contains(r#"<div class="label">codex-live-probe</div>"#)
-            && preview
-                .body
-                .contains(r#"<span id="simpletodo-data-edit-permission">false</span>"#),
-        "SimpleToDo with id should render the live initial read-only list shell:\n{}",
+        !preview.body.contains("simpletodo-box")
+            && !preview.body.contains("simpletodo-data"),
+        "removed SimpleToDo must not render legacy list shell:\n{}",
         preview.body,
     );
     for forbidden in ACTIVE_CONTENT_MARKERS {
@@ -16770,7 +16764,7 @@ async fn simpletodo_and_sendinvitations_modules_match_live_preview_basics() {
     assert!(
         !preview.body.contains("[[module SimpleToDo")
             && !preview.body.contains("[[module SendInvitations"),
-        "implemented modules should not leak raw module source:\n{}",
+        "modules should not leak raw module source:\n{}",
         preview.body,
     );
 
@@ -16797,12 +16791,10 @@ async fn simpletodo_and_sendinvitations_modules_match_live_preview_basics() {
         .compiled_body_html
         .expect("saved SimpleToDo fixture should include compiled HTML");
     assert!(
-        saved_html
-            .contains(r#"<div class="label">&lt;script&gt;saved&lt;/script&gt;</div>"#)
-            && saved_html.matches(r#"aria-disabled="true""#).count() == 2
-            && saved_html
-                .contains(r#"<span id="simpletodo-data-edit-permission">false</span>"#),
-        "saved SimpleToDo should preserve only the escaped read-only shell:\n{saved_html}",
+        saved_html.contains("[[module <em>SimpleToDo</em>]] No such module, please")
+            && !saved_html.contains("<script>saved</script>")
+            && !saved_html.contains("simpletodo-box"),
+        "saved SimpleToDo should render the unknown-module error without active content:\n{saved_html}",
     );
     for forbidden in ACTIVE_CONTENT_MARKERS {
         assert!(
@@ -17179,11 +17171,6 @@ async fn anonymous_page_and_site_utility_modules_match_frozen_safe_states() {
             r#"<div class="error-block">Not allowed. Error.</div>"#,
         ),
         (
-            "module-own-line-petitionadmin",
-            "[[module PetitionAdmin]]",
-            r#"<div class="error-block"><div class="title">Permission error</div>This tool is for use by the administrators of this site</div>"#,
-        ),
-        (
             "module-own-line-sitegrid",
             "[[module SiteGrid]]",
             r#"<div class="error-block">No sites provided.</div>"#,
@@ -17301,8 +17288,11 @@ async fn authenticated_site_utility_preview_renders_admin_manage_and_petition_re
     const MANAGE_SITE_BODY_SHA256: &str =
         "161fb251ed6159135fc48cba9c9ea386521e48bae9fbc4cecd81ed5202bea7e3";
     const PETITION_ADMIN_SOURCE: &str = "[[module PetitionAdmin]]";
-    const PETITION_ADMIN_BODY_SHA256: &str =
-        "b80d4331c4edc47c4129f08701a14e031c07f7f302b1384614eedb38ced2124c";
+    const PETITION_ADMIN_REMOVED_HTML: &str = concat!(
+        r#"<div class="error-block">[[module <em>PetitionAdmin</em>]] No such module, please "#,
+        r#"<a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a>"#,
+        " and fix this page.</div>",
+    );
 
     let body_sha256 = |body: &str| hex::encode(Sha256::digest(body.trim().as_bytes()));
     let mut runner = TestRunner::setup().await;
@@ -17354,9 +17344,9 @@ async fn authenticated_site_utility_preview_renders_admin_manage_and_petition_re
         "administrator ManageSite preview must match the captured initial manager shell exactly",
     );
     assert_eq!(
-        body_sha256(&petition_preview.body),
-        PETITION_ADMIN_BODY_SHA256,
-        "administrator PetitionAdmin preview must match the captured no-campaign body exactly",
+        petition_preview.body.trim(),
+        PETITION_ADMIN_REMOVED_HTML,
+        "removed PetitionAdmin preview (#3009) must render the unknown-module error",
     );
     assert!(
         !manage_preview.body.contains("data-site-text")
@@ -17423,9 +17413,9 @@ async fn authenticated_site_utility_preview_renders_admin_manage_and_petition_re
         "saved administrator ManageSite must re-render the captured initial manager shell",
     );
     assert_eq!(
-        body_sha256(&saved_petition),
-        PETITION_ADMIN_BODY_SHA256,
-        "saved administrator PetitionAdmin must re-render the captured no-campaign body",
+        saved_petition.trim(),
+        PETITION_ADMIN_REMOVED_HTML,
+        "saved removed PetitionAdmin (#3009) must render the unknown-module error",
     );
 }
 
@@ -17465,7 +17455,11 @@ async fn authenticated_site_utility_preview_denies_only_non_administrators() {
         "\t\t<h3>You're not signed in or you are not an administrator of this Wiki.</h3>\n",
         "\t\t\t</div>\n</div>",
     );
-    const PETITION_ADMIN_DENIAL_HTML: &str = r#"<div class="error-block"><div class="title">Permission error</div>This tool is for use by the administrators of this site</div>"#;
+    const PETITION_ADMIN_REMOVED_HTML: &str = concat!(
+        r#"<div class="error-block">[[module <em>PetitionAdmin</em>]] No such module, please "#,
+        r#"<a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a>"#,
+        " and fix this page.</div>",
+    );
 
     let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
@@ -17501,8 +17495,8 @@ async fn authenticated_site_utility_preview_denies_only_non_administrators() {
     );
     assert_eq!(
         anonymous_petition_admin.body.trim(),
-        PETITION_ADMIN_DENIAL_HTML,
-        "anonymous PetitionAdmin must retain its existing permission error",
+        PETITION_ADMIN_REMOVED_HTML,
+        "anonymous removed PetitionAdmin (#3009) must render the unknown-module error",
     );
 
     runner.set_request_context(RequestContext {
@@ -17535,8 +17529,8 @@ async fn authenticated_site_utility_preview_denies_only_non_administrators() {
     );
     assert_eq!(
         non_admin_petition_admin.body.trim(),
-        PETITION_ADMIN_DENIAL_HTML,
-        "an authenticated non-admin must receive the live PetitionAdmin denial",
+        PETITION_ADMIN_REMOVED_HTML,
+        "non-admin removed PetitionAdmin (#3009) must render the unknown-module error",
     );
 
     runner.set_request_context(RequestContext {
@@ -17569,18 +17563,10 @@ async fn authenticated_site_utility_preview_denies_only_non_administrators() {
         "administrator ManageSite must render the manager shell without a denial:\n{}",
         admin_manage_site.body,
     );
-    assert!(
-        admin_petition_admin
-            .body
-            .contains("id=\"petition-admin-module-box\"")
-            && admin_petition_admin
-                .body
-                .contains("You have no petition campaigns defined.")
-            && !admin_petition_admin
-                .body
-                .contains(PETITION_ADMIN_DENIAL_HTML),
-        "administrator PetitionAdmin must render the no-campaign body without a denial:\n{}",
-        admin_petition_admin.body,
+    assert_eq!(
+        admin_petition_admin.body.trim(),
+        PETITION_ADMIN_REMOVED_HTML,
+        "administrator removed PetitionAdmin (#3009) must render the unknown-module error",
     );
 }
 

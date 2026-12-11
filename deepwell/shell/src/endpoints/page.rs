@@ -1253,7 +1253,7 @@ pub async fn page_watchers(
     };
 
     ensure_page_view_permission(ctx, site_id, page_id).await?;
-    let user_ids = RelationService::get_effective_page_watcher_ids(ctx, site_id, page_id)
+    let user_ids = RelationService::get_active_page_watcher_ids(ctx, page_id)
         .await
         .or_raise(make_error)?;
     let mut watchers = Vec::with_capacity(user_ids.len());
@@ -1262,7 +1262,7 @@ pub async fn page_watchers(
             .await
             .or_raise(make_error)?;
         let Some(user) = user else {
-            continue;
+            return Err(make_error().into());
         };
         let Some(identity) = user.into_public_identity() else {
             continue;

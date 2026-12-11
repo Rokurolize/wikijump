@@ -357,6 +357,7 @@ async fn run_registered_point_vote_lifecycle(queue_namespace: &str) {
             "user_id": ADMIN_USER_ID,
             "enable": false,
             "acting_user_id": ADMIN_USER_ID,
+            "reason": "test vote moderation",
         }),
     );
     assert!(disabled.disabled_at.is_some());
@@ -390,6 +391,7 @@ async fn run_registered_point_vote_lifecycle(queue_namespace: &str) {
             "user_id": ADMIN_USER_ID,
             "enable": false,
             "acting_user_id": ADMIN_USER_ID,
+            "reason": "test vote moderation",
         }),
     );
     assert_eq!(still_disabled.disabled_at, disabled.disabled_at);
@@ -418,6 +420,7 @@ async fn run_registered_point_vote_lifecycle(queue_namespace: &str) {
             "user_id": ADMIN_USER_ID,
             "enable": true,
             "acting_user_id": ADMIN_USER_ID,
+            "reason": "test vote restoration",
         }),
     );
     assert!(enabled.disabled_at.is_none());
@@ -1215,6 +1218,7 @@ async fn disabled_vote_cannot_be_recast_or_removed_until_enabled() {
             "user_id": ADMIN_USER_ID,
             "enable": false,
             "acting_user_id": ADMIN_USER_ID,
+            "reason": "test vote moderation",
         }),
     );
     assert!(disabled.disabled_at.is_some());
@@ -1260,6 +1264,7 @@ async fn disabled_vote_cannot_be_recast_or_removed_until_enabled() {
             "user_id": ADMIN_USER_ID,
             "enable": true,
             "acting_user_id": ADMIN_USER_ID,
+            "reason": "test vote restoration",
         }),
     );
     assert!(enabled.disabled_at.is_none());

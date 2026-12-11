@@ -214,8 +214,10 @@ impl AuditService {
             }
         };
 
+        txn.commit().await.or_raise(make_error)?;
+
         let page_slug = crate::models::page::Entity::find_by_id(page_id)
-            .one(&txn)
+            .one(&state.database)
             .await
             .ok()
             .flatten()
@@ -240,10 +242,9 @@ impl AuditService {
             attempted_at: Set(occurred_at),
             ..Default::default()
         }
-        .insert(&txn)
+        .insert(&state.database)
         .await;
 
-        txn.commit().await.or_raise(make_error)?;
         Ok(event_id)
     }
 }
