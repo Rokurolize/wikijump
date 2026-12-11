@@ -187,6 +187,14 @@ pub struct GeneralSettingsDocument {
     pub self_vote_blocked_values: Vec<i16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor_layout: Option<crate::services::settings::EditorLayoutConfig>,
+    #[serde(default)]
+    pub deny_empty_pages: bool,
+    #[serde(default = "default_true")]
+    pub drafts_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_expiry_days: Option<i32>,
+    #[serde(default)]
+    pub draft_require_discard_confirm: bool,
 }
 
 const fn default_true() -> bool {
@@ -242,6 +250,8 @@ pub struct PageCategorySettingsDocument {
     pub theme: Option<ThemeSetting>,
     #[serde(default)]
     pub autonumber_enabled: bool,
+    #[serde(default)]
+    pub pull_requests_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -32,11 +32,12 @@ use super::policy::{
 use super::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,
     EditPageLease, EditPageOutput, GetPageBotAccess, GetPageBotAccessOutput,
-    GetPageLengthExtension, GetPageLicense, GetPageLicenseOutput, MovePage,
-    MovePageOutput, PageLengthExtensionOutput, PageLifecycleIdentity, RestorePage,
-    RestorePageOutput, RollbackPage, SetPageBotAccess, SetPageLayout,
+    GetPageLengthExtension, GetPageLicense, GetPageLicenseOutput, ListUserPageHistory,
+    MovePage, MovePageOutput, PageLengthExtensionOutput, PageLifecycleIdentity,
+    RestorePage, RestorePageOutput, RollbackPage, SetPageBotAccess, SetPageLayout,
     SetPageLengthExtension, SetPageLicense, SetPageRatingDisabled, SetPageRestrictions,
-    SetPageTheme, UndoPage,
+    SetPageTheme, SetPageVisibilityPolicy, UndoPage, UserPageHistoryEntry,
+    UserPageHistoryOutput,
 };
 use crate::error::prelude::{Error, ErrorType, ExnError, Result, ResultExt};
 use crate::license::validate_wikidot_license_override;
@@ -46,7 +47,6 @@ use crate::models::page_revision::{
     self as page_revision, Entity as PageRevision, Model as PageRevisionModel,
 };
 use crate::services::RevertMonitorService;
-use crate::services::ServiceContext;
 use crate::services::audit::{
     AuditEvent, AuditService, ObjectScope, PageEditDenialCause, PageThemeFields,
 };
@@ -72,8 +72,8 @@ use crate::services::view::{
 use crate::services::{
     CategoryService, ContentRuleService, FilterService, MessageService,
     PageEditLockService, PageHoldService, PageLockService, PageMoveHistoryService,
-    PageRevisionService, ParentService, RelationService, SiteService, SlugRuleService,
-    TextBlockService, TextService,
+    PageRevisionService, ParentService, RelationService, ServiceContext, SiteService,
+    SlugRuleService, TextBlockService, TextService,
 };
 use crate::types::Maybe;
 use crate::types::{
@@ -94,6 +94,7 @@ use sea_orm::{
 };
 use sea_query::{Expr, NullOrdering};
 use std::net::IpAddr;
+use time::OffsetDateTime;
 use wikidot_normalize::normalize;
 
 /// Largest accepted page source, in characters (Unicode scalar values).
@@ -333,6 +334,12 @@ WHERE page.site_id = $1
     ) -> Result<CreatePageOutput> {
         check_page_source_length(&wikitext)?;
         Self::check_slug_is_not_url(&slug)?;
+        if wikitext.trim().is_empty() {
+            let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
+            if site.deny_empty_pages {
+                validate_empty_page_policy(&wikitext, true, false, false, false)?;
+            }
+        }
         let scored_wikitext = wikitext.clone();
 
         let txn = ctx.transaction();
@@ -588,6 +595,15 @@ WHERE page.site_id = $1
             system_writer,
         }: EditPage<'_>,
     ) -> Result<Option<EditPageOutput>> {
+        if let Some(wikitext) = wikitext.to_option()
+            && wikitext.trim().is_empty()
+        {
+            let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
+            if site.deny_empty_pages {
+                validate_empty_page_policy(wikitext, true, false, true, false)?;
+            }
+        }
+
         if let Some(lease) = lease {
             return Self::edit_with_lease(
                 ctx,
@@ -3050,6 +3066,164 @@ WHERE page.site_id = $1
         Ok(())
     }
 
+    pub async fn set_visibility_policy(
+        ctx: &ServiceContext<'_>,
+        SetPageVisibilityPolicy {
+            site_id,
+            page_id,
+            visibility_policy,
+            user_id,
+            ip_address: _,
+        }: SetPageVisibilityPolicy,
+    ) -> Result<crate::types::PageVisibilityPolicy> {
+        let make_error = || {
+            Error::new(
+                format!(
+                    "failed to set visibility policy for page ID {page_id} in site ID {site_id}, performed by user ID {user_id}"
+                ),
+                ErrorType::Page,
+            )
+        };
+
+        let page = Self::get(ctx, site_id, Reference::Id(page_id))
+            .await
+            .or_raise(make_error)?;
+        PageLockService::require_write_allowed_for_page(ctx, &page, user_id).await?;
+
+        ctx.defer_public_content_cache_invalidate_site(site_id)
+            .or_raise(make_error)?;
+
+        let model = page::ActiveModel {
+            page_id: Set(page_id),
+            visibility_policy: Set(visibility_policy),
+            updated_at: Set(Some(now())),
+            ..Default::default()
+        };
+        model.update(ctx.transaction()).await.or_raise(make_error)?;
+
+        Ok(visibility_policy)
+    }
+
+    pub async fn check_empty_page_policy(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: Option<i64>,
+        user_id: i64,
+        wikitext: &str,
+        confirm_empty: bool,
+    ) -> Result<()> {
+        if !wikitext.trim().is_empty() {
+            return Ok(());
+        }
+        let site = SiteService::get(ctx, Reference::Id(site_id)).await?;
+        let (is_existing_page, can_delete_page) = match page_id {
+            Some(pid) => {
+                let page = Self::get_direct_optional(ctx, pid, false).await?;
+                let can_delete = match page {
+                    Some(ref page) => PermissionService::check_user_can_act_on_page(
+                        ctx,
+                        Some(user_id),
+                        page,
+                        Action::Delete,
+                    )
+                    .await
+                    .unwrap_or(false),
+                    None => false,
+                };
+                (true, can_delete)
+            }
+            None => (false, false),
+        };
+        validate_empty_page_policy(
+            wikitext,
+            site.deny_empty_pages,
+            confirm_empty,
+            is_existing_page,
+            can_delete_page,
+        )
+    }
+
+    pub async fn list_user_page_history(
+        ctx: &ServiceContext<'_>,
+        ListUserPageHistory {
+            user_id,
+            site_id,
+            include_deleted,
+            limit,
+            offset,
+        }: ListUserPageHistory,
+    ) -> Result<UserPageHistoryOutput> {
+        let make_error = || {
+            Error::new(
+                format!("failed to list page history for user ID {user_id}"),
+                ErrorType::Page,
+            )
+        };
+        let limit = limit.unwrap_or(50).clamp(1, 200);
+        let offset = offset.unwrap_or(0);
+
+        let mut rev_query = PageRevision::find()
+            .filter(page_revision::Column::UserId.eq(user_id))
+            .filter(page_revision::Column::RevisionNumber.eq(0))
+            .order_by_desc(page_revision::Column::CreatedAt);
+        if let Some(site_id) = site_id {
+            rev_query = rev_query.filter(page_revision::Column::SiteId.eq(site_id));
+        }
+
+        let first_revs = rev_query
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+        if first_revs.is_empty() {
+            return Ok(UserPageHistoryOutput {
+                user_id,
+                total_count: 0,
+                entries: Vec::new(),
+            });
+        }
+
+        let page_ids: Vec<i64> = first_revs.iter().map(|rev| rev.page_id).collect();
+        let pages: std::collections::HashMap<i64, PageModel> = Page::find()
+            .filter(page::Column::PageId.is_in(page_ids))
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?
+            .into_iter()
+            .map(|p| (p.page_id, p))
+            .collect();
+
+        let mut all_entries = Vec::new();
+        for rev in first_revs {
+            let Some(page) = pages.get(&rev.page_id) else {
+                continue;
+            };
+            if !include_deleted && page.deleted_at.is_some() {
+                continue;
+            }
+            all_entries.push(build_user_page_history_entry(
+                page.page_id,
+                page.site_id,
+                page.slug.clone(),
+                rev.title,
+                page.created_at,
+                page.deleted_at,
+            ));
+        }
+
+        let total_count = all_entries.len() as u64;
+        let entries = all_entries
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .collect();
+
+        Ok(UserPageHistoryOutput {
+            user_id,
+            total_count,
+            entries,
+        })
+    }
+
     pub async fn get_bot_access(
         ctx: &ServiceContext<'_>,
         GetPageBotAccess { site_id, page_id }: GetPageBotAccess,
@@ -4257,9 +4431,67 @@ fn assert_latest_revision(page: &PageModel) {
     );
 }
 
+pub(crate) fn validate_empty_page_policy(
+    wikitext: &str,
+    deny_empty_pages: bool,
+    confirm_empty: bool,
+    is_existing_page: bool,
+    can_delete_page: bool,
+) -> Result<()> {
+    if !wikitext.trim().is_empty() {
+        return Ok(());
+    }
+    if deny_empty_pages {
+        let message = if is_existing_page && can_delete_page {
+            "this site does not allow blank pages; use page deletion to remove this page instead"
+        } else {
+            "this site does not allow creating or saving empty pages"
+        };
+        bail!(Error::new(message, ErrorType::PageEmptyDenied));
+    }
+    if !confirm_empty {
+        let message = if is_existing_page && can_delete_page {
+            "saving a blank page requires explicit confirmation; if you intend to remove this page, use page deletion instead"
+        } else {
+            "saving a blank page requires explicit confirmation"
+        };
+        bail!(Error::new(
+            message,
+            ErrorType::PageEmptyConfirmationRequired
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn build_user_page_history_entry(
+    page_id: i64,
+    site_id: i64,
+    slug: String,
+    title: String,
+    created_at: OffsetDateTime,
+    deleted_at: Option<OffsetDateTime>,
+) -> UserPageHistoryEntry {
+    let is_deleted = deleted_at.is_some();
+    UserPageHistoryEntry {
+        page_id,
+        site_id,
+        slug,
+        title,
+        created_at,
+        deleted_at,
+        is_deleted,
+        link_valid: !is_deleted,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MAX_PAGE_SOURCE_LENGTH, check_page_source_length};
+    use super::{
+        MAX_PAGE_SOURCE_LENGTH, build_user_page_history_entry, check_page_source_length,
+        validate_empty_page_policy,
+    };
+    use crate::error::ErrorType;
+    use time::OffsetDateTime;
 
     #[test]
     fn page_source_length_at_max_is_accepted() {
@@ -4321,5 +4553,49 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn empty_page_policy_denies_or_requires_confirmation() {
+        assert!(validate_empty_page_policy("hello", true, false, false, false).is_ok());
+
+        let denied = validate_empty_page_policy("   \n\t ", true, true, false, false)
+            .expect_err("deny_empty_pages should reject even with confirmation");
+        assert!(crate::error::exn_any_error(&denied, |err| {
+            matches!(err.error_type, ErrorType::PageEmptyDenied)
+        }));
+
+        let confirm = validate_empty_page_policy("", false, false, true, true)
+            .expect_err("blank page without confirmation should error");
+        assert!(crate::error::exn_any_error(&confirm, |err| {
+            matches!(err.error_type, ErrorType::PageEmptyConfirmationRequired)
+        }));
+
+        assert!(validate_empty_page_policy("", false, true, false, false).is_ok());
+    }
+
+    #[test]
+    fn user_page_history_entry_marks_deleted_pages_with_invalid_links() {
+        let active = build_user_page_history_entry(
+            1,
+            10,
+            str!("scp-001"),
+            str!("SCP-001"),
+            OffsetDateTime::UNIX_EPOCH,
+            None,
+        );
+        assert!(!active.is_deleted);
+        assert!(active.link_valid);
+
+        let deleted = build_user_page_history_entry(
+            2,
+            10,
+            str!("scp-002"),
+            str!("SCP-002"),
+            OffsetDateTime::UNIX_EPOCH,
+            Some(OffsetDateTime::UNIX_EPOCH),
+        );
+        assert!(deleted.is_deleted);
+        assert!(!deleted.link_valid);
     }
 }

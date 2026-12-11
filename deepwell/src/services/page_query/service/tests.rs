@@ -34,6 +34,7 @@ fn ordering_page(page_id: i64, slug: &str) -> page::Model {
         rating_disabled: false,
         source_restricted: false,
         history_restricted: false,
+        visibility_policy: crate::types::PageVisibilityPolicy::Default,
         license: None,
         license_other: None,
         bot_access: None,

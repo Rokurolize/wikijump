@@ -22,10 +22,11 @@ use super::prelude::*;
 use crate::models::page_revision::Model as PageRevisionModel;
 use crate::services::page::{GetPageReference, PageService};
 use crate::services::page_revision::{
-    CountPageRevisions, GetPageRevision, GetPageRevisionByIdDetails,
-    GetPageRevisionDetails, GetPageRevisionDiff, GetPageRevisionRangeDetails,
-    PageRevisionCountOutput, PageRevisionDiffOutput, PageRevisionModelFiltered,
-    UndoPageRevision, UndoPageRevisionOutput, UpdatePageRevisionDetails,
+    CountPageRevisions, GetPageRevision, GetPageRevisionBlame,
+    GetPageRevisionByIdDetails, GetPageRevisionDetails, GetPageRevisionDiff,
+    GetPageRevisionRangeDetails, PageRevisionBlameOutput, PageRevisionCountOutput,
+    PageRevisionDiffOutput, PageRevisionModelFiltered, UndoPageRevision,
+    UndoPageRevisionOutput, UpdatePageRevisionDetails,
 };
 use crate::services::permission::PermissionService;
 use crate::services::{MutationAuthorization, TextService};
@@ -33,6 +34,36 @@ use crate::types::{Action, PageDetails, Permission, Reference, Resource};
 use ftml::data::UserInfo;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+
+pub async fn page_revision_blame(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Option<PageRevisionBlameOutput>> {
+    let input: GetPageRevisionBlame = parse!(params, PageRevision);
+    let make_error = || {
+        Error::new(
+            "failed to compute page revision blame",
+            ErrorType::PageRevision,
+        )
+    };
+    let (_, can_view_source) = ensure_page_revision_read_permission(
+        ctx,
+        input.site_id,
+        Reference::Id(input.page_id),
+    )
+    .await
+    .or_raise(make_error)?;
+    if !can_view_source {
+        return Err(Error::new(
+            "user does not have permission to view this page source",
+            ErrorType::PermissionDenied,
+        )
+        .into());
+    }
+    PageRevisionService::get_blame(ctx, input)
+        .await
+        .or_raise(make_error)
+}
 
 pub async fn page_revision_count(
     ctx: &ServiceContext<'_>,

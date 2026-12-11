@@ -1,3 +1,4 @@
+use crate::types::PageVisibilityPolicy;
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,8 @@ pub struct Model {
     pub rating_disabled: bool,
     pub source_restricted: bool,
     pub history_restricted: bool,
+    #[sea_orm(column_type = "Text")]
+    pub visibility_policy: PageVisibilityPolicy,
     #[sea_orm(column_type = "Text", nullable)]
     pub license: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

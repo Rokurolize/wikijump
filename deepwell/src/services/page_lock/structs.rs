@@ -61,6 +61,13 @@ pub struct SetPageLockWhitelistInput {
 }
 
 #[derive(Deserialize, Debug, Clone)]
+pub struct SetPageLockAllowedRolesInput {
+    pub page: Reference<'static>,
+    pub allowed_role_ids: Vec<i64>,
+    pub ip_address: IpAddr,
+}
+
+#[derive(Deserialize, Debug, Clone)]
 pub struct GetPageLockReleasesInput {
     pub page: Reference<'static>,
 }

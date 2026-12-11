@@ -125,6 +125,10 @@ impl SettingsService {
                 .editor_layout
                 .as_ref()
                 .and_then(EditorLayoutConfig::from_json),
+            deny_empty_pages: site.deny_empty_pages,
+            drafts_enabled: site.drafts_enabled,
+            draft_expiry_days: site.draft_expiry_days,
+            draft_require_discard_confirm: site.draft_require_discard_confirm,
         }
     }
 

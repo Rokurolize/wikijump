@@ -148,6 +148,35 @@ pub struct PageRevisionDiffOutput {
     pub lines: Vec<PageRevisionDiffLine>,
 }
 
+#[derive(Deserialize, Debug, Clone)]
+pub struct GetPageRevisionBlame {
+    pub site_id: i64,
+    pub page_id: i64,
+    #[serde(default)]
+    pub revision_number: Option<i32>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct PageRevisionBlameLine {
+    pub line_number: usize,
+    pub text: String,
+    pub revision_id: i64,
+    pub revision_number: i32,
+    pub user_id: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    pub comments: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct PageRevisionBlameOutput {
+    pub site_id: i64,
+    pub page_id: i64,
+    pub revision_id: i64,
+    pub revision_number: i32,
+    pub lines: Vec<PageRevisionBlameLine>,
+}
+
 #[derive(Debug, Clone)]
 pub struct CountPageRevisions {
     pub site_id: i64,

@@ -21,6 +21,11 @@ pub struct Model {
     pub wikitext: String,
     #[sea_orm(column_type = "Text")]
     pub comments: String,
+    #[sea_orm(column_type = "Text")]
+    pub author_note: String,
+    pub is_suggestion: bool,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub expires_at: Option<TimeDateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

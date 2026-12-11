@@ -11,20 +11,25 @@
  */
 
 use super::structs::{
-    PageDraftContent, PageDraftIdentity, PageDraftPageType, PageDraftView, SavePageDraft,
+    ConvertDraftToPullRequest, DiscardPageDraft, ListUserPageDrafts, PageDraftContent,
+    PageDraftDetail, PageDraftIdentity, PageDraftPageType, PageDraftView, SavePageDraft,
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::page_draft::{self, Entity as PageDraft, Model as PageDraftModel};
+use crate::services::page_pull_request::{
+    CreatePagePullRequest, PagePullRequestDetail, PagePullRequestService,
+};
 use crate::services::permission::{CheckPermissionContext, PermissionService};
-use crate::services::{CategoryService, PageService, ServiceContext};
+use crate::services::{CategoryService, PageService, ServiceContext, SiteService};
 use crate::types::{Action, Permission, Reference, Resource};
 use crate::utils::get_category_name;
 use crate::utils::now;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult,
-    QueryFilter, Set, Statement, Value,
+    QueryFilter, QueryOrder, Set, Statement, Value,
 };
 use std::borrow::Cow;
+use time::{Duration, OffsetDateTime};
 use wikidot_normalize::normalize;
 
 const MAX_PAGE_DRAFTS: usize = 2_000;
@@ -54,6 +59,18 @@ impl PageDraftService {
     ) -> Result<PageDraftModel> {
         let make_error = || Error::new("failed to save page draft", ErrorType::Page);
         Self::require_actor(ctx, input.site_id, input.user_id)?;
+
+        let site = SiteService::get(ctx, Reference::Id(input.site_id))
+            .await
+            .or_raise(make_error)?;
+        if !site.drafts_enabled {
+            bail!(Error::new(
+                "page drafts are disabled on this site",
+                ErrorType::PageDraftDisabled,
+            ));
+        }
+        let save_time = now();
+        let expires_at = compute_draft_expiry(save_time, site.draft_expiry_days);
 
         PageService::check_slug_is_not_url(&input.slug)?;
         normalize(&mut input.slug);
@@ -194,10 +211,13 @@ impl PageDraftService {
         match draft {
             Some(draft) => page_draft::ActiveModel {
                 page_draft_id: Set(draft.page_draft_id),
-                updated_at: Set(Some(now())),
+                updated_at: Set(Some(save_time)),
                 title: Set(input.title),
                 wikitext: Set(input.wikitext),
                 comments: Set(input.comments),
+                author_note: Set(input.author_note),
+                is_suggestion: Set(input.is_suggestion),
+                expires_at: Set(expires_at),
                 ..Default::default()
             }
             .update(txn)
@@ -211,7 +231,10 @@ impl PageDraftService {
                 title: Set(input.title),
                 wikitext: Set(input.wikitext),
                 comments: Set(input.comments),
-                created_at: Set(now()),
+                author_note: Set(input.author_note),
+                is_suggestion: Set(input.is_suggestion),
+                expires_at: Set(expires_at),
+                created_at: Set(save_time),
                 updated_at: Set(None),
                 ..Default::default()
             }
@@ -219,6 +242,116 @@ impl PageDraftService {
             .await
             .or_raise(make_error),
         }
+    }
+
+    pub async fn list_for_user(
+        ctx: &ServiceContext<'_>,
+        ListUserPageDrafts {
+            site_id,
+            user_id,
+            include_expired,
+        }: ListUserPageDrafts,
+    ) -> Result<Vec<PageDraftDetail>> {
+        Self::require_actor(ctx, site_id, user_id)?;
+        let make_error =
+            || Error::new("failed to list user page drafts", ErrorType::Page);
+        let current_time = now();
+        let rows = PageDraft::find()
+            .filter(page_draft::Column::SiteId.eq(site_id))
+            .filter(page_draft::Column::UserId.eq(user_id))
+            .order_by_desc(page_draft::Column::UpdatedAt)
+            .order_by_desc(page_draft::Column::CreatedAt)
+            .all(ctx.transaction())
+            .await
+            .or_raise(make_error)?;
+
+        Ok(rows
+            .into_iter()
+            .filter_map(|draft| {
+                let expired = is_draft_expired(draft.expires_at, current_time);
+                if expired && !include_expired {
+                    return None;
+                }
+                Some(PageDraftDetail {
+                    page_draft_id: draft.page_draft_id,
+                    site_id: draft.site_id,
+                    page_id: draft.page_id,
+                    user_id: draft.user_id,
+                    slug: draft.slug,
+                    title: draft.title,
+                    author_note: draft.author_note,
+                    is_suggestion: draft.is_suggestion,
+                    created_at: draft.created_at,
+                    updated_at: draft.updated_at,
+                    expires_at: draft.expires_at,
+                    is_expired: expired,
+                })
+            })
+            .collect())
+    }
+
+    pub async fn discard(
+        ctx: &ServiceContext<'_>,
+        DiscardPageDraft {
+            identity,
+            confirm_discard,
+        }: DiscardPageDraft,
+    ) -> Result<bool> {
+        Self::require_actor(ctx, identity.site_id, identity.user_id)?;
+        let site = SiteService::get(ctx, Reference::Id(identity.site_id)).await?;
+        validate_draft_discard_policy(
+            site.draft_require_discard_confirm,
+            confirm_discard,
+        )?;
+        Self::remove(ctx, identity).await
+    }
+
+    pub async fn convert_to_pull_request(
+        ctx: &ServiceContext<'_>,
+        ConvertDraftToPullRequest {
+            identity,
+            title,
+            description,
+            discussion_thread_id,
+            remove_draft,
+        }: ConvertDraftToPullRequest,
+    ) -> Result<PagePullRequestDetail> {
+        Self::require_actor(ctx, identity.site_id, identity.user_id)?;
+        let page_id = identity.page_id.ok_or_else(|| {
+            Error::new(
+                "only drafts targeting an existing page can be converted into a proposed revision",
+                ErrorType::BadRequest,
+            )
+        })?;
+        let draft = Self::get(ctx, identity.clone())
+            .await?
+            .ok_or_else(|| Error::new("page draft not found", ErrorType::PageNotFound))?;
+
+        let pr = PagePullRequestService::create(
+            ctx,
+            CreatePagePullRequest {
+                site_id: identity.site_id,
+                page_id,
+                author_user_id: identity.user_id,
+                title,
+                description: if description.is_empty() {
+                    draft.author_note
+                } else {
+                    description
+                },
+                proposed_title: draft.title,
+                proposed_wikitext: draft.wikitext,
+                proposed_comments: draft.comments,
+                discussion_thread_id,
+            },
+        )
+        .await?;
+
+        if remove_draft {
+            let _ = Self::remove(ctx, identity).await?;
+        }
+
+        Ok(pr)
     }
 
     /// List visible drafts for a site. Only a live target with the same
@@ -530,4 +663,68 @@ impl PageDraftService {
 fn normalize_draft_slug(mut slug: String) -> String {
     normalize(&mut slug);
     slug
+}
+
+pub(crate) fn compute_draft_expiry(
+    saved_at: OffsetDateTime,
+    expiry_days: Option<i32>,
+) -> Option<OffsetDateTime> {
+    expiry_days
+        .filter(|days| *days > 0)
+        .map(|days| saved_at + Duration::days(i64::from(days)))
+}
+
+pub(crate) fn is_draft_expired(
+    expires_at: Option<OffsetDateTime>,
+    now_time: OffsetDateTime,
+) -> bool {
+    expires_at.is_some_and(|ts| ts <= now_time)
+}
+
+pub(crate) fn validate_draft_discard_policy(
+    require_confirm: bool,
+    confirm_discard: bool,
+) -> Result<()> {
+    if require_confirm && !confirm_discard {
+        bail!(Error::new(
+            "discarding a page draft requires explicit confirmation on this site",
+            ErrorType::PageDraftDiscardConfirmationRequired,
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compute_draft_expiry, is_draft_expired, validate_draft_discard_policy};
+    use crate::error::ErrorType;
+    use time::{Duration, OffsetDateTime};
+
+    #[test]
+    fn draft_expiry_calculation_and_expiration_check() {
+        let base = OffsetDateTime::UNIX_EPOCH;
+        assert_eq!(compute_draft_expiry(base, None), None);
+        assert_eq!(compute_draft_expiry(base, Some(0)), None);
+        assert_eq!(compute_draft_expiry(base, Some(-5)), None);
+
+        let expiry = compute_draft_expiry(base, Some(7)).expect("7-day expiry");
+        assert_eq!(expiry, base + Duration::days(7));
+        assert!(!is_draft_expired(Some(expiry), base + Duration::days(6)));
+        assert!(is_draft_expired(Some(expiry), base + Duration::days(7)));
+        assert!(!is_draft_expired(None, base + Duration::days(365)));
+    }
+
+    #[test]
+    fn draft_discard_confirmation_policy_enforces_guard() {
+        assert!(validate_draft_discard_policy(false, false).is_ok());
+        assert!(validate_draft_discard_policy(true, true).is_ok());
+        let err = validate_draft_discard_policy(true, false)
+            .expect_err("discard without confirm should fail");
+        assert!(crate::error::exn_any_error(&err, |e| {
+            matches!(
+                e.error_type,
+                ErrorType::PageDraftDiscardConfirmationRequired
+            )
+        }));
+    }
 }

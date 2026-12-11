@@ -554,6 +554,31 @@ async fn build_module(app_state: ServerState) -> Result<RpcModule<ServerState>> 
     register!("page_draft_get", page_draft_get);
     register!("page_draft_exists", page_draft_exists);
     register!("page_draft_remove", page_draft_remove);
+    register!("page_draft_list_user", page_draft_list_user);
+    register!("page_draft_discard", page_draft_discard);
+    register!(
+        "page_draft_convert_to_pull_request",
+        page_draft_convert_to_pull_request
+    );
+    register!("page_check_empty_policy", page_check_empty_policy);
+    register!("user_page_history", user_page_history);
+    register!("page_set_visibility_policy", page_set_visibility_policy);
+    register!("page_revision_blame", page_revision_blame);
+    register!("page_lock_set_allowed_roles", page_lock_set_allowed_roles);
+    register!("page_pull_request_create", page_pull_request_create);
+    register!("page_pull_request_get", page_pull_request_get);
+    register!("page_pull_request_list", page_pull_request_list);
+    register!("page_pull_request_merge", page_pull_request_merge);
+    register!("page_pull_request_reject", page_pull_request_reject);
+    register!("page_pull_request_close", page_pull_request_close);
+    register!("page_series_create", page_series_create);
+    register!("page_series_get", page_series_get);
+    register!("page_series_list", page_series_list);
+    register!("page_series_append_page", page_series_append_page);
+    register!("page_series_reorder", page_series_reorder);
+    register!("page_series_remove_page", page_series_remove_page);
+    register!("page_series_navigation", page_series_navigation);
+    register!("page_series_delete", page_series_delete);
     register!("site_tools_orphaned_pages", site_tools_orphaned_pages);
     register!("site_tools_wanted_pages", site_tools_wanted_pages);
     register!("site_tools_list_drafts", site_tools_list_drafts);

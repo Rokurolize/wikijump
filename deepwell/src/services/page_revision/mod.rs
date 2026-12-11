@@ -25,12 +25,14 @@ mod tasks;
 mod undo;
 
 pub use self::service::PageRevisionService;
+pub(crate) use self::service::build_revision_diff;
 pub use self::structs::{
     CountPageRevisions, CreateFirstPageRevision, CreateFirstPageRevisionOutput,
     CreatePageRevision, CreatePageRevisionBody, CreatePageRevisionOutput,
     CreateResurrectionPageRevision, CreateTombstonePageRevision, GetPageRevision,
-    GetPageRevisionByIdDetails, GetPageRevisionDetails, GetPageRevisionDiff,
-    GetPageRevisionRangeDetails, PageRevisionCoordinate, PageRevisionCountOutput,
+    GetPageRevisionBlame, GetPageRevisionByIdDetails, GetPageRevisionDetails,
+    GetPageRevisionDiff, GetPageRevisionRangeDetails, PageRevisionBlameLine,
+    PageRevisionBlameOutput, PageRevisionCoordinate, PageRevisionCountOutput,
     PageRevisionDiffLine, PageRevisionDiffLineKind, PageRevisionDiffOutput,
     PageRevisionModelFiltered, RerenderType, UpdatePageRevisionDetails,
 };

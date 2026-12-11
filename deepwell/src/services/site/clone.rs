@@ -300,6 +300,10 @@ impl SiteCloneService {
         site.hide_score_before_vote = Set(source.hide_score_before_vote);
         site.self_vote_blocked_values = Set(source.self_vote_blocked_values);
         site.editor_layout = Set(source.editor_layout);
+        site.deny_empty_pages = Set(source.deny_empty_pages);
+        site.drafts_enabled = Set(source.drafts_enabled);
+        site.draft_expiry_days = Set(source.draft_expiry_days);
+        site.draft_require_discard_confirm = Set(source.draft_require_discard_confirm);
         site.membership_password_hash = Set(source.membership_password_hash);
         site.membership_application_passcode =
             Set(source.membership_application_passcode);

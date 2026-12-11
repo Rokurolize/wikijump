@@ -63,7 +63,60 @@ impl PermissionService {
         user_id: Option<i64>,
         page: &crate::models::page::Model,
     ) -> Result<bool> {
-        Self::check_user_can_act_on_page(ctx, user_id, page, Action::View).await
+        if !Self::check_user_can_act_on_page(ctx, user_id, page, Action::View).await? {
+            return Ok(false);
+        }
+
+        use crate::types::PageVisibilityPolicy;
+        match page.visibility_policy {
+            PageVisibilityPolicy::Default | PageVisibilityPolicy::Unlisted => Ok(true),
+            PageVisibilityPolicy::MembersOnly
+            | PageVisibilityPolicy::AuthorOrStaff
+            | PageVisibilityPolicy::StaffOnly => {
+                let Some(uid) = user_id else {
+                    return Ok(false);
+                };
+                let can_bypass = Self::check_user_can_act_on_page(
+                    ctx,
+                    Some(uid),
+                    page,
+                    Action::BypassLock,
+                )
+                .await?;
+                if can_bypass {
+                    return Ok(true);
+                }
+                let is_member = crate::services::RelationService::site_member_exists(
+                    ctx,
+                    crate::services::relation::GetSiteMember {
+                        site_id: page.site_id,
+                        user_id: uid,
+                    },
+                )
+                .await?;
+                let is_author =
+                    if page.visibility_policy == PageVisibilityPolicy::AuthorOrStaff {
+                        crate::services::RelationService::get_page_attributions(
+                            ctx,
+                            crate::services::relation::GetPageAttributions {
+                                site_id: page.site_id,
+                                page: page.page_id.into(),
+                            },
+                        )
+                        .await?
+                        .iter()
+                        .any(|attr| attr.user_id == uid)
+                    } else {
+                        false
+                    };
+                Ok(evaluate_page_visibility(
+                    page.visibility_policy,
+                    is_member,
+                    is_author,
+                    can_bypass,
+                ))
+            }
+        }
     }
 
     pub async fn check_user_can_view_page_source(
@@ -1237,5 +1290,86 @@ impl PermissionService {
         }
 
         Ok(())
+    }
+}
+
+pub(crate) fn evaluate_page_visibility(
+    policy: crate::types::PageVisibilityPolicy,
+    is_member: bool,
+    is_author: bool,
+    can_bypass_lock: bool,
+) -> bool {
+    use crate::types::PageVisibilityPolicy;
+    match policy {
+        PageVisibilityPolicy::Default | PageVisibilityPolicy::Unlisted => true,
+        PageVisibilityPolicy::MembersOnly => is_member || can_bypass_lock,
+        PageVisibilityPolicy::AuthorOrStaff => {
+            (is_member && is_author) || can_bypass_lock
+        }
+        PageVisibilityPolicy::StaffOnly => can_bypass_lock,
+    }
+}
+
+#[cfg(test)]
+mod page_visibility_tests {
+    use super::evaluate_page_visibility;
+    use crate::types::PageVisibilityPolicy;
+
+    #[test]
+    fn visibility_policies_enforce_membership_author_and_staff_gates() {
+        assert!(evaluate_page_visibility(
+            PageVisibilityPolicy::Default,
+            false,
+            false,
+            false,
+        ));
+        assert!(evaluate_page_visibility(
+            PageVisibilityPolicy::Unlisted,
+            false,
+            false,
+            false,
+        ));
+        assert!(!evaluate_page_visibility(
+            PageVisibilityPolicy::MembersOnly,
+            false,
+            false,
+            false,
+        ));
+        assert!(evaluate_page_visibility(
+            PageVisibilityPolicy::MembersOnly,
+            true,
+            false,
+            false,
+        ));
+        assert!(!evaluate_page_visibility(
+            PageVisibilityPolicy::AuthorOrStaff,
+            true,
+            false,
+            false,
+        ));
+        assert!(evaluate_page_visibility(
+            PageVisibilityPolicy::AuthorOrStaff,
+            true,
+            true,
+            false,
+        ));
+        assert!(evaluate_page_visibility(
+            PageVisibilityPolicy::AuthorOrStaff,
+            false,
+            false,
+            true,
+        ));
+        assert!(!evaluate_page_visibility(
+            PageVisibilityPolicy::StaffOnly,
+            true,
+            true,
+            false,
+        ));
+        assert!(evaluate_page_visibility(
+            PageVisibilityPolicy::StaffOnly,
+            false,
+            false,
+            true,
+        ));
     }
 }

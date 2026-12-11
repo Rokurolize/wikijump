@@ -485,6 +485,10 @@ impl SettingsTransferService {
                 .editor_layout
                 .as_ref()
                 .and_then(crate::services::settings::EditorLayoutConfig::from_json),
+            deny_empty_pages: site.deny_empty_pages,
+            drafts_enabled: site.drafts_enabled,
+            draft_expiry_days: site.draft_expiry_days,
+            draft_require_discard_confirm: site.draft_require_discard_confirm,
         }
     }
 
@@ -534,6 +538,7 @@ impl SettingsTransferService {
                 per_page_discussion: category.per_page_discussion,
                 theme,
                 autonumber_enabled: category.autonumber_enabled,
+                pull_requests_enabled: category.pull_requests_enabled,
             });
         }
         Ok(exported)
@@ -2489,6 +2494,12 @@ ON CONFLICT (site_id, email) DO UPDATE SET
                 general.self_vote_blocked_values.clone(),
             ),
             editor_layout: Maybe::Set(general.editor_layout.clone()),
+            deny_empty_pages: Maybe::Set(general.deny_empty_pages),
+            drafts_enabled: Maybe::Set(general.drafts_enabled),
+            draft_expiry_days: Maybe::Set(general.draft_expiry_days),
+            draft_require_discard_confirm: Maybe::Set(
+                general.draft_require_discard_confirm,
+            ),
             ..Default::default()
         };
 
@@ -2612,6 +2623,7 @@ ON CONFLICT (site_id, email) DO UPDATE SET
                 theme,
                 autonumber_enabled: Maybe::Set(category_doc.autonumber_enabled),
                 is_theme_category: Maybe::Unset,
+                pull_requests_enabled: Maybe::Set(category_doc.pull_requests_enabled),
             };
 
             CategoryService::update(

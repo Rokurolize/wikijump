@@ -92,6 +92,10 @@ pub struct Model {
     pub hide_score_before_vote: bool,
     pub self_vote_blocked_values: Vec<i16>,
     pub editor_layout: Option<Json>,
+    pub deny_empty_pages: bool,
+    pub drafts_enabled: bool,
+    pub draft_expiry_days: Option<i32>,
+    pub draft_require_discard_confirm: bool,
     #[sea_orm(column_type = "Text", nullable)]
     #[serde(skip_serializing)]
     pub membership_password_hash: Option<String>,

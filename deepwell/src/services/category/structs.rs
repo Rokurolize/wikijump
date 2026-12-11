@@ -60,4 +60,5 @@ pub struct UpdateCategoryBody {
     pub theme: Maybe<ThemeSetting>,
     pub autonumber_enabled: Maybe<bool>,
     pub is_theme_category: Maybe<bool>,
+    pub pull_requests_enabled: Maybe<bool>,
 }
