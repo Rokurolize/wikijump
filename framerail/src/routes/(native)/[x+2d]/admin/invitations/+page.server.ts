@@ -1,8 +1,10 @@
 import { fail } from "@sveltejs/kit"
 
 import {
+  isInvalidSessionTokenError,
   isNotAuthenticatedError,
-  isPermissionDeniedError
+  isPermissionDeniedError,
+  isRateLimitedError
 } from "$lib/server/deepwell/public-error"
 import {
   membershipEmailInvitationCancel,
@@ -38,11 +40,14 @@ function formError<T extends Record<string, unknown>, S extends string>(
   section: S
 ) {
   const body = { section, ...fields }
-  if (isNotAuthenticatedError(error)) {
+  if (isNotAuthenticatedError(error) || isInvalidSessionTokenError(error)) {
     return fail(401, { ...body, errorMessage: "Authentication required" })
   }
   if (isPermissionDeniedError(error)) {
     return fail(403, { ...body, errorMessage: "Permission denied" })
+  }
+  if (isRateLimitedError(error)) {
+    return fail(429, { ...body, errorMessage: "Too many requests" })
   }
   return fail(400, { ...body, errorMessage: normalizeActionError(error).message })
 }
@@ -93,10 +98,10 @@ export const actions = {
   cancel: async ({ request, cookies, locals }) => {
     const fields = await request.formData()
     const rawId = fieldText(fields, "invitation_id")
-    const invitationId = Number(rawId)
+    const invitationId = /^\d+$/u.test(rawId) ? Number(rawId) : Number.NaN
     const { siteId, context } = requestSiteContext(request, cookies, locals)
 
-    if (!Number.isInteger(invitationId) || invitationId <= 0) {
+    if (!Number.isSafeInteger(invitationId) || invitationId <= 0) {
       return fail(400, {
         section: "cancel-error" as const,
         invitation_id: rawId,

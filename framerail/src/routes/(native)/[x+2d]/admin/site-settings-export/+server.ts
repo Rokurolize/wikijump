@@ -1,6 +1,8 @@
 import {
+  isInvalidSessionTokenError,
   isNotAuthenticatedError,
-  isPermissionDeniedError
+  isPermissionDeniedError,
+  isRateLimitedError
 } from "$lib/server/deepwell/public-error"
 import { siteSettingsExport } from "$lib/server/deepwell/site-settings-transfer"
 import { loadSiteInfo } from "$lib/server/load/site-info"
@@ -16,7 +18,7 @@ const exportFilename = (siteId: number, siteSlug: string) => {
   return `${slug || `site-${siteId}`}-settings.toml`
 }
 
-const refusal = (status: 401 | 403, message: string) =>
+const refusal = (status: 401 | 403 | 429, message: string) =>
   new Response(`${message}\n`, {
     status,
     headers: { "cache-control": "no-store" }
@@ -49,8 +51,11 @@ export const GET: RequestHandler = async ({ request, locals, getClientAddress, u
       }
     })
   } catch (error) {
-    if (isNotAuthenticatedError(error)) return refusal(401, "Authentication required")
+    if (isNotAuthenticatedError(error) || isInvalidSessionTokenError(error)) {
+      return refusal(401, "Authentication required")
+    }
     if (isPermissionDeniedError(error)) return refusal(403, "Permission denied")
+    if (isRateLimitedError(error)) return refusal(429, "Too many requests")
     throw error
   }
 }

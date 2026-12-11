@@ -1,12 +1,14 @@
 import {
   DEEPWELL_FILTER_VIOLATION,
   DEEPWELL_PERMISSION_DENIED,
+  isForumDisabledError,
   isInvalidAuthenticationError,
   isInvalidSessionTokenError,
   isNotAuthenticatedError,
   isPageEditLockConflictError,
   isPageEditLockMissingError,
   isPageHoldActiveError,
+  isRateLimitedError,
   isRoleRevisionConflictError,
   isUserContactTargetUnavailableError,
   isUserRevisionConflictError
@@ -118,17 +120,19 @@ export function failForActionError(
             ? 401
             : isUserContactTargetUnavailableError(error)
               ? 400
-              : details.code === DEEPWELL_PERMISSION_DENIED
+              : details.code === DEEPWELL_PERMISSION_DENIED || isForumDisabledError(error)
                 ? 403
-                : details.code === DEEPWELL_FILTER_VIOLATION
-                  ? 422
-                  : isPageEditLockConflictError(error) ||
-                      isPageEditLockMissingError(error) ||
-                      isPageHoldActiveError(error) ||
-                      isUserRevisionConflictError(error) ||
-                      isRoleRevisionConflictError(error)
-                    ? 409
-                    : fallbackStatus
+                : isRateLimitedError(error)
+                  ? 429
+                  : details.code === DEEPWELL_FILTER_VIOLATION
+                    ? 422
+                    : isPageEditLockConflictError(error) ||
+                        isPageEditLockMissingError(error) ||
+                        isPageHoldActiveError(error) ||
+                        isUserRevisionConflictError(error) ||
+                        isRoleRevisionConflictError(error)
+                      ? 409
+                      : fallbackStatus
   return fail(
     status,
     sanitizePayload({
