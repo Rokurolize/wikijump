@@ -92,7 +92,9 @@
               <tr>
                 <td><code>{prop.name}</code></td>
                 <td><code>{prop.type}</code></td>
-                <td><code>{prop.defaultValue ?? (prop.required ? "required" : "—")}</code></td>
+                <td>
+                  <code>{prop.defaultValue ?? (prop.required ? "required" : "—")}</code>
+                </td>
                 <td>
                   {#if isBooleanProp(prop)}
                     <input

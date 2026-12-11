@@ -25,9 +25,7 @@ export interface RybbitAnalyticsConfig {
 }
 
 export type SiteAnalyticsConfig =
-  | GoogleAnalyticsConfig
-  | UmamiAnalyticsConfig
-  | RybbitAnalyticsConfig
+  GoogleAnalyticsConfig | UmamiAnalyticsConfig | RybbitAnalyticsConfig
 
 export interface AnalyticsScriptDescriptor {
   provider: AnalyticsProviderKind
@@ -39,7 +37,6 @@ export interface AnalyticsScriptDescriptor {
   cookieless: boolean
 }
 
-const GA_MEASUREMENT_ID_RE = /^(?:G-[A-Z0-9]{4,20}|UA-\d{4,12}-\d{1,4})$/u
 const UMAMI_WEBSITE_ID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 const RYBBIT_SITE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/u
@@ -63,20 +60,9 @@ export function buildAnalyticsScriptDescriptor(
   if (!config.enabled) return null
 
   if (config.provider === "google_analytics") {
-    const id = config.measurementId.trim()
-    if (!GA_MEASUREMENT_ID_RE.test(id)) return null
-    return {
-      provider: "google_analytics",
-      src: `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(id)}`,
-      async: true,
-      defer: false,
-      attributes: {
-        "data-analytics-provider": "google_analytics",
-        "data-measurement-id": id
-      },
-      publicDashboardUrl: null,
-      cookieless: false
-    }
+    // Google Analytics beacons are intentionally disabled by policy in favor of
+    // privacy-preserving cookieless providers (Umami / Rybbit).
+    return null
   }
 
   if (config.provider === "umami") {

@@ -7,12 +7,15 @@ import type {
 
 const EXPORT_LET_RE =
   /export\s+let\s+([A-Za-z_$][\w$]*)(?:\s*:\s*([^=;\n]+))?(?:\s*=\s*([^;\n]+))?/gu
-const RUNE_PROPS_BLOCK_RE = /let\s*\{([\s\S]*?)\}\s*(?::\s*\{([\s\S]*?)\})?\s*=\s*\$props\(\)/u
+const RUNE_PROPS_BLOCK_RE =
+  /let\s*\{([\s\S]*?)\}\s*(?::\s*\{([\s\S]*?)\})?\s*=\s*\$props\(\)/u
 const RENDER_SNIPPET_RE = /\{@render\s+([A-Za-z_$][\w$]*)(?:\?\.)?\(/gu
 const LEGACY_SLOT_RE = /<slot(?:\s+name=["']([^"']+)["'])?/gu
 const DISPATCH_EVENT_RE = /dispatch\(\s*["']([^"']+)["']/gu
 
-function parsePropTypeMap(typeBlock: string | undefined): Map<string, { type: string; required: boolean }> {
+function parsePropTypeMap(
+  typeBlock: string | undefined
+): Map<string, { type: string; required: boolean }> {
   const map = new Map<string, { type: string; required: boolean }>()
   if (!typeBlock) return map
   for (const rawLine of typeBlock.split(/[;\n]/u)) {

@@ -33,5 +33,4 @@ export interface ShowcaseComponentResolved {
 }
 
 export type ShowcaseComponent =
-  | ShowcaseComponentResolved
-  | Promise<ShowcaseComponentResolved>
+  ShowcaseComponentResolved | Promise<ShowcaseComponentResolved>

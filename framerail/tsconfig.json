@@ -21,7 +21,9 @@
     "./src/**/*.svelte",
     "./tests/**/*.js",
     "./tests/**/*.ts",
-    "./tests/**/*.svelte"
+    "./tests/**/*.svelte",
+    "./.storybook/**/*.ts",
+    "./packages/**/*.ts"
   ]
   // Path aliases are handled by https://kit.svelte.dev/docs/configuration#alias
   //

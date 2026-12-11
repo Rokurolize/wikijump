@@ -17,8 +17,14 @@ test("Umami provider builds cookieless script descriptor with DNT and public das
   assert.equal(descriptor.provider, "umami")
   assert.equal(descriptor.cookieless, true)
   assert.equal(descriptor.defer, true)
-  assert.equal(descriptor.attributes["data-website-id"], "12345678-1234-1234-1234-123456789abc")
-  assert.equal(descriptor.attributes["data-domains"], "scp-wiki.wikidot.com,scp-jp.wikidot.com")
+  assert.equal(
+    descriptor.attributes["data-website-id"],
+    "12345678-1234-1234-1234-123456789abc"
+  )
+  assert.equal(
+    descriptor.attributes["data-domains"],
+    "scp-wiki.wikidot.com,scp-jp.wikidot.com"
+  )
   assert.equal(descriptor.attributes["data-do-not-track"], "true")
   assert.equal(
     descriptor.publicDashboardUrl,
@@ -63,6 +69,7 @@ test("Analytics providers reject disabled configs, non-HTTPS URLs, and invalid I
     buildAnalyticsScriptDescriptor({
       provider: "google_analytics",
       enabled: true,
+      // eslint-disable-next-line no-script-url -- negative test verifying javascript: URLs are rejected
       measurementId: "javascript:alert(1)"
     }),
     null

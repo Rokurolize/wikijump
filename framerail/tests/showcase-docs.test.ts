@@ -50,20 +50,17 @@ test("svelteDocsPlugin transforms ?docs imports for real Svelte components", asy
   assert.ok(load, "expected load hook on svelteDocsPlugin")
 
   const buttonPath = resolve(framerailRoot, "src/lib/component/Button.svelte")
-  const transformed = await load.call({} as never, `${buttonPath}?docs`)
+  const transformed = await load.call({} as never, `${buttonPath}?docs`, {} as never)
   assert.equal(typeof transformed, "string")
   assert.ok((transformed as string).includes("export const docs ="))
   assert.ok((transformed as string).includes('"name":"Button"'))
 
-  const ignored = await load.call({} as never, buttonPath)
+  const ignored = await load.call({} as never, buttonPath, {} as never)
   assert.equal(ignored, null)
 })
 
 test("Storybook config and component stories exist", async () => {
-  const mainSource = await readFile(
-    resolve(framerailRoot, ".storybook/main.ts"),
-    "utf8"
-  )
+  const mainSource = await readFile(resolve(framerailRoot, ".storybook/main.ts"), "utf8")
   assert.ok(mainSource.includes("@storybook/sveltekit"))
   const buttonStory = await readFile(
     resolve(framerailRoot, "src/lib/component/Button.stories.ts"),
