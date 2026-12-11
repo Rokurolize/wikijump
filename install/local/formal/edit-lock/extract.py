@@ -25,7 +25,7 @@ ANCHORS = [
     ("deepwell/src/services/page/service.rs",
      "fn raise_if_revision_insert_conflict(",
      "S4: an insert-time unique violation or deadlock on the revision key is mapped to the typed NotLatestRevisionId; the typed surface the lease save builds on"),
-    ("deepwell/src/error/error_type.rs",
+    ("deepwell/src/error/error_type/code.rs",
      "ErrorType::NotLatestRevisionId => 4303,",
      "the typed revision-conflict outcome exists, as error code 4303"),
     ("deepwell/src/services/page/service.rs",
