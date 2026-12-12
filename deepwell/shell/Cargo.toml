@@ -25,7 +25,7 @@ clap = "4"
 color-backtrace = "0.7"
 exn = "0.3"
 femme = "2"
-ftml = { git = "https://github.com/Rokurolize/ftml", rev = "7eb525206db1a480e1af32ac7ca8735d128cdf61", version = "1.42.1" }
+ftml = { git = "https://github.com/Rokurolize/ftml", rev = "9ed4e896d2fe1298774b768377309ebf5997b46f", version = "1.42.1" }
 futures = { version = "0.3", features = ["async-await"], default-features = false }
 hex = { version = "0.4", features = ["serde"] }
 hostname = "0.4"
@@ -48,7 +48,7 @@ tower = "0.5"
 wikidot-normalize = "0.12"
 
 [dev-dependencies]
-ftml = { git = "https://github.com/Rokurolize/ftml", rev = "7eb525206db1a480e1af32ac7ca8735d128cdf61", features = ["test-support"] }
+ftml = { git = "https://github.com/Rokurolize/ftml", rev = "9ed4e896d2fe1298774b768377309ebf5997b46f", features = ["test-support"] }
 cuid2 = "0.1"
 data-encoding = "2"
 maplit = "1"
