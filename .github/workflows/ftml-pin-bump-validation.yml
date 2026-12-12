@@ -6,6 +6,11 @@ name: FTML pin bump validation
 # This runs Deepwell Clippy on the wikijump side and FTML Clippy at the exact
 # pinned FTML revision. It is not a general per-PR check.
 
+env:
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_GHA_RW_MODE: READ_ONLY
+  CARGO_INCREMENTAL: "0"
+
 on:
   pull_request:
     paths:
@@ -98,9 +103,13 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libmagic-dev mold
 
-      - name: Cache the Cargo registry
+      - name: Start sccache
         if: steps.pin.outputs.changed == '1'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - name: Restore the Cargo registry cache
+        if: steps.pin.outputs.changed == '1'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -109,12 +118,27 @@ jobs:
           restore-keys: |
             cargo-registry-${{ runner.os }}-
 
+      - name: Restore Deepwell CI deps cache
+        if: steps.pin.outputs.changed == '1'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/ci/.fingerprint
+            target/ci/build
+            target/ci/deps
+          key: deepwell-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            deepwell-ci-deps-${{ runner.os }}-
+
       - name: Fetch Cargo dependencies
         if: steps.pin.outputs.changed == '1'
         run: cargo fetch --manifest-path deepwell/Cargo.toml --locked
 
       - name: FTML Clippy at pinned revision
         if: steps.pin.outputs.changed == '1'
+        env:
+          RUSTC_WRAPPER: sccache
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: |
           set -euo pipefail
           echo "Running FTML Clippy at pinned rev ${{ steps.pin.outputs.head_rev }}"
@@ -123,6 +147,9 @@ jobs:
 
       - name: Deepwell Clippy (release boundary)
         if: steps.pin.outputs.changed == '1'
+        env:
+          RUSTC_WRAPPER: sccache
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: |
           set -euo pipefail
           cargo fmt --manifest-path deepwell/Cargo.toml --all --check
