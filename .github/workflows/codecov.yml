@@ -1,5 +1,10 @@
 name: Codecov Coverage
 
+env:
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_GHA_RW_MODE: READ_ONLY
+  CARGO_INCREMENTAL: "0"
+
 on:
   push:
     branches:
@@ -56,11 +61,25 @@ jobs:
           test -n "$channel"
           rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview
           rustup default "$channel"
+      - name: Start sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: Restore the Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'wws/Cargo.lock', 'locales/validator/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell render coverage report
+        env:
+          RUSTC_WRAPPER: sccache
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: |
           cargo llvm-cov             --manifest-path deepwell/Cargo.toml             -p deepwell-core             --lib             --locked             --cobertura             --output-path deepwell/cobertura.xml             -- services::render::
       - name: Upload Deepwell coverage to Codecov
