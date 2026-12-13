@@ -149,7 +149,7 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
         sanitize_list_pages_title(&title)
     };
     let mut title_plain = title.clone();
-    if !runtime_title_is_delayed && !title_is_override {
+    if generated_slots.is_some() && !runtime_title_is_delayed && !title_is_override {
         ftml::preproc::typography::substitute_wikidot(&mut title_plain);
     }
     let title_linked = render_list_pages_linked_title(full_slug, &title, compat_text);
