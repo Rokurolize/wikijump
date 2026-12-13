@@ -11,7 +11,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-ftml = { git = "https://github.com/Rokurolize/ftml", rev = "91872636d2f327737f012b4c7f34de0e474c38de", version = "1.42.1" }
+ftml = { git = "https://github.com/Rokurolize/ftml", rev = "d9907693692b0460c9728c4463061f8cad204ed4", version = "1.42.1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
