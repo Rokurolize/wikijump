@@ -2073,8 +2073,9 @@ test("gate implementation failures latch enforcement closed", async () => {
   await assert.rejects(gate.acquire(), /simulated clock failure/u);
 });
 
-test("a persisted gate prevents a later capture process from granting before the prior interval", async () => {
+test("a persisted gate prevents a later capture process from granting before the prior interval", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-request-state-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const statePath = path.join(root, "campaign.state.json");
   const firstClock = createClock();
   const first = await createPersistentBrowserRequestGate({
@@ -2193,8 +2194,9 @@ test("only canonical Wikijump local origins can become local exemptions", () => 
   assert.throws(() => localBrowserCaptureOrigins("https://user@scp-wiki.wikijump.localhost/scp-173"), /without credentials/);
 });
 
-test("capture lock refuses a live owner regardless of state confirmation", async () => {
+test("capture lock refuses a live owner regardless of state confirmation", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-request-lock-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const lockPath = path.join(root, "campaign.lock");
   const ticks = new Map([[process.pid, "123"]]);
   const processStartTicks = async (pid) => ticks.get(pid) ?? null;
@@ -2218,8 +2220,9 @@ test("capture lock refuses a live owner regardless of state confirmation", async
   await first.release();
 });
 
-test("capture lock safely replaces a sealed stale owner", async () => {
+test("capture lock safely replaces a sealed stale owner", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-request-lock-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const lockPath = path.join(root, "campaign.lock");
   const processStartTicks = async (pid) => pid === process.pid ? "123" : null;
   await fs.writeFile(lockPath, `${JSON.stringify({
@@ -2237,8 +2240,9 @@ test("capture lock safely replaces a sealed stale owner", async () => {
   await assert.rejects(fs.lstat(lockPath), {code: "ENOENT"});
 });
 
-test("capture lock replaces an unsealed stale owner when durable state preserves the request floor", async () => {
+test("capture lock replaces an unsealed stale owner when durable state preserves the request floor", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-request-lock-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const lockPath = path.join(root, "campaign.lock");
   const statePath = `${lockPath}.state.json`;
   const processStartTicks = async (pid) => pid === process.pid ? "123" : null;
@@ -2271,8 +2275,9 @@ test("capture lock replaces an unsealed stale owner when durable state preserves
 
 test("capture lock refuses an unsealed stale owner when durable state is unavailable or malformed", async (t) => {
   for (const state of [null, "malformed\n"]) {
-    await t.test(state === null ? "missing state" : "malformed state", async () => {
+    await t.test(state === null ? "missing state" : "malformed state", async (t) => {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-request-lock-"));
+      t.after(() => fs.rm(root, {recursive: true, force: true}));
       const lockPath = path.join(root, "campaign.lock");
       const processStartTicks = async (pid) => pid === process.pid ? "123" : null;
       await fs.writeFile(lockPath, `${JSON.stringify({

@@ -109,8 +109,9 @@ test("buildEvidenceRecord emits fields accepted by the browser rendering validat
   assert.deepEqual(record.capture_errors, []);
 });
 
-test("writeEvidenceArtifacts keeps row artifacts under a safe fixture directory", async () => {
+test("writeEvidenceArtifacts keeps row artifacts under a safe fixture directory", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-evidence-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const artifacts = await writeEvidenceArtifacts({
     outputDir: root,
     row: {fixture_id: "EN:../alpha beta"},

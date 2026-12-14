@@ -21,8 +21,9 @@ function mockCaptureEnvironment(root, extra = {}) {
   };
 }
 
-test("capture CLI rejects an empty row selection before launching a browser", async () => {
+test("capture CLI rejects an empty row selection before launching a browser", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-empty-selection-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const inventoryPath = path.join(root, "inventory.json");
   await fs.writeFile(inventoryPath, JSON.stringify(inventory), "utf8");
 
@@ -44,8 +45,9 @@ test("capture CLI rejects an empty row selection before launching a browser", as
   );
 });
 
-test("capture CLI rejects shard manifests without a shard id", async () => {
+test("capture CLI rejects shard manifests without a shard id", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-missing-shard-id-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const inventoryPath = path.join(root, "inventory.json");
   const shardManifestPath = path.join(root, "shards.json");
   await fs.writeFile(inventoryPath, JSON.stringify(inventory), "utf8");
@@ -69,8 +71,9 @@ test("capture CLI rejects shard manifests without a shard id", async () => {
   );
 });
 
-test("capture CLI rejects public and credentialed local URLs before it can launch a browser", async () => {
+test("capture CLI rejects public and credentialed local URLs before it can launch a browser", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-local-origin-policy-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const inventoryPath = path.join(root, "inventory.json");
   const outputDir = path.join(root, "out");
   const invalidLocalUrls = [
@@ -104,9 +107,11 @@ test("capture CLI rejects public and credentialed local URLs before it can launc
   }
 });
 
-test("browser capture exits when Playwright cannot be loaded", async () => {
+test("browser capture exits when Playwright cannot be loaded", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-missing-playwright-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-output-"));
+  t.after(() => fs.rm(outputDir, {recursive: true, force: true}));
   const inventoryPath = path.join(root, "inventory.json");
   await fs.writeFile(inventoryPath, JSON.stringify(inventory), "utf8");
   await fs.writeFile(path.join(root, "package.json"), "{}", "utf8");
@@ -136,8 +141,9 @@ test("browser capture exits when Playwright cannot be loaded", async () => {
   );
 });
 
-test("capture CLI reuses one source and local context across all rows", async () => {
+test("capture CLI reuses one source and local context across all rows", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-row-contexts-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const browserRoot = path.join(root, "browser-root");
   const inventoryPath = path.join(root, "inventory.json");
   const outputDir = path.join(root, "out");
@@ -272,8 +278,9 @@ exports.chromium = {
   }
 });
 
-test("capture CLI records requested visible text scope", async () => {
+test("capture CLI records requested visible text scope", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-visible-scope-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const browserRoot = path.join(root, "browser-root");
   const inventoryPath = path.join(root, "inventory.json");
   const outputDir = path.join(root, "out");
@@ -354,8 +361,9 @@ exports.chromium = {
   assert.equal(record.local_visible_text, "main-1");
 });
 
-test("capture CLI keeps source evidence when local URL is missing", async () => {
+test("capture CLI keeps source evidence when local URL is missing", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wikijump-browser-partial-capture-"));
+  t.after(() => fs.rm(root, {recursive: true, force: true}));
   const browserRoot = path.join(root, "browser-root");
   const inventoryPath = path.join(root, "inventory.json");
   const outputDir = path.join(root, "out");
