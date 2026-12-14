@@ -53,6 +53,7 @@ const CURRENT_SITE_MAIN_ORIGIN = "https://wikijump-current-site-main.invalid"
 const WIKIDOT_INTERWIKI_STYLE_SOURCES = auditedExternalAssetOrigins("styles").join(" ")
 const WIKIDOT_INTERWIKI_FONT_SOURCES = auditedExternalAssetOrigins("fonts").join(" ")
 const WIKIDOT_INTERWIKI_FRAME_PATHNAME = "/-/wikidot-interwiki/interwikiFrame.html"
+const TRANSLATE_COMPARE_PATHNAME = "/translate/compare"
 
 const wikidotInterwikiFramePolicyFor = (
   deploymentEnvironment: "local" | "dev" | "prod"
@@ -186,6 +187,87 @@ export const materializeSiteCsp = (
   if (materialized) response.headers.set("content-security-policy", materialized)
 }
 
+export const isLoopbackOrigin = (origin: string | undefined): boolean => {
+  if (!origin) return false
+  try {
+    const { hostname } = new URL(origin)
+    return hostname === "localhost" || hostname.endsWith(".localhost")
+  } catch {
+    return false
+  }
+}
+
+const localCompareSiblingOriginSources = (
+  deploymentEnvironment: "local" | "dev" | "prod",
+  requestOrigin: string
+): string => {
+  const parsed = new URL(requestOrigin)
+  if (parsed.hostname === "localhost") {
+    return parsed.origin
+  }
+  const domains = platformDomains({ deploymentEnvironment })
+  const forms = new Set<string>()
+  forms.add(platformHttpsOrigin(`*.${domains.main}`, domains))
+  const portSuffix = parsed.port ? `:${parsed.port}` : ""
+  forms.add(`https://*.${domains.main}${portSuffix}`)
+  return [...forms].join(" ")
+}
+
+const rewriteCspDirective = (
+  policy: string,
+  directiveName: string,
+  transform: (tokens: string[]) => string[]
+): string => {
+  const directives = policy
+    .split(";")
+    .map((directive) => directive.trim())
+    .filter(Boolean)
+  const updated = directives.map((directive) => {
+    const tokens = directive.split(/\s+/u)
+    if (tokens[0] !== directiveName) return directive
+    return [directiveName, ...transform(tokens.slice(1))].join(" ")
+  })
+  return updated.join("; ")
+}
+
+const applyLocalCompareSecurityHeaders = (
+  response: Response,
+  pathname: string,
+  searchParams: URLSearchParams | undefined,
+  deploymentEnvironment: "local" | "dev" | "prod",
+  requestOrigin: string | undefined
+) => {
+  if (
+    deploymentEnvironment !== "local" ||
+    !requestOrigin ||
+    !isLoopbackOrigin(requestOrigin)
+  ) {
+    return
+  }
+  const siblingSources = localCompareSiblingOriginSources(
+    deploymentEnvironment,
+    requestOrigin
+  )
+  const policy = response.headers.get("content-security-policy")
+  if (pathname === TRANSLATE_COMPARE_PATHNAME && policy) {
+    const nextPolicy = rewriteCspDirective(policy, "frame-src", (tokens) => [
+      ...tokens,
+      ...siblingSources.split(/\s+/u)
+    ])
+    response.headers.set("content-security-policy", nextPolicy)
+  }
+  if (searchParams?.get("_wj_compare_pane") === "1") {
+    if (policy) {
+      const nextPolicy = rewriteCspDirective(policy, "frame-ancestors", () => [
+        "'self'",
+        ...siblingSources.split(/\s+/u)
+      ])
+      response.headers.set("content-security-policy", nextPolicy)
+    }
+    response.headers.delete("x-frame-options")
+  }
+}
+
 export const staticSecurityHeaderEntries = (
   deploymentEnvironment: "local" | "dev" | "prod" = parseDeploymentEnvironment()
 ) => {
@@ -203,7 +285,8 @@ export const applyStaticSecurityHeaders = (
   pathname: string,
   siteSlug: string | undefined = undefined,
   deploymentEnvironment: "local" | "dev" | "prod" = parseDeploymentEnvironment(),
-  requestOrigin: string | undefined = undefined
+  requestOrigin: string | undefined = undefined,
+  searchParams: URLSearchParams | undefined = undefined
 ) => {
   for (const [header, value] of staticSecurityHeaderEntries(deploymentEnvironment)) {
     response.headers.set(header, value)
@@ -220,6 +303,13 @@ export const applyStaticSecurityHeaders = (
     response.headers.set("x-frame-options", "SAMEORIGIN")
   }
   materializeSiteCsp(response, siteSlug, deploymentEnvironment, requestOrigin)
+  applyLocalCompareSecurityHeaders(
+    response,
+    pathname,
+    searchParams,
+    deploymentEnvironment,
+    requestOrigin
+  )
 }
 
 export const applyStaticSecurityHeadersToNodeResponse = (
