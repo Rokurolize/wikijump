@@ -131,7 +131,7 @@ jobs:
             cargo-registry-v2-${{ runner.os }}-
 
       - name: Fetch Cargo dependencies
-        run: cargo fetch --manifest-path ftml-pinned/Cargo.toml --locked
+        run: cargo fetch --manifest-path ftml-pinned/Cargo.toml
 
       - name: FTML Clippy at pinned revision
         env:
