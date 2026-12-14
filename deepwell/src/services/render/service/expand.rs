@@ -33,15 +33,14 @@ use super::{
     ServiceContext, SettingsService, SharedExpandedIncludeCache, SiteService, StageGuard,
     UnifiedConditionalContext, UrlArguments, WikidotCompatLinkTitleMap,
     WikidotWikipediaLink, WikitextSettings, collect_external_component_targets,
-    corpus_include_expansion_limit, corpus_replay_syntax_features,
-    drop_cross_closed_mox_collapsible, elapsed_micros,
-    exhibit_cross_closed_code_div_openers, expand_collapse_all_buttons,
-    expand_figure_blocks, expand_page_index_modules, expand_plaintext_date_blocks,
-    expand_url_data_tokens, expand_wikidot_iframe_syntax, expand_wikitext_components,
-    extract_css_modules_with_runtime_insertions, extract_image_caption_attributes, ftml,
-    has_wikidot_iframe_syntax, inspect_unified_if_dependencies,
-    neutralize_authored_markers, normalize_empty_date_blocks,
-    normalize_wikitext_syntax_compat, protect_authored_runtime_marker_literals,
+    corpus_include_expansion_limit, corpus_replay_syntax_features, elapsed_micros,
+    expand_collapse_all_buttons, expand_figure_blocks, expand_page_index_modules,
+    expand_plaintext_date_blocks, expand_url_data_tokens, expand_wikidot_iframe_syntax,
+    expand_wikitext_components, extract_css_modules_with_runtime_insertions,
+    extract_image_caption_attributes, ftml, has_wikidot_iframe_syntax,
+    inspect_unified_if_dependencies, neutralize_authored_markers,
+    normalize_empty_date_blocks, normalize_wikitext_syntax_compat,
+    protect_authored_runtime_marker_literals,
     protect_css_modules_before_first_list_pages,
     protect_generated_parser_function_comment_gates, remove_enclosed_iftags_markers,
     remove_unresolved_include_comment_branches, replace_recursive_list_pages_with_error,
@@ -1024,17 +1023,6 @@ impl RenderService {
             &mut expanded.wikitext,
             &mut wikidot_compat_text,
         );
-
-        exhibit_cross_closed_code_div_openers(
-            &mut expanded.wikitext,
-            &mut wikidot_compat_text,
-        );
-
-        // OC-WAVE1-FIX-5: emulate live Wikidot's DUPCOLL-MOX cross-closed div
-        // desync. Gated on the exact exhibiting mox-3line block + a later
-        // credit:start scope; standalone mox, swapped order, g1's bare closer,
-        // and unrelated themes are untouched.
-        drop_cross_closed_mox_collapsible(&mut expanded.wikitext);
 
         OuterPreparedRenderWikitext {
             wikitext: expanded.wikitext,
