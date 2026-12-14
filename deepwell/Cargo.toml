@@ -273,6 +273,7 @@ opt-level = 0
 # dependencies without optimisation, which is much cheaper to compile.
 [profile.ci]
 inherits = "dev"
+debug = 0
 
 [profile.ci.package."*"]
 opt-level = 0
@@ -281,6 +282,24 @@ opt-level = 0
 opt-level = 0
 
 [profile.ci.package.deepwell-core]
+opt-level = 0
+
+[profile.ci.package.ftml]
+opt-level = 0
+
+[profile.ci.package.argon2]
+opt-level = 0
+
+[profile.ci.package.blake2]
+opt-level = 0
+
+[profile.ci.package.sha2]
+opt-level = 0
+
+[profile.ci.package.regex]
+opt-level = 0
+
+[profile.ci.package.regex-automata]
 opt-level = 0
 
 [profile.debugging]
