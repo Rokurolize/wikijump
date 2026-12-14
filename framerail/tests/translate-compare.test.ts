@@ -112,6 +112,7 @@ test("relaxes framing headers only on local loopback compare routes and panes", 
     /frame-src 'self' https:\/\/\*\.wikijump\.localhost/u
   )
   assert.equal(compareResp.headers.get("x-frame-options"), "DENY")
+  assert.equal(compareResp.headers.get("cross-origin-embedder-policy"), null)
 
   const paneResp = new Response("ok", {
     headers: {
@@ -132,6 +133,7 @@ test("relaxes framing headers only on local loopback compare routes and panes", 
     /frame-ancestors 'self' https:\/\/\*\.wikijump\.localhost/u
   )
   assert.equal(paneResp.headers.get("x-frame-options"), null)
+  assert.equal(paneResp.headers.get("cross-origin-resource-policy"), "cross-origin")
 
   const prodPaneResp = new Response("ok", {
     headers: {
@@ -152,4 +154,5 @@ test("relaxes framing headers only on local loopback compare routes and panes", 
     /frame-ancestors 'none'/u
   )
   assert.equal(prodPaneResp.headers.get("x-frame-options"), "DENY")
+  assert.equal(prodPaneResp.headers.get("cross-origin-resource-policy"), null)
 })

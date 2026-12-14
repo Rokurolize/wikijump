@@ -256,6 +256,9 @@ const applyLocalCompareSecurityHeaders = (
     ])
     response.headers.set("content-security-policy", nextPolicy)
   }
+  if (pathname === TRANSLATE_COMPARE_PATHNAME) {
+    response.headers.delete("cross-origin-embedder-policy")
+  }
   if (searchParams?.get("_wj_compare_pane") === "1") {
     if (policy) {
       const nextPolicy = rewriteCspDirective(policy, "frame-ancestors", () => [
@@ -265,6 +268,7 @@ const applyLocalCompareSecurityHeaders = (
       response.headers.set("content-security-policy", nextPolicy)
     }
     response.headers.delete("x-frame-options")
+    response.headers.set("cross-origin-resource-policy", "cross-origin")
   }
 }
 
