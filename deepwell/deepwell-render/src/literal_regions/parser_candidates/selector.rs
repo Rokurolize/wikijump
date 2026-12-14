@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::services::render::literal_regions) enum ParserDomain {
+pub(in crate::literal_regions) enum ParserDomain {
     Ftml,
     CompatPreFtml,
 }
@@ -30,38 +30,37 @@ impl ParserDomain {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(in crate::services::render::literal_regions) struct DelimiterIdentity {
-    pub(in crate::services::render::literal_regions) namespace: u16,
-    pub(in crate::services::render::literal_regions) start: usize,
+pub(in crate::literal_regions) struct DelimiterIdentity {
+    pub(in crate::literal_regions) namespace: u16,
+    pub(in crate::literal_regions) start: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::services::render::literal_regions) struct ExactEffect {
-    pub(in crate::services::render::literal_regions) claim: Range<usize>,
-    pub(in crate::services::render::literal_regions) domain: ParserDomain,
-    pub(in crate::services::render::literal_regions) own_emit: Option<LeafId>,
-    pub(in crate::services::render::literal_regions) child_emit: EmitSetId,
+pub(in crate::literal_regions) struct ExactEffect {
+    pub(in crate::literal_regions) claim: Range<usize>,
+    pub(in crate::literal_regions) domain: ParserDomain,
+    pub(in crate::literal_regions) own_emit: Option<LeafId>,
+    pub(in crate::literal_regions) child_emit: EmitSetId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::services::render::literal_regions) enum CandidateEffect {
+pub(in crate::literal_regions) enum CandidateEffect {
     Exact(ExactEffect),
     RecoveryBarrier { hard_sync: usize },
     PolicyEmit(EmitSetId),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::services::render::literal_regions) struct ParserCandidate {
-    pub(in crate::services::render::literal_regions) start: usize,
-    pub(in crate::services::render::literal_regions) precedence: u16,
-    pub(in crate::services::render::literal_regions) opener: Option<DelimiterIdentity>,
-    pub(in crate::services::render::literal_regions) terminator:
-        Option<DelimiterIdentity>,
-    pub(in crate::services::render::literal_regions) effect: CandidateEffect,
+pub(in crate::literal_regions) struct ParserCandidate {
+    pub(in crate::literal_regions) start: usize,
+    pub(in crate::literal_regions) precedence: u16,
+    pub(in crate::literal_regions) opener: Option<DelimiterIdentity>,
+    pub(in crate::literal_regions) terminator: Option<DelimiterIdentity>,
+    pub(in crate::literal_regions) effect: CandidateEffect,
 }
 
 impl ParserCandidate {
-    pub(in crate::services::render::literal_regions) fn exact(
+    pub(in crate::literal_regions) fn exact(
         precedence: u16,
         opener: Option<DelimiterIdentity>,
         terminator: Option<DelimiterIdentity>,
@@ -77,7 +76,7 @@ impl ParserCandidate {
         }
     }
 
-    pub(in crate::services::render::literal_regions) fn policy(
+    pub(in crate::literal_regions) fn policy(
         start: usize,
         precedence: u16,
         emit: EmitSetId,
@@ -91,7 +90,7 @@ impl ParserCandidate {
         }
     }
 
-    pub(in crate::services::render::literal_regions) fn recovery_barrier(
+    pub(in crate::literal_regions) fn recovery_barrier(
         start: usize,
         precedence: u16,
         hard_sync: usize,
@@ -123,14 +122,13 @@ struct PhaseSelection {
 }
 
 #[derive(Debug, Default, Eq, PartialEq)]
-pub(in crate::services::render::literal_regions) struct CandidateSelection {
-    pub(in crate::services::render::literal_regions) ranges: Vec<Range<usize>>,
-    pub(in crate::services::render::literal_regions) final_claims: Vec<Range<usize>>,
-    pub(in crate::services::render::literal_regions) selected_openers:
-        HashSet<DelimiterIdentity>,
+pub(in crate::literal_regions) struct CandidateSelection {
+    pub(in crate::literal_regions) ranges: Vec<Range<usize>>,
+    pub(in crate::literal_regions) final_claims: Vec<Range<usize>>,
+    pub(in crate::literal_regions) selected_openers: HashSet<DelimiterIdentity>,
 }
 
-pub(in crate::services::render::literal_regions) fn select_two_phase_candidates(
+pub(in crate::literal_regions) fn select_two_phase_candidates(
     arena: &EmitSetArena,
     original_streams: &[Vec<ParserCandidate>],
     compat_streams: &[Vec<ParserCandidate>],

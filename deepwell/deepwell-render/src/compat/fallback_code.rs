@@ -19,14 +19,14 @@ const MAX_CODE_LANGUAGE_BYTES: usize = 64;
 const MAX_CODE_NAME_BYTES: usize = 255;
 
 #[derive(Debug)]
-pub(in crate::services::render) struct WikidotCompatibilityFallbackOutput {
-    pub(in crate::services::render) body: String,
-    pub(in crate::services::render) html_block_texts: Vec<String>,
-    pub(in crate::services::render) code_blocks: Vec<CodeBlock<'static>>,
+pub struct WikidotCompatibilityFallbackOutput {
+    pub body: String,
+    pub html_block_texts: Vec<String>,
+    pub code_blocks: Vec<CodeBlock<'static>>,
 }
 
 impl WikidotCompatibilityFallbackOutput {
-    pub(in crate::services::render) fn body(body: String) -> Self {
+    pub fn body(body: String) -> Self {
         Self {
             body,
             html_block_texts: Vec::new(),
@@ -35,25 +35,25 @@ impl WikidotCompatibilityFallbackOutput {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub(in crate::services::render) struct WikidotHtmlBlockEmission<'a> {
+#[derive(Clone, Copy, Default, Debug)]
+pub struct WikidotHtmlBlockEmission<'a> {
     pub owner_page_slug: Option<&'a str>,
     pub root_page_slug: Option<&'a str>,
     pub page_language: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::services::render) struct CompatCodeBlock {
-    pub(in crate::services::render) start_line: usize,
-    pub(in crate::services::render) end_line: usize,
-    pub(in crate::services::render) language: Option<String>,
-    pub(in crate::services::render) name: Option<String>,
-    pub(in crate::services::render) contents: String,
-    pub(in crate::services::render) comment_wrapped: bool,
+pub struct CompatCodeBlock {
+    pub start_line: usize,
+    pub end_line: usize,
+    pub language: Option<String>,
+    pub name: Option<String>,
+    pub contents: String,
+    pub comment_wrapped: bool,
 }
 
 impl CompatCodeBlock {
-    pub(in crate::services::render) fn into_ftml(self) -> CodeBlock<'static> {
+    pub fn into_ftml(self) -> CodeBlock<'static> {
         CodeBlock {
             contents: Cow::Owned(self.contents),
             language: self.language.map(Cow::Owned),
@@ -63,7 +63,7 @@ impl CompatCodeBlock {
     }
 }
 
-pub(in crate::services::render) fn scan_compat_code_blocks(
+pub fn scan_compat_code_blocks(
     wikitext: &str,
 ) -> Result<Vec<CompatCodeBlock>, CompatCodeScanError> {
     let mut blocks = Vec::new();
@@ -105,10 +105,7 @@ pub(in crate::services::render) fn scan_compat_code_blocks(
     Ok(blocks)
 }
 
-pub(in crate::services::render) fn mark_comment_wrapped_code_blocks(
-    wikitext: &str,
-    blocks: &mut [CompatCodeBlock],
-) {
+pub fn mark_comment_wrapped_code_blocks(wikitext: &str, blocks: &mut [CompatCodeBlock]) {
     if blocks.is_empty() {
         return;
     }
@@ -151,7 +148,7 @@ pub(in crate::services::render) fn mark_comment_wrapped_code_blocks(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::services::render) struct CompatCodeScanError;
+pub struct CompatCodeScanError;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CodeMarker {

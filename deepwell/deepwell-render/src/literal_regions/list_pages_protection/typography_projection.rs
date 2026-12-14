@@ -13,7 +13,7 @@
 use regex::Regex;
 use std::{ops::Range, sync::LazyLock};
 
-use crate::services::render::literal_regions::token_boundaries::TextTokenIndex;
+use crate::literal_regions::token_boundaries::TextTokenIndex;
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -100,8 +100,7 @@ fn projected_str(source: &[u8]) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::render::list_pages::scanner::find_list_pages_module_matches;
-    use crate::services::render::literal_regions::token_boundaries::TextTokenCursor;
+    use crate::literal_regions::token_boundaries::TextTokenCursor;
 
     fn inert_projection(source: &str) -> String {
         let mut projected = source.as_bytes().to_vec();
@@ -165,9 +164,6 @@ mod tests {
             ftml_typography(comment_repro),
             r#"[‘--x’ [[module ListPages name="live"]]X[[/module]] --]"#,
         );
-        let modules = find_list_pages_module_matches(comment_repro);
-        assert_eq!(modules.len(), 1);
-        assert_eq!(modules[0].head, r#"name="live""#);
 
         for source in [
             "[`--x'", "[...--", "@...@", "@. . .<", ">. . .@", "[...[", "]...]", "[...$",
@@ -246,38 +242,6 @@ mod tests {
                 token_owns(&actual, delimiter),
                 projected_owned,
                 "FTML {source:?} became {actual:?}",
-            );
-        }
-    }
-
-    #[test]
-    fn projected_ellipsis_ownership_controls_raw_literal_visibility() {
-        for source in [
-            r#"a@b...@@ [[module ListPages name="hidden"]]x[[/module]] @@"#,
-            r#"a@b...@< [[module ListPages name="hidden"]]x[[/module]] >@"#,
-            r#"a@b.c. . .@@ [[module ListPages name="visible"]]x[[/module]] @@"#,
-            r#"a@b.c. . .@< [[module ListPages name="visible"]]x[[/module]] >@"#,
-        ] {
-            assert!(
-                find_list_pages_module_matches(source).is_empty(),
-                "{source:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn projected_quote_replacements_hide_only_directly_surviving_candidates() {
-        for source in [
-            r#"[[span title='before `x' [[module ListPages name="hidden"]]x[[/module]] after']]"#,
-            r#"[[span title='before ``x\'' [[module ListPages name="hidden"]]x[[/module]] after']]"#,
-            r#"[[span title='before ,,x\'' [[module ListPages name="hidden"]]x[[/module]] after']]"#,
-            r#"[[span `x' [[module ListPages name="visible"]]x[[/module]] after']]"#,
-            r#"[[span ``x\'' [[module ListPages name="visible"]]x[[/module]] after']]"#,
-            r#"[[span ,,x\'' [[module ListPages name="visible"]]x[[/module]] after']]"#,
-        ] {
-            assert!(
-                find_list_pages_module_matches(source).is_empty(),
-                "{source:?}"
             );
         }
     }

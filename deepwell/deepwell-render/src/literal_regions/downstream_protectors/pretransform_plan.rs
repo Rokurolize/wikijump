@@ -15,7 +15,7 @@ use std::ops::Range;
 const STAGE_COUNT: usize = 9;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::services::render) enum DownstreamPretransformStage {
+pub enum DownstreamPretransformStage {
     RuntimeModuleHead,
     InlineEscapedNbsp,
     InlineBoldOuterColor,
@@ -28,7 +28,7 @@ pub(in crate::services::render) enum DownstreamPretransformStage {
 }
 
 impl DownstreamPretransformStage {
-    pub(in crate::services::render) const PIPELINE_ORDER: [Self; STAGE_COUNT] = [
+    pub const PIPELINE_ORDER: [Self; STAGE_COUNT] = [
         Self::RuntimeModuleHead,
         Self::InlineEscapedNbsp,
         Self::InlineBoldOuterColor,
@@ -76,7 +76,7 @@ pub(super) enum DownstreamPretransformEffect {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(in crate::services::render) struct DownstreamProtectorPretransformPlan {
+pub struct DownstreamProtectorPretransformPlan {
     ranges: [Vec<Range<usize>>; STAGE_COUNT],
 }
 
@@ -87,7 +87,7 @@ pub(super) struct DownstreamPretransformBatch<'a> {
 }
 
 impl DownstreamProtectorPretransformPlan {
-    pub(in crate::services::render) fn push_exact_range(
+    pub fn push_exact_range(
         &mut self,
         stage: DownstreamPretransformStage,
         range: Range<usize>,
@@ -103,7 +103,7 @@ impl DownstreamProtectorPretransformPlan {
         ranges.push(range);
     }
 
-    pub(in crate::services::render) fn extend_exact_ranges(
+    pub fn extend_exact_ranges(
         &mut self,
         stage: DownstreamPretransformStage,
         ranges: impl IntoIterator<Item = Range<usize>>,
@@ -113,10 +113,7 @@ impl DownstreamProtectorPretransformPlan {
         }
     }
 
-    pub(in crate::services::render) fn ranges(
-        &self,
-        stage: DownstreamPretransformStage,
-    ) -> &[Range<usize>] {
+    pub fn ranges(&self, stage: DownstreamPretransformStage) -> &[Range<usize>] {
         &self.ranges[stage.index()]
     }
 

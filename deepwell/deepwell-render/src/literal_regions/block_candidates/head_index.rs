@@ -28,7 +28,7 @@ const WIKIDOT_RIGHT_BLOCK: u8 = 1 << 1;
 const QUOTE_TOKEN: u8 = 1 << 0;
 const ARGUMENT_CLOSE_QUOTE: u8 = 1 << 1;
 
-pub(in crate::services::render::literal_regions) struct HeadContext {
+pub(in crate::literal_regions) struct HeadContext {
     pub(super) next_generic_right_block: Vec<u32>,
     pub(super) next_wikidot_right_block: Vec<u32>,
     pub(super) map_head_end: Vec<u32>,
@@ -36,12 +36,12 @@ pub(in crate::services::render::literal_regions) struct HeadContext {
 }
 
 impl HeadContext {
-    pub(in crate::services::render::literal_regions) fn new(source: &str) -> Self {
+    pub(in crate::literal_regions) fn new(source: &str) -> Self {
         let text_tokens = TextTokenIndex::new(source);
         Self::new_with_text_tokens(source, &text_tokens)
     }
 
-    pub(in crate::services::render::literal_regions) fn new_with_text_tokens(
+    pub(in crate::literal_regions) fn new_with_text_tokens(
         source: &str,
         text_tokens: &TextTokenIndex,
     ) -> Self {
@@ -134,10 +134,7 @@ impl HeadContext {
         }
     }
 
-    pub(in crate::services::render::literal_regions) fn map_end(
-        &self,
-        start: usize,
-    ) -> Option<usize> {
+    pub(in crate::literal_regions) fn map_end(&self, start: usize) -> Option<usize> {
         self.map_head_end
             .get(start)
             .copied()

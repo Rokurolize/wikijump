@@ -27,9 +27,7 @@ use super::merge_sorted_ranges;
 use super::wikidot::{PhysicalLines, physical_line_body, quote_depth_and_body};
 use std::ops::Range;
 
-pub(in crate::services::render) fn project_list_pages_typography_in_place(
-    source: &mut [u8],
-) -> bool {
+pub fn project_list_pages_typography_in_place(source: &mut [u8]) -> bool {
     project_typography_in_place(source)
 }
 
@@ -101,9 +99,7 @@ pub(super) fn collect_list_pages_downstream_css_ranges(
     collect_downstream_css_module_ranges(source)
 }
 
-pub(in crate::services::render) fn collect_list_pages_css_yield_openers(
-    source: &str,
-) -> Vec<Range<usize>> {
+pub fn collect_list_pages_css_yield_openers(source: &str) -> Vec<Range<usize>> {
     collect_wikidot_unclosed_css_yield_openers(source)
 }
 
@@ -123,19 +119,21 @@ fn collect_projected_literal_ranges(
     )
 }
 
-pub(in crate::services::render) struct ListPagesSourceProjection {
+#[derive(Debug)]
+pub struct ListPagesSourceProjection {
     source: String,
     original_offsets: Vec<usize>,
 }
 
-pub(in crate::services::render) struct ListPagesOriginalRangeCursor<'a> {
+#[derive(Debug)]
+pub struct ListPagesOriginalRangeCursor<'a> {
     projection: &'a ListPagesSourceProjection,
     projected_cursor: usize,
     advances: usize,
 }
 
 impl ListPagesSourceProjection {
-    pub(in crate::services::render) fn new(source: &str) -> Option<Self> {
+    pub fn new(source: &str) -> Option<Self> {
         let bytes = source.as_bytes();
         let mut prepared = Vec::with_capacity(bytes.len());
         let mut prepared_offsets = Vec::with_capacity(bytes.len());
@@ -235,15 +233,11 @@ impl ListPagesSourceProjection {
         })
     }
 
-    pub(in crate::services::render) fn source(&self) -> &str {
+    pub fn source(&self) -> &str {
         &self.source
     }
 
-    pub(in crate::services::render) fn map_range(
-        &self,
-        range: Range<usize>,
-        _original_len: usize,
-    ) -> Range<usize> {
+    pub fn map_range(&self, range: Range<usize>, _original_len: usize) -> Range<usize> {
         debug_assert!(range.start < range.end);
         debug_assert!(range.end <= self.source.len());
         let start = self.original_offsets[range.start];
@@ -251,9 +245,7 @@ impl ListPagesSourceProjection {
         start..end
     }
 
-    pub(in crate::services::render) fn original_range_cursor(
-        &self,
-    ) -> ListPagesOriginalRangeCursor<'_> {
+    pub fn original_range_cursor(&self) -> ListPagesOriginalRangeCursor<'_> {
         ListPagesOriginalRangeCursor {
             projection: self,
             projected_cursor: 0,
@@ -261,10 +253,7 @@ impl ListPagesSourceProjection {
         }
     }
 
-    pub(in crate::services::render) fn changed_quote_original_ranges(
-        &self,
-        original: &str,
-    ) -> Vec<Range<usize>> {
+    pub fn changed_quote_original_ranges(&self, original: &str) -> Vec<Range<usize>> {
         let (_, quote_ranges) = collect_list_pages_quote_ranges(&self.source);
         let mut unchanged_ranges = self.original_range_cursor();
         quote_ranges
@@ -284,7 +273,7 @@ impl ListPagesSourceProjection {
             .collect()
     }
 
-    pub(in crate::services::render) fn map_literal_range(
+    pub fn map_literal_range(
         &self,
         range: Range<usize>,
         original_len: usize,
@@ -297,7 +286,7 @@ impl ListPagesSourceProjection {
         mapped
     }
 
-    pub(in crate::services::render) fn map_ranges(
+    pub fn map_ranges(
         &self,
         ranges: Vec<Range<usize>>,
         original_len: usize,
@@ -339,7 +328,7 @@ fn restore_documented_list_pages_placeholder_ellipsis(
 }
 
 impl ListPagesOriginalRangeCursor<'_> {
-    pub(in crate::services::render) fn advance_to_range_and_check_unchanged(
+    pub fn advance_to_range_and_check_unchanged(
         &mut self,
         original: &str,
         range: Range<usize>,
@@ -372,7 +361,7 @@ impl ListPagesOriginalRangeCursor<'_> {
                 == original[range]
     }
 
-    pub(in crate::services::render) fn advances(&self) -> usize {
+    pub fn advances(&self) -> usize {
         self.advances
     }
 }

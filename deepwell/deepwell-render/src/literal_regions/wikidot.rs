@@ -17,9 +17,7 @@ use super::token_boundaries::{
     find_token_unowned_delimiter, right_bracket_token, scan_wikidot_tag,
     wikidot_trimmed_name,
 };
-pub(in crate::services::render) use super::token_boundaries::{
-    double_quote_ends_wikidot_argument, quote_is_escaped,
-};
+pub use super::token_boundaries::{double_quote_ends_wikidot_argument, quote_is_escaped};
 
 pub(super) struct PhysicalLines<'a> {
     source: &'a str,

@@ -82,7 +82,7 @@ pub mod lint;
 mod list_pages;
 mod list_revisions;
 mod list_threads;
-mod literal_regions;
+pub(crate) use deepwell_render::literal_regions;
 mod mail_form_module;
 pub use deepwell_render::markdown_renderer;
 mod membership_actions;
@@ -474,4 +474,49 @@ impl RenderReplayRuntimeAction {
 
 pub fn run_render_replay_worker_action() -> i32 {
     run_worker_action()
+}
+
+#[cfg(test)]
+mod literal_regions_scanner_tests {
+    use super::list_pages::scanner::find_list_pages_module_matches;
+
+    #[test]
+    fn projected_comment_list_pages_module_remains_visible() {
+        let comment_repro = r#"[`--x' [[module ListPages name="live"]]X[[/module]] --]"#;
+        let modules = find_list_pages_module_matches(comment_repro);
+        assert_eq!(modules.len(), 1);
+        assert_eq!(modules[0].head, r#"name="live""#);
+    }
+
+    #[test]
+    fn projected_ellipsis_ownership_controls_raw_literal_visibility() {
+        for source in [
+            r#"a@b...@@ [[module ListPages name="hidden"]]x[[/module]] @@"#,
+            r#"a@b...@< [[module ListPages name="hidden"]]x[[/module]] >@"#,
+            r#"a@b.c. . .@@ [[module ListPages name="visible"]]x[[/module]] @@"#,
+            r#"a@b.c. . .@< [[module ListPages name="visible"]]x[[/module]] >@"#,
+        ] {
+            assert!(
+                find_list_pages_module_matches(source).is_empty(),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn projected_quote_replacements_hide_only_directly_surviving_candidates() {
+        for source in [
+            r#"[[span title='before `x' [[module ListPages name="hidden"]]x[[/module]] after']]"#,
+            r#"[[span title='before ``x\'' [[module ListPages name="hidden"]]x[[/module]] after']]"#,
+            r#"[[span title='before ,,x\'' [[module ListPages name="hidden"]]x[[/module]] after']]"#,
+            r#"[[span `x' [[module ListPages name="visible"]]x[[/module]] after']]"#,
+            r#"[[span ``x\'' [[module ListPages name="visible"]]x[[/module]] after']]"#,
+            r#"[[span ,,x\'' [[module ListPages name="visible"]]x[[/module]] after']]"#,
+        ] {
+            assert!(
+                find_list_pages_module_matches(source).is_empty(),
+                "{source:?}"
+            );
+        }
+    }
 }

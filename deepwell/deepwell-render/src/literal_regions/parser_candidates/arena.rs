@@ -17,13 +17,13 @@ use std::ops::Range;
 const MAX_EMIT_SET_NODES: usize = 262_144;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(in crate::services::render::literal_regions) struct LeafId(u32);
+pub(in crate::literal_regions) struct LeafId(u32);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(in crate::services::render::literal_regions) struct EmitSetId(u32);
+pub(in crate::literal_regions) struct EmitSetId(u32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::services::render) struct EmitSetBudgetExceeded {
+pub struct EmitSetBudgetExceeded {
     max_nodes: usize,
 }
 
@@ -39,8 +39,7 @@ impl fmt::Display for EmitSetBudgetExceeded {
 
 impl std::error::Error for EmitSetBudgetExceeded {}
 
-pub(in crate::services::render::literal_regions) type EmitSetResult<T> =
-    Result<T, EmitSetBudgetExceeded>;
+pub(in crate::literal_regions) type EmitSetResult<T> = Result<T, EmitSetBudgetExceeded>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum EmitSetNode {
@@ -50,7 +49,7 @@ enum EmitSetNode {
 }
 
 #[derive(Debug)]
-pub(in crate::services::render::literal_regions) struct EmitSetArena {
+pub(in crate::literal_regions) struct EmitSetArena {
     leaves: Vec<Range<usize>>,
     leaf_nodes: Vec<EmitSetId>,
     nodes: Vec<EmitSetNode>,
@@ -59,7 +58,7 @@ pub(in crate::services::render::literal_regions) struct EmitSetArena {
 }
 
 #[derive(Debug)]
-pub(in crate::services::render::literal_regions) struct EmitRangeIndex {
+pub(in crate::literal_regions) struct EmitRangeIndex {
     ranges: Vec<Range<usize>>,
     tree_base: usize,
     tree: Vec<EmitSetId>,
@@ -78,10 +77,9 @@ impl Default for EmitSetArena {
 }
 
 impl EmitSetArena {
-    pub(in crate::services::render::literal_regions) const EMPTY: EmitSetId =
-        EmitSetId(0);
+    pub(in crate::literal_regions) const EMPTY: EmitSetId = EmitSetId(0);
 
-    pub(in crate::services::render::literal_regions) fn leaf(
+    pub(in crate::literal_regions) fn leaf(
         &mut self,
         range: Range<usize>,
     ) -> EmitSetResult<(LeafId, EmitSetId)> {
@@ -94,7 +92,7 @@ impl EmitSetArena {
         Ok((leaf, set))
     }
 
-    pub(in crate::services::render::literal_regions) fn union(
+    pub(in crate::literal_regions) fn union(
         &mut self,
         left: EmitSetId,
         right: EmitSetId,
@@ -121,10 +119,7 @@ impl EmitSetArena {
         Ok(set)
     }
 
-    pub(in crate::services::render::literal_regions) fn leaf_set(
-        &self,
-        leaf: LeafId,
-    ) -> EmitSetId {
+    pub(in crate::literal_regions) fn leaf_set(&self, leaf: LeafId) -> EmitSetId {
         let index = leaf.0 as usize;
         *self
             .leaf_nodes
@@ -132,7 +127,7 @@ impl EmitSetArena {
             .expect("leaf ID must belong to this arena")
     }
 
-    pub(in crate::services::render::literal_regions) fn materialize(
+    pub(in crate::literal_regions) fn materialize(
         &self,
         roots: impl IntoIterator<Item = EmitSetId>,
     ) -> Vec<Range<usize>> {
@@ -165,10 +160,7 @@ impl EmitSetArena {
         coalesce_ranges(ranges)
     }
 
-    pub(in crate::services::render::literal_regions) fn range(
-        &self,
-        leaf: LeafId,
-    ) -> &Range<usize> {
+    pub(in crate::literal_regions) fn range(&self, leaf: LeafId) -> &Range<usize> {
         &self.leaves[leaf.0 as usize]
     }
 
@@ -204,7 +196,7 @@ impl EmitSetArena {
 }
 
 impl EmitRangeIndex {
-    pub(in crate::services::render::literal_regions) fn new(
+    pub(in crate::literal_regions) fn new(
         arena: &mut EmitSetArena,
         ranges: Vec<Range<usize>>,
     ) -> EmitSetResult<Self> {
@@ -228,7 +220,7 @@ impl EmitRangeIndex {
         })
     }
 
-    pub(in crate::services::render::literal_regions) fn contained_set(
+    pub(in crate::literal_regions) fn contained_set(
         &self,
         arena: &mut EmitSetArena,
         container: Range<usize>,

@@ -15,7 +15,7 @@ mod base_candidates;
 mod block_candidates;
 mod count_pages;
 mod downstream_protectors;
-pub(in crate::services::render) mod list_pages_protection;
+pub mod list_pages_protection;
 mod parser_candidates;
 mod text_owners;
 mod token_boundaries;
@@ -23,24 +23,24 @@ mod wikidot;
 mod wikidot_ranges;
 
 use self::count_pages::collect_count_pages_literal_ranges;
-pub(in crate::services::render) use self::list_pages_protection::ListPagesSourceProjection;
-pub(in crate::services::render) use self::list_pages_protection::collect_list_pages_css_yield_openers;
+pub use self::list_pages_protection::ListPagesSourceProjection;
+pub use self::list_pages_protection::collect_list_pages_css_yield_openers;
 #[cfg(test)]
 use self::list_pages_protection::collect_list_pages_runtime_recovery_ranges;
-pub(super) use self::list_pages_protection::project_list_pages_typography_in_place;
+pub use self::list_pages_protection::project_list_pages_typography_in_place;
 use self::list_pages_protection::{
     collect_already_projected_list_pages_literal_ranges,
     collect_list_pages_downstream_css_ranges, collect_list_pages_literal_ranges,
 };
 use self::text_owners::collect_monospace_owner_ranges;
-pub(super) use self::token_boundaries::{
+pub use self::token_boundaries::{
     TextTokenCursor, WikidotArgumentValueKind, WikidotTagArgumentScan, WikidotTagScan,
     WikidotWholeHeadScan, classify_wikidot_right_bracket_and_advance_text_tokens,
     left_block_start_in_run, right_bracket_token, rollback_start_in_left_run,
     scan_wikidot_tag, scan_wikidot_whole_head_value, wikidot_trimmed_name,
 };
 use self::wikidot::collect_wikidot_conditional_literal_ranges;
-pub(super) use self::wikidot::{double_quote_ends_wikidot_argument, quote_is_escaped};
+pub use self::wikidot::{double_quote_ends_wikidot_argument, quote_is_escaped};
 use self::wikidot_ranges::{collect_wikidot_block_ranges, collect_wikidot_tag_ranges};
 use regex::Regex;
 use std::ops::Range;
@@ -52,18 +52,20 @@ static WIKIDOT_ANCHOR_MARKER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 #[derive(Debug, Default)]
-pub(crate) struct LiteralRegionIndex {
+pub struct LiteralRegionIndex {
     ranges: Vec<Range<usize>>,
 }
 
-pub(super) struct ListPagesScannerLiteralIndexes {
-    pub(super) direct: LiteralRegionIndex,
-    pub(super) projected: Option<LiteralRegionIndex>,
-    pub(super) original_css: Option<LiteralRegionIndex>,
-    pub(super) original_anchors: Option<LiteralRegionIndex>,
+#[derive(Debug)]
+pub struct ListPagesScannerLiteralIndexes {
+    pub direct: LiteralRegionIndex,
+    pub projected: Option<LiteralRegionIndex>,
+    pub original_css: Option<LiteralRegionIndex>,
+    pub original_anchors: Option<LiteralRegionIndex>,
 }
 
-pub(super) struct LiteralRegionCursor<'a> {
+#[derive(Debug)]
+pub struct LiteralRegionCursor<'a> {
     ranges: &'a [Range<usize>],
     index: usize,
     last_offset: Option<usize>,
@@ -71,15 +73,15 @@ pub(super) struct LiteralRegionCursor<'a> {
 }
 
 impl LiteralRegionIndex {
-    pub(super) fn new(source: &str) -> Self {
+    pub fn new(source: &str) -> Self {
         Self::build(source, true)
     }
 
-    pub(super) fn new_wikidot_syntax(source: &str) -> Self {
+    pub fn new_wikidot_syntax(source: &str) -> Self {
         Self::build(source, false)
     }
 
-    pub(super) fn new_wikidot_syntax_without_comments(source: &str) -> Self {
+    pub fn new_wikidot_syntax_without_comments(source: &str) -> Self {
         let index = Self::build(source, false);
         Self {
             ranges: index
@@ -94,13 +96,13 @@ impl LiteralRegionIndex {
         }
     }
 
-    pub(super) fn new_wikidot_monospace_syntax(source: &str) -> Self {
+    pub fn new_wikidot_monospace_syntax(source: &str) -> Self {
         Self {
             ranges: collect_monospace_owner_ranges(source),
         }
     }
 
-    pub(super) fn new_wikidot_conditional_syntax(source: &str) -> Self {
+    pub fn new_wikidot_conditional_syntax(source: &str) -> Self {
         let mut ranges = Vec::new();
         collect_wikidot_conditional_literal_ranges(source, &mut ranges);
         Self {
@@ -108,19 +110,19 @@ impl LiteralRegionIndex {
         }
     }
 
-    pub(super) fn containing_range(&self, offset: usize) -> Option<&Range<usize>> {
+    pub fn containing_range(&self, offset: usize) -> Option<&Range<usize>> {
         let index = self.ranges.partition_point(|range| range.end <= offset);
         self.ranges.get(index).filter(|range| range.start <= offset)
     }
 
-    pub(super) fn new_count_pages_syntax(source: &str) -> Self {
+    pub fn new_count_pages_syntax(source: &str) -> Self {
         Self {
             ranges: collect_count_pages_literal_ranges(source),
         }
     }
 
     #[cfg(test)]
-    pub(super) fn new_list_pages_syntax(source: &str) -> Self {
+    pub fn new_list_pages_syntax(source: &str) -> Self {
         let mut index = Self {
             ranges: collect_list_pages_literal_ranges(source).unwrap_or_else(|_| {
                 (!source.is_empty())
@@ -134,7 +136,7 @@ impl LiteralRegionIndex {
         index
     }
 
-    pub(super) fn new_list_pages_scanner_syntax(source: &str) -> Result<Self, usize> {
+    pub fn new_list_pages_scanner_syntax(source: &str) -> Result<Self, usize> {
         let mut index = Self {
             ranges: collect_list_pages_literal_ranges(source)?,
         };
@@ -142,7 +144,7 @@ impl LiteralRegionIndex {
         Ok(index)
     }
 
-    pub(super) fn new_list_pages_scanner_indexes(
+    pub fn new_list_pages_scanner_indexes(
         source: &str,
         projection: Option<&ListPagesSourceProjection>,
     ) -> Result<ListPagesScannerLiteralIndexes, usize> {
@@ -185,7 +187,7 @@ impl LiteralRegionIndex {
     }
 
     #[cfg(test)]
-    pub(super) fn new_already_projected_list_pages_syntax(source: &str) -> Self {
+    pub fn new_already_projected_list_pages_syntax(source: &str) -> Self {
         let mut index = Self {
             ranges: collect_already_projected_list_pages_literal_ranges(source)
                 .unwrap_or_else(|_| {
@@ -200,20 +202,20 @@ impl LiteralRegionIndex {
     }
 
     #[cfg(test)]
-    pub(super) fn new_list_pages_anchor_syntax(source: &str) -> Self {
+    pub fn new_list_pages_anchor_syntax(source: &str) -> Self {
         Self {
             ranges: collect_wikidot_anchor_ranges(source),
         }
     }
 
     #[cfg(test)]
-    pub(super) fn new_list_pages_downstream_css_syntax(source: &str) -> Self {
+    pub fn new_list_pages_downstream_css_syntax(source: &str) -> Self {
         Self {
             ranges: collect_list_pages_downstream_css_ranges(source),
         }
     }
 
-    pub(super) fn new_wikidot_protection(source: &str) -> Self {
+    pub fn new_wikidot_protection(source: &str) -> Self {
         let mut index = Self::new_wikidot_inline_protection(source);
         let mut ranges = Vec::new();
         collect_html_tag_ranges(source, &mut ranges);
@@ -221,7 +223,7 @@ impl LiteralRegionIndex {
         index
     }
 
-    pub(super) fn new_wikidot_module_body(source: &str) -> Self {
+    pub fn new_wikidot_module_body(source: &str) -> Self {
         static MODULE_TAG_REGEX: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?is)\[\[\s*(?P<close>/)?module\b[^\]]*\]\]")
                 .expect("the Wikidot module tag regex is valid")
@@ -260,7 +262,7 @@ impl LiteralRegionIndex {
         }
     }
 
-    pub(super) fn new_wikidot_inline_protection(source: &str) -> Self {
+    pub fn new_wikidot_inline_protection(source: &str) -> Self {
         let mut index = Self::new_wikidot_conditional_syntax(source);
         let mut ranges = Vec::new();
         collect_wikidot_tag_ranges(source, &mut ranges);
@@ -268,7 +270,7 @@ impl LiteralRegionIndex {
         index
     }
 
-    pub(crate) fn new_wikidot_module_recognition(source: &str) -> Self {
+    pub fn new_wikidot_module_recognition(source: &str) -> Self {
         let mut index = Self::build(source, true);
         let mut ranges = Vec::new();
         collect_paired_ranges(source, "<!--", "-->", &mut ranges);
@@ -289,7 +291,7 @@ impl LiteralRegionIndex {
     }
 
     #[cfg(test)]
-    pub(super) fn new_html_restoration(source: &str) -> Self {
+    pub fn new_html_restoration(source: &str) -> Self {
         let mut index = Self::build(source, true);
         let mut ranges = Vec::new();
         collect_html_tag_ranges(source, &mut ranges);
@@ -300,7 +302,7 @@ impl LiteralRegionIndex {
         index
     }
 
-    pub(super) fn new_html_color_restoration(source: &str) -> HtmlColorRestorationIndex {
+    pub fn new_html_color_restoration(source: &str) -> HtmlColorRestorationIndex {
         let mut index = Self { ranges: Vec::new() };
         let mut ranges = Vec::new();
         collect_html_literal_ranges(
@@ -346,12 +348,12 @@ impl LiteralRegionIndex {
         self.ranges = merge_sorted_ranges(std::mem::take(&mut self.ranges), ranges);
     }
 
-    pub(crate) fn contains(&self, offset: usize) -> bool {
+    pub fn contains(&self, offset: usize) -> bool {
         let insertion = self.ranges.partition_point(|range| range.start <= offset);
         insertion > 0 && offset < self.ranges[insertion - 1].end
     }
 
-    pub(super) fn monotone_cursor(&self) -> LiteralRegionCursor<'_> {
+    pub fn monotone_cursor(&self) -> LiteralRegionCursor<'_> {
         LiteralRegionCursor {
             ranges: &self.ranges,
             index: 0,
@@ -401,11 +403,11 @@ fn select_owned_ranges<const N: usize>(
 
 impl LiteralRegionCursor<'_> {
     #[cfg(test)]
-    pub(super) fn contains(&mut self, offset: usize) -> bool {
+    pub fn contains(&mut self, offset: usize) -> bool {
         self.advance_to_containing_end(offset).is_some()
     }
 
-    pub(super) fn advance_to_containing_end(&mut self, offset: usize) -> Option<usize> {
+    pub fn advance_to_containing_end(&mut self, offset: usize) -> Option<usize> {
         debug_assert!(
             self.last_offset.is_none_or(|previous| previous <= offset),
             "literal-region cursor offsets must be monotone",
@@ -425,7 +427,7 @@ impl LiteralRegionCursor<'_> {
             .map(|range| range.end)
     }
 
-    pub(super) fn advances(&self) -> usize {
+    pub fn advances(&self) -> usize {
         self.advances
     }
 }
@@ -479,12 +481,12 @@ fn push_coalesced_range(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct WikidotNativeQuoteIndex {
+pub struct WikidotNativeQuoteIndex {
     ranges: Vec<Range<usize>>,
 }
 
 impl WikidotNativeQuoteIndex {
-    pub(super) fn new(source: &str) -> Self {
+    pub fn new(source: &str) -> Self {
         let mut ranges = Vec::new();
         let mut line_start = 0;
         for line in source.split_inclusive('\n') {
@@ -505,7 +507,7 @@ impl WikidotNativeQuoteIndex {
         Self { ranges }
     }
 
-    pub(super) fn contains(&self, offset: usize) -> bool {
+    pub fn contains(&self, offset: usize) -> bool {
         let insertion = self.ranges.partition_point(|range| range.start <= offset);
         insertion > 0 && offset < self.ranges[insertion - 1].end
     }
@@ -577,12 +579,12 @@ enum HtmlLiteralContext {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct HtmlColorRestorationIndex {
+pub struct HtmlColorRestorationIndex {
     index: LiteralRegionIndex,
 }
 
 impl HtmlColorRestorationIndex {
-    pub(super) fn contains(&self, offset: usize) -> bool {
+    pub fn contains(&self, offset: usize) -> bool {
         self.index.contains(offset)
     }
 }
