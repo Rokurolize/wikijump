@@ -5,7 +5,7 @@ import path from "node:path"
 import { execFileSync, spawnSync } from "node:child_process"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
-import { lintChangeSet, parseDiff, parseNameStatus, proseWrapViolations } from "../../scripts/check-agent-text.mjs"
+import { lintChangeSet, parseDiff, parseNameStatus, proseWrapViolations, pullRequestBodyInputs } from "../../scripts/check-agent-text.mjs"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const script = path.join(root, "scripts/check-agent-text.mjs")
@@ -58,6 +58,31 @@ test("prose input scanning ignores lists and code fences", () => {
   assert.equal(bad.length, 1)
   const good = proseWrapViolations("- item line\n- next item\n```\ncode\ncode\n```\nOne paragraph.\n\nNext paragraph.\n", "pull request body")
   assert.equal(good.length, 0)
+})
+
+test("dependabot pull request bodies are exempt from hard-wrap checks", () => {
+  const body = "A paragraph starts\nand continues here.\n"
+  for (const login of ["dependabot[bot]", "app/dependabot"]) {
+    const inputs = pullRequestBodyInputs({ pull_request: { body, user: { login } } })
+    assert.deepEqual(inputs, [])
+    assert.equal(lint({ prose: inputs }).length, 0)
+  }
+  const human = pullRequestBodyInputs({ pull_request: { body, user: { login: "Rokurolize" } } })
+  assert.equal(human.length, 1)
+  assert.equal(lint({ prose: human }).length, 1)
+})
+
+test("the dependabot body exemption does not loosen source-file checks", () => {
+  const wrapped = addedFile("docs/contributing.md", [
+    "This paragraph starts here",
+    "and continues on the next line.",
+  ])
+  const inputs = pullRequestBodyInputs({
+    pull_request: { body: "A paragraph starts\nand continues here.\n", user: { login: "dependabot[bot]" } },
+  })
+  const violations = lint({ files: [wrapped], prose: inputs })
+  assert.equal(violations.length, 1)
+  assert.equal(violations[0].path, "docs/contributing.md")
 })
 
 test("forbidden added comment shapes are rejected and externally constrained comments pass", () => {
@@ -151,6 +176,31 @@ test("CLI passes a clean source change", (t) => {
   assert.match(result.stdout, /agent text policy: ok/u)
 })
 
+test("CLI exempts a dependabot pull request body but not a human one", (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "agent-text-policy-dependabot-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  execFileSync("git", ["init", "-q"], { cwd: directory })
+  writeFileSync(path.join(directory, "seed.txt"), "seed\n")
+  execFileSync("git", ["add", "seed.txt"], { cwd: directory })
+  execFileSync("git", ["commit", "-q", "-m", "seed"], { cwd: directory })
+  const base = execFileSync("git", ["rev-parse", "HEAD"], { cwd: directory, encoding: "utf8" }).trim()
+  writeFileSync(path.join(directory, "example.rs"), "fn example() {}\n")
+  execFileSync("git", ["add", "example.rs"], { cwd: directory })
+  execFileSync("git", ["commit", "-q", "-m", "add source"], { cwd: directory })
+  const eventPath = path.join(directory, "event.json")
+  const body = "A paragraph starts\nand continues here.\n"
+  const runWithAuthor = (login) => {
+    writeFileSync(eventPath, JSON.stringify({ pull_request: { body, user: { login } } }))
+    return spawnSync(process.execPath, [script, "--base", base, "--github-event", eventPath], { cwd: directory, encoding: "utf8" })
+  }
+  const human = runWithAuthor("Rokurolize")
+  assert.equal(human.status, 1, human.stderr)
+  assert.match(human.stderr, /pull request body:1: adjacent prose lines hard-wrap/u)
+  const dependabot = runWithAuthor("dependabot[bot]")
+  assert.equal(dependabot.status, 0, dependabot.stderr)
+  assert.match(dependabot.stdout, /agent text policy: ok/u)
+})
+
 function bulkWikidotLines() {
   const lines = ["# seed"]
   for (let index = 0; index < 900; index += 1) lines.push(`[[module Rate]] [[include component:x]] [[div]] ${"x".repeat(40)}`)
@@ -217,6 +267,14 @@ test("CLI diff parser does not treat added wikidot heading lines as file headers
   assert.equal(files.length, 1)
   assert.equal(files[0].path, "fixture.rs")
   assert.deepEqual(files[0].hunks[0].map((row) => row.line), ["existing", "++ タブビューのリセット", "+ レベル2見出し"])
+})
+
+test("dependabot ignores typescript 7.0.x in framerail only", () => {
+  const config = readFileSync(path.join(root, ".github/dependabot.yaml"), "utf8")
+  const framerail = config.slice(config.indexOf("# Frontend"), config.indexOf("# DEEPWELL"))
+  assert.match(framerail, /directory: "\/framerail"/u)
+  assert.match(framerail, /dependency-name: "typescript"\n\s+versions: \["7\.0\.x"\]/u)
+  assert.doesNotMatch(config.slice(config.indexOf("# DEEPWELL")), /dependency-name: "typescript"/u)
 })
 
 test("the policy is wired into preflight and every pull request", () => {
