@@ -18,16 +18,16 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::compat::text_fragments::CompatTextFragments;
+use crate::compat::text_fragments::CompatTextFragments;
 
-pub(super) fn sanitize_list_pages_title(title: &str) -> String {
+pub fn sanitize_list_pages_title(title: &str) -> String {
     title
         .chars()
         .filter(|character| !matches!(character, '[' | ']'))
         .collect()
 }
 
-pub(super) fn wikidot_empty_imported_title_label(full_slug: &str) -> String {
+pub fn wikidot_empty_imported_title_label(full_slug: &str) -> String {
     let page_name = full_slug
         .rsplit_once(':')
         .map_or(full_slug, |(_, page_name)| page_name);
@@ -39,7 +39,7 @@ pub(super) fn wikidot_empty_imported_title_label(full_slug: &str) -> String {
     first.to_uppercase().chain(characters).collect::<String>()
 }
 
-pub(super) fn render_list_pages_linked_title(
+pub fn render_list_pages_linked_title(
     full_slug: &str,
     title: &str,
     compat_text: &mut CompatTextFragments,

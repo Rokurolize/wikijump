@@ -20,7 +20,7 @@
 
 #[cfg(test)]
 use self::head_validation::pinned_double_quote_ends_generic_argument;
-use super::super::literal_regions::{
+use crate::literal_regions::{
     ListPagesScannerLiteralIndexes, ListPagesSourceProjection, LiteralRegionCursor,
     LiteralRegionIndex, TextTokenCursor, WikidotArgumentValueKind,
     WikidotTagArgumentScan, WikidotWholeHeadScan,
@@ -29,8 +29,8 @@ use super::super::literal_regions::{
     project_list_pages_typography_in_place, quote_is_escaped, rollback_start_in_left_run,
     scan_wikidot_whole_head_value, wikidot_trimmed_name,
 };
-use super::super::module_arguments::wikidot_list_pages_arguments;
-use super::super::render_budget::SharedRenderCostBudget;
+use crate::module_arguments::wikidot_list_pages_arguments;
+use crate::render_budget::SharedRenderCostBudget;
 #[path = "scanner/count_reachability.rs"]
 mod count_reachability;
 #[path = "scanner/event_merge.rs"]
@@ -44,7 +44,7 @@ mod legacy_recovery;
 #[path = "scanner/runtime_heads.rs"]
 mod runtime_heads;
 
-pub(in crate::services::render) use self::count_reachability::CountPagesCloseReachabilityIndex;
+pub use self::count_reachability::CountPagesCloseReachabilityIndex;
 use self::event_merge::{
     collect_module_events, direct_event_start, map_projected_event,
     mark_projection_changed_direct_heads, merge_module_event_streams,
@@ -80,7 +80,7 @@ use self::legacy_recovery::{
     unclosed_list_pages_has_immediate_raw_closer,
     unclosed_list_pages_owns_legacy_quoted_continuation,
 };
-pub(in crate::services::render) use self::runtime_heads::list_pages_runtime_head_can_execute;
+pub use self::runtime_heads::list_pages_runtime_head_can_execute;
 use self::runtime_heads::{
     list_pages_bare_comparison_key_is_evidenced,
     list_pages_url_quote_crossing_head_can_execute, normalize_module_head,
@@ -102,21 +102,15 @@ fn scanner_budget_is_exhausted(budget: Option<&SharedRenderCostBudget>) -> bool 
     budget.is_some_and(|budget| budget.is_exhausted())
 }
 
-pub(in crate::services::render) fn has_list_pages_module_opening_candidate(
-    source: &str,
-) -> bool {
+pub fn has_list_pages_module_opening_candidate(source: &str) -> bool {
     first_list_pages_module_opening_candidate(source).is_some()
 }
 
-pub(in crate::services::render) fn first_list_pages_module_opening_candidate(
-    source: &str,
-) -> Option<usize> {
+pub fn first_list_pages_module_opening_candidate(source: &str) -> Option<usize> {
     first_module_opening_candidate(source, b"listpages", true)
 }
 
-pub(in crate::services::render) fn has_count_pages_module_opening_candidate(
-    source: &str,
-) -> bool {
+pub fn has_count_pages_module_opening_candidate(source: &str) -> bool {
     first_module_opening_candidate(source, b"countpages", false).is_some()
 }
 
@@ -126,9 +120,7 @@ fn mentions_count_pages(body: &str) -> bool {
         .any(|window| window.eq_ignore_ascii_case(b"countpages"))
 }
 
-pub(in crate::services::render) fn list_pages_body_has_standalone_count_pages_opening(
-    body: &str,
-) -> bool {
+pub fn list_pages_body_has_standalone_count_pages_opening(body: &str) -> bool {
     if !mentions_count_pages(body) {
         return false;
     }
@@ -152,9 +144,7 @@ pub(in crate::services::render) fn list_pages_body_has_standalone_count_pages_op
     false
 }
 
-pub(in crate::services::render) fn list_pages_body_inline_count_pages_legacy_tail(
-    body: &str,
-) -> Option<String> {
+pub fn list_pages_body_inline_count_pages_legacy_tail(body: &str) -> Option<String> {
     if !mentions_count_pages(body) {
         return None;
     }
@@ -321,17 +311,17 @@ fn take_lowercase_source_bytes() -> usize {
 }
 
 #[derive(Debug)]
-pub(in crate::services::render) struct ListPagesModuleMatch<'a> {
-    pub(in crate::services::render) start: usize,
-    pub(in crate::services::render) body_start: usize,
-    pub(in crate::services::render) end: usize,
-    pub(in crate::services::render) head: &'a str,
-    pub(in crate::services::render) body: &'a str,
-    pub(in crate::services::render) original: &'a str,
-    pub(in crate::services::render) runtime_safe: bool,
-    pub(in crate::services::render) preserve_original: bool,
-    pub(in crate::services::render) preserve_as_module654: bool,
-    pub(in crate::services::render) consume_empty_tail: bool,
+pub struct ListPagesModuleMatch<'a> {
+    pub start: usize,
+    pub body_start: usize,
+    pub end: usize,
+    pub head: &'a str,
+    pub body: &'a str,
+    pub original: &'a str,
+    pub runtime_safe: bool,
+    pub preserve_original: bool,
+    pub preserve_as_module654: bool,
+    pub consume_empty_tail: bool,
 }
 
 #[derive(Debug)]
@@ -1506,9 +1496,7 @@ fn module_opener_discarded_tail_body_start(
         .then_some(line_end + 1)
 }
 
-pub(in crate::services::render) fn find_list_pages_module_matches(
-    source: &str,
-) -> Vec<ListPagesModuleMatch<'_>> {
+pub fn find_list_pages_module_matches(source: &str) -> Vec<ListPagesModuleMatch<'_>> {
     find_list_pages_module_matches_with_cursor_work(source).0
 }
 
@@ -1532,7 +1520,7 @@ fn find_list_pages_module_matches_with_cursor_work_context(
     )
 }
 
-pub(in crate::services::render) fn find_list_pages_module_matches_with_budget<'a>(
+pub fn find_list_pages_module_matches_with_budget<'a>(
     source: &'a str,
     budget: &SharedRenderCostBudget,
 ) -> Vec<ListPagesModuleMatch<'a>> {

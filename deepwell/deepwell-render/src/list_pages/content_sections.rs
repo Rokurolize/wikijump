@@ -1,20 +1,18 @@
 use std::ops::Range;
 
 #[cfg(test)]
-use super::super::include_attachment_owners::{
-    DirectiveEndScan, find_wikidot_directive_end,
-};
+use crate::include_attachment_owners::{DirectiveEndScan, find_wikidot_directive_end};
 #[cfg(test)]
-use super::super::literal_regions::LiteralRegionIndex;
+use crate::literal_regions::LiteralRegionIndex;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(in crate::services::render) enum ContentSectionSelector {
+pub enum ContentSectionSelector {
     Index(usize),
     Named(String),
 }
 
 impl ContentSectionSelector {
-    pub(in crate::services::render) fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return None;
@@ -103,7 +101,7 @@ fn wikidot_named_content_section_range(
     active_start.map(|start| start..wikitext.len())
 }
 
-pub(in crate::services::render) fn wikidot_content_section_by_selector(
+pub fn wikidot_content_section_by_selector(
     wikitext: &str,
     selector: Option<&ContentSectionSelector>,
 ) -> String {
@@ -122,10 +120,7 @@ pub(in crate::services::render) fn wikidot_content_section_by_selector(
     }
 }
 
-pub(in crate::services::render) fn wikidot_content_section(
-    wikitext: &str,
-    section: Option<usize>,
-) -> String {
+pub fn wikidot_content_section(wikitext: &str, section: Option<usize>) -> String {
     let selector = section.map(ContentSectionSelector::Index);
     wikidot_content_section_by_selector(wikitext, selector.as_ref())
 }
@@ -169,10 +164,7 @@ fn boundary_is_inside_wikidot_head(
 }
 
 #[cfg(test)]
-pub(in crate::services::render) fn isolate_wikidot_content_section(
-    wikitext: &str,
-    section: usize,
-) -> Option<String> {
+pub fn isolate_wikidot_content_section(wikitext: &str, section: usize) -> Option<String> {
     let range = wikidot_content_section_range(wikitext, section)?;
     let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
     if boundary_crosses_literal(&literal_regions, range.start, wikitext.len())

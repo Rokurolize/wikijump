@@ -13,9 +13,9 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-use super::super::html_text::html_data_segments;
+use crate::html_text::html_data_segments;
 
-pub(super) fn list_pages_preview(text: &str, maximum: Option<usize>) -> String {
+pub fn list_pages_preview(text: &str, maximum: Option<usize>) -> String {
     let maximum = maximum.unwrap_or(200);
     if text.chars().count() <= maximum {
         return text.to_owned();
@@ -41,11 +41,11 @@ pub(super) fn list_pages_preview(text: &str, maximum: Option<usize>) -> String {
     format!("{prefix}...")
 }
 
-pub(super) fn list_pages_preview_length(value: &str) -> Option<usize> {
+pub fn list_pages_preview_length(value: &str) -> Option<usize> {
     value.parse().ok()
 }
 
-pub(in crate::services::render) fn list_pages_plain_text(html: &str) -> String {
+pub fn list_pages_plain_text(html: &str) -> String {
     static PREVIEW_CHROME: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?is)<div\b[^>]*class="[^"]*(?:page-rate-widget-box|error-block)[^"]*"[^>]*>.*?</div\s*>"#,

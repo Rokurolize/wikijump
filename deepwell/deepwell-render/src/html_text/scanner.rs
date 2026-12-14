@@ -21,7 +21,7 @@
 use super::OPAQUE_ELEMENTS;
 
 #[derive(Clone, Copy, Debug)]
-pub(in crate::services::render) enum TagKind {
+pub enum TagKind {
     Comment,
     BogusComment,
     Cdata,
@@ -29,7 +29,7 @@ pub(in crate::services::render) enum TagKind {
     Element { closing: bool },
 }
 
-pub(in crate::services::render) fn tag_kind(input: &str) -> Option<TagKind> {
+pub fn tag_kind(input: &str) -> Option<TagKind> {
     let bytes = input.as_bytes();
     debug_assert_eq!(bytes.first(), Some(&b'<'));
     match bytes.get(1).copied()? {
@@ -48,11 +48,7 @@ pub(in crate::services::render) fn tag_kind(input: &str) -> Option<TagKind> {
     }
 }
 
-pub(in crate::services::render) fn protected_construct_end(
-    html: &str,
-    start: usize,
-    kind: TagKind,
-) -> Option<usize> {
+pub fn protected_construct_end(html: &str, start: usize, kind: TagKind) -> Option<usize> {
     match kind {
         TagKind::Comment => comment_end(html, start),
         TagKind::BogusComment => bogus_comment_end(html, start),
@@ -93,11 +89,7 @@ fn comment_end(html: &str, start: usize) -> Option<usize> {
     None
 }
 
-pub(in crate::services::render) fn opaque_element_end(
-    html: &str,
-    mut cursor: usize,
-    name: &str,
-) -> Option<usize> {
+pub fn opaque_element_end(html: &str, mut cursor: usize, name: &str) -> Option<usize> {
     if name == "plaintext" {
         return None;
     }
@@ -385,10 +377,7 @@ fn is_html_tag_name_delimiter(byte: u8) -> bool {
     matches!(byte, b'\t' | b'\n' | b'\x0C' | b'\r' | b' ' | b'/' | b'>')
 }
 
-pub(in crate::services::render) fn is_foreign_self_closing(
-    name: &str,
-    tag: &str,
-) -> bool {
+pub fn is_foreign_self_closing(name: &str, tag: &str) -> bool {
     matches!(name, "math" | "svg") && start_tag_has_self_closing_flag(tag)
 }
 

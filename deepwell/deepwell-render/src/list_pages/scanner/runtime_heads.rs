@@ -70,10 +70,8 @@ pub(super) fn list_pages_url_quote_crossing_head_can_execute(head: &str) -> bool
     !value[..value_close].is_empty() && value[value_close + 1..].trim().is_empty()
 }
 
-pub(in crate::services::render) fn runtime_regex_recognizes_entire_head(
-    source: &str,
-) -> bool {
-    crate::services::render::module_arguments::module_arguments_are_complete(source)
+pub fn runtime_regex_recognizes_entire_head(source: &str) -> bool {
+    crate::module_arguments::module_arguments_are_complete(source)
 }
 
 pub(super) fn unresolved_block_conditional_prefix(source: &str) -> bool {
@@ -89,26 +87,22 @@ pub(super) fn unresolved_block_conditional_prefix(source: &str) -> bool {
 }
 
 #[cfg(test)]
-pub(in crate::services::render) fn list_pages_runtime_head_is_safe(head: &str) -> bool {
+pub(super) fn list_pages_runtime_head_is_safe(head: &str) -> bool {
     validate_module_head(head, true) == ModuleHeadValidation::RuntimeSafe
 }
 
-pub(in crate::services::render) fn list_pages_runtime_head_can_execute(
-    head: &str,
-) -> bool {
+pub fn list_pages_runtime_head_can_execute(head: &str) -> bool {
     if list_pages_url_quote_crossing_head_can_execute(head) {
         return true;
     }
     match validate_module_head(head, true) {
         ModuleHeadValidation::RuntimeSafe | ModuleHeadValidation::ValidRuntimeUnsafe => {
             runtime_regex_recognizes_entire_head(head)
-                || !crate::services::render::module_arguments::wikidot_list_pages_arguments(
-                    head,
-                )
-                .is_empty()
+                || !crate::module_arguments::wikidot_list_pages_arguments(head).is_empty()
         }
         ModuleHeadValidation::DefiniteInvalid
-            if list_pages_definite_invalid_head_can_execute(head) => {
+            if list_pages_definite_invalid_head_can_execute(head) =>
+        {
             true
         }
         _ => false,

@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::super::literal_regions::{
+use crate::literal_regions::{
     ListPagesSourceProjection, TextTokenCursor,
     classify_wikidot_right_bracket_and_advance_text_tokens, left_block_start_in_run,
     right_bracket_token, wikidot_trimmed_name,

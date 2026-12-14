@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::render::module_arguments::{
+use crate::module_arguments::{
     module_arguments_are_complete, wikidot_list_pages_arguments,
 };
 

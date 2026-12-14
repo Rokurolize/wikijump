@@ -11,16 +11,17 @@
  */
 
 use super::{ModuleEvent, ModuleEventScanner, ModuleOpenKind, collect_module_events};
-use crate::services::render::literal_regions::LiteralRegionIndex;
+use crate::literal_regions::LiteralRegionIndex;
 use std::ops::Range;
 
 #[derive(Debug, Default)]
-pub(in crate::services::render) struct CountPagesCloseReachabilityIndex {
+pub struct CountPagesCloseReachabilityIndex {
     pairs: Vec<Range<usize>>,
     ambiguous: bool,
 }
 
-pub(in crate::services::render) struct CountPagesCloseReachabilityCursor<'a> {
+#[derive(Debug)]
+pub struct CountPagesCloseReachabilityCursor<'a> {
     pairs: &'a [Range<usize>],
     index: usize,
     advances: usize,
@@ -29,7 +30,7 @@ pub(in crate::services::render) struct CountPagesCloseReachabilityCursor<'a> {
 }
 
 impl CountPagesCloseReachabilityIndex {
-    pub(in crate::services::render) fn new(source: &str) -> Self {
+    pub fn new(source: &str) -> Self {
         let lowercase = source.to_ascii_lowercase();
         if !lowercase.contains("[[") || !lowercase.contains("countpages") {
             return Self::default();
@@ -87,9 +88,7 @@ impl CountPagesCloseReachabilityIndex {
         }
     }
 
-    pub(in crate::services::render) fn monotone_cursor(
-        &self,
-    ) -> CountPagesCloseReachabilityCursor<'_> {
+    pub fn monotone_cursor(&self) -> CountPagesCloseReachabilityCursor<'_> {
         CountPagesCloseReachabilityCursor {
             pairs: &self.pairs,
             index: 0,
@@ -101,10 +100,7 @@ impl CountPagesCloseReachabilityIndex {
 }
 
 impl CountPagesCloseReachabilityCursor<'_> {
-    pub(in crate::services::render) fn regex_capture_close_is_reachable(
-        &mut self,
-        capture: Range<usize>,
-    ) -> bool {
+    pub fn regex_capture_close_is_reachable(&mut self, capture: Range<usize>) -> bool {
         debug_assert!(
             self.last_start
                 .is_none_or(|previous| previous <= capture.start),
@@ -127,7 +123,7 @@ impl CountPagesCloseReachabilityCursor<'_> {
             .is_some_and(|pair| *pair == capture)
     }
 
-    pub(in crate::services::render) fn advances(&self) -> usize {
+    pub fn advances(&self) -> usize {
         self.advances
     }
 }
