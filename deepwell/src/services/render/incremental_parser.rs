@@ -28,6 +28,7 @@
 #![warn(missing_docs)]
 
 use ftml::data::PageInfo;
+use ftml::layout::Layout;
 use ftml::render::Render;
 use ftml::render::html::HtmlRender;
 use ftml::settings::WikitextSettings;
@@ -73,8 +74,9 @@ pub struct IncrementalWikitextParser {
     chunks: Vec<CachedChunk>,
 }
 
-fn hash_chunk(text: &str) -> u64 {
+fn hash_chunk(text: &str, layout: Layout) -> u64 {
     let mut hasher = DefaultHasher::new();
+    layout.value().hash(&mut hasher);
     text.hash(&mut hasher);
     hasher.finish()
 }
@@ -211,12 +213,14 @@ impl IncrementalWikitextParser {
         let mut reparsed_chunks = 0usize;
 
         for chunk in raw_chunks {
-            let hash = hash_chunk(chunk);
+            let hash = hash_chunk(chunk, settings.layout);
             if let Some(existing) = self.chunks.iter().find(|entry| entry.hash == hash) {
                 next_chunks.push(existing.clone());
                 reused_chunks += 1;
             } else {
-                let tokens = ftml::tokenize(chunk);
+                let mut preprocessed = chunk.to_owned();
+                ftml::preprocess_for_layout(&mut preprocessed, settings.layout);
+                let tokens = ftml::tokenize(&preprocessed);
                 let (tree, errors) = ftml::parse(&tokens, page_info, settings).into();
                 let html = HtmlRender.render(&tree, page_info, settings).body;
                 next_chunks.push(CachedChunk {
@@ -256,7 +260,6 @@ impl IncrementalWikitextParser {
 mod tests {
     use super::*;
     use ftml::data::ScoreValue;
-    use ftml::layout::Layout;
     use ftml::settings::WikitextMode;
     use std::borrow::Cow;
 
@@ -308,5 +311,76 @@ mod tests {
         assert!(chunks[0].contains("[[div]]"));
         assert!(chunks[0].contains("[[/div]]"));
         assert_eq!(chunks[1].trim(), "Outside.");
+    }
+
+    fn full_render(
+        source: &str,
+        page_info: &PageInfo<'_>,
+        settings: &WikitextSettings,
+    ) -> String {
+        let mut preprocessed = source.to_owned();
+        ftml::preprocess_for_layout(&mut preprocessed, settings.layout);
+        let tokens = ftml::tokenize(&preprocessed);
+        let (tree, _) = ftml::parse(&tokens, page_info, settings).into();
+        HtmlRender.render(&tree, page_info, settings).body
+    }
+
+    #[test]
+    fn wikidot_layout_preprocesses_chunks_to_match_full_render() {
+        let mut parser = IncrementalWikitextParser::new();
+        let info = page_info();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let initial = "Intro [!-- hidden comment --] -- still here...
+
+[!-- standalone comment --]
+
+Second paragraph.";
+        let stats1 = parser.set_source(initial, &info, &settings);
+        assert_eq!(stats1.total_chunks, 3);
+        assert_eq!(stats1.reparsed_chunks, 3);
+        assert_eq!(stats1.reused_chunks, 0);
+        assert_eq!(
+            parser.rendered_html(),
+            full_render(initial, &info, &settings)
+        );
+        assert!(!parser.rendered_html().contains("hidden comment"));
+        assert!(!parser.rendered_html().contains("standalone comment"));
+
+        let target_start = initial.find("Second").unwrap();
+        let edit = TextEdit {
+            start: target_start,
+            end: target_start + "Second".len(),
+            replacement: "Updated -- final".to_owned(),
+        };
+        let stats2 = parser.apply_edit(&edit, &info, &settings);
+        assert_eq!(stats2.total_chunks, 3);
+        assert_eq!(stats2.reused_chunks, 2);
+        assert_eq!(stats2.reparsed_chunks, 1);
+        assert_eq!(
+            parser.rendered_html(),
+            full_render(parser.source(), &info, &settings)
+        );
+    }
+
+    #[test]
+    fn switching_layout_invalidates_cached_chunks() {
+        let mut parser = IncrementalWikitextParser::new();
+        let info = page_info();
+        let wikijump = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let wikidot = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        let source = "Alpha [!-- note --]
+
+Beta -- gamma.";
+        let stats1 = parser.set_source(source, &info, &wikijump);
+        assert_eq!(stats1.total_chunks, 2);
+        assert_eq!(stats1.reparsed_chunks, 2);
+
+        let stats2 = parser.set_source(source, &info, &wikidot);
+        assert_eq!(stats2.total_chunks, 2);
+        assert_eq!(stats2.reused_chunks, 0);
+        assert_eq!(stats2.reparsed_chunks, 2);
+        assert_eq!(parser.rendered_html(), full_render(source, &info, &wikidot));
     }
 }
