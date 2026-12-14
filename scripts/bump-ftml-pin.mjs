@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 /**
- * Bump the pinned `ftml` revision across all 5 repository locations and
- * optionally run the fast `--profile ci` validation pipeline.
+ * Bump the pinned `ftml` revision in `[workspace.dependencies]` and,
+ * unless `--no-lock-update` is set, in `deepwell/Cargo.lock` via cargo.
+ * Member manifests inherit the pin with `workspace = true`, and the
+ * Framerail wikitext catalog records no revision, so neither is a pin
+ * location. Optionally run the fast `--profile ci` validation pipeline.
  *
  * Usage:
- *   node scripts/bump-ftml-pin.mjs <40-char-hex-sha> [--check] [--dry-run] [--no-lock-update]
+ *   node scripts/bump-ftml-pin.mjs <40-char-hex-sha>|--latest [--check] [--dry-run] [--no-lock-update]
+ *
+ * `--latest` resolves the current HEAD of Rokurolize/ftml via
+ * `git ls-remote`.
  */
 
 import { execFileSync } from "node:child_process"
@@ -12,16 +18,16 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-export const MANIFEST_AND_CATALOG_FILES = [
-  "deepwell/Cargo.toml",
-  "deepwell/ftml-wasm/Cargo.toml",
-  "deepwell/shell/Cargo.toml",
-  "framerail/src/lib/wikidot/wikitext-catalog.json",
-]
+export const FTML_GIT_URL = "https://github.com/Rokurolize/ftml"
+
+export const MANIFEST_FILES = ["deepwell/Cargo.toml"]
 
 export const LOCK_FILE = "deepwell/Cargo.lock"
 
-export const ALL_PIN_FILES = [...MANIFEST_AND_CATALOG_FILES, LOCK_FILE]
+export const ALL_PIN_FILES = [...MANIFEST_FILES, LOCK_FILE]
+
+// Backwards-compatible alias for MANIFEST_FILES.
+export const MANIFEST_AND_CATALOG_FILES = MANIFEST_FILES
 
 const SHA_RE = /^[0-9a-f]{40}$/u
 const CARGO_TOML_FTML_REV_RE =
@@ -41,6 +47,23 @@ export function detectCurrentSha(repoRoot) {
   return match[1]
 }
 
+export function parseLsRemoteHeadSha(output) {
+  const sha = String(output).trim().split(/\s+/u)[0] ?? ""
+  if (!isValidSha(sha)) {
+    throw new Error(
+      `Could not parse an ftml HEAD SHA from git ls-remote output: ${JSON.stringify(String(output).slice(0, 120))}`
+    )
+  }
+  return sha
+}
+
+export function resolveLatestFtmlSha() {
+  const output = execFileSync("git", ["ls-remote", `${FTML_GIT_URL}.git`, "HEAD"], {
+    encoding: "utf8",
+  })
+  return parseLsRemoteHeadSha(output)
+}
+
 export function bumpFtmlPinFiles({
   repoRoot,
   newSha,
@@ -58,7 +81,7 @@ export function bumpFtmlPinFiles({
     return { oldSha, newSha, changedFiles: [], replacements: 0 }
   }
 
-  const targetFiles = updateLockDirectly ? ALL_PIN_FILES : MANIFEST_AND_CATALOG_FILES
+  const targetFiles = updateLockDirectly ? ALL_PIN_FILES : MANIFEST_FILES
   const changedFiles = []
   let replacements = 0
 
@@ -104,6 +127,7 @@ function runCommand(cmd, args, cwd) {
 export function parseArgs(argv) {
   const args = argv.slice(2)
   let newSha = null
+  let latest = false
   let check = false
   let dryRun = false
   let noLockUpdate = false
@@ -113,6 +137,8 @@ export function parseArgs(argv) {
       check = true
     } else if (arg === "--dry-run") {
       dryRun = true
+    } else if (arg === "--latest") {
+      latest = true
     } else if (arg === "--no-lock-update") {
       noLockUpdate = true
     } else if (arg === "-h" || arg === "--help") {
@@ -126,26 +152,33 @@ export function parseArgs(argv) {
     }
   }
 
-  if (!newSha) {
-    throw new Error("Missing required <40-char-hex-sha> argument")
+  if (latest && newSha !== null) {
+    throw new Error("Pass either a <40-char-hex-sha> argument or --latest, not both")
+  }
+  if (!latest && !newSha) {
+    throw new Error("Missing required <40-char-hex-sha> argument (or pass --latest)")
   }
 
-  return { help: false, newSha, check, dryRun, noLockUpdate }
+  return { help: false, newSha, latest, check, dryRun, noLockUpdate }
 }
 
 function main() {
   const parsed = parseArgs(process.argv)
   if (parsed.help) {
     console.log(
-      "Usage: node scripts/bump-ftml-pin.mjs <40-char-hex-sha> [--check] [--dry-run] [--no-lock-update]"
+      "Usage: node scripts/bump-ftml-pin.mjs <40-char-hex-sha>|--latest [--check] [--dry-run] [--no-lock-update]"
     )
     process.exit(0)
   }
 
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+  const newSha = parsed.latest ? resolveLatestFtmlSha() : parsed.newSha
+  if (parsed.latest) {
+    console.log(`Resolved latest ftml HEAD ${newSha}.`)
+  }
   const result = bumpFtmlPinFiles({
     repoRoot,
-    newSha: parsed.newSha,
+    newSha,
     dryRun: parsed.dryRun,
     updateLockDirectly: parsed.noLockUpdate,
   })
@@ -180,7 +213,9 @@ function main() {
     process.exit(1)
   }
 
-  console.log("Verified all 5 pin locations match new SHA with zero leftover old SHA references.")
+  console.log(
+    `Verified all ${ALL_PIN_FILES.length} pin locations match new SHA with zero leftover old SHA references.`
+  )
 
   if (parsed.check) {
     runCommand("cargo", ["fmt", "--manifest-path", "deepwell/Cargo.toml", "--all", "--check"], repoRoot)
