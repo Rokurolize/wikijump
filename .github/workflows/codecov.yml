@@ -9,9 +9,23 @@ on:
   push:
     branches:
       - develop
+    paths:
+      - deepwell/**
+      - framerail/**
+      - locales/**
+      - rust-toolchain.toml
+      - scripts/run-framerail-coverage.mjs
+      - .github/workflows/codecov.yml
   pull_request:
     branches:
       - develop
+    paths:
+      - deepwell/**
+      - framerail/**
+      - locales/**
+      - rust-toolchain.toml
+      - scripts/run-framerail-coverage.mjs
+      - .github/workflows/codecov.yml
   workflow_dispatch:
 
 permissions:
@@ -81,7 +95,7 @@ jobs:
           RUSTC_WRAPPER: sccache
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: |
-          cargo llvm-cov             --manifest-path deepwell/Cargo.toml             -p deepwell-core             --lib             --locked             --cobertura             --output-path deepwell/cobertura.xml             -- services::render::
+          cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell/cobertura.xml -- services::render::
       - name: Upload Deepwell coverage to Codecov
         uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
         if: ${{ env.CODECOV_TOKEN != '' }}
