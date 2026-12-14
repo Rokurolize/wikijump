@@ -177,9 +177,9 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-registry-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'wws/Cargo.lock', 'locales/validator/Cargo.lock') }}
+          key: cargo-registry-v2-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'wws/Cargo.lock', 'locales/validator/Cargo.lock') }}
           restore-keys: |
-            cargo-registry-${{ runner.os }}-
+            cargo-registry-v2-${{ runner.os }}-
 
       - name: Restore Deepwell CI deps cache
         if: steps.plan.outputs.deepwell == '1'

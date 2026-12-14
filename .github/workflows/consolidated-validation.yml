@@ -174,8 +174,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-registry-${{ runner.os }}-${{ hashFiles('wikijump/deepwell/Cargo.lock', 'wikijump/wws/Cargo.lock', 'wikijump/locales/validator/Cargo.lock') }}
-          restore-keys: cargo-registry-${{ runner.os }}-
+          key: cargo-registry-v2-${{ runner.os }}-${{ hashFiles('wikijump/deepwell/Cargo.lock', 'wikijump/wws/Cargo.lock', 'wikijump/locales/validator/Cargo.lock') }}
+          restore-keys: cargo-registry-v2-${{ runner.os }}-
 
       - name: Cache the pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
