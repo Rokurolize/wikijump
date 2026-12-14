@@ -139,14 +139,6 @@ pub(in crate::services::render) static GENERATED_COMPAT_TABLE_REGEX: LazyLock<Re
     )
     .unwrap()
     });
-pub(in crate::services::render) static WIKIDOT_RESIDUAL_DIV_PARAGRAPH_REGEX: LazyLock<
-    Regex,
-> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?is)<p>\s*(?:(?P<open>\[\[div[^\]]*\]\])|(?P<close>\[\[/div\]\]))\s*</p>"#,
-    )
-    .unwrap()
-});
 pub(in crate::services::render) static WIKIDOT_USER_INLINE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[\*user\s+(?P<name>[^\]]+)\]\]").unwrap());
 pub(in crate::services::render) static WIKIDOT_CURRENT_PAGE_LINK_REGEX: LazyLock<Regex> =
