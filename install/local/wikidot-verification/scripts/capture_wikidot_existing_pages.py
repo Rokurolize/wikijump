@@ -13,7 +13,27 @@ from typing import Any
 
 PLAN_SCHEMA = "wikijump_syntax_differential.saved_page_plan.v1"
 REFERENCE_SCHEMA = "wikijump_syntax_differential.wikidot_saved_page_reference.v1"
-ALLOWED_SITES = {"scp-wiki", "scp-jp", "sandbox-for-codex"}
+ALLOWED_SITES = {
+    "scp-wiki-cn",
+    "scp-cs",
+    "scp-wiki-de",
+    "scp-wiki",
+    "lafundacionscp",
+    "fondationscp",
+    "scp-id",
+    "scp-int",
+    "fondazionescp",
+    "scp-jp",
+    "scpko",
+    "scp-pl",
+    "scp-pt-br",
+    "scp-th",
+    "scp-ukrainian",
+    "scp-vn",
+    "scp-zh-tr",
+    "sandbox-for-codex",
+    "scpaiueouiuiuiui",
+}
 SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9:_-]*$")
 REQUIREMENTS_PATH = Path(__file__).parents[1] / "requirements.txt"
 REQUIREMENTS_LOCK_PATH = Path(__file__).parents[1] / "requirements.lock"
