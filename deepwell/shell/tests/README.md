@@ -38,7 +38,7 @@ Three tests pass in isolation but have hit the committed 15-second per-test next
 
 - `listpages_perpage_renders_wikidot_pager_controls` (`shell/tests/page.rs`): isolated passes 6.93 s and 5.77 s; timed out in shard 2 of 12-way runs.
 - `foreign_source::namespaced_foreign_snapshots_resolve_the_fogwalker_chain` (`shell/tests/page/foreign_source.rs`): isolated pass 4.21 s; timed out in shard 10 of a 12-way run.
-- `text_block_rerender_race::older_rerender_does_not_overwrite_newer_blocks` (`shell/tests/text_block_rerender_race.rs`): isolated pass 7.10 s and a post-merge unloaded recheck pass of 9.47 s; timed out in shard 8 of a 12-way run and shard 2 of a 6-way run.
+- `text_block_rerender_race::older_rerender_does_not_overwrite_newer_blocks` (`shell/tests/integration_c/text_block_rerender_race.rs`): isolated pass 7.10 s and a post-merge unloaded recheck pass of 9.47 s; timed out in shard 8 of a 12-way run and shard 2 of a 6-way run.
 
 The campaign record `/home/roku/.local/state/wikijump/muse-bhl/wj-parity-20261116/OC-SUITE-FIX.md` carries the full evidence, including `LANE/nofailfast3.log` and `LANE/final-rerun.log` (12-way reruns with zero `FAIL` lines and only contention `TIMEOUT`s), `LANE/final-6shards.log` (6 shards, 3038 tests passed, zero `FAIL` and zero `TIMEOUT`), `LANE/final-rebased-6shards.log` and `LANE/timeout-recheck.log` (the unloaded 9.47 s pass).
 
@@ -48,9 +48,11 @@ network-guarded serial command before merge.
 
 ### Quickstart Examples
 
-If you're testing stateless methods (e.g. string translation, Caddyfile generation), then see [`tests/locale.rs`](./locale.rs).
+If you're testing stateless methods (e.g. string translation, Caddyfile generation), then see [`tests/integration_b/locale.rs`](./integration_b/locale.rs).
 
 If you're testing stateful methods (e.g. user creation, content filters), then see [`tests/page.rs`](./page.rs).
+
+The suite builds as four test binaries: `page` and the `integration_a`, `integration_b`, and `integration_c` harnesses, each including its case files from a same-named subdirectory as modules rather than as standalone binaries. To add a case file, place it in one of those subdirectories (or `page/` for the `page` binary) and declare it with a `#[path = "..."] mod name;` entry in the harness, without its own `mod common;` declaration.
 
 ### Internals
 

@@ -1,0 +1,3098 @@
+/*
+ * tests/integration_c/user.rs
+ *
+ * DEEPWELL - Wikijump API provider and database manager
+ * Copyright (C) 2019-2026 Wikijump Team
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+use crate::common;
+
+use crate::common::TestRunner;
+use cuid2::cuid;
+use deepwell::config::Config;
+use deepwell::constants::{ADMIN_USER_ID, SAMPLE_USER_ID};
+use deepwell::error::prelude::*;
+use deepwell::hash::{blob_hash_to_hex, sha512_hash};
+use deepwell::models::audit_log::{Column as AuditLogColumn, Entity as AuditLogTable};
+use deepwell::models::blob_pending::{self, Entity as BlobPending};
+use deepwell::models::wikidot_user::{Entity as WikidotUser, Model as WikidotUserModel};
+use deepwell::models::{known_user, user, wikidot_user};
+use deepwell::services::import::ImportUserOutput;
+use deepwell::services::user::{User, UserOutput, UserService};
+use deepwell::services::view::GetUserViewOutput;
+use deepwell::services::{BlobService, RequestContext};
+use deepwell::types::Reference;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set,
+};
+use serde_json::json;
+use time::macros::{date, datetime};
+use time::{Date, Month, OffsetDateTime};
+
+async fn insert_wikidot_user(
+    runner: &TestRunner,
+    user_id: i32,
+    name: &str,
+    slug: &str,
+    is_deleted: bool,
+    karma: i16,
+    is_pro: bool,
+) {
+    known_user::ActiveModel {
+        user_id: Set(i64::from(user_id)),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("known_user fixture should insert");
+
+    wikidot_user::ActiveModel {
+        user_id: Set(user_id),
+        created_at: Set(datetime!(2008-07-19 21:26:10 UTC)),
+        fetched_at: Set(datetime!(2026-08-13 00:00:00 UTC)),
+        is_deleted: Set(is_deleted),
+        name: Set(Some(name.to_owned())),
+        slug: Set(Some(slug.to_owned())),
+        avatar_s3_hash: Set(None),
+        real_name: Set(None),
+        gender: Set(None),
+        birthday: Set(None),
+        location: Set(None),
+        biography: Set(None),
+        website: Set(None),
+        karma: Set(karma),
+        is_pro: Set(is_pro),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("wikidot_user fixture should insert");
+}
+
+async fn force_user_email(runner: &TestRunner, user_id: i64, email: &str) {
+    user::ActiveModel {
+        user_id: Set(user_id),
+        email: Set(email.to_owned()),
+        ..Default::default()
+    }
+    .update(runner.context().transaction())
+    .await
+    .expect("forced email fixture should update");
+}
+
+#[tokio::test]
+async fn user_view_resolves_only_active_imported_slugs_without_changing_local_lookup() {
+    let runner = TestRunner::setup().await;
+    let site_id = run_endpoint!(runner, site_get, json!({ "site": "test" }))
+        .expect("test site should exist")
+        .site
+        .site_id;
+
+    insert_wikidot_user(
+        &runner,
+        700_011,
+        "Imported Profile",
+        "imported-profile",
+        false,
+        3,
+        false,
+    )
+    .await;
+    insert_wikidot_user(
+        &runner,
+        700_012,
+        "Deleted Imported Profile",
+        "deleted-imported-profile",
+        true,
+        0,
+        false,
+    )
+    .await;
+
+    let imported = run_endpoint!(
+        runner,
+        user_view,
+        json!({
+            "site_id": site_id,
+            "session_token": null,
+            "user": "imported-profile",
+            "locales": ["en"],
+        }),
+    );
+    let imported = serde_json::to_value(imported)
+        .expect("imported user view response should serialize");
+    assert_eq!(
+        imported,
+        json!({
+            "type": "user_found",
+            "data": {
+                "karma_enabled": true,
+                "site_bans": [],
+                "sites": [],
+                "staff_positions": [],
+                "user": {
+                    "user_id": 700_011,
+                    "user_type": "wikidot",
+                    "created_at": "2008-07-19T21:26:10Z",
+                    "fetched_at": "2026-08-13T00:00:00Z",
+                    "is_deleted": false,
+                    "name": "Imported Profile",
+                    "slug": "imported-profile",
+                    "avatar_s3_hash": null,
+                    "real_name": null,
+                    "gender": null,
+                    "birthday": null,
+                    "location": null,
+                    "biography": null,
+                    "website": null,
+                    "karma": 3,
+                    "is_pro": false,
+                }
+            }
+        })
+    );
+
+    let imported_by_id = run_endpoint!(
+        runner,
+        user_view,
+        json!({
+            "site_id": site_id,
+            "session_token": null,
+            "user": 700_011,
+            "locales": ["en"],
+        }),
+    );
+    let GetUserViewOutput::UserFound { user, .. } = imported_by_id else {
+        panic!("active imported numeric ID should remain found");
+    };
+    assert!(user.is_wikidot());
+    assert_eq!(user.user_id(), 700_011);
+
+    for target in ["deleted-imported-profile", "missing-imported-profile"] {
+        let output = run_endpoint!(
+            runner,
+            user_view,
+            json!({
+                "site_id": site_id,
+                "session_token": null,
+                "user": target,
+                "locales": ["en"],
+            }),
+        );
+        assert!(
+            matches!(output, GetUserViewOutput::UserMissing),
+            "{target} must stay missing"
+        );
+    }
+
+    let deleted_imported_id = run_endpoint!(
+        runner,
+        user_view,
+        json!({
+            "site_id": site_id,
+            "session_token": null,
+            "user": 700_012,
+            "locales": ["en"],
+        }),
+    );
+    assert!(
+        matches!(deleted_imported_id, GetUserViewOutput::UserMissing),
+        "deleted imported numeric ID must stay missing"
+    );
+
+    let local = run_endpoint!(
+        runner,
+        user_view,
+        json!({
+            "site_id": site_id,
+            "session_token": null,
+            "user": "user",
+            "locales": ["en"],
+        }),
+    );
+    let GetUserViewOutput::UserFound { user, .. } = local else {
+        panic!("seeded local user should remain found");
+    };
+    assert!(user.is_wikijump());
+    assert_eq!(user.user_id(), SAMPLE_USER_ID);
+
+    let local_by_id = run_endpoint!(
+        runner,
+        user_view,
+        json!({
+            "site_id": site_id,
+            "session_token": null,
+            "user": SAMPLE_USER_ID,
+            "locales": ["en"],
+        }),
+    );
+    let GetUserViewOutput::UserFound { user, .. } = local_by_id else {
+        panic!("seeded local numeric ID should remain found");
+    };
+    assert!(user.is_wikijump());
+    assert_eq!(user.user_id(), SAMPLE_USER_ID);
+}
+
+#[tokio::test]
+async fn oversized_avatar_rejection_does_not_promote_blob_or_change_target() {
+    const AVATAR_DATA: &[u8] = b"\xf0\x0d";
+
+    let mut config = Config::integration_testing();
+    config.maximum_avatar_size = 1;
+    config.maximum_blob_size = 2;
+    let mut runner = TestRunner::setup_with_config(config).await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(SAMPLE_USER_ID),
+        ..Default::default()
+    });
+
+    let target_before =
+        run_endpoint!(runner, user_get, json!({ "user": SAMPLE_USER_ID }),)
+            .expect("sample user should exist")
+            .user
+            .unwrap_wikijump()
+            .expect("sample user should be a Wikijump user");
+
+    let pending_blob_id = cuid();
+    let s3_path = format!("uploads/{pending_blob_id}");
+    let avatar_hash = sha512_hash(AVATAR_DATA);
+    assert!(
+        BlobService::get_optional(runner.context(), &avatar_hash)
+            .await
+            .expect("avatar fixture permanent lookup should succeed")
+            .is_none(),
+        "avatar fixture hash must not already exist"
+    );
+    let upload = runner
+        .state()
+        .s3_files_bucket
+        .put_object(&s3_path, AVATAR_DATA)
+        .await
+        .expect("avatar fixture upload should succeed");
+    assert_eq!(upload.status_code(), 200);
+    let created_at = OffsetDateTime::now_utc();
+    blob_pending::ActiveModel {
+        external_id: Set(pending_blob_id.clone()),
+        created_by: Set(SAMPLE_USER_ID),
+        created_at: Set(created_at),
+        expires_at: Set(created_at + time::Duration::minutes(5)),
+        expected_length: Set(2),
+        s3_path: Set(s3_path.clone()),
+        s3_hash: Set(None),
+        presign_url: Set("not-used-in-test".to_owned()),
+        site_id: Set(None),
+        page_id: Set(None),
+        content_type_label: Set(None),
+        content_type_description: Set(None),
+    }
+    .insert(&runner.state().database)
+    .await
+    .expect("avatar pending blob fixture should be inserted");
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": SAMPLE_USER_ID,
+            "avatar_uploaded_blob_id": pending_blob_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let target_after =
+        run_endpoint!(runner, user_get, json!({ "user": SAMPLE_USER_ID }),)
+            .expect("sample user should remain readable")
+            .user
+            .unwrap_wikijump()
+            .expect("sample user should remain a Wikijump user");
+    let permanent_after_rejection =
+        BlobService::get_optional(runner.context(), &avatar_hash)
+            .await
+            .expect("rejected avatar permanent lookup should succeed");
+
+    BlobPending::delete_by_id(&pending_blob_id)
+        .exec(&runner.state().database)
+        .await
+        .expect("avatar pending blob fixture cleanup should succeed");
+    runner
+        .state()
+        .s3_files_bucket
+        .delete_object(&s3_path)
+        .await
+        .expect("avatar temporary fixture cleanup should succeed");
+    if permanent_after_rejection.is_some() {
+        runner
+            .state()
+            .s3_files_bucket
+            .delete_object(blob_hash_to_hex(&avatar_hash))
+            .await
+            .expect("unexpected promoted avatar fixture cleanup should succeed");
+    }
+
+    assert_contains_error!(error, ErrorType::BlobTooBig);
+    assert_eq!(target_after.avatar_s3_hash, target_before.avatar_s3_hash);
+    assert!(
+        permanent_after_rejection.is_none(),
+        "rejected avatar bytes must not reach permanent content-addressed storage"
+    );
+}
+
+#[tokio::test]
+async fn non_raster_avatar_rejection_does_not_change_target() {
+    // SVG (and other active document types) must not become avatars: the
+    // route serves the stored blob verbatim on the files origin, where
+    // script would execute. See issue #2653.
+    const AVATAR_DATA: &[u8] =
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"></svg>";
+
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(SAMPLE_USER_ID),
+        ..Default::default()
+    });
+
+    let target_before =
+        run_endpoint!(runner, user_get, json!({ "user": SAMPLE_USER_ID }),)
+            .expect("sample user should exist")
+            .user
+            .unwrap_wikijump()
+            .expect("sample user should be a Wikijump user");
+
+    let pending_blob_id = cuid();
+    let s3_path = format!("uploads/{pending_blob_id}");
+    let avatar_hash = sha512_hash(AVATAR_DATA);
+    assert!(
+        BlobService::get_optional(runner.context(), &avatar_hash)
+            .await
+            .expect("avatar fixture permanent lookup should succeed")
+            .is_none(),
+        "avatar fixture hash must not already exist"
+    );
+    let upload = runner
+        .state()
+        .s3_files_bucket
+        .put_object(&s3_path, AVATAR_DATA)
+        .await
+        .expect("avatar fixture upload should succeed");
+    assert_eq!(upload.status_code(), 200);
+    let created_at = OffsetDateTime::now_utc();
+    blob_pending::ActiveModel {
+        external_id: Set(pending_blob_id.clone()),
+        created_by: Set(SAMPLE_USER_ID),
+        created_at: Set(created_at),
+        expires_at: Set(created_at + time::Duration::minutes(5)),
+        expected_length: Set(AVATAR_DATA.len().try_into().expect("fixture length fits")),
+        s3_path: Set(s3_path.clone()),
+        s3_hash: Set(None),
+        presign_url: Set("not-used-in-test".to_owned()),
+        site_id: Set(None),
+        page_id: Set(None),
+        content_type_label: Set(None),
+        content_type_description: Set(None),
+    }
+    .insert(&runner.state().database)
+    .await
+    .expect("avatar pending blob fixture should be inserted");
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": SAMPLE_USER_ID,
+            "avatar_uploaded_blob_id": pending_blob_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let target_after =
+        run_endpoint!(runner, user_get, json!({ "user": SAMPLE_USER_ID }),)
+            .expect("sample user should remain readable")
+            .user
+            .unwrap_wikijump()
+            .expect("sample user should remain a Wikijump user");
+
+    BlobPending::delete_by_id(&pending_blob_id)
+        .exec(&runner.state().database)
+        .await
+        .expect("avatar pending blob fixture cleanup should succeed");
+    runner
+        .state()
+        .s3_files_bucket
+        .delete_object(&s3_path)
+        .await
+        .expect("avatar temporary fixture cleanup should succeed");
+    runner
+        .state()
+        .s3_files_bucket
+        .delete_object(blob_hash_to_hex(&avatar_hash))
+        .await
+        .expect("rejected avatar permanent cleanup should succeed");
+
+    assert_contains_error!(error, ErrorType::Blob);
+    assert_eq!(
+        target_after.avatar_s3_hash, target_before.avatar_s3_hash,
+        "rejected avatar must leave the existing avatar untouched"
+    );
+}
+
+#[tokio::test]
+async fn regular_account_password_policy_rejects_short_create_passwords() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Short Password User",
+            "email": "short-password@example.invalid",
+            "locales": ["en"],
+            "password": "a",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    assert_contains_error!(
+        error,
+        ErrorType::UserPasswordTooShort {
+            length: 1,
+            minimum: 15,
+        },
+    );
+
+    assert!(
+        run_endpoint!(runner, user_get, json!({ "user": "short-password-user" }))
+            .is_none()
+    );
+
+    let created = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Compliant Password User",
+            "email": "compliant-password@example.invalid",
+            "locales": ["en"],
+            "password": "fifteen-chars!!",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    runner.set_request_context(RequestContext {
+        user_id: Some(created.user_id),
+        ..Default::default()
+    });
+    let self_edit_error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": created.user_id,
+            "password": "ééééééééééééééé",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(self_edit_error, ErrorType::PermissionDenied);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let before_password =
+        UserService::get_optional(runner.context(), Reference::Id(created.user_id))
+            .await
+            .expect("created user lookup should succeed")
+            .expect("created user should exist")
+            .unwrap_wikijump()
+            .expect("created user should be a Wikijump user")
+            .password;
+
+    let update_error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": created.user_id,
+            "password": " ",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(
+        update_error,
+        ErrorType::UserPasswordTooShort {
+            length: 1,
+            minimum: 15,
+        },
+    );
+    let unchanged_password =
+        UserService::get_optional(runner.context(), Reference::Id(created.user_id))
+            .await
+            .expect("created user lookup should succeed")
+            .expect("created user should exist")
+            .unwrap_wikijump()
+            .expect("created user should be a Wikijump user")
+            .password;
+    assert_eq!(unchanged_password, before_password);
+
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": created.user_id,
+            "password": "ééééééééééééééé",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let changed_password =
+        UserService::get_optional(runner.context(), Reference::Id(created.user_id))
+            .await
+            .expect("created user lookup should succeed")
+            .expect("created user should exist")
+            .unwrap_wikijump()
+            .expect("created user should be a Wikijump user")
+            .password;
+    assert_ne!(changed_password, before_password);
+}
+
+#[tokio::test]
+async fn display_preferences_round_trip_only_for_the_session_actor() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let user = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Display Locale Settings User",
+            "email": "display-locale-settings@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(user.user_id),
+        ..Default::default()
+    });
+    let updated = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "locales": ["ja-JP", "en"],
+            "color_scheme": "dark",
+            "font_preference": "open-dyslexic",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(updated.locales, ["ja-JP", "en"]);
+    assert_eq!(updated.color_scheme.as_str(), "dark");
+    assert_eq!(updated.font_preference.as_str(), "open-dyslexic");
+    let persisted = run_endpoint!(runner, user_get, json!({"user": user.user_id}))
+        .expect("display locale settings user should remain readable")
+        .user
+        .unwrap_wikijump()
+        .expect("display locale settings belong to a Wikijump user");
+    assert_eq!(persisted.locales, ["ja-JP", "en"]);
+    assert_eq!(persisted.color_scheme.as_str(), "dark");
+    assert_eq!(persisted.font_preference.as_str(), "open-dyslexic");
+
+    let invalid = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "locales": [],
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(invalid, ErrorType::User);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(SAMPLE_USER_ID),
+        ..Default::default()
+    });
+    let denied = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "locales": ["ko"],
+            "color_scheme": "light",
+            "font_preference": "default",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(denied, ErrorType::PermissionDenied);
+
+    let unchanged = run_endpoint!(runner, user_get, json!({"user": user.user_id}))
+        .expect("display locale settings user should remain readable")
+        .user
+        .unwrap_wikijump()
+        .expect("display locale settings belong to a Wikijump user");
+    assert_eq!(unchanged.locales, ["ja-JP", "en"]);
+    assert_eq!(unchanged.color_scheme.as_str(), "dark");
+    assert_eq!(unchanged.font_preference.as_str(), "open-dyslexic");
+}
+
+#[tokio::test]
+async fn user_import_reclaims_existing_wikidot_user() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let user_id = 700_001_i64;
+
+    known_user::ActiveModel {
+        user_id: Set(user_id),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("known_user fixture should insert");
+
+    wikidot_user::ActiveModel {
+        user_id: Set(i32::try_from(user_id).expect("fixture ID should fit i32")),
+        created_at: Set(OffsetDateTime::UNIX_EPOCH),
+        fetched_at: Set(OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1)),
+        is_deleted: Set(false),
+        name: Set(Some("Imported User".to_owned())),
+        slug: Set(Some("imported-user".to_owned())),
+        avatar_s3_hash: Set(None),
+        real_name: Set(None),
+        gender: Set(None),
+        birthday: Set(None),
+        location: Set(None),
+        biography: Set(None),
+        website: Set(None),
+        karma: Set(0),
+        is_pro: Set(false),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("wikidot_user fixture should insert");
+
+    let imported = run_endpoint!(
+        runner,
+        user_import,
+        json!({
+            "user_type": "regular",
+            "name": "Imported User",
+            "email": "imported-user@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "override_user_id": user_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    assert_eq!(imported.user_id, user_id);
+    assert_eq!(imported.slug, "imported-user");
+
+    let output = run_endpoint!(runner, user_get, json!({ "user": "imported-user" }))
+        .expect("imported Wikidot user should be fetchable as a Wikijump user");
+    let imported_user = output
+        .user
+        .unwrap_wikijump()
+        .expect("imported Wikidot user should now be a Wikijump user");
+    assert_eq!(imported_user.user_id, user_id);
+    assert_eq!(imported_user.slug, "imported-user");
+}
+
+#[tokio::test]
+async fn real_user_lookup_treats_wikidot_only_identity_as_absent() {
+    let runner = TestRunner::setup().await;
+    let user_id = 700_010_i64;
+
+    known_user::ActiveModel {
+        user_id: Set(user_id),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("known_user fixture should insert");
+
+    wikidot_user::ActiveModel {
+        user_id: Set(i32::try_from(user_id).expect("fixture ID should fit i32")),
+        created_at: Set(OffsetDateTime::UNIX_EPOCH),
+        fetched_at: Set(OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1)),
+        is_deleted: Set(false),
+        name: Set(Some("Wikidot Only User".to_owned())),
+        slug: Set(Some("wikidot-only-user".to_owned())),
+        avatar_s3_hash: Set(None),
+        real_name: Set(None),
+        gender: Set(None),
+        birthday: Set(None),
+        location: Set(None),
+        biography: Set(None),
+        website: Set(None),
+        karma: Set(0),
+        is_pro: Set(false),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("wikidot_user fixture should insert");
+
+    let generic = UserService::get_optional(runner.context(), Reference::Id(user_id))
+        .await
+        .expect("generic lookup should succeed")
+        .expect("generic lookup should find the Wikidot identity");
+    assert!(generic.is_wikidot());
+
+    let real = UserService::get_real_optional(runner.context(), Reference::Id(user_id))
+        .await
+        .expect("optional real-user lookup should not error");
+    assert!(real.is_none());
+
+    let error = UserService::get_real(runner.context(), Reference::Id(user_id))
+        .await
+        .expect_err("strict real-user lookup should report a missing user");
+    assert_contains_error!(error, ErrorType::UserNotFound);
+}
+
+#[tokio::test]
+async fn user_import_requires_admin_request_context() {
+    let runner = TestRunner::setup().await;
+
+    let error = run_endpoint_err!(
+        runner,
+        user_import,
+        json!({
+            "user_type": "regular",
+            "name": "Unauthorized Import User",
+            "email": "unauthorized-import-user@example.invalid",
+            "locales": ["en"],
+            "password": "test-password-long",
+            "bypass_email_verification": true,
+            "override_user_id": 700_003_i64,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    assert_contains_error!(error, ErrorType::NotAuthenticated);
+}
+
+#[tokio::test]
+async fn user_create_rejects_existing_override_user_id() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let user_id = 700_002_i64;
+
+    known_user::ActiveModel {
+        user_id: Set(user_id),
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("known_user fixture should insert");
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Plain Override User",
+            "email": "plain-override-user@example.invalid",
+            "locales": ["en"],
+            "password": "test-password-long",
+            "bypass_email_verification": true,
+            "override_user_id": user_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    assert_contains_error!(error, ErrorType::BadRequest);
+}
+#[tokio::test]
+async fn basic_update() {
+    let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
+
+    const USER_NAME: &str = "Jane Doe";
+    const USER_SLUG: &str = "jane-doe";
+
+    let user = run_endpoint!(runner, user_get, json!({ "user": USER_SLUG }));
+
+    assert!(user.is_none(), "User exists before creation");
+
+    let user = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": USER_NAME,
+            "email": "jane@private.me",
+            "locales": ["en_GB"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let user_id = user.user_id;
+    assert_eq!(user.slug, USER_SLUG);
+    runner.set_request_context(RequestContext {
+        user_id: Some(user_id),
+        ..Default::default()
+    });
+
+    let output = run_endpoint!(runner, user_get, json!({ "user": USER_SLUG }))
+        .expect("User does not exist after creation");
+
+    let user = output
+        .user
+        .unwrap_wikijump()
+        .expect("Returned user was not of type Wikijump");
+
+    assert_eq!(user.user_id, user_id);
+    assert_eq!(user.name, USER_NAME);
+    assert_eq!(user.slug, USER_SLUG);
+    assert!(user.updated_at.is_none());
+    assert!(user.deleted_at.is_none());
+    assert_eq!(user.name_changes_left, 2);
+    assert!(user.last_renamed_at.is_none());
+    let stored = UserService::get_optional(runner.context(), Reference::Id(user_id))
+        .await
+        .expect("created user lookup should succeed")
+        .expect("created user should exist")
+        .unwrap_wikijump()
+        .expect("created user should be a Wikijump user");
+    assert!(!stored.password.is_empty());
+    assert_str_eq!(user.email, Some("jane@private.me"));
+    assert!(user.email_verified_at.is_none());
+    assert!(stored.email_validation_info.is_some());
+    assert!(user.email_validation_at.is_some());
+    assert_eq!(user.locales.len(), 1);
+    assert_eq!(&user.locales[0], "en_GB");
+    assert!(user.real_name.is_none());
+    assert!(user.pronouns.is_none());
+    assert!(user.birthday.is_none());
+    assert!(user.location.is_none());
+    assert!(user.biography.is_none());
+    assert!(user.user_page.is_none());
+    assert!(output.aliases.is_empty());
+
+    let user = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": user_id,
+            "real_name": "Jane H. Doe",
+            "user_page": "https://example.net",
+            "pronouns": "she/they",
+            "birthday": "1986-02-01",
+            "location": "Edinburgh, Scotland",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let last_user = user;
+    let output = run_endpoint!(runner, user_get, json!({ "user": user_id }))
+        .expect("User does not exist");
+
+    let user = output
+        .user
+        .unwrap_wikijump()
+        .expect("Returned user not of type Wikijump");
+
+    let birthday = Date::from_calendar_date(1986, Month::February, 1).unwrap();
+    assert_eq!(user, last_user);
+    assert_str_eq!(user.real_name, Some("Jane H. Doe"));
+    assert_str_eq!(user.pronouns, Some("she/they"));
+    assert_eq!(user.birthday, Some(birthday));
+    assert_str_eq!(user.location, Some("Edinburgh, Scotland"));
+    assert!(user.biography.is_none());
+    assert_str_eq!(user.user_page, Some("https://example.net"));
+    let old_password =
+        UserService::get_optional(runner.context(), Reference::Id(user_id))
+            .await
+            .expect("user lookup should succeed")
+            .expect("user should exist")
+            .unwrap_wikijump()
+            .expect("user should be a Wikijump user")
+            .password;
+
+    let user = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": USER_SLUG,
+            "email": "jane@wikijump.dev",
+            "current_password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let stored = UserService::get_optional(runner.context(), Reference::Id(user_id))
+        .await
+        .expect("user lookup should succeed")
+        .expect("user should exist")
+        .unwrap_wikijump()
+        .expect("user should be a Wikijump user");
+    assert!(stored.email_validation_info.is_some());
+    assert!(user.email_validation_at.is_some());
+    assert_eq!(user.user_id, user_id);
+    assert_str_eq!(user.email, Some("jane@wikijump.dev"));
+    assert!(user.biography.is_none());
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": USER_SLUG,
+            "email": "jane@spam.xxx",
+            "current_password": "password-fixture",
+            "biography": "This is a spam account now",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::DisallowedEmail);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": USER_SLUG,
+            "password": "changed-password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let new_password =
+        UserService::get_optional(runner.context(), Reference::Id(user_id))
+            .await
+            .expect("user lookup should succeed")
+            .expect("user should exist")
+            .unwrap_wikijump()
+            .expect("user should be a Wikijump user")
+            .password;
+    assert_ne!(new_password, old_password);
+}
+
+#[tokio::test]
+async fn user_edit_and_delete_return_projected_output_without_credential_material() {
+    let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
+    let created = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Projection Check User",
+            "email": "projection-check@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    runner.set_request_context(RequestContext {
+        user_id: Some(created.user_id),
+        ..Default::default()
+    });
+
+    let edited = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": created.user_id,
+            "biography": "projection check",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let edited_json =
+        serde_json::to_value(&edited).expect("edited output should serialize");
+    for forbidden in [
+        "password",
+        "multi_factor_secret",
+        "multi_factor_recovery_codes",
+        "email_validation_info",
+    ] {
+        assert!(
+            edited_json.get(forbidden).is_none(),
+            "user_edit output must not contain {forbidden}",
+        );
+    }
+    assert_str_eq!(edited.email, Some("projection-check@example.invalid"));
+    assert_str_eq!(edited.biography, Some("projection check"));
+
+    let deleted = run_endpoint!(
+        runner,
+        user_delete,
+        json!({
+            "user": created.user_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let deleted_json =
+        serde_json::to_value(&deleted).expect("deleted output should serialize");
+    for forbidden in [
+        "password",
+        "multi_factor_secret",
+        "multi_factor_recovery_codes",
+        "email_validation_info",
+    ] {
+        assert!(
+            deleted_json.get(forbidden).is_none(),
+            "user_delete output must not contain {forbidden}",
+        );
+    }
+    assert!(deleted.deleted_at.is_some());
+}
+
+#[tokio::test]
+async fn preexisting_duplicate_email_verify_and_login_behavior() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let first = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "First Unverified Email User",
+            "email": "shared-unverified@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let second = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Second Unverified Email User",
+            "email": "shared-unverified@example.invalid",
+            "locales": ["en"],
+            "password": "changed-password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_ne!(first.user_id, second.user_id);
+
+    let error = run_endpoint_err!(
+        runner,
+        auth_login,
+        json!({
+            "name_or_email": "shared-unverified@example.invalid",
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+            "user_agent": "verified-email-test",
+        }),
+    );
+    assert_contains_error!(error, ErrorType::InvalidAuthentication);
+
+    let verified = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": first.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(verified.email_verified_at.is_some());
+
+    let name_owner = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "shared-unverified@example.invalid",
+            "email": "name-owner@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_ne!(name_owner.user_id, first.user_id);
+
+    let login = run_endpoint!(
+        runner,
+        auth_login,
+        json!({
+            "name_or_email": "shared-unverified@example.invalid",
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+            "user_agent": "verified-email-test",
+        }),
+    );
+    let session = run_endpoint!(runner, auth_session_get, json!([login.session_token]),)
+        .expect("verified email login should create a session");
+    assert_eq!(session.user_id, first.user_id);
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": second.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserEmailEmpty);
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Blocked Verified Email User",
+            "email": "shared-unverified@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    assert_contains_error!(error, ErrorType::UserExists);
+}
+
+#[tokio::test]
+async fn verifying_email_displaces_other_pending_claims() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let first = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "First Pending Email Claim",
+            "email": "disputed-mailbox@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let second = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Second Pending Email Claim",
+            "email": "disputed-mailbox@example.invalid",
+            "locales": ["en"],
+            "password": "changed-password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_ne!(first.user_id, second.user_id);
+
+    let verified = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": first.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(verified.email_verified_at.is_some());
+
+    let displaced = run_endpoint!(runner, user_get, json!({"user": second.user_id}))
+        .expect("displaced user should remain readable")
+        .user
+        .unwrap_wikijump()
+        .expect("displaced user should be a Wikijump user");
+    assert_eq!(displaced.email.as_deref(), Some(""));
+    assert!(displaced.email_verified_at.is_none());
+
+    let error = run_endpoint_err!(
+        runner,
+        auth_login,
+        json!({
+            "name_or_email": "Second Pending Email Claim",
+            "password": "changed-password-fixture",
+            "ip_address": common::IP_ADDRESS,
+            "user_agent": "displaced-claim-test",
+        }),
+    );
+    assert_contains_error!(error, ErrorType::InvalidAuthentication);
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": second.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserEmailEmpty);
+
+    let relocated = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": second.user_id,
+            "email": "relocated-claim@example.invalid",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_str_eq!(relocated.email, Some("relocated-claim@example.invalid"));
+    let relocated = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": second.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(relocated.email_verified_at.is_some());
+}
+
+#[tokio::test]
+async fn changing_email_clears_verified_ownership() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let user = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Verified Email Change User",
+            "email": "verified-before-change@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let verified = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(verified.email_verified_at.is_some());
+
+    let unchanged = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "email": "verified-before-change@example.invalid",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(unchanged.email_verified_at.is_some());
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "email": "unverified-after-change@example.invalid",
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::BadRequest);
+
+    let changed = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "email": "unverified-after-change@example.invalid",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(changed.email_verified_at.is_none());
+}
+
+#[tokio::test]
+async fn user_mutations_enforce_request_actor_and_staff_only_fields() {
+    let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
+
+    let target = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Mutation Target User",
+            "email": "mutation-target@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let other = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Other Mutation User",
+            "email": "other-mutation-user@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": target.user_id,
+            "biography": "unauthenticated edit",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::NotAuthenticated);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(other.user_id),
+        ..Default::default()
+    });
+    let error = run_endpoint_err!(
+        runner,
+        user_delete,
+        json!({
+            "user": target.user_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(target.user_id),
+        ..Default::default()
+    });
+    let updated = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": target.user_id,
+            "biography": "self-service edit",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_str_eq!(updated.biography, Some("self-service edit"));
+
+    let updated = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": target.user_id,
+            "forum_signature": "**Forum signature**\nSecond line",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_str_eq!(
+        updated.forum_signature,
+        Some("**Forum signature**\nSecond line"),
+    );
+
+    for invalid_signature in ["x".repeat(401), "one\ntwo\nthree\nfour\nfive".to_owned()] {
+        let error = run_endpoint_err!(
+            runner,
+            user_edit,
+            json!({
+                "user": target.user_id,
+                "forum_signature": invalid_signature,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        assert_contains_error!(error, ErrorType::BadRequest);
+    }
+    let unchanged = run_endpoint!(runner, user_get, json!({"user": target.user_id}))
+        .expect("signature target should still exist")
+        .user
+        .unwrap_wikijump()
+        .expect("signature target should remain a Wikijump user");
+    assert_str_eq!(
+        unchanged.forum_signature,
+        Some("**Forum signature**\nSecond line"),
+    );
+
+    let cleared = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": target.user_id,
+            "forum_signature": "",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(cleared.forum_signature.is_none());
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": target.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+
+    let error = run_endpoint_err!(
+        runner,
+        user_add_name_change,
+        json!({"user": target.user_id}),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let name_changes = run_endpoint!(
+        runner,
+        user_add_name_change,
+        json!({"user": target.user_id}),
+    );
+    assert_eq!(name_changes, runner.config().maximum_name_changes);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(target.user_id),
+        ..Default::default()
+    });
+    let deleted = run_endpoint!(
+        runner,
+        user_delete,
+        json!({
+            "user": target.user_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(deleted.user_id, target.user_id);
+    assert!(deleted.deleted_at.is_some());
+}
+
+#[tokio::test]
+async fn user_delete_audits_the_authenticated_actor_target_and_request_ip_once() {
+    let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
+    let target = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Delete Audit Target",
+            "email": "delete-audit-target@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let deleted = run_endpoint!(
+        runner,
+        user_delete,
+        json!({
+            "user": target.user_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(deleted.deleted_at.is_some());
+
+    let events = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("user.delete"))
+        .filter(AuditLogColumn::ExtraId1.eq(target.user_id))
+        .all(runner.context().transaction())
+        .await
+        .expect("user deletion audit lookup should succeed");
+    assert_eq!(events.len(), 1);
+    let event = &events[0];
+    assert_eq!(event.user_id, Some(ADMIN_USER_ID));
+    assert_eq!(event.extra_id_1, Some(target.user_id));
+    assert_eq!(event.ip_address.ip(), common::IP_ADDRESS);
+    assert_eq!(event.site_id, None);
+    assert_eq!(event.page_id, None);
+    assert_eq!(event.extra_id_2, None);
+    assert_eq!(event.extra_string_1, None);
+    assert_eq!(event.extra_string_2, None);
+    assert_eq!(event.extra_number, None);
+
+    run_endpoint!(
+        runner,
+        user_delete,
+        json!({
+            "user": target.user_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let event_count = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("user.delete"))
+        .filter(AuditLogColumn::ExtraId1.eq(target.user_id))
+        .count(runner.context().transaction())
+        .await
+        .expect("user deletion audit count should succeed");
+    assert_eq!(
+        event_count, 1,
+        "an already-deleted user must not be audited"
+    );
+}
+
+#[tokio::test]
+async fn user_delete_denial_and_missing_target_do_not_emit_audit_events() {
+    let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
+    let target = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Denied Delete Audit Target",
+            "email": "denied-delete-audit-target@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    runner.set_request_context(RequestContext {
+        user_id: Some(SAMPLE_USER_ID),
+        ..Default::default()
+    });
+
+    let error = run_endpoint_err!(
+        runner,
+        user_delete,
+        json!({
+            "user": target.user_id,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+    let denied_count = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("user.delete"))
+        .filter(AuditLogColumn::ExtraId1.eq(target.user_id))
+        .count(runner.context().transaction())
+        .await
+        .expect("denied user deletion audit count should succeed");
+    assert_eq!(denied_count, 0);
+
+    const MISSING_USER_ID: i64 = 8_765_432_109;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let error = run_endpoint_err!(
+        runner,
+        user_delete,
+        json!({
+            "user": MISSING_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::User);
+    let missing_count = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("user.delete"))
+        .filter(AuditLogColumn::ExtraId1.eq(MISSING_USER_ID))
+        .count(runner.context().transaction())
+        .await
+        .expect("failed user deletion audit count should succeed");
+    assert_eq!(missing_count, 0);
+}
+
+#[tokio::test]
+async fn user_delete_and_its_audit_event_roll_back_together() {
+    let mut runner = TestRunner::setup().await;
+    let baseline_count = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("user.delete"))
+        .filter(AuditLogColumn::ExtraId1.eq(SAMPLE_USER_ID))
+        .count(runner.context().transaction())
+        .await
+        .expect("baseline user deletion audit count should succeed");
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let deleted = run_endpoint!(
+        runner,
+        user_delete,
+        json!({
+            "user": SAMPLE_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(deleted.deleted_at.is_some());
+    let in_transaction_count = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("user.delete"))
+        .filter(AuditLogColumn::ExtraId1.eq(SAMPLE_USER_ID))
+        .count(runner.context().transaction())
+        .await
+        .expect("in-transaction user deletion audit count should succeed");
+    assert_eq!(in_transaction_count, baseline_count + 1);
+    runner.teardown().await;
+
+    let runner = TestRunner::setup().await;
+    let user = run_endpoint!(runner, user_get, json!({"user": SAMPLE_USER_ID}),)
+        .expect("rolled-back user should remain present")
+        .user
+        .unwrap_wikijump()
+        .expect("sample user should remain a Wikijump user");
+    assert!(user.deleted_at.is_none());
+    let rolled_back_count = AuditLogTable::find()
+        .filter(AuditLogColumn::EventType.eq("user.delete"))
+        .filter(AuditLogColumn::ExtraId1.eq(SAMPLE_USER_ID))
+        .count(runner.context().transaction())
+        .await
+        .expect("rolled-back user deletion audit count should succeed");
+    assert_eq!(rolled_back_count, baseline_count);
+}
+
+#[tokio::test]
+async fn public_user_creation_rejects_privileged_fields() {
+    let runner = TestRunner::setup().await;
+
+    for privileged_fields in [
+        json!({"bypass_filter": true}),
+        json!({"bypass_email_verification": true}),
+        json!({"override_user_id": 700_100_i64}),
+        json!({"user_type": "system"}),
+    ] {
+        let mut input = json!({
+            "user_type": "regular",
+            "name": "Privileged Public User",
+            "email": "privileged-public-user@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        });
+        input
+            .as_object_mut()
+            .expect("fixture input should be an object")
+            .extend(
+                privileged_fields
+                    .as_object()
+                    .expect("fixture fields should be an object")
+                    .clone(),
+            );
+
+        let error = run_endpoint_err!(runner, user_create, input);
+        assert_contains_error!(error, ErrorType::NotAuthenticated);
+    }
+}
+
+#[tokio::test]
+async fn wikidot_user() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    const USER_ID: i32 = 12345;
+    const USER_NAME: &str = "Old Guy";
+    const USER_SLUG: &str = "old-guy";
+
+    let ImportUserOutput { user_id } = run_endpoint!(
+        runner,
+        import_wikidot_user,
+        json!({
+            "user_id": USER_ID,
+            "created_at": "2009-05-01T16:32:20+00:00",
+            "fetched_at": "2026-02-02T10:00:00+00:00",
+            "user_type": "extant",
+            "name": USER_NAME,
+            "slug": USER_SLUG,
+            "avatar_uploaded_blob_id": null,
+            "real_name": "Bob Smith",
+            "gender": "male",
+            "birthday": null,
+            "location": null,
+            "biography": "Just some old guy who made an account on Wikidot",
+            "website": null,
+            "karma": 2,
+            "is_pro": false,
+            "importing_user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(user_id, USER_ID, "Outputted user ID does not match input");
+
+    fn check_wikidot_user(user: &WikidotUserModel) {
+        assert_eq!(user.user_id, USER_ID);
+        assert_eq!(user.created_at, datetime!(2009-05-01 16:32:20 UTC));
+        assert_eq!(user.fetched_at, datetime!(2026-02-02 10:00:00 UTC));
+        assert_str_eq!(user.name, Some(USER_NAME));
+        assert_str_eq!(user.slug, Some(USER_SLUG));
+        assert!(user.avatar_s3_hash.is_none());
+        assert_str_eq!(user.real_name, Some("Bob Smith"));
+        assert_str_eq!(user.gender, Some("male"));
+        assert!(user.birthday.is_none());
+        assert!(user.location.is_none());
+        assert_str_eq!(
+            user.biography,
+            Some("Just some old guy who made an account on Wikidot"),
+        );
+        assert!(user.website.is_none());
+        assert_eq!(user.karma, 2);
+        assert!(!user.is_pro);
+    }
+
+    let output = run_endpoint!(runner, user_get, json!({ "user": USER_ID }))
+        .expect("No user exists after Wikidot user creation");
+
+    let user = match output.user {
+        UserOutput::Wikidot(user) => user,
+        UserOutput::Wikijump(_) => panic!("Returned user was not of type Wikidot"),
+    };
+
+    check_wikidot_user(&user);
+
+    let wikijump_user = run_endpoint!(
+        runner,
+        user_activate_from_wikidot,
+        json!({
+            "user_id": USER_ID,
+            "user_type": "regular",
+            "email": "bob@wikijump",
+            "locales": ["en-AU", "en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let output = run_endpoint!(runner, user_get, json!({ "user": USER_SLUG }))
+        .expect("User does not exist");
+
+    let user = output
+        .user
+        .unwrap_wikijump()
+        .expect("Returned user not of type Wikijump");
+
+    let expected =
+        UserOutput::new(User::Wikijump(Box::new(wikijump_user)), Some(ADMIN_USER_ID))
+            .unwrap_wikijump()
+            .expect("Returned user not of type Wikijump");
+    assert_eq!(user, expected, "Wikijump user data doesn't match returned",);
+    assert_eq!(user.created_at, datetime!(2009-05-01 16:32:20 UTC));
+    assert_eq!(user.name, USER_NAME);
+    assert_eq!(user.slug, USER_SLUG);
+    assert_str_eq!(user.email, Some("bob@wikijump"));
+    assert_eq!(user.locales, ["en-AU", "en"]);
+    assert_str_eq!(user.real_name, Some("Bob Smith"));
+    assert_str_eq!(user.pronouns, Some("male"));
+    assert!(user.birthday.is_none());
+    assert!(user.location.is_none());
+
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": USER_ID,
+            "real_name": "Robert A. Smith",
+            "birthday": "1955-03-03",
+            "location": "Australia",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let output = run_endpoint!(runner, user_get, json!({ "user": USER_SLUG }))
+        .expect("User does not exist");
+
+    let user = output
+        .user
+        .unwrap_wikijump()
+        .expect("Returned user not of type Wikijump");
+
+    assert_str_eq!(user.real_name, Some("Robert A. Smith"));
+    assert_str_eq!(user.location, Some("Australia"));
+    assert_eq!(user.birthday, Some(date!(1955 - 03 - 03)));
+
+    let txn = runner.context().transaction();
+    let user: WikidotUserModel = WikidotUser::find_by_id(USER_ID)
+        .one(txn)
+        .await
+        .expect("Unable to fetch wikidot_user row")
+        .expect("No wikidot_user row found");
+
+    check_wikidot_user(&user);
+}
+
+async fn stored_avatar(runner: &TestRunner, user_id: i64) -> Option<Vec<u8>> {
+    run_endpoint!(runner, user_get, json!({ "user": user_id }))
+        .expect("avatar fixture user should exist")
+        .user
+        .unwrap_wikijump()
+        .expect("fixture user should be a Wikijump user")
+        .avatar_s3_hash
+}
+
+#[tokio::test]
+async fn avatar_removal_is_owner_only_and_clears_only_the_association() {
+    let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
+
+    let owner = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Avatar Owner",
+            "email": "avatar-owner@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let other = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Avatar Bystander",
+            "email": "avatar-bystander@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    const OWNER_HASH: [u8; 64] = [0xab; 64];
+    const OTHER_HASH: [u8; 64] = [0xcd; 64];
+    for (user_id, hash) in [(owner.user_id, OWNER_HASH), (other.user_id, OTHER_HASH)] {
+        user::ActiveModel {
+            user_id: Set(user_id),
+            avatar_s3_hash: Set(Some(hash.to_vec())),
+            ..Default::default()
+        }
+        .update(runner.context().transaction())
+        .await
+        .expect("avatar fixture should be stored");
+    }
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": owner.user_id,
+            "avatar_uploaded_blob_id": null,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::NotAuthenticated);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(other.user_id),
+        ..Default::default()
+    });
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": owner.user_id,
+            "avatar_uploaded_blob_id": null,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+    assert_eq!(
+        stored_avatar(&runner, owner.user_id).await,
+        Some(OWNER_HASH.to_vec())
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(owner.user_id),
+        ..Default::default()
+    });
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": owner.user_id,
+            "biography": "edited without touching the avatar",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(
+        stored_avatar(&runner, owner.user_id).await,
+        Some(OWNER_HASH.to_vec())
+    );
+
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": owner.user_id,
+            "avatar_uploaded_blob_id": null,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(stored_avatar(&runner, owner.user_id).await, None);
+    assert_eq!(
+        stored_avatar(&runner, other.user_id).await,
+        Some(OTHER_HASH.to_vec())
+    );
+
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": owner.user_id,
+            "avatar_uploaded_blob_id": null,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(stored_avatar(&runner, owner.user_id).await, None);
+    assert_eq!(
+        stored_avatar(&runner, other.user_id).await,
+        Some(OTHER_HASH.to_vec())
+    );
+}
+
+#[tokio::test]
+async fn self_email_change_requires_current_password_proof() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let user = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Email Proof User",
+            "email": "before-proof@example.invalid",
+            "locales": ["en"],
+            "password": "email-proof-password",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(user.user_id),
+        ..Default::default()
+    });
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "email": "after-proof@example.invalid",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::InvalidAuthentication);
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "email": "after-proof@example.invalid",
+            "current_password": "not-the-password",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::InvalidAuthentication);
+
+    let renamed = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "name": "Email Proof Renamed",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_str_eq!(renamed.email, Some("before-proof@example.invalid"));
+
+    let changed = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": user.user_id,
+            "email": "after-proof@example.invalid",
+            "current_password": "email-proof-password",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_str_eq!(changed.email, Some("after-proof@example.invalid"));
+    assert!(changed.email_verified_at.is_none());
+}
+
+#[tokio::test]
+async fn avatar_changes_drop_only_that_users_wws_cache_entry() {
+    use redis::AsyncCommands;
+
+    let mut runner = TestRunner::setup().await;
+    common::allow_registration_without_challenge(&mut runner).await;
+    let mut user_ids = Vec::new();
+    for (name, email) in [
+        ("Avatar Cache Owner", "avatar-cache-owner@example.invalid"),
+        (
+            "Avatar Cache Bystander",
+            "avatar-cache-bystander@example.invalid",
+        ),
+    ] {
+        let created = run_endpoint!(
+            runner,
+            user_create,
+            json!({
+                "user_type": "regular",
+                "name": name,
+                "email": email,
+                "locales": ["en"],
+                "password": "password-fixture",
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        user::ActiveModel {
+            user_id: Set(created.user_id),
+            avatar_s3_hash: Set(Some([0xab; 64].to_vec())),
+            ..Default::default()
+        }
+        .update(runner.context().transaction())
+        .await
+        .expect("avatar fixture should be stored");
+        user_ids.push(created.user_id);
+    }
+    let (owner, other) = (user_ids[0], user_ids[1]);
+    let cached = |user_id: i64| format!("user_avatar:{user_id}");
+    let mut redis = runner.context().redis();
+    for user_id in [owner, other] {
+        let _: () = redis
+            .set(cached(user_id), "stale-avatar-hash")
+            .await
+            .expect("cache fixture should be stored");
+    }
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(owner),
+        ..Default::default()
+    });
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": owner,
+            "biography": "edited without touching the avatar",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let kept: Option<String> = redis.get(cached(owner)).await.expect("cache read");
+    assert_eq!(kept.as_deref(), Some("stale-avatar-hash"));
+
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": owner,
+            "avatar_uploaded_blob_id": null,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    let removed: Option<String> = redis.get(cached(owner)).await.expect("cache read");
+    let untouched: Option<String> = redis.get(cached(other)).await.expect("cache read");
+    assert_eq!(removed, None);
+    assert_eq!(untouched.as_deref(), Some("stale-avatar-hash"));
+
+    let _: usize = redis.del(cached(other)).await.expect("cache cleanup");
+}
+
+#[tokio::test]
+async fn user_create_and_email_change_reject_verified_duplicate_emails() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let first = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "First Email Owner",
+            "email": "taken-email@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(first.user_id > 0);
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": first.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Second Email Claimant",
+            "email": "taken-email@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+
+    let changer = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Email Changer",
+            "email": "changer@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(changer.user_id),
+        ..Default::default()
+    });
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": changer.user_id,
+            "email": "taken-email@example.invalid",
+            "current_password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+
+    let changed = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": changer.user_id,
+            "email": "changer-new@example.invalid",
+            "current_password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_str_eq!(changed.email, Some("changer-new@example.invalid"));
+}
+
+#[tokio::test]
+async fn user_edit_rejects_nfkc_fold_variants_of_occupied_email() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let tag = cuid();
+
+    for (label, occupied_local, folded_local) in [
+        (
+            "digit",
+            format!("nfkc-{tag}-digit-1"),
+            format!("nfkc-{tag}-digit-１"),
+        ),
+        (
+            "ligature",
+            format!("nfkc-{tag}-fi-user"),
+            format!("nfkc-{tag}-ﬁ-user"),
+        ),
+        (
+            "zeta",
+            format!("nfkc-{tag}-z-user"),
+            format!("nfkc-{tag}-ｚ-user"),
+        ),
+        (
+            "latin",
+            format!("nfkc-{tag}-latin"),
+            format!("ｎｆｋｃ-{tag}-ｌａｔｉｎ"),
+        ),
+    ] {
+        let occupied_email = format!("{occupied_local}@example.invalid");
+        let folded_email = format!("{folded_local}@example.invalid");
+        run_endpoint!(
+            runner,
+            user_create,
+            json!({
+                "user_type": "regular",
+                "name": format!("NFKC Occupied {label} {tag}"),
+                "email": occupied_email,
+                "locales": ["en"],
+                "password": "password-fixture",
+                "bypass_email_verification": true,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        let editor_email = format!("nfkc-editor-{label}-{tag}@example.invalid");
+        let editor = run_endpoint!(
+            runner,
+            user_create,
+            json!({
+                "user_type": "regular",
+                "name": format!("NFKC Editor {label} {tag}"),
+                "email": editor_email,
+                "locales": ["en"],
+                "password": "password-fixture",
+                "bypass_email_verification": true,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+
+        let error = run_endpoint_err!(
+            runner,
+            user_edit,
+            json!({
+                "user": editor.user_id,
+                "email": folded_email,
+                "ip_address": common::IP_ADDRESS,
+            }),
+        );
+        assert_contains_error!(error, ErrorType::InvalidEmail);
+        let stored = user::Entity::find_by_id(editor.user_id)
+            .one(runner.context().transaction())
+            .await
+            .expect("editor should remain readable")
+            .expect("editor should exist");
+        assert_eq!(stored.email, editor_email, "{label} variant was stored");
+    }
+}
+
+#[tokio::test]
+async fn user_edit_rejects_ascii_equivalent_of_stored_nfkc_folded_email() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let tag = cuid();
+
+    let occupied = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": format!("NFKC Edit Occupied {tag}"),
+            "email": format!("nfkc-edit-provisional-{tag}@example.invalid"),
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    force_user_email(
+        &runner,
+        occupied.user_id,
+        &format!("ｎｆｋｃ-ｅｄｉｔ-ｌｅｇａｃｙ-{tag}@example.invalid"),
+    )
+    .await;
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": occupied.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let editor_email = format!("nfkc-edit-editor-{tag}@example.invalid");
+    let editor = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": format!("NFKC Edit Editor {tag}"),
+            "email": editor_email,
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": editor.user_id,
+            "email": format!("nfkc-edit-legacy-{tag}@example.invalid"),
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+    let stored = user::Entity::find_by_id(editor.user_id)
+        .one(runner.context().transaction())
+        .await
+        .expect("editor should remain readable")
+        .expect("editor should exist");
+    assert_eq!(stored.email, editor_email);
+}
+
+#[tokio::test]
+async fn user_create_rejects_ascii_equivalent_of_stored_nfkc_folded_email() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+    let tag = cuid();
+
+    let legacy = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": format!("NFKC Legacy {tag}"),
+            "email": format!("nfkc-legacy-provisional-{tag}@example.invalid"),
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    force_user_email(
+        &runner,
+        legacy.user_id,
+        &format!("ｎｆｋｃ-ｌｅｇａｃｙ-{tag}@example.invalid"),
+    )
+    .await;
+    run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": legacy.user_id,
+            "email_verified": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": format!("NFKC ASCII Claimant {tag}"),
+            "email": format!("nfkc-legacy-{tag}@example.invalid"),
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+}
+
+#[tokio::test]
+async fn user_create_and_email_change_reject_invisible_format_emails() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let first = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Format Email Owner",
+            "email": "format-mail@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(first.user_id > 0);
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Format Email Claimant",
+            "email": "format-ma\u{200c}il@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::InvalidEmail);
+
+    let changer = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Format Email Changer",
+            "email": "format-changer@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(changer.user_id),
+        ..Default::default()
+    });
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": changer.user_id,
+            "email": "format-ma\u{200c}il@example.invalid",
+            "current_password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::InvalidEmail);
+
+    let changed = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": changer.user_id,
+            "email": "format-changer+new@example.invalid",
+            "current_password": "password-fixture",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_str_eq!(changed.email, Some("format-changer+new@example.invalid"));
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let nonascii = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Nonascii Mailbox User",
+            "email": "ユーザー+tag@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(nonascii.user_id > 0);
+}
+
+#[tokio::test]
+async fn user_create_and_rename_reject_invisible_format_names() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let victim = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "artex-hunter-c",
+            "email": "format-name-victim@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(victim.slug, "artex-hunter-c");
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "artex-h\u{200b}unter-c",
+            "email": "format-name-fold@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserNameInvalidCharacters);
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Isolate \u{2066}User",
+            "email": "format-name-isolate@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserNameInvalidCharacters);
+
+    let spaced = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Ordinary Space-Name",
+            "email": "format-name-spaced@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(spaced.slug, "ordinary-space-name");
+
+    let nonascii = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Élodie Durand",
+            "email": "format-name-nonascii@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(nonascii.user_id > 0);
+
+    let attacker = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Format Rename User",
+            "email": "format-name-rename@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(attacker.user_id),
+        ..Default::default()
+    });
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": attacker.user_id,
+            "name": "artex-h\u{200b}unter-c",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserNameInvalidCharacters);
+
+    let renamed = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": attacker.user_id,
+            "name": "Valid Renamed-Name",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(renamed.slug, "valid-renamed-name");
+}
+
+#[tokio::test]
+async fn user_import_rejects_invisible_format_names_and_emails() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    insert_wikidot_user(
+        &runner,
+        700_031,
+        "Import\u{200b}ed User",
+        "imported-format-user",
+        false,
+        0,
+        false,
+    )
+    .await;
+
+    let error = run_endpoint_err!(
+        runner,
+        user_import,
+        json!({
+            "user_type": "regular",
+            "name": "Import\u{200b}ed User",
+            "email": "import-format-name@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "override_user_id": 700_031_i64,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserNameInvalidCharacters);
+
+    insert_wikidot_user(
+        &runner,
+        700_032,
+        "Imported Mail User",
+        "imported-mail-user",
+        false,
+        0,
+        false,
+    )
+    .await;
+
+    let error = run_endpoint_err!(
+        runner,
+        user_import,
+        json!({
+            "user_type": "regular",
+            "name": "Imported Mail User",
+            "email": "import-ma\u{200c}il@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_email_verification": true,
+            "override_user_id": 700_032_i64,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::InvalidEmail);
+}
+
+#[tokio::test]
+async fn user_create_and_rename_reject_confusable_names() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let victim = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Sectest Eve",
+            "email": "sectest-eve@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(victim.slug, "sectest-eve");
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Sectest \u{0415}ve",
+            "email": "sectest-confusable@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+
+    let confusable = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Reverse \u{0415}ve",
+            "email": "reverse-confusable@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_ne!(confusable.slug, "reverse-eve");
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Reverse Eve",
+            "email": "reverse-latin@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+
+    let bystander = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "\u{0414}mitry Test",
+            "email": "dmitry-test@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert!(bystander.user_id > 0);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(bystander.user_id),
+        ..Default::default()
+    });
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": bystander.user_id,
+            "name": "Sectest \u{0415}ve",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+
+    let renamed = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": bystander.user_id,
+            "name": "Dmitry Renamed",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(renamed.slug, "dmitry-renamed");
+}
+
+#[tokio::test]
+async fn user_create_and_rename_reject_confusables_of_digit_slugs() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let victim_one = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Cycle3 Vic1",
+            "email": "cycle3-vic1@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(victim_one.slug, "cycle3-vic1");
+
+    let victim_zero = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Cycle3 M0do",
+            "email": "cycle3-m0do@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(victim_zero.slug, "cycle3-m0do");
+
+    let control = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Cycle3 Vic2",
+            "email": "cycle3-vic2@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(control.slug, "cycle3-vic2");
+
+    let attacker_one = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Cycle3 Attacker One",
+            "email": "cycle3-attacker-one@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let attacker_zero = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Cycle3 Attacker Zero",
+            "email": "cycle3-attacker-zero@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Cycle3 Vi\u{0441}1",
+            "email": "cycle3-vic1-register@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+
+    let error = run_endpoint_err!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Cycle3 M\u{043e}do",
+            "email": "cycle3-m0do-register@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(attacker_one.user_id),
+        ..Default::default()
+    });
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": attacker_one.user_id,
+            "name": "Cycle3 Vi\u{0441}1",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(attacker_zero.user_id),
+        ..Default::default()
+    });
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": attacker_zero.user_id,
+            "name": "Cycle3 M\u{043e}do",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+}
+
+#[tokio::test]
+async fn user_rename_rejects_live_slug_and_foreign_alias() {
+    let mut runner = TestRunner::setup().await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let victim = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Original Victim",
+            "email": "original-victim@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    let attacker = run_endpoint!(
+        runner,
+        user_create,
+        json!({
+            "user_type": "regular",
+            "name": "Rename Attacker",
+            "email": "rename-attacker@example.invalid",
+            "locales": ["en"],
+            "password": "password-fixture",
+            "bypass_filter": true,
+            "bypass_email_verification": true,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(victim.user_id),
+        ..Default::default()
+    });
+
+    let renamed = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": victim.user_id,
+            "name": "Victim Renamed",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(renamed.slug, "victim-renamed");
+    assert_eq!(renamed.name_changes_left, 1);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(attacker.user_id),
+        ..Default::default()
+    });
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": attacker.user_id,
+            "name": "Victim Renamed",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+
+    let error = run_endpoint_err!(
+        runner,
+        user_edit,
+        json!({
+            "user": attacker.user_id,
+            "name": "Original Victim",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_contains_error!(error, ErrorType::UserExists);
+
+    runner.set_request_context(RequestContext {
+        user_id: Some(victim.user_id),
+        ..Default::default()
+    });
+
+    let reclaimed = run_endpoint!(
+        runner,
+        user_edit,
+        json!({
+            "user": victim.user_id,
+            "name": "Original Victim",
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    assert_eq!(reclaimed.slug, "original-victim");
+    assert_eq!(reclaimed.name_changes_left, 1);
+}
