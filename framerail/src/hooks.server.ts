@@ -21,7 +21,11 @@ import {
 import { resolveCookieSessionToken } from "$lib/server/auth/get-session"
 import { storeRequestContext } from "$lib/server/request-context"
 import { loadSiteInfo } from "$lib/server/load/site-info"
-import { applyStaticSecurityHeaders } from "$lib/server/security-headers"
+import { parseDeploymentEnvironment } from "$lib/server/deployment-environment"
+import {
+  applyStaticSecurityHeaders,
+  isLoopbackOrigin
+} from "$lib/server/security-headers"
 import { canonicalizeRequestUrl } from "$lib/server/url-hygiene"
 import {
   injectWikidotRequestInfo,
@@ -36,6 +40,12 @@ const ARTICLE_PAGE_ROUTE = "/(app)/[slug]/[...extra]"
 
 function withPrinterFriendlyBodyClass(html: string): string {
   return html.replace('<body id="html-body"', '<body id="html-body" class="print-body"')
+}
+
+function withComparePaneBridgeScript(html: string): string {
+  const tag = '<script src="/-/compare-pane-bridge.js" defer></script>'
+  if (html.includes(tag)) return html
+  return html.replace("</body>", `${tag}\n  </body>`)
 }
 
 function getArticleRoute(event: RequestEvent) {
@@ -140,18 +150,26 @@ async function readAnonymousArticleResponseCacheForEvent(
 export const handle: Handle = async ({ event, resolve }) => {
   const { request, cookies, locals, params } = event
   const { responseStore, tokenStore } = getArticleResponseCacheStores()
+  const isLocalComparePane =
+    parseDeploymentEnvironment() === "local" &&
+    event.url.searchParams.get("_wj_compare_pane") === "1" &&
+    isLoopbackOrigin(event.url.origin)
   const resolveWithWikidotRequestInfo = async () =>
     resolve(event, {
       transformPageChunk: ({ html }) => {
-        const rendered = injectWikidotRequestInfo(
+        let rendered = injectWikidotRequestInfo(
           html,
           locals.wikidotRequestInfo,
           locals.siteLocale,
           locals.wikidotDocument === true
         )
-        return event.route.id === PRINTER_FRIENDLY_ROUTE
-          ? withPrinterFriendlyBodyClass(rendered)
-          : rendered
+        if (event.route.id === PRINTER_FRIENDLY_ROUTE) {
+          rendered = withPrinterFriendlyBodyClass(rendered)
+        }
+        if (isLocalComparePane) {
+          rendered = withComparePaneBridgeScript(rendered)
+        }
+        return rendered
       }
     })
 
@@ -195,7 +213,8 @@ export const handle: Handle = async ({ event, resolve }) => {
         event.url.pathname,
         siteSlug,
         undefined,
-        event.url.origin
+        event.url.origin,
+        event.url.searchParams
       ),
     writeResolvedResponse: async (response) => {
       const writeGate = canUseAnonymousArticleResponseCache(event, siteId, siteSlug)

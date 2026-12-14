@@ -3,8 +3,30 @@ export interface ParallelCompareParams {
   sourceSlug: string
   targetSite: string
   targetSlug: string
-  layout: "side-by-side" | "stacked" | "target-only"
+  offset: number | null
+  layout: "side-by-side" | "stacked" | "source-only" | "target-only"
 }
+
+export const OFFICIAL_COMPARE_SITES = [
+  { unix: "scp-wiki", label: "EN (scp-wiki)" },
+  { unix: "scpaiueouiuiuiui", label: "JP Dummy (scpaiueouiuiuiui)" },
+  { unix: "scp-jp", label: "JP Mirror (scp-jp)" },
+  { unix: "scp-wiki-cn", label: "CN (scp-wiki-cn)" },
+  { unix: "scp-int", label: "INT (scp-int)" },
+  { unix: "scpko", label: "KO (scpko)" },
+  { unix: "fondationscp", label: "FR (fondationscp)" },
+  { unix: "lafundacionscp", label: "ES (lafundacionscp)" },
+  { unix: "scp-wiki-de", label: "DE (scp-wiki-de)" },
+  { unix: "fondazionescp", label: "IT (fondazionescp)" },
+  { unix: "scp-pl", label: "PL (scp-pl)" },
+  { unix: "scp-pt-br", label: "PT-BR (scp-pt-br)" },
+  { unix: "scp-th", label: "TH (scp-th)" },
+  { unix: "scp-ukrainian", label: "UA (scp-ukrainian)" },
+  { unix: "scp-vn", label: "VN (scp-vn)" },
+  { unix: "scp-zh-tr", label: "ZH-TR (scp-zh-tr)" },
+  { unix: "scp-cs", label: "CS (scp-cs)" },
+  { unix: "scp-id", label: "ID (scp-id)" }
+] as const
 
 const SITE_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/u
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9:_-]{0,199}$/u
@@ -25,12 +47,22 @@ export function sanitizePageSlug(
   return SLUG_PATTERN.test(cleaned) ? cleaned : fallback
 }
 
+export function sanitizeOffset(value: string | null | undefined): number | null {
+  const cleaned = (value ?? "").trim()
+  if (!cleaned) return null
+  if (!/^[0-9]{1,2}$/u.test(cleaned)) return null
+  const parsed = Number.parseInt(cleaned, 10)
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 99 ? parsed : null
+}
+
 export function parseParallelCompareParams(
   searchParams: URLSearchParams
 ): ParallelCompareParams {
   const layoutRaw = (searchParams.get("layout") ?? "side-by-side").trim().toLowerCase()
   const layout: ParallelCompareParams["layout"] =
-    layoutRaw === "stacked" || layoutRaw === "target-only" ? layoutRaw : "side-by-side"
+    layoutRaw === "stacked" || layoutRaw === "source-only" || layoutRaw === "target-only"
+      ? layoutRaw
+      : "side-by-side"
   const sourceSlug = sanitizePageSlug(
     searchParams.get("source_slug") ?? searchParams.get("slug"),
     "scp-173"
@@ -41,27 +73,59 @@ export function parseParallelCompareParams(
     sourceSlug,
     targetSite: sanitizeSiteUnix(searchParams.get("target_site"), "scpaiueouiuiuiui"),
     targetSlug,
+    offset: sanitizeOffset(searchParams.get("offset")),
     layout
   }
+}
+
+export interface MirrorPaneUrlOptions {
+  offset?: number | null
+  comparePane?: boolean
 }
 
 export function buildMirrorPaneUrl(
   baseOrigin: string,
   siteUnix: string,
-  slug: string
+  slug: string,
+  options: MirrorPaneUrlOptions = {}
 ): string {
   const url = new URL(baseOrigin)
   const parts = url.hostname.split(".")
+  const offsetSuffix =
+    typeof options.offset === "number" &&
+    Number.isInteger(options.offset) &&
+    options.offset >= 0
+      ? `/offset/${options.offset}`
+      : ""
+  const pathname = `/${encodeURI(slug)}${offsetSuffix}`
   if (
     parts.length >= 2 &&
     url.hostname !== "localhost" &&
     !/^\d+\.\d+\.\d+\.\d+$/.test(url.hostname)
   ) {
     url.hostname = `${siteUnix}.${parts.slice(1).join(".")}`
-    url.pathname = `/${encodeURI(slug)}`
+    url.pathname = pathname
   } else {
-    url.pathname = `/${encodeURI(slug)}`
+    url.pathname = pathname
     url.searchParams.set("_wj_site", siteUnix)
   }
+  if (options.comparePane) {
+    url.searchParams.set("_wj_compare_pane", "1")
+  }
   return url.toString()
+}
+
+export function buildComparePageSearch(params: ParallelCompareParams): string {
+  const query = new URLSearchParams()
+  query.set("source_site", params.sourceSite)
+  query.set("source_slug", params.sourceSlug)
+  query.set("target_site", params.targetSite)
+  query.set("target_slug", params.targetSlug)
+  if (params.offset !== null) {
+    query.set("offset", String(params.offset))
+  }
+  if (params.layout !== "side-by-side") {
+    query.set("layout", params.layout)
+  }
+  return `?${query.toString()}`
 }

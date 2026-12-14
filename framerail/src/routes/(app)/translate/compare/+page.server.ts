@@ -4,7 +4,20 @@ export async function load({ url }) {
   const params = parseParallelCompareParams(url.searchParams)
   return {
     params,
-    sourceUrl: buildMirrorPaneUrl(url.origin, params.sourceSite, params.sourceSlug),
-    targetUrl: buildMirrorPaneUrl(url.origin, params.targetSite, params.targetSlug)
+    origin: url.origin,
+    sourceUrl: buildMirrorPaneUrl(url.origin, params.sourceSite, params.sourceSlug, {
+      offset: params.offset
+    }),
+    targetUrl: buildMirrorPaneUrl(url.origin, params.targetSite, params.targetSlug, {
+      offset: params.offset
+    }),
+    sourcePaneUrl: buildMirrorPaneUrl(url.origin, params.sourceSite, params.sourceSlug, {
+      offset: params.offset,
+      comparePane: true
+    }),
+    targetPaneUrl: buildMirrorPaneUrl(url.origin, params.targetSite, params.targetSlug, {
+      offset: params.offset,
+      comparePane: true
+    })
   }
 }
