@@ -69,7 +69,7 @@
     "@codemirror/search": "6.7.3",
     "@codemirror/state": "6.7.6",
     "@codemirror/streamparser": "6.0.0",
-    "@codemirror/view": "6.44.2",
+    "@codemirror/view": "6.44.3",
     "@flatten-js/interval-tree": "^2.0.3",
     "@lezer/highlight": "1.2.5",
     "@popperjs/core": "^2.11.8",
