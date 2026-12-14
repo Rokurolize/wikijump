@@ -9,12 +9,11 @@ use super::{
     AttachmentOwner, AttachmentProvenanceRegistry, BTreeMap, CompatTextFragments,
     INCLUDE_VARIABLE_REGEX, LiteralRegionIndex, PageInfo, PageRef, Range, RenderService,
     WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX, WIKIDOT_INCLUDE_OPEN_REGEX,
-    WIKIDOT_LITERAL_INCLUDE_SENTINEL, WIKIDOT_MULTILINE_LABELED_LINK_REGEX,
-    WikidotImageBlockArgument, find_wikidot_image_block_directive_end, ftml,
-    has_include_opening_candidate, is_include_variable_name,
-    mark_wikidot_generated_iftags_specs, owned_url, parse_wikidot_include_argument,
-    percent_encode_path_segment, preserve_argument_quotes, relative,
-    resolve_outermost_wikidot_iftags,
+    WIKIDOT_LITERAL_INCLUDE_SENTINEL, WikidotImageBlockArgument,
+    find_wikidot_image_block_directive_end, ftml, has_include_opening_candidate,
+    is_include_variable_name, mark_wikidot_generated_iftags_specs, owned_url,
+    parse_wikidot_include_argument, percent_encode_path_segment,
+    preserve_argument_quotes, relative, resolve_outermost_wikidot_iftags,
     resolve_outermost_wikidot_iftags_before_include_expansion,
     resolve_outermost_wikidot_iftags_before_include_expansion_for_page_preview,
     resolve_unbound_include_variable_iftags,
@@ -48,95 +47,6 @@ impl RenderService {
             preserve_all_ordinary_wikidot_iftags(wikitext, preserved);
         } else {
             Self::resolve_wikidot_iftags(wikitext, page_info, preserved);
-        }
-    }
-
-    pub(super) fn normalize_wikidot_cross_closed_div_collapsibles(wikitext: &mut String) {
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        enum Block {
-            Div,
-            Collapsible,
-        }
-
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        enum Marker {
-            OpenDiv,
-            CloseDiv,
-            OpenCollapsible,
-            CloseCollapsible,
-        }
-
-        fn marker_kind(marker: &str) -> Option<Marker> {
-            let marker = marker.to_ascii_lowercase();
-            if marker == "[[/div]]" {
-                return Some(Marker::CloseDiv);
-            }
-            if marker == "[[/collapsible]]" {
-                return Some(Marker::CloseCollapsible);
-            }
-            if marker.ends_with("]]")
-                && (marker == "[[div]]"
-                    || marker.starts_with("[[div ")
-                    || marker == "[[div_]]"
-                    || marker.starts_with("[[div_ "))
-            {
-                return Some(Marker::OpenDiv);
-            }
-            if marker.ends_with("]]")
-                && (marker == "[[collapsible]]" || marker.starts_with("[[collapsible "))
-            {
-                return Some(Marker::OpenCollapsible);
-            }
-            None
-        }
-
-        let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
-        let markers = Self::wikitext_line_ranges(wikitext)
-            .into_iter()
-            .filter_map(|(start, _, line)| {
-                let marker = Self::trim_wikitext_line(line);
-                let relative_start = line.find(marker)?;
-                let marker_start = start + relative_start;
-                if literal_regions.contains(marker_start) {
-                    return None;
-                }
-                marker_kind(marker)
-                    .map(|kind| (kind, marker_start..marker_start + marker.len()))
-            })
-            .collect::<Vec<_>>();
-
-        let mut stack = Vec::new();
-        let mut replacements = Vec::new();
-        let mut index = 0usize;
-        while index < markers.len() {
-            let (kind, range) = &markers[index];
-            match kind {
-                Marker::OpenDiv => stack.push(Block::Div),
-                Marker::OpenCollapsible => stack.push(Block::Collapsible),
-                Marker::CloseDiv
-                    if stack.ends_with(&[Block::Div, Block::Collapsible])
-                        && markers.get(index + 1).is_some_and(|(next, _)| {
-                            *next == Marker::CloseCollapsible
-                        }) =>
-                {
-                    replacements.push((range.clone(), "[[/collapsible]]"));
-                    replacements.push((markers[index + 1].1.clone(), "[[/div]]"));
-                    stack.truncate(stack.len() - 2);
-                    index += 1;
-                }
-                Marker::CloseDiv if stack.last() == Some(&Block::Div) => {
-                    stack.pop();
-                }
-                Marker::CloseCollapsible if stack.last() == Some(&Block::Collapsible) => {
-                    stack.pop();
-                }
-                Marker::CloseDiv | Marker::CloseCollapsible => {}
-            }
-            index += 1;
-        }
-
-        for (range, replacement) in replacements.into_iter().rev() {
-            wikitext.replace_range(range, replacement);
         }
     }
 
@@ -241,40 +151,6 @@ impl RenderService {
         fragments.restore(&resolved)
     }
 
-    pub(super) fn normalize_wikidot_div_style_url_quotes(wikitext: &mut String) {
-        let mut normalized = String::with_capacity(wikitext.len());
-        let mut changed = false;
-
-        for line in wikitext.split_inclusive('\n') {
-            if !line.trim_start().starts_with("[[div") || !line.contains("url(\"") {
-                normalized.push_str(line);
-                continue;
-            }
-
-            let mut line = line.to_owned();
-            let mut search_start = 0usize;
-            while let Some(open_offset) = line[search_start..].find("url(\"") {
-                let open_quote = search_start + open_offset + "url(".len();
-                let value_start = open_quote + 1;
-                let Some(close_offset) = line[value_start..].find("\")") else {
-                    break;
-                };
-                let close_quote = value_start + close_offset;
-
-                line.replace_range(close_quote..close_quote + 1, "'");
-                line.replace_range(open_quote..open_quote + 1, "'");
-                search_start = open_quote + "url('".len();
-                changed = true;
-            }
-
-            normalized.push_str(&line);
-        }
-
-        if changed {
-            *wikitext = normalized;
-        }
-    }
-
     pub(super) fn protect_wikidot_unbound_include_variables(
         wikitext: &mut String,
         fragments: &mut CompatTextFragments,
@@ -297,74 +173,6 @@ impl RenderService {
                 }
             })
             .into_owned();
-    }
-
-    pub(super) fn normalize_wikidot_multiline_page_links(wikitext: &mut String) {
-        let source = wikitext.clone();
-        let literal_regions = LiteralRegionIndex::new(&source);
-        let mut normalized = String::with_capacity(source.len());
-        let mut last = 0usize;
-        let mut changed = false;
-
-        for captures in WIKIDOT_MULTILINE_LABELED_LINK_REGEX.captures_iter(&source) {
-            let Some(link_match) = captures.get(0) else {
-                continue;
-            };
-
-            normalized.push_str(&source[last..link_match.start()]);
-            last = link_match.end();
-
-            if literal_regions.contains(link_match.start())
-                || Self::joined_lines_carry_raw_markers(&source, &link_match)
-            {
-                normalized.push_str(link_match.as_str());
-                continue;
-            }
-
-            let Some(target) = captures
-                .name("target")
-                .map(|matched| matched.as_str().trim())
-                .filter(|target| !target.is_empty())
-            else {
-                normalized.push_str(link_match.as_str());
-                continue;
-            };
-            let Some(label) = captures
-                .name("label")
-                .map(|matched| Self::collapse_wikidot_inline_whitespace(matched.as_str()))
-                .filter(|label| !label.is_empty())
-            else {
-                normalized.push_str(link_match.as_str());
-                continue;
-            };
-
-            normalized.push_str(&format!("[[[{target}|{label}]]]"));
-            changed = true;
-        }
-
-        if !changed {
-            return;
-        }
-
-        normalized.push_str(&source[last..]);
-        *wikitext = normalized;
-    }
-
-    fn joined_lines_carry_raw_markers(
-        source: &str,
-        link_match: &regex::Match<'_>,
-    ) -> bool {
-        let line_start = source[..link_match.start()]
-            .rfind('\n')
-            .map_or(0, |newline| newline + 1);
-        let line_end = source[link_match.end()..]
-            .find('\n')
-            .map_or(source.len(), |newline| link_match.end() + newline);
-        source[line_start..line_end].contains("@@")
-    }
-
-    pub(super) fn collapse_wikidot_inline_whitespace(value: &str) -> String {
-        value.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     pub(in crate::services::render) fn normalize_wikidot_multiline_includes(

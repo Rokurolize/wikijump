@@ -39,8 +39,7 @@ use super::{
     expand_wikitext_components, extract_css_modules_with_runtime_insertions,
     extract_image_caption_attributes, ftml, has_wikidot_iframe_syntax,
     inspect_unified_if_dependencies, neutralize_authored_markers,
-    normalize_empty_date_blocks, normalize_wikitext_syntax_compat,
-    protect_authored_runtime_marker_literals,
+    normalize_empty_date_blocks, protect_authored_runtime_marker_literals,
     protect_css_modules_before_first_list_pages,
     protect_generated_parser_function_comment_gates, remove_enclosed_iftags_markers,
     remove_unresolved_include_comment_branches, replace_recursive_list_pages_with_error,
@@ -956,8 +955,6 @@ impl RenderService {
                 &mut expanded.wikitext,
                 &mut wikidot_compat_text,
             );
-            Self::normalize_wikidot_cross_closed_div_collapsibles(&mut expanded.wikitext);
-            Self::normalize_wikidot_div_style_url_quotes(&mut expanded.wikitext);
             // Live evaluates an iftags gate that opens a div head; do so
             // before the head-truncation pass so ftml sees a clean div
             // instead of gate brackets parsed as a junk link.
@@ -970,7 +967,6 @@ impl RenderService {
                 &mut expanded.wikitext,
                 &mut wikidot_compat_text,
             );
-            Self::normalize_wikidot_multiline_page_links(&mut expanded.wikitext);
         }
         timings.normalization_us = elapsed_micros(started);
 
@@ -1058,11 +1054,6 @@ impl RenderService {
 
         observer(CorpusReplayPreparationStage::InnerProtection);
         let started = Instant::now();
-        normalize_wikitext_syntax_compat(
-            &mut outer.wikitext,
-            &mut outer.protection.wikidot_compat_text,
-            true,
-        );
         let image_captions = if settings.layout == Layout::Wikijump {
             extract_image_caption_attributes(&mut outer.wikitext)
         } else {
