@@ -9,7 +9,9 @@ import {
   writeCorpusOutputFile,
 } from "../src/corpus-output-writer.mjs";
 
-const DEFAULT_CORPUS = "/home/roku/src/Rokurolize/scp-wiki-translation/corpus/en";
+const DEFAULT_CORPUS_ROOT =
+  process.env.SCP_WIKIDOT_CORPUS_ROOT || "/home/roku/data/scp-corpus";
+const DEFAULT_CORPUS = path.join(DEFAULT_CORPUS_ROOT, "en");
 const CANARY_COUNT = 100;
 
 function parseArgs(argv) {

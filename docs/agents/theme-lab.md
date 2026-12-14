@@ -22,7 +22,7 @@ Changing SCP-JP's base theme is not a normal single-theme port. Use the scenario
 
 ## Authority rules
 
-- A foreign theme's Wikidot source, not its rendered HTML, is the source authority. Before live acquisition, check the shared corpus at `/home/roku/src/Rokurolize/scp-wiki-translation/corpus` and its freshness metadata; refresh stale or absent slugs through that repository's acquisition owner rather than creating unowned snapshots. Raw source SHA-256 alone is not an ordering signal across acquisition transports.
+- A foreign theme's Wikidot source, not its rendered HTML, is the source authority. Before live acquisition, check the shared corpus at `$SCP_WIKIDOT_CORPUS_ROOT` (default `/home/roku/data/scp-corpus`) and its freshness metadata; refresh stale or absent slugs through that repository's acquisition owner rather than creating unowned snapshots. Raw source SHA-256 alone is not an ordering signal across acquisition transports.
 - Rendered foreign pages are browser/reference evidence. Acquire them once through Theme Lab and use local replay for iteration.
 - An existing SCP-JP port is evidence to inspect, not automatically the correctness authority. A port on another branch is cross-branch compatibility evidence; identify structural compatibility, language/site identity, and branch-specific policy before copying anything.
 - Local Wikijump output proves the candidate implementation. Wikidot remains the authority for Wikidot-compatible runtime behavior.

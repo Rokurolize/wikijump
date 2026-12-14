@@ -99,6 +99,12 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     );
     register_rpc!(module, "wikidot_bridge_ingest", wikidot_bridge_ingest);
     register_rpc!(module, "wikidot_bridge_events", wikidot_bridge_events);
+    register_rpc!(module, "wikidot_corpus_delta", wikidot_corpus_delta);
+    register_rpc!(
+        module,
+        "wikidot_bridge_missing_work",
+        wikidot_bridge_missing_work
+    );
     register_rpc!(module, "page_translation_get", page_translation_get);
     register_rpc!(module, "page_translation_set", page_translation_set);
     register_rpc!(module, "page_translation_remove", page_translation_remove);
