@@ -19,7 +19,7 @@ use super::ranges::{
 use super::syntax::{PinnedModuleCloseIndex, pinned_css_module_scan_start};
 use std::ops::Range;
 
-pub(in crate::services::render::literal_regions::list_pages_protection) fn collect_pinned_css_module_candidates(
+pub(in crate::literal_regions::list_pages_protection) fn collect_pinned_css_module_candidates(
     source: &str,
 ) -> Vec<Range<usize>> {
     if source.len() >= u32::MAX as usize {
@@ -29,7 +29,7 @@ pub(in crate::services::render::literal_regions::list_pages_protection) fn colle
     collect_pinned_css_module_candidates_with_heads(source, &heads)
 }
 
-pub(in crate::services::render::literal_regions::list_pages_protection) fn collect_pinned_css_module_candidates_with_heads(
+pub(in crate::literal_regions::list_pages_protection) fn collect_pinned_css_module_candidates_with_heads(
     source: &str,
     heads: &HeadContext,
 ) -> Vec<Range<usize>> {

@@ -19,12 +19,8 @@
  */
 
 use super::{DelimiterIdentity, DelimiterKind};
-use crate::services::render::literal_regions::token_boundaries::{
-    TextTokenIndex, math_dollar_closes,
-};
-use crate::services::render::literal_regions::wikidot::{
-    PhysicalLines, physical_line_body,
-};
+use crate::literal_regions::token_boundaries::{TextTokenIndex, math_dollar_closes};
+use crate::literal_regions::wikidot::{PhysicalLines, physical_line_body};
 #[cfg(test)]
 use std::cell::Cell;
 

@@ -67,7 +67,7 @@ static WIKIDOT_WIKIPEDIA_LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(in crate::services::render) enum DownstreamProtectorFamily {
+pub enum DownstreamProtectorFamily {
     AnchorMarker,
     CurrentPageLink,
     StarLocalLink,
@@ -75,14 +75,14 @@ pub(in crate::services::render) enum DownstreamProtectorFamily {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::services::render) struct DownstreamProtectorRange {
-    pub(in crate::services::render) range: Range<usize>,
-    pub(in crate::services::render) family: DownstreamProtectorFamily,
-    pub(in crate::services::render) contains_ownership_delimiter: bool,
+pub struct DownstreamProtectorRange {
+    pub range: Range<usize>,
+    pub family: DownstreamProtectorFamily,
+    pub contains_ownership_delimiter: bool,
 }
 
 #[cfg(test)]
-pub(in crate::services::render) fn collect_downstream_protector_ranges(
+pub fn collect_downstream_protector_ranges(
     source: &str,
 ) -> Vec<DownstreamProtectorRange> {
     let runtime_heads = collect_head_candidate_streams(source)
@@ -96,7 +96,7 @@ pub(in crate::services::render) fn collect_downstream_protector_ranges(
     collect_downstream_protector_ranges_with_runtime_heads(source, &runtime_heads)
 }
 
-pub(in crate::services::render::literal_regions) fn collect_downstream_protector_ranges_with_runtime_heads(
+pub(in crate::literal_regions) fn collect_downstream_protector_ranges_with_runtime_heads(
     source: &str,
     runtime_heads: &[Range<usize>],
 ) -> Vec<DownstreamProtectorRange> {

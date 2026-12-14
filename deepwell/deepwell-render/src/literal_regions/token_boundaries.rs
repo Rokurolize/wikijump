@@ -52,19 +52,19 @@ impl TextTokenScanCursor {
 }
 
 #[derive(Clone)]
-pub(in crate::services::render) struct TextTokenIndex {
+pub struct TextTokenIndex {
     ranges: Arc<[Range<usize>]>,
 }
 
-#[derive(Clone)]
-pub(in crate::services::render) struct TextTokenCursor {
+#[derive(Clone, Debug)]
+pub struct TextTokenCursor {
     ranges: Arc<[Range<usize>]>,
     cursor: usize,
     previous: Option<Range<usize>>,
 }
 
 impl TextTokenIndex {
-    pub(in crate::services::render) fn new(source: &str) -> Self {
+    pub fn new(source: &str) -> Self {
         let bytes = source.as_bytes();
         let mut ranges = Vec::new();
         let mut scan = TextTokenScanCursor::new();
@@ -101,7 +101,7 @@ impl TextTokenIndex {
         }
     }
 
-    pub(in crate::services::render) fn cursor(&self) -> TextTokenCursor {
+    pub fn cursor(&self) -> TextTokenCursor {
         TextTokenCursor {
             ranges: Arc::clone(&self.ranges),
             cursor: 0,
@@ -111,14 +111,11 @@ impl TextTokenIndex {
 }
 
 impl TextTokenCursor {
-    pub(in crate::services::render) fn new(source: &str) -> Self {
+    pub fn new(source: &str) -> Self {
         TextTokenIndex::new(source).cursor()
     }
 
-    pub(in crate::services::render) fn advance_and_contains(
-        &mut self,
-        offset: usize,
-    ) -> bool {
+    pub fn advance_and_contains(&mut self, offset: usize) -> bool {
         while self
             .ranges
             .get(self.cursor)
@@ -136,10 +133,7 @@ impl TextTokenCursor {
                 .is_some_and(|range| range.start <= offset && offset < range.end)
     }
 
-    pub(in crate::services::render) fn advance_to_range_end_at(
-        &mut self,
-        offset: usize,
-    ) -> Option<usize> {
+    pub fn advance_to_range_end_at(&mut self, offset: usize) -> Option<usize> {
         self.advance_and_contains(offset);
         self.ranges
             .get(self.cursor)
@@ -339,11 +333,7 @@ pub(super) fn find_block_close(
     None
 }
 
-pub(in crate::services::render) fn right_bracket_token(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-) -> (bool, usize) {
+pub fn right_bracket_token(bytes: &[u8], start: usize, end: usize) -> (bool, usize) {
     debug_assert_eq!(bytes.get(start), Some(&b']'));
     let remaining = &bytes[start..end];
     let run_start = (0..start)
@@ -369,10 +359,7 @@ fn has_bytes(bytes: &[u8], start: usize, literal: &[u8]) -> bool {
 // Pinned ftml tokenizer rule (ftml 9bcfe3b9258ff7c4e3bb62ac7d192008cae9a7d3):
 // `$]]]` is the tail of a triple link, not a math closer, unless a `[[$` math
 // opener is still open or the run is followed by another `]`.
-pub(in crate::services::render) fn math_dollar_closes(
-    bytes: &[u8],
-    start: usize,
-) -> bool {
+pub fn math_dollar_closes(bytes: &[u8], start: usize) -> bool {
     if !(has_bytes(bytes, start, b"$]]]") && bytes.get(start + 4) != Some(&b']')) {
         return true;
     }
@@ -405,7 +392,7 @@ pub(in crate::services::render) fn math_dollar_closes(
     math_open
 }
 
-pub(in crate::services::render) fn classify_wikidot_right_bracket_and_advance_text_tokens(
+pub fn classify_wikidot_right_bracket_and_advance_text_tokens(
     bytes: &[u8],
     start: usize,
     end: usize,
@@ -428,10 +415,7 @@ pub(in crate::services::render) fn classify_wikidot_right_bracket_and_advance_te
     right_bracket_token(bytes, start, end)
 }
 
-pub(in crate::services::render) fn left_block_start_in_run(
-    bytes: &[u8],
-    candidate: usize,
-) -> (Option<usize>, usize) {
+pub fn left_block_start_in_run(bytes: &[u8], candidate: usize) -> (Option<usize>, usize) {
     debug_assert_eq!(bytes.get(candidate..candidate + 2), Some(&b"[["[..]));
     let mut run_start = candidate;
     while run_start > 0 && bytes[run_start - 1] == b'[' {
@@ -446,7 +430,7 @@ pub(in crate::services::render) fn left_block_start_in_run(
     (block_start.filter(|start| *start >= candidate), run_end)
 }
 
-pub(in crate::services::render) fn rollback_start_in_left_run(
+pub fn rollback_start_in_left_run(
     bytes: &[u8],
     candidate: usize,
     block_start: Option<usize>,
@@ -463,13 +447,13 @@ pub(in crate::services::render) fn rollback_start_in_left_run(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::services::render) enum WikidotTagScan {
+pub enum WikidotTagScan {
     Complete(usize),
     Malformed { resume: usize },
     Unclosed,
 }
 
-pub(in crate::services::render) fn scan_wikidot_tag(
+pub fn scan_wikidot_tag(
     bytes: &[u8],
     start: usize,
     end: usize,
@@ -615,14 +599,14 @@ pub(in crate::services::render) fn scan_wikidot_tag(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::services::render) enum WikidotArgumentValueKind {
+pub enum WikidotArgumentValueKind {
     Accepted,
     BareImageLink,
     Malformed,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(in crate::services::render) struct WikidotTagArgumentScan {
+pub struct WikidotTagArgumentScan {
     positional_end: Option<usize>,
     image: bool,
     whole_head_value: bool,
@@ -630,11 +614,7 @@ pub(in crate::services::render) struct WikidotTagArgumentScan {
 }
 
 impl WikidotTagArgumentScan {
-    pub(in crate::services::render) fn new(
-        bytes: &[u8],
-        start: usize,
-        text_tokens: &mut TextTokenCursor,
-    ) -> Self {
+    pub fn new(bytes: &[u8], start: usize, text_tokens: &mut TextTokenCursor) -> Self {
         let (positional, image, whole_head_value, name_end) =
             wikidot_tag_argument_shape(bytes, start);
         let positional_end = positional.then(|| {
@@ -676,19 +656,19 @@ impl WikidotTagArgumentScan {
         }
     }
 
-    pub(in crate::services::render) fn whole_head_value(self) -> bool {
+    pub fn whole_head_value(self) -> bool {
         self.whole_head_value
     }
 
-    pub(in crate::services::render) fn name_end(self) -> usize {
+    pub fn name_end(self) -> usize {
         self.name_end
     }
 
-    pub(in crate::services::render) fn in_positional_value(self, offset: usize) -> bool {
+    pub fn in_positional_value(self, offset: usize) -> bool {
         self.positional_end.is_some_and(|end| offset < end)
     }
 
-    pub(in crate::services::render) fn classify(
+    pub fn classify(
         self,
         bytes: &[u8],
         equals: usize,
@@ -767,10 +747,7 @@ fn wikidot_tag_argument_shape(bytes: &[u8], start: usize) -> (bool, bool, bool, 
     (positional, image, whole_head_value, name_end)
 }
 
-pub(in crate::services::render) fn wikidot_trimmed_name(
-    bytes: &[u8],
-    mut cursor: usize,
-) -> (Option<&[u8]>, usize) {
+pub fn wikidot_trimmed_name(bytes: &[u8], mut cursor: usize) -> (Option<&[u8]>, usize) {
     while !wikidot_name_delimiter(bytes, cursor) {
         let Some((character, len)) = next_utf8_character(bytes, cursor) else {
             return (None, cursor);
@@ -858,7 +835,7 @@ fn matches_whole_head_value_name(name: &[u8]) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::services::render) enum WikidotWholeHeadScan {
+pub enum WikidotWholeHeadScan {
     Complete {
         end: usize,
         first_rollback_marker: Option<usize>,
@@ -872,7 +849,7 @@ pub(in crate::services::render) enum WikidotWholeHeadScan {
     },
 }
 
-pub(in crate::services::render) fn scan_wikidot_whole_head_value(
+pub fn scan_wikidot_whole_head_value(
     bytes: &[u8],
     mut cursor: usize,
     end: usize,
@@ -965,7 +942,7 @@ fn physical_line_resume(bytes: &[u8], cursor: usize, end: usize) -> usize {
     }
 }
 
-pub(in crate::services::render) fn quote_is_escaped(
+pub fn quote_is_escaped(
     bytes: &[u8],
     quote: usize,
     text_tokens: &TextTokenCursor,
@@ -985,7 +962,7 @@ pub(in crate::services::render) fn quote_is_escaped(
     backslashes % 2 == 1
 }
 
-pub(in crate::services::render) fn double_quote_ends_wikidot_argument(
+pub fn double_quote_ends_wikidot_argument(
     bytes: &[u8],
     quote: usize,
     text_tokens: &TextTokenCursor,

@@ -18,9 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-pub(in crate::services::render) fn enclose_list_pages_footnote_footer(
-    html: &str,
-) -> String {
+pub fn enclose_list_pages_footnote_footer(html: &str) -> String {
     const WRAPPER_OPENS: [&str; 2] = [
         r#"<div class="list-pages-box">"#,
         r#"<div class="list-pages-item">"#,

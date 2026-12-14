@@ -19,20 +19,20 @@
  */
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::services::render) enum WikidotCompatInlineMarkerKind {
+pub enum WikidotCompatInlineMarkerKind {
     Color,
     Italic,
     Underline,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::services::render) struct WikidotCompatInlineMarker {
-    pub(in crate::services::render) start: usize,
-    pub(in crate::services::render) end: usize,
-    pub(in crate::services::render) kind: WikidotCompatInlineMarkerKind,
+pub struct WikidotCompatInlineMarker {
+    pub start: usize,
+    pub end: usize,
+    pub kind: WikidotCompatInlineMarkerKind,
 }
 
-pub(in crate::services::render) fn next_wikidot_compat_inline_marker(
+pub fn next_wikidot_compat_inline_marker(
     value: &str,
 ) -> Option<WikidotCompatInlineMarker> {
     let mut offset = 0;

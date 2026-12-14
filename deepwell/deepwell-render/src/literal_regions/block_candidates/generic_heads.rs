@@ -11,7 +11,7 @@
  */
 
 use super::HeadContext;
-use crate::services::render::literal_regions::token_boundaries::{
+use crate::literal_regions::token_boundaries::{
     TextTokenCursor, TextTokenIndex, WikidotTagScan, WikidotWholeHeadScan,
     left_block_start_in_run, right_bracket_token, scan_wikidot_tag,
     scan_wikidot_whole_head_value, wikidot_trimmed_name,
@@ -45,18 +45,16 @@ const WHOLE_VALUE_BLOCK_NAMES: &[&str] = &[
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::services::render::literal_regions) enum RuntimeModuleHeadCandidate {
+pub(in crate::literal_regions) enum RuntimeModuleHeadCandidate {
     Exact(Range<usize>),
     RecoveryBarrier(Range<usize>),
 }
 
-pub(in crate::services::render::literal_regions) struct HeadCandidateStreams {
-    pub(in crate::services::render::literal_regions) generic:
-        Vec<RuntimeModuleHeadCandidate>,
-    pub(in crate::services::render::literal_regions) runtime_modules:
-        Vec<RuntimeModuleHeadCandidate>,
-    pub(in crate::services::render::literal_regions) work_limit_exceeded: bool,
-    pub(in crate::services::render::literal_regions) whole_head_scan_work: usize,
+pub(in crate::literal_regions) struct HeadCandidateStreams {
+    pub(in crate::literal_regions) generic: Vec<RuntimeModuleHeadCandidate>,
+    pub(in crate::literal_regions) runtime_modules: Vec<RuntimeModuleHeadCandidate>,
+    pub(in crate::literal_regions) work_limit_exceeded: bool,
+    pub(in crate::literal_regions) whole_head_scan_work: usize,
 }
 
 impl HeadCandidateStreams {
@@ -71,7 +69,7 @@ impl HeadCandidateStreams {
 }
 
 #[cfg(test)]
-pub(in crate::services::render::literal_regions) fn collect_generic_head_candidates(
+pub(in crate::literal_regions) fn collect_generic_head_candidates(
     source: &str,
 ) -> Vec<Range<usize>> {
     if source.len() >= u32::MAX as usize {
@@ -88,7 +86,7 @@ pub(in crate::services::render::literal_regions) fn collect_generic_head_candida
         .collect()
 }
 
-pub(in crate::services::render::literal_regions) fn collect_head_candidate_streams(
+pub(in crate::literal_regions) fn collect_head_candidate_streams(
     source: &str,
 ) -> HeadCandidateStreams {
     if source.len() >= u32::MAX as usize {
@@ -100,7 +98,7 @@ pub(in crate::services::render::literal_regions) fn collect_head_candidate_strea
 }
 
 #[cfg(test)]
-pub(in crate::services::render::literal_regions) fn collect_head_candidate_streams_with_heads(
+pub(in crate::literal_regions) fn collect_head_candidate_streams_with_heads(
     source: &str,
     heads: &HeadContext,
 ) -> HeadCandidateStreams {
@@ -108,7 +106,7 @@ pub(in crate::services::render::literal_regions) fn collect_head_candidate_strea
     collect_head_candidate_streams_with_context(source, heads, &text_tokens)
 }
 
-pub(in crate::services::render::literal_regions) fn collect_head_candidate_streams_with_context(
+pub(in crate::literal_regions) fn collect_head_candidate_streams_with_context(
     source: &str,
     heads: &HeadContext,
     text_tokens: &TextTokenIndex,

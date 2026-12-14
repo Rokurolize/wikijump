@@ -17,27 +17,27 @@ use super::css::{
     collect_pinned_css_module_candidates_with_heads, collect_projected_css_module_ranges,
     collect_projected_css_module_ranges_with_heads,
 };
-use crate::services::render::literal_regions::anchor_candidates::collect_pinned_anchor_candidates_with_text_tokens;
-use crate::services::render::literal_regions::base_candidates::{
+use crate::literal_regions::anchor_candidates::collect_pinned_anchor_candidates_with_text_tokens;
+use crate::literal_regions::base_candidates::{
     BaseCandidate, BaseCandidatePolicy, BaseCandidateProvenance, DelimiterIdentity,
     collect_base_candidates_with_text_tokens,
 };
-use crate::services::render::literal_regions::block_candidates::{
+use crate::literal_regions::block_candidates::{
     BlockCandidate, HeadContext, RuntimeModuleHeadCandidate, collect_block_candidates,
     collect_block_candidates_with_heads, collect_head_candidate_streams,
     collect_head_candidate_streams_with_context,
 };
-use crate::services::render::literal_regions::downstream_protectors::collect_downstream_protector_ranges_with_runtime_heads;
-use crate::services::render::literal_regions::parser_candidates::{
+use crate::literal_regions::downstream_protectors::collect_downstream_protector_ranges_with_runtime_heads;
+use crate::literal_regions::parser_candidates::{
     EmitRangeIndex, EmitSetArena, EmitSetResult, ExactEffect, ParserCandidate,
     ParserDelimiterIdentity, ParserDomain, ParserOwnerCandidate, ParserOwnerCertainty,
     ParserOwnerKind, select_two_phase_candidates,
 };
-use crate::services::render::literal_regions::text_owners::{
+use crate::literal_regions::text_owners::{
     collect_monospace_owner_ranges_with_text_tokens,
     collect_text_owner_candidates_with_text_tokens,
 };
-use crate::services::render::literal_regions::token_boundaries::TextTokenIndex;
+use crate::literal_regions::token_boundaries::TextTokenIndex;
 use std::ops::Range;
 
 const PRECEDENCE_COMPAT_CSS: u16 = 0;

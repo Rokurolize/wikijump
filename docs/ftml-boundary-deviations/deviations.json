@@ -111,7 +111,7 @@
           "collect_wikidot_conditional_literal_ranges"
         ],
         "source_paths": [
-          "deepwell/src/services/render/literal_regions/wikidot.rs"
+          "deepwell/deepwell-render/src/literal_regions/wikidot.rs"
         ]
       },
       "migration_condition": "Remove the exception when delayed conditional and Rate ownership preserves `iftags` plus closer-free and paired Rate boundaries through FTML parsing, allowing Deepwell to supply caller-page tags and Rate runtime output without rescanning conditional ownership from source.",
@@ -158,7 +158,7 @@
           "scan_compat_code_blocks"
         ],
         "source_paths": [
-          "deepwell/src/services/render/compat/fallback_code.rs"
+          "deepwell/deepwell-render/src/compat/fallback_code.rs"
         ]
       },
       "migration_condition": "Remove `scan_compat_code_blocks` and the fallback-owned `CodeBlock` reconstruction when the pinned FTML version exposes the delayed structure above, malformed-input tests prove equivalent literal preservation, and the corpus plus browser gates prove that component-hosted CSS and JavaScript continue to resolve through `/local--code/`.",

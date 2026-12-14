@@ -2,11 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-pub(in crate::services::render) const COMPAT_TEXT_MARKER_PREFIX: &str =
-    "WIKIJUMPWIKIDOTCOMPATTEXT";
+pub const COMPAT_TEXT_MARKER_PREFIX: &str = "WIKIJUMPWIKIDOTCOMPATTEXT";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(in crate::services::render) struct CompatTextFragments {
+pub struct CompatTextFragments {
     namespace: String,
     fragments: Vec<String>,
     #[serde(default)]
@@ -16,7 +15,7 @@ pub(in crate::services::render) struct CompatTextFragments {
 }
 
 impl CompatTextFragments {
-    pub(in crate::services::render) fn new(untrusted_source: &str) -> Self {
+    pub fn new(untrusted_source: &str) -> Self {
         let namespace = loop {
             let uuid = Uuid::new_v4().as_simple().to_string();
             let candidate = format!("{COMPAT_TEXT_MARKER_PREFIX}{}I", &uuid[..16]);
@@ -32,7 +31,7 @@ impl CompatTextFragments {
         }
     }
 
-    pub(in crate::services::render) fn fragment_count(&self) -> usize {
+    pub fn fragment_count(&self) -> usize {
         self.fragments.len()
     }
 
@@ -42,23 +41,17 @@ impl CompatTextFragments {
         (format!("{}{index}X", self.namespace), index)
     }
 
-    pub(in crate::services::render) fn push(&mut self, text: &str) -> String {
+    pub fn push(&mut self, text: &str) -> String {
         self.push_owned(text.to_owned()).0
     }
 
-    pub(in crate::services::render) fn push_authored_runtime_marker_literal(
-        &mut self,
-        text: &str,
-    ) -> String {
+    pub fn push_authored_runtime_marker_literal(&mut self, text: &str) -> String {
         let (marker, index) = self.push_owned(text.to_owned());
         self.cleanup_exempt_fragments.insert(index);
         marker
     }
 
-    pub(in crate::services::render) fn push_escaped_html_text(
-        &mut self,
-        text: &str,
-    ) -> String {
+    pub fn push_escaped_html_text(&mut self, text: &str) -> String {
         let (marker, index) = self.push_owned(escape_html_text(text));
         self.cleanup_exempt_fragments.insert(index);
         marker
@@ -67,10 +60,7 @@ impl CompatTextFragments {
     // Exhibited [[iftags]] tokens are recorded so the render-stage
     // head-truncation pass can tell gate-token markers apart from the
     // registry's other fragments without matching on content.
-    pub(in crate::services::render) fn push_gate_token_escaped_html_text(
-        &mut self,
-        text: &str,
-    ) -> String {
+    pub fn push_gate_token_escaped_html_text(&mut self, text: &str) -> String {
         let (marker, index) = self.push_owned(escape_html_text(text));
         self.cleanup_exempt_fragments.insert(index);
         self.gate_token_fragments.insert(index);
@@ -79,10 +69,7 @@ impl CompatTextFragments {
 
     // If `text` starts with a marker standing for an exhibited gate
     // token, returns that marker's byte length.
-    pub(in crate::services::render) fn gate_token_marker_len_at(
-        &self,
-        text: &str,
-    ) -> Option<usize> {
+    pub fn gate_token_marker_len_at(&self, text: &str) -> Option<usize> {
         let (index, len) = self.marker_at(text)?;
         self.gate_token_fragments.contains(&index).then_some(len)
     }
@@ -92,10 +79,7 @@ impl CompatTextFragments {
     // Used by the spill junk-link rewrite to recognise an adjacent
     // `[[/iftags]]` + `[[iftags ...]]` pair without content matching
     // against the surrounding wikitext.
-    pub(in crate::services::render) fn gate_token_marker_info_at(
-        &self,
-        text: &str,
-    ) -> Option<(usize, &str)> {
+    pub fn gate_token_marker_info_at(&self, text: &str) -> Option<(usize, &str)> {
         let (index, len) = self.marker_at(text)?;
         self.gate_token_fragments
             .contains(&index)
@@ -105,10 +89,7 @@ impl CompatTextFragments {
     // Register a fragment whose text is already final HTML and must be
     // inserted verbatim by `restore` (escaping would break the markup).
     // Cleanup-exempt so a cleanup pass cannot strip the emitted anchors.
-    pub(in crate::services::render) fn push_raw_html_fragment(
-        &mut self,
-        html: &str,
-    ) -> String {
+    pub fn push_raw_html_fragment(&mut self, html: &str) -> String {
         let (marker, index) = self.push_owned(html.to_owned());
         self.cleanup_exempt_fragments.insert(index);
         marker
@@ -116,7 +97,7 @@ impl CompatTextFragments {
 
     // The first marker at or after `from` that stands for an exhibited
     // gate token, as (start, byte length).
-    pub(in crate::services::render) fn first_gate_token_marker(
+    pub fn first_gate_token_marker(
         &self,
         text: &str,
         from: usize,
@@ -132,16 +113,13 @@ impl CompatTextFragments {
         None
     }
 
-    pub(in crate::services::render) fn push_tracked_escaped_html_text(
-        &mut self,
-        text: &str,
-    ) -> (String, usize) {
+    pub fn push_tracked_escaped_html_text(&mut self, text: &str) -> (String, usize) {
         let (marker, index) = self.push_owned(escape_html_text(text));
         self.cleanup_exempt_fragments.insert(index);
         (marker, index)
     }
 
-    pub(in crate::services::render) fn logical_len_for_tracked_fragments(
+    pub fn logical_len_for_tracked_fragments(
         &self,
         text: &str,
         tracked: &BTreeSet<usize>,
@@ -152,7 +130,7 @@ impl CompatTextFragments {
         self.logical_len_inner(text, Some(tracked))
     }
 
-    pub(in crate::services::render) fn logical_len(&self, text: &str) -> Option<usize> {
+    pub fn logical_len(&self, text: &str) -> Option<usize> {
         self.logical_len_inner(text, None)
     }
 
@@ -187,18 +165,18 @@ impl CompatTextFragments {
         Some(logical_len)
     }
 
-    pub(in crate::services::render) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.fragments.is_empty()
     }
 
-    pub(in crate::services::render) fn contains_marker(&self, text: &str) -> bool {
+    pub fn contains_marker(&self, text: &str) -> bool {
         !self.fragments.is_empty()
             && text
                 .to_ascii_lowercase()
                 .contains(&self.namespace.to_ascii_lowercase())
     }
 
-    pub(in crate::services::render) fn restore(&self, text: &str) -> String {
+    pub fn restore(&self, text: &str) -> String {
         if self.fragments.is_empty() || !text.contains(&self.namespace) {
             return text.to_owned();
         }
@@ -220,7 +198,7 @@ impl CompatTextFragments {
         output
     }
 
-    pub(in crate::services::render) fn restore_with_cleanup(
+    pub fn restore_with_cleanup(
         &self,
         text: &str,
         cleanup: impl Fn(&str) -> String,
@@ -228,7 +206,7 @@ impl CompatTextFragments {
         self.restore_with_resolver_and_cleanup(text, str::to_owned, cleanup)
     }
 
-    pub(in crate::services::render) fn restore_with_resolver_and_cleanup(
+    pub fn restore_with_resolver_and_cleanup(
         &self,
         text: &str,
         resolve: impl Fn(&str) -> String,
@@ -261,10 +239,7 @@ impl CompatTextFragments {
         output
     }
 
-    pub(in crate::services::render) fn restore_ignoring_case(
-        &self,
-        text: &str,
-    ) -> String {
+    pub fn restore_ignoring_case(&self, text: &str) -> String {
         if self.fragments.is_empty() {
             return text.to_owned();
         }
@@ -311,10 +286,7 @@ impl CompatTextFragments {
             .then_some((index, self.namespace.len() + digits + 1))
     }
 
-    pub(in crate::services::render) fn issued_marker_len_at(
-        &self,
-        text: &str,
-    ) -> Option<usize> {
+    pub fn issued_marker_len_at(&self, text: &str) -> Option<usize> {
         self.marker_at(text).map(|(_, len)| len).or_else(|| {
             let lowered = text.to_ascii_lowercase();
             let namespace = self.namespace.to_ascii_lowercase();
@@ -328,7 +300,7 @@ impl CompatTextFragments {
     }
 }
 
-pub(in crate::services::render) fn escape_html_text(value: &str) -> String {
+pub fn escape_html_text(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
         match character {
