@@ -16,6 +16,7 @@ on:
       - rust-toolchain.toml
       - .github/workflows/pr-checks.yml
       - .github/workflows/pr-check-compile-cache.yml
+      - .github/workflows/codecov.yml
   workflow_dispatch:
 
 permissions:
@@ -41,7 +42,7 @@ jobs:
           set -euo pipefail
           channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
           test -n "$channel"
-          rustup toolchain install "$channel" --profile minimal --component rustfmt,rust-src
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,rust-src,llvm-tools-preview
           rustup default "$channel"
 
       - name: Install system build dependencies
@@ -113,6 +114,59 @@ jobs:
             target/ci/build
             target/ci/deps
           key: deepwell-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Check Deepwell llvm-cov CI deps cache
+        id: llvm-cov-deps-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/llvm-cov-target/ci/.fingerprint
+            target/llvm-cov-target/ci/build
+            target/llvm-cov-target/ci/deps
+          key: deepwell-llvm-cov-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
+          lookup-only: true
+
+      - name: Warm Deepwell llvm-cov CI deps
+        if: steps.llvm-cov-deps-cache.outputs.cache-hit != 'true'
+        env:
+          RUSTC_WRAPPER: sccache
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: |
+          set -euo pipefail
+          cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core -p deepwell-render --lib --locked --profile ci --no-run
+
+      - name: Prune workspace artifacts before caching llvm-cov CI deps
+        if: steps.llvm-cov-deps-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rm -rf \
+            target/llvm-cov-target/ci/.fingerprint/deepwell-* \
+            target/llvm-cov-target/ci/build/deepwell-* \
+            target/llvm-cov-target/ci/deps/deepwell-* \
+            target/llvm-cov-target/ci/deps/libdeepwell-* \
+            target/llvm-cov-target/ci/deps/deepwell_core-* \
+            target/llvm-cov-target/ci/deps/libdeepwell_core-* \
+            target/llvm-cov-target/ci/deps/deepwell_models-* \
+            target/llvm-cov-target/ci/deps/libdeepwell_models-* \
+            target/llvm-cov-target/ci/deps/deepwell_render-* \
+            target/llvm-cov-target/ci/deps/libdeepwell_render-* \
+            target/llvm-cov-target/ci/deps/deepwell_relation_impl_derive-* \
+            target/llvm-cov-target/ci/deps/libdeepwell_relation_impl_derive-*
+
+      - name: Save Deepwell llvm-cov CI deps cache
+        if: steps.llvm-cov-deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/llvm-cov-target/ci/.fingerprint
+            target/llvm-cov-target/ci/build
+            target/llvm-cov-target/ci/deps
+          key: deepwell-llvm-cov-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
 
   framerail:
     name: Warm Framerail ESLint cache
