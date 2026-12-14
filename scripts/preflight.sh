@@ -18,8 +18,8 @@
 #   --groups <a,b>  Run exactly these groups, whatever the change-set selects
 #                   Unknown group names are refused. Without it, the
 #                   groups come from the changes against the base.
-#   --jobs <n>      Run up to n check groups at once (0: all; the default for
-#                   --final, 1 otherwise), in two waves: the suites with
+#   --jobs <n>      Run up to n check groups at once (0: all; the default in
+#                   both modes), in two waves: the suites with
 #                   wall-clock deadlines plus the compile-only lint groups,
 #                   then the Deepwell tests beside the small Rust groups.
 #                   Checks within a group stay in order, except the groups
@@ -27,7 +27,10 @@
 #                   groups build in their own target directories under
 #                   target/preflight, and the Deepwell groups share the
 #                   canonical target (see
-#                   docs/development/cargo-target-policy.md).
+#                   docs/development/cargo-target-policy.md). In --final
+#                   parallel mode the small Rust groups (wws, locales) are
+#                   capped at 4 cargo jobs and Deepwell gets max(1, N-4) of
+#                   the total cargo job budget.
 #   --list          Print the selected groups and the checks, then exit.
 #
 # Exit code is non-zero if any check fails.
@@ -139,7 +142,7 @@ if [[ "${LIST}" != true ]] && ! grep -q '=true' <<<"${SELECTED}"; then
 fi
 
 if [[ -z "${JOBS}" ]]; then
-  if [[ "${MODE}" == "final" ]]; then JOBS=0; else JOBS=1; fi
+  JOBS=0
 fi
 if ! [[ "${JOBS}" =~ ^[0-9]+$ ]]; then
   echo "preflight: --jobs must be a non-negative integer" >&2
@@ -162,14 +165,30 @@ PARALLEL_RUST_GROUPS=0
 for rust_group in deepwell wws locales; do
   group_selected "${rust_group}" && PARALLEL_RUST_GROUPS=$((PARALLEL_RUST_GROUPS + 1))
 done
-if [[ "${PARALLEL_RUST_GROUPS}" -gt 0 ]]; then
-  PARALLEL_CARGO_BUILD_JOBS=$((TOTAL_CARGO_BUILD_JOBS / PARALLEL_RUST_GROUPS))
-  [[ "${PARALLEL_CARGO_BUILD_JOBS}" -lt 1 ]] && PARALLEL_CARGO_BUILD_JOBS=1
+# In final parallel runs the small Rust groups build beside Deepwell's tests
+# (wave 2); cap them so Deepwell's large graph keeps the rest of the budget
+# instead of splitting it evenly across the groups.
+if [[ "${MODE}" == "final" ]]; then
+  SMALL_RUST_CARGO_BUILD_JOBS=4
+  if [[ "${TOTAL_CARGO_BUILD_JOBS}" -lt "${SMALL_RUST_CARGO_BUILD_JOBS}" ]]; then
+    SMALL_RUST_CARGO_BUILD_JOBS="${TOTAL_CARGO_BUILD_JOBS}"
+  fi
+  DEEPWELL_CARGO_BUILD_JOBS=$((TOTAL_CARGO_BUILD_JOBS - 4))
+  if [[ "${DEEPWELL_CARGO_BUILD_JOBS}" -lt 1 ]]; then
+    DEEPWELL_CARGO_BUILD_JOBS=1
+  fi
 else
-  PARALLEL_CARGO_BUILD_JOBS="${TOTAL_CARGO_BUILD_JOBS}"
+  if [[ "${PARALLEL_RUST_GROUPS}" -gt 0 ]]; then
+    PARALLEL_CARGO_BUILD_JOBS=$((TOTAL_CARGO_BUILD_JOBS / PARALLEL_RUST_GROUPS))
+    [[ "${PARALLEL_CARGO_BUILD_JOBS}" -lt 1 ]] && PARALLEL_CARGO_BUILD_JOBS=1
+  else
+    PARALLEL_CARGO_BUILD_JOBS="${TOTAL_CARGO_BUILD_JOBS}"
+  fi
+  SMALL_RUST_CARGO_BUILD_JOBS="${PARALLEL_CARGO_BUILD_JOBS}"
+  DEEPWELL_CARGO_BUILD_JOBS="${PARALLEL_CARGO_BUILD_JOBS}"
 fi
 
-echo "preflight: cargo build jobs: total=${TOTAL_CARGO_BUILD_JOBS} parallel-group=${PARALLEL_CARGO_BUILD_JOBS} rust-groups=${PARALLEL_RUST_GROUPS}"
+echo "preflight: cargo build jobs: total=${TOTAL_CARGO_BUILD_JOBS} deepwell=${DEEPWELL_CARGO_BUILD_JOBS} small-rust=${SMALL_RUST_CARGO_BUILD_JOBS} rust-groups=${PARALLEL_RUST_GROUPS}"
 
 ensure_pnpm_deps() {
   local dir="$1"
@@ -341,7 +360,7 @@ group_deepwell() {
   # directory is free, and the integration runner inherits it from here.
   # The WWS and locales groups run beside this one and keep their own
   # target directories under PREFLIGHT_TARGET_ROOT.
-  if [[ "${JOBS}" != 1 ]]; then export CARGO_BUILD_JOBS="${PARALLEL_CARGO_BUILD_JOBS}"; fi
+  if [[ "${JOBS}" != 1 ]]; then export CARGO_BUILD_JOBS="${DEEPWELL_CARGO_BUILD_JOBS}"; fi
   if group_selected deepwell && [[ "${MODE}" == "final" ]]; then
     # The integration runner builds with --offline, so the complete
     # lockfile graph (including crates only an --all-features metadata
@@ -410,7 +429,7 @@ group_wws() {
   # locks a target directory, so a shared one would serialize the groups.
   if [[ "${JOBS}" != 1 ]]; then
     export CARGO_TARGET_DIR="${PREFLIGHT_TARGET_ROOT}/wws"
-    export CARGO_BUILD_JOBS="${PARALLEL_CARGO_BUILD_JOBS}"
+    export CARGO_BUILD_JOBS="${SMALL_RUST_CARGO_BUILD_JOBS}"
   fi
   if group_selected wws; then
     run "wws fmt" cargo fmt --manifest-path wws/Cargo.toml --check
@@ -428,10 +447,26 @@ group_wws() {
   fi
 }
 
+check_framerail_lint() {
+  # The CI Framerail lint tools beside svelte-check (which stays in the
+  # framerail group as `pnpm check`), run in parallel with the CI cache
+  # locations so local and CI cache entries match.
+  local -a pids=()
+  local pid status=0
+  pnpm --dir framerail exec prettier --cache --cache-strategy content --cache-location node_modules/.cache/prettier/.prettier-cache --check . & pids+=($!)
+  pnpm --dir framerail exec eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/.eslintcache . & pids+=($!)
+  pnpm --dir framerail exec stylelint "./src/**/*.{css,scss,svelte}" & pids+=($!)
+  pnpm --dir framerail exec tsc -p tsconfig.node-runtime.json & pids+=($!)
+  for pid in "${pids[@]}"; do
+    if ! wait "${pid}"; then status=1; fi
+  done
+  return "${status}"
+}
+
 group_framerail_lint() {
   if group_selected framerail; then
     ensure_pnpm_deps framerail node_modules/.modules.yaml
-    run "framerail lint" pnpm --dir framerail lint
+    run "framerail lint" check_framerail_lint
   fi
 }
 
@@ -454,7 +489,7 @@ group_locales() {
   # locks a target directory, so a shared one would serialize the groups.
   if [[ "${JOBS}" != 1 ]]; then
     export CARGO_TARGET_DIR="${PREFLIGHT_TARGET_ROOT}/locales"
-    export CARGO_BUILD_JOBS="${PARALLEL_CARGO_BUILD_JOBS}"
+    export CARGO_BUILD_JOBS="${SMALL_RUST_CARGO_BUILD_JOBS}"
   fi
   if group_selected locales; then
     run "locales fmt" cargo fmt --manifest-path locales/validator/Cargo.toml --all -- --check
