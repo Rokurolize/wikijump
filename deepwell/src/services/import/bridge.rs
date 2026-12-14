@@ -24,12 +24,44 @@ use super::{
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::{wikidot_bridge_cursor, wikidot_bridge_event};
 use crate::services::relation::{PageTranslationMetadata, SetPageTranslation};
-use crate::services::{PlatformSettingsService, RelationService, ServiceContext};
+use crate::services::translation::LinkTranslationInput;
+use crate::services::{
+    PlatformSettingsService, RelationService, ServiceContext, TranslationService,
+};
 use crate::types::Reference;
 use crate::utils::now;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter,
+    QueryOrder, QuerySelect, Set, Statement, Value,
 };
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, FromQueryResult)]
+pub struct WikidotCorpusDeltaRow {
+    pub event_id: i64,
+    pub site_id: i64,
+    pub site_slug: String,
+    pub entity_kind: String,
+    pub external_id: String,
+    pub content_hash: String,
+    pub page_id: Option<i64>,
+    pub slug: Option<String>,
+    pub latest_revision_id: Option<i64>,
+    pub revision_number: Option<i64>,
+    pub title: Option<String>,
+    pub wikitext: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, FromQueryResult)]
+pub struct WikidotMissingWorkRow {
+    pub site_id: i64,
+    pub fullname: String,
+    pub page_id: Option<i64>,
+    pub wikidot_page_id: Option<i64>,
+    pub completeness_mask: i32,
+    pub remote_revision_count: Option<i32>,
+    pub remote_comment_count: Option<i32>,
+    pub forum_thread_id: Option<i64>,
+}
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -806,6 +838,17 @@ impl WikidotBridgeService {
                         },
                     )
                     .await?;
+                    let _ = TranslationService::link_translation(
+                        ctx,
+                        LinkTranslationInput {
+                            source_site_id: link.original_site_id,
+                            source_page_id: link.original_page_id,
+                            target_site_id: batch.site_id,
+                            target_page_id: link.page_id,
+                            synced_source_revision_id: None,
+                        },
+                    )
+                    .await;
                     Self::record_event(
                         ctx,
                         batch.site_id,
@@ -861,6 +904,120 @@ impl WikidotBridgeService {
             skipped_disabled_count,
             outcomes,
         ))
+    }
+
+    /// Read-only CDC delta stream of applied Wikidot bridge events joined with
+    /// live page/revision/text rows for incremental projection into external
+    /// translation corpora (e.g. scp-wiki-translation SQLite + CAS).
+    pub async fn corpus_delta(
+        ctx: &ServiceContext<'_>,
+        since_event_id: i64,
+        site_id: Option<i64>,
+        limit: Option<u64>,
+    ) -> Result<Vec<WikidotCorpusDeltaRow>> {
+        let capped = limit
+            .unwrap_or(DEFAULT_BRIDGE_EVENTS_LIMIT)
+            .clamp(1, MAX_BRIDGE_EVENTS_LIMIT) as i64;
+        let sql = r#"
+            SELECT
+                e.event_id,
+                e.site_id,
+                s.slug AS site_slug,
+                e.entity_kind,
+                e.external_id,
+                e.content_hash,
+                p.page_id,
+                p.slug,
+                p.latest_revision_id,
+                pr.revision_number,
+                pr.title,
+                t.contents AS wikitext
+            FROM wikidot_bridge_event e
+            JOIN site s ON s.site_id = e.site_id
+            LEFT JOIN page p
+                ON e.entity_kind = 'page'
+               AND e.external_id = ('page:' || p.page_id::text)
+            LEFT JOIN page_revision pr
+                ON pr.page_revision_id = p.latest_revision_id
+            LEFT JOIN text t
+                ON t.hash = pr.wikitext_hash
+            WHERE e.event_id > $1
+              AND e.status = 'applied'
+              AND ($2::BIGINT IS NULL OR e.site_id = $2)
+            ORDER BY e.event_id ASC
+            LIMIT $3
+        "#;
+        let stmt = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            vec![
+                Value::from(since_event_id),
+                match site_id {
+                    Some(id) => Value::from(id),
+                    None => Value::BigInt(None),
+                },
+                Value::from(capped),
+            ],
+        );
+        WikidotCorpusDeltaRow::find_by_statement(stmt)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to query Wikidot corpus delta stream",
+                    ErrorType::DatabaseQuery,
+                )
+            })
+    }
+
+    /// Read-only work queue returning pages with incomplete sync-state bitmasks,
+    /// excluding active negative-cache tombstones.
+    pub async fn missing_work(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        required_mask: Option<i32>,
+        limit: Option<u64>,
+    ) -> Result<Vec<WikidotMissingWorkRow>> {
+        let mask = required_mask.unwrap_or(0x1FF);
+        let capped = limit
+            .unwrap_or(DEFAULT_BRIDGE_EVENTS_LIMIT)
+            .clamp(1, MAX_BRIDGE_EVENTS_LIMIT) as i64;
+        let sql = r#"
+            SELECT
+                s.site_id,
+                s.fullname,
+                s.page_id,
+                s.wikidot_page_id,
+                s.completeness_mask,
+                s.remote_revision_count,
+                s.remote_comment_count,
+                s.forum_thread_id
+            FROM wikidot_entity_sync_state s
+            LEFT JOIN wikidot_negative_cache nc
+                ON nc.site_id = s.site_id
+               AND nc.entity_kind = 'page'
+               AND nc.entity_key = s.fullname
+               AND (nc.retry_after IS NULL OR nc.retry_after > NOW())
+            WHERE s.site_id = $1
+              AND (s.completeness_mask & $2) <> $2
+              AND nc.entity_key IS NULL
+            ORDER BY s.remote_updated_at DESC NULLS LAST, s.fullname ASC
+            LIMIT $3
+        "#;
+        let stmt = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            vec![Value::from(site_id), Value::from(mask), Value::from(capped)],
+        );
+        WikidotMissingWorkRow::find_by_statement(stmt)
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to query Wikidot missing sync work",
+                    ErrorType::DatabaseQuery,
+                )
+            })
     }
 }
 

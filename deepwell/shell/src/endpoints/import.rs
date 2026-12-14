@@ -33,7 +33,8 @@ use crate::services::import::{
     ImportWatchersOutput, ImportWikicommaPageOutput, PromoteObservedIdentity,
     PromoteObservedIdentityOutput, WikicommaPageDump, WikidotAdminBridgeBundle,
     WikidotBridgeBatch, WikidotBridgeCursorView, WikidotBridgeEventView,
-    WikidotBridgeIngestReport, WikidotBridgeService,
+    WikidotBridgeIngestReport, WikidotBridgeService, WikidotCorpusDeltaRow,
+    WikidotMissingWorkRow,
 };
 
 pub async fn import_wikidot_discussion(
@@ -339,6 +340,56 @@ pub async fn wikidot_bridge_events(
     )?;
     let input: WikidotBridgeEventsInput = parse!(params, DatabaseImport);
     WikidotBridgeService::list_events(ctx, input.site_id, input.limit).await
+}
+
+#[derive(serde::Deserialize, Debug)]
+struct WikidotCorpusDeltaInput {
+    since_event_id: i64,
+    site_id: Option<i64>,
+    limit: Option<u64>,
+}
+
+pub async fn wikidot_corpus_delta(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<WikidotCorpusDeltaRow>> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "read Wikidot corpus delta stream",
+    )?;
+    let input: WikidotCorpusDeltaInput = parse!(params, DatabaseImport);
+    WikidotBridgeService::corpus_delta(
+        ctx,
+        input.since_event_id,
+        input.site_id,
+        input.limit,
+    )
+    .await
+}
+
+#[derive(serde::Deserialize, Debug)]
+struct WikidotBridgeMissingWorkInput {
+    site_id: i64,
+    required_mask: Option<i32>,
+    limit: Option<u64>,
+}
+
+pub async fn wikidot_bridge_missing_work(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<Vec<WikidotMissingWorkRow>> {
+    MutationAuthorization::require_platform_staff(
+        ctx,
+        "query Wikidot bridge missing sync work",
+    )?;
+    let input: WikidotBridgeMissingWorkInput = parse!(params, DatabaseImport);
+    WikidotBridgeService::missing_work(
+        ctx,
+        input.site_id,
+        input.required_mask,
+        input.limit,
+    )
+    .await
 }
 
 pub async fn import_wikidot_forum(

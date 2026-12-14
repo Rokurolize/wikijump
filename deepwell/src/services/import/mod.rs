@@ -45,7 +45,8 @@ pub use self::bridge::{
     BridgeEntityKind, BridgeEventStatus, BridgeItemOutcome, BridgeTranslationLink,
     ConfigureWikidotBridge, WikidotBridgeBatch, WikidotBridgeCursorView,
     WikidotBridgeEventView, WikidotBridgeIngestReport, WikidotBridgeService,
-    bridge_entity_enabled, compute_bridge_content_hash, summarize_bridge_outcomes,
+    WikidotCorpusDeltaRow, WikidotMissingWorkRow, bridge_entity_enabled,
+    compute_bridge_content_hash, summarize_bridge_outcomes,
 };
 pub use self::capture::{
     CaptureWikidotUsername, CheckWikidotBridgeClaim, ReleaseWikidotUsernameCapture,

@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shlex
+import subprocess
 from dataclasses import asdict
 from pathlib import Path
 
@@ -63,6 +66,11 @@ def build_argparser() -> argparse.ArgumentParser:
         help="Validate dump and print summary without sending RPC writes",
     )
     parser.add_argument(
+        "--sync-corpus-cmd",
+        default=os.environ.get("SCP_CORPUS_SYNC_CMD"),
+        help="Optional post-import command to project updated pages into the translation corpus (defaults to $SCP_CORPUS_SYNC_CMD)",
+    )
+    parser.add_argument(
         "dump_path",
         type=Path,
         help="Path to a WikiComma dump directory or tar archive",
@@ -112,6 +120,10 @@ def main(argv: list[str] | None = None) -> int:
             "Finished page import: %s", json.dumps(asdict(report), sort_keys=True)
         )
         print(json.dumps(asdict(report), sort_keys=True))
+        if not args.dry_run and args.sync_corpus_cmd:
+            cmd = shlex.split(args.sync_corpus_cmd)
+            logger.info("Running post-import corpus sync hook: %s", cmd)
+            subprocess.run(cmd, check=True)
         return 0
     finally:
         if cleanup_dir is not None:
