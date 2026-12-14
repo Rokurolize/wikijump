@@ -14,14 +14,14 @@ edition = "2024"
 rust-version = "1.95.0"
 
 [workspace]
-members = [".", "shell", "relation-impl-derive", "ftml-wasm"]
+members = [".", "shell", "relation-impl-derive", "ftml-wasm", "deepwell-render"]
 
 [workspace.dependencies]
 ftml = { git = "https://github.com/Rokurolize/ftml", rev = "13f51b616a909363597cb2bed7957c85763f5127", version = "1.42.1" }
 
 [features]
 default = []
-datadog-apm = []
+datadog-apm = ["deepwell-render/datadog-apm"]
 mailjet = ["missive/mailjet", "dep:reqwest-missive"]
 
 [dependencies]
@@ -87,6 +87,7 @@ arrayvec = "0.7.6"
 
 # Local crates
 deepwell-relation-impl-derive = { path = "relation-impl-derive" }
+deepwell-render = { path = "deepwell-render" }
 aho-corasick = "1.1.4"
 
 [dev-dependencies]

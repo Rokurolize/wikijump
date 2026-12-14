@@ -42,7 +42,7 @@ pub(super) mod scanner;
 pub(super) mod substitution;
 pub(super) mod template;
 mod titles;
-pub mod user_vote;
+pub use deepwell_render::user_vote;
 
 #[cfg(test)]
 pub(super) use self::ajax::{

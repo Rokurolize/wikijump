@@ -19,21 +19,21 @@
  */
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::services::render) enum WikidotModuleArgumentValueKind {
+pub enum WikidotModuleArgumentValueKind {
     DoubleQuoted,
     SingleQuoted,
     Bare,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::services::render) struct WikidotModuleArgument<'a> {
-    pub(in crate::services::render) key: &'a str,
-    pub(in crate::services::render) op: &'a str,
-    pub(in crate::services::render) value: &'a str,
-    pub(in crate::services::render) value_kind: WikidotModuleArgumentValueKind,
+pub struct WikidotModuleArgument<'a> {
+    pub key: &'a str,
+    pub op: &'a str,
+    pub value: &'a str,
+    pub value_kind: WikidotModuleArgumentValueKind,
 }
 
-pub(in crate::services::render) fn module_arguments_are_complete(head: &str) -> bool {
+pub fn module_arguments_are_complete(head: &str) -> bool {
     wikidot_module_arguments(head).is_some()
 }
 
@@ -41,17 +41,11 @@ pub(in crate::services::render) fn module_arguments_are_complete(head: &str) -> 
 /// An invocation with authored text before it on the same line stays literal
 /// (captured for ChildPages in display-hunt W2-M9, and already enforced by the
 /// PageTree and NextPreviousPage runtime modules).
-pub(in crate::services::render) fn module_invocation_starts_line(
-    source: &str,
-    start: usize,
-) -> bool {
+pub fn module_invocation_starts_line(source: &str, start: usize) -> bool {
     start == 0 || source.as_bytes().get(start - 1) == Some(&b'\n')
 }
 
-pub(in crate::services::render) fn wikidot_module_argument<'a>(
-    head: &'a str,
-    name: &str,
-) -> Option<&'a str> {
+pub fn wikidot_module_argument<'a>(head: &'a str, name: &str) -> Option<&'a str> {
     wikidot_module_arguments(head)?
         .into_iter()
         .rev()
@@ -62,9 +56,7 @@ pub(in crate::services::render) fn wikidot_module_argument<'a>(
 /// Extracts the well-formed `key="value"` pairs from a module head the way
 /// Wikidot's parameter parser does: bare values, single-quoted values and
 /// stray tokens are ignored, and the last occurrence of a key wins.
-pub(in crate::services::render) fn wikidot_module_double_quoted_arguments(
-    head: &str,
-) -> Vec<(&str, &str)> {
+pub fn wikidot_module_double_quoted_arguments(head: &str) -> Vec<(&str, &str)> {
     let bytes = head.as_bytes();
     let mut arguments = Vec::new();
     let mut cursor = 0usize;
@@ -117,9 +109,7 @@ pub(in crate::services::render) fn wikidot_module_double_quoted_arguments(
     arguments
 }
 
-pub(in crate::services::render) fn wikidot_module_arguments(
-    head: &str,
-) -> Option<Vec<WikidotModuleArgument<'_>>> {
+pub fn wikidot_module_arguments(head: &str) -> Option<Vec<WikidotModuleArgument<'_>>> {
     let mut arguments = Vec::new();
     let mut cursor = 0usize;
     skip_wikidot_argument_whitespace(head, &mut cursor);
@@ -203,7 +193,7 @@ pub(in crate::services::render) fn wikidot_module_arguments(
     Some(arguments)
 }
 
-pub(in crate::services::render) fn wikidot_module_arguments_ignoring_bare_flags(
+pub fn wikidot_module_arguments_ignoring_bare_flags(
     head: &str,
 ) -> Option<Vec<WikidotModuleArgument<'_>>> {
     let mut arguments = Vec::new();
@@ -295,9 +285,7 @@ pub(in crate::services::render) fn wikidot_module_arguments_ignoring_bare_flags(
     Some(arguments)
 }
 
-pub(in crate::services::render) fn wikidot_list_pages_arguments(
-    head: &str,
-) -> Vec<WikidotModuleArgument<'_>> {
+pub fn wikidot_list_pages_arguments(head: &str) -> Vec<WikidotModuleArgument<'_>> {
     let mut arguments = Vec::new();
     let mut cursor = 0usize;
 

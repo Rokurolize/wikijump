@@ -18,9 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-pub(crate) const WIKIDOT_USER_INFO_URL: &str = "https://www.wikidot.com/user:info/";
+pub const WIKIDOT_USER_INFO_URL: &str = "https://www.wikidot.com/user:info/";
 
-pub(crate) const WIKIDOT_AVATAR_BASE: &str = "https://www.wikidot.com";
+pub const WIKIDOT_AVATAR_BASE: &str = "https://www.wikidot.com";
 
-pub(crate) const WIKIDOT_DEFAULT_AVATAR_URL: &str =
+pub const WIKIDOT_DEFAULT_AVATAR_URL: &str =
     "https://www.wikidot.com/common--images/avatars/default/a16.png";
