@@ -11,13 +11,14 @@
  */
 
 use super::options::PageOptions;
-use crate::services::render::LiteralRegionIndex;
 use crate::utils::trim_default;
-use ftml::data::PageRef;
+use ftml::data::{PageInfo, PageRef, ScoreValue};
 use ftml::layout::Layout;
-use regex::Regex;
+use ftml::parsing::Token;
+use ftml::settings::{WikitextMode, WikitextSettings};
+use ftml::tree::{Element, Module};
 use serde::{Deserialize, Serialize};
-use std::sync::LazyLock;
+use std::borrow::Cow;
 
 const MAX_REDIRECT_DESTINATION_BYTES: usize = 8 * 1024;
 
@@ -229,21 +230,6 @@ struct RedirectLocation {
     same_page: bool,
 }
 
-static REDIRECT_MODULE_PREFIX_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\[\[module[ \t]+redirect(?:[ \t]|\]\])")
-        .expect("Redirect module prefix regular expression should compile")
-});
-static REDIRECT_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?i)^\[\[module[ \t]+redirect(?P<head>(?:"[^"]*"|'[^']*'|[^\]])*)\]\]$"#,
-    )
-    .expect("Redirect module regular expression should compile")
-});
-static REDIRECT_ARGUMENT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(?P<key>[a-z][a-z0-9_-]*)[ \t]*=[ \t]*"(?P<double>[^"]*)""#)
-        .expect("Redirect argument regular expression should compile")
-});
-
 pub(crate) fn wikidot_redirect_location(
     source: &str,
     current_slug: &str,
@@ -334,68 +320,154 @@ fn wikidot_redirect_module(
     source: &str,
     current_slug: &str,
 ) -> Option<WikidotRedirectModule> {
-    let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(source);
-    let mut parsed_module = None;
-    let mut line_offset = 0;
-
-    for line_with_ending in source.split_inclusive('\n') {
-        let line = line_with_ending
-            .strip_suffix('\n')
-            .unwrap_or(line_with_ending);
-        let trimmed =
-            line.trim_matches(|character| matches!(character, ' ' | '\t' | '\r'));
-        let Some(prefix) = REDIRECT_MODULE_PREFIX_REGEX.find(trimmed) else {
-            line_offset += line_with_ending.len();
-            continue;
-        };
-        let candidate_offset =
-            line_offset + (line.len() - line.trim_start_matches([' ', '\t']).len());
-        line_offset += line_with_ending.len();
-
-        if literal_regions.contains(candidate_offset + prefix.start()) {
-            continue;
-        }
-
-        let captures = REDIRECT_MODULE_REGEX.captures(trimmed)?;
-        let head = captures.name("head")?.as_str();
-        let destination = parse_destination_argument(head)?;
-        let resolved = redirect_location(&destination, current_slug)?;
-        let module = WikidotRedirectModule {
-            destination,
-            module_source: trimmed.to_owned(),
-            location: resolved.location,
-            same_page: resolved.same_page,
-        };
-        if parsed_module.replace(module).is_some() {
-            return None;
-        }
-    }
-
-    parsed_module
-}
-
-fn parse_destination_argument(head: &str) -> Option<String> {
-    let mut destination = None;
-    let mut cursor = 0;
-
-    for captures in REDIRECT_ARGUMENT_REGEX.captures_iter(head) {
-        let matched = captures.get(0)?;
-        if !head[cursor..matched.start()].trim().is_empty() {
-            return None;
-        }
-        cursor = matched.end();
-
-        if !captures["key"].eq_ignore_ascii_case("destination") || destination.is_some() {
-            return None;
-        }
-        let value = captures.name("double")?.as_str();
-        destination = Some(value.to_owned());
-    }
-
-    if !head[cursor..].trim().is_empty() {
+    if !contains_redirect_word(source) {
         return None;
     }
-    destination
+
+    let page_info = PageInfo {
+        page: Cow::Borrowed(current_slug),
+        category: None,
+        site: Cow::Borrowed(""),
+        title: Cow::Borrowed(""),
+        alt_title: None,
+        score: ScoreValue::Integer(0),
+        tags: Vec::new(),
+        language: Cow::Borrowed("en"),
+    };
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokenization = ftml::tokenize(source);
+    let (tree, _errors) = ftml::parse(&tokenization, &page_info, &settings).into();
+
+    let mut destinations = Vec::new();
+    collect_redirect_destinations(&tree.elements, &mut destinations);
+    for footnotes in &tree.footnotes {
+        collect_redirect_destinations(footnotes, &mut destinations);
+    }
+    if destinations.len() != 1 {
+        return None;
+    }
+    let destination = destinations.pop().flatten()?;
+    let resolved = redirect_location(&destination, current_slug)?;
+    Some(WikidotRedirectModule {
+        module_source: redirect_module_source(source, &tokenization, &destination),
+        destination,
+        location: resolved.location,
+        same_page: resolved.same_page,
+    })
+}
+
+fn contains_redirect_word(source: &str) -> bool {
+    source
+        .as_bytes()
+        .windows(8)
+        .any(|window| window.eq_ignore_ascii_case(b"redirect"))
+}
+
+fn collect_redirect_destinations(
+    elements: &[Element<'_>],
+    destinations: &mut Vec<Option<String>>,
+) {
+    for element in elements {
+        match element {
+            Element::Module(Module::Redirect { destination }) => {
+                destinations.push(destination.as_ref().map(|value| value.to_string()));
+            }
+            Element::Container(container) => {
+                collect_redirect_destinations(container.elements(), destinations);
+            }
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
+                collect_redirect_destinations(elements, destinations);
+            }
+            Element::Collapsible(collapsible) => {
+                collect_redirect_destinations(&collapsible.elements, destinations);
+                collect_redirect_destinations(
+                    &collapsible.wikidot_block_open_elements,
+                    destinations,
+                );
+            }
+            Element::WikidotBlockFrame(frame) => {
+                collect_redirect_destinations(&frame.children, destinations);
+            }
+            Element::TabView(tabs) => {
+                for tab in tabs {
+                    collect_redirect_destinations(tab.elements(), destinations);
+                }
+            }
+            Element::Table(table) => {
+                for row in &table.rows {
+                    for cell in &row.cells {
+                        collect_redirect_destinations(&cell.elements, destinations);
+                    }
+                }
+            }
+            Element::List { items, .. } => {
+                for item in items {
+                    match item {
+                        ftml::tree::ListItem::Elements { elements, .. } => {
+                            collect_redirect_destinations(elements, destinations);
+                        }
+                        ftml::tree::ListItem::SubList { element } => {
+                            collect_redirect_destinations(
+                                std::slice::from_ref(element),
+                                destinations,
+                            );
+                        }
+                    }
+                }
+            }
+            Element::DefinitionList(items) => {
+                for item in items {
+                    collect_redirect_destinations(&item.key_elements, destinations);
+                    collect_redirect_destinations(&item.value_elements, destinations);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+// The compiled body preserves the authored module text, so the notice
+// replacement needs that exact source span; FTML tokens carry it.
+fn redirect_module_source(
+    source: &str,
+    tokenization: &ftml::Tokenization<'_>,
+    destination: &str,
+) -> String {
+    let tokens = tokenization.tokens();
+    let mut fallback = None;
+
+    for index in 0..tokens.len() {
+        let is_redirect_module = tokens[index].token == Token::LeftBlock
+            && tokens.get(index + 1).is_some_and(|token| {
+                token.token == Token::Identifier
+                    && token.slice.eq_ignore_ascii_case("module")
+            })
+            && tokens
+                .get(index + 2)
+                .is_some_and(|token| token.token == Token::Whitespace)
+            && tokens.get(index + 3).is_some_and(|token| {
+                token.token == Token::Identifier
+                    && token.slice.eq_ignore_ascii_case("redirect")
+            });
+        if !is_redirect_module {
+            continue;
+        }
+
+        let Some(end) = tokens[index + 4..]
+            .iter()
+            .find(|token| token.token == Token::RightBlock)
+        else {
+            continue;
+        };
+        let module_source = &source[tokens[index].span.start..end.span.end];
+        if module_source.contains(destination) {
+            return module_source.to_owned();
+        }
+        fallback.get_or_insert_with(|| module_source.to_owned());
+    }
+
+    fallback
+        .unwrap_or_else(|| format!("[[module Redirect destination=\"{destination}\"]]"))
 }
 
 fn redirect_location(destination: &str, current_slug: &str) -> Option<RedirectLocation> {
@@ -788,6 +860,27 @@ mod tests {
         assert_eq!(
             wikidot_redirect_location(
                 "prefix [[module Redirect destination=\"target\"]]",
+                "source",
+                false,
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn ftml_recognition_ignores_unknown_arguments_and_requires_block_start() {
+        assert_eq!(
+            wikidot_redirect_location(
+                "[[module Redirect destination=\"target\" invalid=\"argument\"]]",
+                "source",
+                false,
+            )
+            .as_deref(),
+            Some("/target"),
+        );
+        assert_eq!(
+            wikidot_redirect_location(
+                "  [[module Redirect destination=\"target\"]]",
                 "source",
                 false,
             ),

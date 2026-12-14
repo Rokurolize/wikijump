@@ -35,9 +35,8 @@ use super::{
     WikidotWikipediaLink, WikitextSettings, collect_external_component_targets,
     corpus_include_expansion_limit, corpus_replay_syntax_features, elapsed_micros,
     expand_collapse_all_buttons, expand_figure_blocks, expand_page_index_modules,
-    expand_plaintext_date_blocks, expand_url_data_tokens, expand_wikidot_iframe_syntax,
-    expand_wikitext_components, extract_css_modules_with_runtime_insertions,
-    extract_image_caption_attributes, ftml, has_wikidot_iframe_syntax,
+    expand_plaintext_date_blocks, expand_url_data_tokens, expand_wikitext_components,
+    extract_css_modules_with_runtime_insertions, extract_image_caption_attributes, ftml,
     inspect_unified_if_dependencies, neutralize_authored_markers,
     normalize_empty_date_blocks, protect_authored_runtime_marker_literals,
     protect_css_modules_before_first_list_pages,
@@ -849,9 +848,6 @@ impl RenderService {
                 &mut wikidot_compat_text,
             );
         }
-        if settings.enable_page_syntax && has_wikidot_iframe_syntax(&wikitext) {
-            wikitext = expand_wikidot_iframe_syntax(wikitext, &mut wikidot_compat_html);
-        }
         wikitext = super::super::svg_block::expand_svg_blocks(
             wikitext,
             &mut wikidot_compat_html,
@@ -1059,10 +1055,6 @@ impl RenderService {
         } else {
             Vec::new()
         };
-        let wikidot_compat_links =
-            Self::protect_wikidot_compat_links(&mut outer.wikitext, settings);
-        let wikidot_wikipedia_links =
-            Self::protect_wikidot_wikipedia_links(&mut outer.wikitext, settings);
         let wikidot_embed_iframes =
             Self::protect_wikidot_embed_iframes(&mut outer.wikitext);
         outer.timings.inner_protection_us = elapsed_micros(started);
@@ -1076,8 +1068,6 @@ impl RenderService {
             wikitext: outer.wikitext,
             included_pages: outer.included_pages,
             protection: outer.protection,
-            wikidot_compat_links,
-            wikidot_wikipedia_links,
             wikidot_embed_iframes,
             image_captions,
             timings: outer.timings,

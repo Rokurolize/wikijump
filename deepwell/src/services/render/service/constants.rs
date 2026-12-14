@@ -63,12 +63,6 @@ pub(in crate::services::render) const WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL: &str 
     "\u{1f}WIKIJUMP_UNEXPANDED_INCLUDE_9f4ac2d851f24f6d\u{1f}";
 pub(in crate::services::render) const WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX: &str =
     "WIKIJUMPWIKIDOTCOMPATHTML";
-pub(in crate::services::render) const WIKIDOT_COMPAT_LINK_SENTINEL_PREFIX: &str =
-    "WIKIJUMPWIKIDOTCOMPATLINK";
-pub(in crate::services::render) const WIKIDOT_WIKIPEDIA_LINK_SENTINEL_PREFIX: &str =
-    "WIKIJUMPWIKIDOTWIKIPEDIALINK";
-pub(in crate::services::render) const WIKIDOT_WIKIPEDIA_LINK_SENTINEL_NONCE_LEN: usize =
-    32;
 #[cfg(test)]
 pub(in crate::services::render) const WIKIDOT_COLOR_SPAN_SENTINEL_PREFIX: &str =
     "WIKIJUMPWIKIDOTCOLORSPAN";
@@ -141,21 +135,6 @@ pub(in crate::services::render) static GENERATED_COMPAT_TABLE_REGEX: LazyLock<Re
     });
 pub(in crate::services::render) static WIKIDOT_USER_INLINE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[\*user\s+(?P<name>[^\]]+)\]\]").unwrap());
-pub(in crate::services::render) static WIKIDOT_CURRENT_PAGE_LINK_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| {
-        Regex::new(r"\[#(?:(?P<fragment>[^\s\]\n]+))?\s+(?P<label>[^\]\n]+)\]").unwrap()
-    });
-pub(in crate::services::render) static WIKIDOT_LABELED_EMAIL_LINK_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| {
-        Regex::new(
-            r"\[(?P<email>[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)\s+(?P<label>[^\]\n]+)\]",
-        )
-        .unwrap()
-    });
-pub(in crate::services::render) static WIKIDOT_STAR_LOCAL_LINK_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| {
-        Regex::new(r"\[\*/(?P<target>[^\s\]\n]+)\s+(?P<label>[^\]\n]+)\]").unwrap()
-    });
 pub(in crate::services::render) static WIKIDOT_LABELED_LINK_REGEX: LazyLock<Regex> =
     LazyLock::new(|| {
         Regex::new(r"\[\[\[(?P<target>[^\]|\n]+)\|(?P<label>[^\]\n]*)\]\]\]").unwrap()

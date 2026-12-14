@@ -197,33 +197,6 @@
           "delayed-conditional-nodes"
         ]
       }
-    },
-    {
-      "id": "wikidot-redirect-location",
-      "note": "docs/ftml-boundary-deviations/wikidot-redirect-location.md",
-      "shim": {
-        "symbols": [
-          "wikidot_redirect_location",
-          "REDIRECT_MODULE_PREFIX_REGEX",
-          "REDIRECT_MODULE_REGEX",
-          "REDIRECT_ARGUMENT_REGEX"
-        ],
-        "source_paths": [
-          "deepwell/src/services/view/redirect.rs"
-        ]
-      },
-      "migration_condition": "Remove `wikidot_redirect_location`, `REDIRECT_MODULE_PREFIX_REGEX`, `REDIRECT_MODULE_REGEX`, and `REDIRECT_ARGUMENT_REGEX` when the pinned FTML version exposes a preserved Redirect node that Deepwell can consume without reparsing source and the 40-page redirect contract plus malformed-input tests prove equivalent fail-closed behavior.",
-      "review_trigger": {
-        "ftml_pin": true,
-        "areas": [
-          "redirect",
-          "runtime-modules"
-        ],
-        "events": [
-          "redirect-module-parsing",
-          "extend-redirect-syntax"
-        ]
-      }
     }
   ]
 }
