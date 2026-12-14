@@ -10,6 +10,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const headOid = "1".repeat(40)
 const remoteOid = "2".repeat(40)
 const agentTextCommand = `node scripts/check-agent-text.mjs --base ${remoteOid} --worktree`
+const framerailLintCommands = [
+  "pnpm --dir framerail exec prettier --cache --cache-strategy content --cache-location node_modules/.cache/prettier/.prettier-cache --check .",
+  "pnpm --dir framerail exec eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/.eslintcache .",
+  "pnpm --dir framerail exec stylelint ./src/**/*.{css,scss,svelte}",
+  "pnpm --dir framerail exec tsc -p tsconfig.node-runtime.json"
+]
+const isFramerailLintCommand = (command) => framerailLintCommands.includes(command)
 
 const writeExecutable = (file, source) => {
   writeFileSync(file, source)
@@ -165,15 +172,17 @@ test("checkpoint preflight avoids compiled checks for every selected group", (t)
   const result = harness.runPreflight(["--base", remoteOid])
 
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(harness.commands(), [
+  const commands = harness.commands()
+  assert.deepEqual(commands.filter((command) => !isFramerailLintCommand(command)), [
     agentTextCommand,
     "cargo fmt --manifest-path deepwell/Cargo.toml --all --check",
     "cargo fmt --manifest-path wws/Cargo.toml --check",
-    "pnpm --dir framerail lint",
     "pnpm --dir framerail check",
     "pnpm --dir framerail test:unit",
     "cargo fmt --manifest-path locales/validator/Cargo.toml --all -- --check"
   ])
+  // The lint tools run in parallel, so their relative order is not fixed.
+  assert.deepEqual(commands.filter(isFramerailLintCommand).sort(), [...framerailLintCommands].sort())
 })
 
 test("covered formal product paths run the formal model check in checkpoint preflight", (t) => {
@@ -231,7 +240,8 @@ test("final preflight is the single explicit full-check barrier", (t) => {
   const result = harness.runPreflight(["--base", remoteOid, "--final"])
 
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(harness.commands(), [
+  const serialCommands = harness.commands()
+  assert.deepEqual(serialCommands.filter((command) => !isFramerailLintCommand(command)), [
     agentTextCommand,
     "cargo fmt --manifest-path deepwell/Cargo.toml --all --check",
     "cargo machete deepwell",
@@ -243,7 +253,6 @@ test("final preflight is the single explicit full-check barrier", (t) => {
     "cargo clippy --manifest-path wws/Cargo.toml --tests --no-deps -- -D warnings",
     "cargo nextest run --manifest-path wws/Cargo.toml --locked --all-features --profile preflight --no-fail-fast --test-threads 1",
     "node --test wws/tests/resize-iframe.test.mjs",
-    "pnpm --dir framerail lint",
     "pnpm --dir framerail check",
     "pnpm --dir framerail test:unit",
     "pnpm --dir framerail build",
@@ -252,6 +261,7 @@ test("final preflight is the single explicit full-check barrier", (t) => {
     "cargo clippy --manifest-path locales/validator/Cargo.toml --locked --tests --no-deps -- -A unused -D warnings",
     "cargo run --manifest-path locales/validator/Cargo.toml --locked"
   ])
+  assert.deepEqual(serialCommands.filter(isFramerailLintCommand).sort(), [...framerailLintCommands].sort())
 
   const help = harness.runPreflight(["--help"])
   assert.equal(help.status, 0, help.stderr)
@@ -266,8 +276,10 @@ test("final preflight is the single explicit full-check barrier", (t) => {
     source,
     /run_test "deepwell full tests" env WIKIJUMP_DEEPWELL_TEST_SHARDS="\$\{WIKIJUMP_DEEPWELL_TEST_SHARDS:-12\}" node[\s\\]+install\/local\/wikidot-verification\/scripts\/run-deepwell-integration-validation\.mjs/u
   )
-  assert.match(source, /PARALLEL_CARGO_BUILD_JOBS=\$\(\(TOTAL_CARGO_BUILD_JOBS \/ PARALLEL_RUST_GROUPS\)\)/u)
-  assert.equal((source.match(/export CARGO_BUILD_JOBS="\$\{PARALLEL_CARGO_BUILD_JOBS\}"/gu) ?? []).length, 3)
+  assert.match(source, /DEEPWELL_CARGO_BUILD_JOBS=\$\(\(TOTAL_CARGO_BUILD_JOBS - 4\)\)/u)
+  assert.match(source, /SMALL_RUST_CARGO_BUILD_JOBS=4/u)
+  assert.equal((source.match(/export CARGO_BUILD_JOBS="\$\{SMALL_RUST_CARGO_BUILD_JOBS\}"/gu) ?? []).length, 2)
+  assert.equal((source.match(/export CARGO_BUILD_JOBS="\$\{DEEPWELL_CARGO_BUILD_JOBS\}"/gu) ?? []).length, 1)
 })
 
 test("final preflight runs groups side by side with the same checks, ordered logs, and every failure", (t) => {
@@ -298,6 +310,48 @@ test("final preflight runs groups side by side with the same checks, ordered log
   const firstDeepwell = order.findIndex((command) =>
     command.includes("run-deepwell-integration-validation.mjs"))
   assert.ok(lastTimed >= 0 && firstDeepwell > lastTimed, order.join("\n"))
+})
+
+test("checkpoint preflight defaults to parallel groups with the serial checks", (t) => {
+  const harness = createHarness(t)
+  const result = harness.runPreflight(["--base", remoteOid], { PREFLIGHT_JOBS: "" })
+
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /^preflight: finished group deepwell_lint$/mu)
+  assert.match(result.stdout, /^preflight: finished group framerail_lint$/mu)
+  assert.match(result.stdout, /^preflight: finished group locales$/mu)
+  assert.deepEqual([...harness.commands()].sort(), [
+    agentTextCommand,
+    "cargo fmt --manifest-path deepwell/Cargo.toml --all --check",
+    "cargo fmt --manifest-path wws/Cargo.toml --check",
+    ...framerailLintCommands,
+    "pnpm --dir framerail check",
+    "pnpm --dir framerail test:unit",
+    "cargo fmt --manifest-path locales/validator/Cargo.toml --all -- --check"
+  ].sort())
+})
+
+test("final parallel preflight caps small Rust cargo jobs at 4 and gives Deepwell N-4", (t) => {
+  const harness = createHarness(t)
+  const jobsDir = mkdtempSync(path.join(tmpdir(), "wikijump-preflight-jobs-"))
+  t.after(() => rmSync(jobsDir, { recursive: true, force: true }))
+  writeExecutable(path.join(jobsDir, "cargo"), `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "cargo$(printf ' %s' "$@") jobs=\${CARGO_BUILD_JOBS:-unset}" >> "$PREFLIGHT_COMMAND_LOG"
+`)
+
+  const result = harness.runPreflight(["--base", remoteOid, "--final"], {
+    PATH: `${jobsDir}:${harness.bin}:${process.env.PATH}`,
+    PREFLIGHT_JOBS: "0",
+    CARGO_BUILD_JOBS: "16"
+  })
+
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /cargo build jobs: total=16 deepwell=12 small-rust=4/u)
+  const commands = harness.commands()
+  assert.ok(commands.includes("cargo fetch --manifest-path deepwell/Cargo.toml --locked jobs=12"), commands.join("\n"))
+  assert.ok(commands.includes("cargo clippy --manifest-path wws/Cargo.toml --tests --no-deps -- -D warnings jobs=4"), commands.join("\n"))
+  assert.ok(commands.includes("cargo clippy --manifest-path locales/validator/Cargo.toml --locked --tests --no-deps -- -A unused -D warnings jobs=4"), commands.join("\n"))
 })
 
 test("verification inputs run only the final verification barrier", async (t) => {
