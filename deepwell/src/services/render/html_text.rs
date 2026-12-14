@@ -102,6 +102,7 @@ pub(super) fn html_preformatted_content_ranges(html: &str) -> Vec<Range<usize>> 
     ranges
 }
 
+#[cfg(test)]
 pub(super) fn html_data_segments_with_inline_code(html: &str) -> Vec<HtmlDataSegment> {
     html_data_segments_with_options(html, true)
 }

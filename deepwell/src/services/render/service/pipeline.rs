@@ -784,8 +784,6 @@ impl RenderService {
                 wikitext: _,
                 included_pages,
                 protection,
-                wikidot_compat_links,
-                wikidot_wikipedia_links,
                 wikidot_embed_iframes,
                 image_captions,
                 timings: _,
@@ -831,18 +829,6 @@ impl RenderService {
                             protection.compat_text_mut(),
                         );
                     }
-                    html_output.body = Self::restore_protected_wikidot_wikipedia_links(
-                        std::mem::take(&mut html_output.body),
-                        &wikidot_wikipedia_links,
-                    );
-                    html_output.body = Self::restore_protected_wikidot_compat_links(
-                        std::mem::take(&mut html_output.body),
-                        &wikidot_compat_links,
-                    );
-                    Self::record_protected_wikidot_wikipedia_backlinks(
-                        &mut html_output.backlinks,
-                        &wikidot_wikipedia_links,
-                    );
                     let native_list_wikipedia_links =
                         protection.take_native_list_wikipedia_links();
                     Self::record_wikidot_wikipedia_backlinks(

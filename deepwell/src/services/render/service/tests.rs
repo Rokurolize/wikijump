@@ -71,8 +71,7 @@ use super::{
     MIN_URL_OFFSET_LISTPAGES_RENDER_TIMEOUT_SECS, PreparedIncluder,
     ProtectedWikidotColorSpans, RenderContext, RenderProtectionBundle, RenderService,
     WIKIDOT_COLOR_SPAN_SENTINEL_PREFIX, WIKIDOT_COMPAT_HTML_SENTINEL_PREFIX,
-    WIKIDOT_COMPAT_LINK_SENTINEL_PREFIX, WIKIDOT_INLINE_HTML_SENTINEL_PREFIX,
-    WIKIDOT_WIKIPEDIA_LINK_SENTINEL_PREFIX, WikidotCompatLinkTitleMap,
+    WIKIDOT_INLINE_HTML_SENTINEL_PREFIX, WikidotCompatLinkTitleMap,
     extract_css_modules as extract_css_modules_with_registry, find_balanced_ul_end,
     has_include_opening_candidate, include_error, members_compat_html_fixture,
     native_list_page_link_default_label, parse_wikidot_compat_color_descriptor,
@@ -2368,7 +2367,7 @@ fn restores_marker_class_variables_after_fallback_rendering() {
 }
 
 #[test]
-fn protects_wikidot_current_page_links_inside_inline_code() {
+fn ftml_renders_wikidot_current_page_and_star_local_links_inside_inline_code() {
     let page_info = fallback_test_page_info("scp-7243", "SCP-7243");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut wikitext = concat!(
@@ -2377,19 +2376,11 @@ fn protects_wikidot_current_page_links_inside_inline_code() {
     )
     .to_owned();
 
-    let links = RenderService::protect_wikidot_compat_links(&mut wikitext, &settings);
-
-    assert_eq!(links.len(), 2);
-    assert!(wikitext.contains(WIKIDOT_COMPAT_LINK_SENTINEL_PREFIX));
-    assert!(!wikitext.contains("[# phmd@scip.net]"));
-    assert!(!wikitext.contains("[*/scp-6276 ext_server-6276]"));
-
     ftml::preprocess_for_layout(&mut wikitext, settings.layout);
     let tokens = ftml::tokenize(&wikitext);
     let result = ftml::parse(&tokens, &page_info, &settings);
     let (tree, _) = result.into();
     let mut rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-    rendered = RenderService::restore_protected_wikidot_compat_links(rendered, &links);
     rendered = RenderService::restore_wikidot_email_obfuscation(&rendered);
     rendered = RenderService::remove_spurious_wikidot_email_classes(&rendered);
 
@@ -2405,11 +2396,6 @@ fn ftml_renders_valid_wikidot_named_anchor_markers_without_visible_brackets() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut wikitext = "[[# tabanchor]]\nVisible text".to_owned();
 
-    let links = RenderService::protect_wikidot_compat_links(&mut wikitext, &settings);
-
-    assert!(links.is_empty());
-    assert!(wikitext.contains("[[# tabanchor]]"));
-
     ftml::preprocess_for_layout(&mut wikitext, settings.layout);
     let tokens = ftml::tokenize(&wikitext);
     let result = ftml::parse(&tokens, &page_info, &settings);
@@ -2423,29 +2409,8 @@ fn ftml_renders_valid_wikidot_named_anchor_markers_without_visible_brackets() {
 }
 
 #[test]
-fn named_anchor_candidates_reach_ftml_without_deepwell_preprotection() {
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-
-    for source in [
-        "[[# tabanchor]]",
-        "[[# alpha beta]]",
-        "[[# symbol$%_foo]]",
-        "[[# 日本語🙂]]",
-        "[[[scp-002|[[# alpha]]]]]",
-        "[https://example.com [[# alpha]]]",
-        "[[span title=\"[[# alpha]]\"]]X[[/span]]",
-    ] {
-        let mut protected = source.to_owned();
-        let links =
-            RenderService::protect_wikidot_compat_links(&mut protected, &settings);
-
-        assert!(links.is_empty(), "{source:?}");
-        assert_eq!(protected, source, "{source:?}");
-    }
-}
-
-#[test]
-fn compat_link_markers_do_not_restore_predictable_literal_sentinels() {
+fn ftml_renders_wikidot_current_page_link_without_competing_with_authored_sentinel_text()
+{
     let page_info = fallback_test_page_info("scp-7243", "SCP-7243");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut wikitext = concat!(
@@ -2454,21 +2419,11 @@ fn compat_link_markers_do_not_restore_predictable_literal_sentinels() {
     )
     .to_owned();
 
-    let links = RenderService::protect_wikidot_compat_links(&mut wikitext, &settings);
-
-    assert_eq!(links.len(), 1);
-    assert_ne!(links[0].marker, "WIKIJUMPWIKIDOTCOMPATLINK0X");
-    assert!(wikitext.contains(&links[0].marker));
-    assert!(wikitext.contains("WIKIJUMPWIKIDOTCOMPATLINK0X"));
-
     ftml::preprocess_for_layout(&mut wikitext, settings.layout);
     let tokens = ftml::tokenize(&wikitext);
     let result = ftml::parse(&tokens, &page_info, &settings);
     let (tree, _) = result.into();
-    let rendered = RenderService::restore_protected_wikidot_compat_links(
-        HtmlRender.render(&tree, &page_info, &settings).body,
-        &links,
-    );
+    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
 
     assert!(rendered.contains(r#"<a href="javascript:;">safe label</a>"#));
     assert!(
@@ -2478,7 +2433,7 @@ fn compat_link_markers_do_not_restore_predictable_literal_sentinels() {
 }
 
 #[test]
-fn named_anchor_candidates_inside_attributes_never_issue_compat_markers() {
+fn ftml_does_not_render_named_anchor_candidates_inside_attributes() {
     let page_info = fallback_test_page_info("scp-7243", "SCP-7243");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut wikitext = concat!(
@@ -2488,11 +2443,6 @@ fn named_anchor_candidates_inside_attributes_never_issue_compat_markers() {
     )
     .to_owned();
 
-    let links = RenderService::protect_wikidot_compat_links(&mut wikitext, &settings);
-
-    assert!(links.is_empty());
-    assert!(wikitext.contains("[[# x onmouseover=alert(1) y]]"));
-
     ftml::preprocess_for_layout(&mut wikitext, settings.layout);
     let tokens = ftml::tokenize(&wikitext);
     let result = ftml::parse(&tokens, &page_info, &settings);
@@ -2501,11 +2451,11 @@ fn named_anchor_candidates_inside_attributes_never_issue_compat_markers() {
 
     assert!(rendered.contains("hover"), "{rendered}");
     assert!(!rendered.contains("onmouseover"));
-    assert!(!rendered.contains(WIKIDOT_COMPAT_LINK_SENTINEL_PREFIX));
+    assert!(!rendered.contains("WIKIJUMPWIKIDOTCOMPATLINK"));
 }
 
 #[test]
-fn protects_wikidot_wikipedia_links_before_ftml_parsing() {
+fn ftml_renders_wikidot_wikipedia_links_and_records_backlinks() {
     let page_info = fallback_test_page_info("scp-7243", "SCP-7243");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let mut wikitext = concat!(
@@ -2515,25 +2465,11 @@ fn protects_wikidot_wikipedia_links_before_ftml_parsing() {
     )
     .to_owned();
 
-    let links = RenderService::protect_wikidot_wikipedia_links(&mut wikitext, &settings);
-
-    assert_eq!(links.len(), 1);
-    assert!(wikitext.contains(WIKIDOT_WIKIPEDIA_LINK_SENTINEL_PREFIX));
-    assert!(!wikitext.contains("[wikipedia:Canonical_bundle"));
-
     ftml::preprocess_for_layout(&mut wikitext, settings.layout);
     let tokens = ftml::tokenize(&wikitext);
     let result = ftml::parse(&tokens, &page_info, &settings);
     let (tree, _) = result.into();
-    let mut html_output = HtmlRender.render(&tree, &page_info, &settings);
-    html_output.body = RenderService::restore_protected_wikidot_wikipedia_links(
-        html_output.body,
-        &links,
-    );
-    RenderService::record_protected_wikidot_wikipedia_backlinks(
-        &mut html_output.backlinks,
-        &links,
-    );
+    let html_output = HtmlRender.render(&tree, &page_info, &settings);
 
     assert!(html_output.body.contains(r#"<a href="https://en.wikipedia.org/wiki/Canonical_bundle" onclick="window.open(this.href, '_blank'); return false;">Canonical Bundle</a>"#));
     assert!(!html_output.body.contains("[wikipedia:Canonical_bundle"));
@@ -2546,49 +2482,21 @@ fn protects_wikidot_wikipedia_links_before_ftml_parsing() {
 }
 
 #[test]
-fn wikipedia_link_restoration_only_replaces_issued_text_markers() {
+fn ftml_renders_wikidot_described_email_links() {
+    let page_info = fallback_test_page_info("scp-7243", "SCP-7243");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = "[wikipedia:Canonical_bundle Canonical Bundle]".to_owned();
-    let links = RenderService::protect_wikidot_wikipedia_links(&mut wikitext, &settings);
+    let mut wikitext = "[user@example.com Label Here]".to_owned();
 
-    assert_eq!(links.len(), 1);
-    let marker = &links[0].marker;
-    let wrong_index = format!("{}9X", marker.strip_suffix("0X").unwrap());
-    let legacy_marker = format!("{WIKIDOT_WIKIPEDIA_LINK_SENTINEL_PREFIX}0X");
-    let html = format!(
-        r#"<span data-double=">{marker}" data-single='>{marker}'>{marker}</span>{wrong_index}{legacy_marker}"#,
+    ftml::preprocess_for_layout(&mut wikitext, settings.layout);
+    let tokens = ftml::tokenize(&wikitext);
+    let result = ftml::parse(&tokens, &page_info, &settings);
+    let (tree, _) = result.into();
+    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
+
+    assert!(
+        rendered
+            .contains(r#"<span class="wiki-email">moc.elpmaxe|resu#ereH lebaL</span>"#)
     );
-
-    let restored = RenderService::restore_protected_wikidot_wikipedia_links(html, &links);
-
-    assert!(restored.contains(&format!(
-        r#"<span data-double=">{marker}" data-single='>{marker}'>"#,
-    )));
-    assert!(restored.contains(&wrong_index));
-    assert!(restored.contains(&legacy_marker));
-    assert_eq!(restored.matches("<a href=").count(), 1);
-}
-
-#[test]
-fn restores_dense_wikidot_wikipedia_links_without_repeated_scans() {
-    const LINK_COUNT: usize = 10_000;
-
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut wikitext = String::with_capacity(LINK_COUNT * 64);
-    for index in 0..LINK_COUNT {
-        wikitext.push_str(&format!(
-            "[wikipedia:Canonical_bundle_{index} Canonical Bundle {index}]\n",
-        ));
-    }
-
-    let links = RenderService::protect_wikidot_wikipedia_links(&mut wikitext, &settings);
-    assert_eq!(links.len(), LINK_COUNT);
-
-    let restored =
-        RenderService::restore_protected_wikidot_wikipedia_links(wikitext, &links);
-
-    assert_eq!(restored.matches("<a href=").count(), LINK_COUNT);
-    assert!(!restored.contains(WIKIDOT_WIKIPEDIA_LINK_SENTINEL_PREFIX));
 }
 
 #[test]
@@ -2645,13 +2553,31 @@ fn renders_sealed_wikidot_wikipedia_link_shapes() {
 }
 
 #[test]
-fn leaves_wikidot_wikipedia_links_inside_literal_regions_unchanged() {
+fn ftml_leaves_wikidot_wikipedia_links_inside_literal_regions_unchanged() {
+    let page_info = fallback_test_page_info("scp-7243", "SCP-7243");
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    let mut escaped = "@@[wikipedia:Canonical_bundle Canonical Bundle]@@".to_owned();
-    let links = RenderService::protect_wikidot_wikipedia_links(&mut escaped, &settings);
 
-    assert!(links.is_empty());
-    assert_eq!(escaped, "@@[wikipedia:Canonical_bundle Canonical Bundle]@@",);
+    for source in [
+        "@@[wikipedia:Canonical_bundle Canonical Bundle]@@",
+        concat!(
+            "[[code]]\n",
+            "[wikipedia:Canonical_bundle Canonical Bundle]\n",
+            "[[/code]]\n",
+        ),
+    ] {
+        let mut wikitext = source.to_owned();
+        ftml::preprocess_for_layout(&mut wikitext, settings.layout);
+        let tokens = ftml::tokenize(&wikitext);
+        let result = ftml::parse(&tokens, &page_info, &settings);
+        let (tree, _) = result.into();
+        let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
+
+        assert!(
+            !rendered.contains("en.wikipedia.org"),
+            "{source:?}: {rendered}"
+        );
+        assert!(!rendered.contains("<a href="), "{source:?}: {rendered}");
+    }
 
     let mut code = concat!(
         "[[code]]\n",
@@ -2659,10 +2585,12 @@ fn leaves_wikidot_wikipedia_links_inside_literal_regions_unchanged() {
         "[[/code]]\n",
     )
     .to_owned();
-    let links = RenderService::protect_wikidot_wikipedia_links(&mut code, &settings);
-
-    assert!(links.is_empty());
-    assert!(code.contains("[wikipedia:Canonical_bundle Canonical Bundle]"));
+    ftml::preprocess_for_layout(&mut code, settings.layout);
+    let tokens = ftml::tokenize(&code);
+    let result = ftml::parse(&tokens, &page_info, &settings);
+    let (tree, _) = result.into();
+    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
+    assert!(rendered.contains("[wikipedia:Canonical_bundle Canonical Bundle]"));
 }
 
 fn render_native_list_page_for_regression(

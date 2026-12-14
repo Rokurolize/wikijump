@@ -22,16 +22,15 @@ use super::compat::wikidot_embed_video::{
     enforce_wikidot_embed_iframe_allowlist, normalize_suppressed_wikidot_embed_videos,
 };
 use super::compat::wikidot_gallery::extract_wikidot_explicit_galleries;
-use super::compat::wikidot_link_protection::ProtectedWikidotWikipediaLink;
 use super::diagnostics::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, StageGuard,
 };
 use super::figure_elements::ImageCaptionBinding;
 use super::ftml_user_info::UserInfoSnapshot;
 use super::service::{
-    CorpusReplayStageTimings, ProtectedWikidotCompatLink, RenderProtectionBundle,
-    WIKIDOT_LABELED_LINK_REGEX, WIKIDOT_QUADRUPLE_LINK_REGEX,
-    WIKIDOT_UNLABELED_LINK_REGEX, native_list_page_link_slug,
+    CorpusReplayStageTimings, RenderProtectionBundle, WIKIDOT_LABELED_LINK_REGEX,
+    WIKIDOT_QUADRUPLE_LINK_REGEX, WIKIDOT_UNLABELED_LINK_REGEX,
+    native_list_page_link_slug,
 };
 use crate::services::PageExistenceSnapshot;
 use ftml::data::PageRef;
@@ -123,8 +122,6 @@ pub(super) struct InnerPreparedRenderWikitext {
     pub(super) wikitext: String,
     pub(super) included_pages: Vec<PageRef>,
     pub(super) protection: RenderProtectionBundle,
-    pub(super) wikidot_compat_links: Vec<ProtectedWikidotCompatLink>,
-    pub(super) wikidot_wikipedia_links: Vec<ProtectedWikidotWikipediaLink>,
     pub(super) wikidot_embed_iframes: Vec<String>,
     pub(super) image_captions: Vec<ImageCaptionBinding>,
     pub(super) timings: CorpusReplayStageTimings,

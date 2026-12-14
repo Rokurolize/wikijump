@@ -35,12 +35,6 @@ use super::{
     protect_css_modules_before_first_list_pages, wikidot_compat_html_marker,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::services::render) struct ProtectedWikidotCompatLink {
-    pub(in crate::services::render) anchor: String,
-    pub(in crate::services::render) marker: String,
-}
-
 #[derive(Debug)]
 struct ArmedProtectionGuard;
 
