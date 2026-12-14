@@ -13,11 +13,15 @@ export async function load({ url }) {
     }),
     sourcePaneUrl: buildMirrorPaneUrl(url.origin, params.sourceSite, params.sourceSlug, {
       offset: params.offset,
-      comparePane: true
+      comparePane: true,
+      focus: params.focus,
+      zoom: params.zoom
     }),
     targetPaneUrl: buildMirrorPaneUrl(url.origin, params.targetSite, params.targetSlug, {
       offset: params.offset,
-      comparePane: true
+      comparePane: true,
+      focus: params.focus,
+      zoom: params.zoom
     })
   }
 }

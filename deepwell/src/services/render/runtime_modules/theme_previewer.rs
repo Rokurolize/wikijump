@@ -3,6 +3,17 @@ use super::{
     wikidot_module_arguments,
 };
 
+pub(in crate::services::render) fn is_theme_previewer_no_ui_head(head: &str) -> bool {
+    let Some(arguments) = wikidot_module_arguments(head) else {
+        return false;
+    };
+    arguments.len() == 1
+        && arguments[0].key == "noUi"
+        && arguments[0].op == "="
+        && arguments[0].value_kind == WikidotModuleArgumentValueKind::DoubleQuoted
+        && arguments[0].value == "true"
+}
+
 pub(crate) fn has_theme_previewer_no_ui(wikitext: &str) -> bool {
     if !STATIC_ACCOUNT_MODULE_REGEX.is_match(wikitext) {
         return false;
@@ -26,14 +37,7 @@ pub(crate) fn has_theme_previewer_no_ui(wikitext: &str) -> bool {
             let Some(head) = captures.name("head").map(|head| head.as_str()) else {
                 return false;
             };
-            let Some(arguments) = wikidot_module_arguments(head) else {
-                return false;
-            };
-            arguments.len() == 1
-                && arguments[0].key == "noUi"
-                && arguments[0].op == "="
-                && arguments[0].value_kind == WikidotModuleArgumentValueKind::DoubleQuoted
-                && arguments[0].value == "true"
+            is_theme_previewer_no_ui_head(head)
         })
 }
 

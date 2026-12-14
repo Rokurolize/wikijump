@@ -5,9 +5,11 @@ import {
   buildComparePageSearch,
   buildMirrorPaneUrl,
   parseParallelCompareParams,
+  sanitizeFocus,
   sanitizeOffset,
   sanitizePageSlug,
-  sanitizeSiteUnix
+  sanitizeSiteUnix,
+  sanitizeZoom
 } from "../src/lib/translate-compare.ts"
 import { applyStaticSecurityHeaders } from "../src/lib/server/security-headers.ts"
 
@@ -19,7 +21,9 @@ test("parses default parallel compare query params", () => {
     targetSite: "scpaiueouiuiuiui",
     targetSlug: "scp-173",
     offset: null,
-    layout: "side-by-side"
+    layout: "side-by-side",
+    focus: true,
+    zoom: 100
   })
 })
 
@@ -33,6 +37,13 @@ test("sanitizes site unix names and page slugs against injection", () => {
   assert.equal(sanitizeOffset("-1"), null)
   assert.equal(sanitizeOffset("100"), null)
   assert.equal(sanitizeOffset("abc"), null)
+  assert.equal(sanitizeFocus(null), true)
+  assert.equal(sanitizeFocus("1"), true)
+  assert.equal(sanitizeFocus("0"), false)
+  assert.equal(sanitizeFocus("false"), false)
+  assert.equal(sanitizeZoom(null), 100)
+  assert.equal(sanitizeZoom("85"), 85)
+  assert.equal(sanitizeZoom("999"), 100)
 })
 
 test("supports stacked, source-only, target-only layouts, offsets, and custom slugs", () => {
@@ -71,9 +82,9 @@ test("builds mirror pane URLs with optional offset and comparePane flag", () => 
       "https://scpaiueouiuiuiui.wikijump.localhost",
       "scp-wiki",
       "scp-8980",
-      { offset: 1, comparePane: true }
+      { offset: 1, comparePane: true, focus: true, zoom: 85 }
     ),
-    "https://scp-wiki.wikijump.localhost/scp-8980/offset/1?_wj_compare_pane=1"
+    "https://scp-wiki.wikijump.localhost/scp-8980/offset/1?_wj_compare_pane=1&_wj_compare_focus=1&_wj_compare_zoom=85"
   )
   assert.equal(
     buildMirrorPaneUrl("http://localhost:3000", "scpaiueouiuiuiui", "scp-8980"),
@@ -86,9 +97,11 @@ test("builds mirror pane URLs with optional offset and comparePane flag", () => 
       targetSite: "scpaiueouiuiuiui",
       targetSlug: "scp-8980",
       offset: 1,
-      layout: "side-by-side"
+      layout: "side-by-side",
+      focus: false,
+      zoom: 85
     }),
-    "?source_site=scp-wiki&source_slug=scp-8980&target_site=scpaiueouiuiuiui&target_slug=scp-8980&offset=1"
+    "?source_site=scp-wiki&source_slug=scp-8980&target_site=scpaiueouiuiuiui&target_slug=scp-8980&offset=1&focus=0&zoom=85"
   )
 })
 
@@ -134,6 +147,21 @@ test("relaxes framing headers only on local loopback compare routes and panes", 
   )
   assert.equal(paneResp.headers.get("x-frame-options"), null)
   assert.equal(paneResp.headers.get("cross-origin-resource-policy"), "cross-origin")
+
+  const styleFrameResp = new Response("ok")
+  applyStaticSecurityHeaders(
+    styleFrameResp,
+    "/-/wikidot-interwiki/styleFrame.html",
+    "scp-wiki",
+    "local",
+    "https://scp-wiki.wikijump.localhost"
+  )
+  assert.match(
+    styleFrameResp.headers.get("content-security-policy") ?? "",
+    /frame-ancestors 'self' https:\/\/\*\.wikijump\.localhost/u
+  )
+  assert.equal(styleFrameResp.headers.get("x-frame-options"), null)
+  assert.equal(styleFrameResp.headers.get("cross-origin-resource-policy"), "cross-origin")
 
   const prodPaneResp = new Response("ok", {
     headers: {
