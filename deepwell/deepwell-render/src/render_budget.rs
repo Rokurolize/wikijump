@@ -2,12 +2,11 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-pub(crate) type SharedRenderCostBudget = Arc<RenderCostBudget>;
+pub type SharedRenderCostBudget = Arc<RenderCostBudget>;
 
-pub(in crate::services::render) const DEFAULT_RENDER_COST_UNITS: u64 = 1_000_000;
-pub(in crate::services::render) const DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET: usize =
-    4 * 1024 * 1024;
-pub(in crate::services::render) const MAX_SELECTED_CONTENT_RENDER_DEPTH: usize = 8;
+pub const DEFAULT_RENDER_COST_UNITS: u64 = 1_000_000;
+pub const DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET: usize = 4 * 1024 * 1024;
+pub const MAX_SELECTED_CONTENT_RENDER_DEPTH: usize = 8;
 
 #[derive(Debug)]
 struct ExpandedOutputByteBudget {
@@ -65,7 +64,7 @@ impl ExpandedOutputByteBudget {
 }
 
 #[derive(Debug)]
-pub(crate) struct RenderCostBudget {
+pub struct RenderCostBudget {
     remaining: AtomicU64,
     expanded_bytes: Arc<ExpandedOutputByteBudget>,
     nested_render_depth: AtomicUsize,
@@ -73,10 +72,10 @@ pub(crate) struct RenderCostBudget {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub(in crate::services) struct RenderBudgetExceeded {
-    pub(in crate::services::render) operation: &'static str,
-    pub(in crate::services::render) requested: u64,
-    pub(in crate::services::render) remaining: u64,
+pub struct RenderBudgetExceeded {
+    pub operation: &'static str,
+    pub requested: u64,
+    pub remaining: u64,
 }
 
 impl fmt::Display for RenderBudgetExceeded {
@@ -92,11 +91,11 @@ impl fmt::Display for RenderBudgetExceeded {
 impl std::error::Error for RenderBudgetExceeded {}
 
 impl RenderCostBudget {
-    pub(crate) fn new(maximum: u64) -> SharedRenderCostBudget {
+    pub fn new(maximum: u64) -> SharedRenderCostBudget {
         Self::with_expanded_byte_budget(maximum, DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET)
     }
 
-    pub(crate) fn with_expanded_byte_budget(
+    pub fn with_expanded_byte_budget(
         maximum: u64,
         maximum_expanded_bytes: usize,
     ) -> SharedRenderCostBudget {
@@ -118,11 +117,11 @@ impl RenderCostBudget {
         })
     }
 
-    pub(crate) fn new_default() -> SharedRenderCostBudget {
+    pub fn new_default() -> SharedRenderCostBudget {
         Self::new(DEFAULT_RENDER_COST_UNITS)
     }
 
-    pub(in crate::services::render) fn new_default_sharing_expanded_bytes(
+    pub fn new_default_sharing_expanded_bytes(
         parent: &SharedRenderCostBudget,
     ) -> SharedRenderCostBudget {
         Self::with_shared_expanded_byte_budget(
@@ -131,7 +130,7 @@ impl RenderCostBudget {
         )
     }
 
-    pub(in crate::services) fn charge_expanded_bytes(
+    pub fn charge_expanded_bytes(
         &self,
         requested: usize,
         operation: &'static str,
@@ -139,11 +138,11 @@ impl RenderCostBudget {
         self.expanded_bytes.charge(requested, operation)
     }
 
-    pub(in crate::services::render) fn charged_expanded_bytes(&self) -> usize {
+    pub fn charged_expanded_bytes(&self) -> usize {
         self.expanded_bytes.charged()
     }
 
-    pub(super) fn charge(
+    pub fn charge(
         &self,
         requested: u64,
         operation: &'static str,
@@ -170,11 +169,11 @@ impl RenderCostBudget {
         }
     }
 
-    pub(super) fn is_exhausted(&self) -> bool {
+    pub fn is_exhausted(&self) -> bool {
         self.exhausted.load(Ordering::Relaxed) != 0 || self.expanded_bytes.is_exhausted()
     }
 
-    pub(super) fn enter_nested_render(
+    pub fn enter_nested_render(
         self: &SharedRenderCostBudget,
         maximum_depth: usize,
     ) -> Result<NestedRenderGuard, RenderBudgetExceeded> {
@@ -205,7 +204,7 @@ impl RenderCostBudget {
 }
 
 #[derive(Debug)]
-pub(super) struct NestedRenderGuard {
+pub struct NestedRenderGuard {
     budget: SharedRenderCostBudget,
 }
 

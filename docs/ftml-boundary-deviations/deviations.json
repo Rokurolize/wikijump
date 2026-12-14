@@ -31,8 +31,8 @@
       "shim": {
         "symbols": [],
         "source_paths": [
-          "deepwell/src/services/render/list_pages/scanner.rs",
-          "deepwell/src/services/render/list_pages/scanner/legacy_heads.rs",
+          "deepwell/deepwell-render/src/list_pages/scanner.rs",
+          "deepwell/deepwell-render/src/list_pages/scanner/legacy_heads.rs",
           "deepwell/src/services/render/list_pages/rendering.rs",
           "deepwell/src/services/render/list_pages/delayed.rs"
         ]

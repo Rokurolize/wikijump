@@ -10,11 +10,6 @@
  * (at your option) any later version.
  */
 
-mod value_safety;
-
-use self::value_safety::{
-    render_list_pages_substituted_identity, render_list_pages_substituted_title,
-};
 use super::super::presentation::render_list_pages_updated_by_linked;
 use super::{
     BTreeMap, BTreeSet, CompatHtmlFragments, CompatTextFragments, ContentSectionSelector,
@@ -47,6 +42,9 @@ use super::{
 use super::{
     list_pages_rendered_fragment_has_html_block, list_pages_rendered_inline_fragment,
     take_empty_paragraph_restore_scanned_bytes,
+};
+use deepwell_render::list_pages::value_safety::{
+    render_list_pages_substituted_identity, render_list_pages_substituted_title,
 };
 
 pub(in crate::services::render) struct ListPagesSubstitutionContext<'a> {

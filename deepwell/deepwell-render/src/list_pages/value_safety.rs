@@ -10,7 +10,7 @@
  * (at your option) any later version.
  */
 
-use super::escape_html_text;
+use crate::compat::text_fragments::escape_html_text;
 
 fn neutralize_list_pages_substituted_syntax(value: &str) -> String {
     neutralize_list_pages_substituted_brackets(value).replace('"', "&#34;")
@@ -20,7 +20,7 @@ fn neutralize_list_pages_substituted_brackets(value: &str) -> String {
     value.replace('[', "&#91;").replace(']', "&#93;")
 }
 
-pub(super) fn render_list_pages_substituted_identity(
+pub fn render_list_pages_substituted_identity(
     value: &str,
     inside_html_block: bool,
 ) -> String {
@@ -31,7 +31,7 @@ pub(super) fn render_list_pages_substituted_identity(
     }
 }
 
-pub(super) fn render_list_pages_substituted_title(
+pub fn render_list_pages_substituted_title(
     value: &str,
     inside_html_block: bool,
     inside_quoted_attribute: bool,

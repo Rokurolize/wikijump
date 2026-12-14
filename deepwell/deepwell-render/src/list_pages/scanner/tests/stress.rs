@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::services::render::render_budget::RenderCostBudget;
+use crate::render_budget::RenderCostBudget;
 
 #[test]
 fn list_pages_scanner_charges_source_proportional_units_rounded_up() {

@@ -23,7 +23,7 @@ mod argument_errors;
 pub(super) mod authors;
 mod batch_loading;
 mod budget;
-pub(super) mod content_sections;
+pub(super) use deepwell_render::list_pages::content_sections;
 mod current_data_form;
 mod current_page;
 mod data_forms;
@@ -34,14 +34,14 @@ mod generated_html;
 mod pagination;
 mod parents;
 mod presentation;
-mod preview;
+use deepwell_render::list_pages::preview;
 mod random_cache;
 mod rendering;
 mod rendering_support;
-pub(super) mod scanner;
+pub(super) use deepwell_render::list_pages::scanner;
 pub(super) mod substitution;
 pub(super) mod template;
-mod titles;
+use deepwell_render::list_pages::titles;
 pub use deepwell_render::user_vote;
 
 #[cfg(test)]

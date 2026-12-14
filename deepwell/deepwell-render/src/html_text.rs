@@ -20,7 +20,7 @@
 
 mod scanner;
 
-pub(super) use scanner::{
+pub use scanner::{
     TagKind, is_foreign_self_closing, opaque_element_end, protected_construct_end,
     tag_kind,
 };
@@ -28,7 +28,7 @@ use scanner::{element_name, is_global_tree_builder_barrier};
 
 use std::ops::Range;
 
-pub(in crate::services::render) const OPAQUE_ELEMENTS: &[&str] = &[
+pub const OPAQUE_ELEMENTS: &[&str] = &[
     "code",
     "iframe",
     "math",
@@ -46,16 +46,16 @@ pub(in crate::services::render) const OPAQUE_ELEMENTS: &[&str] = &[
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct HtmlDataSegment {
+pub struct HtmlDataSegment {
     pub range: Range<usize>,
     pub continues_from_previous: bool,
 }
 
-pub(super) fn html_data_segments(html: &str) -> Vec<HtmlDataSegment> {
+pub fn html_data_segments(html: &str) -> Vec<HtmlDataSegment> {
     html_data_segments_with_options(html, false)
 }
 
-pub(super) fn html_preformatted_content_ranges(html: &str) -> Vec<Range<usize>> {
+pub fn html_preformatted_content_ranges(html: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut cursor = 0;
     while let Some(relative_start) = html[cursor..].find('<') {
@@ -103,7 +103,7 @@ pub(super) fn html_preformatted_content_ranges(html: &str) -> Vec<Range<usize>> 
 }
 
 #[cfg(test)]
-pub(super) fn html_data_segments_with_inline_code(html: &str) -> Vec<HtmlDataSegment> {
+pub fn html_data_segments_with_inline_code(html: &str) -> Vec<HtmlDataSegment> {
     html_data_segments_with_options(html, true)
 }
 

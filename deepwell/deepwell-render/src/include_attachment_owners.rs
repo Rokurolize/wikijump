@@ -36,22 +36,22 @@ struct AttachmentValue<'a> {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct WikidotIncludeArgument<'a> {
-    pub(super) raw_key: &'a str,
-    pub(super) value: &'a str,
+pub struct WikidotIncludeArgument<'a> {
+    pub raw_key: &'a str,
+    pub value: &'a str,
     value_range: Range<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct AttachmentOwner {
-    pub(super) site_slug: String,
-    pub(super) page_slug: String,
+pub struct AttachmentOwner {
+    pub site_slug: String,
+    pub page_slug: String,
 }
 
-pub(super) type AttachmentVariableOwners = HashMap<String, AttachmentOwner>;
+pub type AttachmentVariableOwners = HashMap<String, AttachmentOwner>;
 
 #[derive(Debug, Default)]
-pub(super) struct AttachmentProvenanceRegistry {
+pub struct AttachmentProvenanceRegistry {
     entries: HashMap<String, AttachmentProvenanceEntry>,
 }
 
@@ -81,17 +81,17 @@ impl AttachmentProvenanceRegistry {
         marker
     }
 
-    pub(super) fn entry_count(&self) -> usize {
+    pub fn entry_count(&self) -> usize {
         self.entries.len()
     }
 
-    pub(super) fn decode(&self, value: &str) -> Option<(&String, &AttachmentOwner)> {
+    pub fn decode(&self, value: &str) -> Option<(&String, &AttachmentOwner)> {
         self.entries
             .get(value.trim())
             .map(|entry| (&entry.value, &entry.owner))
     }
 
-    pub(super) fn restore_unresolved(&mut self, source: &mut String) {
+    pub fn restore_unresolved(&mut self, source: &mut String) {
         if self.entries.is_empty() {
             return;
         }
@@ -110,7 +110,7 @@ impl AttachmentProvenanceRegistry {
     }
 }
 
-pub(super) fn protect_forwarded_attachment_variables(
+pub fn protect_forwarded_attachment_variables(
     source: &mut String,
     variables: &VariableMap<'_>,
     owners: &AttachmentVariableOwners,
@@ -164,7 +164,7 @@ pub(super) fn protect_forwarded_attachment_variables(
     apply_replacements(source, replacements);
 }
 
-pub(super) fn qualify_relative_image_variable_attachments(
+pub fn qualify_relative_image_variable_attachments(
     source: &mut String,
     variables: &VariableMap<'_>,
     owners: &AttachmentVariableOwners,
@@ -279,7 +279,7 @@ fn qualify_variable(
     }
 }
 
-pub(super) fn semantic_attachment_value(value: &str) -> Option<&str> {
+pub fn semantic_attachment_value(value: &str) -> Option<&str> {
     let value = value.trim();
     let first = value.as_bytes().first().copied();
     let last = value.as_bytes().last().copied();
@@ -342,7 +342,7 @@ fn directive_heads(
     heads
 }
 
-pub(super) fn wikidot_include_directive_ranges(source: &str) -> Vec<Range<usize>> {
+pub fn wikidot_include_directive_ranges(source: &str) -> Vec<Range<usize>> {
     directive_heads(source, &INCLUDE_OPEN, true)
         .into_iter()
         .map(|head| head.whole)
@@ -350,13 +350,13 @@ pub(super) fn wikidot_include_directive_ranges(source: &str) -> Vec<Range<usize>
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum DirectiveEndScan {
+pub enum DirectiveEndScan {
     Found(usize),
     UnterminatedQuote,
     NotFound,
 }
 
-pub(super) fn find_wikidot_directive_end(
+pub fn find_wikidot_directive_end(
     source: &str,
     offset: usize,
     scan_limit: usize,
@@ -364,7 +364,7 @@ pub(super) fn find_wikidot_directive_end(
     find_wikidot_directive_end_with_value_quote_policy(source, offset, scan_limit, false)
 }
 
-pub(super) fn find_wikidot_image_block_directive_end(
+pub fn find_wikidot_image_block_directive_end(
     source: &str,
     offset: usize,
     scan_limit: usize,
@@ -499,7 +499,7 @@ fn exact_include_argument_value(segment: &str) -> Option<AttachmentValue<'_>> {
     })
 }
 
-pub(super) fn parse_wikidot_include_argument(
+pub fn parse_wikidot_include_argument(
     segment: &str,
 ) -> Option<WikidotIncludeArgument<'_>> {
     let mut offset = skip_include_space(segment, 0);
@@ -528,7 +528,7 @@ pub(super) fn parse_wikidot_include_argument(
     })
 }
 
-pub(super) fn wikidot_include_segment_is_space(segment: &str) -> bool {
+pub fn wikidot_include_segment_is_space(segment: &str) -> bool {
     skip_include_space(segment, 0) == segment.len()
 }
 
@@ -562,9 +562,7 @@ fn trim_include_space_end(source: &str, minimum: usize) -> Option<usize> {
     Some(semantic_end)
 }
 
-pub(super) fn split_wikidot_image_block_argument_segments(
-    source: &str,
-) -> Option<Vec<&str>> {
+pub fn split_wikidot_image_block_argument_segments(source: &str) -> Option<Vec<&str>> {
     split_wikidot_argument_segments_with_value_quote_policy(source, true)
 }
 
@@ -644,7 +642,7 @@ fn quote_starts_argument_value(source: &str, offset: usize) -> bool {
     previous > 0 && bytes[previous - 1] == b'='
 }
 
-pub(super) fn preserve_argument_quotes(raw: &str, value: &str) -> String {
+pub fn preserve_argument_quotes(raw: &str, value: &str) -> String {
     if raw == value {
         return raw.to_owned();
     }
@@ -790,7 +788,7 @@ fn link_contains_gate_token(value: &str) -> bool {
         || value.contains(COMPAT_TEXT_MARKER_PREFIX)
 }
 
-pub(super) fn qualify_included_relative_image_attachments(
+pub fn qualify_included_relative_image_attachments(
     source: &mut String,
     site: &str,
     page: &str,
@@ -867,7 +865,7 @@ fn qualify_literal(
     }
 }
 
-pub(super) fn owned_url(owner: &AttachmentOwner, value: &str) -> String {
+pub fn owned_url(owner: &AttachmentOwner, value: &str) -> String {
     format!(
         "https://{}.wikidot.com/local--files/{}/{}",
         owner.site_slug,
@@ -912,7 +910,7 @@ fn nested_in_current_line_head(source: &str, offset: usize) -> bool {
     }
     depth > 0
 }
-pub(super) fn relative(value: &str) -> bool {
+pub fn relative(value: &str) -> bool {
     !value.is_empty()
         && !value.starts_with('/')
         && !value.starts_with('#')
