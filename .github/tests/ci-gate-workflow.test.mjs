@@ -97,7 +97,7 @@ test("PR checks read the develop compile cache while the warmer writes the match
 
 test("Deepwell validation selects the workspace including the shell and derive packages", () => {
   const manifest = read("deepwell/Cargo.toml")
-  assert.match(manifest, /\[workspace\]\nmembers = \["\.", "shell", "relation-impl-derive", "ftml-wasm"\]/u)
+  assert.match(manifest, /\[workspace\]\nmembers = \["\.", "shell", "relation-impl-derive", "ftml-wasm", "deepwell-render"\]/u)
   const manifestChange = classifyChanges(["deepwell/Cargo.toml"])
   assert.equal(manifestChange.deepwell, true)
   assert.equal(manifestChange.workflow, true)

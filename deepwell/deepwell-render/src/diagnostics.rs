@@ -18,11 +18,11 @@ use std::time::{Duration, Instant};
 
 const SCOPE_COUNT: usize = 5;
 const STAGE_COUNT: usize = 40;
-pub(crate) const CORPUS_RENDER_BUDGET_US: i64 = 800_000;
+pub const CORPUS_RENDER_BUDGET_US: i64 = 800_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
-pub(crate) enum CorpusRenderScope {
+pub enum CorpusRenderScope {
     Finalizer,
     Rerender,
     Body,
@@ -39,7 +39,7 @@ impl CorpusRenderScope {
         Self::SideNav,
     ];
 
-    pub(crate) const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Finalizer => "finalizer",
             Self::Rerender => "rerender",
@@ -52,7 +52,7 @@ impl CorpusRenderScope {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
-pub(crate) enum CorpusRenderStage {
+pub enum CorpusRenderStage {
     TxBegin,
     Mark,
     Commit,
@@ -139,7 +139,7 @@ impl CorpusRenderStage {
         Self::CodeBlocks,
     ];
 
-    pub(crate) const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::TxBegin => "tx_begin",
             Self::Mark => "mark",
@@ -185,7 +185,7 @@ impl CorpusRenderStage {
     }
 }
 
-pub(crate) fn is_corpus_render_timing(scope: &str, stage: &str) -> bool {
+pub fn is_corpus_render_timing(scope: &str, stage: &str) -> bool {
     CorpusRenderScope::ALL
         .iter()
         .any(|candidate| candidate.as_str() == scope)
@@ -194,7 +194,7 @@ pub(crate) fn is_corpus_render_timing(scope: &str, stage: &str) -> bool {
             .any(|candidate| candidate.as_str() == stage)
 }
 
-pub(crate) const CORPUS_RENDER_DIMENSIONS: [&str; 4] = [
+pub const CORPUS_RENDER_DIMENSIONS: [&str; 4] = [
     "source_bytes",
     "expanded_bytes",
     "output_bytes",
@@ -202,7 +202,7 @@ pub(crate) const CORPUS_RENDER_DIMENSIONS: [&str; 4] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CorpusRenderDimension {
+pub enum CorpusRenderDimension {
     SourceBytes,
     ExpandedBytes,
     OutputBytes,
@@ -238,10 +238,10 @@ struct CorpusRenderTraceInner {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct CorpusRenderTrace(Arc<CorpusRenderTraceInner>);
+pub struct CorpusRenderTrace(Arc<CorpusRenderTraceInner>);
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub(crate) struct CorpusRenderTraceSnapshot {
+pub struct CorpusRenderTraceSnapshot {
     pub pipeline_us: u64,
     pub dominant_scope: Option<String>,
     pub dominant_stage: Option<String>,
@@ -252,7 +252,7 @@ pub(crate) struct CorpusRenderTraceSnapshot {
 }
 
 impl CorpusRenderTrace {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self(Arc::new(CorpusRenderTraceInner {
             timings: std::array::from_fn(|_| AtomicU64::new(0)),
             terminal: AtomicU64::new(0),
@@ -262,13 +262,13 @@ impl CorpusRenderTrace {
     }
 
     #[inline]
-    pub(crate) fn set_dimension(&self, dimension: CorpusRenderDimension, value: usize) {
+    pub fn set_dimension(&self, dimension: CorpusRenderDimension, value: usize) {
         self.0.dimensions[dimension.index()]
             .store(u64::try_from(value).unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
     #[inline]
-    pub(crate) fn add_us(
+    pub fn add_us(
         &self,
         scope: CorpusRenderScope,
         stage: CorpusRenderStage,
@@ -281,7 +281,7 @@ impl CorpusRenderTrace {
     }
 
     #[inline]
-    pub(crate) fn record_elapsed(
+    pub fn record_elapsed(
         &self,
         scope: CorpusRenderScope,
         stage: CorpusRenderStage,
@@ -290,7 +290,7 @@ impl CorpusRenderTrace {
         self.add_us(scope, stage, duration_us(started_at.elapsed()));
     }
 
-    pub(crate) fn snapshot(&self) -> CorpusRenderTraceSnapshot {
+    pub fn snapshot(&self) -> CorpusRenderTraceSnapshot {
         let mut timings = BTreeMap::new();
         let mut dominant = None;
 
@@ -335,8 +335,14 @@ impl CorpusRenderTrace {
     }
 }
 
+impl Default for CorpusRenderTrace {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[derive(Debug)]
-pub(crate) struct StageGuard<'a> {
+pub struct StageGuard<'a> {
     trace: Option<(&'a CorpusRenderTrace, CorpusRenderScope)>,
     stage: CorpusRenderStage,
     started_at: Option<Instant>,
@@ -344,7 +350,7 @@ pub(crate) struct StageGuard<'a> {
 
 impl<'a> StageGuard<'a> {
     #[inline]
-    pub(crate) fn new(
+    pub fn new(
         trace: Option<(&'a CorpusRenderTrace, CorpusRenderScope)>,
         stage: CorpusRenderStage,
     ) -> Self {

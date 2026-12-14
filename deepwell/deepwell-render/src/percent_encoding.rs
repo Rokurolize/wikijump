@@ -10,7 +10,7 @@
  * (at your option) any later version.
  */
 
-pub(super) fn percent_encode_path_segment(segment: &str) -> String {
+pub fn percent_encode_path_segment(segment: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
     let mut output = String::with_capacity(segment.len());
@@ -29,7 +29,7 @@ pub(super) fn percent_encode_path_segment(segment: &str) -> String {
     output
 }
 
-pub(super) fn percent_decode_path_segment(segment: &str) -> Option<String> {
+pub fn percent_decode_path_segment(segment: &str) -> Option<String> {
     let bytes = segment.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;

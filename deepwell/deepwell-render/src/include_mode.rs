@@ -62,7 +62,7 @@ pub fn is_element_include_span(wikitext: &str, start: usize, end: usize) -> bool
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
 }
 
-pub(in crate::services::render) fn protect_messy_includes(wikitext: &mut String) -> bool {
+pub fn protect_messy_includes(wikitext: &mut String) -> bool {
     let bytes = wikitext.as_bytes();
     let mut cursor = 0;
     let mut replacements = Vec::new();
@@ -122,7 +122,7 @@ pub(in crate::services::render) fn protect_messy_includes(wikitext: &mut String)
     true
 }
 
-pub(in crate::services::render) fn restore_messy_includes(wikitext: &mut String) {
+pub fn restore_messy_includes(wikitext: &mut String) {
     if wikitext.contains(MESSY_INCLUDE_SENTINEL) {
         *wikitext = wikitext.replace(MESSY_INCLUDE_SENTINEL, "[[");
     }

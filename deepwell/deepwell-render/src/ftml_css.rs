@@ -28,7 +28,7 @@
 #![warn(missing_docs)]
 
 /// Bundled standard FTML stylesheet defining all `wj-*` classes.
-pub const FTML_STANDARD_CSS: &str = include_str!("../../../misc/ftml-standard.css");
+pub const FTML_STANDARD_CSS: &str = include_str!("../../misc/ftml-standard.css");
 
 /// Canonical inventory of `wj-*` CSS classes defined in [`FTML_STANDARD_CSS`].
 pub const FTML_STANDARD_CLASSES: &[&str] = &[
