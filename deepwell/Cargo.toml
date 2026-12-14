@@ -17,7 +17,7 @@ rust-version = "1.95.0"
 members = [".", "shell", "relation-impl-derive", "ftml-wasm", "deepwell-render", "deepwell-models"]
 
 [workspace.dependencies]
-ftml = { git = "https://github.com/Rokurolize/ftml", rev = "b90a1af979321174767abf5f83e3fb1acf90ebf2", version = "1.42.1" }
+ftml = { git = "https://github.com/Rokurolize/ftml", rev = "42576ec55c041bad830d8c1f8cd244fc3c9b8250", version = "1.42.1" }
 
 [features]
 default = []
