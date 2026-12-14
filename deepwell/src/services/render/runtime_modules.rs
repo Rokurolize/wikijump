@@ -10,7 +10,8 @@ mod tag_cloud;
 mod theme_previewer;
 pub(crate) use theme_previewer::has_theme_previewer_no_ui;
 pub(super) use theme_previewer::{
-    has_theme_previewer_blank, theme_previewer_directive_head, theme_previewer_url,
+    has_theme_previewer_blank, is_theme_previewer_no_ui_head,
+    theme_previewer_directive_head, theme_previewer_url,
 };
 mod user_lists;
 mod watchers;
@@ -1164,7 +1165,8 @@ impl RenderService {
                 .as_str();
             let head = captures.name("head").map_or("", |head| head.as_str());
             if name.eq_ignore_ascii_case("ThemePreviewer")
-                && theme_previewer_directive_head(head).is_some()
+                && (theme_previewer_directive_head(head).is_some()
+                    || is_theme_previewer_no_ui_head(head))
             {
                 output.push_str(&wikitext[cursor..matched.start()]);
                 cursor = matched.end();
@@ -1950,9 +1952,14 @@ mod runtime_module_residual_tests {
             "bare ThemePreviewer must be consumed, not leaked:\n{previewer}",
         );
 
+        let no_ui_previewer = preview_static("[[module ThemePreviewer noUi=\"true\"]]");
+        assert_eq!(
+            no_ui_previewer, "",
+            "noUi=\"true\" ThemePreviewer renders no visible body output on live Wikidot:\n{no_ui_previewer}",
+        );
+
         for source in [
             "[[module Dashboard foo=\"bar\"]]",
-            "[[module ThemePreviewer noUi=\"true\"]]",
             "[[module ThemePreviewer foo=\"bar\"]]",
         ] {
             let rendered = preview_static(source);

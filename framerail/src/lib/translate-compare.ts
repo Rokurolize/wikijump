@@ -1,3 +1,6 @@
+export const COMPARE_ZOOM_OPTIONS = [75, 85, 90, 100, 115] as const
+export type CompareZoom = (typeof COMPARE_ZOOM_OPTIONS)[number]
+
 export interface ParallelCompareParams {
   sourceSite: string
   sourceSlug: string
@@ -5,6 +8,8 @@ export interface ParallelCompareParams {
   targetSlug: string
   offset: number | null
   layout: "side-by-side" | "stacked" | "source-only" | "target-only"
+  focus: boolean
+  zoom: CompareZoom
 }
 
 export const OFFICIAL_COMPARE_SITES = [
@@ -55,6 +60,20 @@ export function sanitizeOffset(value: string | null | undefined): number | null 
   return Number.isInteger(parsed) && parsed >= 0 && parsed <= 99 ? parsed : null
 }
 
+export function sanitizeZoom(value: string | null | undefined): CompareZoom {
+  const cleaned = (value ?? "").trim()
+  const parsed = Number.parseInt(cleaned, 10)
+  return (COMPARE_ZOOM_OPTIONS as readonly number[]).includes(parsed)
+    ? (parsed as CompareZoom)
+    : 100
+}
+
+export function sanitizeFocus(value: string | null | undefined): boolean {
+  const cleaned = (value ?? "").trim().toLowerCase()
+  if (cleaned === "0" || cleaned === "false" || cleaned === "off") return false
+  return true
+}
+
 export function parseParallelCompareParams(
   searchParams: URLSearchParams
 ): ParallelCompareParams {
@@ -74,13 +93,17 @@ export function parseParallelCompareParams(
     targetSite: sanitizeSiteUnix(searchParams.get("target_site"), "scpaiueouiuiuiui"),
     targetSlug,
     offset: sanitizeOffset(searchParams.get("offset")),
-    layout
+    layout,
+    focus: sanitizeFocus(searchParams.get("focus")),
+    zoom: sanitizeZoom(searchParams.get("zoom"))
   }
 }
 
 export interface MirrorPaneUrlOptions {
   offset?: number | null
   comparePane?: boolean
+  focus?: boolean
+  zoom?: CompareZoom
 }
 
 export function buildMirrorPaneUrl(
@@ -111,6 +134,12 @@ export function buildMirrorPaneUrl(
   }
   if (options.comparePane) {
     url.searchParams.set("_wj_compare_pane", "1")
+    if (options.focus) {
+      url.searchParams.set("_wj_compare_focus", "1")
+    }
+    if (options.zoom && options.zoom !== 100) {
+      url.searchParams.set("_wj_compare_zoom", String(options.zoom))
+    }
   }
   return url.toString()
 }
@@ -126,6 +155,12 @@ export function buildComparePageSearch(params: ParallelCompareParams): string {
   }
   if (params.layout !== "side-by-side") {
     query.set("layout", params.layout)
+  }
+  if (!params.focus) {
+    query.set("focus", "0")
+  }
+  if (params.zoom !== 100) {
+    query.set("zoom", String(params.zoom))
   }
   return `?${query.toString()}`
 }

@@ -3,9 +3,11 @@
   import {
     buildComparePageSearch,
     buildMirrorPaneUrl,
+    COMPARE_ZOOM_OPTIONS,
     OFFICIAL_COMPARE_SITES,
     sanitizePageSlug,
     sanitizeSiteUnix,
+    type CompareZoom,
     type ParallelCompareParams
   } from "$lib/translate-compare"
 
@@ -24,6 +26,9 @@
   let targetSlug = data.params.targetSlug
   let offset: number | null = data.params.offset
   let layout: ParallelCompareParams["layout"] = data.params.layout
+  let focus: boolean = data.params.focus
+  let zoom: CompareZoom = data.params.zoom
+  let showSelector = false
 
   let draftSourceSite = sourceSite
   let draftSourceSlug = sourceSlug
@@ -50,22 +55,31 @@
     targetSite,
     targetSlug,
     offset,
-    layout
+    layout,
+    focus,
+    zoom
   } satisfies ParallelCompareParams
+
+  const initialFocus = data.params.focus
+  const initialZoom = data.params.zoom
 
   $: sourceUrl = buildMirrorPaneUrl(data.origin, sourceSite, sourceSlug, { offset })
   $: targetUrl = buildMirrorPaneUrl(data.origin, targetSite, targetSlug, { offset })
   $: sourcePaneUrl = withReload(
     buildMirrorPaneUrl(data.origin, sourceSite, sourceSlug, {
       offset,
-      comparePane: true
+      comparePane: true,
+      focus: initialFocus,
+      zoom: initialZoom
     }),
     reloadTick
   )
   $: targetPaneUrl = withReload(
     buildMirrorPaneUrl(data.origin, targetSite, targetSlug, {
       offset,
-      comparePane: true
+      comparePane: true,
+      focus: initialFocus,
+      zoom: initialZoom
     }),
     reloadTick
   )
@@ -96,6 +110,7 @@
     draftTargetSlug = targetSlug
     sourceReady = false
     targetReady = false
+    showSelector = false
     syncBrowserUrl()
   }
 
@@ -132,6 +147,28 @@
     sourceReady = false
     targetReady = false
     reloadTick += 1
+  }
+
+  function sendDisplayToFrame(frame: HTMLIFrameElement | null) {
+    if (!frame?.contentWindow) return
+    try {
+      frame.contentWindow.postMessage({ type: "wj-compare-display", focus, zoom }, "*")
+    } catch {
+      // Ignore detached frames.
+    }
+  }
+
+  function setFocusMode(next: boolean) {
+    focus = next
+    sendDisplayToFrame(sourceFrame)
+    sendDisplayToFrame(targetFrame)
+    syncBrowserUrl()
+  }
+
+  function handleZoomChange() {
+    sendDisplayToFrame(sourceFrame)
+    sendDisplayToFrame(targetFrame)
+    syncBrowserUrl()
   }
 
   function startDividerDrag(event: PointerEvent) {
@@ -192,9 +229,11 @@
         if (isFromSource) {
           sourceReady = true
           if (typeof msg.title === "string") sourceTitle = msg.title
+          sendDisplayToFrame(sourceFrame)
         } else {
           targetReady = true
           if (typeof msg.title === "string") targetTitle = msg.title
+          sendDisplayToFrame(targetFrame)
         }
       } else if (msg.type === "wj-compare-scroll" && typeof msg.ratio === "number") {
         scrollPercent = Math.round(Math.min(1, Math.max(0, msg.ratio)) * 100)
@@ -215,6 +254,9 @@
       } else if (event.key.toLowerCase() === "s") {
         event.preventDefault()
         syncScroll = !syncScroll
+      } else if (event.key.toLowerCase() === "f") {
+        event.preventDefault()
+        setFocusMode(!focus)
       } else if (event.key === "[") {
         event.preventDefault()
         stepOffset(-1)
@@ -247,22 +289,22 @@
 
 <div class="wj-compare-shell">
   <header class="wj-compare-toolbar">
-    <form class="wj-compare-selector" on:submit|preventDefault={applySelection}>
-      <strong class="wj-brand">Parallel View</strong>
-      <input
-        class="wj-input wj-input-site"
-        list="wj-compare-sites"
-        bind:value={draftSourceSite}
-        aria-label="Source site"
-        placeholder="scp-wiki"
-      />
-      <span class="wj-sep">/</span>
-      <input
-        class="wj-input wj-input-slug"
-        bind:value={draftSourceSlug}
-        aria-label="Source slug"
-        placeholder="scp-8980"
-      />
+    <div class="wj-toolbar-left">
+      <button
+        type="button"
+        class="wj-btn wj-page-pill"
+        class:wj-btn-active={showSelector}
+        aria-expanded={showSelector}
+        title="Change compared sites and slugs"
+        on:click={() => (showSelector = !showSelector)}
+      >
+        <span class="wj-pill-pair">
+          <code>{sourceSite}/{sourceSlug}</code>
+          <span class="wj-sep">vs</span>
+          <code>{targetSite}/{targetSlug}</code>
+        </span>
+        <span class="wj-caret">{showSelector ? "▴" : "▾"}</span>
+      </button>
       <button
         type="button"
         class="wj-btn wj-btn-icon"
@@ -271,24 +313,42 @@
       >
         ⇄
       </button>
-      <input
-        class="wj-input wj-input-site"
-        list="wj-compare-sites"
-        bind:value={draftTargetSite}
-        aria-label="Target site"
-        placeholder="scpaiueouiuiuiui"
-      />
-      <span class="wj-sep">/</span>
-      <input
-        class="wj-input wj-input-slug"
-        bind:value={draftTargetSlug}
-        aria-label="Target slug"
-        placeholder="scp-8980"
-      />
-      <button type="submit" class="wj-btn wj-btn-primary">Load</button>
-    </form>
+    </div>
 
     <div class="wj-compare-controls">
+      <div class="wj-segmented" role="group" aria-label="Reading mode (Alt+F)">
+        <button
+          type="button"
+          class="wj-btn"
+          class:wj-btn-active={focus}
+          title="Hide wiki header, sidebar, and footer to maximize reading width (Alt+F)"
+          on:click={() => setFocusMode(true)}
+        >
+          Focus
+        </button>
+        <button
+          type="button"
+          class="wj-btn"
+          class:wj-btn-active={!focus}
+          title="Show full Wikidot chrome (header, sidebar, footer) (Alt+F)"
+          on:click={() => setFocusMode(false)}
+        >
+          Full page
+        </button>
+      </div>
+
+      <select
+        class="wj-select"
+        bind:value={zoom}
+        on:change={handleZoomChange}
+        aria-label="Pane zoom"
+        title="Scale content inside both panes"
+      >
+        {#each COMPARE_ZOOM_OPTIONS as option (option)}
+          <option value={option}>{option}%</option>
+        {/each}
+      </select>
+
       <div class="wj-offset-group" role="group" aria-label="ListPages fragment offset">
         <span class="wj-control-label">Offset</span>
         <button
@@ -365,12 +425,52 @@
     </div>
   </header>
 
+  {#if showSelector}
+    <form class="wj-selector-drawer" on:submit|preventDefault={applySelection}>
+      <label class="wj-drawer-field">
+        <span>Original</span>
+        <input
+          class="wj-input wj-input-site"
+          list="wj-compare-sites"
+          bind:value={draftSourceSite}
+          aria-label="Source site"
+          placeholder="scp-wiki"
+        />
+        <span class="wj-sep">/</span>
+        <input
+          class="wj-input wj-input-slug"
+          bind:value={draftSourceSlug}
+          aria-label="Source slug"
+          placeholder="scp-8980"
+        />
+      </label>
+      <label class="wj-drawer-field">
+        <span>Translation</span>
+        <input
+          class="wj-input wj-input-site"
+          list="wj-compare-sites"
+          bind:value={draftTargetSite}
+          aria-label="Target site"
+          placeholder="scpaiueouiuiuiui"
+        />
+        <span class="wj-sep">/</span>
+        <input
+          class="wj-input wj-input-slug"
+          bind:value={draftTargetSlug}
+          aria-label="Target slug"
+          placeholder="scp-8980"
+        />
+      </label>
+      <button type="submit" class="wj-btn wj-btn-primary">Load</button>
+    </form>
+  {/if}
+
   <main
     bind:this={gridEl}
     class="wj-compare-grid wj-layout-{layout}"
     class:wj-dragging={isDragging}
     style={layout === "side-by-side"
-      ? `grid-template-columns: ${splitPercent}% 6px 1fr;`
+      ? `grid-template-columns: minmax(0, calc(${splitPercent}% - 3px)) 6px minmax(0, 1fr);`
       : undefined}
   >
     {#if layout !== "target-only"}
@@ -433,9 +533,17 @@
 </div>
 
 <style>
+  :global(html),
+  :global(body) {
+    height: 100%;
+    padding: 0;
+    margin: 0;
+    overflow: hidden;
+  }
   .wj-compare-shell {
     display: flex;
     flex-direction: column;
+    width: 100vw;
     height: 100vh;
     font-family:
       system-ui,
@@ -447,24 +555,63 @@
   .wj-compare-toolbar {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 12px;
-    font-size: 13px;
+    padding: 5px 10px;
+    font-size: 12px;
     background: #151922;
     border-bottom: 1px solid #262c38;
   }
-  .wj-compare-selector {
+  .wj-toolbar-left {
     display: flex;
-    flex-wrap: wrap;
     gap: 6px;
     align-items: center;
+    min-width: 0;
   }
-  .wj-brand {
-    margin-right: 4px;
-    color: #f3f6fb;
+  .wj-page-pill {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    max-width: 420px;
+    overflow: hidden;
     white-space: nowrap;
+  }
+  .wj-pill-pair {
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wj-pill-pair code {
+    font-size: 11px;
+    color: #dbe4f3;
+  }
+  .wj-caret {
+    font-size: 10px;
+    color: #9aa6b8;
+  }
+  .wj-selector-drawer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    padding: 6px 10px;
+    font-size: 12px;
+    background: #181d28;
+    border-bottom: 1px solid #262c38;
+  }
+  .wj-drawer-field {
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    color: #9aa6b8;
+  }
+  .wj-segmented {
+    display: inline-flex;
+    gap: 2px;
+    align-items: center;
   }
   .wj-sep {
     color: #6b7688;
@@ -472,7 +619,7 @@
   .wj-input,
   .wj-select,
   .wj-btn {
-    padding: 4px 8px;
+    padding: 3px 7px;
     font-size: 12px;
     color: #e6e8ec;
     background: #1d2330;
@@ -545,13 +692,14 @@
   .wj-compare-grid {
     display: grid;
     flex: 1;
+    min-width: 0;
     min-height: 0;
   }
   .wj-dragging iframe {
     pointer-events: none;
   }
   .wj-layout-side-by-side {
-    grid-template-columns: 50% 6px 1fr;
+    grid-template-columns: minmax(0, calc(50% - 3px)) 6px minmax(0, 1fr);
   }
   .wj-layout-stacked {
     grid-template-rows: 1fr 1fr;
@@ -571,6 +719,7 @@
   .wj-compare-pane {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
   }
   .wj-pane-header {
@@ -578,8 +727,8 @@
     gap: 8px;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 10px;
-    font-size: 12px;
+    padding: 3px 10px;
+    font-size: 11px;
     background: #181c24;
     border-bottom: 1px solid #262c38;
   }

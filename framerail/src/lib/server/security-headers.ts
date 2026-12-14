@@ -259,6 +259,20 @@ const applyLocalCompareSecurityHeaders = (
   if (pathname === TRANSLATE_COMPARE_PATHNAME) {
     response.headers.delete("cross-origin-embedder-policy")
   }
+  if (
+    pathname === WIKIDOT_STYLEFRAME_PATHNAME ||
+    pathname === WIKIDOT_INTERWIKI_FRAME_PATHNAME
+  ) {
+    if (policy) {
+      const nextPolicy = rewriteCspDirective(policy, "frame-ancestors", () => [
+        "'self'",
+        ...siblingSources.split(/\s+/u)
+      ])
+      response.headers.set("content-security-policy", nextPolicy)
+    }
+    response.headers.delete("x-frame-options")
+    response.headers.set("cross-origin-resource-policy", "cross-origin")
+  }
   if (searchParams?.get("_wj_compare_pane") === "1") {
     if (policy) {
       const nextPolicy = rewriteCspDirective(policy, "frame-ancestors", () => [
