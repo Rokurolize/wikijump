@@ -214,7 +214,20 @@ const runCoordinator = async (args: string[]) => {
               stderrOutput += chunk.toString("utf8")
             })
 
+            const childPid = child.pid
             child.on("exit", async (code, signal) => {
+              if (childPid) {
+                await Promise.all([
+                  rm(join(tmpdir(), `wikijump-framerail-vite-test-${childPid}`), {
+                    recursive: true,
+                    force: true
+                  }),
+                  rm(join(tmpdir(), `wikijump-framerail-svelte-kit-test-${childPid}`), {
+                    recursive: true,
+                    force: true
+                  })
+                ])
+              }
               let receivedResult = false
               try {
                 const raw = await readFile(resultPath, "utf8")
