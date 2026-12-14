@@ -120,8 +120,7 @@ use super::ifcontext::{
 };
 use super::iflocked::{resolve_iflocked_blocks, wikitext_has_executable_iflocked};
 use super::iftags::{
-    drop_cross_closed_mox_collapsible, enclosed_iftags_ranges,
-    exhibit_cross_closed_code_div_openers, mark_wikidot_generated_iftags_specs,
+    enclosed_iftags_ranges, mark_wikidot_generated_iftags_specs,
     remove_enclosed_iftags_markers, resolve_gate_bearing_div_heads,
     resolve_outermost_wikidot_iftags,
     resolve_outermost_wikidot_iftags_before_include_expansion,
