@@ -15,6 +15,7 @@ Development happens on this fork, `Rokurolize/wikijump`, with `develop` as the d
 ## WSL Git checkouts
 
 - Do not change tracked paths or modify the primary checkout if you cannot create a compatible WSL worktree. This restriction applies to WSL UNC checkouts, not separate native-Windows checkouts.
+- **Fast isolated worktrees & shared caches:** Branch off `origin/develop` with `git worktree add -b <branch> ~/worktrees/<slot> origin/develop` (never copy `target/` across worktrees). Keep canonical in-worktree `deepwell/target/` with `export PATH="$HOME/.cargo/bin:$PATH"` and `RUSTC_WRAPPER=sccache` (host `sccache.service` shares compiled Rust dependencies across worktrees automatically), hydrate Framerail in <1s via `pnpm --dir framerail install --frozen-lockfile --offline` (hard-linking from the shared pnpm store), and clean up merged slots with `git worktree remove ~/worktrees/<slot>`.
 
 ## Searching on this machine
 
