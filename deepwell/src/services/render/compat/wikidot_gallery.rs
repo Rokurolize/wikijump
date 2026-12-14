@@ -262,19 +262,18 @@ fn extract_wikidot_explicit_galleries_into(
             Element::Anchor { elements, .. } => {
                 extract_wikidot_explicit_galleries_into(elements, extracted);
             }
-            Element::Collapsible {
-                elements,
-                wikidot_block_open_elements,
-                ..
-            } => {
-                extract_wikidot_explicit_galleries_into(elements, extracted);
+            Element::Collapsible(collapsible) => {
                 extract_wikidot_explicit_galleries_into(
-                    wikidot_block_open_elements,
+                    &mut collapsible.elements,
+                    extracted,
+                );
+                extract_wikidot_explicit_galleries_into(
+                    &mut collapsible.wikidot_block_open_elements,
                     extracted,
                 );
             }
-            Element::WikidotBlockFrame { children, .. } => {
-                extract_wikidot_explicit_galleries_into(children, extracted);
+            Element::WikidotBlockFrame(frame) => {
+                extract_wikidot_explicit_galleries_into(&mut frame.children, extracted);
             }
             Element::TabView(tabs) => {
                 for tab in tabs {

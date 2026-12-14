@@ -134,9 +134,11 @@ fn restore_element(
             restore_location(link, fragments);
             restore_label(label, link, derived, fragments);
         }
-        Element::Image {
-            link: Some(link), ..
-        } => restore_location(link, fragments),
+        Element::Image(image) => {
+            if let Some(link) = &mut image.link {
+                restore_location(link, fragments);
+            }
+        }
         Element::Container(container) => {
             let ctype = container.ctype();
             let attributes = container.attributes().clone();
@@ -158,11 +160,14 @@ fn restore_element(
                 restore_elements(tab.elements_mut(), fragments, next);
             }
         }
-        Element::Anchor { elements, .. }
-        | Element::Collapsible { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => {
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
             restore_elements(elements, fragments, next);
+        }
+        Element::Collapsible(collapsible) => {
+            restore_elements(&mut collapsible.elements, fragments, next);
+        }
+        Element::Include(include) => {
+            restore_elements(&mut include.elements, fragments, next);
         }
         Element::List { items, .. } => {
             for item in items {

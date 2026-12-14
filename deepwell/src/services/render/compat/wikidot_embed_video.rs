@@ -274,16 +274,14 @@ pub(in crate::services::render) fn enforce_wikidot_embed_iframe_allowlist(
             Element::Anchor { elements, .. } => {
                 enforce_wikidot_embed_iframe_allowlist(elements);
             }
-            Element::Collapsible {
-                elements,
-                wikidot_block_open_elements,
-                ..
-            } => {
-                enforce_wikidot_embed_iframe_allowlist(elements);
-                enforce_wikidot_embed_iframe_allowlist(wikidot_block_open_elements);
+            Element::Collapsible(collapsible) => {
+                enforce_wikidot_embed_iframe_allowlist(&mut collapsible.elements);
+                enforce_wikidot_embed_iframe_allowlist(
+                    &mut collapsible.wikidot_block_open_elements,
+                );
             }
-            Element::WikidotBlockFrame { children, .. } => {
-                enforce_wikidot_embed_iframe_allowlist(children);
+            Element::WikidotBlockFrame(frame) => {
+                enforce_wikidot_embed_iframe_allowlist(&mut frame.children);
             }
             Element::TabView(tabs) => {
                 for tab in tabs {

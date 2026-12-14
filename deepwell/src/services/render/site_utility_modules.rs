@@ -507,11 +507,14 @@ fn resolve_unconsumed_runtime_elements(elements: &mut [Element<'_>], depth: usiz
                     resolve_unconsumed_runtime_elements(tab.elements_mut(), next);
                 }
             }
-            Element::Anchor { elements, .. }
-            | Element::Collapsible { elements, .. }
-            | Element::Color { elements, .. }
-            | Element::Include { elements, .. } => {
+            Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
                 resolve_unconsumed_runtime_elements(elements, next);
+            }
+            Element::Collapsible(collapsible) => {
+                resolve_unconsumed_runtime_elements(&mut collapsible.elements, next);
+            }
+            Element::Include(include) => {
+                resolve_unconsumed_runtime_elements(&mut include.elements, next);
             }
             Element::List { items, .. } => {
                 for item in items {

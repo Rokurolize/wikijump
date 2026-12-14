@@ -661,7 +661,7 @@ mod tests {
             !pinned_tree("[[math]][[/math]]")
                 .elements
                 .iter()
-                .any(|element| matches!(element, Element::Math { .. }))
+                .any(|element| matches!(element, Element::Math(_)))
         );
     }
 
