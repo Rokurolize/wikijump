@@ -29,8 +29,14 @@
       if (!fromWin || !toWin) return
       fromWin.addEventListener("scroll", () => {
         if (!syncScroll || syncing) return
-        const maxFrom = Math.max(1, fromWin.document.documentElement.scrollHeight - fromWin.innerHeight)
-        const maxTo = Math.max(1, toWin.document.documentElement.scrollHeight - toWin.innerHeight)
+        const maxFrom = Math.max(
+          1,
+          fromWin.document.documentElement.scrollHeight - fromWin.innerHeight
+        )
+        const maxTo = Math.max(
+          1,
+          toWin.document.documentElement.scrollHeight - toWin.innerHeight
+        )
         const ratio = fromWin.scrollY / maxFrom
         syncing = true
         toWin.scrollTo({ top: ratio * maxTo, behavior: "instant" as ScrollBehavior })
@@ -72,7 +78,8 @@
       <section class="wj-compare-pane">
         <div class="wj-pane-header">
           <span>Original ({data.params.sourceSite}/{data.params.sourceSlug})</span>
-          <a href={data.sourceUrl} target="_blank" rel="noreferrer">Open</a>
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+          <a href={data.sourceUrl} target="_blank" rel="noopener noreferrer">Open</a>
         </div>
         <iframe
           bind:this={sourceFrame}
@@ -86,7 +93,8 @@
     <section class="wj-compare-pane">
       <div class="wj-pane-header">
         <span>Translation ({data.params.targetSite}/{data.params.targetSlug})</span>
-        <a href={data.targetUrl} target="_blank" rel="noreferrer">Open</a>
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+        <a href={data.targetUrl} target="_blank" rel="noopener noreferrer">Open</a>
       </div>
       <iframe
         bind:this={targetFrame}
@@ -103,17 +111,17 @@
     display: flex;
     flex-direction: column;
     height: 100vh;
-    background: #11141a;
     color: #e6e8ec;
+    background: #11141a;
   }
   .wj-compare-toolbar {
     display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 8px 14px;
-    border-bottom: 1px solid #262c38;
     gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 14px;
     font-size: 13px;
+    border-bottom: 1px solid #262c38;
   }
   .wj-compare-title {
     display: flex;
@@ -126,8 +134,8 @@
     align-items: center;
   }
   .wj-compare-grid {
-    flex: 1;
     display: grid;
+    flex: 1;
     min-height: 0;
   }
   .wj-layout-side-by-side {
@@ -142,21 +150,21 @@
   .wj-compare-pane {
     display: flex;
     flex-direction: column;
-    border-right: 1px solid #262c38;
     min-height: 0;
+    border-right: 1px solid #262c38;
   }
   .wj-pane-header {
     display: flex;
     justify-content: space-between;
     padding: 6px 10px;
+    font-size: 12px;
     background: #181c24;
     border-bottom: 1px solid #262c38;
-    font-size: 12px;
   }
   iframe {
     flex: 1;
     width: 100%;
-    border: 0;
     background: #fff;
+    border: 0;
   }
 </style>

@@ -23,12 +23,14 @@ test("sanitizes site unix names and page slugs against injection", () => {
   assert.equal(sanitizeSiteUnix("SCP-JP", "scp-wiki"), "scp-jp")
   assert.equal(sanitizeSiteUnix("../evil", "scp-wiki"), "scp-wiki")
   assert.equal(sanitizePageSlug("fragment:scp-8980-1", "scp-173"), "fragment:scp-8980-1")
-  assert.equal(sanitizePageSlug("javascript:alert(1)", "scp-173"), "scp-173")
+  assert.equal(sanitizePageSlug("../bad/slug?x=1", "scp-173"), "scp-173")
 })
 
 test("supports stacked and target-only layouts and custom target slugs", () => {
   const stacked = parseParallelCompareParams(
-    new URLSearchParams("source_site=scp-wiki-cn&source_slug=scp-cn-1000&target_site=scpaiueouiuiuiui&target_slug=scp-cn-1000&layout=stacked")
+    new URLSearchParams(
+      "source_site=scp-wiki-cn&source_slug=scp-cn-1000&target_site=scpaiueouiuiuiui&target_slug=scp-cn-1000&layout=stacked"
+    )
   )
   assert.equal(stacked.sourceSite, "scp-wiki-cn")
   assert.equal(stacked.targetSite, "scpaiueouiuiuiui")

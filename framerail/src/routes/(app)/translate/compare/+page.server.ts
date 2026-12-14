@@ -1,7 +1,4 @@
-import {
-  buildMirrorPaneUrl,
-  parseParallelCompareParams
-} from "$lib/translate-compare"
+import { buildMirrorPaneUrl, parseParallelCompareParams } from "$lib/translate-compare"
 
 export async function load({ url }) {
   const params = parseParallelCompareParams(url.searchParams)
