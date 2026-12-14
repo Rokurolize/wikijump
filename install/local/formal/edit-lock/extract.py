@@ -55,7 +55,7 @@ ANCHORS = [
     ("framerail/src/lib/server/ajax-module-connector-edit-lease.ts",
      '"removePageEditLock"',
      "the Ajax connector knows the Wikidot draft events; removePageEditLock today only deletes the caller's own draft"),
-    ("deepwell/src/models/page_edit_lock.rs",
+    ("deepwell/deepwell-models/src/models/page_edit_lock.rs",
      "page_edit_lock",
      "the lease store exists as its own table, separate from page_lock (RULING-2 step 3, landed)"),
     ("deepwell/src/services/page/service.rs",

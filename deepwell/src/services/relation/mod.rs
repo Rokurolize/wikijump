@@ -19,6 +19,7 @@
  */
 
 mod page_attribution;
+use self::structs::RelationTypeExt;
 mod page_star;
 mod page_translation;
 mod page_watch;

@@ -32,7 +32,7 @@ impl<'b, 'a: 'b> Reference<'a> {
     pub fn borrow(&'a self) -> Reference<'b> {
         match self {
             Reference::Id(id) => Reference::Id(*id),
-            Reference::Slug(slug) => Reference::Slug(cow!(slug)),
+            Reference::Slug(slug) => Reference::Slug(Cow::Borrowed(slug.as_ref())),
         }
     }
 }

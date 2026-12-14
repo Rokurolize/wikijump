@@ -44,7 +44,7 @@ extern crate str_macro;
 #[macro_use]
 mod macros;
 
-pub mod models;
+pub use deepwell_models::models;
 
 pub mod config;
 pub mod constants;
