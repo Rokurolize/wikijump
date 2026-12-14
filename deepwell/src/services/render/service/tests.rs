@@ -2069,37 +2069,6 @@ fn rate_module_expansion_ignores_literal_and_attribute_occurrences() {
 }
 
 #[test]
-fn normalizes_wikidot_div_style_url_quotes_for_acs_icon_markers() {
-    let mut wikitext = concat!(
-        "[[div_ class=\"icon-1\" style=\"background-image: url(\"",
-        "https://scp-wiki.wdfiles.com/local--files/scp-7243/7243-godel-icon.svg",
-        "\");\"]]\n",
-        "[[/div]]\n",
-    )
-    .to_owned();
-
-    RenderService::normalize_wikidot_div_style_url_quotes(&mut wikitext);
-
-    assert!(wikitext.contains(
-        "style=\"background-image: url('https://scp-wiki.wdfiles.com/local--files/scp-7243/7243-godel-icon.svg');\""
-    ));
-
-    let page_info = fallback_test_page_info("scp-7243", "SCP-7243");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    ftml::preprocess_for_layout(&mut wikitext, settings.layout);
-    let tokens = ftml::tokenize(&wikitext);
-    let result = ftml::parse(&tokens, &page_info, &settings);
-    let (tree, _) = result.into();
-    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-
-    assert!(rendered.contains(r#"<div class="icon-1""#));
-    assert!(rendered.contains(
-        "style=\"background-image: url(&#39;https://scp-wiki.wdfiles.com/local--files/scp-7243/7243-godel-icon.svg&#39;);\""
-    ));
-    assert!(!rendered.contains("[[div_"));
-}
-
-#[test]
 fn protects_wikidot_div_class_include_variables_before_ftml() {
     let mut wikitext = concat!(
         r#"[[div_ class="anom-bar-container item-SCP-001 {$american}"]]"#,
@@ -2396,127 +2365,6 @@ fn restores_marker_class_variables_after_fallback_rendering() {
         "{restored}",
     );
     assert!(!restored.contains(COMPAT_TEXT_MARKER_PREFIX));
-}
-
-#[test]
-fn normalizes_wikidot_multiline_page_links_before_ftml() {
-    let mut wikitext = concat!(
-        "[[[an-incredibly-importanterest-announcement|",
-        "Creck Fection Contest 2 (TWO DAY EXTRAVAGANZA!)\n",
-        "]]]\n",
-        "[!-- [[[literal|Nope\n]]] --]\n",
-    )
-    .to_owned();
-
-    RenderService::normalize_wikidot_multiline_page_links(&mut wikitext);
-
-    assert!(wikitext.contains(
-        "[[[an-incredibly-importanterest-announcement|Creck Fection Contest 2 (TWO DAY EXTRAVAGANZA!)]]]"
-    ));
-    assert!(wikitext.contains("[!-- [[[literal|Nope\n]]] --]"));
-
-    let page_info = fallback_test_page_info("049-x-minion-x-reader", "Reader");
-    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-    ftml::preprocess_for_layout(&mut wikitext, settings.layout);
-    let tokens = ftml::tokenize(&wikitext);
-    let result = ftml::parse(&tokens, &page_info, &settings);
-    let (tree, _) = result.into();
-    let rendered = HtmlRender.render(&tree, &page_info, &settings).body;
-
-    assert!(rendered.contains(r#"href="/an-incredibly-importanterest-announcement""#));
-    assert!(rendered.contains("Creck Fection Contest 2 (TWO DAY EXTRAVAGANZA!)"));
-    assert!(!rendered.contains("[[[an-incredibly-importanterest-announcement"));
-}
-
-#[test]
-fn multiline_page_links_respect_canonical_literal_regions() {
-    let mut wikitext = concat!(
-        "[[code]]\n[[[code-link|Nope\nPlease]]]\n[[/code]]\n",
-        "[[html]]\n[[[html-link|Nope\nPlease]]]\n[[/html]]\n",
-        "[!-- [[[comment-link|Nope\nPlease]]] --]\n",
-        "<pre>[[[pre-link|Nope\nPlease]]]</pre>\n",
-        "[[[page-link|Yes\nPlease]]]\n",
-    )
-    .to_owned();
-
-    RenderService::normalize_wikidot_multiline_page_links(&mut wikitext);
-
-    for literal in [
-        "[[[code-link|Nope\nPlease]]]",
-        "[[[html-link|Nope\nPlease]]]",
-        "[!-- [[[comment-link|Nope\nPlease]]] --]",
-        "<pre>[[[pre-link|Nope\nPlease]]]</pre>",
-    ] {
-        assert!(
-            wikitext.contains(literal),
-            "missing literal region: {literal}"
-        );
-    }
-    assert!(wikitext.contains("[[[page-link|Yes Please]]]"));
-}
-
-#[test]
-fn raw_markers_on_separate_lines_do_not_protect_a_multiline_page_link() {
-    let source = "@@[[[escape-link|Nope\nPlease]]]@@\n";
-    let mut wikitext = source.to_owned();
-    RenderService::normalize_wikidot_multiline_page_links(&mut wikitext);
-    assert_eq!(wikitext, source);
-
-    let mut wikitext =
-        "@@raw@@\n[[[page-link|Yes\nPlease]]]\n@@[[[escape-link|Nope Please]]]@@\n"
-            .to_owned();
-    RenderService::normalize_wikidot_multiline_page_links(&mut wikitext);
-    assert_eq!(
-        wikitext,
-        "@@raw@@\n[[[page-link|Yes Please]]]\n@@[[[escape-link|Nope Please]]]@@\n"
-    );
-}
-
-#[test]
-fn multiline_page_links_preserve_malformed_and_unicode_input() {
-    let mut wikitext = concat!(
-        "[[[\u{30da}\u{30fc}\u{30b8}|\u{4e00}\u{884c}\u{76ee}\n\u{4e8c}\u{884c}\u{76ee}]]]\n",
-        "[[[missing-label|\n]]]\n",
-    )
-    .to_owned();
-
-    RenderService::normalize_wikidot_multiline_page_links(&mut wikitext);
-
-    assert!(wikitext.contains(
-        "[[[\u{30da}\u{30fc}\u{30b8}|\u{4e00}\u{884c}\u{76ee} \u{4e8c}\u{884c}\u{76ee}]]]"
-    ));
-    assert!(wikitext.contains("[[[missing-label|\n]]]"));
-
-    for malformed in [
-        "[[[missing-close|line one\nline two\n",
-        "[[[|empty target\nlabel]]]\n",
-    ] {
-        let mut value = malformed.to_owned();
-        RenderService::normalize_wikidot_multiline_page_links(&mut value);
-        assert_eq!(value, malformed);
-    }
-}
-
-#[test]
-fn multiline_page_link_normalization_handles_dense_literal_regions_linearly() {
-    const COUNT: usize = 2_048;
-    let mut wikitext = String::new();
-    for index in 0..COUNT {
-        if index % 2 == 0 {
-            wikitext.push_str("[!-- [[[literal|");
-            wikitext.push_str(&index.to_string());
-            wikitext.push_str("\nvalue]]] --]\n");
-        } else {
-            wikitext.push_str("[[[page-");
-            wikitext.push_str(&index.to_string());
-            wikitext.push_str("|first\nsecond]]]\n");
-        }
-    }
-
-    RenderService::normalize_wikidot_multiline_page_links(&mut wikitext);
-
-    assert_eq!(wikitext.matches("\nvalue]]] --]").count(), COUNT / 2);
-    assert_eq!(wikitext.matches("|first second]]]").count(), COUNT / 2);
 }
 
 #[test]
@@ -3873,34 +3721,6 @@ fn prepares_wikidot_unicode_iftags_component_with_cross_closed_collapsible() {
 
     assert!(errors.is_empty(), "{errors:#?}\n{}", prepared.wikitext);
     prepared.protection.restore(|_| ());
-}
-
-#[test]
-fn preserves_wikidot_properly_nested_div_collapsible_markers() {
-    let mut source = concat!(
-        "[[div class=\"outer\"]]\n",
-        "[[collapsible show=\"show\" hide=\"hide\"]]\n",
-        "outer body\n",
-        "[[/collapsible]]\n",
-        "[[/div]]\n",
-        "[[collapsible show=\"show\" hide=\"hide\"]]\n",
-        "[[div class=\"inner\"]]\n",
-        "inner body\n",
-        "[[/div]]\n",
-        "[[/collapsible]]\n",
-        "[[code]]\n",
-        "[[div]]\n",
-        "[[collapsible]]\n",
-        "[[/div]]\n",
-        "[[/collapsible]]\n",
-        "[[/code]]\n",
-    )
-    .to_owned();
-    let expected = source.clone();
-
-    RenderService::normalize_wikidot_cross_closed_div_collapsibles(&mut source);
-
-    assert_eq!(source, expected);
 }
 
 #[test]

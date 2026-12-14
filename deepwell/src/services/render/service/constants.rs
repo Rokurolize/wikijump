@@ -168,12 +168,6 @@ pub(in crate::services::render) static WIKIDOT_LABELED_LINK_REGEX: LazyLock<Rege
     LazyLock::new(|| {
         Regex::new(r"\[\[\[(?P<target>[^\]|\n]+)\|(?P<label>[^\]\n]*)\]\]\]").unwrap()
     });
-pub(in crate::services::render) static WIKIDOT_MULTILINE_LABELED_LINK_REGEX: LazyLock<
-    Regex,
-> = LazyLock::new(|| {
-    Regex::new(r"(?s)\[\[\[(?P<target>[^\]|\n]+)\|(?P<label>[^\]]*\n[^\]]*)\]\]\]")
-        .unwrap()
-});
 pub(in crate::services::render) static WIKIDOT_QUADRUPLE_LINK_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[\[\[(?P<target>[^\]\n]+)\]\]\]\]").unwrap());
 pub(in crate::services::render) static WIKIDOT_UNLABELED_LINK_REGEX: LazyLock<Regex> =
