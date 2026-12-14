@@ -31,8 +31,8 @@ use crate::services::{
 use crate::types::Reference;
 use crate::utils::now;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DbBackend, EntityTrait, FromQueryResult,
-    QueryFilter, QueryOrder, QuerySelect, Set, Statement, Value,
+    ActiveModelTrait, ColumnTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter,
+    QueryOrder, QuerySelect, Set, Statement, Value,
 };
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, FromQueryResult)]
 pub struct WikidotCorpusDeltaRow {

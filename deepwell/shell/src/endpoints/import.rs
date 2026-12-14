@@ -33,8 +33,8 @@ use crate::services::import::{
     ImportWatchersOutput, ImportWikicommaPageOutput, PromoteObservedIdentity,
     PromoteObservedIdentityOutput, WikicommaPageDump, WikidotAdminBridgeBundle,
     WikidotBridgeBatch, WikidotBridgeCursorView, WikidotBridgeEventView,
-    WikidotCorpusDeltaRow, WikidotMissingWorkRow,
-    WikidotBridgeIngestReport, WikidotBridgeService,
+    WikidotBridgeIngestReport, WikidotBridgeService, WikidotCorpusDeltaRow,
+    WikidotMissingWorkRow,
 };
 
 pub async fn import_wikidot_discussion(
@@ -358,7 +358,13 @@ pub async fn wikidot_corpus_delta(
         "read Wikidot corpus delta stream",
     )?;
     let input: WikidotCorpusDeltaInput = parse!(params, DatabaseImport);
-    WikidotBridgeService::corpus_delta(ctx, input.since_event_id, input.site_id, input.limit).await
+    WikidotBridgeService::corpus_delta(
+        ctx,
+        input.since_event_id,
+        input.site_id,
+        input.limit,
+    )
+    .await
 }
 
 #[derive(serde::Deserialize, Debug)]
@@ -377,7 +383,13 @@ pub async fn wikidot_bridge_missing_work(
         "query Wikidot bridge missing sync work",
     )?;
     let input: WikidotBridgeMissingWorkInput = parse!(params, DatabaseImport);
-    WikidotBridgeService::missing_work(ctx, input.site_id, input.required_mask, input.limit).await
+    WikidotBridgeService::missing_work(
+        ctx,
+        input.site_id,
+        input.required_mask,
+        input.limit,
+    )
+    .await
 }
 
 pub async fn import_wikidot_forum(
