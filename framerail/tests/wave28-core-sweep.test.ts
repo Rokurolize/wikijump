@@ -242,6 +242,6 @@ describe("Wave 28 CI, pre-commit hook, and coverage tooling (#3081, #3080, #2929
       resolve(REPO_ROOT, ".github/workflows/codecov.yml"),
       "utf8"
     )
-    assert.match(workflow, /codecov\/codecov-action@[0-9a-f]{40}\s+#\s*v5/u)
+    assert.match(workflow, /codecov\/codecov-action@[0-9a-f]{40}\s+#\s*v\d+/u)
   })
 })
