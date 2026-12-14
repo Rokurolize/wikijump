@@ -142,7 +142,8 @@ fn element_matches_assertion(element: &Element<'_>, assertion: &AstAssertion) ->
             .elements()
             .iter()
             .any(|child| element_matches_assertion(child, assertion)),
-        Element::Collapsible { elements, .. } => elements
+        Element::Collapsible(collapsible) => collapsible
+            .elements
             .iter()
             .any(|child| element_matches_assertion(child, assertion)),
         Element::List { items, .. } => items.iter().any(|item| match item {

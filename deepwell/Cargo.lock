@@ -1698,12 +1698,14 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 [[package]]
 name = "ftml"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=13f51b616a909363597cb2bed7957c85763f5127#13f51b616a909363597cb2bed7957c85763f5127"
+source = "git+https://github.com/Rokurolize/ftml?rev=b90a1af979321174767abf5f83e3fb1acf90ebf2#b90a1af979321174767abf5f83e3fb1acf90ebf2"
 dependencies = [
  "built",
  "cfg-if",
  "entities",
  "enum-map",
+ "ftml-core",
+ "ftml-includes",
  "getrandom 0.3.4",
  "getrandom 0.4.4",
  "icu_calendar",
@@ -1737,6 +1739,32 @@ dependencies = [
  "wasm-bindgen",
  "wikidot-normalize",
  "writeable",
+]
+
+[[package]]
+name = "ftml-core"
+version = "1.42.1+roku.20261123.31"
+source = "git+https://github.com/Rokurolize/ftml?rev=b90a1af979321174767abf5f83e3fb1acf90ebf2#b90a1af979321174767abf5f83e3fb1acf90ebf2"
+dependencies = [
+ "maplit",
+ "serde",
+ "serde_repr",
+ "str-macro",
+ "wikidot-normalize",
+]
+
+[[package]]
+name = "ftml-includes"
+version = "1.42.1+roku.20261123.31"
+source = "git+https://github.com/Rokurolize/ftml?rev=b90a1af979321174767abf5f83e3fb1acf90ebf2#b90a1af979321174767abf5f83e3fb1acf90ebf2"
+dependencies = [
+ "ftml-core",
+ "log",
+ "pest",
+ "pest_derive",
+ "regex",
+ "serde",
+ "str-macro",
 ]
 
 [[package]]

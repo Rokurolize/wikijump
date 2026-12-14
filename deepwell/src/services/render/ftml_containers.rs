@@ -147,9 +147,9 @@ fn element_contains_block_content(element: &Element<'_>) -> bool {
         | Element::TabView(_)
         | Element::List { .. }
         | Element::DefinitionList(_)
-        | Element::Collapsible { .. }
+        | Element::Collapsible(_)
         | Element::Code(_)
-        | Element::Math { .. }
+        | Element::Math(_)
         | Element::HorizontalRule
         | Element::ClearFloat(_)
         | Element::FootnoteBlock { .. }
@@ -160,11 +160,12 @@ fn element_contains_block_content(element: &Element<'_>) -> bool {
         | Element::EmbedVideo(_)
         | Element::Html { .. }
         | Element::Iframe { .. }
-        | Element::WikidotBlockFrame { .. } => true,
-        Element::Anchor { elements, .. }
-        | Element::Color { elements, .. }
-        | Element::Include { elements, .. } => {
+        | Element::WikidotBlockFrame(_) => true,
+        Element::Anchor { elements, .. } | Element::Color { elements, .. } => {
             elements.iter().any(element_contains_block_content)
+        }
+        Element::Include(include) => {
+            include.elements.iter().any(element_contains_block_content)
         }
         _ => false,
     }

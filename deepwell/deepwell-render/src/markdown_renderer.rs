@@ -204,11 +204,14 @@ impl<'a> RenderCtx<'a> {
                 let inner = self.render_elements_to_string(elements);
                 self.out.push_str(&inner);
             }
-            Element::Image {
-                source, attributes, ..
-            } => {
-                let alt = attributes.get().get("alt").map(AsRef::as_ref).unwrap_or("");
-                let src = match source {
+            Element::Image(image) => {
+                let alt = image
+                    .attributes
+                    .get()
+                    .get("alt")
+                    .map(AsRef::as_ref)
+                    .unwrap_or("");
+                let src = match &image.source {
                     ImageSource::Direct(FileSource::Url(url)) => url.to_string(),
                     ImageSource::Direct(FileSource::File1 { file }) => file.to_string(),
                     ImageSource::Direct(FileSource::File2 { page, file }) => {
@@ -256,13 +259,9 @@ impl<'a> RenderCtx<'a> {
                 self.out.push('\n');
             }
             Element::Table(table) => self.render_table(table),
-            Element::Collapsible {
-                elements,
-                show_text,
-                ..
-            } => {
-                let summary = show_text.as_deref().unwrap_or("Details");
-                let body = self.render_elements_to_string(elements);
+            Element::Collapsible(collapsible) => {
+                let summary = collapsible.show_text.as_deref().unwrap_or("Details");
+                let body = self.render_elements_to_string(&collapsible.elements);
                 match self.options.flavor {
                     MarkdownFlavor::Discord => {
                         self.out.push_str("||");
@@ -325,17 +324,17 @@ impl<'a> RenderCtx<'a> {
                 }
                 self.out.push('\n');
             }
-            Element::Math { latex_source, .. } => {
+            Element::Math(math) => {
                 self.ensure_blank_line();
                 match self.options.flavor {
                     MarkdownFlavor::GitHub => {
                         self.out.push_str("$$\n");
-                        self.out.push_str(latex_source.trim());
+                        self.out.push_str(math.latex_source.trim());
                         self.out.push_str("\n$$\n\n");
                     }
                     MarkdownFlavor::CommonMark | MarkdownFlavor::Discord => {
                         self.out.push_str("```tex\n");
-                        self.out.push_str(latex_source.trim());
+                        self.out.push_str(math.latex_source.trim());
                         self.out.push_str("\n```\n\n");
                     }
                 }
@@ -355,11 +354,9 @@ impl<'a> RenderCtx<'a> {
             Element::CheckBox { checked, .. } => {
                 self.out.push_str(if *checked { "[x] " } else { "[ ] " });
             }
-            Element::Color { elements, .. }
-            | Element::Include { elements, .. }
-            | Element::WikidotBlockFrame {
-                children: elements, ..
-            } => self.render_elements(elements),
+            Element::Color { elements, .. } => self.render_elements(elements),
+            Element::Include(include) => self.render_elements(&include.elements),
+            Element::WikidotBlockFrame(frame) => self.render_elements(&frame.children),
             Element::LineBreak => self.out.push_str("  \n"),
             Element::LineBreaks(count) => {
                 for _ in 0..count.get() {
