@@ -98,35 +98,8 @@ impl RenderService {
                 wikidot_tabview_ids,
             );
         }
-        if html.contains("[[div") || html.contains("[[/div") {
-            html = Self::restore_residual_wikidot_div_paragraph_markers(&html);
-        }
-        if html.contains("[[span") || html.contains("[[/span") {
-            html = Self::restore_residual_wikidot_span_markers(&html);
-        }
-        if html.contains("[[=")
-            || html.contains("[[<")
-            || html.contains("[[>")
-            || html.contains("[[&lt;")
-            || html.contains("[[&gt;")
-            || html.contains("[[/=")
-            || html.contains("[[/<")
-            || html.contains("[[/>")
-            || html.contains("[[/&lt;")
-            || html.contains("[[/&gt;")
-        {
+        if html.contains("[[") {
             html = Self::restore_residual_wikidot_alignment_markers(&html);
-        }
-        if html.starts_with("----")
-            || html.contains("\n----")
-            || html.contains("@@ @@")
-            || html.contains("~~~~")
-            || html.contains("clear:both; height: 0px; font-size: 1px")
-        {
-            html = Self::restore_residual_wikidot_separator_markers(&html);
-        }
-        if html.starts_with('+') || html.contains("\n+") || html.contains("\n====") {
-            html = Self::restore_residual_wikidot_heading_markers(&html);
         }
         if html.contains("{$") {
             html = Self::restore_wikidot_ta_badge_default_compatibility(&html);
