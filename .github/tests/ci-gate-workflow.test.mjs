@@ -90,9 +90,18 @@ test("PR checks read the develop compile cache while the warmer writes the match
   assert.match(warmer, /target\/ci\/deps\/deepwell_ftml_wasm-\*/u)
   assert.doesNotMatch(warmer, /deepwell\/target\/ci\//u)
 
-  // Framerail runs in a parallel job with content-hashed ESLint caching.
-  assert.match(prChecks, /^\s{2}framerail:\n\s{4}name: Framerail targeted checks/mu)
+  // Framerail lint and unit tests run in parallel jobs; the lint tools
+  // carry content-hashed caches restored from the Actions cache, and the
+  // unit job relies on test:unit's own svelte-kit sync instead of
+  // repeating the lint job's.
+  assert.match(prChecks, /^\s{2}framerail-lint:\n\s{4}name: Framerail lint/mu)
+  assert.match(prChecks, /^\s{2}framerail-unit:\n\s{4}name: Framerail unit tests/mu)
   assert.match(prChecks, /eslint --cache --cache-strategy content/u)
+  assert.match(prChecks, /prettier --cache --cache-strategy content/u)
+  assert.match(prChecks, /svelte-check --tsconfig \.\/tsconfig\.json --incremental/u)
+  assert.match(prChecks, /FRAMERAIL_TEST_CONCURRENCY: "4"/u)
+  assert.doesNotMatch(prChecks, /Framerail lint and unit tests/u)
+  assert.equal((prChecks.match(/svelte-kit sync/gu) ?? []).length, 1)
 })
 
 test("Deepwell validation selects the workspace including the shell and derive packages", () => {
@@ -261,8 +270,8 @@ test("PR checks run formal model checks in a parallel job", () => {
   assert.match(source, /^\s{2}formal:\n\s{4}name: Formal model checks/mu)
   assert.match(source, /install\/local\/formal\/\*\) policy=1 ;;/u)
   const formalJobStart = source.indexOf("\n  formal:\n")
-  const framerailJobStart = source.indexOf("\n  framerail:\n")
-  assert.ok(formalJobStart !== -1 && framerailJobStart > formalJobStart, "formal job precedes framerail job")
+  const framerailJobStart = source.indexOf("\n  framerail-lint:\n")
+  assert.ok(formalJobStart !== -1 && framerailJobStart > formalJobStart, "formal job precedes framerail jobs")
   const formalJob = source.slice(formalJobStart, framerailJobStart)
   assert.match(formalJob, /install\/local\/formal\/select-checks\.mjs --paths-file \/tmp\/pr-changed-files\.txt/u)
   assert.match(formalJob, /echo "formal=\$formal"/u)

@@ -23,10 +23,10 @@
     "test:coverage": "node ../scripts/run-framerail-coverage.mjs",
     "test:vitest": "vitest run --config vitest.config.ts",
     "prepare:hooks": "bash ../scripts/install-git-hooks.sh",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --incremental",
     "check:inc": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --incremental",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "lint": "prettier --check . && eslint . && stylelint ./src/**/*.{css,scss,svelte} && tsc -p tsconfig.node-runtime.json",
+    "lint": "prettier --cache --cache-strategy content --cache-location node_modules/.cache/prettier/.prettier-cache --check . && eslint . && stylelint ./src/**/*.{css,scss,svelte} && tsc -p tsconfig.node-runtime.json",
     "lint:fix": "prettier --write . && eslint . --fix && stylelint ./src/**/*.{css,scss,svelte} --fix",
     "lint:tsdoc": "node ../scripts/tsdoc-lint.mjs src/lib/editor src/lib/docs",
     "format": "prettier --write ."

@@ -152,12 +152,13 @@ const runCoordinator = async (args: string[]) => {
 
   const runPlainFiles = async () => {
     if (plainFiles.length === 0) return
-    const plainConcurrency =
-      viteFiles.length > 0 ? Math.max(1, Math.ceil(concurrency / 2)) : concurrency
+    // One shared process, run sequentially: interleaving files in one
+    // process races on shared singletons plain tests stub (e.g. the
+    // Deepwell client's request method).
     const stream = run({
       files: plainFiles,
-      isolation: "process",
-      concurrency: plainConcurrency
+      isolation: "none",
+      concurrency: 1
     })
     for await (const event of stream) {
       if (event.type === "test:fail") {
