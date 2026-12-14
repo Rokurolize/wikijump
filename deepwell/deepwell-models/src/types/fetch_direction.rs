@@ -18,7 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use crate::error::prelude::*;
+use super::EnumConversionError;
+use std::result::Result as StdResult;
 use std::str::FromStr;
 use strum_macros::EnumIter;
 

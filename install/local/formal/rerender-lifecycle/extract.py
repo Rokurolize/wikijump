@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[4]
 
 ANCHORS = [
     # (repo-relative path, needle, fact the model relies on)
-    ("deepwell/src/models/text_block.rs",
+    ("deepwell/deepwell-models/src/models/text_block.rs",
      '#[sea_orm(column_type = "Text", unique)]',
      "s3_filename is unique: no two text_block rows share one object"),
     ("deepwell/src/services/text_block/service.rs", "Uuid::new_v4()",

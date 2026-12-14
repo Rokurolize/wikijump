@@ -45,6 +45,7 @@ use super::structs::{
 };
 use crate::constants::{ADMIN_USER_ID, ANONYMOUS_USER_ID};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::license::LicenseExt;
 use crate::license::WikidotLicense;
 use crate::models::page::Model as PageModel;
 use crate::models::page_revision::Model as PageRevisionModel;
@@ -3015,7 +3016,7 @@ mod rate_widget_score_refresh_tests {
 #[cfg(test)]
 mod imported_english_license_locale_tests {
     use super::ViewService;
-    use crate::license::License;
+    use crate::license::{License, LicenseExt};
     use crate::locales::Localizations;
     use crate::utils::parse_locales;
     use std::path::PathBuf;

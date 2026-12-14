@@ -363,71 +363,16 @@ mod wikidot_license_tests {
     }
 }
 
-impl License {
-    pub fn url(self) -> &'static str {
-        match self {
-            License::CcBySa40 => "https://creativecommons.org/licenses/by-sa/4.0/",
-            License::CcBy40 => "https://creativecommons.org/licenses/by/4.0/",
-            License::CcByNd40 => "https://creativecommons.org/licenses/by-nd/4.0/",
-            License::CcByNc40 => "https://creativecommons.org/licenses/by-nc/4.0/",
-            License::CcByNcSa40 => "https://creativecommons.org/licenses/by-nc-sa/4.0/",
-            License::CcByNcNd40 => "https://creativecommons.org/licenses/by-nc-nd/4.0/",
-            License::CcBySa30 => "https://creativecommons.org/licenses/by-sa/3.0/",
-            License::CcBy30 => "https://creativecommons.org/licenses/by/3.0/",
-            License::CcByNd30 => "https://creativecommons.org/licenses/by-nd/3.0/",
-            License::CcByNc30 => "https://creativecommons.org/licenses/by-nc/3.0/",
-            License::CcByNcSa30 => "https://creativecommons.org/licenses/by-nc-sa/3.0/",
-            License::CcByNcNd30 => "https://creativecommons.org/licenses/by-nc-nd/3.0/",
-            License::CcBySa25 => "https://creativecommons.org/licenses/by-sa/2.5/",
-            License::CcBy25 => "https://creativecommons.org/licenses/by/2.5/",
-            License::CcByNd25 => "https://creativecommons.org/licenses/by-nd/2.5/",
-            License::CcByNc25 => "https://creativecommons.org/licenses/by-nc/2.5/",
-            License::CcByNcSa25 => "https://creativecommons.org/licenses/by-nc-sa/2.5/",
-            License::CcByNcNd25 => "https://creativecommons.org/licenses/by-nc-nd/2.5/",
-            License::GnuFdl13 => "https://www.gnu.org/licenses/fdl-1.3.html",
-            License::GnuFdl12 => "https://www.gnu.org/licenses/old-licenses/fdl-1.2.html",
-            License::GnuFdl11 => "https://www.gnu.org/licenses/old-licenses/fdl-1.1.html",
-            License::Cc0 => "https://creativecommons.org/public-domain/cc0/",
-        }
-    }
+pub trait LicenseExt {
+    fn translate(
+        self,
+        localization: &Localizations,
+        locales: &[LanguageIdentifier],
+    ) -> Result<String>;
+}
 
-    fn fluent_key(self) -> &'static str {
-        match self {
-            // Creative Commons 4.0
-            License::CcBySa40 => "license.cc-by-sa-4-0",
-            License::CcBy40 => "license.cc-by-4-0",
-            License::CcByNd40 => "license.cc-by-nd-4-0",
-            License::CcByNc40 => "license.cc-by-nc-4-0",
-            License::CcByNcSa40 => "license.cc-by-nc-sa-4-0",
-            License::CcByNcNd40 => "license.cc-by-nc-nd-4-0",
-
-            // Creative Commons 3.0
-            License::CcBySa30 => "license.cc-by-sa-3-0",
-            License::CcBy30 => "license.cc-by-3-0",
-            License::CcByNd30 => "license.cc-by-nd-3-0",
-            License::CcByNc30 => "license.cc-by-nc-3-0",
-            License::CcByNcSa30 => "license.cc-by-nc-sa-3-0",
-            License::CcByNcNd30 => "license.cc-by-nc-nd-3-0",
-
-            // Creative Commons 2.5
-            License::CcBySa25 => "license.cc-by-sa-2-5",
-            License::CcBy25 => "license.cc-by-2-5",
-            License::CcByNd25 => "license.cc-by-nd-2-5",
-            License::CcByNc25 => "license.cc-by-nc-2-5",
-            License::CcByNcSa25 => "license.cc-by-nc-sa-2-5",
-            License::CcByNcNd25 => "license.cc-by-nc-nd-2-5",
-
-            // GNU Free Documentation License
-            License::GnuFdl13 => "license.gnu-fdl-1-3",
-            License::GnuFdl12 => "license.gnu-fdl-1-2",
-            License::GnuFdl11 => "license.gnu-fdl-1-1",
-
-            // Public Domain
-            License::Cc0 => "license.cc0",
-        }
-    }
-
-    pub fn translate(
+impl LicenseExt for License {
+    fn translate(
         self,
         localization: &Localizations,
         locales: &[LanguageIdentifier],

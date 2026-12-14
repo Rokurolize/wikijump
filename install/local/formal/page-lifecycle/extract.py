@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 PAGE = "deepwell/src/services/page/service.rs"
 REVISION = "deepwell/src/services/page_revision/service.rs"
-REVISION_ENUM = "deepwell/src/types/enums/page_revision.rs"
+REVISION_ENUM = "deepwell/deepwell-models/src/types/enums/page_revision.rs"
 VIEW = "deepwell/src/services/view/service.rs"
 GENERATOR = "deepwell/src/services/render/generator.rs"
 CONTEXT = "deepwell/src/services/context.rs"

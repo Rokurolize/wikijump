@@ -1214,6 +1214,7 @@ dependencies = [
  "bytes",
  "cuid2",
  "data-encoding",
+ "deepwell-models",
  "deepwell-relation-impl-derive",
  "deepwell-render",
  "diff",
@@ -1280,6 +1281,22 @@ dependencies = [
  "ftml",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "deepwell-models"
+version = "2026.10.27"
+dependencies = [
+ "ftml",
+ "hex",
+ "sea-orm",
+ "sea-query",
+ "serde",
+ "serde_json",
+ "str-macro",
+ "strum",
+ "strum_macros",
+ "time",
 ]
 
 [[package]]

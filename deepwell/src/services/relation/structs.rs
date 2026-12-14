@@ -127,8 +127,12 @@ pub enum RelationDirection {
     From,
 }
 
-impl RelationType {
-    pub fn types(self) -> RelationObjectTypes {
+pub trait RelationTypeExt {
+    fn types(self) -> RelationObjectTypes;
+}
+
+impl RelationTypeExt for RelationType {
+    fn types(self) -> RelationObjectTypes {
         macro_rules! t {
             ($dest:ident, $from:ident $(,)?) => {
                 RelationObjectTypes {

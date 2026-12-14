@@ -19,6 +19,7 @@
  */
 
 use super::RelationService;
+use super::structs::RelationTypeExt;
 use crate::error::prelude::{Error, ErrorType, ExnError, Result, ResultExt};
 use crate::models::relation::{self, Entity as Relation, Model as RelationModel};
 use crate::services::PageService;

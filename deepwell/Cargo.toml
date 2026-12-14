@@ -14,7 +14,7 @@ edition = "2024"
 rust-version = "1.95.0"
 
 [workspace]
-members = [".", "shell", "relation-impl-derive", "ftml-wasm", "deepwell-render"]
+members = [".", "shell", "relation-impl-derive", "ftml-wasm", "deepwell-render", "deepwell-models"]
 
 [workspace.dependencies]
 ftml = { git = "https://github.com/Rokurolize/ftml", rev = "b90a1af979321174767abf5f83e3fb1acf90ebf2", version = "1.42.1" }
@@ -88,6 +88,7 @@ arrayvec = "0.7.6"
 # Local crates
 deepwell-relation-impl-derive = { path = "relation-impl-derive" }
 deepwell-render = { path = "deepwell-render" }
+deepwell-models = { path = "deepwell-models" }
 aho-corasick = "1.1.4"
 
 [dev-dependencies]
