@@ -718,11 +718,11 @@ test("deepwell artifact inputs omit cfg(test) modules from the promotion binary"
     "deepwell/src/services/caddy/test.rs",
     "deepwell/relation-impl-derive/src/test.rs",
     "deepwell/src/services/render/service/tests.rs",
-    "deepwell/src/services/render/list_pages/scanner/oracle_tests.rs",
+    "deepwell/deepwell-render/src/list_pages/scanner/oracle_tests.rs",
   ].includes(filePath)), [
+    "deepwell/deepwell-render/src/list_pages/scanner/oracle_tests.rs",
     "deepwell/relation-impl-derive/src/test.rs",
     "deepwell/src/services/caddy/test.rs",
-    "deepwell/src/services/render/list_pages/scanner/oracle_tests.rs",
     "deepwell/src/services/render/service/tests.rs",
   ]);
   for (const filePath of [
