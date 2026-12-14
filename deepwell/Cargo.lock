@@ -1717,7 +1717,7 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 [[package]]
 name = "ftml"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=b90a1af979321174767abf5f83e3fb1acf90ebf2#b90a1af979321174767abf5f83e3fb1acf90ebf2"
+source = "git+https://github.com/Rokurolize/ftml?rev=19d350e50771033e3a2d7ec05280e92454bf7473#19d350e50771033e3a2d7ec05280e92454bf7473"
 dependencies = [
  "built",
  "cfg-if",
@@ -1725,6 +1725,7 @@ dependencies = [
  "enum-map",
  "ftml-core",
  "ftml-includes",
+ "ftml-render",
  "getrandom 0.3.4",
  "getrandom 0.4.4",
  "icu_calendar",
@@ -1732,8 +1733,6 @@ dependencies = [
  "icu_decimal",
  "icu_experimental",
  "icu_locale",
- "latex2mathml",
- "lightningcss",
  "log",
  "maplit",
  "pest",
@@ -1763,7 +1762,7 @@ dependencies = [
 [[package]]
 name = "ftml-core"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=b90a1af979321174767abf5f83e3fb1acf90ebf2#b90a1af979321174767abf5f83e3fb1acf90ebf2"
+source = "git+https://github.com/Rokurolize/ftml?rev=19d350e50771033e3a2d7ec05280e92454bf7473#19d350e50771033e3a2d7ec05280e92454bf7473"
 dependencies = [
  "maplit",
  "serde",
@@ -1775,7 +1774,7 @@ dependencies = [
 [[package]]
 name = "ftml-includes"
 version = "1.42.1+roku.20261123.31"
-source = "git+https://github.com/Rokurolize/ftml?rev=b90a1af979321174767abf5f83e3fb1acf90ebf2#b90a1af979321174767abf5f83e3fb1acf90ebf2"
+source = "git+https://github.com/Rokurolize/ftml?rev=19d350e50771033e3a2d7ec05280e92454bf7473#19d350e50771033e3a2d7ec05280e92454bf7473"
 dependencies = [
  "ftml-core",
  "log",
@@ -1784,6 +1783,18 @@ dependencies = [
  "regex",
  "serde",
  "str-macro",
+]
+
+[[package]]
+name = "ftml-render"
+version = "1.42.1+roku.20261123.31"
+source = "git+https://github.com/Rokurolize/ftml?rev=19d350e50771033e3a2d7ec05280e92454bf7473#19d350e50771033e3a2d7ec05280e92454bf7473"
+dependencies = [
+ "cfg-if",
+ "latex2mathml",
+ "lightningcss",
+ "log",
+ "regex",
 ]
 
 [[package]]
