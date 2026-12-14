@@ -13,6 +13,7 @@ flags:
   deepwell:
     paths:
       - deepwell/src/
+      - deepwell/deepwell-render/src/
   framerail:
     paths:
       - framerail/src/

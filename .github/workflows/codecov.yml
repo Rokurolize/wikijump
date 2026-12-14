@@ -30,9 +30,51 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
+  detect:
+    runs-on: ubuntu-24.04
+    outputs:
+      deepwell: ${{ steps.changes.outputs.deepwell }}
+      framerail: ${{ steps.changes.outputs.framerail }}
+    steps:
+      - name: Detect changed coverage targets
+        id: changes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            {
+              echo "deepwell=true"
+              echo "framerail=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          deepwell=false
+          framerail=false
+          files="$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')"
+          while IFS= read -r file; do
+            case "$file" in
+              deepwell/*|locales/*|rust-toolchain.toml|.github/workflows/codecov.yml)
+                deepwell=true
+                ;;
+            esac
+            case "$file" in
+              framerail/*|scripts/run-framerail-coverage.mjs|.github/workflows/codecov.yml)
+                framerail=true
+                ;;
+            esac
+          done <<< "$files"
+          {
+            echo "deepwell=$deepwell"
+            echo "framerail=$framerail"
+          } >> "$GITHUB_OUTPUT"
+
   framerail-coverage:
+    needs: detect
+    if: needs.detect.outputs.framerail == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -60,6 +102,8 @@ jobs:
           fail_ci_if_error: false
 
   deepwell-coverage:
+    needs: detect
+    if: needs.detect.outputs.deepwell == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository

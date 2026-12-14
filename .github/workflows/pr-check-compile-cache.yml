@@ -81,12 +81,10 @@ jobs:
           set -euo pipefail
           cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci --no-run
 
-      - name: Prune Cargo registry and git checkouts
+      - name: Prune Cargo registry source cache
         run: |
           set -euo pipefail
-          rm -rf \
-            "$HOME/.cargo/git/checkouts" \
-            "$HOME/.cargo/registry/src"
+          rm -rf "$HOME/.cargo/registry/src"
 
       - name: Prune workspace artifacts before caching CI deps
         if: steps.deps-cache.outputs.cache-hit != 'true'
@@ -101,6 +99,8 @@ jobs:
             target/ci/deps/libdeepwell_core-* \
             target/ci/deps/deepwell_ftml_wasm-* \
             target/ci/deps/libdeepwell_ftml_wasm-* \
+            target/ci/deps/deepwell_render-* \
+            target/ci/deps/libdeepwell_render-* \
             target/ci/deps/deepwell_relation_impl_derive-* \
             target/ci/deps/libdeepwell_relation_impl_derive-*
 

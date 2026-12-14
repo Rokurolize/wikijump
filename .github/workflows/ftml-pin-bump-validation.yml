@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 100
+          fetch-depth: 1
 
       - name: Detect an FTML pin change
         id: pin
@@ -47,12 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --depth=1 origin "+${BASE_SHA}:refs/remotes/ci/pr-base"
-          base="$(git merge-base HEAD refs/remotes/ci/pr-base || true)"
-          if [ -z "$base" ]; then
-            git fetch --deepen=500 origin "${{ github.event.pull_request.head.sha }}"
-            base="$(git merge-base HEAD refs/remotes/ci/pr-base)"
-          fi
-          python3 - "$base" <<'PY'
+          python3 - "refs/remotes/ci/pr-base" <<'PY'
           import pathlib, re, subprocess, sys, os
           base = sys.argv[1]
           def rev(text):
