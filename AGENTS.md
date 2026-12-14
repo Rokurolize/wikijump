@@ -19,8 +19,19 @@ Development happens on this fork, `Rokurolize/wikijump`, with `develop` as the d
 
 ## Searching on this machine
 
+- Prefer `rg` over `grep -r` or `find`.
 - Start every search from the specific repository or directory the task concerns; the shell hook blocks home-rooted unbounded searches.
 - When `find` is unavoidable, prune heavy trees explicitly: at minimum the translation corpus (unless it is the task target), and any `target/`, `node_modules/`, and `.git/` directory.
+
+## Workspace layout and frequent commands
+
+- **Deepwell workspace (`deepwell/Cargo.toml`):** Six workspace crates: `deepwell-core` (`.`, core domain/services/RPC handlers), `deepwell` (`shell`, binaries `deepwell` and `deepwell-ftml` plus integration tests), `deepwell-render` (`deepwell-render`, pure Wikidot/FTML rendering helpers), `deepwell-models` (`deepwell-models`, SeaORM entities and shared domain types), `deepwell-ftml-wasm` (`ftml-wasm`, isolated WebAssembly bindings for FTML), and `deepwell-relation-impl-derive` (`relation-impl-derive`, proc-macro crate). Keep `ftml` pinned once in `[workspace.dependencies]` (inherited via `ftml = { workspace = true }`) and use `--profile ci` for fast unoptimized local/CI lib tests and Clippy.
+- **Pure render inner loop:** Test pure Wikidot/FTML rendering logic without Postgres or Redis via `cargo test --manifest-path deepwell/Cargo.toml -p deepwell-render --lib --locked --profile ci`, or run all Deepwell lib tests via `cargo test --manifest-path deepwell/Cargo.toml --workspace --lib --locked --profile ci`.
+- **Deepwell formatting and lints:** `cargo fmt --manifest-path deepwell/Cargo.toml --all --check` and `cargo clippy --manifest-path deepwell/Cargo.toml --workspace --tests --locked --profile ci -- -D warnings`.
+- **Deepwell integration tests:** Always run via `node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs`, never bare `cargo test --test`.
+- **FTML pin bumps and boundary deviations:** Bump the `ftml` pin with `node scripts/bump-ftml-pin.mjs <40-char-sha>|--latest [--check] [--dry-run]`. Validate `docs/ftml-boundary-deviations/deviations.json` and pin-bump tooling with `node --test .github/tests/ftml-boundary-deviations.test.mjs .github/tests/bump-ftml-pin.test.mjs`.
+- **Framerail (Node/pnpm):** `pnpm --dir framerail lint`, `pnpm --dir framerail check`, `pnpm --dir framerail test:unit`, and `pnpm --dir framerail build`.
+- **Agent text policy and preflight:** Run `node scripts/check-agent-text.mjs --base origin/develop` (add `--worktree` for uncommitted changes) to verify prose-wrap, comment, documentation, and attribution rules. Run `scripts/preflight.sh` (checkpoint) or `scripts/preflight.sh --final` (full candidate barrier; `--list` prints selected groups).
 
 ## Core invariants
 
@@ -31,16 +42,15 @@ Development happens on this fork, `Rokurolize/wikijump`, with `develop` as the d
 - **General behavior:** Implement rules supported by evidence instead of special-casing captured pages. If the general rule is unclear, keep the case open for investigation. Do not hardcode test fixtures or weaken verification checks.
 - **Checks over records of checks:** Do not build machinery whose job is to show that something was checked or to detect that an old result may be stale: receipts, hash pins, sealed identities, ledgers, generated manifests, approval registries. When you distrust a result, make the check cheap to rerun and rerun it. Keep a hash or a record only when the running system or a check reads it to decide what to do. If deleting something would change only what a person could look up later, do not add it; Git and the tests already answer that.
 - **Unverified behavior:** For unsupported or unverified modules and queries, reject unsupported operations, handle the input literally, or use a fallback supported by evidence. Do not add behavior just to pass a test.
-- **FTML and Wikijump:** FTML handles syntax parsing and rendering primitives. Wikijump handles behavior that needs site, page, query, import, file, permission, actor, or browser runtime state. Read `docs/ftml-boundary.md` before changing code across this boundary.
-- **Mirror sites:** `scp-wiki` and `scp-jp` are mirrors. Make local authoring changes in `scpaiueouiuiuiui` unless the task explicitly requires a mirror import or repair. Read `docs/local-authoring-boundary.md` before authoring or membership work.
+- **FTML and Wikijump:** FTML handles syntax parsing and rendering primitives. Wikijump handles behavior that needs site, page, query, import, file, permission, actor, or browser runtime state. Read `docs/ftml-boundary.md` before changing code across this boundary, and track any temporary boundary shim in `docs/ftml-boundary-deviations/deviations.json`.
+- **Mirror sites:** `scp-wiki`, `scp-jp`, and other official Wikidot branch sites are mirrors. Make local authoring changes in `scpaiueouiuiuiui` unless the task explicitly requires a mirror import or repair. Read `docs/local-authoring-boundary.md` before authoring or membership work.
 - **Persistent data:** `install/standing/volume_contract.py` owns durable and protected volume identity; `install/standing/tests/test_deployment_policy.py` enforces the active topology and temporary-resource expiry boundary.
 - **Credentials:** Never commit or disclose credentials or private actor data.
 - **PRs and deployment:** GitHub targeted PR checks are the merge gate. `scripts/check-branch-protection.mjs` verifies hosted merge constraints, and `install/standing/promote.py` is the only promotion path.
-- **Toolchain and package manager:** Use `pnpm` `12.28.0` (never `npm` or `yarn`), Node `26.15.0`, and Rust `nightly` (edition `2024`, MSRV `1.95.0` per `rust-toolchain.toml`). There is no PHP runtime in this repository.
+- **Toolchain and package manager:** Use `pnpm` `12.28.0` (never `npm` or `yarn`) and Node `26.15.0` (per `framerail/package.json`), and the floating Rust `nightly` channel in `rust-toolchain.toml` (never pin a dated nightly; edition `2024`, MSRV `1.95.0` per `deepwell/Cargo.toml`). There is no PHP runtime in this repository.
 - **Launcher environment:** `scripts/preflight.sh` shells out to `cargo`, `sqlx`, and (with `--final`) `cargo-nextest` and `cargo-machete`, all under `$HOME/.cargo/bin`. Run it from a login shell, or an environment whose PATH includes `$HOME/.cargo/bin`. `preflight.sh` checks for the tools up front and names a missing one.
 - **Compatibility checks:** `install/local/wikidot-verification/compat-checks.json` owns the path-triggered compatibility gates; preflight and targeted CI select them from changed paths.
-- **Deepwell crate boundary:** After the `deepwell-core` / `deepwell` split, export shared items as `pub` (not `pub(crate)`) when the `deepwell` shell crate or its integration tests consume them.
-- **Deepwell integration runner:** Always run Deepwell integration tests via `node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs`, never bare `cargo test --test`.
+- **Deepwell crate boundaries:** Keep `deepwell-render` zero-DB and zero-async (no `sea-orm`, `tokio`, or network/storage dependencies) and place SeaORM entities and shared domain types in `deepwell-models`. Export shared items as `pub` (not `pub(crate)`) when consumed across workspace crates such as `deepwell` or its integration tests.
 - **Deepwell test timeout budget:** Keep each DB-backed `page` integration test well under the 15s default timeout in `deepwell/.config/nextest.toml` across 12 parallel shards in `scripts/preflight.sh --final` (split heavy cases rather than stacking them).
 - **Standing safety:** Never run `docker compose down -v` or remove protected volumes owned by `install/standing/volume_contract.py`.
 
