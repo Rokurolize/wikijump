@@ -130,6 +130,16 @@ jobs:
           key: cargo-registry-v2-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'wws/Cargo.lock', 'locales/validator/Cargo.lock') }}
           restore-keys: |
             cargo-registry-v2-${{ runner.os }}-
+      - name: Restore Deepwell llvm-cov CI deps cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/llvm-cov-target/ci/.fingerprint
+            target/llvm-cov-target/ci/build
+            target/llvm-cov-target/ci/deps
+          key: deepwell-llvm-cov-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
@@ -139,7 +149,12 @@ jobs:
           RUSTC_WRAPPER: sccache
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: |
-          cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell/cobertura.xml -- services::render::
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-render --lib --locked --profile ci --features ftml/test-support --cobertura --output-path deepwell/cobertura.xml
+          else
+            cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell/cobertura.xml -- services::render::
+          fi
       - name: Upload Deepwell coverage to Codecov
         uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
         if: ${{ env.CODECOV_TOKEN != '' }}
