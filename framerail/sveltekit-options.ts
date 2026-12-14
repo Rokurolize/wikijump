@@ -173,7 +173,19 @@ const testOutDir =
     : null
 
 if (testOutDir) {
-  process.on("exit", () => rmSync(testOutDir, { recursive: true, force: true }))
+  let cleaned = false
+  const cleanup = () => {
+    if (cleaned) return
+    cleaned = true
+    rmSync(testOutDir, { recursive: true, force: true })
+  }
+  process.once("exit", cleanup)
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.once(signal, () => {
+      cleanup()
+      process.kill(process.pid, signal)
+    })
+  }
 }
 
 function imageSources(): CspSources {
