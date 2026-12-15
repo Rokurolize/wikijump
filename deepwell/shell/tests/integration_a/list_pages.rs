@@ -6602,10 +6602,8 @@ async fn listpages_default_rows_expand_secondary_page_body_modules() {
                 .matches("The ListPages module does not work recursively.")
                 .count()
                 == 2
-            && preview.contains(r#"<div class="title">Permission error</div>"#)
-            && preview.contains(
-                "This tool is for use by the administrators of this site",
-            )
+            && preview.contains("[[module <em>PetitionAdmin</em>]] No such module")
+            && !preview.contains("This tool is for use by the administrators of this site")
             && preview.contains("No sites provided.")
             && preview.contains("[[module <em>FeaturedSite</em>]] No such module")
             && !preview.contains("thumbnails.wdfiles.com")
