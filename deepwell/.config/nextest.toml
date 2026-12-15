@@ -28,7 +28,7 @@ slow-timeout = { period = "120s", terminate-after = 1 }
 # Measured on the 2026-11-14 before-capture: 17.98s / 16.94s.
 
 [[profile.default.overrides]]
-filter = 'test(=view_permission_scaling_is_flat_in_row_count) & binary_id(=deepwell::listpages_permission_scaling)'
+filter = 'test(=listpages_permission_scaling::view_permission_scaling_is_flat_in_row_count) & binary_id(=deepwell::integration_b)'
 slow-timeout = { period = "180s", terminate-after = 1 }
 
 [[profile.default.overrides]]
@@ -48,7 +48,7 @@ filter = '(test(=foreign_source::namespaced_foreign_snapshots_resolve_the_fogwal
 slow-timeout = { period = "120s", terminate-after = 1 }
 
 [[profile.default.overrides]]
-filter = 'test(=older_rerender_does_not_overwrite_newer_blocks) & binary_id(=deepwell::text_block_rerender_race)'
+filter = 'test(=text_block_rerender_race::older_rerender_does_not_overwrite_newer_blocks) & binary_id(=deepwell::integration_c)'
 slow-timeout = { period = "180s", terminate-after = 1 }
 
 # Both fixtures measured alone on 2026-12-07 at 1.06 s
