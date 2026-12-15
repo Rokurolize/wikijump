@@ -52,6 +52,30 @@ struct Candidate {
     simple: bool,
 }
 
+fn prioritize(candidates: &mut [Candidate], priorities: &[i64]) {
+    if priorities.is_empty() {
+        return;
+    }
+    let ranks: BTreeMap<_, _> = priorities
+        .iter()
+        .copied()
+        .enumerate()
+        .rev()
+        .map(|(rank, id)| (id, rank))
+        .collect();
+    for candidate in candidates.iter_mut() {
+        if ranks.contains_key(&candidate.id.page_id) {
+            candidate.simple = false;
+        }
+    }
+    candidates.sort_by_key(|candidate| {
+        ranks
+            .get(&candidate.id.page_id)
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+}
+
 fn commit_groups(candidates: &[Candidate]) -> Vec<Vec<PageId>> {
     let mut groups = Vec::new();
     let mut simple = Vec::new();
@@ -116,6 +140,7 @@ pub struct RenderAheadSettings {
     pub concurrency: usize,
     pub not_before: Option<OffsetDateTime>,
     pub page_ids: Option<Vec<i64>>,
+    pub priority: Vec<i64>,
     pub dry_run: bool,
     pub trace: bool,
 }
@@ -185,7 +210,15 @@ impl RenderAheadSettings {
                 DEFAULT_CONCURRENCY,
             )?,
             not_before: parse_not_before(get("DEEPWELL_RENDER_AHEAD_NOT_BEFORE"))?,
-            page_ids: parse_page_ids(get("DEEPWELL_RENDER_AHEAD_PAGE_IDS"))?,
+            page_ids: parse_page_ids(
+                "DEEPWELL_RENDER_AHEAD_PAGE_IDS",
+                get("DEEPWELL_RENDER_AHEAD_PAGE_IDS"),
+            )?,
+            priority: parse_page_ids(
+                "DEEPWELL_RENDER_AHEAD_PRIORITY",
+                get("DEEPWELL_RENDER_AHEAD_PRIORITY"),
+            )?
+            .unwrap_or_default(),
             dry_run: parse_boolish(
                 "DEEPWELL_RENDER_AHEAD_DRY_RUN",
                 get("DEEPWELL_RENDER_AHEAD_DRY_RUN"),
@@ -227,6 +260,7 @@ impl RenderAheadService {
         let candidate_count = candidates.len();
 
         if !settings.dry_run {
+            prioritize(&mut candidates, &settings.priority);
             let trace_enabled = settings.trace;
             let texts = Arc::default();
             let groups =
@@ -682,19 +716,17 @@ fn parse_not_before(value: Option<String>) -> Result<Option<OffsetDateTime>> {
         .transpose()
 }
 
-fn parse_page_ids(value: Option<String>) -> Result<Option<Vec<i64>>> {
+fn parse_page_ids(name: &'static str, value: Option<String>) -> Result<Option<Vec<i64>>> {
     let Some(value) = value else {
         return Ok(None);
     };
     let ids = value
         .split(',')
-        .map(|id| {
-            parse_positive_i64("DEEPWELL_RENDER_AHEAD_PAGE_IDS", Some(id.to_owned()), 0)
-        })
+        .map(|id| parse_positive_i64(name, Some(id.to_owned()), 0))
         .collect::<Result<Vec<_>>>()?;
     if ids.is_empty() {
         return Err(Error::new(
-            "DEEPWELL_RENDER_AHEAD_PAGE_IDS must list at least one page ID",
+            format!("{name} must list at least one page ID"),
             ErrorType::ConfigSetup,
         )
         .into());
@@ -710,6 +742,31 @@ mod tests {
     fn settings(values: &[(&str, &str)]) -> Result<RenderAheadSettings> {
         let values: HashMap<_, _> = values.iter().copied().collect();
         RenderAheadSettings::from_getter(|name| values.get(name).map(|v| (*v).to_owned()))
+    }
+
+    #[test]
+    fn slow_pages_lead_without_changing_membership() {
+        let mut candidates: Vec<_> = (1..=5)
+            .map(|page_id| Candidate {
+                id: PageId {
+                    page_id,
+                    site_id: 1,
+                    category_id: 1,
+                },
+                simple: true,
+            })
+            .collect();
+        prioritize(&mut candidates, &[4, 99, 2, 4]);
+        let groups = commit_groups(&candidates);
+        assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 3]);
+        assert_eq!(
+            groups
+                .into_iter()
+                .flatten()
+                .map(|id| id.page_id)
+                .collect::<Vec<_>>(),
+            [4, 2, 1, 3, 5]
+        );
     }
 
     #[test]
@@ -746,6 +803,7 @@ mod tests {
                 concurrency: DEFAULT_CONCURRENCY,
                 not_before: None,
                 page_ids: None,
+                priority: vec![],
                 dry_run: true,
                 trace: false,
             },

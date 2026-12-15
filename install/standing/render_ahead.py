@@ -168,6 +168,29 @@ def run(*args: str, input_text: str | None = None) -> str:
     return result.stdout
 
 
+def read_priority(state_dir: Path) -> list[int]:
+    try:
+        values = json.loads((state_dir / "slow-pages").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(values, list):
+        return []
+    return [v for v in values[:MAX_REPORTED_FAILURES] if type(v) is int and 0 < v < 2**63]
+
+
+def save_priority(state_dir: Path, passes: list[dict[str, object]]) -> None:
+    costs: dict[int, int] = {}
+    for entry in passes:
+        for timing in entry["summary"].get("slowest_renders", []):
+            page = timing["page_id"]
+            costs[page] = max(costs.get(page, 0), timing["elapsed_ms"])
+    if costs:
+        ranked = sorted(costs, key=lambda page: (-costs[page], page))
+        with tempfile.NamedTemporaryFile("w", dir=state_dir, delete=False) as output:
+            json.dump(ranked[:MAX_REPORTED_FAILURES], output)
+        os.replace(output.name, state_dir / "slow-pages")
+
+
 def default_campaign_state_dir() -> Path:
     state_home = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
     return state_home / "wikijump" / "render-ahead-campaigns"
@@ -1330,6 +1353,8 @@ def main() -> int:
         settings = render_ahead_settings(
             1 if serial else args.concurrency, args.batch_size, cutoff, pages, dry_run
         )
+        if not dry_run and priority:
+            settings["DEEPWELL_RENDER_AHEAD_PRIORITY"] = ",".join(map(str, priority))
         pass_started = time.monotonic()
         summary = render_pass(
             image_id,
@@ -1360,6 +1385,7 @@ def main() -> int:
     digest_timings: list[dict[str, float]] = []
     try:
         with campaign_lock(args.campaign_state_dir):
+            priority = read_priority(args.campaign_state_dir)
             # The probe names the image's generator and the rows visible without
             # a run-local cutoff. It renders nothing, so it cannot make a failed
             # or interrupted campaign look converged.
@@ -1406,6 +1432,7 @@ def main() -> int:
             ]
             certificate_path = None
             if final["stale_without_valid_ahead"] == 0:
+                save_priority(args.campaign_state_dir, passes)
                 certificate_path = str(
                     write_campaign_certificate(
                         args.campaign_state_dir,

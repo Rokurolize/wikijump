@@ -19,6 +19,23 @@ RENDER_AHEAD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(RENDER_AHEAD)
 
 
+class RenderPriorityTest(unittest.TestCase):
+    def test_slow_pages_use_peak_cost_across_passes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertEqual(RENDER_AHEAD.read_priority(root), [])
+            (root / "slow-pages").write_text("partial")
+            self.assertEqual(RENDER_AHEAD.read_priority(root), [])
+            passes = [
+                {"summary": {"slowest_renders": [
+                    {"page_id": page, "elapsed_ms": cost} for page, cost in pairs
+                ]}}
+                for pairs in [[(2, 13), (7, 30)], [(7, 1), (5, 15)]]
+            ]
+            RENDER_AHEAD.save_priority(root, passes)
+            self.assertEqual(RENDER_AHEAD.read_priority(root), [7, 5, 2])
+
+
 class RenderAheadMigrationTest(unittest.TestCase):
     def test_the_shipped_migration_is_idempotent(self) -> None:
         migration = ROOT / "deepwell" / "migrations" / Path(RENDER_AHEAD.MIGRATION_PATH).name

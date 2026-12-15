@@ -40,6 +40,7 @@ pub use self::select::{SelectedFields, SelectedPage, SelectedPages};
 pub(crate) use self::service::{PageQueryScoreFilterCache, PageQueryScoreFilterSession};
 pub use self::service::{PageQueryService, merge_cross_site_found_pages};
 pub(crate) use self::structs::MAX_PAGE_QUERY_SCORE_SELECTORS;
+pub(crate) use self::structs::PageQueryResultEnvelope;
 pub(crate) use self::structs::wikidot_author_name_sql;
 pub use self::structs::{
     AuthorSelector, CategoriesSelector, ComparisonOperation, DataFormSelector,

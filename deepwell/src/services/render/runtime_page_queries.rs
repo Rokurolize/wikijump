@@ -365,24 +365,51 @@ async fn find_viewable_render_page_rows_uncached(
         };
         query.pagination.limit = Some(batch_limit);
 
-        let found = if ignore_order {
-            Box::pin(
-                PageQueryService::find_with_metadata_unordered_cached_for_render(
+        let listings = ctx.render_ahead_cache().map(|cache| &cache.listings);
+        let key = listings.and_then(|_| {
+            cascade_page_query_cache_key(
+                viewer_user_id,
+                &query,
+                target_count,
+                batch_floor,
+                retain_score_filter_session,
+                ignore_order,
+            )
+        });
+        let cached = listings
+            .zip(key.as_ref())
+            .and_then(|(listings, key)| listings.lock().ok()?.get(key).cloned());
+        let found = if let Some(cached) = cached {
+            (*cached).clone()
+        } else {
+            let result = if ignore_order {
+                Box::pin(
+                    PageQueryService::find_with_metadata_unordered_cached_for_render(
+                        ctx,
+                        query,
+                        score_filter_cache.as_deref_mut(),
+                        retain_score_filter_session.then_some(&mut score_filter_session),
+                    ),
+                )
+                .await?
+            } else {
+                Box::pin(PageQueryService::find_with_metadata_cached_for_render(
                     ctx,
                     query,
                     score_filter_cache.as_deref_mut(),
                     retain_score_filter_session.then_some(&mut score_filter_session),
-                ),
-            )
-            .await?
-        } else {
-            Box::pin(PageQueryService::find_with_metadata_cached_for_render(
-                ctx,
-                query,
-                score_filter_cache.as_deref_mut(),
-                retain_score_filter_session.then_some(&mut score_filter_session),
-            ))
-            .await?
+                ))
+                .await?
+            };
+            if let Some((listings, key)) = listings.zip(key)
+                && key.len() <= 8192
+                && result.pages.total() <= 250
+                && let Ok(mut entries) = listings.lock()
+                && entries.len() < 64
+            {
+                entries.insert(key, std::sync::Arc::new(result.clone()));
+            }
+            result
         };
         let cap_exceeded = found.metadata.cap_exceeded;
         merge_render_page_query_metadata(&mut metadata, found.metadata);
@@ -832,6 +859,25 @@ mod tests {
             cascade_page_query_cache_key(None, &query, 1, 0, true, true),
             "ordered and unordered executions must not share rows",
         );
+    }
+
+    #[test]
+    fn render_ahead_queries_separate_sites_projections_and_offsets() {
+        let query = cascade_test_query(111, PageParentSelector::All);
+        let key = |q: &PageQuery<'_>| {
+            cascade_page_query_cache_key(None, q, 250, 250, true, false)
+        };
+        let base = key(&query);
+        assert!(base.is_some());
+        let mut variant = query.clone();
+        variant.queried_site_id = Some(27);
+        assert_ne!(base, key(&variant));
+        variant = query.clone();
+        variant.offset = 250;
+        assert_ne!(base, key(&variant));
+        variant = query.clone();
+        variant.fields.tags = !query.fields.tags;
+        assert_ne!(base, key(&variant));
     }
 
     #[test]
