@@ -150,6 +150,9 @@ export const DEEPWELL_DEPENDENCY_INPUTS = Object.freeze([
   "deepwell/shell/Cargo.toml",
   "deepwell/shell/build.rs",
   "deepwell/relation-impl-derive/Cargo.toml",
+  "deepwell/deepwell-models/Cargo.toml",
+  "deepwell/deepwell-render/Cargo.toml",
+  "deepwell/ftml-wasm/Cargo.toml",
   "install/prod/deepwell/Dockerfile",
 ]);
 

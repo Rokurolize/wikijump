@@ -11,6 +11,7 @@ import {
   APPLICATION_IMAGE_ROLES,
   CANDIDATE_IMAGE_REPOSITORY,
   PROMOTION_IMAGE_ROLES,
+  DEEPWELL_DEPENDENCY_INPUTS,
   DEEPWELL_EMBEDDED_MISC_FILES,
   DEEPWELL_EMBEDDED_SEEDER_FILES,
   buildPromotionCandidateImages,
@@ -507,6 +508,26 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   const finalCargoCleanIndex = dockerfile.indexOf("cargo clean --profile", sourceIndex);
   const finalCargoBuildIndex = dockerfile.indexOf("cargo build --profile", sourceIndex);
   assert.ok(finalCargoCleanIndex !== -1 && finalCargoCleanIndex < finalCargoBuildIndex);
+});
+
+test("the dependency stage includes every Cargo workspace manifest and library target", async () => {
+  const root = path.join(repositoryRoot, "deepwell");
+  const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
+  const stage = deepwellDependencyStageSource(dockerfile);
+  const metadata = spawnSync("python3", [
+    "-c",
+    'import json, tomllib; print(json.dumps(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["members"]))',
+  ], {cwd: root, encoding: "utf8"});
+  assert.equal(metadata.status, 0, metadata.stderr);
+  for (const member of JSON.parse(metadata.stdout)) {
+    const manifest = path.posix.join("deepwell", member, "Cargo.toml");
+    assert.ok(DEEPWELL_DEPENDENCY_INPUTS.includes(manifest), manifest);
+    assert.ok(stage.includes(`COPY ./${manifest} `), manifest);
+    const source = path.posix.join(member, "src/lib.rs");
+    if (await fs.stat(path.join(root, source), {throwIfNoEntry: false})) {
+      assert.ok(stage.includes(source), source);
+    }
+  }
 });
 
 test("deepwell leaf artifact resolves its binary input identity through the builder binding", async (t) => {

@@ -34,17 +34,20 @@ COPY --from=wikijump-sccache /sccache /usr/local/bin/sccache
 ARG CARGO_PROFILE=release
 ARG CARGO_BUILD_JOBS=
 WORKDIR /src/deepwell
-RUN mkdir -p src shell/src relation-impl-derive/src migrations
+RUN mkdir -p src shell/src relation-impl-derive/src deepwell-models/src deepwell-render/src ftml-wasm/src migrations
 COPY ./deepwell/Cargo.toml ./deepwell/Cargo.lock ./
 COPY ./deepwell/shell/Cargo.toml ./deepwell/shell/build.rs ./shell/
 COPY ./deepwell/relation-impl-derive/Cargo.toml ./relation-impl-derive/Cargo.toml
+COPY ./deepwell/deepwell-models/Cargo.toml ./deepwell-models/Cargo.toml
+COPY ./deepwell/deepwell-render/Cargo.toml ./deepwell-render/Cargo.toml
+COPY ./deepwell/ftml-wasm/Cargo.toml ./ftml-wasm/Cargo.toml
 ARG SCCACHE_BRIDGE_PORT=
 RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
     --mount=type=cache,target=/home/roku/.cargo/git,sharing=locked \
     printf '\n' > src/lib.rs; \
     printf '\n' > shell/src/lib.rs; \
     printf 'fn main() {}\n' > shell/src/main.rs; \
-    printf '\n' > relation-impl-derive/src/lib.rs; \
+    touch relation-impl-derive/src/lib.rs deepwell-models/src/lib.rs deepwell-render/src/lib.rs ftml-wasm/src/lib.rs; \
     proxy_pid=""; \
     if [ -n "${SCCACHE_BRIDGE_PORT}" ]; then \
         gateway="$(ip route | awk '$1 == "default" {print $3; exit}')"; \
@@ -89,7 +92,7 @@ RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
             install -D /prebuilt-artifact/deepwell /out/deepwell || status="$?"; \
         fi; \
     else \
-        (CARGO_HOME=/home/roku/.cargo cargo clean --profile "${CARGO_PROFILE}" --package deepwell --package deepwell-core --package deepwell-relation-impl-derive \
+        (CARGO_HOME=/home/roku/.cargo cargo clean --profile "${CARGO_PROFILE}" --package deepwell --package deepwell-core --package deepwell-relation-impl-derive --package deepwell-render --package deepwell-models \
         && CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-12-09-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --package deepwell --bin deepwell --features mailjet \
         && install -D "target/${CARGO_PROFILE}/deepwell" /out/deepwell) || status="$?"; \
     fi; \
