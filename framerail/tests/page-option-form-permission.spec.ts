@@ -315,6 +315,64 @@ test.describe("authorized existing-page Move and Delete options", () => {
     expect(permissionRequests).toHaveLength(0)
   })
 
+  test("co-authors see pending approvals and can withdraw before final deletion", async ({
+    page
+  }) => {
+    await openOptionsMenu(page, false, [], AUTHENTICATED_HEADERS)
+    let approved = false
+    let otherApproved = false
+    const status = () =>
+      successBody({
+        res: {
+          can_delete: approved && otherApproved,
+          staff_override: false,
+          consensus: {
+            author_count: 2,
+            approval_count: Number(approved) + Number(otherApproved),
+            approved
+          }
+        }
+      })
+    await page.route(
+      (url) => url.search === "?/deletePermission",
+      (route) => route.fulfill({ contentType: "application/json", body: status() })
+    )
+    const decisions: string[] = []
+    await page.route(
+      (url) => url.search === "?/deletionDecision",
+      (route) => {
+        const body = route.request().postDataJSON()
+        expect(body).toEqual({
+          siteId: 6000005,
+          pageId: 3000340,
+          lastRevisionId: 9000340,
+          decision: expect.any(String)
+        })
+        decisions.push(body.decision)
+        approved = body.decision === "approve"
+        if (body.decision === "reject") otherApproved = false
+        return route.fulfill({ contentType: "application/json", body: status() })
+      }
+    )
+    await page.locator("#delete-button").click()
+    const form = page.locator("#page-delete")
+    const confirm = form.locator('[type="submit"]')
+    const action = (name: string) =>
+      form.getByRole("button", { name: `wiki-page-delete.${name}`, exact: true })
+    await expect(confirm).toBeDisabled()
+    await action("request").click()
+    await expect(form).toContainText("1 / 2")
+    await expect(confirm).toBeDisabled()
+    otherApproved = true
+    await action("refresh").click()
+    await expect(confirm).toBeEnabled()
+    await action("withdraw").click()
+    await expect(confirm).toBeDisabled()
+    await action("reject").click()
+    await expect(form).toContainText("0 / 2")
+    expect(decisions).toEqual(["approve", "withdraw", "reject"])
+  })
+
   test("Delete opens the delete form without a permission dialog", async ({ page }) => {
     const permissionRequests: Route[] = []
     const deleteRequests: Route[] = []

@@ -132,6 +132,17 @@ wiki-page-meta-tag-content = Treść metatagu
 
 wiki-page-delete = Usuń stronę
   .toast = Strona została usunięta.
+  .consensus = Usunięcie tej wersji wymaga zgody wszystkich współautorów. Edycja strony lub zmiana informacji o autorstwie unieważnia zgody.
+  .approvals = Liczba zgód
+  .request = Złóż wniosek o usunięcie i wyraź zgodę
+  .approve = Wyraź zgodę na usunięcie
+  .withdraw = Wycofaj moją zgodę
+  .reject = Odrzuć wniosek i anuluj go
+  .ready = Wszyscy współautorzy wyrazili zgodę. Potwierdź, aby usunąć stronę.
+  .override = Twoje uprawnienia pozwalają usunąć tę stronę bez zgody współautorów.
+  .refresh = Odśwież stan zgód
+  .failed = Nie udało się zaktualizować stanu zgód. Odśwież stronę i spróbuj ponownie.
+  .message = Wiadomość do autorów
 
 wiki-page-restore = Przywróć stronę
   .select = Wybierz stronę do przywrócenia

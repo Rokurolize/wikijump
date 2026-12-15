@@ -18,12 +18,14 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod deletion;
 mod fragments;
 mod operations_check;
 mod policy;
 mod service;
 mod structs;
 
+pub use self::deletion::{DeletionConsensus, DeletionDecision};
 pub use self::fragments::{
     collect_active_fragment_children, fragment_cascade_delete_comment, is_fragment_slug,
     resolve_fragment_cascade,

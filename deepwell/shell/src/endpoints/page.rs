@@ -42,16 +42,17 @@ use crate::services::forum_thread::ForumThreadService;
 use crate::services::legacy_action::{LegacyActionService, SetLegacyActionTags};
 use crate::services::membership::MembershipBrowserAction;
 use crate::services::page::{
-    CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageOutput,
-    GetDeletedPageOutput, GetPageAnyDetails, GetPageBotAccess, GetPageBotAccessOutput,
-    GetPageLengthExtension, GetPageLicense, GetPageLicenseOutput, GetPageMilestones,
-    GetPageMilestonesOutput, GetPageOutput, GetPageReference, GetPageReferenceDetails,
-    GetPageScoreOutput, GetPageSlug, ListUserPageHistory, MovePage, MovePageOutput,
-    PageCreatePermissionOutput, PageDeletePermissionOutput, PageEditPermissionOutput,
-    PageLengthExtensionOutput, PageLifecycleIdentity, PageMovePermissionOutput,
-    RestorePage, RestorePageOutput, RollbackPage, SetPageBotAccess, SetPageLayout,
-    SetPageLengthExtension, SetPageLicense, SetPageRatingDisabled, SetPageRestrictions,
-    SetPageTheme, SetPageVisibilityPolicy, UndoPage, UserPageHistoryOutput,
+    CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, DeletionDecision,
+    EditPage, EditPageOutput, GetDeletedPageOutput, GetPageAnyDetails, GetPageBotAccess,
+    GetPageBotAccessOutput, GetPageLengthExtension, GetPageLicense, GetPageLicenseOutput,
+    GetPageMilestones, GetPageMilestonesOutput, GetPageOutput, GetPageReference,
+    GetPageReferenceDetails, GetPageScoreOutput, GetPageSlug, ListUserPageHistory,
+    MovePage, MovePageOutput, PageCreatePermissionOutput, PageDeletePermissionOutput,
+    PageEditPermissionOutput, PageLengthExtensionOutput, PageLifecycleIdentity,
+    PageMovePermissionOutput, RestorePage, RestorePageOutput, RollbackPage,
+    SetPageBotAccess, SetPageLayout, SetPageLengthExtension, SetPageLicense,
+    SetPageRatingDisabled, SetPageRestrictions, SetPageTheme, SetPageVisibilityPolicy,
+    UndoPage, UserPageHistoryOutput,
 };
 use crate::services::page_draft::{
     ConvertDraftToPullRequest, DiscardPageDraft, ListUserPageDrafts, PageDraftContent,
@@ -1895,6 +1896,48 @@ pub async fn wikidot_legacy_set_tags(
     .or_raise(|| Error::new("failed to apply set-tags action", ErrorType::Page))
 }
 
+pub async fn page_deletion_decide(
+    ctx: &ServiceContext<'_>,
+    params: Params<'static>,
+) -> Result<PageDeletePermissionOutput> {
+    #[derive(Deserialize, Debug)]
+    #[serde(deny_unknown_fields)]
+    struct Decision {
+        page_id: i64,
+        last_revision_id: i64,
+        decision: DeletionDecision,
+    }
+    let input: Decision = parse!(params, Page);
+    let actor =
+        MutationAuthorization::require_authenticated(ctx, "decide on page deletion")?;
+    let request = ctx.request();
+    let site_id = request.site_id()?;
+    let page = PageService::get(ctx, site_id, request.page_reference()?.clone()).await?;
+    if page.page_id != input.page_id {
+        bail!(Error::new(
+            "deletion request targets a different page",
+            ErrorType::PermissionDenied
+        ));
+    }
+    ensure_page_action_permission(
+        ctx,
+        site_id,
+        page.page_id.into(),
+        actor,
+        Action::Delete,
+        "delete",
+    )
+    .await?;
+    PageService::decide_deletion(
+        ctx,
+        &page,
+        actor,
+        input.last_revision_id,
+        input.decision,
+    )
+    .await
+}
+
 pub async fn page_delete(
     ctx: &ServiceContext<'_>,
     params: Params<'static>,
@@ -1908,7 +1951,7 @@ pub async fn page_delete(
     }
 
     let DeletePageRequest {
-        inner: input,
+        inner: mut input,
         delete_fragments,
     } = parse!(params, Page);
     info!(
@@ -1920,6 +1963,9 @@ pub async fn page_delete(
         .or_raise(|| {
             Error::new("failed to authenticate page delete actor", ErrorType::Page)
         })?;
+    let page = PageService::get(ctx, input.site_id, input.page).await?;
+    PageService::lock_active_page(ctx, page.page_id).await?;
+    input.page = Reference::Id(page.page_id);
     ensure_page_action_permission(
         ctx,
         input.site_id,

@@ -46,6 +46,7 @@ pub use super::page_category::Entity as PageCategory;
 pub use super::page_connection::Entity as PageConnection;
 pub use super::page_connection_missing::Entity as PageConnectionMissing;
 pub use super::page_content_gate::Entity as PageContentGate;
+pub use super::page_deletion_approval::Entity as PageDeletionApproval;
 pub use super::page_draft::Entity as PageDraft;
 pub use super::page_edit_denied_attempt::Entity as PageEditDeniedAttempt;
 pub use super::page_file_missing::Entity as PageFileMissing;

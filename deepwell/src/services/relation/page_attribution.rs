@@ -41,6 +41,12 @@ pub enum PageAttributionKind {
     Maintainer,
 }
 
+impl PageAttributionKind {
+    pub fn is_current_author(self) -> bool {
+        matches!(self, Self::Author | Self::Rewrite)
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PageAttributionMetadata {
     pub attribution_type: PageAttributionKind,
@@ -100,7 +106,7 @@ pub struct GetPageAttributions<'a> {
 }
 
 impl RelationService {
-    pub async fn create_page_attribution(
+    async fn create_page_attribution(
         ctx: &ServiceContext<'_>,
         CreatePageAttribution {
             page_id,
@@ -264,6 +270,9 @@ impl RelationService {
             )
         };
 
+        PageService::reset_deletion_approvals_for_attribution_change(ctx, page.page_id)
+            .await?;
+
         let delete_model = relation::ActiveModel {
             deleted_by: Set(Some(updated_by)),
             deleted_at: Set(Some(now())),
@@ -328,6 +337,9 @@ impl RelationService {
                 ErrorType::PageAttributionRelation,
             )
         };
+
+        PageService::reset_deletion_approvals_for_attribution_change(ctx, page.page_id)
+            .await?;
 
         let delete_model = relation::ActiveModel {
             deleted_by: Set(Some(removed_by)),

@@ -62,7 +62,6 @@ use crate::services::page_revision::{
     CreateTombstonePageRevision, GetPageRevision, RerenderType,
 };
 use crate::services::permission::{PermissionService, PermissionTarget};
-use crate::services::relation::GetPageAttributions;
 use crate::services::render::{ContentLintDiagnostic, lint_wikitext};
 use crate::services::vandalism::{ScorePageEdit, VandalismScoringService};
 use crate::services::view::{
@@ -72,8 +71,8 @@ use crate::services::view::{
 use crate::services::{
     CategoryService, ContentRuleService, FilterService, MessageService,
     PageEditLockService, PageHoldService, PageLockService, PageMoveHistoryService,
-    PageRevisionService, ParentService, RelationService, ServiceContext, SiteService,
-    SlugRuleService, TextBlockService, TextService,
+    PageRevisionService, ParentService, ServiceContext, SiteService, SlugRuleService,
+    TextBlockService, TextService,
 };
 use crate::types::Maybe;
 use crate::types::{
@@ -2020,34 +2019,48 @@ WHERE page.site_id = $1
             .or_raise(make_error)?;
 
         check_last_revision(Some(&last_revision), latest_revision_id, last_revision_id)
-            .or_raise(make_error)
             .or_raise(make_error)?;
 
-        let locked_page = Self::get_direct_optional_for_update(ctx, page_id, false)
-            .await
-            .or_raise(make_error)?;
+        let locked_page = Self::lock_active_page(ctx, page_id).await?;
+        check_last_revision(None, locked_page.latest_revision_id, last_revision_id)?;
+        PageHoldService::require_not_held(ctx, page_id).await?;
+        PageLockService::require_write_allowed_for_page(ctx, &locked_page, user_id)
+            .await?;
+        let attributions = Self::deletion_attributions(ctx, &locked_page).await?;
+        Self::require_deletion_consensus(ctx, &locked_page, user_id, &attributions)
+            .await?;
 
-        if locked_page.is_none() {
-            bail!(Error::new(
-                format!("page ID {} was already deleted", page_id),
-                ErrorType::Page,
-            ));
+        let mut fragment_ids = Vec::with_capacity(fragment_children.len());
+        for fragment in fragment_children {
+            let fragment_id = fragment.page_id;
+            let locked_fragment =
+                Self::get_direct_optional_for_update(ctx, fragment_id, false)
+                    .await
+                    .or_raise(make_error)?;
+            let Some(locked_fragment) = locked_fragment else {
+                continue;
+            };
+
+            PageHoldService::require_not_held(ctx, fragment_id).await?;
+            PageLockService::require_write_allowed_for_page(
+                ctx,
+                &locked_fragment,
+                user_id,
+            )
+            .await?;
+
+            let fragment_attributions =
+                Self::deletion_attributions(ctx, &locked_fragment).await?;
+            Self::require_deletion_consensus(
+                ctx,
+                &locked_fragment,
+                user_id,
+                &fragment_attributions,
+            )
+            .await?;
+            fragment_ids.push(fragment_id);
         }
 
-        PageHoldService::require_not_held(ctx, page_id).await?;
-
-        PageLockService::require_write_allowed_for_page(
-            ctx,
-            locked_page
-                .as_ref()
-                .expect("locked page presence was checked"),
-            user_id,
-        )
-        .await?;
-
-        let site = SiteService::get(ctx, Reference::Id(site_id))
-            .await
-            .or_raise(make_error)?;
         let creator_user_id = PageRevision::find()
             .filter(page_revision::Column::PageId.eq(page_id))
             .order_by_asc(page_revision::Column::RevisionNumber)
@@ -2055,18 +2068,10 @@ WHERE page.site_id = $1
             .await
             .or_raise(make_error)?
             .map(|rev| rev.user_id);
-        let attribution_user_ids = RelationService::get_page_attributions(
-            ctx,
-            GetPageAttributions {
-                site_id,
-                page: Reference::Id(page_id),
-            },
-        )
-        .await
-        .or_raise(make_error)?
-        .into_iter()
-        .map(|attribution| attribution.user_id)
-        .collect::<Vec<_>>();
+        let attribution_user_ids = attributions
+            .into_iter()
+            .map(|entry| entry.user_id)
+            .collect::<Vec<_>>();
         let message_recipients =
             deletion_message_recipients(creator_user_id, &attribution_user_ids, user_id);
         let validated_deletion_message = validate_deletion_message(
@@ -2106,6 +2111,7 @@ WHERE page.site_id = $1
         let page = model.update(txn).await.or_raise(make_error)?;
         assert_latest_revision(&page);
 
+        Self::clear_deletion_approvals(ctx, page_id).await?;
         PageEditLockService::delete_all_for_page(ctx, page_id)
             .await
             .or_raise(make_error)?;
@@ -2184,27 +2190,10 @@ WHERE page.site_id = $1
             delete_output.deletion_message_sent = true;
         }
 
-        let mut deleted_fragment_page_ids = Vec::with_capacity(fragment_children.len());
+        let mut deleted_fragment_page_ids = Vec::with_capacity(fragment_ids.len());
         let fragment_comment =
             fragment_cascade_delete_comment(&page.slug, &parent_comment_for_fragments);
-        for fragment in fragment_children {
-            let fragment_id = fragment.page_id;
-            let locked_fragment =
-                Self::get_direct_optional_for_update(ctx, fragment_id, false)
-                    .await
-                    .or_raise(make_error)?;
-            let Some(locked_fragment) = locked_fragment else {
-                continue;
-            };
-
-            PageHoldService::require_not_held(ctx, fragment_id).await?;
-            PageLockService::require_write_allowed_for_page(
-                ctx,
-                &locked_fragment,
-                user_id,
-            )
-            .await?;
-
+        for fragment_id in fragment_ids {
             let fragment_last_revision =
                 PageRevisionService::get_latest(ctx, site_id, fragment_id)
                     .await
@@ -2232,6 +2221,7 @@ WHERE page.site_id = $1
                 fragment_model.update(txn).await.or_raise(make_error)?;
             assert_latest_revision(&deleted_fragment);
 
+            Self::clear_deletion_approvals(ctx, fragment_id).await?;
             PageEditLockService::delete_all_for_page(ctx, fragment_id)
                 .await
                 .or_raise(make_error)?;
@@ -4363,7 +4353,7 @@ struct LeaseSaveDecision {
     release_row_id: Option<i64>,
 }
 
-fn check_last_revision(
+pub(super) fn check_last_revision(
     last_revision_model: Option<&PageRevisionModel>,
     page_latest_revision_id: Option<i64>,
     arg_last_revision_id: i64,

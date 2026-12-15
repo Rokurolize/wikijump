@@ -1,6 +1,7 @@
 <script lang="ts">
   import "./responsive-tables.css"
 
+  import { deletionControls, type PageDeletePermission } from "$lib/page-deletion"
   import { page } from "$app/state"
   import { goto } from "$app/navigation"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
@@ -104,6 +105,7 @@
   let showRevision = $state<boolean>(false)
   let revision = $state<Optional<PageRevisionModelFiltered>>(undefined)
   let revisionContext = $state<string | null>(null)
+  let deletePermission = $state<PageDeletePermission>()
   let pagePaneState = $state<PagePane>(PagePane.None)
   let wikidotFilesListReady = $state(false)
   let wikidotFilesPrefetched = $state<PageFile[] | null>(null)
@@ -262,6 +264,10 @@
         data: result.data
       }
       return false
+    }
+    if (kind === "delete" && result.type === "success" && result.data?.res) {
+      deletePermission = result.data.res as unknown as PageDeletePermission
+      if (deletionControls(deletePermission).canOpen) return true
     }
     const grantKey = grantKeys[kind]
     if (result.type === "success" && result.data?.res && !result.data.res[grantKey]) {
@@ -1228,6 +1234,7 @@
 
       {#if pagePaneState !== PagePane.File || wikidotFilesListReady}
         <PagePaneContent
+          {deletePermission}
           {props}
           {setRevision}
           {setShowRevision}
@@ -1332,6 +1339,7 @@
   {/if}
 
   <PagePaneContent
+    {deletePermission}
     {props}
     {setRevision}
     {setShowRevision}

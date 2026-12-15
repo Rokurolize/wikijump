@@ -1,4 +1,10 @@
 <script lang="ts">
+  import { deserialize } from "$app/forms"
+  import {
+    deletionControls,
+    type DeletionDecision,
+    type PageDeletePermission
+  } from "$lib/page-deletion"
   import { goto, refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
@@ -9,10 +15,57 @@
 
   import type { PageProps } from "./$types"
 
-  let { pagePaneState = $bindable(), data }: PageProps & { pagePaneState: PagePane } =
-    $props()
+  let {
+    pagePaneState = $bindable(),
+    data,
+    permission
+  }: PageProps & { pagePaneState: PagePane; permission: PageDeletePermission } = $props()
 
   const pageLayoutContext = getPageLayoutContext()
+
+  let status = $state(untrack(() => permission))
+  let controls = $derived(deletionControls(status))
+  let busy = $state(false)
+  let failed = $state(false)
+  let deletionMessage = $state("")
+
+  async function decide(decision?: DeletionDecision) {
+    if (busy) return
+    busy = true
+    failed = false
+    try {
+      const response = await fetch(
+        decision ? "?/deletionDecision" : "?/deletePermission",
+        {
+          method: "POST",
+          body: decision
+            ? JSON.stringify({
+                siteId: data.site.site_id,
+                pageId: data.page?.page_id,
+                lastRevisionId: data.page_revision?.revision_id,
+                decision
+              })
+            : ""
+        }
+      )
+      const result = deserialize<{ res: PageDeletePermission }, { message: string }>(
+        await response.text()
+      )
+      if (
+        result.type === "success" &&
+        result.data?.res &&
+        deletionControls(result.data.res).canOpen
+      ) {
+        status = result.data.res
+      } else {
+        failed = true
+      }
+    } catch {
+      failed = true
+    } finally {
+      busy = false
+    }
+  }
 
   const { form, enhance } = superForm(
     untrack(() => data.forms.pageDeleteForm),
@@ -21,6 +74,7 @@
       onSubmit: async ({ jsonData }) => {
         const submitForm = {
           ...$form,
+          ...($form.option === DeleteOptions.Delete && { deletionMessage }),
           siteId: data.site.site_id,
           pageId: data.page?.page_id,
           lastRevisionId: data.page_revision?.revision_id
@@ -54,6 +108,9 @@
   $form.option = DeleteOptions.Move
   if ($form.option === DeleteOptions.Move) {
     $form.newSlug = `deleted:${untrack(() => data.page?.slug)}`
+  }
+  if (untrack(() => permission.consensus || permission.staff_override)) {
+    $form.option = DeleteOptions.Delete
   }
 </script>
 
@@ -93,6 +150,55 @@
     </label>
   </div>
 
+  {#if $form.option === DeleteOptions.Delete}
+    {#if controls.override}
+      <p>{data.internationalization?.["wiki-page-delete.override"]}</p>
+    {/if}
+    {#if status.consensus}
+      <div aria-live="polite">
+        <p>{data.internationalization?.["wiki-page-delete.consensus"]}</p>
+        <p>
+          {data.internationalization?.["wiki-page-delete.approvals"]}
+          {status.consensus.approval_count} / {status.consensus.author_count}
+        </p>
+        {#if controls.canDelete && !controls.override}
+          <p>{data.internationalization?.["wiki-page-delete.ready"]}</p>
+        {/if}
+        {#if failed}
+          <p role="alert">{data.internationalization?.["wiki-page-delete.failed"]}</p>
+        {/if}
+      </div>
+      <div class="buttons">
+        {#if controls.action === "withdraw"}
+          <button type="button" disabled={busy} onclick={() => decide("withdraw")}>
+            {data.internationalization?.["wiki-page-delete.withdraw"]}
+          </button>
+        {:else}
+          <button type="button" disabled={busy} onclick={() => decide("approve")}>
+            {controls.action === "request"
+              ? data.internationalization?.["wiki-page-delete.request"]
+              : data.internationalization?.["wiki-page-delete.approve"]}
+          </button>
+        {/if}
+        {#if controls.canReject}
+          <button type="button" disabled={busy} onclick={() => decide("reject")}>
+            {data.internationalization?.["wiki-page-delete.reject"]}
+          </button>
+        {/if}
+        <button type="button" disabled={busy} onclick={() => decide()}>
+          {data.internationalization?.["wiki-page-delete.refresh"]}
+        </button>
+      </div>
+    {/if}
+    {#if controls.canDelete}
+      <label for="deletion-message">
+        {data.internationalization?.["wiki-page-delete.message"]}
+      </label>
+      <textarea id="deletion-message" name="deletionMessage" bind:value={deletionMessage}
+      ></textarea>
+    {/if}
+  {/if}
+
   {#if pageLayoutContext.current === Layout.WIKIDOT}
     {#if $form.option === DeleteOptions.Move}
       <input
@@ -118,6 +224,8 @@
       <input
         class="btn btn-primary"
         type="submit"
+        disabled={busy ||
+          ($form.option === DeleteOptions.Delete && (!controls.canDelete || failed))}
         value={data.internationalization?.confirm}
       />
     </div>
@@ -147,6 +255,8 @@
       <button
         class="action-button page-delete-button button-confirm clickable"
         type="submit"
+        disabled={busy ||
+          ($form.option === DeleteOptions.Delete && (!controls.canDelete || failed))}
       >
         {data.internationalization?.confirm}
       </button>

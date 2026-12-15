@@ -1,3 +1,5 @@
+import type { DeletionDecision, PageDeletePermission } from "$lib/page-deletion"
+import { DEEPWELL_PERMISSION_DENIED } from "./public-error"
 import defaults from "$lib/defaults"
 
 import { client } from "$lib/server/deepwell"
@@ -39,6 +41,7 @@ export interface PageDeleteInput {
   slug: string
   lastRevisionId: number
   revisionComments: Optional<string>
+  deletionMessage?: string
 }
 export async function pageDelete(
   input: PageDeleteInput,
@@ -46,6 +49,16 @@ export async function pageDelete(
 ): Promise<PageDelete> {
   const { siteId, pageId, userId, userIpAddr, slug, lastRevisionId, revisionComments } =
     input
+  const permission = await pageDeletePermission({
+    ...requestContext,
+    siteId,
+    page: pageId ?? slug
+  })
+  if (!permission.can_delete) {
+    throw Object.assign(new Error("Page deletion is not authorized."), {
+      code: DEEPWELL_PERMISSION_DENIED
+    })
+  }
   return client.request(
     "page_delete",
     {
@@ -54,7 +67,8 @@ export async function pageDelete(
       user_id: userId,
       ip_address: userIpAddr,
       last_revision_id: lastRevisionId,
-      revision_comments: revisionComments
+      revision_comments: revisionComments ?? "",
+      ...(input.deletionMessage && { deletion_message: input.deletionMessage })
     },
     requestContext
   )
@@ -608,8 +622,25 @@ export async function pageMovePermission(
 
 export async function pageDeletePermission(
   requestContext: RequestContext = {}
-): Promise<{ can_delete: boolean }> {
+): Promise<PageDeletePermission> {
   return client.request("page_delete_permission", {}, requestContext)
+}
+
+export async function pageDeletionDecide(
+  pageId: number,
+  lastRevisionId: number,
+  decision: DeletionDecision,
+  requestContext: RequestContext
+): Promise<PageDeletePermission> {
+  return client.request(
+    "page_deletion_decide",
+    {
+      page_id: pageId,
+      last_revision_id: lastRevisionId,
+      decision
+    },
+    requestContext
+  )
 }
 
 export async function wikidotLegacySetTags(

@@ -453,7 +453,27 @@ pub async fn page_delete_permission(
             Error::new("failed to check page delete permission", ErrorType::Page)
         })?;
 
-    Ok(PageDeletePermissionOutput { can_delete })
+    let request = ctx.request();
+    if can_delete && let Some(user_id) = request.user_id {
+        let page =
+            PageService::get(ctx, request.site_id()?, request.page_reference()?.clone())
+                .await?;
+        if PermissionService::check_user_can_act_on_page(
+            ctx,
+            Some(user_id),
+            &page,
+            Action::Delete,
+        )
+        .await?
+        {
+            return PageService::deletion_permission(ctx, &page, user_id).await;
+        }
+    }
+    Ok(PageDeletePermissionOutput {
+        can_delete: false,
+        consensus: None,
+        staff_override: false,
+    })
 }
 
 #[cfg(test)]
