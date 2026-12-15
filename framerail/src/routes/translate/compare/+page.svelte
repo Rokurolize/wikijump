@@ -1,12 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte"
   import {
+    buildComparePageHash,
     buildComparePageSearch,
     buildMirrorPaneUrl,
     COMPARE_ZOOM_OPTIONS,
     OFFICIAL_COMPARE_SITES,
+    parseParallelCompareParams,
+    sanitizeFragment,
+    sanitizeOffset,
     sanitizePageSlug,
     sanitizeSiteUnix,
+    type CompareNavigationTarget,
     type CompareZoom,
     type ParallelCompareParams
   } from "$lib/translate-compare"
@@ -25,6 +30,7 @@
   let targetSite = data.params.targetSite
   let targetSlug = data.params.targetSlug
   let offset: number | null = data.params.offset
+  let fragment: string | null = data.params.fragment
   let layout: ParallelCompareParams["layout"] = data.params.layout
   let focus: boolean = data.params.focus
   let zoom: CompareZoom = data.params.zoom
@@ -34,6 +40,8 @@
   let draftSourceSlug = sourceSlug
   let draftTargetSite = targetSite
   let draftTargetSlug = targetSlug
+  let offsetDraft = offset === null ? "" : String(offset)
+  let fragmentDraft = fragment ?? ""
 
   let syncScroll = true
   let reloadTick = 0
@@ -44,33 +52,34 @@
   let targetTitle = ""
   let sourceReady = false
   let targetReady = false
+  let paneUrlFocus = data.params.focus
+  let paneUrlZoom = data.params.zoom
+  let historyIndex = 0
+  let historyMaxIndex = 0
+  let canGoBack = false
+  let canGoForward = false
 
   let gridEl: HTMLElement | null = null
   let sourceFrame: HTMLIFrameElement | null = null
   let targetFrame: HTMLIFrameElement | null = null
 
-  $: activeParams = {
-    sourceSite,
-    sourceSlug,
-    targetSite,
-    targetSlug,
+  $: offsetDraft = offset === null ? "" : String(offset)
+  $: fragmentDraft = fragment ?? ""
+
+  $: sourceUrl = buildMirrorPaneUrl(data.origin, sourceSite, sourceSlug, {
     offset,
-    layout,
-    focus,
-    zoom
-  } satisfies ParallelCompareParams
-
-  const initialFocus = data.params.focus
-  const initialZoom = data.params.zoom
-
-  $: sourceUrl = buildMirrorPaneUrl(data.origin, sourceSite, sourceSlug, { offset })
-  $: targetUrl = buildMirrorPaneUrl(data.origin, targetSite, targetSlug, { offset })
+    fragment
+  })
+  $: targetUrl = buildMirrorPaneUrl(data.origin, targetSite, targetSlug, {
+    offset,
+    fragment
+  })
   $: sourcePaneUrl = withReload(
     buildMirrorPaneUrl(data.origin, sourceSite, sourceSlug, {
       offset,
       comparePane: true,
-      focus: initialFocus,
-      zoom: initialZoom
+      focus: paneUrlFocus,
+      zoom: paneUrlZoom
     }),
     reloadTick
   )
@@ -78,11 +87,25 @@
     buildMirrorPaneUrl(data.origin, targetSite, targetSlug, {
       offset,
       comparePane: true,
-      focus: initialFocus,
-      zoom: initialZoom
+      focus: paneUrlFocus,
+      zoom: paneUrlZoom
     }),
     reloadTick
   )
+
+  function currentParams(): ParallelCompareParams {
+    return {
+      sourceSite,
+      sourceSlug,
+      targetSite,
+      targetSlug,
+      offset,
+      fragment,
+      layout,
+      focus,
+      zoom
+    }
+  }
 
   function withReload(url: string, tick: number): string {
     if (tick === 0) return url
@@ -91,12 +114,54 @@
     return u.toString()
   }
 
-  function syncBrowserUrl() {
+  function updateHistoryFlags() {
+    canGoBack = historyIndex > 0
+    canGoForward = historyIndex < historyMaxIndex
+  }
+
+  function syncBrowserUrl(mode: "replace" | "push" = "replace") {
     if (typeof window === "undefined") return
-    const nextSearch = buildComparePageSearch(activeParams)
-    if (window.location.search !== nextSearch) {
-      window.history.replaceState(null, "", `${window.location.pathname}${nextSearch}`)
+    const nextSearch = buildComparePageSearch(currentParams())
+    const nextHash = buildComparePageHash(fragment)
+    const nextUrl = `${window.location.pathname}${nextSearch}${nextHash}`
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    if (mode === "push") {
+      if (currentUrl === nextUrl) return
+      historyIndex += 1
+      historyMaxIndex = historyIndex
+      window.history.pushState(
+        { wjCompareIndex: historyIndex, wjCompareMaxIndex: historyMaxIndex },
+        "",
+        nextUrl
+      )
+      updateHistoryFlags()
+      return
     }
+    if (currentUrl === nextUrl) return
+    const existingState =
+      window.history.state && typeof window.history.state === "object"
+        ? window.history.state
+        : {}
+    window.history.replaceState(
+      {
+        ...existingState,
+        wjCompareIndex: historyIndex,
+        wjCompareMaxIndex: historyMaxIndex
+      },
+      "",
+      nextUrl
+    )
+    updateHistoryFlags()
+  }
+
+  function goBack() {
+    if (!canGoBack || typeof window === "undefined") return
+    window.history.back()
+  }
+
+  function goForward() {
+    if (!canGoForward || typeof window === "undefined") return
+    window.history.forward()
   }
 
   function applySelection() {
@@ -110,6 +175,9 @@
     draftTargetSlug = targetSlug
     sourceReady = false
     targetReady = false
+    paneUrlFocus = focus
+    paneUrlZoom = zoom
+    scrollPercent = 0
     showSelector = false
     syncBrowserUrl()
   }
@@ -123,14 +191,42 @@
     draftTargetSlug = targetSlug
     sourceReady = false
     targetReady = false
+    paneUrlFocus = focus
+    paneUrlZoom = zoom
+    scrollPercent = 0
     syncBrowserUrl()
   }
 
+  function navigateCompare(target: CompareNavigationTarget) {
+    const nextOffset =
+      target.offset === null ? null : Math.max(0, Math.min(99, Math.trunc(target.offset)))
+    const nextFragment = sanitizeFragment(target.fragment)
+    const offsetChanged = nextOffset !== offset
+    const fragmentChanged = nextFragment !== fragment
+    if (!offsetChanged && !fragmentChanged) {
+      if (nextFragment) sendFragmentToFrames(nextFragment)
+      return
+    }
+    if (offsetChanged) {
+      sourceReady = false
+      targetReady = false
+      scrollPercent = 0
+      paneUrlFocus = focus
+      paneUrlZoom = zoom
+    }
+    offset = nextOffset
+    fragment = nextFragment
+    syncBrowserUrl("push")
+    if (!offsetChanged) {
+      sendFragmentToFrames(fragment)
+    }
+  }
+
   function setOffset(next: number | null) {
-    offset = next !== null ? Math.max(0, Math.min(99, next)) : null
-    sourceReady = false
-    targetReady = false
-    syncBrowserUrl()
+    navigateCompare({
+      offset: next === null ? null : Math.max(0, Math.min(99, next)),
+      fragment: null
+    })
   }
 
   function stepOffset(delta: number) {
@@ -143,9 +239,37 @@
     }
   }
 
+  function applyOffsetDraft() {
+    const cleaned = `${offsetDraft}`.trim()
+    if (!cleaned) {
+      setOffset(null)
+      return
+    }
+    const parsed = sanitizeOffset(cleaned)
+    if (parsed === null) {
+      offsetDraft = offset === null ? "" : String(offset)
+      return
+    }
+    setOffset(parsed)
+  }
+
+  function applyFragmentDraft() {
+    navigateCompare({
+      offset,
+      fragment: sanitizeFragment(fragmentDraft)
+    })
+  }
+
+  function clearFragment() {
+    navigateCompare({ offset, fragment: null })
+  }
+
   function reloadPanes() {
     sourceReady = false
     targetReady = false
+    paneUrlFocus = focus
+    paneUrlZoom = zoom
+    scrollPercent = 0
     reloadTick += 1
   }
 
@@ -158,6 +282,26 @@
     }
   }
 
+  function sendFragmentToFrame(
+    frame: HTMLIFrameElement | null,
+    nextFragment: string | null = fragment
+  ) {
+    if (!frame?.contentWindow) return
+    try {
+      frame.contentWindow.postMessage(
+        { type: "wj-compare-fragment", fragment: nextFragment },
+        "*"
+      )
+    } catch {
+      // Ignore detached frames.
+    }
+  }
+
+  function sendFragmentToFrames(nextFragment: string | null = fragment) {
+    sendFragmentToFrame(sourceFrame, nextFragment)
+    sendFragmentToFrame(targetFrame, nextFragment)
+  }
+
   function setFocusMode(next: boolean) {
     focus = next
     sendDisplayToFrame(sourceFrame)
@@ -168,6 +312,10 @@
   function handleZoomChange() {
     sendDisplayToFrame(sourceFrame)
     sendDisplayToFrame(targetFrame)
+    syncBrowserUrl()
+  }
+
+  function handleLayoutChange() {
     syncBrowserUrl()
   }
 
@@ -211,7 +359,114 @@
     }
   }
 
+  function applyLocationState(next: ParallelCompareParams) {
+    const reloadNeeded =
+      next.sourceSite !== sourceSite ||
+      next.sourceSlug !== sourceSlug ||
+      next.targetSite !== targetSite ||
+      next.targetSlug !== targetSlug ||
+      next.offset !== offset
+    const fragmentChanged = next.fragment !== fragment
+    const focusChanged = next.focus !== focus
+    const zoomChanged = next.zoom !== zoom
+
+    sourceSite = next.sourceSite
+    sourceSlug = next.sourceSlug
+    targetSite = next.targetSite
+    targetSlug = next.targetSlug
+    offset = next.offset
+    fragment = next.fragment
+    layout = next.layout
+    focus = next.focus
+    zoom = next.zoom
+    draftSourceSite = sourceSite
+    draftSourceSlug = sourceSlug
+    draftTargetSite = targetSite
+    draftTargetSlug = targetSlug
+    offsetDraft = offset === null ? "" : String(offset)
+    fragmentDraft = fragment ?? ""
+
+    if (reloadNeeded) {
+      sourceReady = false
+      targetReady = false
+      scrollPercent = 0
+      paneUrlFocus = focus
+      paneUrlZoom = zoom
+      return
+    }
+    if (focusChanged || zoomChanged) {
+      sendDisplayToFrame(sourceFrame)
+      sendDisplayToFrame(targetFrame)
+    }
+    if (fragmentChanged) {
+      sendFragmentToFrames(fragment)
+    }
+  }
+
+  function readLocationParams(): ParallelCompareParams {
+    const url = new URL(window.location.href)
+    return parseParallelCompareParams(url.searchParams, url.hash)
+  }
+
+  function handlePopState(event: PopStateEvent) {
+    const state = event.state
+    if (
+      state &&
+      typeof state === "object" &&
+      typeof state.wjCompareIndex === "number" &&
+      Number.isInteger(state.wjCompareIndex) &&
+      state.wjCompareIndex >= 0
+    ) {
+      historyIndex = state.wjCompareIndex
+    } else {
+      historyIndex = 0
+    }
+    if (
+      state &&
+      typeof state === "object" &&
+      typeof state.wjCompareMaxIndex === "number" &&
+      Number.isInteger(state.wjCompareMaxIndex) &&
+      state.wjCompareMaxIndex > historyMaxIndex
+    ) {
+      historyMaxIndex = state.wjCompareMaxIndex
+    }
+    updateHistoryFlags()
+    applyLocationState(readLocationParams())
+  }
+
+  function handleHashChange() {
+    applyLocationState(readLocationParams())
+  }
+
   onMount(() => {
+    const initialState = window.history.state
+    const existingIndex =
+      initialState &&
+      typeof initialState === "object" &&
+      typeof initialState.wjCompareIndex === "number" &&
+      Number.isInteger(initialState.wjCompareIndex) &&
+      initialState.wjCompareIndex >= 0
+        ? initialState.wjCompareIndex
+        : 0
+    historyIndex = existingIndex
+    historyMaxIndex = existingIndex
+    window.history.replaceState(
+      {
+        ...(initialState && typeof initialState === "object" ? initialState : {}),
+        wjCompareIndex: historyIndex,
+        wjCompareMaxIndex: historyMaxIndex
+      },
+      "",
+      `${window.location.pathname}${window.location.search}${window.location.hash}`
+    )
+    updateHistoryFlags()
+
+    const initialFragment = sanitizeFragment(window.location.hash)
+    if (initialFragment !== fragment) {
+      fragment = initialFragment
+      fragmentDraft = initialFragment ?? ""
+    }
+
     const onMessage = (event: MessageEvent) => {
       if (!isLoopbackOrigin(event.origin)) return
       const msg = event.data
@@ -230,10 +485,12 @@
           sourceReady = true
           if (typeof msg.title === "string") sourceTitle = msg.title
           sendDisplayToFrame(sourceFrame)
+          sendFragmentToFrame(sourceFrame)
         } else {
           targetReady = true
           if (typeof msg.title === "string") targetTitle = msg.title
           sendDisplayToFrame(targetFrame)
+          sendFragmentToFrame(targetFrame)
         }
       } else if (msg.type === "wj-compare-scroll" && typeof msg.ratio === "number") {
         scrollPercent = Math.round(Math.min(1, Math.max(0, msg.ratio)) * 100)
@@ -243,6 +500,22 @@
         } else if (isFromTarget) {
           forwardScroll(sourceFrame, msg.ratio)
         }
+      } else if (msg.type === "wj-compare-dismiss" && Number.isSafeInteger(msg.index)) {
+        const peer = isFromSource ? targetFrame : sourceFrame
+        peer?.contentWindow?.postMessage(
+          { type: "wj-compare-dismiss", index: msg.index },
+          "*"
+        )
+      } else if (msg.type === "wj-compare-navigate") {
+        const nextOffset =
+          msg.offset === null
+            ? null
+            : typeof msg.offset === "number" && Number.isInteger(msg.offset)
+              ? sanitizeOffset(String(msg.offset))
+              : null
+        const nextFragment =
+          typeof msg.fragment === "string" ? sanitizeFragment(msg.fragment) : null
+        navigateCompare({ offset: nextOffset, fragment: nextFragment })
       }
     }
 
@@ -268,16 +541,22 @@
 
     window.addEventListener("message", onMessage)
     window.addEventListener("keydown", onKeyDown)
+    window.addEventListener("popstate", handlePopState)
+    window.addEventListener("hashchange", handleHashChange)
     return () => {
       window.removeEventListener("message", onMessage)
       window.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("popstate", handlePopState)
+      window.removeEventListener("hashchange", handleHashChange)
     }
   })
 </script>
 
 <svelte:head>
   <title>
-    Parallel View — {sourceSlug}{offset !== null ? ` (offset ${offset})` : ""}
+    Parallel View — {sourceSlug}{offset !== null ? ` (offset ${offset})` : ""}{fragment
+      ? `#${fragment}`
+      : ""}
   </title>
 </svelte:head>
 
@@ -290,6 +569,26 @@
 <div class="wj-compare-shell">
   <header class="wj-compare-toolbar">
     <div class="wj-toolbar-left">
+      <button
+        type="button"
+        class="wj-btn wj-btn-icon"
+        title="Back"
+        aria-label="Back"
+        disabled={!canGoBack}
+        on:click={goBack}
+      >
+        ←
+      </button>
+      <button
+        type="button"
+        class="wj-btn wj-btn-icon"
+        title="Forward"
+        aria-label="Forward"
+        disabled={!canGoForward}
+        on:click={goForward}
+      >
+        →
+      </button>
       <button
         type="button"
         class="wj-btn wj-page-pill"
@@ -391,10 +690,54 @@
         >
           +
         </button>
+        <input
+          class="wj-input wj-offset-number"
+          type="text"
+          inputmode="numeric"
+          pattern="[0-9]*"
+          aria-label="Offset number"
+          title="Jump to a ListPages offset"
+          placeholder="–"
+          bind:value={offsetDraft}
+          on:change={applyOffsetDraft}
+          on:keydown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault()
+              applyOffsetDraft()
+            }
+          }}
+        />
         {#if offset !== null && offset > 1}
           <span class="wj-badge">{offset}</span>
         {/if}
       </div>
+
+      <form
+        class="wj-fragment-group"
+        aria-label="Fragment navigation"
+        on:submit|preventDefault={applyFragmentDraft}
+      >
+        <span class="wj-control-label">Fragment</span>
+        <input
+          class="wj-input wj-fragment-input"
+          aria-label="Fragment anchor"
+          placeholder="section-id"
+          title="Jump both panes to a fragment anchor"
+          bind:value={fragmentDraft}
+        />
+        <button type="submit" class="wj-btn" title="Go to fragment">Go</button>
+        {#if fragment}
+          <button
+            type="button"
+            class="wj-btn"
+            title="Clear fragment"
+            aria-label="Clear fragment"
+            on:click={clearFragment}
+          >
+            ×
+          </button>
+        {/if}
+      </form>
 
       <label class="wj-toggle" title="Toggle synchronized scrolling (Alt+S)">
         <input type="checkbox" bind:checked={syncScroll} />
@@ -405,7 +748,7 @@
       <select
         class="wj-select"
         bind:value={layout}
-        on:change={syncBrowserUrl}
+        on:change={handleLayoutChange}
         aria-label="Layout"
       >
         <option value="side-by-side">Side by side</option>
@@ -480,7 +823,9 @@
             <span class="wj-status-dot" class:wj-status-ready={sourceReady}></span>
             <strong>Original</strong>
             <code>
-              {sourceSite}/{sourceSlug}{offset !== null ? `/offset/${offset}` : ""}
+              {sourceSite}/{sourceSlug}{offset !== null
+                ? `/offset/${offset}`
+                : ""}{fragment ? `#${fragment}` : ""}
             </code>
             {#if sourceTitle}
               <span class="wj-pane-title">— {sourceTitle}</span>
@@ -516,7 +861,9 @@
             <span class="wj-status-dot" class:wj-status-ready={targetReady}></span>
             <strong>Translation</strong>
             <code>
-              {targetSite}/{targetSlug}{offset !== null ? `/offset/${offset}` : ""}
+              {targetSite}/{targetSlug}{offset !== null
+                ? `/offset/${offset}`
+                : ""}{fragment ? `#${fragment}` : ""}
             </code>
             {#if targetTitle}
               <span class="wj-pane-title">— {targetTitle}</span>
@@ -638,6 +985,13 @@
   .wj-btn:hover {
     background: #273042;
   }
+  .wj-btn:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+  .wj-btn:disabled:hover {
+    background: #1d2330;
+  }
   .wj-btn-primary {
     color: #fff;
     background: #2563eb;
@@ -664,6 +1018,21 @@
     display: flex;
     gap: 4px;
     align-items: center;
+  }
+  .wj-offset-number {
+    width: 40px;
+    padding-right: 4px;
+    padding-left: 4px;
+    text-align: center;
+  }
+  .wj-fragment-group {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    margin: 0;
+  }
+  .wj-fragment-input {
+    width: 92px;
   }
   .wj-control-label {
     margin-right: 2px;

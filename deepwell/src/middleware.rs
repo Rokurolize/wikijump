@@ -101,6 +101,16 @@ fn request_context_headers<Body>(request: &Request<Body>) -> RequestContextHeade
                 .unwrap_or_else(|_| Reference::Slug(Cow::Owned(value.to_owned())))
         });
 
+    let page_ref = page_ref.or_else(|| {
+        let value = request
+            .headers()
+            .get("X-Deepwell-Page-Encoded")?
+            .to_str()
+            .ok()?;
+        let slug = deepwell_render::percent_encoding::percent_decode_path_segment(value)?;
+        (!slug.chars().any(char::is_control)).then_some(Reference::Slug(Cow::Owned(slug)))
+    });
+
     RequestContextHeaders {
         session_token,
         site_id,
@@ -148,6 +158,25 @@ mod tests {
                 );
             }
             assert!(!request_context_headers(&request).local_page_mutation_actor);
+        }
+    }
+
+    #[test]
+    fn encoded_page_header_decodes_utf8_once() {
+        let request = Request::builder()
+            .header("X-Deepwell-Page-Encoded", "%E6%97%A5%E6%9C%AC%3A%2520")
+            .body(())
+            .unwrap();
+        assert_eq!(
+            request_context_headers(&request).page_ref,
+            Some(Reference::Slug(Cow::Borrowed("日本:%20")))
+        );
+        for invalid in ["%FF", "%", "%00"] {
+            let request = Request::builder()
+                .header("X-Deepwell-Page-Encoded", invalid)
+                .body(())
+                .unwrap();
+            assert!(request_context_headers(&request).page_ref.is_none());
         }
     }
 

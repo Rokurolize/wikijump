@@ -1095,27 +1095,31 @@ impl ViewService {
 
                     let compiled_artifact_is_stale =
                         !compiled_generator_is_current(&page_revision.compiled_generator);
+                    let can_request_render = user_session.is_some() && user_can_edit_page;
                     if compiled_artifact_is_stale
-                        && (user_session.is_none() || !user_can_edit_page)
+                        || options.rerender && can_request_render
                     {
-                        bail!(make_error());
-                    }
-                    if compiled_artifact_is_stale
-                        || options.rerender && user_can_edit_page
-                    {
-                        let depth = RerenderDepth::default();
-                        info!(
-                            "Re-rendering revision: site ID {} page ID {} revision ID {} (depth {})",
-                            page.site_id, page.page_id, page_revision.revision_id, depth,
-                        );
-                        PageRevisionService::rerender(
-                            ctx,
-                            PageId::from_page_model(&page),
-                            depth,
-                            RerenderType::Full,
-                        )
-                        .await
-                        .or_raise(make_error)?;
+                        let id = PageId::from_page_model(&page);
+                        if can_request_render {
+                            PageRevisionService::rerender(
+                                ctx,
+                                id,
+                                RerenderDepth::default(),
+                                RerenderType::Full,
+                            )
+                            .await
+                            .or_raise(make_error)?;
+                        } else if local_mirror_refresh_allowed(
+                            &config.main_domain_no_dot,
+                            site.from_wikidot,
+                            page.from_wikidot,
+                        ) {
+                            PageRevisionService::refresh_local_mirror_artifact(ctx, id)
+                                .await
+                                .or_raise(make_error)?;
+                        } else {
+                            bail!(make_error());
+                        }
                         page_revision = PageRevisionService::get_latest(
                             ctx,
                             site.site_id,
@@ -2958,6 +2962,37 @@ ORDER BY breadcrumb_chain.depth ASC
                 Ok(category.map(|cat| cat.category_id))
             }
             None => Ok(None),
+        }
+    }
+}
+
+fn local_mirror_refresh_allowed(
+    domain: &str,
+    imported_site: bool,
+    imported_page: bool,
+) -> bool {
+    (imported_site || imported_page)
+        && (domain == "localhost" || domain.ends_with(".localhost"))
+}
+
+#[cfg(test)]
+mod mirror_refresh_tests {
+    use super::local_mirror_refresh_allowed;
+
+    #[test]
+    fn automatic_recompilation_is_limited_to_local_imports() {
+        for domain in ["localhost", "wikijump.localhost", "wikijump.dev.localhost"] {
+            assert!(local_mirror_refresh_allowed(domain, true, false));
+            assert!(local_mirror_refresh_allowed(domain, false, true));
+            assert!(!local_mirror_refresh_allowed(domain, false, false));
+        }
+        for domain in [
+            "wikijump.com",
+            "wikijump.dev",
+            "localhost.example",
+            "notlocalhost",
+        ] {
+            assert!(!local_mirror_refresh_allowed(domain, true, true));
         }
     }
 }

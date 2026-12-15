@@ -7,6 +7,7 @@ export interface ParallelCompareParams {
   targetSite: string
   targetSlug: string
   offset: number | null
+  fragment: string | null
   layout: "side-by-side" | "stacked" | "source-only" | "target-only"
   focus: boolean
   zoom: CompareZoom
@@ -74,8 +75,35 @@ export function sanitizeFocus(value: string | null | undefined): boolean {
   return true
 }
 
+const MAX_FRAGMENT_LENGTH = 512
+
+export function sanitizeFragment(value: string | null | undefined): string | null {
+  const raw = (value ?? "").trim()
+  if (!raw) return null
+  const withoutHash = raw.startsWith("#") ? raw.slice(1) : raw
+  if (!withoutHash || withoutHash.length > MAX_FRAGMENT_LENGTH) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(withoutHash)
+  } catch {
+    decoded = withoutHash
+  }
+  if (!decoded || decoded.length > MAX_FRAGMENT_LENGTH) return null
+  for (let index = 0; index < decoded.length; index += 1) {
+    const code = decoded.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) return null
+  }
+  return decoded
+}
+
+export function buildComparePageHash(fragment: string | null | undefined): string {
+  const normalized = sanitizeFragment(fragment)
+  return normalized ? `#${encodeURIComponent(normalized)}` : ""
+}
+
 export function parseParallelCompareParams(
-  searchParams: URLSearchParams
+  searchParams: URLSearchParams,
+  hash: string | null = null
 ): ParallelCompareParams {
   const layoutRaw = (searchParams.get("layout") ?? "side-by-side").trim().toLowerCase()
   const layout: ParallelCompareParams["layout"] =
@@ -93,6 +121,7 @@ export function parseParallelCompareParams(
     targetSite: sanitizeSiteUnix(searchParams.get("target_site"), "scpaiueouiuiuiui"),
     targetSlug,
     offset: sanitizeOffset(searchParams.get("offset")),
+    fragment: sanitizeFragment(hash),
     layout,
     focus: sanitizeFocus(searchParams.get("focus")),
     zoom: sanitizeZoom(searchParams.get("zoom"))
@@ -101,6 +130,7 @@ export function parseParallelCompareParams(
 
 export interface MirrorPaneUrlOptions {
   offset?: number | null
+  fragment?: string | null
   comparePane?: boolean
   focus?: boolean
   zoom?: CompareZoom
@@ -141,6 +171,10 @@ export function buildMirrorPaneUrl(
       url.searchParams.set("_wj_compare_zoom", String(options.zoom))
     }
   }
+  const fragment = sanitizeFragment(options.fragment)
+  if (fragment) {
+    url.hash = encodeURIComponent(fragment)
+  }
   return url.toString()
 }
 
@@ -163,4 +197,84 @@ export function buildComparePageSearch(params: ParallelCompareParams): string {
     query.set("zoom", String(params.zoom))
   }
   return `?${query.toString()}`
+}
+
+export function buildComparePageUrl(
+  params: ParallelCompareParams,
+  pathname = "/translate/compare"
+): string {
+  return `${pathname}${buildComparePageSearch(params)}${buildComparePageHash(params.fragment)}`
+}
+
+export interface CompareNavigationTarget {
+  offset: number | null
+  fragment: string | null
+}
+
+export interface ComparePagePath {
+  slug: string
+  offset: number | null
+}
+
+function decodePathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
+export function parseComparePagePath(pathname: string): ComparePagePath | null {
+  const segments = pathname.split("/").filter(Boolean).map(decodePathSegment)
+  if (segments.length === 0) return null
+  const slug = segments[0].trim().toLowerCase()
+  if (!slug) return null
+  if (segments.length === 1) return { slug, offset: null }
+  if (
+    segments.length === 3 &&
+    segments[1].toLowerCase() === "offset" &&
+    /^[0-9]{1,2}$/u.test(segments[2])
+  ) {
+    const offset = Number.parseInt(segments[2], 10)
+    if (Number.isInteger(offset) && offset >= 0 && offset <= 99) {
+      return { slug, offset }
+    }
+  }
+  return null
+}
+
+function isCompareWikiHost(linkHostname: string, pageHostname: string): boolean {
+  const link = linkHostname.toLowerCase()
+  const page = pageHostname.toLowerCase()
+  if (link === page) return true
+  if (link === "wikidot.com" || link.endsWith(".wikidot.com")) return true
+  if (page === "localhost" || page === "127.0.0.1" || page === "[::1]") {
+    return link === "localhost" || link === "127.0.0.1" || link.endsWith(".localhost")
+  }
+  if (!page.includes(".")) return false
+  const base = page.split(".").slice(1).join(".")
+  return Boolean(base) && (link === base || link.endsWith(`.${base}`))
+}
+
+export function resolveCompareNavigationHref(
+  href: string,
+  pageUrl: string
+): CompareNavigationTarget | null {
+  let page: URL
+  let link: URL
+  try {
+    page = new URL(pageUrl)
+    link = new URL(href, page)
+  } catch {
+    return null
+  }
+  if (link.protocol !== "http:" && link.protocol !== "https:") return null
+  if (!isCompareWikiHost(link.hostname, page.hostname)) return null
+  const pagePath = parseComparePagePath(page.pathname)
+  const linkPath = parseComparePagePath(link.pathname)
+  if (!pagePath || pagePath.slug !== linkPath?.slug) return null
+  return {
+    offset: linkPath.offset,
+    fragment: sanitizeFragment(link.hash)
+  }
 }

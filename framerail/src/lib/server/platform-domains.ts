@@ -39,7 +39,19 @@ export const LOCAL_MIRROR_FILE_ASSET_SITES = [
   "scp-wiki-cn",
   "etinjat",
   "evernight-aquarium",
-  "scp-int"
+  "scp-int",
+  "scp-cs",
+  "scp-wiki-de",
+  "lafundacionscp",
+  "fondationscp",
+  "scp-id",
+  "fondazionescp",
+  "scp-pl",
+  "scp-pt-br",
+  "scp-th",
+  "scp-ukrainian",
+  "scp-vn",
+  "scp-zh-tr"
 ]
 
 export const platformDomains = ({

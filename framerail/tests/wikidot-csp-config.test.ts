@@ -326,3 +326,34 @@ test("allows captured Wikidot legacy asset origins in local CSP", () => {
   ])
   assert(directives["script-src"]?.includes("self"))
 })
+
+test("all official branch hosts can serve local theme assets without script grants", () => {
+  const sites = [
+    "scp-wiki",
+    "scp-jp",
+    "scp-wiki-cn",
+    "scp-cs",
+    "scp-wiki-de",
+    "lafundacionscp",
+    "fondationscp",
+    "scp-id",
+    "scp-int",
+    "fondazionescp",
+    "scpko",
+    "scp-pl",
+    "scp-pt-br",
+    "scp-th",
+    "scp-ukrainian",
+    "scp-vn",
+    "scp-zh-tr"
+  ]
+  for (const site of sites) {
+    for (const domain of ["wjfiles.localhost", "wikijump.localhost"]) {
+      const origin = `https://${site}.${domain}` as const
+      for (const key of ["style-src", "img-src", "font-src"] as const) {
+        assert(directives[key]?.includes(origin), `${key} needs ${origin}`)
+      }
+      assert(!directives["script-src"]?.includes(origin))
+    }
+  }
+})
