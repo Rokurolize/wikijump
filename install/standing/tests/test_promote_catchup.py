@@ -347,7 +347,7 @@ class RenderDeltaUnitTest(unittest.TestCase):
         ok = {"rendered": 1, "failed": 0, "failed_page_ids": [], "failures": [],
               "link_reader_page_ids": [], "compiled_generator": TARGET}
         settings, _ = self.render_delta(list(range(5000)), ok)
-        self.assertEqual(settings["DEEPWELL_RENDER_AHEAD_CONCURRENCY"], "16")
+        self.assertEqual(settings["DEEPWELL_RENDER_AHEAD_CONCURRENCY"], "24")
         settings, _ = self.render_delta([1, 2, 3], ok)
         self.assertEqual(settings["DEEPWELL_RENDER_AHEAD_CONCURRENCY"], "3")
         self.assertEqual(settings["certificates_invalidated"], 1)

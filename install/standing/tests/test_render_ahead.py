@@ -1614,6 +1614,16 @@ class CampaignCertificateTest(unittest.TestCase):
 
 
 class RenderAheadConfigTest(unittest.TestCase):
+    def test_page_and_cpu_concurrency_are_independent(self) -> None:
+        argv = ["render_ahead.py", "--image", "test", "--output-dir", "/tmp/test"]
+        with mock.patch.dict("os.environ", {}, clear=True), mock.patch("sys.argv", argv):
+            args = RENDER_AHEAD.parse_args()
+            self.assertEqual((args.concurrency, args.render_concurrency), (24, 16))
+            argv.extend(["--concurrency", "32", "--render-concurrency", "12"])
+            args = RENDER_AHEAD.parse_args()
+            self.assertEqual((args.concurrency, args.render_concurrency), (32, 12))
+
+
     def test_config_for_render_ahead_aligns_render_concurrency_and_timeout(self) -> None:
         base = "[ftml]\nrender-timeout-ms = 2000\nrender-concurrency = 8\n"
         normal = RENDER_AHEAD.config_for_render_ahead(base, render_concurrency=16)

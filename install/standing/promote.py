@@ -1074,7 +1074,7 @@ ACTIVATION_CATCH_UP_TIMEOUT_SECONDS = 900
 def default_render_ahead_concurrency() -> int:
     raw = os.environ.get("DEEPWELL_RENDER_AHEAD_CONCURRENCY")
     if raw is None:
-        return 16
+        return render_ahead.DEFAULT_PAGE_CONCURRENCY
     value = int(raw)
     if value < 1:
         raise ValueError("DEEPWELL_RENDER_AHEAD_CONCURRENCY must be positive")
@@ -1466,7 +1466,7 @@ def parse_args() -> argparse.Namespace:
         "--render-ahead-concurrency",
         type=int,
         default=None,
-        help="concurrent render tasks for render_ahead.py and catch-up (defaults to DEEPWELL_RENDER_AHEAD_CONCURRENCY or 16)",
+        help="concurrent render tasks for render_ahead.py and catch-up (defaults to DEEPWELL_RENDER_AHEAD_CONCURRENCY or 24)",
     )
     return parser.parse_args()
 

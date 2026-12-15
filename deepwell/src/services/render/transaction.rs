@@ -43,18 +43,48 @@ pub(crate) async fn apply_render_lock_timeout(
     txn: &DatabaseTransaction,
     timeout: Duration,
 ) -> Result<()> {
+    configure_render_transaction(
+        txn,
+        timeout,
+        "SELECT set_config('lock_timeout', $1, true)",
+    )
+    .await
+}
+
+pub(crate) async fn begin_render_ahead_transaction(
+    state: &ServerState,
+) -> Result<DatabaseTransaction> {
+    let txn = state.database.begin().await.or_raise(|| {
+        Error::new(
+            "failed to begin render-ahead transaction",
+            ErrorType::Render,
+        )
+    })?;
+    configure_render_transaction(
+        &txn,
+        state.config.render_lock_timeout,
+        "SELECT set_config('lock_timeout', $1, true), set_config('synchronous_commit', 'off', true)",
+    ).await?;
+    Ok(txn)
+}
+
+async fn configure_render_transaction(
+    txn: &DatabaseTransaction,
+    timeout: Duration,
+    sql: &'static str,
+) -> Result<()> {
     let milliseconds = i64::try_from(timeout.as_millis())
         .unwrap_or(i64::MAX)
         .max(1);
     txn.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Postgres,
-        "SELECT set_config('lock_timeout', $1, true)",
+        sql,
         [Value::from(milliseconds.to_string())],
     ))
     .await
     .or_raise(|| {
         Error::new(
-            "failed to set the render transaction lock timeout",
+            "failed to configure the render transaction",
             ErrorType::Render,
         )
     })?;
