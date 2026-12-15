@@ -44,6 +44,33 @@ use time::format_description::well_known::Rfc3339;
 const ACTION: &str = "render-ahead";
 const DEFAULT_BATCH_SIZE: i64 = 200;
 const DEFAULT_CONCURRENCY: usize = 24;
+const MAX_COMMIT_PAGES: usize = 50;
+
+#[derive(Clone, Copy)]
+struct Candidate {
+    id: PageId,
+    simple: bool,
+}
+
+fn commit_groups(candidates: &[Candidate]) -> Vec<Vec<PageId>> {
+    let mut groups = Vec::new();
+    let mut simple = Vec::new();
+    for candidate in candidates {
+        if candidate.simple {
+            simple.push(candidate.id);
+            if simple.len() == MAX_COMMIT_PAGES {
+                groups.push(std::mem::take(&mut simple));
+            }
+        } else {
+            groups.push(vec![candidate.id]);
+        }
+    }
+    if !simple.is_empty() {
+        groups.push(simple);
+    }
+    groups
+}
+
 const MAX_REPORTED_FAILURES: usize = 50;
 const MAX_REPORTED_SLOW_RENDERS: usize = 50;
 const SLOW_RENDER_MS: u64 = 1_000;
@@ -194,7 +221,7 @@ impl RenderAheadService {
             let Some(last) = batch.last() else {
                 break;
             };
-            after_page_id = last.page_id;
+            after_page_id = last.id.page_id;
             candidates.extend(batch);
         }
         let candidate_count = candidates.len();
@@ -202,37 +229,48 @@ impl RenderAheadService {
         if !settings.dry_run {
             let trace_enabled = settings.trace;
             let texts = Arc::default();
-            let mut cache = Arc::new(RenderAheadCache::new(Arc::clone(&texts)));
-            let mut results = stream::iter(candidates.into_iter().enumerate())
-                .map(|(index, id)| {
-                    if index > 0 && index.is_multiple_of(settings.batch_size as usize) {
-                        cache = Arc::new(RenderAheadCache::new(Arc::clone(&texts)));
-                    }
-                    let cache = Arc::clone(&cache);
+            let groups =
+                candidates
+                    .chunks(settings.batch_size as usize)
+                    .flat_map(|batch| {
+                        let cache = Arc::new(RenderAheadCache::new(Arc::clone(&texts)));
+                        commit_groups(batch)
+                            .into_iter()
+                            .map(move |ids| (ids, Arc::clone(&cache)))
+                    });
+            let mut results = stream::iter(groups)
+                .map(|(ids, cache)| async move {
                     let task = tokio::spawn({
                         let state = state.clone();
+                        let ids = ids.clone();
                         async move {
-                            let started_at = Instant::now();
-                            let result =
-                                Self::render_page(&state, id, trace_enabled, cache).await;
-                            result.map(|rendered| (rendered, elapsed_ms(started_at)))
+                            match Self::render_group(&state, &ids, trace_enabled, &cache).await {
+                                Ok(results) => results,
+                                Err(error) if ids.len() == 1 => vec![Err(error)],
+                                Err(error) => {
+                                    warn!("retrying {} render-ahead pages individually after batch failure: {error}", ids.len());
+                                    let mut results = Vec::with_capacity(ids.len());
+                                    for id in ids {
+                                        results.push(match Self::render_group(&state, &[id], trace_enabled, &cache).await {
+                                            Ok(mut single) => single.remove(0),
+                                            Err(error) => Err(error),
+                                        });
+                                    }
+                                    results
+                                }
+                            }
                         }
                     });
-                    async move {
-                        let result = task.await.unwrap_or_else(|error| {
-                            Err(Error::new(
-                                format!(
-                                    "render-ahead task for page ID {} failed: {error}",
-                                    id.page_id,
-                                ),
-                                ErrorType::Render,
-                            )
-                            .raise())
-                        });
-                        (id, result)
-                    }
+                    let results = task.await.unwrap_or_else(|error| {
+                        ids.iter().map(|id| Err(Error::new(
+                            format!("render-ahead task for page ID {} failed: {error}", id.page_id),
+                            ErrorType::Render,
+                        ).raise())).collect()
+                    });
+                    stream::iter(ids.into_iter().zip(results))
                 })
-                .buffer_unordered(settings.concurrency);
+                .buffer_unordered(settings.concurrency)
+                .flatten();
 
             while let Some((id, result)) = results.next().await {
                 match result {
@@ -394,7 +432,7 @@ impl RenderAheadService {
         state: &ServerState,
         settings: &RenderAheadSettings,
         after_page_id: i64,
-    ) -> Result<Vec<PageId>> {
+    ) -> Result<Vec<Candidate>> {
         let make_error = || {
             Error::new(
                 "failed to select render-ahead candidates",
@@ -416,7 +454,10 @@ impl RenderAheadService {
                 DatabaseBackend::Postgres,
                 format!(
                     r#"
-                    SELECT page.page_id, page.site_id, page.page_category_id
+                    SELECT page.page_id, page.site_id, page.page_category_id,
+                           NOT EXISTS (SELECT 1 FROM page_link l WHERE l.page_id = page.page_id)
+                           AND NOT EXISTS (SELECT 1 FROM page_connection c WHERE c.from_page_id = page.page_id)
+                           AND NOT EXISTS (SELECT 1 FROM text_block b WHERE b.page_id = page.page_id) AS simple
                     FROM page
                     JOIN page_revision AS revision
                         ON revision.revision_id = page.latest_revision_id
@@ -439,12 +480,15 @@ impl RenderAheadService {
 
         rows.iter()
             .map(|row| {
-                Ok(PageId {
-                    page_id: row.try_get("", "page_id").or_raise(make_error)?,
-                    site_id: row.try_get("", "site_id").or_raise(make_error)?,
-                    category_id: row
-                        .try_get("", "page_category_id")
-                        .or_raise(make_error)?,
+                Ok(Candidate {
+                    simple: row.try_get("", "simple").or_raise(make_error)?,
+                    id: PageId {
+                        page_id: row.try_get("", "page_id").or_raise(make_error)?,
+                        site_id: row.try_get("", "site_id").or_raise(make_error)?,
+                        category_id: row
+                            .try_get("", "page_category_id")
+                            .or_raise(make_error)?,
+                    },
                 })
             })
             .collect()
@@ -488,77 +532,110 @@ impl RenderAheadService {
         row.try_get("", "stale").or_raise(make_error)
     }
 
-    async fn render_page(
+    async fn render_group(
         state: &ServerState,
-        id: PageId,
+        ids: &[PageId],
         trace_enabled: bool,
-        cache: Arc<RenderAheadCache>,
-    ) -> Result<RenderedAhead> {
+        cache: &Arc<RenderAheadCache>,
+    ) -> Result<Vec<Result<(RenderedAhead, u64)>>> {
         let make_error = || {
             Error::new(
-                format!("failed to render ahead page ID {}", id.page_id),
+                format!(
+                    "failed to render ahead group beginning at page ID {}",
+                    ids[0].page_id
+                ),
                 ErrorType::Render,
             )
         };
-        let trace = trace_enabled.then(CorpusRenderTrace::new);
-        let trace_ref = trace.as_ref();
+        let traces = ids
+            .iter()
+            .map(|_| trace_enabled.then(CorpusRenderTrace::new))
+            .collect::<Vec<_>>();
+        let scope = |i: usize| {
+            traces[i]
+                .as_ref()
+                .map(|trace| (trace, CorpusRenderScope::Rerender))
+        };
         let txn = {
-            let _stage = StageGuard::new(
-                trace_ref.map(|trace| (trace, CorpusRenderScope::Rerender)),
-                CorpusRenderStage::TxBegin,
-            );
+            let _stage = StageGuard::new(scope(0), CorpusRenderStage::TxBegin);
             begin_render_ahead_transaction(state)
                 .await
                 .or_raise(make_error)?
         };
+        let contexts = ids
+            .iter()
+            .map(|_| {
+                ServiceContext::new(state, &txn)
+                    .with_render_ahead_cache(Arc::clone(cache))
+            })
+            .collect::<Vec<_>>();
         let result: Result<_> = async {
-            let ctx = ServiceContext::new(state, &txn)
-                .with_render_ahead_cache(Arc::clone(&cache));
-            PageRevisionService::render_ahead(&ctx, id, trace_ref).await?;
-            let actions = ctx.drain_post_commit_actions()?;
-            let rendered = RenderedAhead {
-                reads_link_graph: ctx.link_graph_was_read(),
-                trace_timings: BTreeMap::new(),
-            };
-            Ok((rendered, actions, ctx.take_rendered_texts()))
+            let mut rows = Vec::with_capacity(ids.len());
+            let mut pending = Vec::with_capacity(ids.len());
+            for (i, (&id, ctx)) in ids.iter().zip(&contexts).enumerate() {
+                let started = Instant::now();
+                rows.push(
+                    PageRevisionService::prepare_ahead_row(ctx, id, traces[i].as_ref())
+                        .await?,
+                );
+                pending.push((
+                    ctx.drain_post_commit_actions()?,
+                    ctx.link_graph_was_read(),
+                    ctx.take_rendered_texts(),
+                    elapsed_ms(started),
+                ));
+            }
+            PageRevisionService::stage_ahead_rows(&txn, rows).await?;
+            Ok(pending)
         }
         .await;
-
-        match result {
-            Ok((mut rendered, actions, texts)) => {
-                {
-                    let _stage = StageGuard::new(
-                        trace_ref.map(|trace| (trace, CorpusRenderScope::Rerender)),
-                        CorpusRenderStage::Commit,
-                    );
-                    txn.commit().await.or_raise(make_error)?;
-                }
-                if let Ok(mut entries) = cache.texts.lock() {
-                    for (hash, text) in texts {
-                        entries.insert(hash, text);
-                    }
-                }
-                {
-                    let _stage = StageGuard::new(
-                        trace_ref.map(|trace| (trace, CorpusRenderScope::Rerender)),
-                        CorpusRenderStage::PostCommit,
-                    );
-                    ServiceContext::run_post_commit_actions_for_corpus_finalizer(
-                        state, actions,
-                    )
-                    .await
-                    .or_raise(make_error)?;
-                }
-                if let Some(trace) = trace_ref {
-                    rendered.trace_timings = trace.snapshot().timings;
-                }
-                Ok(rendered)
-            }
+        let pending = match result {
+            Ok(pending) => pending,
             Err(error) => {
+                for ctx in &contexts {
+                    ctx.discard_uncommitted_text_blocks().await;
+                }
+                drop(contexts);
                 txn.rollback().await.or_raise(make_error)?;
-                Err(error)
+                return Err(error);
             }
+        };
+        drop(contexts);
+        {
+            let _stage = StageGuard::new(scope(0), CorpusRenderStage::Commit);
+            txn.commit().await.or_raise(make_error)?;
         }
+        let mut results = Vec::with_capacity(ids.len());
+        for (i, (actions, reads_link_graph, texts, elapsed)) in
+            pending.into_iter().enumerate()
+        {
+            if let Ok(mut entries) = cache.texts.lock() {
+                for (hash, text) in texts {
+                    entries.insert(hash, text);
+                }
+            }
+            let action_result = {
+                let _stage = StageGuard::new(scope(i), CorpusRenderStage::PostCommit);
+                ServiceContext::run_post_commit_actions_for_corpus_finalizer(
+                    state, actions,
+                )
+                .await
+                .or_raise(make_error)
+            };
+            results.push(action_result.map(|_| {
+                (
+                    RenderedAhead {
+                        reads_link_graph,
+                        trace_timings: traces[i]
+                            .as_ref()
+                            .map(|trace| trace.snapshot().timings)
+                            .unwrap_or_default(),
+                    },
+                    elapsed,
+                )
+            }));
+        }
+        Ok(results)
     }
 }
 
@@ -633,6 +710,30 @@ mod tests {
     fn settings(values: &[(&str, &str)]) -> Result<RenderAheadSettings> {
         let values: HashMap<_, _> = values.iter().copied().collect();
         RenderAheadSettings::from_getter(|name| values.get(name).map(|v| (*v).to_owned()))
+    }
+
+    #[test]
+    fn only_simple_candidates_share_commits() {
+        let candidates = (1..=53)
+            .map(|page_id| Candidate {
+                id: PageId {
+                    page_id,
+                    site_id: 1,
+                    category_id: 1,
+                },
+                simple: page_id != 3,
+            })
+            .collect::<Vec<_>>();
+        let groups = commit_groups(&candidates);
+        assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), [1, 50, 2]);
+        assert_eq!(groups[0][0].page_id, 3);
+        let mut ids = groups
+            .into_iter()
+            .flatten()
+            .map(|id| id.page_id)
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=53).collect::<Vec<_>>());
     }
 
     #[test]
