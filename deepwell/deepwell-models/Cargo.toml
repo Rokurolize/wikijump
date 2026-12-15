@@ -10,7 +10,6 @@ publish = false
 
 [dependencies]
 ftml = { workspace = true }
-hex = { version = "0.4", features = ["serde"] }
 sea-orm = { version = "2", features = ["sqlx-postgres", "runtime-tokio-rustls", "postgres-array", "stream", "macros", "with-json", "with-time", "with-ipnetwork"], default-features = false }
 sea-query = "1"
 serde = { version = "1", features = ["derive"] }
