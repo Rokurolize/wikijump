@@ -23,6 +23,7 @@ use super::generator::COMPILED_GENERATOR;
 use super::{CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, StageGuard};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::runtime::ServerState;
+use crate::services::context::RenderAheadCache;
 use crate::services::public_cache::PublicContentCache;
 use crate::services::render::transaction::{
     begin_render_ahead_transaction, classify_render_lock_error, is_render_lock_blocked,
@@ -35,6 +36,7 @@ use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait, Val
 use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Instant;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -199,14 +201,20 @@ impl RenderAheadService {
 
         if !settings.dry_run {
             let trace_enabled = settings.trace;
-            let mut results = stream::iter(candidates)
-                .map(|id| {
+            let texts = Arc::default();
+            let mut cache = Arc::new(RenderAheadCache::new(Arc::clone(&texts)));
+            let mut results = stream::iter(candidates.into_iter().enumerate())
+                .map(|(index, id)| {
+                    if index > 0 && index.is_multiple_of(settings.batch_size as usize) {
+                        cache = Arc::new(RenderAheadCache::new(Arc::clone(&texts)));
+                    }
+                    let cache = Arc::clone(&cache);
                     let task = tokio::spawn({
                         let state = state.clone();
                         async move {
                             let started_at = Instant::now();
                             let result =
-                                Self::render_page(&state, id, trace_enabled).await;
+                                Self::render_page(&state, id, trace_enabled, cache).await;
                             result.map(|rendered| (rendered, elapsed_ms(started_at)))
                         }
                     });
@@ -484,6 +492,7 @@ impl RenderAheadService {
         state: &ServerState,
         id: PageId,
         trace_enabled: bool,
+        cache: Arc<RenderAheadCache>,
     ) -> Result<RenderedAhead> {
         let make_error = || {
             Error::new(
@@ -503,25 +512,31 @@ impl RenderAheadService {
                 .or_raise(make_error)?
         };
         let result: Result<_> = async {
-            let ctx = ServiceContext::new(state, &txn);
+            let ctx = ServiceContext::new(state, &txn)
+                .with_render_ahead_cache(Arc::clone(&cache));
             PageRevisionService::render_ahead(&ctx, id, trace_ref).await?;
             let actions = ctx.drain_post_commit_actions()?;
             let rendered = RenderedAhead {
                 reads_link_graph: ctx.link_graph_was_read(),
                 trace_timings: BTreeMap::new(),
             };
-            Ok((rendered, actions))
+            Ok((rendered, actions, ctx.take_rendered_texts()))
         }
         .await;
 
         match result {
-            Ok((mut rendered, actions)) => {
+            Ok((mut rendered, actions, texts)) => {
                 {
                     let _stage = StageGuard::new(
                         trace_ref.map(|trace| (trace, CorpusRenderScope::Rerender)),
                         CorpusRenderStage::Commit,
                     );
                     txn.commit().await.or_raise(make_error)?;
+                }
+                if let Ok(mut entries) = cache.texts.lock() {
+                    for (hash, text) in texts {
+                        entries.insert(hash, text);
+                    }
                 }
                 {
                     let _stage = StageGuard::new(

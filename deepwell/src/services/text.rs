@@ -80,6 +80,15 @@ impl TextService {
             ));
         }
 
+        if let Some(cache) = ctx.render_ahead_cache()
+            && let Some(value) = cache
+                .texts
+                .lock()
+                .ok()
+                .and_then(|mut texts| texts.get(hash))
+        {
+            return Ok(Some(value));
+        }
         let txn = ctx.transaction();
         let contents = Text::find()
             .filter(text::Column::Hash.eq(hash))
@@ -90,6 +99,11 @@ impl TextService {
             })?
             .map(|model| model.contents);
 
+        if let Some(text) = &contents
+            && let Ok(key) = TextHash::try_from(hash)
+        {
+            ctx.remember_render_text(key, text);
+        }
         Ok(contents)
     }
 

@@ -41,6 +41,7 @@ fluent = "0.17"
 fluent-syntax = "0"
 ftml = { workspace = true }
 futures = { version = "0.3", features = ["async-await"], default-features = false }
+hashlink = "0.11"
 hex = { version = "0.4", features = ["serde"] }
 intl-memoizer = "0.5"
 http = "1.4"
