@@ -1016,6 +1016,10 @@ impl RenderService {
             &mut wikidot_compat_text,
         );
 
+        crate::services::render::iftags::drop_cross_closed_mox_collapsible(
+            &mut expanded.wikitext,
+        );
+
         OuterPreparedRenderWikitext {
             wikitext: expanded.wikitext,
             included_pages: expanded.included_pages,
