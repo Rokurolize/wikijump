@@ -23,11 +23,18 @@ use crate::common;
 use crate::common::TestRunner;
 use deepwell::constants::{ADMIN_USER_ID, SYSTEM_USER_ID};
 use deepwell::models::alias;
+use deepwell::models::forum_category;
+use deepwell::models::forum_group;
+use deepwell::models::forum_thread;
+use deepwell::models::forum_thread_backlink::{self, Entity as ForumThreadBacklink};
 use deepwell::models::page::{self, Entity as PageTable};
 use deepwell::services::alias::{AliasService, CreateAlias};
 use deepwell::services::{LinkService, RequestContext};
 use deepwell::types::{AliasType, ConnectionType, Reference};
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use ftml::data::{Backlinks, PageRef};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
+};
 use serde_json::json;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -419,5 +426,570 @@ async fn redirect_connections_follow_the_redirect_scanner_and_module_removal() {
                 .iter()
                 .all(|connection| connection.connection_type != ConnectionType::Redirect),
         "module removal should delete redirect connections",
+    );
+}
+
+async fn create_forum_thread_fixture(
+    runner: &TestRunner,
+    site_id: i64,
+    label: &str,
+) -> i64 {
+    let n = next_n();
+    let sort_index = 1_000_000 + i32::try_from(n).expect("fixture counter fits in i32");
+    let group = forum_group::ActiveModel {
+        site_id: Set(site_id),
+        created_by: Set(ADMIN_USER_ID),
+        name: Set(format!("fixture-link-group-{label}-{n}")),
+        description: Set(String::new()),
+        visible: Set(true),
+        sort_index: Set(sort_index),
+        from_wikidot: Set(false),
+        ..Default::default()
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("forum group fixture should insert");
+
+    let category = forum_category::ActiveModel {
+        forum_group_id: Set(group.forum_group_id),
+        site_id: Set(site_id),
+        created_by: Set(ADMIN_USER_ID),
+        name: Set(format!("fixture-link-category-{label}-{n}")),
+        description: Set(String::new()),
+        sort_index: Set(0),
+        from_wikidot: Set(false),
+        per_page_discussion: Set(Some(false)),
+        ..Default::default()
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("forum category fixture should insert");
+
+    forum_thread::ActiveModel {
+        forum_category_id: Set(category.forum_category_id),
+        forum_group_id: Set(category.forum_group_id),
+        site_id: Set(site_id),
+        page_id: Set(None),
+        created_by: Set(ADMIN_USER_ID),
+        title: Set(format!("fixture-link-thread-{label}-{n}")),
+        description: Set(String::new()),
+        from_wikidot: Set(false),
+        sticky: Set(false),
+        ..Default::default()
+    }
+    .insert(runner.context().transaction())
+    .await
+    .expect("forum thread fixture should insert")
+    .forum_thread_id
+}
+
+fn sorted_debug<T: std::fmt::Debug>(items: impl IntoIterator<Item = T>) -> Vec<String> {
+    let mut values = items
+        .into_iter()
+        .map(|item| format!("{item:?}"))
+        .collect::<Vec<_>>();
+    values.sort();
+    values
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LinkState {
+    present: Vec<String>,
+    absent: Vec<String>,
+    external: Vec<String>,
+    missing_files: Vec<String>,
+    forum_backlinks: Vec<String>,
+}
+
+impl LinkState {
+    fn is_empty(&self) -> bool {
+        self.present.is_empty()
+            && self.absent.is_empty()
+            && self.external.is_empty()
+            && self.missing_files.is_empty()
+            && self.forum_backlinks.is_empty()
+    }
+}
+
+async fn snapshot_link_state(runner: &TestRunner, page_id: i64) -> LinkState {
+    let ctx = runner.context();
+    let links = LinkService::get_from(ctx, page_id)
+        .await
+        .expect("page links should load");
+    let missing_files = LinkService::get_missing_files_from(ctx, page_id)
+        .await
+        .expect("missing files should load");
+    let forum_backlinks = ForumThreadBacklink::find()
+        .filter(forum_thread_backlink::Column::PageId.eq(page_id))
+        .all(ctx.transaction())
+        .await
+        .expect("forum thread backlinks should load");
+
+    LinkState {
+        present: sorted_debug(links.present),
+        absent: sorted_debug(links.absent),
+        external: sorted_debug(links.external),
+        missing_files: sorted_debug(missing_files.files),
+        forum_backlinks: sorted_debug(forum_backlinks),
+    }
+}
+
+async fn install_link_write_traps(runner: &TestRunner) {
+    let txn = runner.context().transaction();
+    let suffix = next_n();
+    let function = format!("link_noop_guard_{suffix}");
+    txn.execute_unprepared(&format!(
+        "CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'unexpected link write statement on %', TG_TABLE_NAME; END $$"
+    ))
+    .await
+    .expect("link write trap function should be created");
+
+    for table in [
+        "page_connection",
+        "page_connection_missing",
+        "page_link",
+        "page_file_missing",
+        "forum_thread_backlink",
+    ] {
+        txn.execute_unprepared(&format!(
+            "CREATE TRIGGER {function}_{table} \
+             BEFORE INSERT OR UPDATE OR DELETE ON {table} \
+             FOR EACH STATEMENT EXECUTE FUNCTION {function}()"
+        ))
+        .await
+        .expect("link write trap trigger should be created");
+    }
+}
+
+async fn forum_backlink_thread_ids(runner: &TestRunner, page_id: i64) -> Vec<i64> {
+    let mut ids = ForumThreadBacklink::find()
+        .filter(forum_thread_backlink::Column::PageId.eq(page_id))
+        .all(runner.context().transaction())
+        .await
+        .expect("forum thread backlinks should load")
+        .into_iter()
+        .map(|row| row.forum_thread_id)
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids
+}
+
+#[tokio::test]
+async fn unchanged_link_missing_file_and_forum_backlink_updates_perform_no_writes() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let site_id = test_site_id(&runner).await;
+    let target_slug = format!("fixture-link-noop-{n}-target");
+    let source_slug = format!("fixture-link-noop-{n}-source");
+    let empty_slug = format!("fixture-link-noop-{n}-empty");
+    let missing_slug = format!("fixture-link-noop-{n}-missing");
+    let external_url = format!("https://example.invalid/fixture-link-noop-{n}");
+    let file_name = format!("missing-{n}.png");
+
+    let _target =
+        create_page(&mut runner, site_id, &target_slug, "No-op link target").await;
+    let source =
+        create_page(&mut runner, site_id, &source_slug, "No-op link source").await;
+    let empty_page =
+        create_page(&mut runner, site_id, &empty_slug, "No-op empty source").await;
+    let thread_id = create_forum_thread_fixture(&runner, site_id, "noop").await;
+
+    let backlinks = Backlinks {
+        included_pages: vec![PageRef::page_only(&target_slug)],
+        internal_links: vec![
+            PageRef::page_only(&target_slug),
+            PageRef::page_only(&target_slug),
+            PageRef::page_only(&missing_slug),
+        ],
+        external_links: vec![Cow::Owned(external_url)],
+    };
+    let redirect = Some(PageRef::page_only(&missing_slug));
+    let missing_files_html =
+        format!(r#"<img src="/local--files/{source_slug}/{file_name}">"#);
+    let forum_html = format!(r#"<a href="/forum/t-{thread_id}/fixture">thread</a>"#);
+
+    {
+        let ctx = runner.context();
+        LinkService::update(ctx, site_id, source.page_id, &backlinks, redirect.clone())
+            .await
+            .expect("initial link update should succeed");
+        LinkService::update_missing_files(
+            ctx,
+            site_id,
+            source.page_id,
+            &source_slug,
+            &missing_files_html,
+        )
+        .await
+        .expect("initial missing-file update should succeed");
+        LinkService::update_forum_thread_backlinks(
+            ctx,
+            site_id,
+            source.page_id,
+            &forum_html,
+            &Backlinks::default(),
+        )
+        .await
+        .expect("initial forum backlink update should succeed");
+    }
+
+    let source_before = snapshot_link_state(&runner, source.page_id).await;
+    assert!(!source_before.is_empty());
+    let empty_before = snapshot_link_state(&runner, empty_page.page_id).await;
+    assert!(empty_before.is_empty());
+
+    install_link_write_traps(&runner).await;
+
+    {
+        let ctx = runner.context();
+        LinkService::update(ctx, site_id, source.page_id, &backlinks, redirect)
+            .await
+            .expect("unchanged link update should succeed without writing");
+        LinkService::update_missing_files(
+            ctx,
+            site_id,
+            source.page_id,
+            &source_slug,
+            &missing_files_html,
+        )
+        .await
+        .expect("unchanged missing-file update should succeed without writing");
+        LinkService::update_forum_thread_backlinks(
+            ctx,
+            site_id,
+            source.page_id,
+            &forum_html,
+            &Backlinks::default(),
+        )
+        .await
+        .expect("unchanged forum backlink update should succeed without writing");
+
+        LinkService::update(
+            ctx,
+            site_id,
+            empty_page.page_id,
+            &Backlinks::default(),
+            None,
+        )
+        .await
+        .expect("empty link update should succeed without writing");
+        LinkService::update_missing_files(
+            ctx,
+            site_id,
+            empty_page.page_id,
+            &empty_slug,
+            "<p>no missing files</p>",
+        )
+        .await
+        .expect("empty missing-file update should succeed without writing");
+        LinkService::update_forum_thread_backlinks(
+            ctx,
+            site_id,
+            empty_page.page_id,
+            "<p>no forum links</p>",
+            &Backlinks::default(),
+        )
+        .await
+        .expect("empty forum backlink update should succeed without writing");
+    }
+
+    assert_eq!(
+        snapshot_link_state(&runner, source.page_id).await,
+        source_before,
+        "unchanged updates must preserve stored rows and timestamps",
+    );
+    assert_eq!(
+        snapshot_link_state(&runner, empty_page.page_id).await,
+        empty_before,
+        "empty updates must leave no stored rows",
+    );
+}
+
+#[tokio::test]
+async fn link_updates_apply_additions_removals_and_count_changes() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let site_id = test_site_id(&runner).await;
+    let target_slug = format!("fixture-link-change-{n}-target");
+    let source_slug = format!("fixture-link-change-{n}-source");
+    let missing_a = format!("fixture-link-change-{n}-missing-a");
+    let missing_b = format!("fixture-link-change-{n}-missing-b");
+    let external_a = format!("https://example.invalid/fixture-link-change-{n}-a");
+    let external_b = format!("https://example.invalid/fixture-link-change-{n}-b");
+    let file_a = format!("file-a-{n}.png");
+    let file_b = format!("file-b-{n}.png");
+
+    let target =
+        create_page(&mut runner, site_id, &target_slug, "Link change target").await;
+    let source =
+        create_page(&mut runner, site_id, &source_slug, "Link change source").await;
+    let thread_a = create_forum_thread_fixture(&runner, site_id, "change-a").await;
+    let thread_b = create_forum_thread_fixture(&runner, site_id, "change-b").await;
+
+    let initial_backlinks = Backlinks {
+        included_pages: vec![PageRef::page_only(&target_slug)],
+        internal_links: vec![
+            PageRef::page_only(&target_slug),
+            PageRef::page_only(&target_slug),
+            PageRef::page_only(&missing_a),
+        ],
+        external_links: vec![Cow::Owned(external_a.clone())],
+    };
+    let initial_files_html =
+        format!(r#"<img src="/local--files/{source_slug}/{file_a}">"#);
+    let initial_forum_html = format!(r#"<a href="/forum/t-{thread_a}/a">thread</a>"#);
+
+    {
+        let ctx = runner.context();
+        LinkService::update(
+            ctx,
+            site_id,
+            source.page_id,
+            &initial_backlinks,
+            Some(PageRef::page_only(&missing_a)),
+        )
+        .await
+        .expect("initial link update should succeed");
+        LinkService::update_missing_files(
+            ctx,
+            site_id,
+            source.page_id,
+            &source_slug,
+            &initial_files_html,
+        )
+        .await
+        .expect("initial missing-file update should succeed");
+        LinkService::update_forum_thread_backlinks(
+            ctx,
+            site_id,
+            source.page_id,
+            &initial_forum_html,
+            &Backlinks::default(),
+        )
+        .await
+        .expect("initial forum backlink update should succeed");
+    }
+
+    let initial_links = LinkService::get_from(runner.context(), source.page_id)
+        .await
+        .expect("initial links should load");
+    let initial_present = initial_links
+        .present
+        .iter()
+        .map(|connection| {
+            (
+                (connection.to_page_id, connection.connection_type),
+                connection.count,
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    assert_eq!(
+        initial_present,
+        HashMap::from([
+            ((target.page_id, ConnectionType::Link), 2),
+            ((target.page_id, ConnectionType::IncludeMessy), 1),
+        ])
+    );
+    let initial_missing = initial_links
+        .absent
+        .iter()
+        .map(|connection| {
+            (
+                (
+                    connection.to_site_id,
+                    connection.to_page_slug.clone(),
+                    connection.connection_type,
+                ),
+                connection.count,
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    assert_eq!(
+        initial_missing,
+        HashMap::from([
+            ((site_id, missing_a.clone(), ConnectionType::Link), 1),
+            ((site_id, missing_a.clone(), ConnectionType::Redirect), 1),
+        ])
+    );
+    let target_link_created_at = initial_links
+        .present
+        .iter()
+        .find(|connection| {
+            connection.to_page_id == target.page_id
+                && connection.connection_type == ConnectionType::Link
+        })
+        .expect("target link connection should exist")
+        .created_at;
+    assert_eq!(initial_links.external.len(), 1);
+    assert_eq!(initial_links.external[0].url, external_a);
+    assert_eq!(initial_links.external[0].count, 1);
+    let initial_files =
+        LinkService::get_missing_files_from(runner.context(), source.page_id)
+            .await
+            .expect("initial missing files should load");
+    assert_eq!(initial_files.files.len(), 1);
+    assert_eq!(initial_files.files[0].file_name, file_a);
+    assert_eq!(initial_files.files[0].count, 1);
+    assert_eq!(
+        forum_backlink_thread_ids(&runner, source.page_id).await,
+        vec![thread_a]
+    );
+
+    let changed_backlinks = Backlinks {
+        included_pages: Vec::new(),
+        internal_links: vec![
+            PageRef::page_only(&target_slug),
+            PageRef::page_only(&missing_b),
+        ],
+        external_links: vec![
+            Cow::Owned(external_a.clone()),
+            Cow::Owned(external_a.clone()),
+            Cow::Owned(external_b.clone()),
+        ],
+    };
+    let changed_files_html = format!(
+        concat!(
+            r#"<img src="/local--files/{slug}/{file}">"#,
+            r#"<img src="/local--files/{slug}/{file}">"#,
+        ),
+        slug = source_slug,
+        file = file_b,
+    );
+    let changed_forum_html = format!(r#"<a href="/forum/t-{thread_b}/b">thread</a>"#);
+
+    {
+        let ctx = runner.context();
+        LinkService::update(
+            ctx,
+            site_id,
+            source.page_id,
+            &changed_backlinks,
+            Some(PageRef::page_only(&missing_b)),
+        )
+        .await
+        .expect("changed link update should succeed");
+        LinkService::update_missing_files(
+            ctx,
+            site_id,
+            source.page_id,
+            &source_slug,
+            &changed_files_html,
+        )
+        .await
+        .expect("changed missing-file update should succeed");
+        LinkService::update_forum_thread_backlinks(
+            ctx,
+            site_id,
+            source.page_id,
+            &changed_forum_html,
+            &Backlinks::default(),
+        )
+        .await
+        .expect("changed forum backlink update should succeed");
+    }
+
+    let changed_links = LinkService::get_from(runner.context(), source.page_id)
+        .await
+        .expect("changed links should load");
+    let changed_present = changed_links
+        .present
+        .iter()
+        .map(|connection| {
+            (
+                (connection.to_page_id, connection.connection_type),
+                connection.count,
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    assert_eq!(
+        changed_present,
+        HashMap::from([((target.page_id, ConnectionType::Link), 1)])
+    );
+    let changed_target_link = changed_links
+        .present
+        .iter()
+        .find(|connection| {
+            connection.to_page_id == target.page_id
+                && connection.connection_type == ConnectionType::Link
+        })
+        .expect("updated target link connection should exist");
+    assert_eq!(changed_target_link.created_at, target_link_created_at);
+    assert!(changed_target_link.updated_at.is_some());
+
+    let changed_missing = changed_links
+        .absent
+        .iter()
+        .map(|connection| {
+            (
+                (
+                    connection.to_site_id,
+                    connection.to_page_slug.clone(),
+                    connection.connection_type,
+                ),
+                connection.count,
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    assert_eq!(
+        changed_missing,
+        HashMap::from([
+            ((site_id, missing_b.clone(), ConnectionType::Link), 1),
+            ((site_id, missing_b.clone(), ConnectionType::Redirect), 1),
+        ])
+    );
+
+    let changed_external = changed_links
+        .external
+        .iter()
+        .map(|link| (link.url.clone(), link.count))
+        .collect::<HashMap<_, _>>();
+    assert_eq!(
+        changed_external,
+        HashMap::from([(external_a, 2), (external_b, 1)])
+    );
+
+    let changed_files =
+        LinkService::get_missing_files_from(runner.context(), source.page_id)
+            .await
+            .expect("changed missing files should load");
+    assert_eq!(changed_files.files.len(), 1);
+    assert_eq!(changed_files.files[0].to_page_slug, source_slug);
+    assert_eq!(changed_files.files[0].file_name, file_b);
+    assert_eq!(changed_files.files[0].count, 2);
+    assert_eq!(
+        forum_backlink_thread_ids(&runner, source.page_id).await,
+        vec![thread_b]
+    );
+
+    {
+        let ctx = runner.context();
+        LinkService::update(ctx, site_id, source.page_id, &Backlinks::default(), None)
+            .await
+            .expect("empty link update should remove stored links");
+        LinkService::update_missing_files(
+            ctx,
+            site_id,
+            source.page_id,
+            &source_slug,
+            "<p>no missing files</p>",
+        )
+        .await
+        .expect("empty missing-file update should remove stored files");
+        LinkService::update_forum_thread_backlinks(
+            ctx,
+            site_id,
+            source.page_id,
+            "<p>no forum links</p>",
+            &Backlinks::default(),
+        )
+        .await
+        .expect("empty forum backlink update should remove stored backlinks");
+    }
+
+    assert!(
+        snapshot_link_state(&runner, source.page_id)
+            .await
+            .is_empty()
     );
 }

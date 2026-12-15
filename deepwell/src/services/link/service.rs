@@ -630,35 +630,51 @@ impl LinkService {
         let txn = ctx.transaction();
         let candidate_ids = Self::extract_forum_thread_backlink_ids(html_body, backlinks);
 
+        let existing_rows: Vec<(i64, i64)> = ForumThreadBacklink::find()
+            .select_only()
+            .column(forum_thread_backlink::Column::SiteId)
+            .column(forum_thread_backlink::Column::ForumThreadId)
+            .filter(forum_thread_backlink::Column::PageId.eq(page_id))
+            .into_tuple()
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+        let existing = existing_rows.into_iter().collect::<BTreeSet<_>>();
+
+        let desired_thread_ids = if candidate_ids.is_empty() {
+            BTreeSet::new()
+        } else {
+            let valid_thread_ids: Vec<i64> = ForumThread::find()
+                .select_only()
+                .column(forum_thread::Column::ForumThreadId)
+                .filter(
+                    Condition::all()
+                        .add(forum_thread::Column::SiteId.eq(site_id))
+                        .add(forum_thread::Column::DeletedAt.is_null())
+                        .add(forum_thread::Column::ForumThreadId.is_in(candidate_ids)),
+                )
+                .into_tuple()
+                .all(txn)
+                .await
+                .or_raise(make_error)?;
+            valid_thread_ids.into_iter().collect::<BTreeSet<_>>()
+        };
+
+        if forum_thread_backlinks_unchanged(&existing, site_id, &desired_thread_ids) {
+            return Ok(());
+        }
+
         ForumThreadBacklink::delete_many()
             .filter(forum_thread_backlink::Column::PageId.eq(page_id))
             .exec(txn)
             .await
             .or_raise(make_error)?;
 
-        if candidate_ids.is_empty() {
+        if desired_thread_ids.is_empty() {
             return Ok(());
         }
 
-        let valid_thread_ids: Vec<i64> = ForumThread::find()
-            .select_only()
-            .column(forum_thread::Column::ForumThreadId)
-            .filter(
-                Condition::all()
-                    .add(forum_thread::Column::SiteId.eq(site_id))
-                    .add(forum_thread::Column::DeletedAt.is_null())
-                    .add(forum_thread::Column::ForumThreadId.is_in(candidate_ids)),
-            )
-            .into_tuple()
-            .all(txn)
-            .await
-            .or_raise(make_error)?;
-
-        if valid_thread_ids.is_empty() {
-            return Ok(());
-        }
-
-        let rows = valid_thread_ids
+        let rows = desired_thread_ids
             .into_iter()
             .map(|forum_thread_id| forum_thread_backlink::ActiveModel {
                 site_id: Set(site_id),
@@ -726,6 +742,17 @@ impl LinkService {
             pages,
         })
     }
+}
+
+fn forum_thread_backlinks_unchanged(
+    existing: &BTreeSet<(i64, i64)>,
+    site_id: i64,
+    desired_thread_ids: &BTreeSet<i64>,
+) -> bool {
+    existing.len() == desired_thread_ids.len()
+        && existing.iter().all(|(existing_site_id, thread_id)| {
+            *existing_site_id == site_id && desired_thread_ids.contains(thread_id)
+        })
 }
 
 async fn update_connections(
@@ -1027,9 +1054,10 @@ async fn update_external_links(
 
 #[cfg(test)]
 mod forum_thread_backlink_tests {
-    use super::LinkService;
+    use super::{LinkService, forum_thread_backlinks_unchanged};
     use ftml::data::Backlinks;
     use std::borrow::Cow;
+    use std::collections::BTreeSet;
 
     #[test]
     fn extracts_deduplicated_forum_thread_ids_from_html_and_links() {
@@ -1054,5 +1082,40 @@ mod forum_thread_backlink_tests {
         let ids =
             LinkService::extract_forum_thread_backlink_ids(html, &Backlinks::default());
         assert!(ids.is_empty());
+    }
+
+    #[test]
+    fn forum_thread_backlink_comparison_detects_exact_set_matches() {
+        let desired = BTreeSet::from([11, 22]);
+        assert!(forum_thread_backlinks_unchanged(
+            &BTreeSet::from([(3, 11), (3, 22)]),
+            3,
+            &desired,
+        ));
+        assert!(forum_thread_backlinks_unchanged(
+            &BTreeSet::new(),
+            3,
+            &BTreeSet::new(),
+        ));
+        assert!(!forum_thread_backlinks_unchanged(
+            &BTreeSet::from([(3, 11)]),
+            3,
+            &desired,
+        ));
+        assert!(!forum_thread_backlinks_unchanged(
+            &BTreeSet::from([(3, 11), (3, 22), (3, 33)]),
+            3,
+            &desired,
+        ));
+        assert!(!forum_thread_backlinks_unchanged(
+            &BTreeSet::from([(4, 11), (3, 22)]),
+            3,
+            &desired,
+        ));
+        assert!(!forum_thread_backlinks_unchanged(
+            &BTreeSet::from([(3, 11), (3, 22)]),
+            3,
+            &BTreeSet::new(),
+        ));
     }
 }
