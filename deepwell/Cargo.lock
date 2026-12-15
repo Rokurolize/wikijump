@@ -1226,6 +1226,7 @@ dependencies = [
  "fluent-syntax",
  "ftml",
  "futures",
+ "hashlink",
  "hex",
  "http",
  "intl-memoizer",

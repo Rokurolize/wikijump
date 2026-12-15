@@ -156,9 +156,17 @@ impl BlueprintPageService {
         page: &str,
         wikitext: String,
     ) -> Result<String> {
-        let Some(template) =
-            Self::get_page_template(ctx, site_id, category, page).await?
-        else {
+        let template = Self::get_page_template(ctx, site_id, category, page).await?;
+        Self::apply_loaded_page_template(ctx, site_id, template, wikitext).await
+    }
+
+    pub(crate) async fn apply_loaded_page_template(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        template: Option<String>,
+        wikitext: String,
+    ) -> Result<String> {
+        let Some(template) = template else {
             return Ok(wikitext);
         };
 
@@ -201,17 +209,34 @@ impl BlueprintPageService {
             return Ok(None);
         };
 
-        Self::get_page_wikitext_optional(ctx, site_id, template_slug.as_ref())
-            .await
-            .or_raise(|| {
-                Error::new(
-                    format!(
-                        "failed to get page template '{}' on site ID {}",
-                        template_slug, site_id,
-                    ),
-                    ErrorType::BlueprintPage,
-                )
-            })
+        let key = (site_id, template_slug.as_ref().to_owned());
+        if let Some(cache) = ctx.render_ahead_cache()
+            && let Some(value) = cache
+                .templates
+                .lock()
+                .ok()
+                .and_then(|map| map.get(&key).cloned())
+        {
+            return Ok(value);
+        }
+        let value =
+            Self::get_page_wikitext_optional(ctx, site_id, template_slug.as_ref())
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        format!(
+                            "failed to get page template '{}' on site ID {}",
+                            template_slug, site_id,
+                        ),
+                        ErrorType::BlueprintPage,
+                    )
+                })?;
+        if let Some(cache) = ctx.render_ahead_cache()
+            && let Ok(mut map) = cache.templates.lock()
+        {
+            map.insert(key, value.clone());
+        }
+        Ok(value)
     }
 
     fn slugs_with_category<'a>(

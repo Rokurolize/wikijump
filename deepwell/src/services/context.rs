@@ -100,8 +100,59 @@ struct TransactionReadCache {
     site_allows_view: HashMap<(Option<i64>, i64), bool>,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct RenderAheadCache {
+    pub(crate) templates: Mutex<HashMap<(i64, String), Option<String>>>,
+    sites: Mutex<HashMap<i64, SiteModel>>,
+    categories: Mutex<HashMap<(i64, i64), PageCategoryModel>>,
+    pub(crate) texts: Arc<Mutex<RenderTextCache>>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct RenderTextCache {
+    entries: hashlink::LinkedHashMap<TextHash, String>,
+    bytes: usize,
+}
+
+impl RenderAheadCache {
+    pub(crate) fn new(texts: Arc<Mutex<RenderTextCache>>) -> Self {
+        Self {
+            texts,
+            ..Default::default()
+        }
+    }
+}
+
+impl RenderTextCache {
+    const LIMIT: usize = 256 * 1024 * 1024;
+
+    pub(crate) fn get(&mut self, hash: &[u8]) -> Option<String> {
+        self.entries.to_back(hash).cloned()
+    }
+
+    pub(crate) fn insert(&mut self, hash: TextHash, text: String) {
+        self.insert_bounded(hash, text, Self::LIMIT);
+    }
+
+    fn insert_bounded(&mut self, hash: TextHash, text: String, limit: usize) {
+        if self.entries.to_back(&hash).is_some() {
+            return;
+        }
+        self.bytes += text.capacity() + 128;
+        self.entries.insert(hash, text);
+        while self.bytes > limit {
+            let Some((_, evicted)) = self.entries.pop_front() else {
+                break;
+            };
+            self.bytes -= evicted.capacity() + 128;
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ServiceContext<'txn> {
+    ahead: Option<Arc<RenderAheadCache>>,
+    rendered_texts: Mutex<Vec<(TextHash, String)>>,
     state: ServerState,
     transaction: &'txn DatabaseTransaction,
     request_ctx: RequestContext,
@@ -178,6 +229,8 @@ enum PostCommitRerenderTrust {
 impl<'txn> ServiceContext<'txn> {
     pub fn new(state: &ServerState, transaction: &'txn DatabaseTransaction) -> Self {
         ServiceContext {
+            ahead: None,
+            rendered_texts: Mutex::default(),
             state: Arc::clone(state),
             transaction,
             request_ctx: RequestContext::default(),
@@ -193,6 +246,33 @@ impl<'txn> ServiceContext<'txn> {
     }
 
     #[inline]
+    pub(crate) fn with_render_ahead_cache(
+        mut self,
+        cache: Arc<RenderAheadCache>,
+    ) -> Self {
+        self.ahead = Some(cache);
+        self
+    }
+
+    pub(crate) fn render_ahead_cache(&self) -> Option<&RenderAheadCache> {
+        self.ahead.as_deref()
+    }
+
+    pub(crate) fn remember_render_text(&self, hash: TextHash, text: &str) {
+        if self.ahead.is_some()
+            && let Ok(mut texts) = self.rendered_texts.lock()
+        {
+            texts.push((hash, text.to_owned()));
+        }
+    }
+
+    pub(crate) fn take_rendered_texts(&self) -> Vec<(TextHash, String)> {
+        self.rendered_texts
+            .lock()
+            .map(|mut texts| std::mem::take(&mut *texts))
+            .unwrap_or_default()
+    }
+
     pub fn with_request(mut self, request_ctx: RequestContext) -> Self {
         self.request_ctx = request_ctx;
         self.user_permissions = OnceCell::new();
@@ -283,6 +363,9 @@ impl<'txn> ServiceContext<'txn> {
     }
 
     pub(crate) fn cached_site_by_id(&self, site_id: i64) -> Option<SiteModel> {
+        if let Some(cache) = &self.ahead {
+            return cache.sites.lock().ok()?.get(&site_id).cloned();
+        }
         self.read_cache
             .lock()
             .ok()
@@ -290,6 +373,12 @@ impl<'txn> ServiceContext<'txn> {
     }
 
     pub(crate) fn cache_site_by_id(&self, site_id: i64, site: &SiteModel) {
+        if let Some(cache) = &self.ahead
+            && let Ok(mut sites) = cache.sites.lock()
+        {
+            sites.insert(site_id, site.clone());
+            return;
+        }
         if let Ok(mut cache) = self.read_cache.lock() {
             cache.sites_by_id.insert(site_id, site.clone());
         }
@@ -307,6 +396,14 @@ impl<'txn> ServiceContext<'txn> {
         site_id: i64,
         category_id: i64,
     ) -> Option<PageCategoryModel> {
+        if let Some(cache) = &self.ahead {
+            return cache
+                .categories
+                .lock()
+                .ok()?
+                .get(&(site_id, category_id))
+                .cloned();
+        }
         self.read_cache.lock().ok().and_then(|cache| {
             cache.categories_by_id.get(&(site_id, category_id)).cloned()
         })
@@ -318,6 +415,12 @@ impl<'txn> ServiceContext<'txn> {
         category_id: i64,
         category: &PageCategoryModel,
     ) {
+        if let Some(cache) = &self.ahead
+            && let Ok(mut categories) = cache.categories.lock()
+        {
+            categories.insert((site_id, category_id), category.clone());
+            return;
+        }
         if let Ok(mut cache) = self.read_cache.lock() {
             cache
                 .categories_by_id
@@ -564,6 +667,16 @@ impl<'txn> ServiceContext<'txn> {
         hash: TextHash,
         contents: String,
     ) -> Result<()> {
+        if let Some(cache) = &self.ahead {
+            if cache
+                .texts
+                .lock()
+                .is_ok_and(|mut texts| texts.entries.to_back(&hash).is_some())
+            {
+                return Ok(());
+            }
+            self.remember_render_text(hash, &contents);
+        }
         let mut pending = self.pending_texts.lock().map_err(|_| {
             Error::new("failed to queue compiled text write", ErrorType::Text).raise()
         })?;
@@ -642,6 +755,8 @@ impl<'txn> ServiceContext<'txn> {
         transaction: &'a DatabaseTransaction,
     ) -> ServiceContext<'a> {
         ServiceContext {
+            ahead: None,
+            rendered_texts: Mutex::default(),
             state: Arc::clone(&self.state),
             transaction,
             request_ctx: self.request_ctx.clone(),
@@ -852,6 +967,38 @@ mod tests {
     use crate::types::Reference;
     use std::borrow::Cow;
     use time::OffsetDateTime;
+
+    #[test]
+    fn render_text_cache_bounds_entries_and_refreshes_reads() {
+        let mut cache = RenderTextCache::default();
+        for key in [1, 2, 1] {
+            cache.insert_bounded([key; 16], String::from("x"), 258);
+        }
+        assert_eq!(cache.bytes, 258);
+        assert_eq!(cache.get(&[2; 16]).as_deref(), Some("x"));
+        cache.insert_bounded([3; 16], String::from("z"), 258);
+        assert_eq!(cache.get(&[1; 16]), None);
+        assert_eq!(cache.get(&[2; 16]).as_deref(), Some("x"));
+        assert_eq!(cache.get(&[3; 16]).as_deref(), Some("z"));
+    }
+
+    #[test]
+    fn render_batches_share_text_but_refresh_template_misses() {
+        let first = RenderAheadCache::default();
+        let key = (1, String::from("news:_template"));
+        first.templates.lock().unwrap().insert(key.clone(), None);
+        first
+            .texts
+            .lock()
+            .unwrap()
+            .insert([1; 16], String::from("body"));
+        let next = RenderAheadCache::new(Arc::clone(&first.texts));
+        assert_eq!(next.templates.lock().unwrap().get(&key), None);
+        assert_eq!(
+            next.texts.lock().unwrap().get(&[1; 16]).as_deref(),
+            Some("body")
+        );
+    }
 
     fn session_model() -> SessionModel {
         SessionModel {

@@ -1281,16 +1281,16 @@ impl PageRevisionService {
         } else {
             None
         };
-        let pagepath_backlinks = match BlueprintPageService::get_page_template(
+        let template = BlueprintPageService::get_page_template(
             ctx,
             site_id,
             category_slug,
             page_slug,
         )
         .await
-        .or_raise(make_error)?
-        {
-            Some(template) => parse_wikidot_data_form_definition(&template)
+        .or_raise(make_error)?;
+        let pagepath_backlinks = match template.as_deref() {
+            Some(template) => parse_wikidot_data_form_definition(template)
                 .filter(|definition| definition.supports_observed_create_edit())
                 .and_then(|definition| {
                     parse_observed_wikidot_data_form_values(&definition, &wikitext)
@@ -1311,12 +1311,8 @@ impl PageRevisionService {
         };
         let inflight_include_wikitext =
             use_inflight_self_include.then(|| wikitext.clone());
-        let wikitext = BlueprintPageService::apply_page_template(
-            ctx,
-            site_id,
-            category_slug,
-            page_slug,
-            wikitext,
+        let wikitext = BlueprintPageService::apply_loaded_page_template(
+            ctx, site_id, template, wikitext,
         )
         .await
         .or_raise(make_error)?;
