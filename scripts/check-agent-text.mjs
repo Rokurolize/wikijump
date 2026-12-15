@@ -10,6 +10,7 @@ const documentationAllowlist = [
   /(?:^|\/)LICENSE(?:\.md)?$/u,
   /(?:^|\/)LICENSES\/[^/]+\.md$/u,
   /^\.claude\/skills\/[^/]+\/SKILL\.md$/u,
+  /^\.github\/pull_request_template\.md$/u,
 ]
 
 const attributionZones = [
