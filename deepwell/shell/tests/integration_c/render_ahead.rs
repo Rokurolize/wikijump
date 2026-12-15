@@ -456,3 +456,38 @@ async fn render_ahead_dry_run_renders_nothing() {
 
     fixture.cleanup().await;
 }
+
+#[tokio::test]
+async fn render_ahead_retries_unblocked_pages_after_batch_rollback() {
+    let first =
+        Fixture::new_with_lock_timeout("batch-first", Duration::from_millis(250)).await;
+    let second = Fixture::new("batch-second").await;
+    let ids = format!("{},{}", first.page_id, second.page_id);
+    let settings = |name: &str| match name {
+        "DEEPWELL_RENDER_AHEAD_PAGE_IDS" => Some(ids.clone()),
+        "DEEPWELL_RENDER_AHEAD_CONCURRENCY" => Some(String::from("1")),
+        "DEEPWELL_RENDER_AHEAD_DRY_RUN" => Some(String::from("false")),
+        _ => None,
+    };
+    let initial = run_render_ahead(&first.state, settings).await.unwrap();
+    assert_eq!(count(&initial, "rendered"), 2, "{initial}");
+    first.invalidate_ahead_row().await;
+    second.invalidate_ahead_row().await;
+    let blocker = second.lock_ahead_row().await;
+    let retried = run_render_ahead(&first.state, settings).await.unwrap();
+    blocker.rollback().await.unwrap();
+    assert_eq!(count(&retried, "rendered"), 1, "{retried}");
+    assert_eq!(
+        retried["lock_blocked_page_ids"],
+        serde_json::json!([second.page_id])
+    );
+    let recovered = run_render_ahead(&first.state, settings).await.unwrap();
+    assert_eq!(count(&recovered, "rendered"), 1, "{recovered}");
+    assert_eq!(
+        count(&recovered, "stale_without_valid_ahead"),
+        0,
+        "{recovered}"
+    );
+    first.cleanup().await;
+    second.cleanup().await;
+}

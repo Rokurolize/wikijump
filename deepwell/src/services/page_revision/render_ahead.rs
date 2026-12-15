@@ -23,14 +23,14 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::ServiceContext;
 use crate::services::render::{CorpusRenderTrace, RenderPageOutput};
 use crate::types::PageId;
-use sea_orm::{ConnectionTrait, Statement, Value};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, Value};
 
 impl PageRevisionService {
-    pub(crate) async fn render_ahead(
+    pub(crate) async fn prepare_ahead_row(
         ctx: &ServiceContext<'_>,
         id: PageId,
         trace: Option<&CorpusRenderTrace>,
-    ) -> Result<i64> {
+    ) -> Result<[Value; 11]> {
         let PageId {
             site_id,
             category_id,
@@ -63,17 +63,46 @@ impl PageRevisionService {
             ..
         } = fresh_render.into_output();
 
-        let txn = ctx.transaction();
+        Ok([
+            Value::from(rendered_revision_id),
+            Value::from(site_id),
+            Value::from(page_id),
+            Value::from(revision.wikitext_hash.clone()),
+            Value::from(revision.updated_at),
+            Value::from(compiled_body_html_hash.to_vec()),
+            Value::from(compiled_body_styles_hash.to_vec()),
+            Value::from(compiled_top_bar_html_hash.map(Vec::from)),
+            Value::from(compiled_side_bar_html_hash.map(Vec::from)),
+            Value::from(compiled_at),
+            Value::from(compiled_generator),
+        ])
+    }
+
+    pub(crate) async fn stage_ahead_rows(
+        txn: &DatabaseTransaction,
+        rows: Vec<[Value; 11]>,
+    ) -> Result<()> {
+        let placeholders = (0..rows.len())
+            .map(|i| {
+                let params = (1..=11)
+                    .map(|n| format!("${}", i * 11 + n))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("({params},NOW())")
+            })
+            .collect::<Vec<_>>()
+            .join(",");
         txn.execute_raw(Statement::from_sql_and_values(
             txn.get_database_backend(),
-            r#"
+            format!(
+                r#"
             INSERT INTO page_revision_render_ahead (
                 revision_id, site_id, page_id, wikitext_hash, source_updated_at,
                 compiled_body_html_hash, compiled_body_styles_hash,
                 compiled_top_bar_html_hash, compiled_side_bar_html_hash,
                 compiled_at, compiled_generator, rendered_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+            VALUES {placeholders}
             ON CONFLICT (revision_id) DO UPDATE SET
                 site_id = EXCLUDED.site_id,
                 page_id = EXCLUDED.page_id,
@@ -86,24 +115,14 @@ impl PageRevisionService {
                 compiled_at = EXCLUDED.compiled_at,
                 compiled_generator = EXCLUDED.compiled_generator,
                 rendered_at = EXCLUDED.rendered_at
-            "#,
-            [
-                Value::from(revision.revision_id),
-                Value::from(site_id),
-                Value::from(page_id),
-                Value::from(revision.wikitext_hash.clone()),
-                Value::from(revision.updated_at),
-                Value::from(compiled_body_html_hash.to_vec()),
-                Value::from(compiled_body_styles_hash.to_vec()),
-                Value::from(compiled_top_bar_html_hash.map(Vec::from)),
-                Value::from(compiled_side_bar_html_hash.map(Vec::from)),
-                Value::from(compiled_at),
-                Value::from(compiled_generator),
-            ],
+            "#
+            ),
+            rows.into_iter().flatten(),
         ))
         .await
-        .or_raise(make_error)?;
-
-        Ok(rendered_revision_id)
+        .or_raise(|| {
+            Error::new("failed to stage render-ahead rows", ErrorType::PageRevision)
+        })?;
+        Ok(())
     }
 }
