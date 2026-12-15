@@ -510,20 +510,21 @@ test("the deepwell image bakes dependency artifacts into a reusable builder stag
   assert.ok(finalCargoCleanIndex !== -1 && finalCargoCleanIndex < finalCargoBuildIndex);
 });
 
-test("the dependency stage stages every Cargo workspace manifest and library target", async () => {
+test("the dependency stage includes every Cargo workspace manifest and library target", async () => {
   const root = path.join(repositoryRoot, "deepwell");
   const dockerfile = await fs.readFile(path.join(repositoryRoot, "install/prod/deepwell/Dockerfile"), "utf8");
   const stage = deepwellDependencyStageSource(dockerfile);
-  const metadata = spawnSync("cargo", ["metadata", "--format-version=1", "--no-deps", "--offline", "--locked"], {
-    cwd: root, encoding: "utf8",
-  });
+  const metadata = spawnSync("python3", [
+    "-c",
+    'import json, tomllib; print(json.dumps(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["members"]))',
+  ], {cwd: root, encoding: "utf8"});
   assert.equal(metadata.status, 0, metadata.stderr);
-  for (const pkg of JSON.parse(metadata.stdout).packages) {
-    const manifest = path.relative(repositoryRoot, pkg.manifest_path);
+  for (const member of JSON.parse(metadata.stdout)) {
+    const manifest = path.posix.join("deepwell", member, "Cargo.toml");
     assert.ok(DEEPWELL_DEPENDENCY_INPUTS.includes(manifest), manifest);
     assert.ok(stage.includes(`COPY ./${manifest} `), manifest);
-    for (const target of pkg.targets.filter((entry) => entry.src_path.endsWith("/src/lib.rs"))) {
-      const source = path.relative(root, target.src_path);
+    const source = path.posix.join(member, "src/lib.rs");
+    if (await fs.stat(path.join(root, source), {throwIfNoEntry: false})) {
       assert.ok(stage.includes(source), source);
     }
   }
