@@ -23,6 +23,7 @@ use std::num::NonZeroU32;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use sea_orm::sea_query::{Expr, ExprTrait, PgFunc};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
 use super::literal_regions::LiteralRegionIndex;
@@ -458,11 +459,7 @@ impl RenderService {
         }
 
         let page_ids = nodes.keys().copied().collect::<Vec<_>>();
-        let relationships = PageParent::find()
-            .filter(page_parent::Column::ParentPageId.is_in(page_ids.clone()))
-            .filter(page_parent::Column::ChildPageId.is_in(page_ids))
-            .order_by_asc(page_parent::Column::ChildPageId)
-            .limit(PAGE_TREE_QUERY_LIMIT)
+        let relationships = page_tree_relationships(page_ids)
             .all(txn)
             .await
             .or_raise(make_error)?;
@@ -486,6 +483,15 @@ impl RenderService {
     }
 }
 
+fn page_tree_relationships(page_ids: Vec<i64>) -> sea_orm::Select<PageParent> {
+    let ids = PgFunc::any(Expr::val(page_ids));
+    PageParent::find()
+        .filter(Expr::col(page_parent::Column::ParentPageId).eq(ids.clone()))
+        .filter(Expr::col(page_parent::Column::ChildPageId).eq(ids))
+        .order_by_asc(page_parent::Column::ChildPageId)
+        .limit(PAGE_TREE_QUERY_LIMIT)
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
@@ -496,6 +502,16 @@ mod tests {
         sort_page_tree_children,
     };
     use std::collections::HashMap;
+
+    #[test]
+    fn full_page_tree_binds_two_arrays_and_a_limit() {
+        use sea_orm::{DbBackend, QueryTrait};
+
+        let query = super::page_tree_relationships((1..=50_000).collect())
+            .build(DbBackend::Postgres);
+        assert_eq!(query.sql.matches("ANY(").count(), 2);
+        assert_eq!(query.values.unwrap().0.len(), 3);
+    }
 
     fn fixture_tree() -> PageTree {
         let nodes = [

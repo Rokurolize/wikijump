@@ -780,6 +780,11 @@ impl RenderService {
                 "exact total unavailable",
             ));
         }
+        if wants_content && pages.iter().any(|page| page.site_id != current_site_id) {
+            return Ok(ListPagesBlockRenderResult::PreserveOriginal(
+                "cross-site content expansion is unsupported",
+            ));
+        }
         let rendered_rows = pages.len();
         let total = exact_total.unwrap_or(rendered_rows);
         let body = template.body();
@@ -1272,17 +1277,6 @@ impl RenderService {
             } else {
                 BTreeMap::new()
             };
-            if wants_content && page_wikitext.is_some() && page.site_id != current_site_id
-            {
-                return Err(Error::new(
-                    format!(
-                        "ListPages content row page ID {} belongs to site ID {}, not current site ID {}",
-                        page.page_id, page.site_id, current_site_id,
-                    ),
-                    ErrorType::Render,
-                )
-                .into());
-            }
             let selected_page_info = page_wikitext.as_deref().map(|_| {
                 list_pages_selected_page_info(
                     page,
