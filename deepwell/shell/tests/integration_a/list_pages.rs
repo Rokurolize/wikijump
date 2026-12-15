@@ -1086,7 +1086,7 @@ async fn delayed_listpages_rows_keep_wikidot_whitespace_boundaries() {
     .html_output
     .body;
     assert!(
-        nbsp_preview.contains("&#160;"),
+        nbsp_preview.contains("<br />\n&nbsp;<br />\nTAIL</p>"),
         "an NBSP-only delayed source line remains authored content:\n{nbsp_preview}",
     );
     assert!(
@@ -6592,7 +6592,7 @@ async fn listpages_default_rows_expand_secondary_page_body_modules() {
     assert!(
         preview.contains("Invalid indentification token.")
             && preview.contains("Inviting users has been disabled due to severe abuse.")
-            && preview.contains("The SimpleTodo module must have an id.")
+            && preview.contains("[[module <em>SimpleToDo</em>]] No such module")
             && preview.contains(
                 r#"<div class="join-box"><a href="javascript:;" onclick="WIKIDOT.page.listeners.join(event, 'unified')">Join</a></div>"#,
             )
@@ -6602,10 +6602,8 @@ async fn listpages_default_rows_expand_secondary_page_body_modules() {
                 .matches("The ListPages module does not work recursively.")
                 .count()
                 == 2
-            && preview.contains(r#"<div class="title">Permission error</div>"#)
-            && preview.contains(
-                "This tool is for use by the administrators of this site",
-            )
+            && preview.contains("[[module <em>PetitionAdmin</em>]] No such module")
+            && !preview.contains("This tool is for use by the administrators of this site")
             && preview.contains("No sites provided.")
             && preview.contains("[[module <em>FeaturedSite</em>]] No such module")
             && !preview.contains("thumbnails.wdfiles.com")
@@ -6646,8 +6644,9 @@ async fn listpages_default_rows_expand_secondary_page_body_modules() {
             r#"<div class="error-block">Inviting users has been disabled"#,
         )) && preview.contains(concat!(
             "site admin dashboard</a>.</div>",
-            "<p>INVITE_END<br />\nTODO_START</p>",
-            r#"<div class="error-block">The SimpleTodo module must have an id.</div>"#,
+            "<p>INVITE_END<br />\nTODO_START</p>\n",
+            r#"<div class="error-block">[[module <em>SimpleToDo</em>]] No such module, please "#,
+            r#"<a href="https://www.wikidot.com/doc:modules" target="_blank">check available modules</a> and fix this page.</div>"#,
             "<p>TODO_END",
         )),
         "selected block-valued module errors must split their surrounding paragraphs exactly once:\n{preview}",

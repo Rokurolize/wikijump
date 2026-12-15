@@ -12663,7 +12663,7 @@ async fn wikidot_user_blocks_match_live_preview_and_saved_page_identity_boundari
             " does not match any existing user name</span>",
         ),
         concat!(
-            "<span class=\"error-inline\"><em>v7ws=&quot;alpha beta&#160;gamma&quot;</em>",
+            "<span class=\"error-inline\"><em>v7ws=&quot;alpha beta&nbsp;gamma&quot;</em>",
             " does not match any existing user name</span>",
         ),
         concat!(

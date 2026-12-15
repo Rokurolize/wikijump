@@ -506,9 +506,9 @@ async fn image_head_ascii_whitespace_boundary_matches_live_preview_and_saved_pag
             case_id: "m776-nbsp",
             source: "[[f=image\u{00a0}https://example.com/a.png\u{00a0}width=\"100px\"]]",
             expected: concat!(
-                "<p>[[f=image&#160;",
+                "<p>[[f=image&nbsp;",
                 r#"<a href="https://example.com/a.png%C2%A0width=">"#,
-                "https://example.com/a.png&#160;width=</a>",
+                "https://example.com/a.png&nbsp;width=</a>",
                 "&quot;100px&quot;]]</p>",
             ),
             expected_image_container: None,
@@ -549,9 +549,9 @@ async fn image_head_ascii_whitespace_boundary_matches_live_preview_and_saved_pag
             case_id: "m806-nbsp",
             source: "[[=image\u{00a0}https://example.com/a.png\u{00a0}width=\"100px\"]]",
             expected: concat!(
-                "<p>[[=image&#160;",
+                "<p>[[=image&nbsp;",
                 r#"<a href="https://example.com/a.png%C2%A0width=">"#,
-                "https://example.com/a.png&#160;width=</a>",
+                "https://example.com/a.png&nbsp;width=</a>",
                 "&quot;100px&quot;]]</p>",
             ),
             expected_image_container: None,
