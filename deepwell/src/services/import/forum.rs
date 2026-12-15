@@ -30,6 +30,7 @@ use crate::models::{
 };
 use crate::services::ServiceContext;
 use crate::services::TextService;
+use crate::services::forum_post_revision::ForumPostRevisionService;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait,
     IntoActiveModel, QueryFilter, Set, Statement, Value,
@@ -721,6 +722,45 @@ impl ImportService {
                     )
                 })?;
 
+            let insert_revision = |revision_number| async move {
+                let rendered = ForumPostRevisionService::render_imported(
+                    ctx,
+                    graph.site_id,
+                    &post.title,
+                    post.wikitext.clone(),
+                    &[],
+                    revision_created_at,
+                )
+                .await?;
+                TextService::flush_deferred(ctx).await?;
+                forum_post_revision::ActiveModel {
+                    forum_post_id: Set(post.id),
+                    forum_thread_id: Set(post.thread_id),
+                    forum_category_id: Set(category_id),
+                    forum_group_id: Set(group_id),
+                    site_id: Set(graph.site_id),
+                    user_id: Set(revision_user_id),
+                    created_at: Set(revision_created_at),
+                    revision_number: Set(revision_number),
+                    title: Set(post.title.clone()),
+                    wikitext_hash: Set(wikitext_hash.to_vec()),
+                    compiled_html_hash: Set(rendered.compiled_hash.to_vec()),
+                    compiled_at: Set(rendered.compiled_at),
+                    compiled_generator: Set(rendered.compiled_generator),
+                    comments: Set("Imported Wikidot forum post".to_owned()),
+                    from_wikidot: Set(true),
+                    ..Default::default()
+                }
+                .insert(txn)
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        "cannot insert forum post revision",
+                        ErrorType::DatabaseImport,
+                    )
+                })
+            };
+
             if let Some(existing) = existing {
                 if !existing.from_wikidot
                     || existing.site_id != graph.site_id
@@ -754,25 +794,7 @@ impl ImportService {
                 if content_changed {
                     let next_number =
                         latest_rev.as_ref().map_or(0, |rev| rev.revision_number + 1);
-                    let rev = forum_post_revision::ActiveModel {
-                        forum_post_id: Set(post.id),
-                        site_id: Set(graph.site_id),
-                        user_id: Set(revision_user_id),
-                        created_at: Set(revision_created_at),
-                        revision_number: Set(next_number),
-                        title: Set(post.title.clone()),
-                        wikitext_hash: Set(wikitext_hash.to_vec()),
-                        from_wikidot: Set(true),
-                        ..Default::default()
-                    }
-                    .insert(txn)
-                    .await
-                    .or_raise(|| {
-                        Error::new(
-                            "cannot append forum post revision",
-                            ErrorType::DatabaseImport,
-                        )
-                    })?;
+                    let rev = insert_revision(next_number).await?;
                     latest_revision_id = Some(rev.forum_post_revision_id);
                     output.post_revisions_created += 1;
                 }
@@ -820,25 +842,7 @@ impl ImportService {
                     Error::new("cannot insert forum post", ErrorType::DatabaseImport)
                 })?;
 
-                let rev = forum_post_revision::ActiveModel {
-                    forum_post_id: Set(post.id),
-                    site_id: Set(graph.site_id),
-                    user_id: Set(revision_user_id),
-                    created_at: Set(revision_created_at),
-                    revision_number: Set(0),
-                    title: Set(post.title.clone()),
-                    wikitext_hash: Set(wikitext_hash.to_vec()),
-                    from_wikidot: Set(true),
-                    ..Default::default()
-                }
-                .insert(txn)
-                .await
-                .or_raise(|| {
-                    Error::new(
-                        "cannot insert initial forum post revision",
-                        ErrorType::DatabaseImport,
-                    )
-                })?;
+                let rev = insert_revision(0).await?;
 
                 forum_post::ActiveModel {
                     forum_post_id: Set(post.id),

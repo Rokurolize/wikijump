@@ -257,3 +257,51 @@ async fn discussion_import_rejects_foreign_threads_and_incomplete_graph_before_i
     );
     runner.teardown().await;
 }
+
+#[tokio::test]
+async fn forum_graph_renders_initial_and_edited_revisions_with_thread_coordinates() {
+    let mut runner = TestRunner::setup().await;
+    let input = fixture(&mut runner).await;
+    let src = &input["source"];
+    let cat = &src["category"];
+    let thread = &src["thread"];
+    let post = &src["posts"][0];
+    let mut graph = json!({
+        "site_id":input["site_id"], "source_site":src["site"],
+        "reference":src["reference"], "observed_at":src["observed_at"],
+        "groups":[{"name":cat["group_name"],"sort_index":0}],
+        "categories":[{"id":cat["id"],"group_name":cat["group_name"],"name":"Pages",
+            "sort_index":0,"per_page_discussion":true}],
+        "threads":[{"id":thread["id"],"category_id":cat["id"],"page_id":input["page_id"],
+            "title":"Example","created_at":thread["created_at"],"creator":thread["creator"]}],
+        "actors":src["actors"],
+        "posts":[{"id":post["id"],"thread_id":thread["id"],"user_id":post["user_id"],
+            "created_at":post["created_at"],"wikitext":"Initial"}]
+    });
+    for (number, text) in ["Initial", "Updated"].into_iter().enumerate() {
+        graph["posts"][0]["wikitext"] = json!(text);
+        let result = run_endpoint!(runner, import_wikidot_forum, graph.clone());
+        assert_eq!(result.post_revisions_created, 1);
+        let saved = forum_post::Entity::find_by_id(post["id"].as_i64().unwrap())
+            .one(runner.context().transaction())
+            .await
+            .unwrap()
+            .unwrap();
+        let revision =
+            forum_post_revision::Entity::find_by_id(saved.latest_revision_id.unwrap())
+                .one(runner.context().transaction())
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(revision.revision_number, number as i32);
+        assert_eq!(revision.forum_thread_id, saved.forum_thread_id);
+        assert_eq!(revision.forum_category_id, saved.forum_category_id);
+        assert_eq!(revision.forum_group_id, saved.forum_group_id);
+        let html = TextService::get(runner.context(), &revision.compiled_html_hash)
+            .await
+            .unwrap();
+        assert!(html.contains(text));
+    }
+    let unchanged = run_endpoint!(runner, import_wikidot_forum, graph);
+    assert_eq!(unchanged.post_revisions_created, 0);
+}
