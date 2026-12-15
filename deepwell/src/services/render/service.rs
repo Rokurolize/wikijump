@@ -138,7 +138,8 @@ use super::include_mode::{IncludeMode, protect_messy_includes, restore_messy_inc
 use super::include_resolution::{
     PreparedIncluder, align_include_directive_ranges, collect_include_display_pages,
     collect_missing_include_replacements, expand_malformed_include_targets,
-    extract_include_section_selectors, wikidot_no_such_include_replacement,
+    extract_include_targets, may_have_pinned_includes,
+    wikidot_no_such_include_replacement,
 };
 use super::include_variable_iftags::resolve_unbound_include_variable_iftags;
 #[cfg(test)]
@@ -355,6 +356,9 @@ fn nav_collect_includes(
     if !has_include_opening_candidate(source) {
         return Some(Vec::new());
     }
+    if may_have_pinned_includes(source, settings.layout) {
+        return None;
+    }
     let mut prepared = source.to_owned();
     RenderService::normalize_wikidot_multiline_includes(&mut prepared);
     if settings.layout.legacy() {
@@ -417,6 +421,7 @@ async fn nav_wikitext_and_includes_are_page_independent(
                     site_id,
                     site_slug,
                     include.page_ref(),
+                    None,
                     imported_source_site.as_deref(),
                     &mut include_source_cache,
                 )

@@ -7,6 +7,7 @@ use crate::error::prelude::{Error, ErrorType, ExnError, Result};
 use crate::utils::locale_is_japanese;
 use ftml::data::PageRef;
 use ftml::includes::{FetchedPage, IncludeRef};
+use ftml::layout::Layout;
 use ftml::prelude::Includer;
 use regex::{Regex, RegexBuilder};
 use std::borrow::Cow;
@@ -102,21 +103,46 @@ pub(super) fn split_include_target_section(
     Some((base_target, selector))
 }
 
-pub(super) fn extract_include_section_selectors(
-    wikitext: String,
-) -> (String, Vec<Option<ContentSectionSelector>>) {
-    if !wikitext.contains('{') {
-        return (wikitext, Vec::new());
+const REVISION_SUFFIX: &str = "@rev=";
+
+pub(super) fn may_have_pinned_includes(wikitext: &str, layout: Layout) -> bool {
+    layout == Layout::Wikijump && wikitext.contains(REVISION_SUFFIX)
+}
+
+fn split_include_revision(target: &str) -> Option<(&str, i32)> {
+    let (base, number) = target.split_once(REVISION_SUFFIX)?;
+    if !number.bytes().all(|byte| byte.is_ascii_digit())
+        || PageRef::parse_include(base).ok()?.page().is_empty()
+    {
+        return None;
     }
-    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(&wikitext);
-    let directive_starts = wikidot_include_directive_ranges(&wikitext)
+    Some((base, number.parse().ok()?))
+}
+
+#[derive(Debug)]
+pub(super) struct IncludeTarget {
+    pub(super) page: PageRef,
+    pub(super) revision: Option<i32>,
+    pub(super) section: Option<ContentSectionSelector>,
+}
+
+pub(super) fn extract_include_targets(
+    wikitext: &str,
+    layout: Layout,
+) -> Option<(String, Vec<IncludeTarget>)> {
+    let allow_pins = may_have_pinned_includes(wikitext, layout);
+    if !allow_pins && !wikitext.contains('{') {
+        return None;
+    }
+    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
+    let directive_starts = wikidot_include_directive_ranges(wikitext)
         .into_iter()
         .map(|range| range.start)
         .collect::<std::collections::HashSet<_>>();
     let mut selectors = Vec::new();
     let mut replacements = Vec::<(std::ops::Range<usize>, String)>::new();
 
-    for captures in INCLUDE_TARGET_REGEX.captures_iter(&wikitext) {
+    for captures in INCLUDE_TARGET_REGEX.captures_iter(wikitext) {
         let opening = captures
             .name("opening")
             .expect("include capture has an opening");
@@ -129,16 +155,35 @@ pub(super) fn extract_include_section_selectors(
             .name("target")
             .expect("include capture has a target");
         let target = target_match.as_str();
-        if let Some((base_target, selector)) = split_include_target_section(target) {
-            replacements.push((target_match.range(), base_target.to_owned()));
-            selectors.push(Some(selector));
-        } else if PageRef::parse_include(target).is_ok() {
-            selectors.push(None);
+        let (base, revision, section) = if allow_pins
+            && !wikitext[target_match.end()..].starts_with('|')
+            && opening
+                .as_str()
+                .get(.."[[include".len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[include"))
+            && let Some((base, number)) = split_include_revision(target)
+        {
+            (base, Some(number), None)
+        } else if let Some((base, selector)) = split_include_target_section(target) {
+            (base, None, Some(selector))
+        } else {
+            (target, None, None)
+        };
+        let Ok(page) = PageRef::parse_include(base) else {
+            continue;
+        };
+        if base != target {
+            replacements.push((target_match.range(), base.to_owned()));
         }
+        selectors.push(IncludeTarget {
+            page,
+            revision,
+            section,
+        });
     }
 
     if replacements.is_empty() {
-        return (wikitext, Vec::new());
+        return None;
     }
 
     let mut rewritten = String::with_capacity(wikitext.len());
@@ -149,7 +194,7 @@ pub(super) fn extract_include_section_selectors(
         cursor = range.end;
     }
     rewritten.push_str(&wikitext[cursor..]);
-    (rewritten, selectors)
+    Some((rewritten, selectors))
 }
 
 pub(super) fn collect_include_display_pages(
@@ -1083,6 +1128,64 @@ mod tests {
     }
 
     #[test]
+    fn revision_suffix_is_outside_wikidot_targets_and_leaves_arguments_intact() {
+        let source = concat!(
+            "[[include :site.wikidot.com:cat:box@rev=10 |rev=abc|revision=123]]\n",
+            "[[include box |rev=10|revision=@rev=11]]\n",
+            "[[include box@rev=0]]\n",
+            "[[include box{2}]]\n",
+        );
+        assert!(PageRef::parse_include("box@rev=10").is_err());
+        assert!(PageRef::parse_include(":site:cat:box@rev=10").is_err());
+        let (rewritten, targets) =
+            extract_include_targets(source, Layout::Wikijump).unwrap();
+        assert_eq!(
+            rewritten,
+            source
+                .replace("box@rev=10", "box")
+                .replace("box@rev=0", "box")
+                .replace("box{2}", "box")
+        );
+        assert_eq!(targets[0].page, PageRef::page_and_site("site", "cat:box"));
+        assert_eq!(
+            targets
+                .iter()
+                .map(|target| target.revision)
+                .collect::<Vec<_>>(),
+            [Some(10), None, Some(0), None]
+        );
+        assert_eq!(targets[3].section, Some(ContentSectionSelector::Index(2)));
+        let (legacy, _) = extract_include_targets(source, Layout::Wikidot).unwrap();
+        assert_eq!(legacy, source.replace("box{2}", "box"));
+    }
+
+    #[test]
+    fn revision_selectors_require_an_executable_target_and_an_exact_decimal_number() {
+        for source in [
+            "[[include x |rev=2|revision=3|key=@rev=4]]",
+            "[[include x@rev=]]",
+            "[[include x@rev=-1]]",
+            "[[include x@rev=+1]]",
+            "[[include x@rev=2147483648]]",
+            "[[include x@rev=1.0]]",
+            "[[include x@rev=1@rev=2]]",
+            "[[include @rev=1]]",
+            "[[include ---@rev=1]]",
+            "[[include x@rev=2|value=foo]]",
+            "[[ include x@rev=0]]",
+            "inline [[include x@rev=2]]",
+            "[[include x@rev=2",
+            "[[code]]\n[[include x@rev=2]]\n[[/code]]",
+            "[!--\n[[include x@rev=2]]\n--]",
+        ] {
+            assert!(
+                extract_include_targets(source, Layout::Wikijump).is_none(),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn extracts_positional_and_named_include_section_selectors() {
         let source = concat!(
             "[[include :scp-wiki:component:box{2} | title=Hello]]\n",
@@ -1090,9 +1193,13 @@ mod tests {
             "[[include :scp-wiki:component:box{license}]]\n",
             "[[code]]\n[[include component:ignored{1}]]\n[[/code]]\n",
         );
-        let (rewritten, selectors) = extract_include_section_selectors(source.to_owned());
+        let (rewritten, selectors) =
+            extract_include_targets(source, Layout::Wikidot).unwrap();
         assert_eq!(
-            selectors,
+            selectors
+                .into_iter()
+                .map(|target| target.section)
+                .collect::<Vec<_>>(),
             vec![
                 Some(ContentSectionSelector::Index(2)),
                 None,

@@ -22,8 +22,8 @@ use crate::common;
 
 use crate::common::TestRunner;
 use deepwell::constants::ADMIN_USER_ID;
-use deepwell::services::RequestContext;
 use deepwell::services::page::CreatePageOutput;
+use deepwell::services::{PageRevisionService, RequestContext, ViewService};
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -178,5 +178,218 @@ async fn parameterized_self_include_edit_uses_the_new_value_at_every_depth() {
         html.matches(&format!("VALUE-[{value_a}]")).count(),
         0,
         "the previous parameter value should be absent: {html}",
+    );
+}
+
+async fn native_consumer(
+    runner: &mut TestRunner,
+    site_id: i64,
+    slug: &str,
+    source: String,
+) -> i64 {
+    let page = create_page(runner, site_id, slug, "Initial version".into()).await;
+    run_endpoint!(
+        runner,
+        page_set_layout,
+        json!({
+            "site_id": site_id,
+            "page_id": page.page_id,
+            "layout": "wikijump",
+            "user_id": ADMIN_USER_ID,
+            "ip_address": common::IP_ADDRESS,
+        }),
+    );
+    edit_page(runner, site_id, page.page_id, page.revision_id, source).await;
+    page.page_id
+}
+
+#[tokio::test]
+async fn pinned_includes_distinguish_old_latest_missing_and_nested_sources() {
+    let (mut runner, site_id) = setup_runner().await;
+    let target = create_page(
+        &mut runner,
+        site_id,
+        "pin-target",
+        "FIRST-{$rev}-{$revision}".into(),
+    )
+    .await;
+    edit_page(
+        &mut runner,
+        site_id,
+        target.page_id,
+        target.revision_id,
+        "SECOND-{$rev}-{$revision}".into(),
+    )
+    .await;
+    let wrapper = create_page(
+        &mut runner,
+        site_id,
+        "pin-wrapper",
+        "[[include pin-target@rev=0 |rev=inner|revision={$label}]]".into(),
+    )
+    .await;
+    edit_page(
+        &mut runner,
+        site_id,
+        wrapper.page_id,
+        wrapper.revision_id,
+        "WRONG-WRAPPER".into(),
+    )
+    .await;
+    native_consumer(
+        &mut runner,
+        site_id,
+        "pin-mixed",
+        concat!(
+            "[[include pin-target |rev=latest|revision=ordinary]]\n",
+            "[[include pin-target@rev=0 |rev=old|revision=zero]]\n",
+            "[[include pin-target@rev=42]]\n",
+            "[[include pin-target@rev=1 |rev=new|revision=one]]\n",
+            "[[include pin-wrapper@rev=0 |label=forwarded]]\n",
+            "[[include pin-target@rev=0 |rev=old|revision=zero]]\n",
+            "[[include pin-mixed@rev=0]]",
+        )
+        .into(),
+    )
+    .await;
+    let html = compiled_body(&mut runner, site_id, "pin-mixed").await;
+    assert_eq!(html.matches("FIRST-old-zero").count(), 2, "{html}");
+    for expected in [
+        "SECOND-latest-ordinary",
+        "SECOND-new-one",
+        "FIRST-inner-forwarded",
+        "Included revision 42 is unavailable.",
+        "Initial version",
+    ] {
+        assert_eq!(html.matches(expected).count(), 1, "{html}");
+    }
+    assert_eq!(html.matches("SECOND-").count(), 2, "{html}");
+    assert!(!html.contains("WRONG-WRAPPER"), "{html}");
+}
+
+#[tokio::test]
+async fn pinned_includes_deny_hidden_revisions_and_restricted_pages_even_for_admin() {
+    let (mut runner, site_id) = setup_runner().await;
+    let target = create_page(
+        &mut runner,
+        site_id,
+        "pin-private",
+        "HISTORY-CONTENT".into(),
+    )
+    .await;
+    edit_page(
+        &mut runner,
+        site_id,
+        target.page_id,
+        target.revision_id,
+        "CURRENT-CONTENT".into(),
+    )
+    .await;
+    let consumer = native_consumer(
+        &mut runner,
+        site_id,
+        "pin-reader",
+        "[[include pin-private@rev=0]]".into(),
+    )
+    .await;
+    let stored = compiled_body(&mut runner, site_id, "pin-reader").await;
+    assert!(stored.contains("HISTORY-CONTENT"), "{stored}");
+    let revision = PageRevisionService::get_latest(runner.context(), site_id, consumer)
+        .await
+        .unwrap();
+    for (hidden, source, history, visible) in [
+        (vec!["wikitext"], false, false, false),
+        (vec!["compiled"], false, false, false),
+        (vec!["comments"], false, false, true),
+        (vec![], false, true, false),
+        (vec![], true, false, false),
+        (vec![], false, false, true),
+    ] {
+        run_endpoint!(
+            runner,
+            page_revision_edit,
+            json!({
+                "site_id": site_id, "page_id": target.page_id, "revision_id": target.revision_id,
+                "hidden": hidden, "user_id": ADMIN_USER_ID, "ip_address": common::IP_ADDRESS,
+            })
+        );
+        run_endpoint!(
+            runner,
+            page_set_restrictions,
+            json!({
+                "site_id": site_id, "page_id": target.page_id, "source_restricted": source,
+                "history_restricted": history, "user_id": ADMIN_USER_ID, "ip_address": common::IP_ADDRESS,
+            })
+        );
+        let html = ViewService::viewer_safe_compiled_body(
+            runner.context(),
+            site_id,
+            consumer,
+            &revision,
+            None,
+            None,
+            stored.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(html.contains("HISTORY-CONTENT"), visible, "{html}");
+        assert_eq!(
+            html.contains("Included revision 0 is unavailable."),
+            !visible,
+            "{html}"
+        );
+        assert!(!html.contains("CURRENT-CONTENT"), "{html}");
+    }
+}
+
+#[tokio::test]
+async fn pinned_includes_do_not_expose_private_or_deleted_pages() {
+    let (mut runner, site_id) = setup_runner().await;
+    let private =
+        create_page(&mut runner, site_id, "pin-staff", "STAFF-CONTENT".into()).await;
+    let deleted = create_page(
+        &mut runner,
+        site_id,
+        "pin-deleted",
+        "DELETED-CONTENT".into(),
+    )
+    .await;
+    run_endpoint!(
+        runner,
+        page_set_visibility_policy,
+        json!({
+            "site_id": site_id, "page_id": private.page_id, "visibility_policy": "staff-only",
+            "user_id": ADMIN_USER_ID, "ip_address": common::IP_ADDRESS,
+        })
+    );
+    run_endpoint!(
+        runner,
+        page_delete,
+        json!({
+            "site_id": site_id, "page": deleted.page_id, "last_revision_id": deleted.revision_id,
+            "revision_comments": "remove", "user_id": ADMIN_USER_ID, "ip_address": common::IP_ADDRESS,
+        })
+    );
+    native_consumer(
+        &mut runner,
+        site_id,
+        "pin-unavailable",
+        concat!(
+            "[[include pin-staff@rev=0]]\n",
+            "[[include pin-deleted@rev=0]]\n",
+            "[[include pin-absent@rev=0]]",
+        )
+        .into(),
+    )
+    .await;
+    let html = compiled_body(&mut runner, site_id, "pin-unavailable").await;
+    assert_eq!(
+        html.matches("Included revision 0 is unavailable.").count(),
+        3,
+        "{html}"
+    );
+    assert!(
+        !html.contains("STAFF-CONTENT") && !html.contains("DELETED-CONTENT"),
+        "{html}"
     );
 }

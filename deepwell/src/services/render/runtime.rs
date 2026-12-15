@@ -19,6 +19,7 @@
  */
 
 use super::include_attachment_owners::AttachmentProvenanceRegistry;
+use super::include_resolution::IncludeTarget;
 use super::runtime_page_queries::{
     ViewableCountPagesRows, ViewableListPagesRows, find_viewable_count_pages_rows,
     find_viewable_count_pages_rows_with_options, find_viewable_list_pages_rows,
@@ -30,9 +31,12 @@ use crate::models::page::{self, Entity as Page};
 use crate::models::site::Model as SiteModel;
 use crate::services::page::foreign_snapshot_exclusion_sql;
 use crate::services::page_query::{PageQuery, PageQueryScoreFilterCache};
+use crate::services::page_revision::GetPageRevision;
 use crate::services::permission::PermissionService;
-use crate::services::{PageRevisionService, PageService, ServiceContext, SiteService};
-use crate::types::Reference;
+use crate::services::{
+    PageRevisionService, PageService, ServiceContext, SiteService, TextService,
+};
+use crate::types::{PageRevisionType, Reference};
 use crate::utils::trim_default;
 use ftml::data::PageRef;
 use ftml::includes::IncludeRef;
@@ -125,6 +129,7 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         &self,
         current_site_id: i64,
         includes: &[IncludeRef<'_>],
+        targets: &[IncludeTarget],
         imported_source_site: Option<&str>,
         cache: &mut IncludeSourceCache,
     ) -> Result<()> {
@@ -133,12 +138,16 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         }
         let mut page_slugs = Vec::new();
         let mut seen = BTreeMap::new();
-        for include in includes {
-            if include.page_ref().site().is_some() {
+        for (index, include) in includes.iter().enumerate() {
+            if include.page_ref().site().is_some()
+                || targets
+                    .get(index)
+                    .is_some_and(|target| target.revision.is_some())
+            {
                 continue;
             }
             let page_slug = trim_default(include.page_ref().page()).to_owned();
-            if cache.get(current_site_id, &page_slug).is_none()
+            if cache.get(current_site_id, &page_slug, None).is_none()
                 && seen.insert(page_slug.clone(), ()).is_none()
             {
                 page_slugs.push(page_slug);
@@ -227,6 +236,7 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         current_site_id: i64,
         current_site_slug: &str,
         page_ref: &PageRef,
+        revision: Option<i32>,
         imported_source_site: Option<&str>,
         cache: &mut IncludeSourceCache,
     ) -> Result<Option<AuthorizedIncludeSource>> {
@@ -253,17 +263,19 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                     .as_ref()
                     .is_some_and(|site| site_matches_wikidot_slug(site, site_slug));
 
-                if current_site_matches
-                    && let Some(source) = self
+                if current_site_matches {
+                    let source = self
                         .fetch_include_source_from_site(
                             current_site_id,
                             current_site_slug,
                             page_ref.page(),
+                            revision,
                             cache,
                         )
-                        .await?
-                {
-                    return Ok(Some(source));
+                        .await?;
+                    if revision.is_some() || source.is_some() {
+                        return Ok(source);
+                    }
                 }
 
                 let Some(site) = cache
@@ -279,6 +291,9 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                     })
                     .await?
                 else {
+                    if revision.is_some() {
+                        return Ok(None);
+                    }
                     return self
                         .fetch_imported_cross_site_source(
                             current_site_id,
@@ -298,11 +313,18 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                     site.site_id,
                     &site.slug,
                     page_ref.page(),
+                    revision,
                     cache,
                 )
                 .await
             }
             _ => {
+                if revision.is_some()
+                    && page_ref.site().is_none()
+                    && imported_source_site.is_some()
+                {
+                    return Ok(None);
+                }
                 if page_ref.site().is_none()
                     && let Some(source_site) = imported_source_site
                     && let Some(source) = self
@@ -322,6 +344,7 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                     current_site_id,
                     current_site_slug,
                     page_ref.page(),
+                    revision,
                     cache,
                 )
                 .await
@@ -482,11 +505,12 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         site_id: i64,
         site_slug: &str,
         page_slug: &str,
+        revision: Option<i32>,
         cache: &mut IncludeSourceCache,
     ) -> Result<Option<AuthorizedIncludeSource>> {
         let inflight_include_source = cache.inflight_include_source.clone();
         let wikitext = cache
-            .get_or_try_insert_with(site_id, page_slug, || async {
+            .get_or_try_insert_with(site_id, page_slug, revision, || async {
                 let page_ref = Reference::from(page_slug);
                 let Some(page) =
                     PageService::get_optional(self.ctx, site_id, page_ref.clone())
@@ -501,6 +525,34 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                         && !page.source_restricted;
                 if !can_view {
                     return Ok(None);
+                }
+
+                if let Some(revision_number) = revision {
+                    if page.history_restricted {
+                        return Ok(None);
+                    }
+                    let Some(target) = PageRevisionService::get_optional(
+                        self.ctx,
+                        GetPageRevision {
+                            site_id,
+                            page_id: page.page_id,
+                            revision_number,
+                        },
+                    )
+                    .await?
+                    else {
+                        return Ok(None);
+                    };
+                    let hidden =
+                        PageRevisionService::parse_hidden_fields(&target.hidden)?;
+                    if target.revision_type == PageRevisionType::Delete
+                        || hidden.wikitext
+                        || hidden.compiled
+                    {
+                        return Ok(None);
+                    }
+                    return TextService::get_optional(self.ctx, &target.wikitext_hash)
+                        .await;
                 }
 
                 if let Some(inflight) = inflight_include_source.as_ref()
@@ -631,7 +683,8 @@ impl SharedExpandedIncludeCache {
 #[derive(Debug, Default)]
 pub(super) struct IncludeSourceCache {
     pub(super) inflight_include_source: Option<InFlightIncludeSource>,
-    sources_by_site: HashMap<i64, HashMap<String, IncludeSourceCacheEntry>>,
+    sources_by_site:
+        HashMap<(i64, Option<i32>), HashMap<String, IncludeSourceCacheEntry>>,
     imported_cross_site_sources: HashMap<(i64, String, String), Option<String>>,
     sites_by_id: HashMap<i64, Option<SiteModel>>,
     sites_by_slug: HashMap<String, Option<SiteModel>>,
@@ -661,14 +714,19 @@ impl IncludeSourceCache {
             None => IncludeSourceCacheEntry::Unavailable,
         };
         self.sources_by_site
-            .entry(site_id)
+            .entry((site_id, None))
             .or_default()
             .insert(trim_default(page_slug).to_owned(), entry);
     }
 
-    fn get(&self, site_id: i64, page_slug: &str) -> Option<&IncludeSourceCacheEntry> {
+    fn get(
+        &self,
+        site_id: i64,
+        page_slug: &str,
+        revision: Option<i32>,
+    ) -> Option<&IncludeSourceCacheEntry> {
         self.sources_by_site
-            .get(&site_id)
+            .get(&(site_id, revision))
             .and_then(|sources| sources.get(page_slug))
     }
 
@@ -676,6 +734,7 @@ impl IncludeSourceCache {
         &mut self,
         site_id: i64,
         page_slug: &str,
+        revision: Option<i32>,
         load: F,
     ) -> Result<Option<String>>
     where
@@ -683,7 +742,7 @@ impl IncludeSourceCache {
         Fut: Future<Output = Result<Option<String>>>,
     {
         let page_slug = trim_default(page_slug);
-        if let Some(entry) = self.get(site_id, page_slug) {
+        if let Some(entry) = self.get(site_id, page_slug, revision) {
             return Ok(match entry {
                 IncludeSourceCacheEntry::Available(wikitext) => Some(wikitext.clone()),
                 IncludeSourceCacheEntry::Unavailable => None,
@@ -696,7 +755,7 @@ impl IncludeSourceCache {
             None => IncludeSourceCacheEntry::Unavailable,
         };
         self.sources_by_site
-            .entry(site_id)
+            .entry((site_id, revision))
             .or_default()
             .insert(page_slug.to_owned(), entry);
         Ok(wikitext)

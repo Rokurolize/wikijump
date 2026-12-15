@@ -2,6 +2,30 @@
   "schema": "wikijump.ftml-boundary-deviations.v1",
   "deviations": [
     {
+      "id": "revision-pinned-includes",
+      "note": "docs/ftml-boundary-deviations/trailing-colon-include-targets.md",
+      "shim": {
+        "symbols": [
+          "extract_include_targets",
+          "split_include_revision"
+        ],
+        "source_paths": [
+          "deepwell/src/services/render/include_resolution.rs"
+        ]
+      },
+      "migration_condition": "Remove the revision suffix rewrite once FTML exposes a typed revision number for Wikijump includes while preserving Wikidot targets and arguments.",
+      "review_trigger": {
+        "ftml_pin": true,
+        "areas": [
+          "includes",
+          "page-ref"
+        ],
+        "events": [
+          "include-selector-change"
+        ]
+      }
+    },
+    {
       "id": "list-pages-generated-heading-toc",
       "note": "docs/ftml-boundary-deviations/list-pages-generated-heading-toc.md",
       "shim": {

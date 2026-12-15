@@ -71,7 +71,7 @@ async fn include_source_cache_loads_each_canonical_page_once() {
     let mut cache = IncludeSourceCache::default();
     let mut load_count = 0;
     let mut first = cache
-        .get_or_try_insert_with(1, first_ref.page(), || {
+        .get_or_try_insert_with(1, first_ref.page(), None, || {
             load_count += 1;
             async { Ok(Some("CACHE-{$label}-END".to_owned())) }
         })
@@ -86,7 +86,7 @@ async fn include_source_cache_loads_each_canonical_page_once() {
         .expect("first cached source should remain within the byte budget");
 
     let mut second = cache
-        .get_or_try_insert_with(1, second_ref.page(), || {
+        .get_or_try_insert_with(1, second_ref.page(), None, || {
             load_count += 1;
             async { Ok(Some("CHANGED".to_owned())) }
         })
@@ -105,14 +105,14 @@ async fn include_source_cache_loads_each_canonical_page_once() {
     assert_eq!(second, "CACHE-second-END");
 
     let explicit_default = cache
-        .get_or_try_insert_with(1, "_default:home", || {
+        .get_or_try_insert_with(1, "_default:home", None, || {
             load_count += 1;
             async { Ok(Some("DEFAULT-PAGE".to_owned())) }
         })
         .await
         .expect("the explicit default-category source load should succeed");
     let implicit_default = cache
-        .get_or_try_insert_with(1, "home", || {
+        .get_or_try_insert_with(1, "home", None, || {
             load_count += 1;
             async { Ok(Some("CHANGED-DEFAULT-PAGE".to_owned())) }
         })
@@ -121,7 +121,7 @@ async fn include_source_cache_loads_each_canonical_page_once() {
     assert_eq!(explicit_default, implicit_default);
 
     let other_site = cache
-        .get_or_try_insert_with(2, "component:sybadge", || {
+        .get_or_try_insert_with(2, "component:sybadge", None, || {
             load_count += 1;
             async { Ok(Some("OTHER-SITE".to_owned())) }
         })
@@ -130,7 +130,7 @@ async fn include_source_cache_loads_each_canonical_page_once() {
     assert_eq!(other_site.as_deref(), Some("OTHER-SITE"));
 
     let unavailable = cache
-        .get_or_try_insert_with(1, "component:private", || {
+        .get_or_try_insert_with(1, "component:private", None, || {
             load_count += 1;
             async { Ok(None) }
         })
@@ -138,7 +138,7 @@ async fn include_source_cache_loads_each_canonical_page_once() {
         .expect("the unavailable include source load should succeed");
     assert_eq!(unavailable, None);
     let unavailable_again = cache
-        .get_or_try_insert_with(1, "component:private", || {
+        .get_or_try_insert_with(1, "component:private", None, || {
             load_count += 1;
             async { Ok(Some("PRIVATE".to_owned())) }
         })
@@ -146,6 +146,32 @@ async fn include_source_cache_loads_each_canonical_page_once() {
         .expect("the cached unavailable source load should succeed");
     assert_eq!(unavailable_again, None);
     assert_eq!(load_count, 4);
+}
+
+#[tokio::test]
+async fn include_source_cache_separates_revision_hits_misses_and_latest() {
+    let mut cache = IncludeSourceCache::default();
+    for (revision, expected) in [
+        (Some(0), Some("first")),
+        (Some(5), None),
+        (None, Some("latest")),
+        (Some(1), Some("second")),
+    ] {
+        let loaded = cache
+            .get_or_try_insert_with(1, "example", revision, || async {
+                Ok(expected.map(str::to_owned))
+            })
+            .await
+            .unwrap();
+        assert_eq!(loaded.as_deref(), expected);
+        let cached = cache
+            .get_or_try_insert_with(1, "_default:example", revision, || async {
+                panic!("cached revision was reloaded")
+            })
+            .await
+            .unwrap();
+        assert_eq!(cached, loaded);
+    }
 }
 
 #[tokio::test]

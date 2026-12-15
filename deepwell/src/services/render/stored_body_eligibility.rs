@@ -19,7 +19,9 @@
  */
 
 use super::compat::text_fragments::CompatTextFragments;
-use super::include_resolution::expand_malformed_include_targets;
+use super::include_resolution::{
+    expand_malformed_include_targets, may_have_pinned_includes,
+};
 use super::include_variables::prepare_include_source_variables_and_comment_branches;
 use super::list_pages::scanner::{ListPagesModuleMatch, find_list_pages_module_matches};
 use super::literal_regions::LiteralRegionIndex;
@@ -419,6 +421,9 @@ impl RenderService {
                 );
                 RenderService::mask_wikidot_literal_include_markers(&mut prepared);
 
+                if may_have_pinned_includes(&prepared, page_settings.layout) {
+                    return Ok(false);
+                }
                 if !included_source_is_stored_body_safe(
                     &prepared,
                     input.has_module_arguments,
@@ -470,6 +475,9 @@ fn collect_includes_from_source(
     settings: &WikitextSettings,
     depth: usize,
 ) -> Option<Vec<IncludeRef<'static>>> {
+    if may_have_pinned_includes(wikitext, settings.layout) {
+        return None;
+    }
     let mut prepared = wikitext.to_owned();
     if depth == 0 {
         select_root_metacomponent_documentation(

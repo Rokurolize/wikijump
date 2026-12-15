@@ -224,3 +224,53 @@ async fn cross_site_include_blocking_respects_source_site_setting() {
 
     let _ = source_page_id;
 }
+
+#[tokio::test]
+async fn revision_pin_is_native_only_and_obeys_cross_site_blocking() {
+    let mut runner = TestRunner::setup().await;
+    let run_id = cuid();
+    let source_slug = format!("pin-src-{run_id}");
+    let consumer_slug = format!("pin-con-{run_id}");
+    let source = create_site(&mut runner, &source_slug, "Source").await;
+    let consumer = create_site(&mut runner, &consumer_slug, "Consumer").await;
+    create_page(&mut runner, source, "shared", "Shared", "SHARED-{$rev}").await;
+    create_page(&mut runner, consumer, "shared", "Local", "LOCAL-CONTENT").await;
+    let page = create_page(
+        &mut runner, consumer, "reader", "Reader",
+        &format!("[[include :{source_slug}:shared@rev=0 |rev=pinned]]\n[[include :{source_slug}:shared |rev=live]]"),
+    ).await;
+
+    for layout in ["wikidot", "wikijump"] {
+        admin_context(&mut runner);
+        run_endpoint!(
+            runner,
+            page_set_layout,
+            json!({
+                "site_id": consumer, "page_id": page, "layout": layout,
+                "user_id": ADMIN_USER_ID, "ip_address": common::IP_ADDRESS,
+            })
+        );
+        rerender_page(&mut runner, consumer, page).await;
+        let html = page_html(&mut runner, consumer, page).await;
+        assert!(html.contains("SHARED-live"), "{html}");
+        assert_eq!(
+            html.contains("SHARED-pinned"),
+            layout == "wikijump",
+            "{html}"
+        );
+        assert_eq!(html.contains("@rev=0"), layout == "wikidot", "{html}");
+        assert!(!html.contains("LOCAL-CONTENT"), "{html}");
+    }
+
+    set_block_cross_site_includes(&mut runner, source, &source_slug, true).await;
+    rerender_page(&mut runner, consumer, page).await;
+    let blocked = page_html(&mut runner, consumer, page).await;
+    assert!(
+        !blocked.contains("SHARED-") && !blocked.contains("LOCAL-CONTENT"),
+        "{blocked}"
+    );
+    assert!(
+        blocked.contains("Included revision 0 is unavailable."),
+        "{blocked}"
+    );
+}

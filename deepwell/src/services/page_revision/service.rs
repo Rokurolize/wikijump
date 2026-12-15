@@ -1831,6 +1831,7 @@ impl PageRevisionService {
             return Ok(());
         }
 
+        let previously_hidden = Self::parse_hidden_fields(&revision.hidden)?;
         let hidden_changed = edit.hidden;
         let comments_changed = edit.comments.is_some();
 
@@ -1844,6 +1845,13 @@ impl PageRevisionService {
         }
 
         model.update(txn).await.or_raise(make_error)?;
+
+        if previously_hidden.wikitext != parsed_hidden.wikitext
+            || previously_hidden.compiled != parsed_hidden.compiled
+        {
+            OutdateService::outdate_include_visibility(ctx, site_id, Some(page_id))
+                .await?;
+        }
 
         if hidden_changed {
             AuditService::log(
