@@ -29,6 +29,7 @@ use crate::runtime::ServerState;
 use crate::services::blob::MimeAnalyzer;
 use crate::services::email::EmailMailer;
 use crate::services::job::{Job, JobService};
+use crate::services::page_query::PageQueryResultEnvelope;
 use crate::services::page_revision::{PageRevisionService, RerenderType};
 use crate::services::permission::{PermissionCache, PermissionService};
 use crate::services::public_cache::PublicContentCache;
@@ -102,6 +103,7 @@ struct TransactionReadCache {
 
 #[derive(Debug, Default)]
 pub(crate) struct RenderAheadCache {
+    pub(crate) listings: Mutex<HashMap<String, Arc<PageQueryResultEnvelope>>>,
     pub(crate) templates: Mutex<HashMap<(i64, String), Option<String>>>,
     sites: Mutex<HashMap<i64, SiteModel>>,
     categories: Mutex<HashMap<(i64, i64), PageCategoryModel>>,
