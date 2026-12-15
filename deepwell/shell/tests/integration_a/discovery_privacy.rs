@@ -1044,6 +1044,8 @@ async fn open_and_closed_sites_keep_non_member_view_and_edit() {
 }
 
 struct CrossSiteIncludePrivacyFixture {
+    source_site_slug: String,
+    public_slug: String,
     host_site_id: i64,
     attack_host_slug: String,
     control_host_slug: String,
@@ -1194,6 +1196,8 @@ async fn setup_cross_site_include_privacy_fixture(
     .await;
 
     CrossSiteIncludePrivacyFixture {
+        source_site_slug,
+        public_slug,
         host_site_id,
         attack_host_slug,
         control_host_slug,
@@ -1396,4 +1400,23 @@ async fn cross_site_include_listpages_content_withholds_restricted_source_from_a
         control.contains(&fixture.public_canary),
         "ListPages %%content%% must render the public cross-site include control:\n{control}",
     );
+}
+
+#[tokio::test]
+async fn cross_site_listpages_content_preserves_the_host_without_expanding_foreign_rows()
+{
+    let mut runner = TestRunner::setup().await;
+    let fixture = setup_cross_site_include_privacy_fixture(&mut runner).await;
+    let source = format!(
+        "HOSTBEFORE\n[[module ListPages site=\"{}\" fullname=\"{}\" limit=\"1\"]]\n%%content%%\n[[/module]]\nHOSTAFTER",
+        fixture.source_site_slug, fixture.public_slug,
+    );
+    let html =
+        render_anonymous_include_preview(&mut runner, &fixture, &source, true).await;
+    assert!(
+        html.contains("HOSTBEFORE") && html.contains("HOSTAFTER"),
+        "{html}"
+    );
+    assert!(html.contains("%%content%%"), "{html}");
+    assert!(!html.contains(&fixture.public_canary), "{html}");
 }
