@@ -314,7 +314,11 @@ impl RenderService {
             viewer_user_id,
             ..
         } = page_context;
-        let categories = CategoryService::get_all(ctx, current_site_id).await?;
+        let categories = super::super::batch_cache::load_list_pages_site_categories(
+            ctx,
+            current_site_id,
+        )
+        .await?;
         let category_ids = categories
             .iter()
             .map(|category| Some(category.category_id))

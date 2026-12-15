@@ -59,7 +59,7 @@ pub(in crate::services::render) struct ListPagesRuntimeDisplay {
     pub(in crate::services::render) rating_type: String,
 }
 
-#[derive(Debug, FromQueryResult)]
+#[derive(Debug, Clone, FromQueryResult)]
 pub(in crate::services::render) struct CurrentPageAuthorSource {
     pub(in crate::services::render) from_wikidot: bool,
     pub(in crate::services::render) snapshot_present: bool,

@@ -7,24 +7,23 @@ use super::super::rendering_support::{
     list_pages_total_match_key, list_pages_total_only_scan_cache_key,
 };
 use super::{
-    BTreeMap, BTreeSet, CachedListPagesRows, CategoriesSelector, ColumnTrait,
-    ComparisonOperation, CompatHtmlFragments, Cow, DEFAULT_LISTPAGES_PER_PAGE,
-    DateSelector, DateTimeResolution, EntityTrait, Error, ErrorType,
-    FinishOrDeferListPagesDelayedOutputParams, FoundPageFields, FoundPages,
-    IncludeExpansion, IncludedCategories, ListPagesArguments, ListPagesBlockRenderResult,
-    ListPagesContentGeometry, ListPagesOutputShape, ListPagesPageContext,
-    ListPagesRenderDiagnosticsInput, ListPagesRenderedBlock,
-    ListPagesSubstitutionContext, ListPagesSummaryDerivation,
+    BTreeMap, BTreeSet, CachedListPagesRows, CategoriesSelector, ComparisonOperation,
+    CompatHtmlFragments, Cow, DEFAULT_LISTPAGES_PER_PAGE, DateSelector,
+    DateTimeResolution, Error, ErrorType, FinishOrDeferListPagesDelayedOutputParams,
+    FoundPageFields, FoundPages, IncludeExpansion, IncludedCategories,
+    ListPagesArguments, ListPagesBlockRenderResult, ListPagesContentGeometry,
+    ListPagesOutputShape, ListPagesPageContext, ListPagesRenderDiagnosticsInput,
+    ListPagesRenderedBlock, ListPagesSubstitutionContext, ListPagesSummaryDerivation,
     ListPagesSummaryDerivationKey, MAX_LISTPAGES_RENDER_LIMIT,
-    MAX_LISTPAGES_RENDER_SCAN_ROWS, OrderProperty, PageCategory, PageInfo,
-    PageParentSelector, PageQuery, PageQueryService, PageRevisionService, PageService,
-    PaginationSelector, PermissionService, PrepareDelayedListPagesRowParams, QueryFilter,
-    Reference, RenderRuntime, RenderService, ResolvedListPagesAuthors, Result, ResultExt,
-    ScoreSelector, ScoreValue, SiteService, TagCondition,
-    append_list_pages_delayed_occurrences, append_list_pages_runtime_text_ranges,
-    escape_html_text, finish_or_defer_list_pages_delayed_output_with_modes,
-    has_include_opening_candidate, has_list_pages_module_opening_candidate,
-    is_list_pages_visible_tag, list_pages_ajax_box_opening, list_pages_ajax_identity,
+    MAX_LISTPAGES_RENDER_SCAN_ROWS, OrderProperty, PageInfo, PageParentSelector,
+    PageQuery, PageQueryService, PageRevisionService, PageService, PaginationSelector,
+    PermissionService, PrepareDelayedListPagesRowParams, Reference, RenderRuntime,
+    RenderService, ResolvedListPagesAuthors, Result, ResultExt, ScoreSelector,
+    ScoreValue, SiteService, TagCondition, append_list_pages_delayed_occurrences,
+    append_list_pages_runtime_text_ranges, escape_html_text,
+    finish_or_defer_list_pages_delayed_output_with_modes, has_include_opening_candidate,
+    has_list_pages_module_opening_candidate, is_list_pages_visible_tag,
+    list_pages_ajax_box_opening, list_pages_ajax_identity,
     list_pages_body_uses_first_image, list_pages_content_block_sections,
     list_pages_content_body_traits, list_pages_content_query_target,
     list_pages_created_by_slug, list_pages_feed_info_html,
@@ -37,7 +36,7 @@ use super::{
     list_pages_template_starts_with_inline_anchor, list_pages_unknown_link_target_slugs,
     load_list_pages_child_counts, load_list_pages_data_form_definitions,
     load_list_pages_first_images, load_list_pages_parent_displays,
-    native_numbered_list_content, neutralize_authored_markers, page_category,
+    native_numbered_list_content, neutralize_authored_markers,
     page_query_cap_requires_original_module, parse_static_wikidot_data_form_values,
     prepare_delayed_list_pages_row_with_budget, push_list_pages_generated_output,
     push_list_pages_generated_output_with_cost, push_list_pages_pager,
@@ -835,25 +834,21 @@ impl RenderService {
             .filter_map(|page| page.page_category_id)
             .collect::<BTreeSet<_>>();
         let category_cache_key = format!("{listing_cache_key}|{category_ids:?}");
-        let categories =
-            if let Some(categories) = listing_cache.categories(&category_cache_key) {
-                categories
-            } else if category_ids.is_empty() {
-                Vec::new()
-            } else {
-                let categories = PageCategory::find()
-                    .filter(page_category::Column::CategoryId.is_in(category_ids))
-                    .all(ctx.transaction())
-                    .await
-                    .or_raise(|| {
-                        Error::new(
-                            "failed to load ListPages page categories",
-                            ErrorType::Render,
-                        )
-                    })?;
-                listing_cache.cache_categories(category_cache_key, categories.clone());
-                categories
-            };
+        let categories = if let Some(categories) =
+            listing_cache.categories(&category_cache_key)
+        {
+            categories
+        } else if category_ids.is_empty() {
+            Vec::new()
+        } else {
+            let categories = super::super::batch_cache::load_list_pages_categories_by_id(
+                ctx,
+                &category_ids,
+            )
+            .await?;
+            listing_cache.cache_categories(category_cache_key, categories.clone());
+            categories
+        };
         let category_slugs = categories
             .iter()
             .map(|category| (category.category_id, category.slug.clone()))

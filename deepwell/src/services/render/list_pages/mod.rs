@@ -21,6 +21,7 @@
 mod ajax;
 mod argument_errors;
 pub(super) mod authors;
+mod batch_cache;
 mod batch_loading;
 mod budget;
 pub(super) use deepwell_render::list_pages::content_sections;

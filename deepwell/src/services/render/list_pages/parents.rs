@@ -18,6 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::batch_cache::{
+    ChildCacheRow, ListPagesCacheKey, ListPagesCacheValue, MAX_CACHED_VECTOR_ROWS,
+    ParentCacheRow, batch_cache, get_cached, insert_cached,
+};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::ServiceContext;
 use crate::services::page_query::FoundPageRow;
@@ -64,89 +68,137 @@ pub(in crate::services::render) async fn load_list_pages_child_counts(
             ErrorType::Render,
         )
     };
-    let values = page_ids
-        .iter()
-        .map(|page_id| format!("({page_id})"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let txn = ctx.transaction();
-    let statement = Statement::from_string(
-        txn.get_database_backend(),
-        format!(
-            "WITH input(page_id) AS (VALUES {values}) \
-             SELECT input.page_id AS parent_page_id, child.page_id AS child_page_id, \
-                    child.site_id AS child_site_id, \
-                    child.page_category_id AS child_category_id, \
-                    child.slug AS child_slug \
-             FROM input \
-             LEFT JOIN page_parent ON page_parent.parent_page_id = input.page_id \
-             LEFT JOIN page child ON child.page_id = page_parent.child_page_id \
-                 AND child.deleted_at IS NULL \
-             ORDER BY input.page_id, child.page_id \
-             LIMIT {}",
-            MAX_LISTPAGES_CHILD_PERMISSION_SCAN_ROWS + 1,
-        ),
-    );
+    let cache = batch_cache(ctx);
+    let mut rows_by_parent = BTreeMap::<i64, Vec<ChildCacheRow>>::new();
+    let mut missing = Vec::new();
+    for parent_page_id in &page_ids {
+        match get_cached(&cache, &ListPagesCacheKey::ChildRows(*parent_page_id)) {
+            Some(ListPagesCacheValue::ChildRows(rows)) => {
+                rows_by_parent.insert(*parent_page_id, rows);
+            }
+            _ => missing.push(*parent_page_id),
+        }
+    }
+    if !missing.is_empty() {
+        let values = missing
+            .iter()
+            .map(|page_id| format!("({page_id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let txn = ctx.transaction();
+        let statement = Statement::from_string(
+            txn.get_database_backend(),
+            format!(
+                "WITH input(page_id) AS (VALUES {values}) \
+                 SELECT input.page_id AS parent_page_id, child.page_id AS child_page_id, \
+                        child.site_id AS child_site_id, \
+                        child.page_category_id AS child_category_id, \
+                        child.slug AS child_slug \
+                 FROM input \
+                 LEFT JOIN page_parent ON page_parent.parent_page_id = input.page_id \
+                 LEFT JOIN page child ON child.page_id = page_parent.child_page_id \
+                     AND child.deleted_at IS NULL \
+                 ORDER BY input.page_id, child.page_id \
+                 LIMIT {}",
+                MAX_LISTPAGES_CHILD_PERMISSION_SCAN_ROWS + 1,
+            ),
+        );
 
-    let rows = ChildRow::find_by_statement(statement)
-        .all(txn)
-        .await
-        .or_raise(make_error)?;
+        let rows = ChildRow::find_by_statement(statement)
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
 
-    if rows.len() > MAX_LISTPAGES_CHILD_PERMISSION_SCAN_ROWS {
+        if rows.len() > MAX_LISTPAGES_CHILD_PERMISSION_SCAN_ROWS {
+            return Ok(None);
+        }
+
+        let mut fetched = missing
+            .iter()
+            .map(|&page_id| (page_id, Vec::new()))
+            .collect::<BTreeMap<_, _>>();
+        for row in rows {
+            fetched
+                .entry(row.parent_page_id)
+                .or_default()
+                .push(ChildCacheRow {
+                    child_page_id: row.child_page_id,
+                    child_site_id: row.child_site_id,
+                    child_category_id: row.child_category_id,
+                    child_slug: row.child_slug,
+                });
+        }
+        for parent_page_id in missing {
+            let rows = fetched.remove(&parent_page_id).unwrap_or_default();
+            if rows.len() <= MAX_CACHED_VECTOR_ROWS {
+                insert_cached(
+                    &cache,
+                    ListPagesCacheKey::ChildRows(parent_page_id),
+                    ListPagesCacheValue::ChildRows(rows.clone()),
+                );
+            }
+            rows_by_parent.insert(parent_page_id, rows);
+        }
+    }
+
+    let scan_rows: usize = rows_by_parent.values().map(Vec::len).sum();
+    if scan_rows > MAX_LISTPAGES_CHILD_PERMISSION_SCAN_ROWS {
         return Ok(None);
     }
 
     let mut counts = BTreeMap::<i64, u64>::new();
     let mut permission_cache = BTreeMap::<(i64, i64), bool>::new();
-    for row in rows {
-        let (Some(child_page_id), Some(child_site_id), Some(child_category_id)) =
-            (row.child_page_id, row.child_site_id, row.child_category_id)
-        else {
-            counts.entry(row.parent_page_id).or_insert(0);
-            continue;
-        };
-        let can_view = if let Some(can_view) =
-            permission_cache.get(&(child_site_id, child_page_id))
-        {
-            *can_view
-        } else {
-            // The reserved `_admin` page is gated on Site/Edit, not on
-            // the page view grant its category carries.
-            let can_view = if row
-                .child_slug
-                .as_deref()
-                .is_some_and(PermissionService::slug_targets_reserved_admin_page)
-            {
-                PermissionService::check_user_can_access_admin(
-                    ctx,
-                    viewer_user_id,
-                    child_site_id,
-                )
-                .await?
-            } else {
-                PermissionService::check_user_can(
-                    ctx,
-                    &CheckPermissionContext {
-                        user_id: viewer_user_id,
-                        site_id: child_site_id,
-                        page_reference: Some(Reference::Id(child_page_id)),
-                    },
-                    Permission {
-                        resource_type: Resource::Page,
-                        resource_category: Some(Reference::Id(child_category_id)),
-                        action: Action::View,
-                    },
-                )
-                .await?
+    for (parent_page_id, rows) in rows_by_parent {
+        counts.entry(parent_page_id).or_insert(0);
+        for row in rows {
+            let (Some(child_page_id), Some(child_site_id), Some(child_category_id)) =
+                (row.child_page_id, row.child_site_id, row.child_category_id)
+            else {
+                counts.entry(parent_page_id).or_insert(0);
+                continue;
             };
-            permission_cache.insert((child_site_id, child_page_id), can_view);
-            can_view
-        };
-        if can_view {
-            *counts.entry(row.parent_page_id).or_insert(0) += 1;
-        } else {
-            counts.entry(row.parent_page_id).or_insert(0);
+            let can_view = if let Some(can_view) =
+                permission_cache.get(&(child_site_id, child_page_id))
+            {
+                *can_view
+            } else {
+                // The reserved `_admin` page is gated on Site/Edit, not on
+                // the page view grant its category carries.
+                let can_view = if row
+                    .child_slug
+                    .as_deref()
+                    .is_some_and(PermissionService::slug_targets_reserved_admin_page)
+                {
+                    PermissionService::check_user_can_access_admin(
+                        ctx,
+                        viewer_user_id,
+                        child_site_id,
+                    )
+                    .await?
+                } else {
+                    PermissionService::check_user_can(
+                        ctx,
+                        &CheckPermissionContext {
+                            user_id: viewer_user_id,
+                            site_id: child_site_id,
+                            page_reference: Some(Reference::Id(child_page_id)),
+                        },
+                        Permission {
+                            resource_type: Resource::Page,
+                            resource_category: Some(Reference::Id(child_category_id)),
+                            action: Action::View,
+                        },
+                    )
+                    .await?
+                };
+                permission_cache.insert((child_site_id, child_page_id), can_view);
+                can_view
+            };
+            if can_view {
+                *counts.entry(parent_page_id).or_insert(0) += 1;
+            } else {
+                counts.entry(parent_page_id).or_insert(0);
+            }
         }
     }
 
@@ -182,97 +234,142 @@ pub(in crate::services::render) async fn load_list_pages_parent_displays(
             ErrorType::Render,
         )
     };
-    let values = page_ids
-        .iter()
-        .map(|page_id| format!("({page_id})"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let txn = ctx.transaction();
-    let statement = Statement::from_string(
-        txn.get_database_backend(),
-        format!(
-            "WITH input(page_id) AS (VALUES {values}) \
-             SELECT page_parent.child_page_id, page.page_id AS parent_page_id, \
-                    page.site_id AS parent_site_id, \
-                    page.page_category_id AS parent_category_id, \
-                    page.slug AS parent_slug, \
-                    page_revision.title AS parent_title \
-             FROM input \
-             JOIN page_parent ON page_parent.child_page_id = input.page_id \
-             JOIN page ON page.page_id = page_parent.parent_page_id \
-             JOIN page_revision ON page_revision.revision_id = page.latest_revision_id \
-             WHERE page.deleted_at IS NULL",
-        ),
-    );
+    let cache = batch_cache(ctx);
+    let mut rows_by_child = BTreeMap::<i64, Vec<ParentCacheRow>>::new();
+    let mut missing = Vec::new();
+    for child_page_id in &page_ids {
+        match get_cached(&cache, &ListPagesCacheKey::ParentRows(*child_page_id)) {
+            Some(ListPagesCacheValue::ParentRows(rows)) => {
+                rows_by_child.insert(*child_page_id, rows);
+            }
+            _ => missing.push(*child_page_id),
+        }
+    }
+    if !missing.is_empty() {
+        let values = missing
+            .iter()
+            .map(|page_id| format!("({page_id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let txn = ctx.transaction();
+        let statement = Statement::from_string(
+            txn.get_database_backend(),
+            format!(
+                "WITH input(page_id) AS (VALUES {values}) \
+                 SELECT page_parent.child_page_id, page.page_id AS parent_page_id, \
+                        page.site_id AS parent_site_id, \
+                        page.page_category_id AS parent_category_id, \
+                        page.slug AS parent_slug, \
+                        page_revision.title AS parent_title \
+                 FROM input \
+                 JOIN page_parent ON page_parent.child_page_id = input.page_id \
+                 JOIN page ON page.page_id = page_parent.parent_page_id \
+                 JOIN page_revision ON page_revision.revision_id = page.latest_revision_id \
+                 WHERE page.deleted_at IS NULL",
+            ),
+        );
 
-    let rows = ParentRow::find_by_statement(statement)
-        .all(txn)
-        .await
-        .or_raise(make_error)?;
+        let rows = ParentRow::find_by_statement(statement)
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+
+        let mut fetched = missing
+            .iter()
+            .map(|&page_id| (page_id, Vec::new()))
+            .collect::<BTreeMap<_, _>>();
+        for row in rows {
+            fetched
+                .entry(row.child_page_id)
+                .or_default()
+                .push(ParentCacheRow {
+                    parent_page_id: row.parent_page_id,
+                    parent_site_id: row.parent_site_id,
+                    parent_category_id: row.parent_category_id,
+                    parent_slug: row.parent_slug,
+                    parent_title: row.parent_title,
+                });
+        }
+        for child_page_id in missing {
+            let rows = fetched.remove(&child_page_id).unwrap_or_default();
+            if rows.len() <= MAX_CACHED_VECTOR_ROWS {
+                insert_cached(
+                    &cache,
+                    ListPagesCacheKey::ParentRows(child_page_id),
+                    ListPagesCacheValue::ParentRows(rows.clone()),
+                );
+            }
+            rows_by_child.insert(child_page_id, rows);
+        }
+    }
 
     let mut permission_cache = BTreeMap::<(i64, i64), bool>::new();
     let mut visible_rows = Vec::new();
     let mut denied_children = BTreeSet::new();
-    for row in rows {
-        let can_view = if let Some(can_view) =
-            permission_cache.get(&(row.parent_site_id, row.parent_page_id))
-        {
-            *can_view
-        } else {
-            // The reserved `_admin` page is gated on Site/Edit, not on
-            // the page view grant its category carries.
-            let can_view = if PermissionService::slug_targets_reserved_admin_page(
-                &row.parent_slug,
-            ) {
-                PermissionService::check_user_can_access_admin(
-                    ctx,
-                    viewer_user_id,
-                    row.parent_site_id,
-                )
-                .await?
+    for (child_page_id, rows) in rows_by_child {
+        for row in rows {
+            let can_view = if let Some(can_view) =
+                permission_cache.get(&(row.parent_site_id, row.parent_page_id))
+            {
+                *can_view
             } else {
-                PermissionService::check_user_can(
-                    ctx,
-                    &CheckPermissionContext {
-                        user_id: viewer_user_id,
-                        site_id: row.parent_site_id,
-                        page_reference: Some(Reference::Id(row.parent_page_id)),
-                    },
-                    Permission {
-                        resource_type: Resource::Page,
-                        resource_category: Some(Reference::Id(row.parent_category_id)),
-                        action: Action::View,
-                    },
-                )
-                .await?
+                // The reserved `_admin` page is gated on Site/Edit, not on
+                // the page view grant its category carries.
+                let can_view = if PermissionService::slug_targets_reserved_admin_page(
+                    &row.parent_slug,
+                ) {
+                    PermissionService::check_user_can_access_admin(
+                        ctx,
+                        viewer_user_id,
+                        row.parent_site_id,
+                    )
+                    .await?
+                } else {
+                    PermissionService::check_user_can(
+                        ctx,
+                        &CheckPermissionContext {
+                            user_id: viewer_user_id,
+                            site_id: row.parent_site_id,
+                            page_reference: Some(Reference::Id(row.parent_page_id)),
+                        },
+                        Permission {
+                            resource_type: Resource::Page,
+                            resource_category: Some(Reference::Id(
+                                row.parent_category_id,
+                            )),
+                            action: Action::View,
+                        },
+                    )
+                    .await?
+                };
+                permission_cache
+                    .insert((row.parent_site_id, row.parent_page_id), can_view);
+                can_view
             };
-            permission_cache.insert((row.parent_site_id, row.parent_page_id), can_view);
-            can_view
-        };
-        if !can_view {
-            denied_children.insert(row.child_page_id);
-            continue;
+            if !can_view {
+                denied_children.insert(child_page_id);
+                continue;
+            }
+            let ParentCacheRow {
+                parent_slug,
+                parent_title,
+                ..
+            } = row;
+            let (category, name) = parent_slug
+                .split_once(':')
+                .map_or(("", parent_slug.as_str()), |(category, name)| {
+                    (category, name)
+                });
+            visible_rows.push((
+                child_page_id,
+                ListPagesParentDisplay {
+                    fullname: parent_slug.clone(),
+                    name: name.to_owned(),
+                    category: category.to_owned(),
+                    title: parent_title,
+                },
+            ));
         }
-        let ParentRow {
-            child_page_id,
-            parent_slug,
-            parent_title,
-            ..
-        } = row;
-        let (category, name) = parent_slug
-            .split_once(':')
-            .map_or(("", parent_slug.as_str()), |(category, name)| {
-                (category, name)
-            });
-        visible_rows.push((
-            child_page_id,
-            ListPagesParentDisplay {
-                fullname: parent_slug.clone(),
-                name: name.to_owned(),
-                category: category.to_owned(),
-                title: parent_title,
-            },
-        ));
     }
 
     visible_rows.retain(|(child_page_id, _)| !denied_children.contains(child_page_id));
