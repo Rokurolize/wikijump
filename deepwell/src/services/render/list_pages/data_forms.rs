@@ -18,6 +18,10 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::batch_cache::{
+    ListPagesCacheKey, ListPagesCacheValue, MAX_CACHED_VECTOR_ROWS, batch_cache,
+    get_cached, insert_cached,
+};
 use std::collections::BTreeMap;
 
 use crate::error::prelude::Result;
@@ -31,7 +35,38 @@ pub(in crate::services::render) async fn load_list_pages_data_form_definitions(
     ctx: &ServiceContext<'_>,
     categories: &[page_category::Model],
 ) -> Result<BTreeMap<i64, ListPagesDataFormDefinition>> {
-    load_data_form_definitions(ctx, categories).await
+    if categories.len() > MAX_CACHED_VECTOR_ROWS {
+        return load_data_form_definitions(ctx, categories).await;
+    }
+    let cache = batch_cache(ctx);
+    let mut definitions = BTreeMap::new();
+    let mut missing = Vec::new();
+    for category in categories {
+        match get_cached(&cache, &ListPagesCacheKey::DataForm(category.category_id)) {
+            Some(ListPagesCacheValue::DataForm(definition)) => {
+                if let Some(definition) = definition {
+                    definitions.insert(category.category_id, definition);
+                }
+            }
+            _ => missing.push(category.clone()),
+        }
+    }
+    if missing.is_empty() {
+        return Ok(definitions);
+    }
+    let loaded = load_data_form_definitions(ctx, &missing).await?;
+    for category in missing {
+        let definition = loaded.get(&category.category_id).cloned();
+        insert_cached(
+            &cache,
+            ListPagesCacheKey::DataForm(category.category_id),
+            ListPagesCacheValue::DataForm(definition.clone()),
+        );
+        if let Some(definition) = definition {
+            definitions.insert(category.category_id, definition);
+        }
+    }
+    Ok(definitions)
 }
 
 pub(in crate::services::render) fn substitute_list_pages_form_data(

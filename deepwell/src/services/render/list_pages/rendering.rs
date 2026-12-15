@@ -109,7 +109,6 @@ use super::{
 };
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::hash::k12_hash;
-use crate::models::page_category::{self, Entity as PageCategory};
 use crate::services::ServiceContext;
 use crate::services::page_query::{
     CategoriesSelector, ComparisonOperation, DateSelector, DateTimeResolution,
@@ -126,10 +125,7 @@ use crate::types::{Action, Permission, Reference, Resource};
 use ftml::data::{PageInfo, PageRef, ScoreValue};
 use ftml::settings::WikitextSettings;
 use regex::Regex;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, Statement,
-    Value,
-};
+use sea_orm::{ConnectionTrait, FromQueryResult, Statement, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;

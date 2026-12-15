@@ -20,13 +20,16 @@
 
 use super::super::literal_regions::LiteralRegionIndex;
 use super::super::percent_encoding::percent_encode_path_segment;
+use super::batch_cache::{
+    ListPagesCacheKey, ListPagesCacheValue, batch_cache, get_cached, insert_cached,
+};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::ServiceContext;
 use crate::services::page_query::FoundPageRow;
 use regex::Regex;
 use sea_orm::{ConnectionTrait, FromQueryResult, Statement, Value};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -88,16 +91,31 @@ pub(in crate::services::render) async fn load_list_pages_first_images(
     ctx: &ServiceContext<'_>,
     pages: &[FoundPageRow],
 ) -> Result<BTreeMap<(i64, i64), String>> {
-    let mut page_ids_by_site = BTreeMap::<i64, Vec<i64>>::new();
+    let mut page_ids_by_site = BTreeMap::<i64, BTreeSet<i64>>::new();
     for page in pages {
         page_ids_by_site
             .entry(page.site_id)
             .or_default()
-            .push(page.page_id);
+            .insert(page.page_id);
     }
 
+    let cache = batch_cache(ctx);
     let mut first_images = BTreeMap::new();
     for (site_id, page_ids) in page_ids_by_site {
+        let mut missing = Vec::new();
+        for page_id in page_ids {
+            match get_cached(&cache, &ListPagesCacheKey::FirstImage(site_id, page_id)) {
+                Some(ListPagesCacheValue::FirstImage(value)) => {
+                    if let Some(name) = value {
+                        first_images.insert((site_id, page_id), name);
+                    }
+                }
+                _ => missing.push(page_id),
+            }
+        }
+        if missing.is_empty() {
+            continue;
+        }
         let txn = ctx.transaction();
         let statement = Statement::from_sql_and_values(
             txn.get_database_backend(),
@@ -120,7 +138,7 @@ pub(in crate::services::render) async fn load_list_pages_first_images(
                     ORDER BY file.file_id
                     LIMIT 1
                ) selected_file ON TRUE",
-            [Value::from(page_ids), Value::from(site_id)],
+            [Value::from(missing.clone()), Value::from(site_id)],
         );
         let rows = ListPagesFirstImageRow::find_by_statement(statement)
             .all(txn)
@@ -131,10 +149,21 @@ pub(in crate::services::render) async fn load_list_pages_first_images(
                     ErrorType::Render,
                 )
             })?;
-        first_images.extend(
-            rows.into_iter()
-                .map(|row| ((site_id, row.page_id), row.name)),
-        );
+        let mut loaded = rows
+            .into_iter()
+            .map(|row| (row.page_id, row.name))
+            .collect::<BTreeMap<_, _>>();
+        for page_id in missing {
+            let value = loaded.remove(&page_id);
+            insert_cached(
+                &cache,
+                ListPagesCacheKey::FirstImage(site_id, page_id),
+                ListPagesCacheValue::FirstImage(value.clone()),
+            );
+            if let Some(name) = value {
+                first_images.insert((site_id, page_id), name);
+            }
+        }
     }
 
     Ok(first_images)

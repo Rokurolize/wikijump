@@ -22,8 +22,8 @@ use super::service::{MAX_LISTPAGES_RENDER_LIMIT, MAX_LISTPAGES_RENDER_SCAN_ROWS}
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::services::page_query::{
     FoundPageRow, FoundPages, OrderBySelector, OrderProperty, PageParentSelector,
-    PageQuery, PageQueryResultMetadata, PageQueryScoreFilterCache,
-    PageQueryScoreFilterSession,
+    PageQuery, PageQueryResultEnvelope, PageQueryResultMetadata,
+    PageQueryScoreFilterCache, PageQueryScoreFilterSession,
 };
 use crate::services::permission::{CheckPermissionContext, PermissionService};
 use crate::services::relation::RelationService;
@@ -31,7 +31,8 @@ use crate::services::{
     ContentWarningPreferenceService, PageQueryService, ServiceContext,
 };
 use crate::types::{Action, Permission, Reference, Resource};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub(in crate::services::render) struct ViewableCountPagesRows {
@@ -150,6 +151,69 @@ fn cascade_page_query_cache_key(
         "{viewer_user_id:?}|{target_count}|{batch_floor}|{retain_score_filter_session}|{ignore_order}|{}",
         super::list_pages::list_pages_canonical_query_debug(&query)
     ))
+}
+
+const MAX_RENDER_AHEAD_LISTING_ENTRIES: usize = 256;
+const MAX_RENDER_AHEAD_LISTING_KEY_BYTES: usize = 8192;
+const MAX_RENDER_AHEAD_LISTING_ROWS: usize = 250;
+
+/// Keys the raw query result cache shared across viewers during render-ahead.
+/// The cache stores unfiltered rows, so per-viewer access filtering still runs
+/// after every lookup.
+fn render_ahead_listing_cache_key(
+    query: &PageQuery<'_>,
+    target_count: usize,
+    batch_floor: u64,
+    retain_score_filter_session: bool,
+    ignore_order: bool,
+) -> Option<String> {
+    if !query.contains_outgoing_links.is_empty() {
+        return None;
+    }
+    if matches!(
+        query.order.as_ref().map(|order| &order.property),
+        Some(OrderProperty::Random)
+    ) {
+        return None;
+    }
+
+    let mut query = query.clone();
+    if ignore_order {
+        query.order = None;
+    }
+    if matches!(
+        query.page_parent,
+        PageParentSelector::All
+            | PageParentSelector::NoParent
+            | PageParentSelector::HasParents(_)
+    ) {
+        query.current_page_id = 0;
+    }
+    Some(format!(
+        "listings|{target_count}|{batch_floor}|{retain_score_filter_session}|{ignore_order}|{}",
+        super::list_pages::list_pages_canonical_query_debug(&query)
+    ))
+}
+
+fn insert_render_ahead_listing(
+    entries: &mut HashMap<String, Arc<PageQueryResultEnvelope>>,
+    key: String,
+    result: &PageQueryResultEnvelope,
+    limit: usize,
+) {
+    if limit == 0
+        || key.len() > MAX_RENDER_AHEAD_LISTING_KEY_BYTES
+        || result.pages.total() > MAX_RENDER_AHEAD_LISTING_ROWS
+    {
+        return;
+    }
+    if !entries.contains_key(&key)
+        && entries.len() >= limit
+        && let Some(evicted) = entries.keys().next().cloned()
+    {
+        entries.remove(&evicted);
+    }
+    entries.insert(key, Arc::new(result.clone()));
 }
 
 pub(in crate::services::render) async fn find_viewable_list_pages_rows(
@@ -317,13 +381,42 @@ async fn find_viewable_render_page_rows_uncached(
         let mut query = query;
         query.offset = 0;
         query.pagination.limit = Some(random_page_query_scan_limit(target_count));
-        let mut found = Box::pin(PageQueryService::find_with_metadata_cached_for_render(
-            ctx,
-            query,
-            score_filter_cache.as_deref_mut(),
-            retain_score_filter_session.then_some(&mut score_filter_session),
-        ))
-        .await?;
+        let listings = ctx.render_ahead_cache().map(|cache| &cache.listings);
+        let key = listings.and_then(|_| {
+            render_ahead_listing_cache_key(
+                &query,
+                target_count,
+                batch_floor,
+                retain_score_filter_session,
+                ignore_order,
+            )
+        });
+        let cached = listings
+            .zip(key.as_ref())
+            .and_then(|(listings, key)| listings.lock().ok()?.get(key).cloned());
+        let mut found = if let Some(cached) = cached {
+            (*cached).clone()
+        } else {
+            let result =
+                Box::pin(PageQueryService::find_with_metadata_cached_for_render(
+                    ctx,
+                    query,
+                    score_filter_cache.as_deref_mut(),
+                    retain_score_filter_session.then_some(&mut score_filter_session),
+                ))
+                .await?;
+            if let Some((listings, key)) = listings.zip(key)
+                && let Ok(mut entries) = listings.lock()
+            {
+                insert_render_ahead_listing(
+                    &mut entries,
+                    key,
+                    &result,
+                    MAX_RENDER_AHEAD_LISTING_ENTRIES,
+                );
+            }
+            result
+        };
         if found.metadata.cap_exceeded {
             found.metadata.cap_exceeded = false;
         }
@@ -367,8 +460,7 @@ async fn find_viewable_render_page_rows_uncached(
 
         let listings = ctx.render_ahead_cache().map(|cache| &cache.listings);
         let key = listings.and_then(|_| {
-            cascade_page_query_cache_key(
-                viewer_user_id,
+            render_ahead_listing_cache_key(
                 &query,
                 target_count,
                 batch_floor,
@@ -402,12 +494,14 @@ async fn find_viewable_render_page_rows_uncached(
                 .await?
             };
             if let Some((listings, key)) = listings.zip(key)
-                && key.len() <= 8192
-                && result.pages.total() <= 250
                 && let Ok(mut entries) = listings.lock()
-                && entries.len() < 64
             {
-                entries.insert(key, std::sync::Arc::new(result.clone()));
+                insert_render_ahead_listing(
+                    &mut entries,
+                    key,
+                    &result,
+                    MAX_RENDER_AHEAD_LISTING_ENTRIES,
+                );
             }
             result
         };
@@ -622,11 +716,18 @@ async fn filter_viewable_rows(
     .await
     .or_raise(make_error)?;
 
-    Ok(pages
+    Ok(retain_viewable_rows(pages, &viewable))
+}
+
+fn retain_viewable_rows(
+    pages: Vec<FoundPageRow>,
+    viewable: &[bool],
+) -> Vec<FoundPageRow> {
+    pages
         .into_iter()
-        .zip(viewable)
+        .zip(viewable.iter().copied())
         .filter_map(|(page, can_view)| if can_view { Some(page) } else { None })
-        .collect())
+        .collect()
 }
 
 pub(in crate::services::render) fn count_pages_sample_from_raw_scan(
@@ -708,15 +809,19 @@ pub(super) fn merge_render_page_query_metadata(
 mod tests {
     use super::{
         CascadePageQueryCache, CountPagesSample, ViewableCountPagesRows,
-        cascade_page_query_cache_key, render_page_query_batch_limit_with_floor,
+        cascade_page_query_cache_key, insert_render_ahead_listing,
+        render_ahead_listing_cache_key, render_page_query_batch_limit_with_floor,
+        retain_viewable_rows,
     };
     use crate::services::page_query::{
-        AuthorSelector, CategoriesSelector, DateSelector, FoundPageFields, FoundPages,
-        IncludedCategories, OrderBySelector, OrderProperty, PageParentSelector,
-        PageQuery, PageTypeSelector, PaginationSelector, TagCondition,
+        AuthorSelector, CategoriesSelector, DateSelector, FoundPageFields, FoundPageRow,
+        FoundPages, IncludedCategories, OrderBySelector, OrderProperty,
+        PageParentSelector, PageQuery, PageTypeSelector, PaginationSelector,
+        TagCondition,
     };
     use crate::types::Reference;
     use std::borrow::Cow;
+    use std::collections::HashMap;
     use time::OffsetDateTime;
 
     #[test]
@@ -910,6 +1015,96 @@ mod tests {
                 "ordered row scans must stay order-specific",
             );
         }
+    }
+
+    #[test]
+    fn render_ahead_listing_key_reuses_seeded_random_but_not_unseeded_random() {
+        let mut query = cascade_test_query(111, PageParentSelector::All);
+        query.order = Some(OrderBySelector {
+            property: OrderProperty::Random,
+            ascending: true,
+        });
+        assert_eq!(
+            render_ahead_listing_cache_key(&query, 250, 250, true, false),
+            None,
+            "unseeded random order must re-run for every render",
+        );
+
+        query.order = Some(OrderBySelector {
+            property: OrderProperty::SeededRandom(Cow::Borrowed("fixed-seed")),
+            ascending: true,
+        });
+        let key = render_ahead_listing_cache_key(&query, 250, 250, true, false)
+            .expect("seeded random order is stable within a render-ahead batch");
+        assert_eq!(
+            key,
+            render_ahead_listing_cache_key(&query, 250, 250, true, false)
+                .expect("same seeded query should produce the same key"),
+        );
+
+        let mut other_host = query.clone();
+        other_host.current_page_id = 999;
+        assert_eq!(
+            key,
+            render_ahead_listing_cache_key(&other_host, 250, 250, true, false)
+                .expect("host-independent selectors share the raw query result"),
+        );
+    }
+
+    #[test]
+    fn render_ahead_listing_insertion_is_bounded() {
+        let result = crate::services::page_query::PageQueryResultEnvelope {
+            pages: FoundPages { pages: Vec::new() },
+            metadata: Default::default(),
+        };
+        let mut entries = HashMap::new();
+        for index in 0..3 {
+            insert_render_ahead_listing(&mut entries, format!("key-{index}"), &result, 2);
+        }
+        assert_eq!(entries.len(), 2);
+    }
+
+    fn test_found_row(page_id: i64) -> FoundPageRow {
+        FoundPageRow {
+            page_id,
+            site_id: 1,
+            title: None,
+            alt_title: None,
+            slug: Some(format!("page-{page_id}")),
+            page_category_id: Some(1),
+            page_revision_id: None,
+            tags: None,
+            preview: None,
+            override_title: None,
+            override_description: None,
+            created_at: None,
+            created_by: None,
+            updated_at: None,
+            updated_by: None,
+            score: None,
+            revision_count: None,
+        }
+    }
+
+    #[test]
+    fn cached_rows_are_filtered_per_viewer_after_lookup() {
+        let cached = crate::services::page_query::PageQueryResultEnvelope {
+            pages: FoundPages {
+                pages: vec![test_found_row(1), test_found_row(2)],
+            },
+            metadata: Default::default(),
+        };
+        let anonymous = retain_viewable_rows(cached.pages.pages.clone(), &[true, false]);
+        let member = retain_viewable_rows(cached.pages.pages.clone(), &[true, true]);
+        assert_eq!(
+            anonymous.iter().map(|row| row.page_id).collect::<Vec<_>>(),
+            [1],
+        );
+        assert_eq!(
+            member.iter().map(|row| row.page_id).collect::<Vec<_>>(),
+            [1, 2],
+        );
+        assert_eq!(cached.pages.pages.len(), 2);
     }
 
     #[test]

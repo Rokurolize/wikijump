@@ -20,6 +20,9 @@
 
 use super::super::ftml_user_info::load_stored_avatar;
 use super::super::service::RenderService;
+use super::batch_cache::{
+    ListPagesCacheKey, ListPagesCacheValue, batch_cache, get_cached, insert_cached,
+};
 use super::{
     Cow, CurrentPageAuthorSource, ListPagesAuthorCacheKey, ListPagesRuntimeDisplay,
     ListPagesSnapshotDisplay, PageRevisionService, ResolvedListPagesAuthors,
@@ -73,7 +76,29 @@ impl RenderService {
             .flatten()
             .collect::<BTreeSet<_>>();
 
-        let wikidot_user_ids = user_ids
+        if user_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+
+        let cache = batch_cache(ctx);
+        let mut displays = BTreeMap::new();
+        let mut missing = Vec::new();
+        for &user_id in &user_ids {
+            match get_cached(&cache, &ListPagesCacheKey::UserDisplay(user_id)) {
+                Some(ListPagesCacheValue::UserDisplay(display)) => {
+                    if let Some(display) = display {
+                        displays.insert(user_id, display);
+                    }
+                }
+                _ => missing.push(user_id),
+            }
+        }
+        if missing.is_empty() {
+            return Ok(displays);
+        }
+
+        let mut found = BTreeMap::new();
+        let wikidot_user_ids = missing
             .iter()
             .copied()
             .filter_map(|user_id| match i32::try_from(user_id) {
@@ -85,19 +110,14 @@ impl RenderService {
             })
             .collect::<BTreeSet<_>>();
 
-        if user_ids.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-
-        let mut displays = BTreeMap::new();
         if !wikidot_user_ids.is_empty() {
             let users = WikidotUser::find()
-                .filter(wikidot_user::Column::UserId.is_in(wikidot_user_ids.clone()))
+                .filter(wikidot_user::Column::UserId.is_in(wikidot_user_ids))
                 .all(ctx.transaction())
                 .await
                 .or_raise(make_error)?;
 
-            displays.extend(users.into_iter().filter_map(|user| {
+            found.extend(users.into_iter().filter_map(|user| {
                 let name = user.name.or_else(|| user.slug.clone())?;
                 Some((
                     i64::from(user.user_id),
@@ -112,13 +132,14 @@ impl RenderService {
             }));
         }
 
-        let missing_user_ids = user_ids
-            .into_iter()
-            .filter(|user_id| !displays.contains_key(user_id))
+        let missing_local_user_ids = missing
+            .iter()
+            .copied()
+            .filter(|user_id| !found.contains_key(user_id))
             .collect::<Vec<_>>();
-        if !missing_user_ids.is_empty() {
+        if !missing_local_user_ids.is_empty() {
             let users = UserTable::find()
-                .filter(user::Column::UserId.is_in(missing_user_ids))
+                .filter(user::Column::UserId.is_in(missing_local_user_ids))
                 .all(ctx.transaction())
                 .await
                 .or_raise(make_error)?;
@@ -132,7 +153,7 @@ impl RenderService {
                     Some(hash) => load_stored_avatar(ctx, hash).await,
                     None => None,
                 };
-                displays.insert(
+                found.insert(
                     user.user_id,
                     WikidotUserDisplay {
                         user_id: user.user_id,
@@ -142,6 +163,18 @@ impl RenderService {
                         avatar_data,
                     },
                 );
+            }
+        }
+
+        for user_id in missing {
+            let display = found.remove(&user_id);
+            insert_cached(
+                &cache,
+                ListPagesCacheKey::UserDisplay(user_id),
+                ListPagesCacheValue::UserDisplay(display.clone()),
+            );
+            if let Some(display) = display {
+                displays.insert(user_id, display);
             }
         }
 
@@ -179,13 +212,30 @@ impl RenderService {
             return Ok(BTreeMap::new());
         }
 
+        let cache = batch_cache(ctx);
+        let mut displays = BTreeMap::new();
+        let mut missing = Vec::new();
+        for &page_id in &page_ids {
+            match get_cached(&cache, &ListPagesCacheKey::SnapshotDisplay(page_id)) {
+                Some(ListPagesCacheValue::SnapshotDisplay(display)) => {
+                    if let Some(display) = display {
+                        displays.insert(page_id, display);
+                    }
+                }
+                _ => missing.push(page_id),
+            }
+        }
+        if missing.is_empty() {
+            return Ok(displays);
+        }
+
         let make_error = || {
             Error::new(
                 "failed to load imported Wikidot snapshot metadata for ListPages render",
                 ErrorType::Render,
             )
         };
-        let values = page_ids
+        let values = missing
             .iter()
             .map(|page_id| format!("({page_id})"))
             .collect::<Vec<_>>()
@@ -232,53 +282,65 @@ impl RenderService {
             ),
         );
 
-        SnapshotDisplayRow::find_by_statement(statement)
+        let rows = SnapshotDisplayRow::find_by_statement(statement)
             .all(txn)
             .await
-            .or_raise(make_error)
-            .map(|rows| {
-                rows.into_iter()
-                    .map(
-                        |SnapshotDisplayRow {
-                             page_id,
-                             title_shown,
-                             source_created_at,
-                             source_updated_at,
-                             created_by_user_id,
-                             created_by_name,
-                             created_by_slug,
-                             updated_by_user_id,
-                             updated_by_name,
-                             updated_by_slug,
-                             comments,
-                             commented_at,
-                             commented_by_name,
-                             rating_votes,
-                             parent_fullname,
-                         }| {
-                            (
-                                page_id,
-                                ListPagesSnapshotDisplay {
-                                    title_shown,
-                                    created_at: source_created_at,
-                                    updated_at: source_updated_at,
-                                    created_by_user_id,
-                                    created_by_name,
-                                    created_by_slug,
-                                    updated_by_user_id,
-                                    updated_by_name,
-                                    updated_by_slug,
-                                    comments,
-                                    commented_at,
-                                    commented_by_name,
-                                    rating_votes,
-                                    parent_fullname,
-                                },
-                            )
+            .or_raise(make_error)?;
+        let mut loaded = rows
+            .into_iter()
+            .map(
+                |SnapshotDisplayRow {
+                     page_id,
+                     title_shown,
+                     source_created_at,
+                     source_updated_at,
+                     created_by_user_id,
+                     created_by_name,
+                     created_by_slug,
+                     updated_by_user_id,
+                     updated_by_name,
+                     updated_by_slug,
+                     comments,
+                     commented_at,
+                     commented_by_name,
+                     rating_votes,
+                     parent_fullname,
+                 }| {
+                    (
+                        page_id,
+                        ListPagesSnapshotDisplay {
+                            title_shown,
+                            created_at: source_created_at,
+                            updated_at: source_updated_at,
+                            created_by_user_id,
+                            created_by_name,
+                            created_by_slug,
+                            updated_by_user_id,
+                            updated_by_name,
+                            updated_by_slug,
+                            comments,
+                            commented_at,
+                            commented_by_name,
+                            rating_votes,
+                            parent_fullname,
                         },
                     )
-                    .collect()
-            })
+                },
+            )
+            .collect::<BTreeMap<_, _>>();
+        for page_id in missing {
+            let display = loaded.remove(&page_id);
+            insert_cached(
+                &cache,
+                ListPagesCacheKey::SnapshotDisplay(page_id),
+                ListPagesCacheValue::SnapshotDisplay(display.clone()),
+            );
+            if let Some(display) = display {
+                displays.insert(page_id, display);
+            }
+        }
+
+        Ok(displays)
     }
 
     pub(in crate::services::render) async fn load_list_pages_runtime_displays(
@@ -306,13 +368,30 @@ impl RenderService {
             return Ok(BTreeMap::new());
         }
 
+        let cache = batch_cache(ctx);
+        let mut displays = BTreeMap::new();
+        let mut missing = Vec::new();
+        for &page_id in &page_ids {
+            match get_cached(&cache, &ListPagesCacheKey::RuntimeDisplay(page_id)) {
+                Some(ListPagesCacheValue::RuntimeDisplay(display)) => {
+                    if let Some(display) = display {
+                        displays.insert(page_id, display);
+                    }
+                }
+                _ => missing.push(page_id),
+            }
+        }
+        if missing.is_empty() {
+            return Ok(displays);
+        }
+
         let make_error = || {
             Error::new(
                 "failed to load ListPages comment and rating metadata",
                 ErrorType::Render,
             )
         };
-        let values = page_ids
+        let values = missing
             .iter()
             .map(|page_id| format!("({page_id})"))
             .collect::<Vec<_>>()
@@ -372,8 +451,7 @@ impl RenderService {
                                 AND (length(snapshot.meta_json ->> 'commented_by_id') < 19 \
                                      OR snapshot.meta_json ->> 'commented_by_id' \
                                         <= '9223372036854775807'), \
-                                FALSE \
-                            ) \
+                                FALSE) \
                         END AS commented_by_wikidot_profile, \
                         COALESCE( \
                             CASE \
@@ -454,30 +532,41 @@ impl RenderService {
             ),
         );
 
-        RuntimeDisplayRow::find_by_statement(statement)
+        let rows = RuntimeDisplayRow::find_by_statement(statement)
             .all(ctx.transaction())
             .await
-            .or_raise(make_error)
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|row| {
-                        (
-                            row.page_id,
-                            ListPagesRuntimeDisplay {
-                                comments: row.comments,
-                                commented_at: row.commented_at,
-                                commented_by_user_id: row.commented_by_user_id,
-                                commented_by_name: row.commented_by_name,
-                                commented_by_slug: row.commented_by_slug,
-                                commented_by_wikidot_profile: row
-                                    .commented_by_wikidot_profile,
-                                rating_votes: row.rating_votes,
-                                rating_type: row.rating_type,
-                            },
-                        )
-                    })
-                    .collect()
+            .or_raise(make_error)?;
+        let mut loaded = rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.page_id,
+                    ListPagesRuntimeDisplay {
+                        comments: row.comments,
+                        commented_at: row.commented_at,
+                        commented_by_user_id: row.commented_by_user_id,
+                        commented_by_name: row.commented_by_name,
+                        commented_by_slug: row.commented_by_slug,
+                        commented_by_wikidot_profile: row.commented_by_wikidot_profile,
+                        rating_votes: row.rating_votes,
+                        rating_type: row.rating_type,
+                    },
+                )
             })
+            .collect::<BTreeMap<_, _>>();
+        for page_id in missing {
+            let display = loaded.remove(&page_id);
+            insert_cached(
+                &cache,
+                ListPagesCacheKey::RuntimeDisplay(page_id),
+                ListPagesCacheValue::RuntimeDisplay(display.clone()),
+            );
+            if let Some(display) = display {
+                displays.insert(page_id, display);
+            }
+        }
+
+        Ok(displays)
     }
 
     pub(in crate::services::render) async fn resolve_list_pages_authors_cached(
@@ -491,7 +580,18 @@ impl RenderService {
     ) -> Result<ResolvedListPagesAuthors> {
         let mut key = list_pages_author_cache_key(author_names, author_filter_present);
         key.negated = exclude_current_page_author;
-        resolve_authors_cached(key, cache, || {
+        let batch = batch_cache(ctx);
+        let batch_key = ListPagesCacheKey::ResolvedAuthors {
+            site_id: current_site_id,
+            current_page_id,
+            author_key: key.clone(),
+        };
+        if let Some(ListPagesCacheValue::ResolvedAuthors(resolved)) =
+            get_cached(&batch, &batch_key)
+        {
+            return Ok(resolved);
+        }
+        let resolved = resolve_authors_cached(key, cache, || {
             Self::resolve_list_pages_authors(
                 ctx,
                 current_site_id,
@@ -501,7 +601,13 @@ impl RenderService {
                 exclude_current_page_author,
             )
         })
-        .await
+        .await?;
+        insert_cached(
+            &batch,
+            batch_key,
+            ListPagesCacheValue::ResolvedAuthors(resolved.clone()),
+        );
+        Ok(resolved)
     }
 
     pub(in crate::services::render) async fn resolve_list_pages_authors(
@@ -608,6 +714,14 @@ impl RenderService {
         if wanted.is_empty() {
             return Ok(Vec::new());
         }
+        let cache = batch_cache(ctx);
+        let cache_key =
+            ListPagesCacheKey::WikidotAuthorIds(wanted.iter().cloned().collect());
+        if let Some(ListPagesCacheValue::WikidotAuthorIds(user_ids)) =
+            get_cached(&cache, &cache_key)
+        {
+            return Ok(user_ids);
+        }
 
         #[derive(FromQueryResult)]
         struct AuthorIdRow {
@@ -643,7 +757,13 @@ impl RenderService {
         .await
         .or_raise(make_error)?;
 
-        Ok(rows.into_iter().map(|row| row.user_id).collect())
+        let user_ids = rows.into_iter().map(|row| row.user_id).collect::<Vec<_>>();
+        insert_cached(
+            &cache,
+            cache_key,
+            ListPagesCacheValue::WikidotAuthorIds(user_ids.clone()),
+        );
+        Ok(user_ids)
     }
 
     pub(in crate::services::render) async fn load_local_author_ids(
@@ -652,6 +772,14 @@ impl RenderService {
     ) -> Result<Vec<i64>> {
         if wanted.is_empty() {
             return Ok(Vec::new());
+        }
+        let cache = batch_cache(ctx);
+        let cache_key =
+            ListPagesCacheKey::LocalAuthorIds(wanted.iter().cloned().collect());
+        if let Some(ListPagesCacheValue::LocalAuthorIds(user_ids)) =
+            get_cached(&cache, &cache_key)
+        {
+            return Ok(user_ids);
         }
 
         #[derive(FromQueryResult)]
@@ -688,7 +816,13 @@ impl RenderService {
         .await
         .or_raise(make_error)?;
 
-        Ok(rows.into_iter().map(|row| row.user_id).collect())
+        let user_ids = rows.into_iter().map(|row| row.user_id).collect::<Vec<_>>();
+        insert_cached(
+            &cache,
+            cache_key,
+            ListPagesCacheValue::LocalAuthorIds(user_ids.clone()),
+        );
+        Ok(user_ids)
     }
 
     pub(in crate::services::render) async fn load_current_page_author_source(
@@ -696,6 +830,14 @@ impl RenderService {
         current_site_id: i64,
         current_page_id: i64,
     ) -> Result<Option<CurrentPageAuthorSource>> {
+        let cache = batch_cache(ctx);
+        let cache_key =
+            ListPagesCacheKey::CurrentPageAuthorSource(current_site_id, current_page_id);
+        if let Some(ListPagesCacheValue::CurrentPageAuthorSource(source)) =
+            get_cached(&cache, &cache_key)
+        {
+            return Ok(source);
+        }
         let make_error = || {
             Error::new(
                 "failed to load current page author provenance for ListPages render",
@@ -712,10 +854,16 @@ impl RenderService {
             [Value::from(current_site_id), Value::from(current_page_id)],
         );
 
-        CurrentPageAuthorSource::find_by_statement(statement)
+        let source = CurrentPageAuthorSource::find_by_statement(statement)
             .one(txn)
             .await
-            .or_raise(make_error)
+            .or_raise(make_error)?;
+        insert_cached(
+            &cache,
+            cache_key,
+            ListPagesCacheValue::CurrentPageAuthorSource(source.clone()),
+        );
+        Ok(source)
     }
 }
 

@@ -1,3 +1,4 @@
+use super::super::batch_cache::load_list_pages_site_categories;
 use super::super::rendering_support::{
     ListPagesBlockRenderArgs, ListPagesExpansionArgs, ListPagesGeneratedIncludesArgs,
     ListPagesNestedExpansionArgs, ListPagesRenderPlan, exact_votes_matches_all,
@@ -5,13 +6,13 @@ use super::super::rendering_support::{
     list_pages_scan_target, list_pages_total_match_key, superset_score_selectors,
 };
 use super::{
-    AuthorizedPageSelector, BTreeMap, BTreeSet, CategoriesSelector, CategoryService,
-    CompatHtmlFragments, Cow, DEFAULT_LISTPAGES_PER_PAGE, FoundPageFields, FoundPages,
-    IncludeExpansion, IncludedCategories, ListPagesArgumentError,
-    ListPagesBatchDisplayRequirements, ListPagesBlock, ListPagesBlockPlan,
-    ListPagesBlockRenderResult, ListPagesContentCache, ListPagesExpansion,
-    ListPagesExpansionOptions, ListPagesListingCache, ListPagesPageContext,
-    ListPagesTemplatePlan, MAX_LISTPAGES_RENDER_LIMIT, MAX_LISTPAGES_RENDER_SCAN_ROWS,
+    AuthorizedPageSelector, BTreeMap, BTreeSet, CategoriesSelector, CompatHtmlFragments,
+    Cow, DEFAULT_LISTPAGES_PER_PAGE, FoundPageFields, FoundPages, IncludeExpansion,
+    IncludedCategories, ListPagesArgumentError, ListPagesBatchDisplayRequirements,
+    ListPagesBlock, ListPagesBlockPlan, ListPagesBlockRenderResult,
+    ListPagesContentCache, ListPagesExpansion, ListPagesExpansionOptions,
+    ListPagesListingCache, ListPagesPageContext, ListPagesTemplatePlan,
+    MAX_LISTPAGES_RENDER_LIMIT, MAX_LISTPAGES_RENDER_SCAN_ROWS,
     MAX_NESTED_LISTPAGES_DEPTH, MAX_NESTED_LISTPAGES_MODULES_PER_PASS, OrderProperty,
     PageParentSelector, PageQuery, PageQueryScoreFilterCache, PaginationSelector,
     PendingDelayedListPagesOutput, Reference, RenderRuntime, RenderService, Result,
@@ -230,7 +231,7 @@ impl RenderService {
         });
         let existing_category_slugs = if needs_static_category_existence {
             Some(
-                CategoryService::get_all(ctx, current_site_id)
+                load_list_pages_site_categories(ctx, current_site_id)
                     .await?
                     .into_iter()
                     .map(|category| category.slug)
