@@ -16,15 +16,9 @@ rust-version = "1.95.0"
 [workspace]
 members = [".", "shell", "relation-impl-derive", "ftml-wasm", "deepwell-render", "deepwell-models"]
 
+# Declared here so Dependabot updates root-package requirements too (dependabot-core#14196).
 [workspace.dependencies]
 ftml = { git = "https://github.com/Rokurolize/ftml", rev = "5b9bfc362bb5a9f0c0ea02bb4e66f37a6e0e84ee", version = "1.42.1" }
-
-[features]
-default = []
-datadog-apm = ["deepwell-render/datadog-apm"]
-mailjet = ["missive/mailjet", "dep:reqwest-missive"]
-
-[dependencies]
 argon2 = "0.6.0"
 arraystring = "0.3"
 askama = "0.16"
@@ -39,7 +33,6 @@ femme = "2"
 filemagic = "0.13"
 fluent = "0.17"
 fluent-syntax = "0"
-ftml = { workspace = true }
 futures = { version = "0.3", features = ["async-await"], default-features = false }
 hashlink = "0.12"
 hex = { version = "0.4", features = ["serde"] }
@@ -57,7 +50,7 @@ redis = { version = "1", features = ["aio", "connection-manager", "tokio-comp", 
 ref-map = "0.2"
 regex = "1"
 reqwest = { version = "0.13", features = ["json", "rustls-no-provider"], default-features = false }
-reqwest-missive = { package = "reqwest", version = "0.12", features = ["rustls-tls"], default-features = false, optional = true }
+reqwest-missive = { package = "reqwest", version = "0.12", features = ["rustls-tls"], default-features = false }
 rsmq_async = "18"
 rust-s3 = { version = "0.39", features = ["with-tokio", "tokio-rustls-tls"], default-features = false }
 rust-otp = "3"
@@ -85,18 +78,89 @@ unicode-normalization = "0.1.25"
 wikidot-normalize = "0.12"
 wikidot-path = "0.6"
 arrayvec = "0.7.6"
+aho-corasick = "1.1.4"
+maplit = "1"
+pretty_assertions = "1"
+self_cell = "1"
+
+[features]
+default = []
+datadog-apm = ["deepwell-render/datadog-apm"]
+mailjet = ["missive/mailjet", "dep:reqwest-missive"]
+
+[dependencies]
+argon2.workspace = true
+arraystring.workspace = true
+askama.workspace = true
+bytes.workspace = true
+cuid2.workspace = true
+data-encoding.workspace = true
+dotenvy.workspace = true
+diff.workspace = true
+diffy.workspace = true
+exn.workspace = true
+femme.workspace = true
+filemagic.workspace = true
+fluent.workspace = true
+fluent-syntax.workspace = true
+ftml = { workspace = true }
+futures.workspace = true
+hashlink.workspace = true
+hex.workspace = true
+intl-memoizer.workspace = true
+http.workspace = true
+jsonrpsee.workspace = true
+tower.workspace = true
+log.workspace = true
+missive.workspace = true
+mrml.workspace = true
+pastey.workspace = true
+rand.workspace = true
+quick-xml.workspace = true
+redis.workspace = true
+ref-map.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+reqwest-missive = { workspace = true, optional = true }
+rsmq_async.workspace = true
+rust-s3.workspace = true
+rust-otp.workspace = true
+sea-orm.workspace = true
+sea-query.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+static_assertions.workspace = true
+str-macro.workspace = true
+strum.workspace = true
+strum_macros.workspace = true
+subtle.workspace = true
+time.workspace = true
+tiny-keccak.workspace = true
+toml.workspace = true
+tokio.workspace = true
+typenum.workspace = true
+uuid.workspace = true
+unic-langid.workspace = true
+unicase.workspace = true
+unicode-general-category.workspace = true
+unicode-normalization.workspace = true
+wikidot-normalize.workspace = true
+wikidot-path.workspace = true
+arrayvec.workspace = true
 
 # Local crates
 deepwell-relation-impl-derive = { path = "relation-impl-derive" }
 deepwell-render = { path = "deepwell-render" }
 deepwell-models = { path = "deepwell-models" }
-aho-corasick = "1.1.4"
+aho-corasick.workspace = true
 
 [dev-dependencies]
 ftml = { workspace = true, features = ["test-support"] }
-maplit = "1"
-pretty_assertions = "1"
-self_cell = "1"
+maplit.workspace = true
+pretty_assertions.workspace = true
+self_cell.workspace = true
 
 
 # Lints
