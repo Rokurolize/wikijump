@@ -6,10 +6,12 @@ export async function load({ url }) {
     params,
     origin: url.origin,
     sourceUrl: buildMirrorPaneUrl(url.origin, params.sourceSite, params.sourceSlug, {
-      offset: params.offset
+      offset: params.offset,
+      fragment: params.fragment
     }),
     targetUrl: buildMirrorPaneUrl(url.origin, params.targetSite, params.targetSlug, {
-      offset: params.offset
+      offset: params.offset,
+      fragment: params.fragment
     }),
     sourcePaneUrl: buildMirrorPaneUrl(url.origin, params.sourceSite, params.sourceSlug, {
       offset: params.offset,

@@ -1466,6 +1466,23 @@ impl PageRevisionService {
         .map_err(classify_render_lock_error)
     }
 
+    pub(crate) async fn refresh_local_mirror_artifact(
+        ctx: &ServiceContext<'_>,
+        id: PageId,
+    ) -> Result<()> {
+        Self::rerender_inner(
+            ctx,
+            id,
+            RerenderDepth::default(),
+            RerenderType::Full,
+            false,
+            RerenderIncludeCeiling::Public,
+            None,
+        )
+        .await
+        .map_err(classify_render_lock_error)
+    }
+
     pub(crate) async fn rerender_dependent_for_corpus_finalizer(
         ctx: &ServiceContext<'_>,
         id: PageId,
