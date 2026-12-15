@@ -29,3 +29,4 @@ sheaf-settings = Cài đặt Sheaf
   .debug-mode = Chế độ gỡ lỗi
   .dark-mode = Chế độ tối
   .spellcheck = Kiểm tra chính tả
+  .spellcheck-near-cursor = Chỉ kiểm tra chính tả ở dòng có con trỏ

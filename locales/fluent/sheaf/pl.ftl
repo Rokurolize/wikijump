@@ -29,3 +29,4 @@ sheaf-settings = Ustawienia Sheaf
   .debug-mode = Tryb debugowania
   .dark-mode = Tryb ciemny
   .spellcheck = Sprawdzanie pisowni
+  .spellcheck-near-cursor = Sprawdzaj pisownię tylko w wierszu z kursorem

@@ -302,6 +302,46 @@ test("right-to-left context mirrors the editor chrome and keeps typing intact", 
   await expect(page.locator("textarea[name='wikitext']")).toHaveValue("rtl source")
 })
 
+test("browser spellcheck follows the cursor line and resets to the whole document", async ({
+  page,
+  request
+}) => {
+  await openEditor(page)
+  const editor = page.locator(".wikitext-editor .cm-content")
+  const checkedLines = editor.locator('.cm-line[spellcheck="true"]')
+  const settings = page.locator(".sheaf-settings-menu")
+  const nearCursor = settings.getByRole("checkbox", {
+    name: "Check spelling only on the cursor line"
+  })
+  const spellcheck = settings.getByRole("checkbox", { name: "Spellchecking" })
+  await editor.click()
+  await page.keyboard.press("Control+A")
+  await page.keyboard.type("First")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("Second")
+  await settings.locator("summary").click()
+  await nearCursor.check()
+  await expect(editor).toHaveAttribute("spellcheck", "false")
+  await expect(checkedLines).toHaveText(["Second"])
+  await editor.locator(".cm-line").first().click()
+  await expect(checkedLines).toHaveText(["First"])
+  await spellcheck.uncheck()
+  await expect(nearCursor).toBeDisabled()
+  await expect(checkedLines).toHaveCount(0)
+  await spellcheck.check()
+  await expect(checkedLines).toHaveText(["First"])
+  await reset(request)
+  await page.reload()
+  await settings.locator("summary").click()
+  await expect(nearCursor).toBeChecked()
+  await expect(editor).toHaveAttribute("spellcheck", "false")
+  await expect(checkedLines).toHaveCount(1)
+  await settings.getByRole("button", { name: "Reset defaults" }).click()
+  await expect(nearCursor).not.toBeChecked()
+  await expect(checkedLines).toHaveCount(0)
+  await expect(editor).toHaveAttribute("spellcheck", "true")
+})
+
 test("IME composition and browser spellcheck leave the wikitext bytes intact", async ({
   page
 }) => {
@@ -354,6 +394,10 @@ test.describe("Japanese editor locale", () => {
       "aria-label",
       "太字"
     )
+    await page.locator(".sheaf-settings-menu summary").click()
+    await expect(
+      page.getByRole("checkbox", { name: "カーソルのある行だけスペルチェックする" })
+    ).toBeVisible()
     const leaked = await page.evaluate(() => {
       const chrome = [
         ...document.querySelectorAll<HTMLElement>(

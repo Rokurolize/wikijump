@@ -1,10 +1,14 @@
 <script lang="ts">
   import { DEFAULT_SHEAF_SETTINGS, type SheafSettings } from "$lib/editor/settings"
 
+  import type { EditorLabels } from "$lib/wikidot/editor-labels"
+
   let {
+    labels,
     settings = $bindable<SheafSettings>({ ...DEFAULT_SHEAF_SETTINGS }),
     onChange
   }: {
+    labels: EditorLabels
     settings: SheafSettings
     onChange?: (next: SheafSettings) => void
   } = $props()
@@ -40,7 +44,16 @@
         checked={settings.spellcheck}
         onchange={(e) => updateSetting("spellcheck", e.currentTarget.checked)}
       />
-      <span>Spellchecking</span>
+      <span>{labels.spellcheck}</span>
+    </label>
+    <label class="sheaf-settings-option">
+      <input
+        type="checkbox"
+        checked={settings.spellcheckNearCursor}
+        disabled={!settings.spellcheck}
+        onchange={(e) => updateSetting("spellcheckNearCursor", e.currentTarget.checked)}
+      />
+      <span>{labels.spellcheckNearCursor}</span>
     </label>
     <label class="sheaf-settings-option">
       <input

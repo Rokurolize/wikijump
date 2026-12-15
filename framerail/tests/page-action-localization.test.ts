@@ -307,7 +307,10 @@ const EXCLUDED_PAGE_KEYS = new Set([
 const ownsPageKey = (key: string) =>
   !key.startsWith("footer-") && !EXCLUDED_PAGE_KEYS.has(key)
 
-const catalogFor = (key: string) => (key.startsWith("wiki-page-") ? "wiki-page" : "base")
+const catalogFor = (key: string) => {
+  if (key.startsWith("sheaf-")) return "sheaf"
+  return key.startsWith("wiki-page-") ? "wiki-page" : "base"
+}
 
 const parseCatalog = (source: string) => {
   const messages = new Map<string, { value: string; attributes: Set<string> }>()
@@ -332,7 +335,7 @@ test("English and Japanese catalogs define every requested page key", async () =
   assert.ok(keys.length > 100, `expected a full page key set, saw ${keys.length}`)
 
   const sources: Record<string, ReturnType<typeof parseCatalog>> = {}
-  for (const catalog of ["base", "wiki-page"]) {
+  for (const catalog of ["base", "wiki-page", "sheaf"]) {
     for (const locale of ["en", "ja"]) {
       sources[`${catalog}/${locale}`] = parseCatalog(
         await readFile(

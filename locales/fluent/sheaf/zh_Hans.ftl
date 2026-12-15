@@ -29,3 +29,4 @@ sheaf-settings = 工具架设置
   .debug-mode = 调试模式
   .dark-mode = 黑暗模式
   .spellcheck = 拼写检查
+  .spellcheck-near-cursor = 仅检查光标所在行的拼写

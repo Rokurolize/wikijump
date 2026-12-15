@@ -4,7 +4,9 @@
  */
 
 import type { Diagnostic } from "@codemirror/lint"
-import type { EditorView } from "@codemirror/view"
+import type { EditorState, Extension, Line, Text } from "@codemirror/state"
+import { Decoration, EditorView, type ViewUpdate } from "@codemirror/view"
+import type { SheafSettings } from "../settings"
 import type { StorageLike } from "../state"
 
 export const PERSONAL_DICTIONARY_STORAGE_KEY = "wikijump:sheaf-personal-dict:v1"
@@ -97,15 +99,8 @@ export function shouldIgnoreSpellToken(word: string): boolean {
   return false
 }
 
-/**
- * Extracts visible prose word tokens from FTML source while masking out
- * `[[code]]`, `[[html]]`, `[[...]]` tags, `@@...@@` literals, and URLs.
- *
- * @param source - FTML document text
- * @returns Word tokens with exact character offsets
- */
-export function extractSpellcheckTokens(source: string): SpellToken[] {
-  const masked = source
+function maskMarkup(source: string): string {
+  return source
     .replace(/\[\[code(?:\s+[^\]]*)?\]\][\s\S]*?\[\[\/code\]\]/gi, (m) =>
       " ".repeat(m.length)
     )
@@ -114,13 +109,19 @@ export function extractSpellcheckTokens(source: string): SpellToken[] {
     .replace(/@@[\s\S]*?@@/g, (m) => " ".repeat(m.length))
     .replace(/\[\[[^\]]+\]\]/g, (m) => " ".repeat(m.length))
     .replace(/https?:\/\/\S+/gi, (m) => " ".repeat(m.length))
+}
 
+export function extractSpellcheckTokens(source: string): SpellToken[] {
+  return proseTokens(maskMarkup(source), 0)
+}
+
+function proseTokens(masked: string, offset: number): SpellToken[] {
   const tokens: SpellToken[] = []
   const wordRe = /[A-Za-z][A-Za-z'-]*[A-Za-z]|[A-Za-z]/g
   for (const match of masked.matchAll(wordRe)) {
     const word = match[0]
     if (shouldIgnoreSpellToken(word)) continue
-    const from = match.index ?? 0
+    const from = offset + match.index
     tokens.push({ word, from, to: from + word.length })
   }
   return tokens
@@ -140,8 +141,16 @@ export function checkFtmlSpelling(
   dictionary: SpellDictionary,
   personal?: PersonalDictionary
 ): Diagnostic[] {
+  return checkTokens(extractSpellcheckTokens(source), dictionary, personal)
+}
+
+function checkTokens(
+  tokens: SpellToken[],
+  dictionary: SpellDictionary,
+  personal?: PersonalDictionary
+): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
-  for (const token of extractSpellcheckTokens(source)) {
+  for (const token of tokens) {
     const lower = token.word.toLowerCase()
     if (
       personal?.has(lower) ||
@@ -162,16 +171,63 @@ export function checkFtmlSpelling(
   return diagnostics
 }
 
-/**
- * Creates a CodeMirror 6 linter source backed by `checkFtmlSpelling`.
- *
- * @param dictionary - Active locale dictionary
- * @param personal - Optional user personal dictionary
- * @returns Linter source function for CodeMirror
- */
+function cursorLines(state: EditorState): Line[] {
+  const lines: Line[] = []
+  for (const { head } of state.selection.ranges) {
+    const line = state.doc.lineAt(head)
+    if (lines.at(-1)?.from !== line.from) lines.push(line)
+  }
+  return lines
+}
+
+export function cursorLinesChanged(
+  update: Pick<ViewUpdate, "selectionSet" | "startState" | "state">
+): boolean {
+  if (!update.selectionSet) return false
+  const before = cursorLines(update.startState)
+  const after = cursorLines(update.state)
+  return (
+    before.length !== after.length ||
+    before.some((line, i) => line.from !== after[i].from)
+  )
+}
+
+const spellcheckLine = Decoration.line({ attributes: { spellcheck: "true" } })
+
+export function browserSpellcheck({
+  spellcheck,
+  spellcheckNearCursor
+}: SheafSettings): Extension {
+  return [
+    EditorView.contentAttributes.of({
+      spellcheck: String(spellcheck && !spellcheckNearCursor)
+    }),
+    spellcheck && spellcheckNearCursor
+      ? EditorView.decorations.compute(["doc", "selection"], (state) =>
+          Decoration.set(
+            cursorLines(state).map((line) => spellcheckLine.range(line.from))
+          )
+        )
+      : []
+  ]
+}
+
 export function createFtmlSpellcheckLinter(
   dictionary: SpellDictionary,
-  personal?: PersonalDictionary
-): (view: EditorView) => Diagnostic[] {
-  return (view) => checkFtmlSpelling(view.state.doc.toString(), dictionary, personal)
+  personal?: PersonalDictionary,
+  nearCursor = false
+): (view: Pick<EditorView, "state">) => Diagnostic[] {
+  let previousDoc: Text | undefined
+  let masked = ""
+  return ({ state }) => {
+    if (!nearCursor) return checkFtmlSpelling(state.doc.toString(), dictionary, personal)
+    if (state.doc !== previousDoc) {
+      masked = maskMarkup(state.doc.toString())
+      previousDoc = state.doc
+    }
+    const tokens = cursorLines(state).flatMap(({ from, to }) =>
+      proseTokens(masked.slice(from, to), from)
+    )
+    return checkTokens(tokens, dictionary, personal)
+  }
 }

@@ -29,3 +29,4 @@ sheaf-settings = Sheaf Settings
   .debug-mode = Debug Mode
   .dark-mode = Dark Mode
   .spellcheck = Spellchecking
+  .spellcheck-near-cursor = Check spelling only on the cursor line

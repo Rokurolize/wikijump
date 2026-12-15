@@ -2,15 +2,20 @@
   import { autocompletion } from "@codemirror/autocomplete"
   import { defaultKeymap, history, historyKeymap } from "@codemirror/commands"
   import { linter, lintGutter } from "@codemirror/lint"
-  import { EditorState, type Extension } from "@codemirror/state"
+  import { Compartment, EditorState, type Extension } from "@codemirror/state"
   import { EditorView, keymap, lineNumbers } from "@codemirror/view"
   import { onDestroy, onMount } from "svelte"
-  import { DEFAULT_SHEAF_SETTINGS, type SheafSettings } from "../settings"
+  import {
+    DEFAULT_SHEAF_SETTINGS,
+    loadSheafSettings,
+    type SheafSettings
+  } from "../settings"
   import { sheafFormattingKeymap } from "./formatting-assistance"
   import { ftmlLanguage } from "./ftml-language"
   import { ftmlCompletionSource, ftmlLinterSource } from "./ftml-language-service"
   import {
     createFtmlSpellcheckLinter,
+    cursorLinesChanged,
     type PersonalDictionary,
     type SpellDictionary
   } from "./spellcheck"
@@ -29,14 +34,17 @@
   let {
     value = $bindable(""),
     role = "page",
-    settings = DEFAULT_SHEAF_SETTINGS,
+    settings: suppliedSettings,
     dictionary = null,
     personalDictionary,
     onchange
   }: Props = $props()
 
+  let savedSettings = $state({ ...DEFAULT_SHEAF_SETTINGS })
+  const settings = $derived(suppliedSettings ?? savedSettings)
+  const spelling = new Compartment()
   let hostElement: HTMLDivElement | undefined = $state()
-  let view: EditorView | null = null
+  let view = $state.raw<EditorView | null>(null)
 
   function buildExtensions(): Extension[] {
     const extensions: Extension[] = [
@@ -45,6 +53,7 @@
       keymap.of([...sheafFormattingKeymap, ...defaultKeymap, ...historyKeymap]),
       autocompletion({ override: [ftmlCompletionSource] }),
       linter(ftmlLinterSource),
+      spelling.of([]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
           const next = update.state.doc.toString()
@@ -63,14 +72,23 @@
     if (role === "readonly") {
       extensions.push(EditorState.readOnly.of(true))
     }
-    if (settings.spellcheck && dictionary) {
-      extensions.push(linter(createFtmlSpellcheckLinter(dictionary, personalDictionary)))
-    }
     return extensions
   }
 
+  $effect(() => {
+    const nearCursor = settings.spellcheckNearCursor
+    const extension =
+      settings.spellcheck && dictionary
+        ? linter(createFtmlSpellcheckLinter(dictionary, personalDictionary, nearCursor), {
+            needsRefresh: nearCursor ? cursorLinesChanged : undefined
+          })
+        : []
+    view?.dispatch({ effects: spelling.reconfigure(extension) })
+  })
+
   onMount(() => {
     if (!hostElement) return
+    if (!suppliedSettings) savedSettings = loadSheafSettings(globalThis.localStorage)
     view = new EditorView({
       state: EditorState.create({
         doc: value,

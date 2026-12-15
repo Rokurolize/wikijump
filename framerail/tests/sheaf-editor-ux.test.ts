@@ -13,7 +13,8 @@ import {
   DEFAULT_SHEAF_SETTINGS,
   loadSheafSettings,
   normalizeSheafSettings,
-  saveSheafSettings
+  saveSheafSettings,
+  SHEAF_SETTINGS_STORAGE_KEY
 } from "../src/lib/editor/settings.ts"
 import {
   buildSheafStateKey,
@@ -121,6 +122,32 @@ describe("Sheaf state serialization and restoration (#3161)", () => {
 })
 
 describe("Sheaf settings menu persistence (#3162)", () => {
+  it("defaults old and invalid settings to full-document spellchecking", () => {
+    const storage = createMemoryStorage()
+    assert.equal(DEFAULT_SHEAF_SETTINGS.spellcheckNearCursor, false)
+    for (const spellcheckNearCursor of [undefined, null, "true", 1]) {
+      storage.setItem(
+        SHEAF_SETTINGS_STORAGE_KEY,
+        JSON.stringify({ spellcheckNearCursor, darkMode: true })
+      )
+      const settings = loadSheafSettings(storage)
+      assert.equal(settings.spellcheckNearCursor, false)
+      assert.equal(settings.darkMode, true)
+    }
+  })
+
+  it("persists the cursor preference independently of the spellcheck switch", () => {
+    const storage = createMemoryStorage()
+    const settings = { ...DEFAULT_SHEAF_SETTINGS, spellcheckNearCursor: true }
+    assert.ok(saveSheafSettings(storage, settings))
+    assert.deepEqual(loadSheafSettings(storage), settings)
+    settings.spellcheck = false
+    assert.ok(saveSheafSettings(storage, settings))
+    assert.deepEqual(loadSheafSettings(storage), settings)
+    assert.ok(saveSheafSettings(storage, { ...DEFAULT_SHEAF_SETTINGS }))
+    assert.deepEqual(loadSheafSettings(storage), DEFAULT_SHEAF_SETTINGS)
+  })
+
   it("normalizes untrusted input and persists toggles cleanly", () => {
     const storage = createMemoryStorage()
     assert.deepEqual(loadSheafSettings(storage), DEFAULT_SHEAF_SETTINGS)
