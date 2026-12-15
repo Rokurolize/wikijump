@@ -134,6 +134,8 @@ IDEMPOTENT_STATEMENT = re.compile(
 SUMMARY_SCHEMA = "wikijump.render_ahead_summary.v1"
 CAMPAIGN_SCHEMA = "wikijump.render_ahead_campaign.v1"
 RENDER_TIMEOUT = re.compile(r"^render-timeout-ms\s*=\s*[0-9]+\s*$", re.MULTILINE)
+DEFAULT_PAGE_CONCURRENCY = 24
+DEFAULT_RENDER_CONCURRENCY = 16
 RENDER_CONCURRENCY = re.compile(r"^render-concurrency\s*=\s*[0-9]+\s*$", re.MULTILINE)
 DEADLINE_MARKERS = ("deadline has elapsed", "due to timeout")
 # The bucket request timeout (deepwell's BUCKET_REQUEST_TIMEOUT) surfaces as
@@ -872,7 +874,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--concurrency",
         type=int,
-        default=int(os.environ.get("DEEPWELL_RENDER_AHEAD_CONCURRENCY", "16")),
+        default=int(os.environ.get("DEEPWELL_RENDER_AHEAD_CONCURRENCY", DEFAULT_PAGE_CONCURRENCY)),
+    )
+    parser.add_argument(
+        "--render-concurrency",
+        type=int,
+        default=int(os.environ.get("DEEPWELL_RENDER_AHEAD_CPU_CONCURRENCY", DEFAULT_RENDER_CONCURRENCY)),
+        help="CPU render slots independent of concurrent page transactions",
     )
     parser.add_argument("--batch-size", type=int, default=200)
     parser.add_argument(
@@ -1275,7 +1283,7 @@ def verify_with_catch_up(
 
 def main() -> int:
     args = parse_args()
-    if min(args.concurrency, args.batch_size, args.tail_render_timeout_ms, args.shards) < 1:
+    if min(args.concurrency, args.render_concurrency, args.batch_size, args.tail_render_timeout_ms, args.shards) < 1:
         raise ValueError("numeric options must be positive")
     image_id = image_identity(args.image)
     args.output_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -1298,7 +1306,7 @@ def main() -> int:
         "w", encoding="utf-8", prefix="render-ahead-serving.", suffix=".toml", delete=False
     ) as serving_file:
         serving_file.write(
-            config_for_render_ahead(base_config_text, render_concurrency=args.concurrency)
+            config_for_render_ahead(base_config_text, render_concurrency=args.render_concurrency)
         )
     os.chmod(serving_file.name, 0o644)
     serving_config = serving_file.name
@@ -1310,7 +1318,7 @@ def main() -> int:
             config_for_render_ahead(
                 base_config_text,
                 timeout_ms=args.tail_render_timeout_ms,
-                render_concurrency=args.concurrency,
+                render_concurrency=args.render_concurrency,
             )
         )
     os.chmod(config_file.name, 0o644)

@@ -25,7 +25,7 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::runtime::ServerState;
 use crate::services::public_cache::PublicContentCache;
 use crate::services::render::transaction::{
-    begin_render_transaction, classify_render_lock_error, is_render_lock_blocked,
+    begin_render_ahead_transaction, classify_render_lock_error, is_render_lock_blocked,
 };
 use crate::services::{PageRevisionService, ServiceContext};
 use crate::types::PageId;
@@ -41,7 +41,7 @@ use time::format_description::well_known::Rfc3339;
 
 const ACTION: &str = "render-ahead";
 const DEFAULT_BATCH_SIZE: i64 = 200;
-const DEFAULT_CONCURRENCY: usize = 16;
+const DEFAULT_CONCURRENCY: usize = 24;
 const MAX_REPORTED_FAILURES: usize = 50;
 const MAX_REPORTED_SLOW_RENDERS: usize = 50;
 const SLOW_RENDER_MS: u64 = 1_000;
@@ -498,7 +498,9 @@ impl RenderAheadService {
                 trace_ref.map(|trace| (trace, CorpusRenderScope::Rerender)),
                 CorpusRenderStage::TxBegin,
             );
-            begin_render_transaction(state).await.or_raise(make_error)?
+            begin_render_ahead_transaction(state)
+                .await
+                .or_raise(make_error)?
         };
         let result: Result<_> = async {
             let ctx = ServiceContext::new(state, &txn);

@@ -34,15 +34,22 @@ services:
     init: true
     restart: unless-stopped
     network_mode: "service:caddy"
-    # Sized from the Deepwell pool, not from PostgreSQL's default: 32 serving
-    # connections + 32 for the render-ahead container + 3 superuser-reserved
-    # + maintenance headroom. Parallel query is off because this topology
-    # targets a small single node; each parallel worker is another backend
-    # process.
     command:
       - "postgres"
       - "-c"
-      - "max_connections=80"
+      - "max_connections=120"
+      - "-c"
+      - "shared_buffers=4GB"
+      - "-c"
+      - "effective_cache_size=12GB"
+      - "-c"
+      - "work_mem=64MB"
+      - "-c"
+      - "maintenance_work_mem=512MB"
+      - "-c"
+      - "max_wal_size=4GB"
+      - "-c"
+      - "checkpoint_completion_target=0.9"
       - "-c"
       - "max_parallel_workers_per_gather=0"
     environment:
