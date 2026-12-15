@@ -49,7 +49,12 @@ export function deepwellRequestHeaders(
     headers["X-Deepwell-Site-Id"] = reqContext.siteId.toString()
   }
   if (reqContext?.page) {
-    headers["X-Deepwell-Page"] = reqContext.page.toString()
+    const page = reqContext.page.toString()
+    if (/^[ -~]+$/u.test(page)) {
+      headers["X-Deepwell-Page"] = page
+    } else {
+      headers["X-Deepwell-Page-Encoded"] = encodeURIComponent(page)
+    }
   }
   if (reqContext?.localPageMutationActor) {
     headers["X-Deepwell-Local-Page-Mutation-Actor"] = "-1"

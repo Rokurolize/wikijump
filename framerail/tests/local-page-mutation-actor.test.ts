@@ -85,3 +85,17 @@ test("authenticated mutations keep their session actor and do not set the local 
   assert.equal(requirePageMutationUserId(context, 17), 42)
   assert.equal(requestContext.localPageMutationActor, undefined)
 })
+
+test("page context headers preserve ASCII and carry Unicode as UTF-8", () => {
+  for (const page of ["日本:%20", "điện", "français", "分類:中文"]) {
+    const headers = deepwellRequestHeaders({ page }, "Bearer test")
+    assert.equal(headers["X-Deepwell-Page"], undefined)
+    assert.equal(decodeURIComponent(headers["X-Deepwell-Page-Encoded"]), page)
+    assert.doesNotThrow(() => new Headers(headers))
+  }
+  for (const page of [123, "category:page", "literal%20slug"]) {
+    const headers = deepwellRequestHeaders({ page }, "Bearer test")
+    assert.equal(headers["X-Deepwell-Page"], String(page))
+    assert.equal(headers["X-Deepwell-Page-Encoded"], undefined)
+  }
+})
