@@ -834,8 +834,10 @@
           <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
           <a href={sourceUrl} target="_blank" rel="noopener noreferrer">Open ↗</a>
         </div>
-        <iframe bind:this={sourceFrame} title="Original page" src={sourcePaneUrl}
-        ></iframe>
+        {#key sourcePaneUrl}
+          <iframe bind:this={sourceFrame} title="Original page" src={sourcePaneUrl}
+          ></iframe>
+        {/key}
       </section>
     {/if}
 
@@ -872,8 +874,10 @@
           <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
           <a href={targetUrl} target="_blank" rel="noopener noreferrer">Open ↗</a>
         </div>
-        <iframe bind:this={targetFrame} title="Translated page" src={targetPaneUrl}
-        ></iframe>
+        {#key targetPaneUrl}
+          <iframe bind:this={targetFrame} title="Translated page" src={targetPaneUrl}
+          ></iframe>
+        {/key}
       </section>
     {/if}
   </main>
