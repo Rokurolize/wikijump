@@ -177,6 +177,9 @@ use super::percent_encoding::percent_encode_path_segment;
 use super::render_budget::{
     DEFAULT_EXPANDED_OUTPUT_BYTE_BUDGET, RenderCostBudget, SharedRenderCostBudget,
 };
+use super::render_dependency::{
+    RenderDependencyClass, classify_anonymous_render_dependencies,
+};
 use super::render_options::{
     RenderContext, RenderExpansionOptions, RenderInnerOptions, RenderLifecycle,
     RenderPageOptions,
@@ -211,6 +214,7 @@ use crate::error::prelude::{Error, ErrorType, ExnError, OptionExt, Result, Resul
 use crate::hash::{TextHash, k12_hash};
 use crate::models::site::Model as SiteModel;
 use crate::services::ServiceContext;
+use crate::services::context::{CachedNavRender, NavRenderCacheKey, NavRenderScope};
 use crate::services::settings::{
     NavigationPage, NavigationPageWikitext, PageRatingType, SettingsService,
 };
@@ -245,6 +249,218 @@ use tokio::time::timeout;
 
 #[derive(Debug)]
 pub struct RenderService;
+
+static NAV_MODULE_MARKER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)\[\[\s*module(?P<tail>[^\]]*)")
+        .expect("nav module marker regular expression should compile")
+});
+static NAV_IMAGE_OPEN_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)\[\[\s*(?:image|file)\s+(?P<target>[^\s|\]]+)")
+        .expect("nav image block regular expression should compile")
+});
+
+fn nav_settings_cache_key(settings: &WikitextSettings) -> String {
+    serde_json::to_string(settings).unwrap_or_else(|_| format!("{settings:?}"))
+}
+
+fn nav_wikitext_directly_depends_on_page(source: &str) -> bool {
+    if wikitext_has_page_contexts_or_variables(source) {
+        return true;
+    }
+    let lower = source.to_ascii_lowercase();
+    for token in [
+        "[[iftags",
+        "[[/iftags",
+        "[[ifcategory",
+        "[[iflocked",
+        "[[/iflocked",
+        "[[ifcontext",
+        "[[/ifcontext",
+        "[[context",
+        "[[pagecontext",
+        "[[html",
+        "[[/html",
+        "[[gallery",
+    ] {
+        if lower.contains(token) {
+            return true;
+        }
+    }
+    if inspect_unified_if_dependencies(source).has_any {
+        return true;
+    }
+    let classes = classify_anonymous_render_dependencies(source);
+    if classes.contains(RenderDependencyClass::PageMetadataDependent)
+        || classes.contains(RenderDependencyClass::QueryDependent)
+        || classes.contains(RenderDependencyClass::ViewerDependent)
+        || classes.contains(RenderDependencyClass::RequestDependent)
+        || classes.contains(RenderDependencyClass::UnsupportedUnverified)
+    {
+        return true;
+    }
+    if wikitext_has_components(source) {
+        return true;
+    }
+    let module_literals = LiteralRegionIndex::new_wikidot_module_recognition(source);
+    for captures in NAV_MODULE_MARKER_REGEX.captures_iter(source) {
+        let Some(module) = captures.get(0) else {
+            return true;
+        };
+        if module_literals.contains(module.start()) {
+            continue;
+        }
+        let Some(tail) = captures.name("tail") else {
+            return true;
+        };
+        let Some(trimmed) = tail.as_str().strip_prefix(char::is_whitespace) else {
+            return true;
+        };
+        let name_end = trimmed
+            .find(|character: char| {
+                !character.is_ascii_alphanumeric() && character != '_' && character != '-'
+            })
+            .unwrap_or(trimmed.len());
+        if !trimmed[..name_end].eq_ignore_ascii_case("css") {
+            return true;
+        }
+    }
+    let syntax_literals = LiteralRegionIndex::new_wikidot_syntax(source);
+    for captures in NAV_IMAGE_OPEN_REGEX.captures_iter(source) {
+        let Some(image) = captures.get(0) else {
+            return true;
+        };
+        if syntax_literals.contains(image.start()) {
+            continue;
+        }
+        let Some(target) = captures.name("target") else {
+            return true;
+        };
+        let target = target.as_str();
+        let absolute = target.starts_with("http://")
+            || target.starts_with("https://")
+            || target.starts_with('/')
+            || target.starts_with("data:");
+        if !absolute {
+            return true;
+        }
+    }
+    false
+}
+
+fn nav_collect_includes(
+    source: &str,
+    settings: &WikitextSettings,
+    language: &str,
+) -> Option<Vec<IncludeRef<'static>>> {
+    if !has_include_opening_candidate(source) {
+        return Some(Vec::new());
+    }
+    let mut prepared = source.to_owned();
+    RenderService::normalize_wikidot_multiline_includes(&mut prepared);
+    if settings.layout.legacy() {
+        expand_malformed_include_targets(&mut prepared, language);
+    }
+    RenderService::mask_wikidot_literal_include_markers(&mut prepared);
+    let mut includes = Vec::new();
+    ftml::include(
+        &prepared,
+        settings,
+        CollectingIncluder {
+            includes: &mut includes,
+            language,
+        },
+        include_error,
+    )
+    .ok()?;
+    if includes.is_empty() {
+        return None;
+    }
+    Some(includes)
+}
+
+async fn nav_wikitext_and_includes_are_page_independent(
+    ctx: &ServiceContext<'_>,
+    site_id: i64,
+    site_slug: &str,
+    language: &str,
+    wikitext: &str,
+    settings: &WikitextSettings,
+) -> bool {
+    let mut include_source_cache = IncludeSourceCache::default();
+    let mut visited = BTreeSet::new();
+    let mut pending = vec![(wikitext.to_owned(), None::<String>, 0usize)];
+
+    while let Some((source, imported_source_site, depth)) = pending.pop() {
+        if nav_wikitext_directly_depends_on_page(&source) {
+            return false;
+        }
+        let Some(includes) = nav_collect_includes(&source, settings, language) else {
+            return false;
+        };
+        if includes.is_empty() {
+            continue;
+        }
+        if depth >= MAX_INCLUDE_EXPANSION_DEPTH {
+            return false;
+        }
+        for include in includes {
+            let visit_key = (
+                include.page_ref().site().map(str::to_owned),
+                include.page_ref().page().to_owned(),
+                imported_source_site.clone(),
+            );
+            if !visited.insert(visit_key) {
+                continue;
+            }
+            let fetched = match RenderRuntime::new(ctx)
+                .fetch_include_source(
+                    site_id,
+                    site_slug,
+                    include.page_ref(),
+                    imported_source_site.as_deref(),
+                    &mut include_source_cache,
+                )
+                .await
+            {
+                Ok(fetched) => fetched,
+                Err(_) => return false,
+            };
+            if let Some(source) = fetched {
+                pending.push((source.wikitext, source.source_site, depth + 1));
+            }
+        }
+    }
+
+    true
+}
+
+async fn nav_wikitext_is_page_independent(
+    ctx: &ServiceContext<'_>,
+    cache_key: &NavRenderCacheKey,
+    site_id: i64,
+    page_info: &PageInfo<'_>,
+    wikitext: &str,
+    settings: &WikitextSettings,
+) -> bool {
+    if let Some(cache) = ctx.render_ahead_cache()
+        && let Some(independent) = cache.nav_page_independence(cache_key)
+    {
+        return independent;
+    }
+    let independent = nav_wikitext_and_includes_are_page_independent(
+        ctx,
+        site_id,
+        page_info.site.as_ref(),
+        page_info.language.as_ref(),
+        wikitext,
+        settings,
+    )
+    .await;
+    if let Some(cache) = ctx.render_ahead_cache() {
+        cache.cache_nav_page_independence(cache_key.clone(), independent);
+    }
+    independent
+}
 
 #[cfg(test)]
 pub(super) use self::constants::WIKIDOT_COLOR_SPAN_SENTINEL_PREFIX;
@@ -1041,72 +1257,121 @@ impl RenderService {
             .await
             .or_raise(make_error)?;
 
+        let nav_cache_eligible = ctx.render_ahead_cache().is_some()
+            && viewer_user_id.is_none()
+            && !viewer_identity_is_actual
+            && persist_page_artifacts;
+        let nav_settings_key =
+            nav_cache_eligible.then(|| nav_settings_cache_key(&nav_settings));
         let nav_settings = &nav_settings;
-        let render_nav_page = |wikitext, page: &NavigationPage, scope| {
+        let render_nav_page = |wikitext: Option<String>,
+                               page: &NavigationPage,
+                               nav_scope: NavRenderScope| {
             let render_cost_budget = render_cost_budget.clone();
             let current_page_data_form_values = current_page_data_form_values.clone();
+            let nav_settings_key = nav_settings_key.clone();
             let html_block_owner_slug = match page {
                 NavigationPage::Enabled(page_slug) => Some(page_slug.clone()),
                 NavigationPage::Disabled => None,
             };
             async move {
-                match wikitext {
-                    Some(wikitext) => {
-                        let result = Self::render_inner(
+                let Some(wikitext) = wikitext else {
+                    return Ok(None);
+                };
+                let scope = match nav_scope {
+                    NavRenderScope::TopNav => CorpusRenderScope::TopNav,
+                    NavRenderScope::SideNav => CorpusRenderScope::SideNav,
+                };
+                let cache_key = nav_settings_key.map(|settings_key| NavRenderCacheKey {
+                    site_id,
+                    scope: nav_scope,
+                    wikitext_hash: k12_hash(wikitext.as_bytes()),
+                    settings_key,
+                });
+                if let Some(key) = &cache_key
+                    && let Some(cached) = ctx.cached_nav_render(key)
+                {
+                    return Ok(Some((cached.compiled_hash, cached.styles)));
+                }
+                let cache_key = match cache_key {
+                    Some(key)
+                        if nav_wikitext_is_page_independent(
                             ctx,
-                            wikitext,
+                            &key,
+                            site_id,
                             page_info,
+                            &wikitext,
                             nav_settings,
-                            RenderInnerOptions {
-                                observed_user_info: None,
-                                render_context: RenderContext::page_nav(
-                                    site_id,
-                                    category_id,
-                                    page_id,
-                                    html_block_owner_slug,
-                                ),
-                                viewer_user_id,
-                                viewer_identity_is_actual,
-                                current_page_data_form_values,
-                                inflight_include_wikitext: None,
-                                max_include_expansions,
-                                include_mode: IncludeMode::All,
-                                trusted_corpus_render,
-                                render_cost_budget: render_cost_budget.clone(),
-                                expanded_include_cache:
-                                    SharedExpandedIncludeCache::default(),
-                                trace: trace.map(|trace| (trace, scope)),
-                                persist_compiled_text: persist_page_artifacts,
-                                url: UrlArguments::default(),
-                            },
                         )
-                        .await;
-
-                        match result {
-                            Ok(RenderInnerOutput {
-                                html_output,
-                                compiled_hash,
-                                ..
-                            }) => Ok(Some((compiled_hash, html_output.styles))),
-                            Err(error) => Err(error),
-                        }
+                        .await =>
+                    {
+                        Some(key)
                     }
+                    _ => None,
+                };
+                if let Some(key) = &cache_key
+                    && let Some(cached) = ctx.cached_nav_render(key)
+                {
+                    return Ok(Some((cached.compiled_hash, cached.styles)));
+                }
+                let result = Self::render_inner(
+                    ctx,
+                    wikitext,
+                    page_info,
+                    nav_settings,
+                    RenderInnerOptions {
+                        observed_user_info: None,
+                        render_context: RenderContext::page_nav(
+                            site_id,
+                            category_id,
+                            page_id,
+                            html_block_owner_slug,
+                        ),
+                        viewer_user_id,
+                        viewer_identity_is_actual,
+                        current_page_data_form_values,
+                        inflight_include_wikitext: None,
+                        max_include_expansions,
+                        include_mode: IncludeMode::All,
+                        trusted_corpus_render,
+                        render_cost_budget: render_cost_budget.clone(),
+                        expanded_include_cache: SharedExpandedIncludeCache::default(),
+                        trace: trace.map(|trace| (trace, scope)),
+                        persist_compiled_text: persist_page_artifacts,
+                        url: UrlArguments::default(),
+                    },
+                )
+                .await;
 
-                    None => Ok(None),
+                match result {
+                    Ok(RenderInnerOutput {
+                        html_output,
+                        compiled_hash,
+                        ..
+                    }) => {
+                        let styles = html_output.styles;
+                        if let Some(key) = cache_key {
+                            ctx.remember_nav_render(
+                                key,
+                                CachedNavRender {
+                                    compiled_hash,
+                                    styles: styles.clone(),
+                                },
+                            );
+                        }
+                        Ok(Some((compiled_hash, styles)))
+                    }
+                    Err(error) => Err(error),
                 }
             }
         };
 
         let (top_bar_render_result, side_bar_render_result) = join!(
-            render_nav_page(
-                top_bar_page_wikitext,
-                &top_bar_page,
-                CorpusRenderScope::TopNav
-            ),
+            render_nav_page(top_bar_page_wikitext, &top_bar_page, NavRenderScope::TopNav),
             render_nav_page(
                 side_bar_page_wikitext,
                 &side_bar_page,
-                CorpusRenderScope::SideNav,
+                NavRenderScope::SideNav,
             ),
         );
         let (top_bar_render, side_bar_render) =
@@ -1160,3 +1425,82 @@ impl RenderService {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod nav_render_cache_tests {
+    use super::*;
+
+    #[test]
+    fn static_nav_wikitext_is_page_independent() {
+        for source in [
+            "[[div class=\"top-bar\"]]\n* [[[guide|Guide]]]\n[[/div]]",
+            "[[module CSS]]\n.top-bar { color: red; }\n[[/module]]",
+            "[[image https://example.com/icon.png]]",
+            "Plain text with 100% and a single % sign.",
+            "[[include component:static-nav]]",
+        ] {
+            assert!(!nav_wikitext_directly_depends_on_page(source), "{source}");
+        }
+    }
+
+    #[test]
+    fn page_dependent_nav_wikitext_bypasses_the_cache() {
+        for source in [
+            "%%fullname%%",
+            "%%title%%",
+            "%%category%%",
+            "[[iftags +scp]]shown[[/iftags]]",
+            "[[ifcategory fragment]]shown[[/ifcategory]]",
+            "[[iflocked]]shown[[/iflocked]]",
+            "[[if tag:safe]]shown[[/if]]",
+            "[[module ListPages page=\".\"]]%%title%%[[/module]]",
+            "[[module ListPages category=\".\"]]%%title%%[[/module]]",
+            "[[module ListPages parent=\".\"]]%%title%%[[/module]]",
+            "[[module Backlinks]]",
+            "[[module ChildPages]]",
+            "[[module NextPreviousPage]]",
+            "[[module NextPage]]",
+            "[[module PreviousPage]]",
+            "[[module Rate]]",
+            "[[module CSS show=\"iftags:+alpha\"]]\n.x { color: red; }\n[[/module]]",
+            "[[module CSS show=\"ifcategory:fragment\"]]\n.x { color: red; }\n[[/module]]",
+            "[[html]]<p>current page</p>[[/html]]",
+            "[[image icon.png]]",
+            "[[component component:dynamic]]",
+        ] {
+            assert!(nav_wikitext_directly_depends_on_page(source), "{source}");
+        }
+    }
+
+    #[test]
+    fn nav_settings_cache_key_distinguishes_layouts() {
+        let wikidot = WikitextSettings::from_mode(WikitextMode::PageNav, Layout::Wikidot);
+        let wikijump =
+            WikitextSettings::from_mode(WikitextMode::PageNav, Layout::Wikijump);
+        assert_ne!(
+            nav_settings_cache_key(&wikidot),
+            nav_settings_cache_key(&wikijump)
+        );
+        assert_eq!(
+            nav_settings_cache_key(&wikidot),
+            nav_settings_cache_key(&WikitextSettings::from_mode(
+                WikitextMode::PageNav,
+                Layout::Wikidot,
+            )),
+        );
+    }
+
+    #[test]
+    fn nav_include_collection_finds_static_includes() {
+        let settings =
+            WikitextSettings::from_mode(WikitextMode::PageNav, Layout::Wikidot);
+        let includes = nav_collect_includes(
+            "[[div]]before[[/div]]\n[[include component:static-nav]]",
+            &settings,
+            "en",
+        )
+        .expect("static include opening should parse");
+        assert_eq!(includes.len(), 1);
+        assert_eq!(includes[0].page_ref().page(), "component:static-nav");
+    }
+}

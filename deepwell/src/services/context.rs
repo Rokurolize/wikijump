@@ -101,10 +101,32 @@ struct TransactionReadCache {
     site_allows_view: HashMap<(Option<i64>, i64), bool>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum NavRenderScope {
+    TopNav,
+    SideNav,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct NavRenderCacheKey {
+    pub(crate) site_id: i64,
+    pub(crate) scope: NavRenderScope,
+    pub(crate) wikitext_hash: TextHash,
+    pub(crate) settings_key: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CachedNavRender {
+    pub(crate) compiled_hash: TextHash,
+    pub(crate) styles: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct RenderAheadCache {
     pub(crate) listings: Mutex<HashMap<String, Arc<PageQueryResultEnvelope>>>,
     pub(crate) templates: Mutex<HashMap<(i64, String), Option<String>>>,
+    nav_renders: Mutex<HashMap<NavRenderCacheKey, CachedNavRender>>,
+    nav_page_independence: Mutex<HashMap<NavRenderCacheKey, bool>>,
     sites: Mutex<HashMap<i64, SiteModel>>,
     categories: Mutex<HashMap<(i64, i64), PageCategoryModel>>,
     pub(crate) texts: Arc<Mutex<RenderTextCache>>,
@@ -121,6 +143,39 @@ impl RenderAheadCache {
         Self {
             texts,
             ..Default::default()
+        }
+    }
+
+    pub(crate) fn cached_nav_render(
+        &self,
+        key: &NavRenderCacheKey,
+    ) -> Option<CachedNavRender> {
+        self.nav_renders.lock().ok()?.get(key).cloned()
+    }
+
+    pub(crate) fn publish_nav_renders(
+        &self,
+        renders: HashMap<NavRenderCacheKey, CachedNavRender>,
+    ) {
+        if renders.is_empty() {
+            return;
+        }
+        if let Ok(mut entries) = self.nav_renders.lock() {
+            entries.extend(renders);
+        }
+    }
+
+    pub(crate) fn nav_page_independence(&self, key: &NavRenderCacheKey) -> Option<bool> {
+        self.nav_page_independence.lock().ok()?.get(key).copied()
+    }
+
+    pub(crate) fn cache_nav_page_independence(
+        &self,
+        key: NavRenderCacheKey,
+        independent: bool,
+    ) {
+        if let Ok(mut entries) = self.nav_page_independence.lock() {
+            entries.insert(key, independent);
         }
     }
 }
@@ -154,6 +209,7 @@ impl RenderTextCache {
 #[derive(Debug)]
 pub struct ServiceContext<'txn> {
     ahead: Option<Arc<RenderAheadCache>>,
+    nav_group_renders: Option<Arc<Mutex<HashMap<NavRenderCacheKey, CachedNavRender>>>>,
     rendered_texts: Mutex<Vec<(TextHash, String)>>,
     state: ServerState,
     transaction: &'txn DatabaseTransaction,
@@ -232,6 +288,7 @@ impl<'txn> ServiceContext<'txn> {
     pub fn new(state: &ServerState, transaction: &'txn DatabaseTransaction) -> Self {
         ServiceContext {
             ahead: None,
+            nav_group_renders: None,
             rendered_texts: Mutex::default(),
             state: Arc::clone(state),
             transaction,
@@ -256,8 +313,42 @@ impl<'txn> ServiceContext<'txn> {
         self
     }
 
+    #[inline]
+    pub(crate) fn with_render_ahead_nav_group(
+        mut self,
+        renders: Arc<Mutex<HashMap<NavRenderCacheKey, CachedNavRender>>>,
+    ) -> Self {
+        self.nav_group_renders = Some(renders);
+        self
+    }
+
     pub(crate) fn render_ahead_cache(&self) -> Option<&RenderAheadCache> {
         self.ahead.as_deref()
+    }
+
+    pub(crate) fn cached_nav_render(
+        &self,
+        key: &NavRenderCacheKey,
+    ) -> Option<CachedNavRender> {
+        if let Some(group) = &self.nav_group_renders
+            && let Ok(entries) = group.lock()
+            && let Some(render) = entries.get(key)
+        {
+            return Some(render.clone());
+        }
+        self.ahead.as_ref()?.cached_nav_render(key)
+    }
+
+    pub(crate) fn remember_nav_render(
+        &self,
+        key: NavRenderCacheKey,
+        render: CachedNavRender,
+    ) {
+        if let Some(group) = &self.nav_group_renders
+            && let Ok(mut entries) = group.lock()
+        {
+            entries.entry(key).or_insert(render);
+        }
     }
 
     pub(crate) fn remember_render_text(&self, hash: TextHash, text: &str) {
@@ -758,6 +849,7 @@ impl<'txn> ServiceContext<'txn> {
     ) -> ServiceContext<'a> {
         ServiceContext {
             ahead: None,
+            nav_group_renders: None,
             rendered_texts: Mutex::default(),
             state: Arc::clone(&self.state),
             transaction,
@@ -1000,6 +1092,60 @@ mod tests {
             next.texts.lock().unwrap().get(&[1; 16]).as_deref(),
             Some("body")
         );
+    }
+
+    fn nav_cache_key(
+        site_id: i64,
+        scope: NavRenderScope,
+        wikitext: &[u8],
+        settings_key: &str,
+    ) -> NavRenderCacheKey {
+        NavRenderCacheKey {
+            site_id,
+            scope,
+            wikitext_hash: crate::hash::k12_hash(wikitext),
+            settings_key: settings_key.to_owned(),
+        }
+    }
+
+    #[test]
+    fn static_nav_render_cache_reuses_hash_and_styles_for_matching_key() {
+        let cache = RenderAheadCache::default();
+        let key = nav_cache_key(7, NavRenderScope::TopNav, b"static nav", "settings");
+        let entry = CachedNavRender {
+            compiled_hash: crate::hash::k12_hash(b"<nav>static</nav>"),
+            styles: vec![".top-bar { color: red; }".to_owned()],
+        };
+        cache.publish_nav_renders(HashMap::from([(key.clone(), entry.clone())]));
+
+        for _page in ["first", "second"] {
+            let cached = cache
+                .cached_nav_render(&key)
+                .expect("static nav should hit cache across pages");
+            assert_eq!(cached, entry);
+            assert_eq!(cached.compiled_hash, entry.compiled_hash);
+            assert_eq!(cached.styles, entry.styles);
+        }
+
+        for miss in [
+            nav_cache_key(8, NavRenderScope::TopNav, b"static nav", "settings"),
+            nav_cache_key(7, NavRenderScope::SideNav, b"static nav", "settings"),
+            nav_cache_key(7, NavRenderScope::TopNav, b"other nav", "settings"),
+            nav_cache_key(7, NavRenderScope::TopNav, b"static nav", "other"),
+        ] {
+            assert_eq!(cache.cached_nav_render(&miss), None);
+        }
+    }
+
+    #[test]
+    fn nav_page_independence_is_cached_per_key() {
+        let cache = RenderAheadCache::default();
+        let key = nav_cache_key(7, NavRenderScope::SideNav, b"nav", "settings");
+        assert_eq!(cache.nav_page_independence(&key), None);
+        cache.cache_nav_page_independence(key.clone(), false);
+        assert_eq!(cache.nav_page_independence(&key), Some(false));
+        let other = nav_cache_key(7, NavRenderScope::TopNav, b"nav", "settings");
+        assert_eq!(cache.nav_page_independence(&other), None);
     }
 
     fn session_model() -> SessionModel {

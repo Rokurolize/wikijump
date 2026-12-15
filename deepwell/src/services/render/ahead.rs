@@ -23,7 +23,7 @@ use super::generator::COMPILED_GENERATOR;
 use super::{CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, StageGuard};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::runtime::ServerState;
-use crate::services::context::RenderAheadCache;
+use crate::services::context::{CachedNavRender, NavRenderCacheKey, RenderAheadCache};
 use crate::services::public_cache::PublicContentCache;
 use crate::services::render::transaction::{
     begin_render_ahead_transaction, classify_render_lock_error, is_render_lock_blocked,
@@ -33,10 +33,10 @@ use crate::types::PageId;
 use exn::ErrorExt;
 use futures::{StreamExt, stream};
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -596,11 +596,16 @@ impl RenderAheadService {
                 .await
                 .or_raise(make_error)?
         };
+        let nav_group_renders = Arc::new(Mutex::new(HashMap::<
+            NavRenderCacheKey,
+            CachedNavRender,
+        >::new()));
         let contexts = ids
             .iter()
             .map(|_| {
                 ServiceContext::new(state, &txn)
                     .with_render_ahead_cache(Arc::clone(cache))
+                    .with_render_ahead_nav_group(Arc::clone(&nav_group_renders))
             })
             .collect::<Vec<_>>();
         let result: Result<_> = async {
@@ -669,6 +674,11 @@ impl RenderAheadService {
                 )
             }));
         }
+        let group_nav_renders = nav_group_renders
+            .lock()
+            .map(|entries| entries.clone())
+            .unwrap_or_default();
+        cache.publish_nav_renders(group_nav_renders);
         Ok(results)
     }
 }
