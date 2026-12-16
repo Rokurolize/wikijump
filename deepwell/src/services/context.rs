@@ -121,8 +121,11 @@ pub(crate) struct CachedNavRender {
     pub(crate) styles: Vec<String>,
 }
 
+type NavSourceSlot = Arc<tokio::sync::Mutex<Option<Option<String>>>>;
+
 #[derive(Debug, Default)]
 pub(crate) struct RenderAheadCache {
+    nav_sources: Mutex<HashMap<(i64, String), NavSourceSlot>>,
     pub(crate) identities: OnceCell<Option<crate::services::render::IdentityIndex>>,
     pub(crate) listings: Mutex<HashMap<String, Arc<PageQueryResultEnvelope>>>,
     pub(crate) templates: Mutex<HashMap<(i64, String), Option<String>>>,
@@ -145,6 +148,35 @@ impl RenderAheadCache {
             texts,
             ..Default::default()
         }
+    }
+
+    fn nav_source_slot(&self, site_id: i64, slug: &str) -> Option<NavSourceSlot> {
+        let mut sources = self.nav_sources.lock().ok()?;
+        let key = (site_id, slug.to_owned());
+        if sources.len() >= 64 {
+            return sources.get(&key).cloned();
+        }
+        Some(sources.entry(key).or_default().clone())
+    }
+
+    pub(crate) async fn nav_source(
+        &self,
+        site_id: i64,
+        slug: &str,
+        load: impl Future<Output = Result<Option<String>>>,
+    ) -> Result<Option<String>> {
+        let Some(slot) = self.nav_source_slot(site_id, slug) else {
+            return load.await;
+        };
+        let mut entry = slot.lock().await;
+        if let Some(source) = entry.as_ref() {
+            return Ok(source.clone());
+        }
+        let source = load.await?;
+        if source.as_ref().is_none_or(|s| s.len() <= 128 * 1024) {
+            *entry = Some(source.clone());
+        }
+        Ok(source)
     }
 
     pub(crate) fn cached_nav_render(
@@ -1066,6 +1098,63 @@ mod tests {
     use crate::types::Reference;
     use std::borrow::Cow;
     use time::OffsetDateTime;
+
+    #[tokio::test]
+    async fn nav_sources_are_bounded_and_scoped_to_the_resolved_page_and_batch() {
+        let batch = RenderAheadCache::default();
+        let source = || async { Ok(Some("source".to_owned())) };
+        let absent = || async { Ok(None) };
+        assert!(
+            batch
+                .nav_source(1, "nav:a", absent())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            batch
+                .nav_source(1, "nav:a", source())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        for (site, slug) in [(2, "nav:a"), (1, "nav:b")] {
+            let (first, second) = tokio::join!(
+                batch.nav_source(site, slug, source()),
+                batch.nav_source(site, slug, source())
+            );
+            assert_eq!(first.unwrap().as_deref(), Some("source"));
+            assert_eq!(second.unwrap().as_deref(), Some("source"));
+            assert_eq!(
+                batch
+                    .nav_source(site, slug, absent())
+                    .await
+                    .unwrap()
+                    .as_deref(),
+                Some("source")
+            );
+        }
+        let large = async { Ok(Some("a".repeat(128 * 1024 + 1))) };
+        batch.nav_source(3, "big", large).await.unwrap();
+        assert!(
+            batch
+                .nav_source(3, "big", absent())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        for i in 0..100 {
+            batch.nav_source(i, "other", source()).await.unwrap();
+        }
+        assert_eq!(batch.nav_sources.lock().unwrap().len(), 64);
+        let next = RenderAheadCache::new(batch.texts.clone());
+        assert!(
+            next.nav_source(1, "nav:a", source())
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
 
     #[test]
     fn render_text_cache_bounds_entries_and_refreshes_reads() {

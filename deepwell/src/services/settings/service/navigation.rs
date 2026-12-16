@@ -112,37 +112,46 @@ impl SettingsService {
                 NavigationPage::Disabled => return Ok(None),
             };
 
-            let Some(page) =
-                PageService::get_optional(ctx, site_id, Reference::Slug(cow!(page_slug)))
-                    .await
-                    .or_raise(|| {
-                        Error::new(
-                            format!(
-                                "failed to resolve navigation page '{}' in site ID {}",
-                                page_slug, site_id,
-                            ),
-                            ErrorType::Page,
-                        )
-                    })?
-            else {
-                return Ok(None);
-            };
-
-            PageRevisionService::get_wikitext_optional(
-                ctx,
-                site_id,
-                Reference::Id(page.page_id),
-            )
-            .await
-            .or_raise(|| {
-                Error::new(
-                    format!(
-                        "failed to get wikitext for page '{}' in site ID {}",
-                        page_slug, site_id,
-                    ),
-                    ErrorType::Text,
+            let load = async {
+                let Some(page) = PageService::get_optional(
+                    ctx,
+                    site_id,
+                    Reference::Slug(cow!(page_slug)),
                 )
-            })
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        format!(
+                            "failed to resolve navigation page '{}' in site ID {}",
+                            page_slug, site_id,
+                        ),
+                        ErrorType::Page,
+                    )
+                })?
+                else {
+                    return Ok(None);
+                };
+
+                PageRevisionService::get_wikitext_optional(
+                    ctx,
+                    site_id,
+                    Reference::Id(page.page_id),
+                )
+                .await
+                .or_raise(|| {
+                    Error::new(
+                        format!(
+                            "failed to get wikitext for page '{}' in site ID {}",
+                            page_slug, site_id,
+                        ),
+                        ErrorType::Text,
+                    )
+                })
+            };
+            match ctx.render_ahead_cache() {
+                Some(cache) => cache.nav_source(site_id, page_slug, load).await,
+                None => load.await,
+            }
         }
 
         let (top_bar_wikitext_result, side_bar_wikitext_result) = join!(
