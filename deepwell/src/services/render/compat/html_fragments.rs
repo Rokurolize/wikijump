@@ -84,6 +84,20 @@ impl CompatHtmlFragments {
         }
     }
 
+    pub(in crate::services::render) fn empty_for_source(
+        &self,
+        untrusted_source: &str,
+    ) -> Self {
+        if untrusted_source.contains(&self.namespace) {
+            return Self::new(untrusted_source);
+        }
+        Self {
+            namespace: self.namespace.clone(),
+            fragments: Vec::new(),
+            exact_fragments: Vec::new(),
+        }
+    }
+
     pub(in crate::services::render) fn push_html(&mut self, html: String) -> String {
         self.push_fragment(CompatFragment::Html(html))
     }

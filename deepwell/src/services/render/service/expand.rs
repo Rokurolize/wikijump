@@ -353,7 +353,16 @@ impl RenderService {
                 .unwrap_or(true),
             None => true,
         };
-        let mut wikidot_compat_text = CompatTextFragments::new(&wikitext);
+        let nav_cache = ctx.render_ahead_cache().filter(|_| {
+            settings.mode == super::WikitextMode::PageNav
+                && view_independent_compiled
+                && !suppress_nested_list_pages
+                && viewer_user_id.is_none()
+        });
+        let mut wikidot_compat_text = match nav_cache {
+            Some(cache) => cache.nav_syntax.text_fragments(&wikitext),
+            None => CompatTextFragments::new(&wikitext),
+        };
         let mut included_pages = {
             let _stage = StageGuard::new(trace, CorpusRenderStage::ImagePrelude);
             if settings.enable_page_syntax && enable_legacy_includes {
@@ -570,7 +579,10 @@ impl RenderService {
                 &mut wikidot_compat_text,
             );
         }
-        let mut wikidot_compat_html = CompatHtmlFragments::new(&wikitext);
+        let mut wikidot_compat_html = match nav_cache {
+            Some(cache) => cache.nav_syntax.html_fragments(&wikitext),
+            None => CompatHtmlFragments::new(&wikitext),
+        };
         wikitext = super::super::runtime_modules::expand_logged_out_modules(
             wikitext,
             settings,

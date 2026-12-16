@@ -31,6 +31,18 @@ impl CompatTextFragments {
         }
     }
 
+    pub fn empty_for_source(&self, untrusted_source: &str) -> Self {
+        if untrusted_source.contains(&self.namespace) {
+            return Self::new(untrusted_source);
+        }
+        Self {
+            namespace: self.namespace.clone(),
+            fragments: Vec::new(),
+            cleanup_exempt_fragments: BTreeSet::new(),
+            gate_token_fragments: BTreeSet::new(),
+        }
+    }
+
     pub fn has_gate_tokens(&self) -> bool {
         !self.gate_token_fragments.is_empty()
     }

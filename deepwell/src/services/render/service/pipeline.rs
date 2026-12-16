@@ -634,6 +634,15 @@ impl RenderService {
         let parse_worker_trace = worker_trace.clone();
         let parser_page_info = render_page_info.clone();
         let parse_settings = render_settings.clone();
+        let nav_syntax = ctx
+            .render_ahead_cache()
+            .filter(|_| {
+                parse_settings.mode == WikitextMode::PageNav
+                    && persist_compiled_text
+                    && !defer_residual_marker_cleanup
+                    && viewer_user_id.is_none()
+            })
+            .map(|cache| cache.nav_syntax.clone());
         let parse_permit = Self::acquire_render_permit(ctx).await?;
         let parse_queued_at = parse_worker_trace.as_ref().map(|_| Instant::now());
         let parse_started = Instant::now();
@@ -646,13 +655,19 @@ impl RenderService {
             if let (Some((trace, scope)), Some(queued_at)) = (trace, parse_queued_at) {
                 trace.record_elapsed(scope, CorpusRenderStage::WorkerQueue, queued_at);
             }
-            let prepared = Self::prepare_inner_render_wikitext(outer, &parse_settings);
-            let mut parsed = ParsedFtmlRender::parse(
-                prepared,
-                &parser_page_info,
-                &parse_settings,
-                trace,
-            );
+            let mut parsed = match (nav_syntax, current_site_id) {
+                (Some(cache), Some(site_id))
+                    if parse_settings.layout == Layout::Wikidot =>
+                {
+                    cache.parse(site_id, outer, &parser_page_info, &parse_settings, trace)
+                }
+                _ => ParsedFtmlRender::parse(
+                    Self::prepare_inner_render_wikitext(outer, &parse_settings),
+                    &parser_page_info,
+                    &parse_settings,
+                    trace,
+                ),
+            };
             resolve_typed_root_site_grid_runtime_modules(&mut parsed.tree);
             resolve_typed_root_recent_threads_runtime_modules(&mut parsed.tree);
             if parse_settings.layout.legacy() {
