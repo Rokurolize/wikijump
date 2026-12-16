@@ -519,3 +519,38 @@ fn sticky_note_div_inside_raw_spans_is_literal() {
         "wikidot protection index must own the documented [[div]]",
     );
 }
+
+#[test]
+fn line_local_ranges_preserve_overlap_quotes_and_trailing_bytes() {
+    let mut ranges = Vec::new();
+    let raw = "@@one\r\n@@two@@@\n@@三@@@@four@@";
+    super::collect_line_paired_ranges(raw, "@@", &mut ranges);
+    assert_eq!(
+        ranges.iter().map(|r| &raw[r.clone()]).collect::<Vec<_>>(),
+        ["@@two@@", "@@三@@", "@@four@@"]
+    );
+    let source = "[[open\n[[tag 'x]]x']]\n[[[a]]]\n[[end]]!";
+    ranges.clear();
+    super::collect_wikidot_tag_ranges(source, &mut ranges);
+    assert_eq!(
+        ranges
+            .iter()
+            .map(|r| &source[r.clone()])
+            .collect::<Vec<_>>(),
+        ["[[open\n", "[[tag 'x]]x']]\n", "[[[a]]", "[[end]]!"]
+    );
+}
+
+#[test]
+fn block_closers_accept_ascii_case_and_overlapping_open_brackets() {
+    let source = "  [[ CoDe test]]三[[[/CODE]]after\n> [[HtMl]]\n> [[/hTmL]]end";
+    let mut ranges = Vec::new();
+    super::collect_wikidot_block_ranges(source, &mut ranges);
+    assert_eq!(
+        ranges
+            .iter()
+            .map(|r| &source[r.clone()])
+            .collect::<Vec<_>>(),
+        ["[[ CoDe test]]三[[[/CODE]]", "[[HtMl]]\n> [[/hTmL]]"]
+    );
+}

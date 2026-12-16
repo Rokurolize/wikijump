@@ -531,21 +531,16 @@ fn collect_line_paired_ranges(
     delimiter: &str,
     ranges: &mut Vec<Range<usize>>,
 ) {
-    let mut line_start = 0usize;
-    for line in source.split_inclusive('\n') {
-        let body = wikidot::physical_line_body(line);
-        let mut cursor = 0usize;
-        while let Some(relative_start) = body[cursor..].find(delimiter) {
-            let start = cursor + relative_start;
-            let body_start = start + delimiter.len();
-            let Some(relative_end) = body[body_start..].find(delimiter) else {
-                break;
-            };
-            let end = body_start + relative_end + delimiter.len();
-            ranges.push(line_start + start..line_start + end);
-            cursor = end;
+    let mut opening: Option<usize> = None;
+    for (offset, _) in source.match_indices(delimiter) {
+        if let Some(start) = opening
+            && !source[start..offset].contains('\n')
+        {
+            ranges.push(start..offset + delimiter.len());
+            opening = None;
+        } else {
+            opening = Some(offset);
         }
-        line_start += line.len();
     }
 }
 
