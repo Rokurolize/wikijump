@@ -56,6 +56,7 @@ pub mod page_category;
 pub mod page_connection;
 pub mod page_connection_missing;
 pub mod page_content_gate;
+pub mod page_deletion_approval;
 pub mod page_draft;
 pub mod page_edit_denied_attempt;
 pub mod page_edit_lock;

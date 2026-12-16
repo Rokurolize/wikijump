@@ -135,6 +135,17 @@ wiki-page-meta-tag-content = Meta tag content
 
 wiki-page-delete = Delete page
   .toast = Page deleted.
+  .consensus = All co-authors must approve deletion of this revision. Editing the page or changing its credits resets approvals.
+  .approvals = Approvals
+  .request = Request deletion and approve
+  .approve = Approve deletion
+  .withdraw = Withdraw my approval
+  .reject = Reject and cancel request
+  .ready = All co-authors have approved. Confirm to delete the page.
+  .override = Your staff permissions allow you to delete this page without co-author approval.
+  .refresh = Refresh approvals
+  .failed = Could not update approvals. Reload the page and try again.
+  .message = Message to the authors
 
 wiki-page-restore = Restore page
   .select = Select page to restore

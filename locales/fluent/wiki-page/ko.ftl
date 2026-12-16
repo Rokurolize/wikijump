@@ -132,6 +132,17 @@ wiki-page-meta-tag-content = 메타 태그 내용
 
 wiki-page-delete = 페이지 삭제
   .toast = 페이지를 삭제했습니다.
+  .consensus = 이 판을 삭제하려면 공동 저자 전원의 승인이 필요합니다. 페이지를 편집하거나 기여자 정보를 변경하면 승인이 초기화됩니다.
+  .approvals = 승인 수
+  .request = 삭제 요청 및 승인
+  .approve = 삭제 승인
+  .withdraw = 내 승인 철회
+  .reject = 거절하고 요청 취소
+  .ready = 공동 저자 전원이 승인했습니다. 확인하면 페이지가 삭제됩니다.
+  .override = 스태프 권한으로 공동 저자의 승인 없이 이 페이지를 삭제할 수 있습니다.
+  .refresh = 승인 현황 새로 고침
+  .failed = 승인 현황을 업데이트하지 못했습니다. 페이지를 새로 고친 후 다시 시도하세요.
+  .message = 저자에게 보낼 메시지
 
 wiki-page-restore = 페이지 복원
   .select = 복원할 페이지 선택

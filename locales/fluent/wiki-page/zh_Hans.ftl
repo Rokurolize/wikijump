@@ -130,6 +130,17 @@ wiki-page-meta-tag-content = 元标签内容
 
 wiki-page-delete = 删除页面
   .toast = 页面删除成功。
+  .consensus = 删除此版本需要所有合著者批准。编辑页面或更改署名会重置批准状态。
+  .approvals = 已批准人数
+  .request = 申请删除并批准
+  .approve = 批准删除
+  .withdraw = 撤回我的批准
+  .reject = 拒绝并取消申请
+  .ready = 所有合著者均已批准。确认后将删除页面。
+  .override = 您的管理权限允许您无需合著者批准即可删除此页面。
+  .refresh = 刷新批准状态
+  .failed = 无法更新批准状态。请重新加载页面并重试。
+  .message = 给作者的留言
 
 wiki-page-restore = 恢复页面
   .select = 选择需恢复的页面

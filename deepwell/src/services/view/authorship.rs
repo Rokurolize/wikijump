@@ -116,13 +116,10 @@ pub fn build_page_authorship_view(
             attribution_date: attribution.metadata.attribution_date,
         };
 
-        match attribution.metadata.attribution_type {
-            PageAttributionKind::Author | PageAttributionKind::Rewrite => {
-                current_authors.push(role_entry);
-            }
-            PageAttributionKind::Translator | PageAttributionKind::Maintainer => {
-                other_roles.push(role_entry);
-            }
+        if attribution.metadata.attribution_type.is_current_author() {
+            current_authors.push(role_entry);
+        } else {
+            other_roles.push(role_entry);
         }
     }
 

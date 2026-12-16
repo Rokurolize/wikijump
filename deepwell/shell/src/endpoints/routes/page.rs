@@ -147,6 +147,7 @@ pub(crate) fn register(module: &mut RpcModule<ServerState>) -> Result<()> {
     register_rpc!(module, "page_edit_permission", page_edit_permission);
     register_rpc!(module, "page_move_permission", page_move_permission);
     register_rpc!(module, "page_delete_permission", page_delete_permission);
+    register_rpc!(module, "page_deletion_decide", page_deletion_decide);
     register_rpc!(module, "page_delete", page_delete);
     register_rpc!(module, "page_move", page_move);
     register_rpc!(module, "page_rollback", page_rollback);

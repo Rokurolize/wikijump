@@ -132,6 +132,17 @@ wiki-page-meta-tag-content = Nội dung thẻ meta
 
 wiki-page-delete = Xóa trang
   .toast = Đã xóa trang.
+  .consensus = Tất cả đồng tác giả phải đồng ý xóa phiên bản này. Việc sửa trang hoặc thay đổi thông tin ghi công sẽ đặt lại các phê duyệt.
+  .approvals = Số người đồng ý
+  .request = Yêu cầu và đồng ý xóa
+  .approve = Đồng ý xóa
+  .withdraw = Rút lại sự đồng ý của tôi
+  .reject = Từ chối và hủy yêu cầu
+  .ready = Tất cả đồng tác giả đã đồng ý. Hãy xác nhận để xóa trang.
+  .override = Quyền quản lý cho phép bạn xóa trang này mà không cần sự đồng ý của các đồng tác giả.
+  .refresh = Làm mới trạng thái phê duyệt
+  .failed = Không thể cập nhật trạng thái phê duyệt. Hãy tải lại trang và thử lại.
+  .message = Tin nhắn gửi tác giả
 
 wiki-page-restore = Khôi phục trang
   .select = Chọn trang cần khôi phục

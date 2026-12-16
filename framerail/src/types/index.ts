@@ -799,6 +799,17 @@ export interface Locales {
   "wiki-page-meta-tag-name": string
   "wiki-page-meta-tag-content": string
   "wiki-page-delete": string
+  "wiki-page-delete.consensus": string
+  "wiki-page-delete.approvals": string
+  "wiki-page-delete.request": string
+  "wiki-page-delete.approve": string
+  "wiki-page-delete.withdraw": string
+  "wiki-page-delete.reject": string
+  "wiki-page-delete.ready": string
+  "wiki-page-delete.override": string
+  "wiki-page-delete.refresh": string
+  "wiki-page-delete.failed": string
+  "wiki-page-delete.message": string
   "wiki-page-delete.toast": string
   "wiki-page-restore": string
   "wiki-page-restore.select": string

@@ -261,3 +261,257 @@ async fn page_author_cannot_rewrite_attributions() {
     );
     assert_contains_error!(error, ErrorType::PermissionDenied);
 }
+
+struct DeletionFixture {
+    runner: TestRunner,
+    site_id: i64,
+    page_id: i64,
+    revision: i64,
+    first: i64,
+    second: i64,
+}
+
+impl DeletionFixture {
+    async fn new() -> Self {
+        let runner = TestRunner::setup().await;
+        let site_id = run_endpoint!(runner, site_get, json!({"site": "test"}))
+            .unwrap()
+            .site
+            .site_id;
+        let first = create_member(&runner, site_id, "first").await;
+        let second = create_member(&runner, site_id, "second").await;
+        let page_id = create_page(
+            runner.context(),
+            site_id,
+            format!("deletion-{}", cuid()),
+            first,
+        )
+        .await;
+        let revision = PageService::get(runner.context(), site_id, page_id.into())
+            .await
+            .unwrap()
+            .latest_revision_id
+            .unwrap();
+        let mut fixture = Self {
+            runner,
+            site_id,
+            page_id,
+            revision,
+            first,
+            second,
+        };
+        fixture.attribute("rewrite").await;
+        fixture
+    }
+
+    fn act_as(&mut self, user_id: i64) {
+        self.runner.set_request_context(RequestContext {
+            user_id: Some(user_id),
+            site_id: Some(self.site_id),
+            page_reference: Some(self.page_id.into()),
+            ..Default::default()
+        });
+    }
+
+    async fn attribute(&mut self, second_kind: &str) {
+        self.act_as(ADMIN_USER_ID);
+        let mut params =
+            attribution_params(self.site_id, self.page_id, ADMIN_USER_ID, self.first);
+        for (user_id, kind) in [(self.first, "rewrite"), (self.second, second_kind)] {
+            params["attributions"].as_array_mut().unwrap().push(json!({
+                "user_id": user_id, "metadata": { "attribution_type": kind, "attribution_date": "2026-08-13" }
+            }));
+        }
+        run_endpoint!(self.runner, page_attribution_update, params);
+    }
+
+    fn delete_params(&self, user_id: i64) -> serde_json::Value {
+        json!({
+            "site_id": self.site_id, "page": self.page_id, "user_id": user_id,
+            "last_revision_id": self.revision, "revision_comments": "confirmed",
+            "ip_address": common::IP_ADDRESS,
+        })
+    }
+
+    fn decision(&self, decision: &str) -> serde_json::Value {
+        json!({"page_id": self.page_id, "last_revision_id": self.revision, "decision": decision})
+    }
+
+    async fn decide(
+        &mut self,
+        user_id: i64,
+        decision: &str,
+    ) -> deepwell::services::page::PageDeletePermissionOutput {
+        self.act_as(user_id);
+        run_endpoint!(self.runner, page_deletion_decide, self.decision(decision))
+    }
+
+    async fn assert_blocked(&mut self, user_id: i64) {
+        self.act_as(user_id);
+        let error =
+            run_endpoint_err!(self.runner, page_delete, self.delete_params(user_id));
+        assert_contains_error!(error, ErrorType::PermissionDenied);
+        let current =
+            PageService::get(self.runner.context(), self.site_id, self.page_id.into())
+                .await
+                .unwrap();
+        assert_eq!(current.latest_revision_id, Some(self.revision));
+    }
+
+    async fn delete(&mut self, user_id: i64) {
+        self.act_as(user_id);
+        run_endpoint!(self.runner, page_delete, self.delete_params(user_id));
+        assert!(
+            PageService::get_optional(
+                self.runner.context(),
+                self.site_id,
+                self.page_id.into()
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+    }
+}
+
+#[tokio::test]
+async fn deletion_single_author_with_other_credits() {
+    let mut f = DeletionFixture::new().await;
+    f.attribute("translator").await;
+    f.act_as(f.first);
+    let permission = run_endpoint!(f.runner, page_delete_permission);
+    assert!(
+        permission.can_delete
+            && permission.consensus.is_none()
+            && !permission.staff_override
+    );
+    f.delete(f.first).await;
+}
+
+#[tokio::test]
+async fn deletion_requires_every_author_and_explicit_confirmation() {
+    let mut f = DeletionFixture::new().await;
+    f.assert_blocked(f.first).await;
+    for _ in 0..2 {
+        let result = f.decide(f.first, "approve").await;
+        assert!(!result.can_delete);
+        let status = result.consensus.unwrap();
+        assert_eq!((status.approval_count, status.author_count), (1, 2));
+        assert!(status.approved);
+    }
+    f.assert_blocked(f.second).await;
+    let status = run_endpoint!(f.runner, page_delete_permission)
+        .consensus
+        .unwrap();
+    assert!(!status.approved);
+    assert_eq!(status.approval_count, 1);
+    assert!(f.decide(f.second, "approve").await.can_delete);
+    assert!(!f.decide(f.first, "withdraw").await.can_delete);
+    f.assert_blocked(f.second).await;
+    assert_eq!(
+        f.decide(f.first, "reject")
+            .await
+            .consensus
+            .unwrap()
+            .approval_count,
+        0
+    );
+    assert!(!f.decide(f.first, "approve").await.can_delete);
+    assert!(f.decide(f.second, "approve").await.can_delete);
+    f.delete(f.first).await;
+}
+
+#[tokio::test]
+async fn deletion_approvals_expire_on_reattribution_or_edit() {
+    let mut f = DeletionFixture::new().await;
+    f.decide(f.first, "approve").await;
+    f.attribute("author").await;
+    assert!(!f.decide(f.second, "approve").await.can_delete);
+    let mut edit = f.delete_params(f.second);
+    edit["title"] = json!("Revised title");
+    let updated = run_endpoint!(f.runner, page_edit, edit);
+    let error = run_endpoint_err!(f.runner, page_deletion_decide, f.decision("approve"));
+    assert_contains_error!(error, ErrorType::NotLatestRevisionId);
+    f.revision = updated.unwrap().revision_id;
+    assert!(!f.decide(f.first, "approve").await.can_delete);
+    f.assert_blocked(f.first).await;
+}
+
+#[tokio::test]
+async fn deletion_moderator_can_override_but_cannot_vote_for_authors() {
+    use deepwell::services::role::{GrantUserRoleInput, RoleService};
+    let mut f = DeletionFixture::new().await;
+    let moderator = create_member(&f.runner, f.site_id, "moderator").await;
+    f.assert_blocked(moderator).await;
+    let role = RoleService::get(f.runner.context(), f.site_id, "moderator".into())
+        .await
+        .unwrap();
+    RoleService::grant_role_to_user(
+        f.runner.context(),
+        GrantUserRoleInput {
+            site_id: f.site_id,
+            user_id: moderator,
+            role_id: role.role_id,
+            assigning_user_id: SYSTEM_USER_ID,
+            expires_at: None,
+            ip_address: common::IP_ADDRESS,
+        },
+    )
+    .await
+    .unwrap();
+    let error = run_endpoint_err!(f.runner, page_deletion_decide, f.decision("approve"));
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+    let status = run_endpoint!(f.runner, page_delete_permission);
+    assert!(status.can_delete && status.staff_override);
+    f.delete(moderator).await;
+}
+
+#[tokio::test]
+async fn deletion_denies_mismatched_targets_and_allows_admin_override() {
+    let mut f = DeletionFixture::new().await;
+    f.act_as(f.first);
+    let mut wrong_page = f.decision("approve");
+    wrong_page["page_id"] = json!(f.page_id + 1);
+    let error = run_endpoint_err!(f.runner, page_deletion_decide, wrong_page);
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+    let error = run_endpoint_err!(f.runner, page_delete, f.delete_params(ADMIN_USER_ID));
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+    f.decide(f.first, "approve").await;
+    f.delete(ADMIN_USER_ID).await;
+}
+
+#[tokio::test]
+async fn deletion_cannot_cascade_through_a_coauthored_fragment() {
+    let mut f = DeletionFixture::new().await;
+    f.attribute("maintainer").await;
+    let parent_id = f.page_id;
+    let fragment_id = create_page(
+        f.runner.context(),
+        f.site_id,
+        format!("fragment:{}", cuid()),
+        f.first,
+    )
+    .await;
+    f.page_id = fragment_id;
+    f.attribute("author").await;
+    run_endpoint!(
+        f.runner,
+        parent_set,
+        json!({
+            "site_id": f.site_id, "parent": parent_id, "child": fragment_id
+        })
+    );
+    f.page_id = parent_id;
+    f.act_as(f.first);
+    let mut params = f.delete_params(f.first);
+    params["delete_fragments"] = json!(true);
+    let error = run_endpoint_err!(f.runner, page_delete, params);
+    assert_contains_error!(error, ErrorType::PermissionDenied);
+    for id in [parent_id, fragment_id] {
+        assert!(
+            PageService::get(f.runner.context(), f.site_id, id.into())
+                .await
+                .is_ok()
+        );
+    }
+}

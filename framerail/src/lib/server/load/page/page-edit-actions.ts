@@ -2,6 +2,7 @@ import {
   pageCreatePermission,
   pageDelete,
   pageDeletePermission,
+  pageDeletionDecide,
   pageEdit,
   pageEditPermission,
   pageGet,
@@ -51,6 +52,33 @@ import {
 } from "valibot"
 
 import type { RequestEvent } from "@sveltejs/kit"
+
+export async function pageDeletionDecisionAction(event: RequestEvent) {
+  try {
+    const { siteId, pageId, lastRevisionId, decision } = await readActionJson(
+      event.request,
+      strictObject({
+        ...pageMutationBaseSchema,
+        decision: picklist(["approve", "withdraw", "reject"])
+      })
+    )
+    const context = await resolvePageActionRequestContext(event, {
+      submittedSiteId: siteId,
+      session: "required"
+    })
+    const permission = await pageDeletePermission(context.requestContext)
+    if (!permission.consensus) return fail(403, { message: "Permission denied." })
+    const res = await pageDeletionDecide(
+      pageId,
+      lastRevisionId,
+      decision,
+      context.requestContext
+    )
+    return { res }
+  } catch (error) {
+    return failForActionError(error)
+  }
+}
 
 export async function pageDeleteAction(event: RequestEvent) {
   const { request, params, getClientAddress } = event
@@ -110,7 +138,8 @@ export async function pageDeleteAction(event: RequestEvent) {
           userIpAddr: ipAddress,
           slug: params.slug ?? "",
           lastRevisionId: view.data.page_revision.revision_id,
-          revisionComments: form.data.comments
+          revisionComments: form.data.comments,
+          deletionMessage: form.data.deletionMessage
         },
         context.requestContext
       )
@@ -161,7 +190,8 @@ export async function pageDeleteAction(event: RequestEvent) {
         userIpAddr: ipAddress,
         slug: slug ?? "",
         lastRevisionId,
-        revisionComments: comments
+        revisionComments: comments,
+        deletionMessage: form.data.deletionMessage
       },
       context.requestContext
     )
@@ -181,6 +211,7 @@ export const pageDeleteSchema = variant("option", [
   object({
     ...pageMutationBaseSchema,
     option: literal(DeleteOptions.Delete),
+    deletionMessage: optional(string()),
     comments: string()
   })
 ])
@@ -193,6 +224,7 @@ const pageDeleteNativeMoveSchema = strictObject({
 
 const pageDeleteNativeDeleteSchema = strictObject({
   option: literal(DeleteOptions.Delete),
+  deletionMessage: optional(string()),
   comments: optional(string())
 })
 

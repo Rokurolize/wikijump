@@ -573,6 +573,8 @@ pub struct PageMovePermissionOutput {
 #[derive(Serialize, Debug, Clone)]
 pub struct PageDeletePermissionOutput {
     pub can_delete: bool,
+    pub consensus: Option<super::DeletionConsensus>,
+    pub staff_override: bool,
 }
 
 #[cfg(test)]

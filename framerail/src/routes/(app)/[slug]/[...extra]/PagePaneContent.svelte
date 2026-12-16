@@ -3,6 +3,7 @@
   import { wikidotPageSourceHtml } from "$lib/wikidot-history-contract.js"
   import PageSourceView from "./PageSourceView.svelte"
 
+  import type { PageDeletePermission } from "$lib/page-deletion"
   import type { PageFile } from "$lib/server/deepwell/page-file"
   import type { PageRevisionModelFiltered } from "$lib/server/deepwell/page"
   import type { Optional } from "$lib/types"
@@ -10,6 +11,7 @@
 
   let {
     props,
+    deletePermission,
     pagePaneState = $bindable(),
     showSource,
     wikidot,
@@ -22,6 +24,7 @@
     setRevisionContext
   }: {
     props: PageProps
+    deletePermission?: PageDeletePermission
     pagePaneState: PagePane
     showSource: boolean
     wikidot: boolean
@@ -209,8 +212,8 @@
       <p class="pane-loading" aria-live="polite">Loading…</p>
     {/if}
   {:else if pagePaneState === PagePane.Delete}
-    {#if DeletePane}
-      <DeletePane bind:pagePaneState {...props} />
+    {#if DeletePane && deletePermission}
+      <DeletePane permission={deletePermission} bind:pagePaneState {...props} />
     {:else}
       <p class="pane-loading" aria-live="polite">Loading…</p>
     {/if}
