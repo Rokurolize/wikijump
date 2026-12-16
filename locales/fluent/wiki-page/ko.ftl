@@ -10,3 +10,5 @@ wiki-page-last-edit = 마지막 편집: { $date } ({ $days ->
   [2] 그저께
   *[other] { $days }일 전
 })
+
+wiki-page-no-title = (제목 없음)

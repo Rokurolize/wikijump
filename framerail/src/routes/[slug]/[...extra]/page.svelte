@@ -86,6 +86,27 @@
     revision = rev
   }
 
+  const DEFAULT_UNTITLED_PAGE_TITLE = "(no title)"
+
+  function resolveUntitledPageTitleFallback(): string {
+    const translated = data.internationalization?.["wiki-page-no-title"]
+    if (
+      typeof translated === "string" &&
+      translated.trim().length > 0 &&
+      translated !== "wiki-page-no-title"
+    ) {
+      return translated
+    }
+    return DEFAULT_UNTITLED_PAGE_TITLE
+  }
+
+  function displayPageTitle(title: string | null | undefined): string {
+    if (typeof title === "string" && title.trim().length > 0) {
+      return title
+    }
+    return resolveUntitledPageTitleFallback()
+  }
+
   $effect(() => {
     if (data.options?.history) {
       pagePaneState = PagePane.History
@@ -101,9 +122,9 @@
   {#if data.options?.debug}
     <h2>UNTRANSLATED:Debug Response</h2>
   {:else if showRevision}
-    <div id="page-title">{revision?.title}</div>
+    <div id="page-title">{displayPageTitle(revision?.title)}</div>
   {:else}
-    <div id="page-title">{data.page_revision?.title}</div>
+    <div id="page-title">{displayPageTitle(data.page_revision?.title)}</div>
   {/if}
 
   <div id="page-content">
@@ -364,9 +385,9 @@
   {#if data.options?.debug}
     <h2>UNTRANSLATED:Debug Response</h2>
   {:else if showRevision}
-    <h2 class="page-title">{revision?.title}</h2>
+    <h2 class="page-title">{displayPageTitle(revision?.title)}</h2>
   {:else}
-    <h2 class="page-title">{data.page_revision?.title}</h2>
+    <h2 class="page-title">{displayPageTitle(data.page_revision?.title)}</h2>
   {/if}
 
   <hr />
