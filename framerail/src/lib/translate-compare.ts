@@ -278,3 +278,52 @@ export function resolveCompareNavigationHref(
     fragment: sanitizeFragment(link.hash)
   }
 }
+
+export function swapComparePanes(params: ParallelCompareParams): ParallelCompareParams {
+  return {
+    ...params,
+    sourceSite: params.targetSite,
+    sourceSlug: params.targetSlug,
+    targetSite: params.sourceSite,
+    targetSlug: params.sourceSlug
+  }
+}
+
+export function stepCompareOffset(offset: number | null, delta: -1 | 1): number | null {
+  if (offset === 0 && delta === -1) return null
+  return Math.max(0, Math.min(99, (offset ?? 0) + delta))
+}
+
+export function compareShortcut(
+  event: Pick<
+    KeyboardEvent,
+    | "key"
+    | "altKey"
+    | "ctrlKey"
+    | "shiftKey"
+    | "metaKey"
+    | "isComposing"
+    | "defaultPrevented"
+    | "repeat"
+  >,
+  target: { tagName: string; isContentEditable?: boolean } | null
+) {
+  if (
+    !event.altKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.metaKey ||
+    event.isComposing ||
+    event.defaultPrevented ||
+    target?.isContentEditable ||
+    /^(input|textarea|select)$/iu.test(target?.tagName ?? "")
+  ) {
+    return null
+  }
+  const key = event.key.toLowerCase()
+  if (key === "[" || key === "]") return key
+  if (!event.repeat && (key === "s" || key === "f" || key === "x" || key === "r")) {
+    return key
+  }
+  return null
+}
