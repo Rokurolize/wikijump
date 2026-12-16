@@ -53,7 +53,10 @@ fn cacheable_syntax(source: &str) -> bool {
         return false;
     }
     let lower = source.to_ascii_lowercase();
-    !lower.contains("iftags") && !lower.contains("ifcategory")
+    !lower.contains("iftags")
+        && !lower.contains("ifcategory")
+        && !lower.contains("[!--")
+        && !lower.contains("footnoteblock")
 }
 
 impl NavSyntaxCache {
@@ -134,6 +137,58 @@ impl NavSyntaxCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ftml::prelude::{Layout, ScoreValue, WikitextMode};
+    use ftml::render::{Render, html::HtmlRender};
+
+    #[test]
+    fn reusing_a_navigation_tree_restores_the_current_pages_fragments() {
+        let cache = NavSyntaxCache::default();
+        let settings =
+            WikitextSettings::from_mode(WikitextMode::PageNav, Layout::Wikidot);
+        let render = |site_id, slug: &'static str, value: &str| {
+            let page_info = PageInfo {
+                page: slug.into(),
+                category: None,
+                site: "site".into(),
+                title: slug.into(),
+                alt_title: None,
+                score: ScoreValue::Integer(0),
+                tags: Vec::new(),
+                language: "en".into(),
+            };
+            let mut text = cache.text_fragments("");
+            let marker = text.push(value);
+            let outer = RenderService::prepare_outer_render_wikitext(
+                super::super::ExpandedRenderWikitext {
+                    theme_previewer_blank: false,
+                    theme_previewer_url: None,
+                    wikitext: format!("**{marker}**"),
+                    included_pages: Vec::new(),
+                    expanded_include_count: 0,
+                    nested_list_pages_suppressed: false,
+                    url_offset_list_pages_content_bytes: 0,
+                    runtime_css_insertions: Vec::new(),
+                    wikidot_compat_html: cache.html_fragments(""),
+                    wikidot_compat_text: text,
+                },
+                &page_info,
+                &settings,
+            );
+            let parsed = cache.parse(site_id, outer, &page_info, &settings, None);
+            let html = HtmlRender.render(&parsed.tree, &page_info, &settings).body;
+            parsed
+                .prepared
+                .protection
+                .restore(|protection| protection.compat_text().restore(&html))
+        };
+        assert!(render(1, "one", "first value").contains("first value"));
+        let next = render(1, "two", "second value");
+        assert!(next.contains("second value"));
+        assert!(!next.contains("first value"));
+        assert_eq!(cache.entries.lock().unwrap().len(), 1);
+        assert_eq!(render(2, "two", "second value"), next);
+        assert_eq!(cache.entries.lock().unwrap().len(), 2);
+    }
 
     #[test]
     fn nav_syntax_retains_separate_registries_and_avoids_authored_collisions() {
@@ -159,6 +214,8 @@ mod tests {
     fn page_conditionals_and_large_inputs_bypass_nav_syntax_reuse() {
         assert!(!cacheable_syntax("[[ifTags +one]]hi[[/iftags]]"));
         assert!(!cacheable_syntax("[[IFCATEGORY system]]hi[[/IFCATEGORY]]"));
+        assert!(!cacheable_syntax("[[if[!-- --]tags +one]]"));
+        assert!(!cacheable_syntax("[[if[[footnoteblock]]category system]]"));
         assert!(!cacheable_syntax(&"x".repeat(MAX_NAV_BYTES + 1)));
         assert!(cacheable_syntax("[[[news]]]"));
     }
