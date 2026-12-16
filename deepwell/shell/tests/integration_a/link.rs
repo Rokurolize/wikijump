@@ -534,7 +534,7 @@ async fn snapshot_link_state(runner: &TestRunner, page_id: i64) -> LinkState {
     }
 }
 
-async fn install_link_write_traps(runner: &TestRunner) {
+async fn install_link_write_traps(runner: &TestRunner, tables: &[&str]) {
     let txn = runner.context().transaction();
     let suffix = next_n();
     let function = format!("link_noop_guard_{suffix}");
@@ -545,13 +545,7 @@ async fn install_link_write_traps(runner: &TestRunner) {
     .await
     .expect("link write trap function should be created");
 
-    for table in [
-        "page_connection",
-        "page_connection_missing",
-        "page_link",
-        "page_file_missing",
-        "forum_thread_backlink",
-    ] {
+    for table in tables {
         txn.execute_unprepared(&format!(
             "CREATE TRIGGER {function}_{table} \
              BEFORE INSERT OR UPDATE OR DELETE ON {table} \
@@ -573,6 +567,54 @@ async fn forum_backlink_thread_ids(runner: &TestRunner, page_id: i64) -> Vec<i64
         .collect::<Vec<_>>();
     ids.sort_unstable();
     ids
+}
+
+#[tokio::test]
+async fn changing_only_external_counts_leaves_present_and_missing_links_untouched() {
+    let mut runner = TestRunner::setup().await;
+    let n = next_n();
+    let site_id = test_site_id(&runner).await;
+    let source_slug = format!("fixture-link-partial-{n}");
+    let missing_slug = format!("fixture-link-partial-missing-{n}");
+    let source = create_page(&mut runner, site_id, &source_slug, "Source").await;
+    let mut backlinks = Backlinks {
+        internal_links: vec![
+            PageRef::page_only(&source_slug),
+            PageRef::page_only(&missing_slug),
+        ],
+        external_links: vec![Cow::Borrowed("https://example.invalid/partial")],
+        ..Backlinks::default()
+    };
+    let ctx = runner.context();
+    LinkService::update(ctx, site_id, source.page_id, &backlinks, None)
+        .await
+        .expect("initial link update should succeed");
+    let initial = LinkService::get_from(ctx, source.page_id).await.unwrap();
+    assert_eq!(initial.present.len(), 1);
+    assert_eq!(initial.absent.len(), 1);
+    assert_eq!(initial.external[0].count, 1);
+    install_link_write_traps(&runner, &["page_connection", "page_connection_missing"])
+        .await;
+
+    backlinks
+        .external_links
+        .push(backlinks.external_links[0].clone());
+    LinkService::update(ctx, site_id, source.page_id, &backlinks, None)
+        .await
+        .expect("only the external count should change");
+    let changed = LinkService::get_from(ctx, source.page_id).await.unwrap();
+    assert_eq!(changed.external[0].count, 2);
+    backlinks.external_links.clear();
+    LinkService::update(ctx, site_id, source.page_id, &backlinks, None)
+        .await
+        .expect("only the external link should be deleted");
+    assert!(
+        LinkService::get_from(ctx, source.page_id)
+            .await
+            .unwrap()
+            .external
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -639,7 +681,17 @@ async fn unchanged_link_missing_file_and_forum_backlink_updates_perform_no_write
     let empty_before = snapshot_link_state(&runner, empty_page.page_id).await;
     assert!(empty_before.is_empty());
 
-    install_link_write_traps(&runner).await;
+    install_link_write_traps(
+        &runner,
+        &[
+            "page_connection",
+            "page_connection_missing",
+            "page_link",
+            "page_file_missing",
+            "forum_thread_backlink",
+        ],
+    )
+    .await;
 
     {
         let ctx = runner.context();
