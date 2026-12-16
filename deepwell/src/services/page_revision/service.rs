@@ -1524,7 +1524,26 @@ impl PageRevisionService {
         id: PageId,
         revision: &PageRevisionModel,
     ) -> Result<RenderFreshnessGuard> {
-        let latest = Self::get_latest(ctx, id.site_id, id.page_id).await?;
+        #[derive(sea_orm::FromQueryResult)]
+        struct LatestRevision {
+            revision_id: i64,
+        }
+
+        let latest = PageRevision::find()
+            .select_only()
+            .column(page_revision::Column::RevisionId)
+            .filter(page_revision::Column::SiteId.eq(id.site_id))
+            .filter(page_revision::Column::PageId.eq(id.page_id))
+            .order_by_desc(page_revision::Column::RevisionNumber)
+            .into_model::<LatestRevision>()
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(format!("failed to get latest revision of page ID {} on site ID {}", id.page_id, id.site_id), ErrorType::PageRevision)
+            })?
+            .ok_or_else(|| {
+                Error::new(format!("failed to get latest revision of page ID {} on site ID {}, page does not exist",id.page_id,id.site_id), ErrorType::PageRevisionNotFound)
+            })?;
         if latest.revision_id != revision.revision_id {
             bail!(Error::new(
                 format!(
@@ -1551,17 +1570,35 @@ impl PageRevisionService {
             site_id, page_id, ..
         } = id;
 
-        apply_render_lock_timeout(ctx.transaction(), ctx.config().render_lock_timeout)
+        if ctx.render_ahead_cache().is_none() {
+            apply_render_lock_timeout(
+                ctx.transaction(),
+                ctx.config().render_lock_timeout,
+            )
             .await?;
+        }
 
         let (wikitext, score, layout) = {
             let _stage = StageGuard::new(
                 trace.map(|trace| (trace, CorpusRenderScope::Rerender)),
                 CorpusRenderStage::RenderInputs,
             );
+            let inputs = ctx.render_ahead_cache().and_then(|batch| batch.inputs());
             try_join!(
-                TextService::get(ctx, &revision.wikitext_hash),
-                ScoreService::score(ctx, page_id),
+                async {
+                    match inputs
+                        .and_then(|batch| batch.sources.get(&revision.wikitext_hash))
+                    {
+                        Some(text) => Ok(text.clone()),
+                        None => TextService::get(ctx, &revision.wikitext_hash).await,
+                    }
+                },
+                async {
+                    match inputs.and_then(|batch| batch.scores.get(&page_id)) {
+                        Some(score) => Ok(*score),
+                        None => ScoreService::score(ctx, page_id).await,
+                    }
+                },
                 SettingsService::get_layout(ctx, site_id, Some(page_id)),
             )?
         };
@@ -2015,6 +2052,34 @@ impl PageRevisionService {
         .await
     }
 
+    pub(crate) async fn load_ahead_include_source(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        page_id: i64,
+        batch: &crate::services::context::RenderAheadCache,
+    ) -> Result<Option<String>> {
+        let row = PageRevision::find()
+            .select_only()
+            .column(page_revision::Column::RevisionId)
+            .column(text::Column::Contents)
+            .join(JoinType::LeftJoin, page_revision::Relation::Text1.def())
+            .filter(page_revision::Column::SiteId.eq(site_id))
+            .filter(page_revision::Column::PageId.eq(page_id))
+            .order_by_desc(page_revision::Column::RevisionNumber)
+            .into_tuple::<(i64, Option<String>)>()
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new("failed to load include source", ErrorType::PageRevision)
+            })?;
+        Ok(row.and_then(|(revision, contents)| {
+            if let Some(source) = contents.as_deref() {
+                batch.remember_include_source(site_id, page_id, revision, source);
+            }
+            contents
+        }))
+    }
+
     pub async fn get_wikitext_optional_batch(
         ctx: &ServiceContext<'_>,
         site_id: i64,
@@ -2042,16 +2107,24 @@ impl PageRevisionService {
         let rows = Page::find()
             .select_only()
             .column(page::Column::PageId)
+            .column(page::Column::LatestRevisionId)
             .column(text::Column::Contents)
             .join(JoinType::LeftJoin, page::Relation::PageRevision.def())
             .join(JoinType::LeftJoin, page_revision::Relation::Text1.def())
             .filter(page::Column::SiteId.eq(site_id))
             .filter(page::Column::PageId.is_in(page_ids.iter().copied()))
-            .into_tuple::<(i64, Option<String>)>()
+            .into_tuple::<(i64, Option<i64>, Option<String>)>()
             .all(ctx.transaction())
             .await
             .or_raise(make_error)?;
-        wikitext.extend(rows);
+        for (page_id, revision, contents) in rows {
+            if let (Some(batch), Some(revision), Some(source)) =
+                (ctx.render_ahead_cache(), revision, contents.as_deref())
+            {
+                batch.remember_include_source(site_id, page_id, revision, source);
+            }
+            wikitext.insert(page_id, contents);
+        }
         Ok(wikitext)
     }
 

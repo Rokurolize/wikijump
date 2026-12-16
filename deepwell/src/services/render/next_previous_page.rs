@@ -594,7 +594,7 @@ async fn load_current_next_previous_sort_key(
     current_page_id: i64,
     page_info: &PageInfo<'_>,
 ) -> Result<CurrentPageSortKey> {
-    let page = PageService::get_direct(ctx, current_page_id, false)
+    let page = PageService::get_for_render(ctx, current_page_id, false)
         .await
         .or_raise(|| {
             Error::new(

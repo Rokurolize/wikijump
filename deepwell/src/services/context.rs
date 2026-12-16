@@ -121,8 +121,17 @@ pub(crate) struct CachedNavRender {
     pub(crate) styles: Vec<String>,
 }
 
+type NavSourceSlot = Arc<tokio::sync::Mutex<Option<Option<String>>>>;
+
 #[derive(Debug, Default)]
 pub(crate) struct RenderAheadCache {
+    pub(crate) linked_titles: Mutex<HashMap<i64, String>>,
+    pub(crate) input_ids: Vec<i64>,
+    pub(crate) inputs:
+        OnceCell<Option<crate::services::page_revision::RenderAheadInputs>>,
+    nav_sources: Mutex<HashMap<(i64, String), NavSourceSlot>>,
+    include_sources: Mutex<HashMap<(i64, i64, i64), Arc<str>>>,
+    pub(crate) identities: OnceCell<Option<crate::services::render::IdentityIndex>>,
     pub(crate) listings: Mutex<HashMap<String, Arc<PageQueryResultEnvelope>>>,
     pub(crate) templates: Mutex<HashMap<(i64, String), Option<String>>>,
     nav_renders: Mutex<HashMap<NavRenderCacheKey, CachedNavRender>>,
@@ -144,6 +153,78 @@ impl RenderAheadCache {
             texts,
             ..Default::default()
         }
+    }
+
+    pub(crate) fn with_input_ids(mut self, ids: impl Iterator<Item = i64>) -> Self {
+        self.input_ids = ids.take(256).collect();
+        self
+    }
+
+    pub(crate) fn inputs(
+        &self,
+    ) -> Option<&crate::services::page_revision::RenderAheadInputs> {
+        self.inputs.get()?.as_ref()
+    }
+
+    pub(crate) fn include_source(
+        &self,
+        site: i64,
+        page: i64,
+        revision: Option<i64>,
+    ) -> Option<String> {
+        let source = self
+            .include_sources
+            .lock()
+            .ok()?
+            .get(&(site, page, revision?))?
+            .clone();
+        Some(source.to_string())
+    }
+
+    pub(crate) fn remember_include_source(
+        &self,
+        site: i64,
+        page: i64,
+        revision: i64,
+        source: &str,
+    ) {
+        if source.len() <= 64 * 1024
+            && let Ok(mut sources) = self.include_sources.lock()
+            && sources.len() < 256
+        {
+            sources
+                .entry((site, page, revision))
+                .or_insert_with(|| Arc::from(source));
+        }
+    }
+
+    fn nav_source_slot(&self, site_id: i64, slug: &str) -> Option<NavSourceSlot> {
+        let mut sources = self.nav_sources.lock().ok()?;
+        let key = (site_id, slug.to_owned());
+        if sources.len() >= 64 {
+            return sources.get(&key).cloned();
+        }
+        Some(sources.entry(key).or_default().clone())
+    }
+
+    pub(crate) async fn nav_source(
+        &self,
+        site_id: i64,
+        slug: &str,
+        load: impl Future<Output = Result<Option<String>>>,
+    ) -> Result<Option<String>> {
+        let Some(slot) = self.nav_source_slot(site_id, slug) else {
+            return load.await;
+        };
+        let mut entry = slot.lock().await;
+        if let Some(source) = entry.as_ref() {
+            return Ok(source.clone());
+        }
+        let source = load.await?;
+        if source.as_ref().is_none_or(|s| s.len() <= 128 * 1024) {
+            *entry = Some(source.clone());
+        }
+        Ok(source)
     }
 
     pub(crate) fn cached_nav_render(
@@ -486,6 +567,21 @@ impl<'txn> ServiceContext<'txn> {
             cache.sites_by_id.remove(&site_id);
             cache.site_allows_view.retain(|(_, s), _| *s != site_id);
         }
+    }
+
+    pub(crate) fn cached_render_category_by_slug(
+        &self,
+        site_id: i64,
+        slug: &str,
+    ) -> Option<PageCategoryModel> {
+        self.ahead
+            .as_ref()?
+            .categories
+            .lock()
+            .ok()?
+            .values()
+            .find(|category| category.site_id == site_id && category.slug == slug)
+            .cloned()
     }
 
     pub(crate) fn cached_category_by_id(
@@ -1065,6 +1161,85 @@ mod tests {
     use crate::types::Reference;
     use std::borrow::Cow;
     use time::OffsetDateTime;
+
+    #[test]
+    fn include_sources_are_revision_scoped_and_bounded_by_batch() {
+        let batch = RenderAheadCache::default();
+        batch.remember_include_source(1, 2, 3, "{$variable}");
+        assert_eq!(
+            batch.include_source(1, 2, Some(3)).as_deref(),
+            Some("{$variable}")
+        );
+        assert_eq!(batch.include_source(1, 2, None), None);
+        assert_eq!(batch.include_source(1, 2, Some(4)), None);
+        assert_eq!(batch.include_source(1, 3, Some(3)), None);
+        assert_eq!(batch.include_source(2, 2, Some(3)), None);
+        batch.remember_include_source(1, 2, 4, &"x".repeat(64 * 1024 + 1));
+        assert_eq!(batch.include_source(1, 2, Some(4)), None);
+        for revision in 5..305 {
+            batch.remember_include_source(1, 2, revision, "source");
+        }
+        assert_eq!(batch.include_sources.lock().unwrap().len(), 256);
+        let next = RenderAheadCache::new(batch.texts.clone());
+        assert_eq!(next.include_source(1, 2, Some(3)), None);
+    }
+
+    #[tokio::test]
+    async fn nav_sources_are_bounded_and_scoped_to_the_resolved_page_and_batch() {
+        let batch = RenderAheadCache::default();
+        let source = || async { Ok(Some("source".to_owned())) };
+        let absent = || async { Ok(None) };
+        assert!(
+            batch
+                .nav_source(1, "nav:a", absent())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            batch
+                .nav_source(1, "nav:a", source())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        for (site, slug) in [(2, "nav:a"), (1, "nav:b")] {
+            let (first, second) = tokio::join!(
+                batch.nav_source(site, slug, source()),
+                batch.nav_source(site, slug, source())
+            );
+            assert_eq!(first.unwrap().as_deref(), Some("source"));
+            assert_eq!(second.unwrap().as_deref(), Some("source"));
+            assert_eq!(
+                batch
+                    .nav_source(site, slug, absent())
+                    .await
+                    .unwrap()
+                    .as_deref(),
+                Some("source")
+            );
+        }
+        let large = async { Ok(Some("a".repeat(128 * 1024 + 1))) };
+        batch.nav_source(3, "big", large).await.unwrap();
+        assert!(
+            batch
+                .nav_source(3, "big", absent())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        for i in 0..100 {
+            batch.nav_source(i, "other", source()).await.unwrap();
+        }
+        assert_eq!(batch.nav_sources.lock().unwrap().len(), 64);
+        let next = RenderAheadCache::new(batch.texts.clone());
+        assert!(
+            next.nav_source(1, "nav:a", source())
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
 
     #[test]
     fn render_text_cache_bounds_entries_and_refreshes_reads() {

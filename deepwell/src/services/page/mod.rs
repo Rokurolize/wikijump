@@ -44,11 +44,13 @@ pub use self::policy::{
     format_deletion_message_subject, format_deletion_message_wikitext,
     normalize_title_for_match, should_show_deletion_message, validate_deletion_message,
 };
-pub(in crate::services) use self::service::foreign_snapshot_exclusion_sql;
 pub use self::service::{
     MAX_EXTENDED_PAGE_SOURCE_LENGTH, MAX_PAGE_SOURCE_LENGTH, PageService,
     check_page_source_length_with_limit, effective_max_page_source_length,
     validate_page_length_extension,
+};
+pub(in crate::services) use self::service::{
+    exclude_foreign_snapshots, foreign_snapshot_exclusion_sql,
 };
 pub use self::structs::{
     CreatePage, CreatePageOutput, DeletePage, DeletePageOutput, EditPage, EditPageBody,

@@ -158,7 +158,7 @@ impl RenderService {
             )
         };
 
-        let page = PageService::get_direct(ctx, current_page_id, true)
+        let page = PageService::get_for_render(ctx, current_page_id, true)
             .await
             .or_raise(make_error)?;
         if page.site_id != current_site_id {
@@ -192,7 +192,7 @@ impl RenderService {
             if fields.title || fields.alt_title || fields.tags || fields.updated_by {
                 match page.latest_revision_id {
                     Some(_) => Some(
-                        PageRevisionService::get_latest(
+                        PageRevisionService::latest_for_render(
                             ctx,
                             current_site_id,
                             current_page_id,

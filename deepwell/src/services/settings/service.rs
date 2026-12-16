@@ -222,7 +222,7 @@ impl SettingsService {
         let mut page_from_wikidot = false;
         if let Some(page_id) = page_id {
             debug!("Getting layout for site ID {site_id} page ID {page_id}");
-            let page = PageService::get_direct(ctx, page_id, true)
+            let page = PageService::get_for_render(ctx, page_id, true)
                 .await
                 .or_raise(make_error)?;
 

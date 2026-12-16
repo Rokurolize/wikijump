@@ -19,6 +19,7 @@
  */
 
 mod render_ahead;
+pub(crate) use self::render_ahead::RenderAheadInputs;
 mod service;
 mod structs;
 mod tasks;

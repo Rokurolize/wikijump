@@ -380,61 +380,71 @@ async fn find_viewable_render_page_rows_uncached(
     {
         let mut query = query;
         query.offset = 0;
-        query.pagination.limit = Some(random_page_query_scan_limit(target_count));
-        let listings = ctx.render_ahead_cache().map(|cache| &cache.listings);
-        let key = listings.and_then(|_| {
-            render_ahead_listing_cache_key(
-                &query,
-                target_count,
-                batch_floor,
-                retain_score_filter_session,
-                ignore_order,
-            )
-        });
-        let cached = listings
-            .zip(key.as_ref())
-            .and_then(|(listings, key)| listings.lock().ok()?.get(key).cloned());
-        let mut found = if let Some(cached) = cached {
-            (*cached).clone()
-        } else {
-            let result =
-                Box::pin(PageQueryService::find_with_metadata_cached_for_render(
-                    ctx,
-                    query,
-                    score_filter_cache.as_deref_mut(),
-                    retain_score_filter_session.then_some(&mut score_filter_session),
-                ))
-                .await?;
-            if let Some((listings, key)) = listings.zip(key)
-                && let Ok(mut entries) = listings.lock()
-            {
-                insert_render_ahead_listing(
-                    &mut entries,
-                    key,
-                    &result,
-                    MAX_RENDER_AHEAD_LISTING_ENTRIES,
-                );
+        let cap = random_page_query_scan_limit(target_count);
+        let mut limit =
+            seeded_listing_prefix(&query, target_count, retain_score_filter_session)
+                .unwrap_or(cap);
+        loop {
+            query.pagination.limit = Some(limit);
+            let listings = ctx.render_ahead_cache().map(|cache| &cache.listings);
+            let key = listings.and_then(|_| {
+                render_ahead_listing_cache_key(
+                    &query,
+                    target_count,
+                    batch_floor,
+                    retain_score_filter_session,
+                    ignore_order,
+                )
+            });
+            let cached = listings
+                .zip(key.as_ref())
+                .and_then(|(listings, key)| listings.lock().ok()?.get(key).cloned());
+            let mut found = if let Some(cached) = cached {
+                (*cached).clone()
+            } else {
+                let result =
+                    Box::pin(PageQueryService::find_with_metadata_cached_for_render(
+                        ctx,
+                        query.clone(),
+                        score_filter_cache.as_deref_mut(),
+                        retain_score_filter_session.then_some(&mut score_filter_session),
+                    ))
+                    .await?;
+                if let Some((listings, key)) = listings.zip(key)
+                    && let Ok(mut entries) = listings.lock()
+                {
+                    insert_render_ahead_listing(
+                        &mut entries,
+                        key,
+                        &result,
+                        MAX_RENDER_AHEAD_LISTING_ENTRIES,
+                    );
+                }
+                result
+            };
+            if found.metadata.cap_exceeded {
+                found.metadata.cap_exceeded = false;
             }
-            result
-        };
-        if found.metadata.cap_exceeded {
-            found.metadata.cap_exceeded = false;
+            let raw_count = found.pages.pages.len();
+            let mut pages = filter_viewable_rows(
+                ctx,
+                viewer_user_id,
+                found.pages.pages,
+                permission_cache,
+            )
+            .await?;
+            if limit < cap && raw_count == limit as usize && pages.len() < target_count {
+                limit = cap;
+                continue;
+            }
+            let view_permission_filtering_applied = pages.len() != raw_count;
+            pages.truncate(target_count);
+            return Ok(ViewableCountPagesRows {
+                sample: count_pages_sample_from_raw_scan(FoundPages { pages }, raw_count),
+                metadata: found.metadata,
+                view_permission_filtering_applied,
+            });
         }
-        let raw_count = found.pages.pages.len();
-        let mut pages = filter_viewable_rows(
-            ctx,
-            viewer_user_id,
-            found.pages.pages,
-            permission_cache,
-        )
-        .await?;
-        let view_permission_filtering_applied = pages.len() != raw_count;
-        pages.truncate(target_count);
-        return Ok(ViewableCountPagesRows {
-            sample: count_pages_sample_from_raw_scan(FoundPages { pages }, raw_count),
-            metadata: found.metadata,
-            view_permission_filtering_applied,
-        });
     }
 
     let mut pages = Vec::new();
@@ -776,6 +786,21 @@ pub(in crate::services::render) fn render_page_query_uses_single_scan(
     })
 }
 
+fn seeded_listing_prefix(
+    query: &PageQuery<'_>,
+    target_count: usize,
+    is_listing: bool,
+) -> Option<u64> {
+    (is_listing
+        && query.data_form_fields.is_empty()
+        && matches!(
+            query.order.as_ref()?.property,
+            OrderProperty::SeededRandom(_)
+        )
+        && (1..MAX_LISTPAGES_RENDER_SCAN_ROWS as usize).contains(&target_count))
+    .then_some(target_count as u64)
+}
+
 pub(in crate::services::render) fn random_page_query_scan_limit(
     _target_count: usize,
 ) -> u64 {
@@ -811,7 +836,7 @@ mod tests {
         CascadePageQueryCache, CountPagesSample, ViewableCountPagesRows,
         cascade_page_query_cache_key, insert_render_ahead_listing,
         render_ahead_listing_cache_key, render_page_query_batch_limit_with_floor,
-        retain_viewable_rows,
+        retain_viewable_rows, seeded_listing_prefix,
     };
     use crate::services::page_query::{
         AuthorSelector, CategoriesSelector, DateSelector, FoundPageFields, FoundPageRow,
@@ -1015,6 +1040,28 @@ mod tests {
                 "ordered row scans must stay order-specific",
             );
         }
+    }
+
+    #[test]
+    fn only_seeded_bounded_listings_can_check_a_prefix_before_the_full_scan() {
+        let mut query = cascade_test_query(111, PageParentSelector::All);
+        query.order = Some(OrderBySelector {
+            property: OrderProperty::Random,
+            ascending: true,
+        });
+        assert_eq!(seeded_listing_prefix(&query, 250, true), None);
+        query.order.as_mut().unwrap().property =
+            OrderProperty::SeededRandom(Cow::Borrowed("stable"));
+        assert_eq!(seeded_listing_prefix(&query, 250, true), Some(250));
+        assert_eq!(seeded_listing_prefix(&query, 250, false), None);
+        assert_eq!(seeded_listing_prefix(&query, usize::MAX, true), None);
+        query.pagination.limit = Some(250);
+        let prefix = render_ahead_listing_cache_key(&query, 250, 250, true, false);
+        query.pagination.limit = Some(50_000);
+        assert_ne!(
+            prefix,
+            render_ahead_listing_cache_key(&query, 250, 250, true, false)
+        );
     }
 
     #[test]

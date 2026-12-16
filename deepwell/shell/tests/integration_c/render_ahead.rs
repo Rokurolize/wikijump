@@ -61,14 +61,15 @@ impl Fixture {
     }
 
     async fn new_with_body(label: &str, body_suffix: &str) -> Self {
-        Self::new_with_body_and_lock_timeout(label, body_suffix, None).await
+        Self::new_on_site("test", label, body_suffix, None).await
     }
 
     async fn new_with_lock_timeout(label: &str, lock_timeout: Duration) -> Self {
-        Self::new_with_body_and_lock_timeout(label, "", Some(lock_timeout)).await
+        Self::new_on_site("test", label, "", Some(lock_timeout)).await
     }
 
-    async fn new_with_body_and_lock_timeout(
+    async fn new_on_site(
+        site_slug: &str,
         label: &str,
         body_suffix: &str,
         lock_timeout: Option<Duration>,
@@ -94,10 +95,11 @@ impl Fixture {
             .expect("fixture transaction should begin");
         let (site_id, page_id) = {
             let ctx = ServiceContext::new(&state, &txn);
-            let site_id = SiteService::get(&ctx, Reference::Slug(Cow::Borrowed("test")))
-                .await
-                .expect("seeded test site should exist")
-                .site_id;
+            let site_id =
+                SiteService::get(&ctx, Reference::Slug(Cow::Borrowed(site_slug)))
+                    .await
+                    .expect("seeded test site should exist")
+                    .site_id;
             let page_id = PageService::create(
                 &ctx,
                 CreatePage {
@@ -459,9 +461,37 @@ async fn render_ahead_dry_run_renders_nothing() {
 
 #[tokio::test]
 async fn render_ahead_retries_unblocked_pages_after_batch_rollback() {
-    let first =
-        Fixture::new_with_lock_timeout("batch-first", Duration::from_millis(250)).await;
-    let second = Fixture::new("batch-second").await;
+    check_group_rollback("").await;
+}
+
+#[tokio::test]
+async fn render_ahead_retries_linked_pages_after_batch_rollback() {
+    check_group_rollback("[https://example.invalid/batch-link Target]").await;
+}
+
+async fn check_group_rollback(body: &str) {
+    let first = Fixture::new_on_site(
+        "test",
+        "batch-first",
+        body,
+        Some(Duration::from_millis(250)),
+    )
+    .await;
+    let second = Fixture::new_with_body("batch-second", body).await;
+    if !body.is_empty() {
+        let row = first
+            .state
+            .database
+            .query_one_raw(Statement::from_sql_and_values(
+                first.state.database.get_database_backend(),
+                "SELECT COUNT(DISTINCT page_id) AS linked FROM page_link WHERE page_id IN ($1, $2)",
+                [Value::from(first.page_id), Value::from(second.page_id)],
+            ))
+            .await
+            .expect("fixture links should be counted")
+            .expect("count query should return a row");
+        assert_eq!(row.try_get::<i64>("", "linked").unwrap(), 2);
+    }
     let ids = format!("{},{}", first.page_id, second.page_id);
     let settings = |name: &str| match name {
         "DEEPWELL_RENDER_AHEAD_PAGE_IDS" => Some(ids.clone()),
@@ -488,6 +518,32 @@ async fn render_ahead_retries_unblocked_pages_after_batch_rollback() {
         0,
         "{recovered}"
     );
+    first.cleanup().await;
+    second.cleanup().await;
+}
+
+#[tokio::test]
+async fn render_ahead_batch_keeps_each_sites_source_and_revision() {
+    let first = Fixture::new("bulk-first").await;
+    let second = Fixture::new_on_site("scpaiueouiuiuiui", "bulk-second", "", None).await;
+    assert_ne!(first.site_id, second.site_id);
+    let ids = [first.page_id, second.page_id];
+    let summary = run_render_ahead(&first.state, |name| match name {
+        "DEEPWELL_RENDER_AHEAD_PAGE_IDS" => Some(format!("{},{}", ids[1], ids[0])),
+        "DEEPWELL_RENDER_AHEAD_DRY_RUN" => Some(String::from("false")),
+        _ => None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(count(&summary, "rendered"), 2, "{summary}");
+    let promotion = promote_render_ahead(&first.state, Some(&ids))
+        .await
+        .unwrap();
+    assert_eq!(promotion.promoted, 2);
+    let a = first.served().await;
+    let b = second.served().await;
+    assert!(a.body.contains(&first.marker) && !a.body.contains(&second.marker));
+    assert!(b.body.contains(&second.marker) && !b.body.contains(&first.marker));
     first.cleanup().await;
     second.cleanup().await;
 }

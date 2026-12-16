@@ -121,17 +121,111 @@ impl UserInfoSnapshot {
     }
 }
 
-#[derive(FromQueryResult)]
+#[derive(Clone, Debug, FromQueryResult)]
 struct ObservedPublicIdentity {
     user_id: i64,
     name: String,
     slug: String,
 }
 
-async fn load_observed_wikidot_identities(
+#[derive(Debug, FromQueryResult)]
+struct IndexedIdentity {
+    user_id: i64,
+    name: String,
+    slug: String,
+    normalized_name: String,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct IdentityIndex {
+    users: Vec<ObservedPublicIdentity>,
+    by_key: BTreeMap<String, Vec<usize>>,
+}
+
+impl IdentityIndex {
+    fn add(&mut self, row: IndexedIdentity) {
+        let position = self.users.len();
+        if row.slug != row.normalized_name {
+            self.by_key
+                .entry(row.normalized_name)
+                .or_default()
+                .push(position);
+        }
+        self.by_key
+            .entry(row.slug.clone())
+            .or_default()
+            .push(position);
+        self.users.push(ObservedPublicIdentity {
+            user_id: row.user_id,
+            name: row.name,
+            slug: row.slug,
+        });
+    }
+
+    fn matching(&self, names: &BTreeSet<String>) -> Vec<ObservedPublicIdentity> {
+        names
+            .iter()
+            .filter_map(|name| self.by_key.get(name))
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|position| self.users[position].clone())
+            .collect()
+    }
+
+    async fn load(ctx: &ServiceContext<'_>) -> Result<Option<Self>> {
+        const MAX_ROWS: usize = 32_768;
+        const MAX_KEY_BYTES: usize = 256;
+        let normalized = wikidot_author_name_sql("name");
+        let sql = format!(
+            "SELECT user_id, left(name, {limit}) AS name, left(slug, {limit}) AS slug, left({normalized}, {limit}) AS normalized_name \
+             FROM wikidot_display_user WHERE NOT is_deleted AND name IS NOT NULL AND slug IS NOT NULL \
+             LIMIT {}",
+            MAX_ROWS + 1,
+            limit = MAX_KEY_BYTES + 1
+        );
+        let rows = IndexedIdentity::find_by_statement(Statement::from_string(
+            DatabaseBackend::Postgres,
+            sql,
+        ))
+        .all(ctx.transaction())
+        .await
+        .or_raise(|| {
+            Error::new("failed to load render-ahead identities", ErrorType::Render)
+        })?;
+        if rows.len() > MAX_ROWS {
+            return Ok(None);
+        }
+        let mut index = Self::default();
+        for row in rows {
+            if row
+                .name
+                .len()
+                .max(row.slug.len())
+                .max(row.normalized_name.len())
+                > MAX_KEY_BYTES
+            {
+                return Ok(None);
+            }
+            index.add(row);
+        }
+        Ok(Some(index))
+    }
+}
+
+async fn observed_identities(
     ctx: &ServiceContext<'_>,
     names: &BTreeSet<String>,
-) -> Result<Vec<UserInfo<'static>>> {
+) -> Result<Vec<ObservedPublicIdentity>> {
+    if let Some(cache) = ctx.render_ahead_cache()
+        && let Some(index) = cache
+            .identities
+            .get_or_try_init(|| IdentityIndex::load(ctx))
+            .await?
+    {
+        return Ok(index.matching(names));
+    }
     let placeholders = (1..=names.len())
         .map(|i| format!("${i}"))
         .collect::<Vec<_>>()
@@ -140,20 +234,26 @@ async fn load_observed_wikidot_identities(
     let sql = format!(
         "SELECT user_id,name,slug FROM wikidot_display_user WHERE NOT is_deleted AND name IS NOT NULL AND slug IS NOT NULL AND (slug IN ({placeholders}) OR {normalized_name} IN ({placeholders}))"
     );
-    let users =
-        ObservedPublicIdentity::find_by_statement(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            sql,
-            names.iter().cloned().map(Value::from),
-        ))
-        .all(ctx.transaction())
-        .await
-        .or_raise(|| {
-            Error::new(
-                "failed to resolve observed Wikidot public identities",
-                ErrorType::Render,
-            )
-        })?;
+    ObservedPublicIdentity::find_by_statement(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        sql,
+        names.iter().cloned().map(Value::from),
+    ))
+    .all(ctx.transaction())
+    .await
+    .or_raise(|| {
+        Error::new(
+            "failed to resolve observed Wikidot public identities",
+            ErrorType::Render,
+        )
+    })
+}
+
+async fn load_observed_wikidot_identities(
+    ctx: &ServiceContext<'_>,
+    names: &BTreeSet<String>,
+) -> Result<Vec<UserInfo<'static>>> {
+    let users = observed_identities(ctx, names).await?;
     let avatar_timestamp = now().unix_timestamp();
     let mut users = users
         .into_iter()
@@ -389,6 +489,29 @@ mod tests {
     use super::*;
     use ftml::data::KarmaLevel;
     use std::borrow::Cow;
+
+    #[test]
+    fn identity_index_preserves_collisions_and_returns_each_matching_row_once() {
+        let mut index = IdentityIndex::default();
+        for (user_id, slug) in [(1, "alice"), (2, "alice-two"), (3, "alice-three")] {
+            index.add(IndexedIdentity {
+                user_id,
+                name: "Alice".into(),
+                slug: slug.into(),
+                normalized_name: "alice".into(),
+            });
+        }
+        let ids = |keys: &[&str]| {
+            index
+                .matching(&keys.iter().map(|s| s.to_string()).collect())
+                .into_iter()
+                .map(|user| user.user_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&["alice", "alice-two"]), [1, 2, 3]);
+        assert_eq!(ids(&["alice-three"]), [3]);
+        assert!(ids(&["unknown"]).is_empty());
+    }
 
     #[test]
     fn wikidot_avatar_url_matches_the_compiled_wikidot_avatar() {

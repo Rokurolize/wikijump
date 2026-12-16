@@ -441,3 +441,31 @@ fn nestloop_guard_scoped_to_no_parent_with_score() {
     ));
     assert!(!nestloop_guard_applies(&PageParentSelector::All, &[]));
 }
+
+#[test]
+fn seeded_vote_prefix_uses_the_same_direction_and_tie_breaker_as_the_outer_order() {
+    for ascending in [true, false] {
+        let order = OrderBySelector {
+            property: OrderProperty::SeededRandom(Cow::Borrowed("test-seed")),
+            ascending,
+        };
+        let (prefix, limit) = super::seeded_vote_prefix(&order, 45, 0, Some(12)).unwrap();
+        assert_eq!(limit, 12);
+        let sql =
+            apply_sql_ordering(page::Entity::find().filter(prefix), &order, false, 45)
+                .build(DatabaseBackend::Postgres)
+                .to_string()
+                .replace('"', "");
+        let direction = if ascending { "ASC" } else { "DESC" };
+        assert!(sql.contains("site_id = 45 AND deleted_at IS NULL"), "{sql}");
+        assert_eq!(sql.matches(&format!(
+            "md5('test-seed' || ':' || page.page_id::text) {direction}, page.page_id ASC"
+        )).count(), 2, "{sql}");
+        for (offset, limit) in [(0, None), (0, Some(0)), (1, Some(1)), (0, Some(251))] {
+            assert!(super::seeded_vote_prefix(&order, 45, offset, limit).is_none());
+        }
+    }
+    assert!(
+        super::seeded_vote_prefix(&OrderBySelector::default(), 45, 0, Some(1)).is_none()
+    );
+}

@@ -176,11 +176,29 @@ pub(in crate::services) fn foreign_snapshot_exclusion_sql(
     page_id_ref: &str,
     site_id: i64,
 ) -> String {
+    let id = site_id.to_string();
+    foreign_snapshot_predicate(page_id_ref, &id, &id)
+}
+
+pub(in crate::services) fn exclude_foreign_snapshots(
+    site_id: i64,
+) -> sea_query::SimpleExpr {
+    Expr::cust_with_values(
+        foreign_snapshot_predicate("page.page_id", "$1", "$2"),
+        [site_id, site_id],
+    )
+}
+
+fn foreign_snapshot_predicate(
+    page_id_ref: &str,
+    site_id: &str,
+    branch_site_id: &str,
+) -> String {
     format!(
         "NOT EXISTS (SELECT 1 FROM wikidot_page_snapshot snapshot \
          WHERE snapshot.page_id = {page_id_ref} \
          AND snapshot.source_site NOT IN (SELECT slug FROM \"site\" WHERE site_id = {site_id}) \
-         AND snapshot.source_site NOT IN (SELECT DISTINCT source_branch FROM wikidot_corpus_import_run WHERE site_id = {site_id}))"
+         AND snapshot.source_site NOT IN (SELECT DISTINCT source_branch FROM wikidot_corpus_import_run WHERE site_id = {branch_site_id}))"
     )
 }
 
@@ -3586,7 +3604,7 @@ WHERE page.site_id = $1
         ctx: &ServiceContext<'_>,
         site_id: i64,
         reference: Reference<'_>,
-        exclude_foreign_snapshots: bool,
+        filter_foreign_snapshots: bool,
     ) -> Result<Option<PageModel>> {
         let txn = ctx.transaction();
         let page = {
@@ -3599,11 +3617,8 @@ WHERE page.site_id = $1
                 .add(condition)
                 .add(page::Column::SiteId.eq(site_id))
                 .add(page::Column::DeletedAt.is_null());
-            if exclude_foreign_snapshots {
-                condition = condition.add(Expr::cust(foreign_snapshot_exclusion_sql(
-                    "page.page_id",
-                    site_id,
-                )));
+            if filter_foreign_snapshots {
+                condition = condition.add(exclude_foreign_snapshots(site_id));
             }
 
             Page::find()
@@ -3713,6 +3728,22 @@ WHERE page.site_id = $1
     }
 
     #[inline]
+    pub(crate) async fn get_for_render(
+        ctx: &ServiceContext<'_>,
+        page_id: i64,
+        allow_deleted: bool,
+    ) -> Result<PageModel> {
+        if let Some(page) = ctx
+            .render_ahead_cache()
+            .and_then(|batch| batch.inputs())
+            .and_then(|inputs| inputs.pages.get(&page_id))
+            && (allow_deleted || page.deleted_at.is_none())
+        {
+            return Ok(page.clone());
+        }
+        Self::get_direct(ctx, page_id, allow_deleted).await
+    }
+
     pub async fn get_direct(
         ctx: &ServiceContext<'_>,
         page_id: i64,
@@ -3786,6 +3817,9 @@ WHERE page.site_id = $1
         site_id: i64,
         references: &[Reference<'_>],
     ) -> Result<Vec<PageModel>> {
+        if references.is_empty() {
+            return Ok(Vec::new());
+        }
         info!(
             "Getting {} pages from references in site ID {}",
             references.len(),

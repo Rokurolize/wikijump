@@ -29,7 +29,7 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::hash::TextHash;
 use crate::models::page::{self, Entity as Page};
 use crate::models::site::Model as SiteModel;
-use crate::services::page::foreign_snapshot_exclusion_sql;
+use crate::services::page::exclude_foreign_snapshots;
 use crate::services::page_query::{PageQuery, PageQueryScoreFilterCache};
 use crate::services::page_revision::GetPageRevision;
 use crate::services::permission::PermissionService;
@@ -45,7 +45,6 @@ use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter,
     Statement,
 };
-use sea_query::Expr;
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -138,11 +137,21 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         }
         let mut page_slugs = Vec::new();
         let mut seen = BTreeMap::new();
+        let local_site = self
+            .ctx
+            .render_ahead_cache()
+            .and_then(|_| self.ctx.cached_site_by_id(current_site_id));
         for (index, include) in includes.iter().enumerate() {
-            if include.page_ref().site().is_some()
-                || targets
-                    .get(index)
-                    .is_some_and(|target| target.revision.is_some())
+            if targets
+                .get(index)
+                .is_some_and(|target| target.revision.is_some())
+            {
+                continue;
+            }
+            if let Some(site_slug) = include.page_ref().site()
+                && !local_site
+                    .as_ref()
+                    .is_some_and(|site| site_matches_wikidot_slug(site, site_slug))
             {
                 continue;
             }
@@ -173,10 +182,7 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                     .add(page::Column::SiteId.eq(current_site_id))
                     .add(page::Column::Slug.is_in(page_slugs.iter().cloned()))
                     .add(page::Column::DeletedAt.is_null())
-                    .add(Expr::cust(foreign_snapshot_exclusion_sql(
-                        "page.page_id",
-                        current_site_id,
-                    ))),
+                    .add(exclude_foreign_snapshots(current_site_id)),
             )
             .all(self.ctx.transaction())
             .await
@@ -207,6 +213,16 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                     page_slug,
                     Some(inflight.wikitext.to_string()),
                 );
+                continue;
+            }
+            if let Some(source) = self.ctx.render_ahead_cache().and_then(|batch| {
+                batch.include_source(
+                    current_site_id,
+                    page.page_id,
+                    page.latest_revision_id,
+                )
+            }) {
+                cache.insert_source(current_site_id, page_slug, Some(source));
                 continue;
             }
             viewable.push((page_slug.clone(), page.page_id));
@@ -477,12 +493,7 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         {
             Some(inflight.wikitext.to_string())
         } else {
-            PageRevisionService::get_wikitext_optional(
-                self.ctx,
-                current_site_id,
-                Reference::Id(page_id),
-            )
-            .await?
+            self.load_include_source(&page).await?
         };
         let Some(wikitext) = wikitext else {
             cache.imported_cross_site_sources.insert(cache_key, None);
@@ -498,6 +509,29 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
             wikitext,
             source_site_slug.to_owned(),
         )))
+    }
+
+    async fn load_include_source(&self, page: &page::Model) -> Result<Option<String>> {
+        if let Some(batch) = self.ctx.render_ahead_cache() {
+            if let Some(source) =
+                batch.include_source(page.site_id, page.page_id, page.latest_revision_id)
+            {
+                return Ok(Some(source));
+            }
+            return PageRevisionService::load_ahead_include_source(
+                self.ctx,
+                page.site_id,
+                page.page_id,
+                batch,
+            )
+            .await;
+        }
+        PageRevisionService::get_wikitext_optional(
+            self.ctx,
+            page.site_id,
+            Reference::Id(page.page_id),
+        )
+        .await
     }
 
     async fn fetch_include_source_from_site(
@@ -562,12 +596,7 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                     return Ok(Some(inflight.wikitext.to_string()));
                 }
 
-                PageRevisionService::get_wikitext_optional(
-                    self.ctx,
-                    site_id,
-                    Reference::Id(page.page_id),
-                )
-                .await
+                self.load_include_source(&page).await
             })
             .await?;
 
