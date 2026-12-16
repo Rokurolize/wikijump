@@ -9,6 +9,7 @@ use ftml::data::PageRef;
 use ftml::includes::{FetchedPage, IncludeRef};
 use ftml::layout::Layout;
 use ftml::prelude::Includer;
+use ftml::settings::{WikitextMode, WikitextSettings};
 use regex::{Regex, RegexBuilder};
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
@@ -109,6 +110,12 @@ pub(super) fn may_have_pinned_includes(wikitext: &str, layout: Layout) -> bool {
     layout == Layout::Wikijump && wikitext.contains(REVISION_SUFFIX)
 }
 
+pub(crate) fn may_compose_pinned_includes(source: &str, layout: Layout) -> bool {
+    layout == Layout::Wikijump
+        && (source.contains(REVISION_SUFFIX)
+            || super::service::has_include_opening_candidate(source))
+}
+
 fn split_include_revision(target: &str) -> Option<(&str, i32)> {
     let (base, number) = target.split_once(REVISION_SUFFIX)?;
     if !number.bytes().all(|byte| byte.is_ascii_digit())
@@ -128,9 +135,10 @@ pub(super) struct IncludeTarget {
 
 pub(super) fn extract_include_targets(
     wikitext: &str,
-    layout: Layout,
+    settings: &WikitextSettings,
 ) -> Option<(String, Vec<IncludeTarget>)> {
-    let allow_pins = may_have_pinned_includes(wikitext, layout);
+    let allow_pins = settings.mode != WikitextMode::PageNav
+        && may_have_pinned_includes(wikitext, settings.layout);
     if !allow_pins && !wikitext.contains('{') {
         return None;
     }
@@ -1137,8 +1145,11 @@ mod tests {
         );
         assert!(PageRef::parse_include("box@rev=10").is_err());
         assert!(PageRef::parse_include(":site:cat:box@rev=10").is_err());
-        let (rewritten, targets) =
-            extract_include_targets(source, Layout::Wikijump).unwrap();
+        let (rewritten, targets) = extract_include_targets(
+            source,
+            &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump),
+        )
+        .unwrap();
         assert_eq!(
             rewritten,
             source
@@ -1155,7 +1166,11 @@ mod tests {
             [Some(10), None, Some(0), None]
         );
         assert_eq!(targets[3].section, Some(ContentSectionSelector::Index(2)));
-        let (legacy, _) = extract_include_targets(source, Layout::Wikidot).unwrap();
+        let (legacy, _) = extract_include_targets(
+            source,
+            &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+        )
+        .unwrap();
         assert_eq!(legacy, source.replace("box{2}", "box"));
     }
 
@@ -1179,7 +1194,11 @@ mod tests {
             "[!--\n[[include x@rev=2]]\n--]",
         ] {
             assert!(
-                extract_include_targets(source, Layout::Wikijump).is_none(),
+                extract_include_targets(
+                    source,
+                    &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump),
+                )
+                .is_none(),
                 "{source}"
             );
         }
@@ -1193,8 +1212,11 @@ mod tests {
             "[[include :scp-wiki:component:box{license}]]\n",
             "[[code]]\n[[include component:ignored{1}]]\n[[/code]]\n",
         );
-        let (rewritten, selectors) =
-            extract_include_targets(source, Layout::Wikidot).unwrap();
+        let (rewritten, selectors) = extract_include_targets(
+            source,
+            &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+        )
+        .unwrap();
         assert_eq!(
             selectors
                 .into_iter()
@@ -1209,5 +1231,17 @@ mod tests {
         assert!(rewritten.contains("[[include :scp-wiki:component:box | title=Hello]]"));
         assert!(rewritten.contains("[[include :scp-wiki:component:box]]"));
         assert!(rewritten.contains("[[include component:ignored{1}]]"));
+    }
+
+    #[test]
+    fn revision_pins_are_not_extracted_in_navigation_mode() {
+        let source = "[[include box@rev=0]]\n[[include box{2}]]\n";
+        let nav = WikitextSettings::from_mode(WikitextMode::PageNav, Layout::Wikijump);
+        let (rewritten, targets) = extract_include_targets(source, &nav).unwrap();
+        assert_eq!(rewritten, "[[include box@rev=0]]\n[[include box]]\n");
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].revision, None);
+        assert_eq!(targets[0].section, Some(ContentSectionSelector::Index(2)));
+        assert!(extract_include_targets("[[include box@rev=0]]\n", &nav).is_none());
     }
 }

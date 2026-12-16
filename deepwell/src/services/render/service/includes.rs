@@ -222,7 +222,7 @@ impl RenderService {
             };
             let mut targets = Vec::new();
             let includes = if let Some((rewritten, selectors)) =
-                extract_include_targets(&wikitext, settings.layout)
+                extract_include_targets(&wikitext, settings)
             {
                 let parsed = collect(&rewritten)?;
                 if selectors.iter().any(|target| target.revision.is_some())

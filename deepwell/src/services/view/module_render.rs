@@ -63,7 +63,10 @@ pub(super) struct RenderBodyForModuleArgumentsInput<'a, 'txn> {
 
 pub(super) async fn render_body_for_module_arguments(
     input: RenderBodyForModuleArgumentsInput<'_, '_>,
-) -> Result<String> {
+) -> Result<(
+    String,
+    Option<crate::services::render::compiled_styles::CompiledStyles>,
+)> {
     let RenderBodyForModuleArgumentsInput {
         ctx,
         module_arguments,
@@ -86,13 +89,14 @@ pub(super) async fn render_body_for_module_arguments(
     .await?;
     let is_direct_visibility_sensitive =
         wikitext_has_visibility_sensitive_module(&wikitext);
-    let is_visibility_sensitive = is_direct_visibility_sensitive
-        || wikitext_may_compose_visibility_sensitive_module(&wikitext);
     let reads_request_arguments =
         !module_arguments.is_empty() && wikitext_reads_url_arguments(&wikitext);
     let requires_runtime_render = wikitext_requires_runtime_render(&wikitext);
     let layout =
         SettingsService::get_layout(ctx, page.site_id, Some(page.page_id)).await?;
+    let is_visibility_sensitive = is_direct_visibility_sensitive
+        || wikitext_may_compose_visibility_sensitive_module(&wikitext)
+        || crate::services::render::may_compose_pinned_includes(&wikitext, layout);
     let alt_title = page_revision.alt_title.ref_map(|title| title.as_str());
     let base_page_info = PageInfo {
         page: cow!(page_slug),
@@ -127,7 +131,7 @@ pub(super) async fn render_body_for_module_arguments(
                 .charge_expanded_bytes(stored_body_html.len(), "viewer-safe stored body")
                 .map_err(|error| Error::new(error.to_string(), ErrorType::Render))?;
         }
-        return Ok(stored_body_html);
+        return Ok((stored_body_html, None));
     }
 
     let active_pages = VIEWER_SAFE_RENDER_ACTIVE_PAGES
@@ -141,9 +145,9 @@ pub(super) async fn render_body_for_module_arguments(
             "Serving a viewer-safe fallback for page ID {} because its render re-entered an in-progress render of the same page",
             page.page_id,
         );
-        return Ok(timeout_fallback_body(
-            is_visibility_sensitive,
-            stored_body_html,
+        return Ok((
+            timeout_fallback_body(is_visibility_sensitive, stored_body_html),
+            is_visibility_sensitive.then(Default::default),
         ));
     }
 
@@ -185,7 +189,7 @@ pub(super) async fn render_body_for_module_arguments(
         .await;
 
     match output {
-        Ok(body) => Ok(body),
+        Ok((body, styles)) => Ok((body, Some(styles))),
         Err(error) if saved_render_answers_failed_render(module_arguments, &error) => {
             if is_visibility_sensitive {
                 warn!(
@@ -198,9 +202,9 @@ pub(super) async fn render_body_for_module_arguments(
                     page.page_id,
                 );
             }
-            Ok(timeout_fallback_body(
-                is_visibility_sensitive,
-                stored_body_html,
+            Ok((
+                timeout_fallback_body(is_visibility_sensitive, stored_body_html),
+                is_visibility_sensitive.then(Default::default),
             ))
         }
         Err(error) => Err(error),
@@ -287,7 +291,7 @@ pub(crate) async fn viewer_safe_compiled_body_with_budget(
     if page.site_id != site.site_id {
         return Err(Error::new("page does not exist", ErrorType::Page).raise());
     }
-    render_body_for_module_arguments(RenderBodyForModuleArgumentsInput {
+    let (body, _) = render_body_for_module_arguments(RenderBodyForModuleArgumentsInput {
         ctx,
         module_arguments: &PageModuleArguments::default(),
         wikitext: &wikitext,
@@ -298,7 +302,8 @@ pub(crate) async fn viewer_safe_compiled_body_with_budget(
         stored_body_html: stored_body,
         parent_render_cost_budget,
     })
-    .await
+    .await?;
+    Ok(body)
 }
 
 pub(crate) const VIEWER_SAFE_TIMEOUT_FALLBACK_HTML: &str = r#"<div class="wikidot-runtime-module" data-wikidot-module="visibility-sensitive-timeout"></div>"#;

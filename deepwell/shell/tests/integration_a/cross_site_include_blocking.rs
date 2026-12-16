@@ -262,7 +262,13 @@ async fn revision_pin_is_native_only_and_obeys_cross_site_blocking() {
         assert!(!html.contains("LOCAL-CONTENT"), "{html}");
     }
 
+    runner.context().drain_post_commit_actions().unwrap();
     set_block_cross_site_includes(&mut runner, source, &source_slug, true).await;
+    let queued_after_block = runner
+        .context()
+        .drain_post_commit_actions()
+        .expect("post-commit actions should drain");
+    assert!(queued_after_block.invalidates_public_content(consumer));
     rerender_page(&mut runner, consumer, page).await;
     let blocked = page_html(&mut runner, consumer, page).await;
     assert!(

@@ -1010,7 +1010,7 @@ impl RenderService {
         viewer_user_id: Option<i64>,
         url: UrlArguments<'_>,
         parent_render_cost_budget: Option<SharedRenderCostBudget>,
-    ) -> Result<String> {
+    ) -> Result<(String, super::compiled_styles::CompiledStyles)> {
         let mut max_include_expansions = public_include_expansion_limit(ctx.config());
         let mut trusted_corpus_render = false;
         let corpus_limit = corpus_include_expansion_limit(ctx.config());
@@ -1041,7 +1041,13 @@ impl RenderService {
             )
         };
 
-        let RenderInnerOutput { html_output, .. } = Self::render_inner(
+        let RenderInnerOutput {
+            html_output,
+            theme_previewer_blank,
+            theme_previewer_url,
+            stylesheet_links,
+            ..
+        } = Self::render_inner(
             ctx,
             wikitext,
             page_info,
@@ -1066,7 +1072,16 @@ impl RenderService {
         .await
         .or_raise(make_error)?;
 
-        Ok(html_output.body)
+        Ok((
+            html_output.body,
+            super::compiled_styles::CompiledStyles {
+                styles: html_output.styles,
+                theme_previewer_blank,
+                theme_previewer_url,
+                stylesheet_links,
+                nav_style_count: 0,
+            },
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1391,12 +1406,14 @@ impl RenderService {
         let body_styles = std::mem::take(&mut html_output.styles);
         html_output.styles = top_bar_styles;
         html_output.styles.extend(side_bar_styles);
+        let nav_style_count = html_output.styles.len();
         html_output.styles.extend(body_styles);
         let styles_json = super::compiled_styles::encode_with_links(
             &html_output.styles,
             theme_previewer_blank,
             theme_previewer_url.as_deref(),
             &stylesheet_links,
+            nav_style_count,
         )
         .or_raise(make_error)?;
         let compiled_body_styles_hash = Self::persist_or_hash_compiled_text(

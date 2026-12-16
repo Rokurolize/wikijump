@@ -465,7 +465,11 @@ impl OutdateService {
                     ErrorType::PageOutdater,
                 )
             })?;
+        let mut sites = std::collections::BTreeSet::new();
         for (page_id, site_id, category_id) in ids {
+            if sites.insert(site_id) {
+                ctx.defer_public_content_cache_invalidate_site(site_id)?;
+            }
             ctx.defer_rerender_page_immediate(
                 PageId {
                     page_id,

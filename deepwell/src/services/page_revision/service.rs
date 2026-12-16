@@ -1849,6 +1849,7 @@ impl PageRevisionService {
         if previously_hidden.wikitext != parsed_hidden.wikitext
             || previously_hidden.compiled != parsed_hidden.compiled
         {
+            ctx.defer_public_content_cache_invalidate_site(site_id)?;
             OutdateService::outdate_include_visibility(ctx, site_id, Some(page_id))
                 .await?;
         }

@@ -1165,23 +1165,24 @@ impl ViewService {
                         compiled_side_bar_html,
                     ) = raise_multiple!(wikitext_result, compiled_body_result, compiled_body_styles_result, compiled_top_bar_result, compiled_side_bar_result; make_error);
 
-                    let compiled_body_html = render_body_for_module_arguments(
-                        RenderBodyForModuleArgumentsInput {
-                            ctx,
-                            module_arguments: &module_arguments,
-                            wikitext: &wikitext,
-                            page: &page,
-                            page_revision: &page_revision,
-                            site: &site,
-                            viewer_user_id: user_session
-                                .as_ref()
-                                .map(|session| session.user.user_id),
-                            stored_body_html: compiled_body_html,
-                            parent_render_cost_budget: None,
-                        },
-                    )
-                    .await
-                    .or_raise(make_error)?;
+                    let (compiled_body_html, live_body_styles) =
+                        render_body_for_module_arguments(
+                            RenderBodyForModuleArgumentsInput {
+                                ctx,
+                                module_arguments: &module_arguments,
+                                wikitext: &wikitext,
+                                page: &page,
+                                page_revision: &page_revision,
+                                site: &site,
+                                viewer_user_id: user_session
+                                    .as_ref()
+                                    .map(|session| session.user.user_id),
+                                stored_body_html: compiled_body_html,
+                                parent_render_cost_budget: None,
+                            },
+                        )
+                        .await
+                        .or_raise(make_error)?;
 
                     let compiled_body_styles = compiled_body_styles
                         .map(|styles| {
@@ -1191,6 +1192,16 @@ impl ViewService {
                         .or_raise(make_error)?
                         .unwrap_or_default();
 
+                    let compiled_body_styles = match live_body_styles {
+                        Some(mut live) => {
+                            let mut nav = compiled_body_styles.styles;
+                            nav.truncate(compiled_body_styles.nav_style_count);
+                            nav.append(&mut live.styles);
+                            live.styles = nav;
+                            live
+                        }
+                        None => compiled_body_styles,
+                    };
                     let theme_previewer_blank =
                         compiled_body_styles.theme_previewer_blank;
                     let theme_previewer_url =
