@@ -125,6 +125,7 @@ type NavSourceSlot = Arc<tokio::sync::Mutex<Option<Option<String>>>>;
 
 #[derive(Debug, Default)]
 pub(crate) struct RenderAheadCache {
+    pub(crate) nav_syntax: Arc<crate::services::render::NavSyntaxCache>,
     pub(crate) linked_titles: Mutex<HashMap<i64, String>>,
     pub(crate) input_ids: Vec<i64>,
     pub(crate) inputs:

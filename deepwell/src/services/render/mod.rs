@@ -123,6 +123,7 @@ pub use deepwell_render::scss;
 mod search_feed;
 pub use deepwell_render::semantic_buttons;
 mod service;
+pub(crate) use self::service::NavSyntaxCache;
 mod site_changes;
 mod site_changes_feed;
 mod site_utility_modules;

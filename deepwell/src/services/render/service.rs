@@ -25,6 +25,8 @@ mod includes;
 mod local_assets;
 mod local_code_urls;
 mod native_list;
+mod nav_syntax;
+pub(crate) use self::nav_syntax::NavSyntaxCache;
 mod pipeline;
 mod post_render_compat;
 mod protection;

@@ -21,8 +21,8 @@
 #[cfg(test)]
 use self::head_validation::pinned_double_quote_ends_generic_argument;
 use crate::literal_regions::{
-    ListPagesScannerLiteralIndexes, ListPagesSourceProjection, LiteralRegionCursor,
-    LiteralRegionIndex, TextTokenCursor, WikidotArgumentValueKind,
+    ListPagesScan, ListPagesScannerLiteralIndexes, ListPagesSourceProjection,
+    LiteralRegionCursor, LiteralRegionIndex, TextTokenCursor, WikidotArgumentValueKind,
     WikidotTagArgumentScan, WikidotWholeHeadScan,
     classify_wikidot_right_bracket_and_advance_text_tokens,
     double_quote_ends_wikidot_argument, left_block_start_in_run,
@@ -216,7 +216,7 @@ fn first_module_opening_candidate(
     let bytes = source.as_bytes();
     let mut search = 0;
     while search + 1 < bytes.len() {
-        let relative_start = bytes[search..].windows(2).position(|pair| pair == b"[[")?;
+        let relative_start = source[search..].find("[[")?;
         let start = search + relative_start;
         search = start + 2;
 
@@ -1598,26 +1598,23 @@ fn find_list_pages_module_matches_with_cursor_work_context_lowercase<'a>(
             literal_advances,
         );
     }
-    let projection = ListPagesSourceProjection::new(source);
-    let projected_lowercase = projection
-        .as_ref()
-        .map(|projection| projection.source().to_ascii_lowercase());
+    let scan = match ListPagesScan::for_source(source) {
+        Ok(scan) => scan,
+        Err(whole_head_scan_work) => return (Vec::new(), whole_head_scan_work, 0),
+    };
+    let ListPagesScan {
+        projection,
+        projected_lowercase,
+        indexes,
+    } = scan.as_ref();
     let ListPagesScannerLiteralIndexes {
         direct: direct_literal_regions,
         projected: projected_literal_regions,
         original_css: original_css_regions,
         original_anchors: original_anchor_regions,
-    } = match LiteralRegionIndex::new_list_pages_scanner_indexes(
-        source,
-        projection.as_ref(),
-    ) {
-        Ok(indexes) => indexes,
-        Err(whole_head_scan_work) => {
-            return (Vec::new(), whole_head_scan_work, 0);
-        }
-    };
+    } = indexes;
     let direct_scanner =
-        ModuleEventScanner::new(source, lowercase, &direct_literal_regions);
+        ModuleEventScanner::new(source, lowercase, direct_literal_regions);
     let (
         mut direct_events,
         mut direct_work,

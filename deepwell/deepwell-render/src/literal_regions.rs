@@ -45,6 +45,7 @@ use self::wikidot_ranges::{collect_wikidot_block_ranges, collect_wikidot_tag_ran
 use regex::Regex;
 use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 static WIKIDOT_ANCHOR_MARKER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -107,6 +108,54 @@ pub struct ListPagesScannerLiteralIndexes {
     pub projected: Option<LiteralRegionIndex>,
     pub original_css: Option<LiteralRegionIndex>,
     pub original_anchors: Option<LiteralRegionIndex>,
+}
+
+pub(crate) struct ListPagesScan {
+    pub projection: Option<ListPagesSourceProjection>,
+    pub projected_lowercase: Option<String>,
+    pub indexes: ListPagesScannerLiteralIndexes,
+}
+
+impl ListPagesScan {
+    pub(crate) fn for_source(source: &str) -> Result<Rc<Self>, usize> {
+        thread_local! {
+            static RECENT: ScanSlot<Result<Rc<ListPagesScan>,usize>> = const { RefCell::new(None) };
+        }
+        let scan = || {
+            let projection = ListPagesSourceProjection::new(source);
+            let indexes = LiteralRegionIndex::new_list_pages_scanner_indexes(
+                source,
+                projection.as_ref(),
+            )?;
+            let projected_lowercase = projection
+                .as_ref()
+                .map(|projection| projection.source().to_ascii_lowercase());
+            Ok(Rc::new(Self {
+                projection,
+                projected_lowercase,
+                indexes,
+            }))
+        };
+        if source.len() > 32 * 1024 {
+            return scan();
+        }
+        reuse_scan(&RECENT, source, scan, |result| match result {
+            Ok(scan) => {
+                let indexes = &scan.indexes;
+                [
+                    Some(&indexes.direct),
+                    indexes.projected.as_ref(),
+                    indexes.original_css.as_ref(),
+                    indexes.original_anchors.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|index| index.ranges.len())
+                .sum()
+            }
+            Err(_) => usize::MAX,
+        })
+    }
 }
 
 #[derive(Debug)]
