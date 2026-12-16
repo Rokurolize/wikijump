@@ -461,9 +461,31 @@ async fn render_ahead_dry_run_renders_nothing() {
 
 #[tokio::test]
 async fn render_ahead_retries_unblocked_pages_after_batch_rollback() {
-    let first =
-        Fixture::new_with_lock_timeout("batch-first", Duration::from_millis(250)).await;
-    let second = Fixture::new("batch-second").await;
+    check_group_rollback("").await;
+}
+
+#[tokio::test]
+async fn render_ahead_retries_linked_pages_after_batch_rollback() {
+    check_group_rollback("[[[render-ahead-missing-target|Target]]]").await;
+}
+
+async fn check_group_rollback(body: &str) {
+    let first = Fixture::new_on_site(
+        "test",
+        "batch-first",
+        body,
+        Some(Duration::from_millis(250)),
+    )
+    .await;
+    let second = Fixture::new_with_body("batch-second", body).await;
+    if !body.is_empty() {
+        let row = first.state.database.query_one_raw(Statement::from_sql_and_values(
+            first.state.database.get_database_backend(),
+            "SELECT COUNT(DISTINCT page_id) AS linked FROM page_link WHERE page_id IN ($1,$2)",
+            [Value::from(first.page_id),Value::from(second.page_id)],
+        )).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<i64>("", "linked").unwrap(), 2);
+    }
     let ids = format!("{},{}", first.page_id, second.page_id);
     let settings = |name: &str| match name {
         "DEEPWELL_RENDER_AHEAD_PAGE_IDS" => Some(ids.clone()),

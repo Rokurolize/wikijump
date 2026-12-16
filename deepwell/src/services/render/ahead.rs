@@ -45,11 +45,19 @@ const ACTION: &str = "render-ahead";
 const DEFAULT_BATCH_SIZE: i64 = 200;
 const DEFAULT_CONCURRENCY: usize = 24;
 const MAX_COMMIT_PAGES: usize = 50;
+const MAX_LINKED_COMMIT_PAGES: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommitGroup {
+    Single,
+    Linked,
+    Simple,
+}
 
 #[derive(Clone, Copy)]
 struct Candidate {
     id: PageId,
-    simple: bool,
+    group: CommitGroup,
 }
 
 fn prioritize(candidates: &mut [Candidate], priorities: &[i64]) {
@@ -62,7 +70,7 @@ fn prioritize(candidates: &mut [Candidate], priorities: &[i64]) {
         .collect();
     for candidate in candidates.iter_mut() {
         if ranks.contains_key(&candidate.id.page_id) {
-            candidate.simple = false;
+            candidate.group = CommitGroup::Single;
         }
     }
     candidates.sort_by_key(|candidate| {
@@ -78,19 +86,26 @@ fn prioritize(candidates: &mut [Candidate], priorities: &[i64]) {
 fn commit_groups(candidates: &[Candidate]) -> Vec<Vec<PageId>> {
     let mut groups = Vec::new();
     let mut simple = Vec::new();
+    let mut linked = Vec::new();
     for candidate in candidates {
-        if candidate.simple {
-            simple.push(candidate.id);
-            if simple.len() == MAX_COMMIT_PAGES {
-                groups.push(std::mem::take(&mut simple));
+        let (group, limit) = match candidate.group {
+            CommitGroup::Single => {
+                groups.push(vec![candidate.id]);
+                continue;
             }
-        } else {
-            groups.push(vec![candidate.id]);
+            CommitGroup::Simple => (&mut simple, MAX_COMMIT_PAGES),
+            CommitGroup::Linked => (&mut linked, MAX_LINKED_COMMIT_PAGES),
+        };
+        group.push(candidate.id);
+        if group.len() == limit {
+            groups.push(std::mem::take(group));
         }
     }
-    if !simple.is_empty() {
-        groups.push(simple);
-    }
+    groups.extend(
+        [linked, simple]
+            .into_iter()
+            .filter(|group| !group.is_empty()),
+    );
     groups
 }
 
@@ -492,9 +507,9 @@ impl RenderAheadService {
                 format!(
                     r#"
                     SELECT page.page_id, page.site_id, page.page_category_id,
-                           NOT EXISTS (SELECT 1 FROM page_link l WHERE l.page_id = page.page_id)
-                           AND NOT EXISTS (SELECT 1 FROM page_connection c WHERE c.from_page_id = page.page_id)
-                           AND NOT EXISTS (SELECT 1 FROM text_block b WHERE b.page_id = page.page_id) AS simple
+                           EXISTS (SELECT 1 FROM text_block b WHERE b.page_id = page.page_id) AS has_blocks,
+                           EXISTS (SELECT 1 FROM page_link l WHERE l.page_id = page.page_id)
+                           OR EXISTS (SELECT 1 FROM page_connection c WHERE c.from_page_id = page.page_id) AS has_links
                     FROM page
                     JOIN page_revision AS revision
                         ON revision.revision_id = page.latest_revision_id
@@ -518,7 +533,13 @@ impl RenderAheadService {
         rows.iter()
             .map(|row| {
                 Ok(Candidate {
-                    simple: row.try_get("", "simple").or_raise(make_error)?,
+                    group: if row.try_get("", "has_blocks").or_raise(make_error)? {
+                        CommitGroup::Single
+                    } else if row.try_get("", "has_links").or_raise(make_error)? {
+                        CommitGroup::Linked
+                    } else {
+                        CommitGroup::Simple
+                    },
                     id: PageId {
                         page_id: row.try_get("", "page_id").or_raise(make_error)?,
                         site_id: row.try_get("", "site_id").or_raise(make_error)?,
@@ -766,7 +787,7 @@ mod tests {
                     site_id: 1,
                     category_id: 1,
                 },
-                simple: true,
+                group: CommitGroup::Simple,
             })
             .collect();
         prioritize(&mut candidates, &[4, 99, 2, 4]);
@@ -793,7 +814,7 @@ mod tests {
                     site_id,
                     category_id,
                 },
-                simple: true,
+                group: CommitGroup::Simple,
             })
             .collect::<Vec<_>>();
         let order = |candidates: &[Candidate]| {
@@ -803,12 +824,12 @@ mod tests {
         assert_eq!(order(&candidates), [3, 1, 4, 2, 5]);
         prioritize(&mut candidates, &[5, 4]);
         assert_eq!(order(&candidates), [5, 4, 3, 1, 2]);
-        assert!(!candidates[0].simple);
-        assert!(!candidates[1].simple);
+        assert_eq!(candidates[0].group, CommitGroup::Single);
+        assert_eq!(candidates[1].group, CommitGroup::Single);
     }
 
     #[test]
-    fn only_simple_candidates_share_commits() {
+    fn pages_with_text_blocks_keep_single_commits() {
         let candidates = (1..=53)
             .map(|page_id| Candidate {
                 id: PageId {
@@ -816,7 +837,11 @@ mod tests {
                     site_id: 1,
                     category_id: 1,
                 },
-                simple: page_id != 3,
+                group: if page_id == 3 {
+                    CommitGroup::Single
+                } else {
+                    CommitGroup::Simple
+                },
             })
             .collect::<Vec<_>>();
         let groups = commit_groups(&candidates);
@@ -829,6 +854,34 @@ mod tests {
             .collect::<Vec<_>>();
         ids.sort_unstable();
         assert_eq!(ids, (1..=53).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn linked_pages_share_short_commits_except_for_priority_pages() {
+        let mut candidates = (1..=11)
+            .map(|page_id| Candidate {
+                id: PageId {
+                    page_id,
+                    site_id: 1,
+                    category_id: 2,
+                },
+                group: CommitGroup::Linked,
+            })
+            .collect::<Vec<_>>();
+        prioritize(&mut candidates, &[7, 8]);
+        let groups = commit_groups(&candidates);
+        assert_eq!(
+            groups.iter().map(Vec::len).collect::<Vec<_>>(),
+            [1, 1, 4, 4, 1]
+        );
+        assert_eq!(
+            groups
+                .into_iter()
+                .flatten()
+                .map(|id| id.page_id)
+                .collect::<Vec<_>>(),
+            [7, 8, 1, 2, 3, 4, 5, 6, 9, 10, 11]
+        );
     }
 
     #[test]
