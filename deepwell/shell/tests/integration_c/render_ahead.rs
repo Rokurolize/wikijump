@@ -466,7 +466,7 @@ async fn render_ahead_retries_unblocked_pages_after_batch_rollback() {
 
 #[tokio::test]
 async fn render_ahead_retries_linked_pages_after_batch_rollback() {
-    check_group_rollback("[[[render-ahead-missing-target|Target]]]").await;
+    check_group_rollback("[https://example.invalid/batch-link Target]").await;
 }
 
 async fn check_group_rollback(body: &str) {
@@ -479,11 +479,17 @@ async fn check_group_rollback(body: &str) {
     .await;
     let second = Fixture::new_with_body("batch-second", body).await;
     if !body.is_empty() {
-        let row = first.state.database.query_one_raw(Statement::from_sql_and_values(
-            first.state.database.get_database_backend(),
-            "SELECT COUNT(DISTINCT page_id) AS linked FROM page_link WHERE page_id IN ($1,$2)",
-            [Value::from(first.page_id),Value::from(second.page_id)],
-        )).await.unwrap().unwrap();
+        let row = first
+            .state
+            .database
+            .query_one_raw(Statement::from_sql_and_values(
+                first.state.database.get_database_backend(),
+                "SELECT COUNT(DISTINCT page_id) AS linked FROM page_link WHERE page_id IN ($1, $2)",
+                [Value::from(first.page_id), Value::from(second.page_id)],
+            ))
+            .await
+            .expect("fixture links should be counted")
+            .expect("count query should return a row");
         assert_eq!(row.try_get::<i64>("", "linked").unwrap(), 2);
     }
     let ids = format!("{},{}", first.page_id, second.page_id);
