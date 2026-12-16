@@ -240,11 +240,14 @@ pub(super) fn author_condition(
             if author_page_id_queries.is_empty() {
                 condition = condition.add(SimpleExpr::Custom("FALSE".into()));
             } else {
+                let mut ids = author_page_id_queries.join(" UNION ALL ");
+                if author_page_id_queries.len() > 1 {
+                    ids = format!(
+                        "WITH author_pages AS MATERIALIZED ({ids}) SELECT page_id FROM author_pages"
+                    );
+                }
                 condition = condition.add(Expr::cust_with_values(
-                    format!(
-                        "page.page_id IN ({})",
-                        author_page_id_queries.join(" UNION ALL ")
-                    ),
+                    format!("page.page_id IN ({ids})"),
                     values,
                 ));
             }

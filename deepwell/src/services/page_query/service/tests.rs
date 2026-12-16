@@ -144,6 +144,15 @@ fn author_selectors_scope_first_revisions_to_the_queried_site() {
         user_ids: &user_ids,
         wikidot_snapshot_names: &snapshot_names,
     });
+    assert!(!any.contains("MATERIALIZED"), "{any}");
+    assert!(
+        combined.contains("WITH author_pages AS MATERIALIZED ("),
+        "{combined}"
+    );
+    assert!(
+        combined.contains("SELECT page_id FROM author_pages"),
+        "{combined}"
+    );
     assert!(combined.contains(" UNION ALL "), "{combined}");
     assert!(
         combined.contains("snapshot.page_id FROM wikidot_page_snapshot snapshot"),
