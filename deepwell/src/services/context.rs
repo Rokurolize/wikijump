@@ -123,6 +123,7 @@ pub(crate) struct CachedNavRender {
 
 #[derive(Debug, Default)]
 pub(crate) struct RenderAheadCache {
+    pub(crate) identities: OnceCell<Option<crate::services::render::IdentityIndex>>,
     pub(crate) listings: Mutex<HashMap<String, Arc<PageQueryResultEnvelope>>>,
     pub(crate) templates: Mutex<HashMap<(i64, String), Option<String>>>,
     nav_renders: Mutex<HashMap<NavRenderCacheKey, CachedNavRender>>,

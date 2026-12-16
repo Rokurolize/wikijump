@@ -61,6 +61,7 @@ pub use deepwell_render::ftml_remote_handle;
 mod ftml_render;
 pub mod ftml_schema;
 mod ftml_user_info;
+pub(crate) use self::ftml_user_info::IdentityIndex;
 mod generator;
 pub use deepwell_render::html_hygiene;
 pub(crate) use deepwell_render::html_text;
