@@ -69,9 +69,11 @@ impl DiscussionSource {
             return Err(invalid("discussion evidence must have a SHA-256 identity"));
         }
         let mut actors = BTreeSet::new();
+        let mut slugs = BTreeSet::new();
         for actor in &self.actors {
             if !source_id(actor.id)
                 || !actors.insert(actor.id)
+                || !slugs.insert(&actor.slug)
                 || actor.name.is_empty()
                 || actor.slug.is_empty()
                 || !actor
@@ -179,6 +181,45 @@ async fn execute(ctx: &ServiceContext<'_>, sql: &str, values: Vec<Value>) -> Res
     Ok(())
 }
 
+async fn validate_actor_slugs(
+    ctx: &ServiceContext<'_>,
+    actors: &serde_json::Value,
+) -> Result<()> {
+    execute(
+        ctx,
+        "SELECT pg_advisory_xact_lock(hashtextextended('wikidot-actor-slug:' || slug, 0))
+         FROM jsonb_to_recordset($1) AS actor(slug text) ORDER BY slug",
+        vec![actors.clone().into()],
+    )
+    .await?;
+    let collision = ctx
+        .transaction()
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT 1 FROM jsonb_to_recordset($1) AS actor(id bigint, slug text)
+             JOIN (
+                 SELECT user_id, slug FROM wikidot_user WHERE NOT is_deleted
+                 UNION ALL
+                 SELECT user_id, slug FROM wikidot_display_user WHERE NOT is_deleted
+             ) AS owner ON owner.slug = actor.slug AND owner.user_id <> actor.id
+             LIMIT 1",
+            [Value::from(actors.clone())],
+        ))
+        .await
+        .or_raise(|| {
+            Error::new(
+                "cannot inspect source actor slugs",
+                ErrorType::DatabaseImport,
+            )
+        })?;
+    if collision.is_some() {
+        return Err(invalid(
+            "source actor slug already belongs to a different Wikidot user ID",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(FromQueryResult)]
 struct LastObservation {
     observed_at: time::OffsetDateTime,
@@ -264,6 +305,7 @@ impl ImportService {
         {
             return Err(invalid("page already points to a different discussion"));
         }
+        validate_actor_slugs(ctx, &manifest_json["actors"]).await?;
         for actor in &source.actors {
             let profile = wikidot_user::Entity::find_by_id(actor.id as i32)
                 .one(ctx.transaction())
@@ -761,6 +803,9 @@ mod tests {
         let mut duplicate = source();
         duplicate.actors.push(duplicate.actors[0].clone());
         assert!(duplicate.validate().is_err());
+        let mut shared_slug = source();
+        shared_slug.actors[1].slug = shared_slug.actors[0].slug.clone();
+        assert!(shared_slug.validate().is_err());
         let mut unused = source();
         unused.actors.push(DiscussionActor {
             id: 203,
