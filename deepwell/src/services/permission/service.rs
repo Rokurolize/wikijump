@@ -39,7 +39,8 @@ use crate::services::site::SiteService;
 use crate::types::{AccessPolicy, Action, Permission, Reference, Resource};
 use futures::future::try_join_all;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
 };
 use std::collections::{BTreeMap, HashSet};
 
@@ -231,6 +232,23 @@ impl PermissionService {
             return Ok(allows);
         }
 
+        if !use_read_cache && user_id.is_none() && ctx.render_ahead_cache().is_some() {
+            use crate::models::site;
+            let make_error =
+                || Error::new("failed to get site access policy", ErrorType::Site);
+            let policy = site::Entity::find_by_id(site_id)
+                .select_only()
+                .column(site::Column::AccessPolicy)
+                .into_tuple::<AccessPolicy>()
+                .one(ctx.transaction())
+                .await
+                .or_raise(make_error)?
+                .ok_or_else(make_error)?;
+            return Ok(match policy {
+                AccessPolicy::Open | AccessPolicy::Closed => true,
+                AccessPolicy::Private => false,
+            });
+        }
         let site = if use_read_cache {
             SiteService::get(ctx, Reference::Id(site_id)).await
         } else {

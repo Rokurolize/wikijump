@@ -151,14 +151,15 @@ impl PermissionCache {
         let site_key = Self::site_version_key(site_id);
         let user_key = Self::site_user_version_key(site_id, user_id);
         let mut redis = ctx.redis();
-        let site_version: Option<String> = redis.get(&site_key).await.or_raise(|| {
-            warn!("Failed to read permission cache fence key '{}'", site_key);
-            Error::new("permission cache fence read error", ErrorType::Permission)
-        })?;
-        let user_version: Option<String> = redis.get(&user_key).await.or_raise(|| {
-            warn!("Failed to read permission cache fence key '{}'", user_key,);
-            Error::new("permission cache fence read error", ErrorType::Permission)
-        })?;
+        let (site_version, user_version): (Option<String>, Option<String>) =
+            redis::pipe()
+                .get(&site_key)
+                .get(&user_key)
+                .query_async(&mut redis)
+                .await
+                .or_raise(|| {
+                    Error::new("permission cache fence read error", ErrorType::Permission)
+                })?;
 
         Ok(PermissionCacheFence {
             site_version: site_version.unwrap_or_else(|| "0".to_owned()),

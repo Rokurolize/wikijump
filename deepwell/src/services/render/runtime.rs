@@ -29,7 +29,7 @@ use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::hash::TextHash;
 use crate::models::page::{self, Entity as Page};
 use crate::models::site::Model as SiteModel;
-use crate::services::page::foreign_snapshot_exclusion_sql;
+use crate::services::page::exclude_foreign_snapshots;
 use crate::services::page_query::{PageQuery, PageQueryScoreFilterCache};
 use crate::services::page_revision::GetPageRevision;
 use crate::services::permission::PermissionService;
@@ -45,7 +45,6 @@ use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter,
     Statement,
 };
-use sea_query::Expr;
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -138,11 +137,21 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         }
         let mut page_slugs = Vec::new();
         let mut seen = BTreeMap::new();
+        let local_site = self
+            .ctx
+            .render_ahead_cache()
+            .and_then(|_| self.ctx.cached_site_by_id(current_site_id));
         for (index, include) in includes.iter().enumerate() {
-            if include.page_ref().site().is_some()
-                || targets
-                    .get(index)
-                    .is_some_and(|target| target.revision.is_some())
+            if targets
+                .get(index)
+                .is_some_and(|target| target.revision.is_some())
+            {
+                continue;
+            }
+            if let Some(site_slug) = include.page_ref().site()
+                && !local_site
+                    .as_ref()
+                    .is_some_and(|site| site_matches_wikidot_slug(site, site_slug))
             {
                 continue;
             }
@@ -173,10 +182,7 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                     .add(page::Column::SiteId.eq(current_site_id))
                     .add(page::Column::Slug.is_in(page_slugs.iter().cloned()))
                     .add(page::Column::DeletedAt.is_null())
-                    .add(Expr::cust(foreign_snapshot_exclusion_sql(
-                        "page.page_id",
-                        current_site_id,
-                    ))),
+                    .add(exclude_foreign_snapshots(current_site_id)),
             )
             .all(self.ctx.transaction())
             .await
