@@ -143,3 +143,13 @@ error-api =
   .WRONG_PASSWORD = 비밀번호를 잘못 입력했습니다.
 
 error-418 = 저는 찻주전자입니다.
+
+error-http =
+  .not-found-title = 찾을 수 없음
+  .not-found-message = 요청한 리소스를 찾을 수 없습니다.
+  .forbidden-title = 접근 금지
+  .forbidden-message = 이 리소스에 접근할 권한이 없습니다.
+  .internal-title = 내부 오류
+  .internal-message = 요청을 처리하는 동안 문제가 발생했습니다.
+  .request-title = 요청 오류
+  .request-message = 요청을 완료할 수 없습니다.

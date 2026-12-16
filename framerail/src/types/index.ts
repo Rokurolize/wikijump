@@ -128,6 +128,14 @@ export interface Locales {
   "error-api.UNKNOWN_USER": string
   "error-api.WRONG_PASSWORD": string
   "error-418": string
+  "error-http.not-found-title": string
+  "error-http.not-found-message": string
+  "error-http.forbidden-title": string
+  "error-http.forbidden-message": string
+  "error-http.internal-title": string
+  "error-http.internal-message": string
+  "error-http.request-title": string
+  "error-http.request-message": string
   "basic-error-site-slug": string
   "basic-error-site-slug.title": string
   "basic-error-site-custom": string
