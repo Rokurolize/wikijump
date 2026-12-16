@@ -26,6 +26,7 @@
     saveSheafSettings,
     type SheafSettings
   } from "$lib/editor/settings"
+  import { browserSpellcheck } from "$lib/editor/sheaf/spellcheck"
   import {
     clampSelectionToDoc,
     loadSheafState,
@@ -113,7 +114,8 @@
     })
   }
 
-  const buildContentAttributes = (dir: "ltr" | "rtl", spellcheck: boolean) =>
+  const buildContentAttributes = (dir: "ltr" | "rtl", settings: SheafSettings) => [
+    browserSpellcheck(settings),
     EditorView.contentAttributes.of({
       "role": "textbox",
       "aria-label": label,
@@ -121,10 +123,10 @@
       "aria-describedby": `${id}-toolbar-note`,
       "autocapitalize": "off",
       "autocorrect": "off",
-      "spellcheck": spellcheck ? "true" : "false",
       "dir": dir,
       "tabindex": "0"
     })
+  ]
 
   const applySettingsToView = (next: SheafSettings) => {
     saveSheafSettings(globalThis.localStorage, next)
@@ -136,7 +138,7 @@
           next.gutters ? [lineNumbers(), highlightActiveLineGutter()] : []
         ),
         wrapCompartment.reconfigure(next.lineWrapping ? EditorView.lineWrapping : []),
-        contentAttrCompartment.reconfigure(buildContentAttributes(dir, next.spellcheck))
+        contentAttrCompartment.reconfigure(buildContentAttributes(dir, next))
       ]
     })
     view.contentDOM.dir = dir
@@ -259,9 +261,7 @@
           syntaxHighlighting(classHighlighter),
           wikitextAssistExtensions,
           wrapCompartment.of(sheafSettings.lineWrapping ? EditorView.lineWrapping : []),
-          contentAttrCompartment.of(
-            buildContentAttributes(initialDir, sheafSettings.spellcheck)
-          ),
+          contentAttrCompartment.of(buildContentAttributes(initialDir, sheafSettings)),
           EditorView.domEventHandlers({
             scroll: () => {
               persistCurrentState()
@@ -392,7 +392,11 @@
     </button>
   </div>
   {#if enhanced}
-    <SheafSettingsMenu bind:settings={sheafSettings} onChange={applySettingsToView} />
+    <SheafSettingsMenu
+      {labels}
+      bind:settings={sheafSettings}
+      onChange={applySettingsToView}
+    />
     <WikitextEditorToolbar
       noteId={`${id}-toolbar-note`}
       {labels}
@@ -428,7 +432,7 @@
     aria-label={label}
     aria-hidden={enhanced ? "true" : undefined}
     tabindex={enhanced ? -1 : undefined}
-    spellcheck={sheafSettings.spellcheck}
+    spellcheck={sheafSettings.spellcheck && !sheafSettings.spellcheckNearCursor}
     {placeholder}
     onfocus={focusEnhancedEditor}
     bind:value></textarea>

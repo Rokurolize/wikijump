@@ -29,3 +29,4 @@ sheaf-settings = Sheaf 설정
   .debug-mode = 디버그 모드
   .dark-mode = 어두운 모드
   .spellcheck = 맞춤법 검사
+  .spellcheck-near-cursor = 커서가 있는 줄만 맞춤법 검사

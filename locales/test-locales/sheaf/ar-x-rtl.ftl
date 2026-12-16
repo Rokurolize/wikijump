@@ -29,3 +29,4 @@ sheaf-settings = ⁧إعدادات شيف⁩
   .debug-mode = ⁧وضع التصحيح⁩
   .dark-mode = ⁧الوضع الداكن⁩
   .spellcheck = ⁧التدقيق الإملائي⁩
+  .spellcheck-near-cursor = ⁧تدقيق الإملاء في سطر المؤشر فقط⁩

@@ -29,3 +29,4 @@ sheaf-settings = Sheaf 設定
   .debug-mode = デバッグモード
   .dark-mode = ダークモード
   .spellcheck = スペルチェック
+  .spellcheck-near-cursor = カーソルのある行だけスペルチェックする

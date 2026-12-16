@@ -13,21 +13,30 @@ const parseCatalogue = (locale: string, domain: string): EditorCatalogue => {
     "utf8"
   )
   const catalogue: EditorCatalogue = {}
+  let message = ""
   for (const line of source.split("\n")) {
-    const match = /^([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(.+)$/u.exec(line)
-    if (match) catalogue[match[1]] = match[2].trim()
+    const match = /^([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(.*)$/u.exec(line)
+    if (match) {
+      message = match[1]
+      if (match[2]) catalogue[message] = match[2].trim()
+    }
+    const attribute = /^\s+\.([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(.+)$/u.exec(line)
+    if (message && attribute) {
+      catalogue[`${message}.${attribute[1]}`] = attribute[2].trim()
+    }
   }
   return catalogue
 }
 
-const loadCatalogue = (locale: string): EditorCatalogue => ({
+export const loadEditorCatalogue = (locale: string): EditorCatalogue => ({
   ...parseCatalogue(locale, "base"),
+  ...parseCatalogue(locale, "sheaf"),
   ...parseCatalogue(locale, "wiki-page")
 })
 
 const catalogues: Record<string, EditorCatalogue> = {
-  en: loadCatalogue("en"),
-  ja: loadCatalogue("ja")
+  en: loadEditorCatalogue("en"),
+  ja: loadEditorCatalogue("ja")
 }
 
 const englishByKey = new Map<string, string>(

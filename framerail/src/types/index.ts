@@ -643,6 +643,7 @@ export interface Locales {
   "sheaf-settings.debug-mode": string
   "sheaf-settings.dark-mode": string
   "sheaf-settings.spellcheck": string
+  "sheaf-settings.spellcheck-near-cursor": string
   "spellcheck-word": string
   "spellcheck-word.misspelled": string
   "spellcheck-word.forbidden": string

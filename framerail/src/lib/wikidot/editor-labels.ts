@@ -1,5 +1,7 @@
 export const editorLabelKeys = {
   source: "wiki-page-source",
+  spellcheck: "sheaf-settings.spellcheck",
+  spellcheckNearCursor: "sheaf-settings.spellcheck-near-cursor",
   toolbarLabel: "editor-toolbar-label",
   toolbarNote: "editor-toolbar-note",
   toolbarHeading1: "editor-toolbar-heading1",
@@ -140,6 +142,8 @@ export type EditorCatalogue = Record<string, string | undefined>
 
 export const editorEnglishLabels: EditorLabels = {
   source: "Page source",
+  spellcheck: "Spellchecking",
+  spellcheckNearCursor: "Check spelling only on the cursor line",
   toolbarLabel: "Wikitext source editing toolbar",
   toolbarNote:
     "Source editing: buttons insert or wrap Wikidot source; they do not create WYSIWYG output, and the text source remains authoritative. Shortcuts: Ctrl/Cmd+B bold, Ctrl/Cmd+I italic, Ctrl/Cmd+K link. Other shortcuts are listed in button tooltips.",

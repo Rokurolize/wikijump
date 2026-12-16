@@ -7,6 +7,7 @@ export const SHEAF_SETTINGS_STORAGE_KEY = "wikijump:sheaf-settings:v1"
 export interface SheafSettings {
   gutters: boolean
   spellcheck: boolean
+  spellcheckNearCursor: boolean
   lineWrapping: boolean
   darkMode: boolean
   debugMode: boolean
@@ -17,6 +18,7 @@ export interface SheafSettings {
 export const DEFAULT_SHEAF_SETTINGS: Readonly<SheafSettings> = Object.freeze({
   gutters: true,
   spellcheck: true,
+  spellcheckNearCursor: false,
   lineWrapping: true,
   darkMode: false,
   debugMode: false,
@@ -44,6 +46,10 @@ export function normalizeSheafSettings(
       typeof raw.spellcheck === "boolean"
         ? raw.spellcheck
         : DEFAULT_SHEAF_SETTINGS.spellcheck,
+    spellcheckNearCursor:
+      typeof raw.spellcheckNearCursor === "boolean"
+        ? raw.spellcheckNearCursor
+        : DEFAULT_SHEAF_SETTINGS.spellcheckNearCursor,
     lineWrapping:
       typeof raw.lineWrapping === "boolean"
         ? raw.lineWrapping
