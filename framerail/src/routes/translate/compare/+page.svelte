@@ -5,6 +5,9 @@
     buildComparePageSearch,
     buildMirrorPaneUrl,
     COMPARE_ZOOM_OPTIONS,
+    compareShortcut,
+    stepCompareOffset,
+    swapComparePanes,
     OFFICIAL_COMPARE_SITES,
     parseParallelCompareParams,
     sanitizeFragment,
@@ -183,18 +186,24 @@
   }
 
   function swapPanes() {
-    ;[sourceSite, targetSite] = [targetSite, sourceSite]
-    ;[sourceSlug, targetSlug] = [targetSlug, sourceSlug]
-    draftSourceSite = sourceSite
-    draftSourceSlug = sourceSlug
-    draftTargetSite = targetSite
-    draftTargetSlug = targetSlug
-    sourceReady = false
-    targetReady = false
-    paneUrlFocus = focus
-    paneUrlZoom = zoom
-    scrollPercent = 0
+    if (sourceSite === targetSite && sourceSlug === targetSlug) return
+    applyLocationState(swapComparePanes(currentParams()))
     syncBrowserUrl()
+  }
+
+  let copyStatus = ""
+  let copyTimer: number | undefined
+
+  async function copyLink() {
+    const url = window.location.href
+    try {
+      await navigator.clipboard.writeText(url)
+      copyStatus = "Copied"
+    } catch {
+      copyStatus = "Copy failed — use address bar"
+    }
+    window.clearTimeout(copyTimer)
+    copyTimer = window.setTimeout(() => (copyStatus = ""), 2000)
   }
 
   function navigateCompare(target: CompareNavigationTarget) {
@@ -229,14 +238,9 @@
     })
   }
 
-  function stepOffset(delta: number) {
-    if (offset === null) {
-      setOffset(delta > 0 ? 1 : 0)
-    } else if (offset + delta < 0) {
-      setOffset(null)
-    } else {
-      setOffset(offset + delta)
-    }
+  function stepOffset(delta: -1 | 1) {
+    const next = stepCompareOffset(offset, delta)
+    if (next !== offset) setOffset(next)
   }
 
   function applyOffsetDraft() {
@@ -387,6 +391,8 @@
     fragmentDraft = fragment ?? ""
 
     if (reloadNeeded) {
+      sourceTitle = ""
+      targetTitle = ""
       sourceReady = false
       targetReady = false
       scrollPercent = 0
@@ -520,23 +526,15 @@
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.altKey) return
-      if (event.key.toLowerCase() === "r") {
-        event.preventDefault()
-        reloadPanes()
-      } else if (event.key.toLowerCase() === "s") {
-        event.preventDefault()
-        syncScroll = !syncScroll
-      } else if (event.key.toLowerCase() === "f") {
-        event.preventDefault()
-        setFocusMode(!focus)
-      } else if (event.key === "[") {
-        event.preventDefault()
-        stepOffset(-1)
-      } else if (event.key === "]") {
-        event.preventDefault()
-        stepOffset(1)
-      }
+      const target = event.composedPath()[0]
+      const key = compareShortcut(event, target instanceof HTMLElement ? target : null)
+      if (!key) return
+      event.preventDefault()
+      if (key === "r") reloadPanes()
+      else if (key === "s") syncScroll = !syncScroll
+      else if (key === "f") setFocusMode(!focus)
+      else if (key === "x") swapPanes()
+      else stepOffset(key === "[" ? -1 : 1)
     }
 
     window.addEventListener("message", onMessage)
@@ -544,6 +542,7 @@
     window.addEventListener("popstate", handlePopState)
     window.addEventListener("hashchange", handleHashChange)
     return () => {
+      window.clearTimeout(copyTimer)
       window.removeEventListener("message", onMessage)
       window.removeEventListener("keydown", onKeyDown)
       window.removeEventListener("popstate", handlePopState)
@@ -607,7 +606,8 @@
       <button
         type="button"
         class="wj-btn wj-btn-icon"
-        title="Swap source and translation panes"
+        aria-label="Swap panes"
+        title="Swap source and translation panes (Alt+X)"
         on:click={swapPanes}
       >
         ⇄
@@ -615,6 +615,32 @@
     </div>
 
     <div class="wj-compare-controls">
+      <button
+        type="button"
+        class="wj-btn"
+        on:click={copyLink}
+        aria-label="Copy compare link"
+      >
+        <span aria-live="polite">{copyStatus || "Copy link"}</span>
+      </button>
+      <button
+        type="button"
+        class="wj-btn wj-btn-icon"
+        aria-label="Keyboard shortcuts"
+        title="Keyboard shortcuts"
+        popovertarget="compare-shortcuts"
+      >
+        ?
+      </button>
+      <div id="compare-shortcuts" popover="auto">
+        <strong>Keyboard shortcuts</strong>
+        <div>Alt+S · Toggle sync scroll</div>
+        <div>Alt+F · Toggle focus mode</div>
+        <div>Alt+X · Swap panes</div>
+        <div>Alt+[ · Previous offset</div>
+        <div>Alt+] · Next offset</div>
+        <div>Alt+R · Reload panes</div>
+      </div>
       <div class="wj-segmented" role="group" aria-label="Reading mode (Alt+F)">
         <button
           type="button"
@@ -913,6 +939,15 @@
     font-size: 12px;
     background: #151922;
     border-bottom: 1px solid #262c38;
+  }
+  #compare-shortcuts {
+    padding: 12px 16px;
+    font-size: 14px;
+    line-height: 1.8;
+    color: #dbe4f3;
+    background: #151922;
+    border: 1px solid #526078;
+    border-radius: 6px;
   }
   .wj-toolbar-left {
     display: flex;
