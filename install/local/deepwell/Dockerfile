@@ -6,8 +6,7 @@
 # full rust container and rebuilds as needed, to ease
 # iteration during development.
 
-# Docker Hub has no dated nightly tag; this digest is the nightly-2026-12-09 image
-FROM rustlang/rust:nightly@sha256:8fbe2885cc1e7177bbc1c5f5614d3f2134d0682c9276f4916ecb793f5c8105dd AS rust
+FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS rust
 
 ENV CARGO_BUILD_JOBS=2 \
     CARGO_INCREMENTAL=1

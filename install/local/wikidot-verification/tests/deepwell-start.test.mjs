@@ -54,8 +54,8 @@ test("local Docker development pins tools and keeps Rust caches scoped", () => {
     "utf8",
   );
 
-  assert.match(deepwellDockerfile, /FROM rustlang\/rust:nightly@sha256:[0-9a-f]{64}/u);
-  assert.match(wwsDockerfile, /FROM rustlang\/rust:nightly@sha256:[0-9a-f]{64}/u);
+  assert.match(deepwellDockerfile, /FROM rust:1\.100\.1-trixie@sha256:[0-9a-f]{64}/u);
+  assert.match(wwsDockerfile, /FROM rust:1\.100\.1-trixie@sha256:[0-9a-f]{64}/u);
   assert.match(framerailDockerfile, /FROM node:26\.15\.0-alpine@sha256:[0-9a-f]{64}/u);
   assert.match(framerailDockerfile, /npm install --global pnpm@12\.28\.0/u);
   assert.doesNotMatch(`${deepwellDockerfile}\n${wwsDockerfile}\n${framerailDockerfile}`, /:latest\b/u);

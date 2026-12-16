@@ -2,7 +2,7 @@
 
 ARG DEEPWELL_DEPS_IMAGE=rust-base
 
-FROM rustlang/rust:nightly@sha256:8fbe2885cc1e7177bbc1c5f5614d3f2134d0682c9276f4916ecb793f5c8105dd AS rust-base
+FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS rust-base
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
@@ -10,8 +10,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 RUN apt update
 RUN apt install -y build-essential iproute2 libmagic-dev pkg-config socat
-RUN mkdir -p /home/roku/.cargo /home/roku/.rustup/toolchains && \
-    cp -al /usr/local/rustup/toolchains/nightly-2026-12-09-x86_64-unknown-linux-gnu /home/roku/.rustup/toolchains/
+RUN mkdir -p /home/roku/.cargo
 RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
     --mount=type=cache,target=/home/roku/.cargo/git,sharing=locked \
     --mount=type=cache,target=/tmp/sqlx-target,sharing=locked \
@@ -58,7 +57,7 @@ RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
         export RUSTC_WRAPPER=/usr/local/bin/sccache SCCACHE_SERVER_PORT=4226 SCCACHE_CLIENT_SIDE=1; \
     fi; \
     status=0; \
-    CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-12-09-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --package deepwell --bin deepwell --features mailjet || status="$?"; \
+    CARGO_HOME=/home/roku/.cargo CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --package deepwell --bin deepwell --features mailjet || status="$?"; \
     if [ -n "${proxy_pid}" ]; then kill "${proxy_pid}" 2>/dev/null || true; fi; \
     exit "${status}"
 
@@ -93,7 +92,7 @@ RUN --mount=type=cache,target=/home/roku/.cargo/registry,sharing=locked \
         fi; \
     else \
         (CARGO_HOME=/home/roku/.cargo cargo clean --profile "${CARGO_PROFILE}" --package deepwell --package deepwell-core --package deepwell-relation-impl-derive --package deepwell-render --package deepwell-models \
-        && CARGO_HOME=/home/roku/.cargo RUSTC=/home/roku/.rustup/toolchains/nightly-2026-12-09-x86_64-unknown-linux-gnu/bin/rustc CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 RUSTFLAGS="-Zunstable-options --jobs-frontend=8" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --package deepwell --bin deepwell --features mailjet \
+        && CARGO_HOME=/home/roku/.cargo CARGO_INCREMENTAL=0 BUILT_OVERRIDE_deepwell_BUILT_TIME_UTC="Thu, 01 Jan 1970 00:00:00 GMT" BUILT_OVERRIDE_deepwell_NUM_JOBS=1 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" cargo build --profile "${CARGO_PROFILE}" --locked --package deepwell --bin deepwell --features mailjet \
         && install -D "target/${CARGO_PROFILE}/deepwell" /out/deepwell) || status="$?"; \
     fi; \
     if [ -n "${proxy_pid}" ]; then kill "${proxy_pid}" 2>/dev/null || true; fi; \
