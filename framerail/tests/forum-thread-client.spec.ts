@@ -231,3 +231,46 @@ test("thread post source reports imported posts without stored wikitext", async 
   )
   await expect(options.locator("textarea.wj-forum-post-source")).toHaveCount(0)
 })
+
+const threadPath = "/forum/t-17768232/national-fog-safety-initiative"
+
+test("post links open the matching page and follow hash changes in both directions", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  const pages: string[] = []
+  page.on("request", (request) => {
+    const form = new URLSearchParams(request.postData() ?? "")
+    if (form.get("moduleName") === "forum/ForumViewThreadPostsModule") {
+      pages.push(form.get("pageNo") ?? "")
+    }
+  })
+  await page.goto(`${threadPath}#post-7000011`)
+  const posts = page.locator("#thread-container-posts")
+  await expect(posts.locator("#post-7000011")).toBeInViewport()
+  await expect(posts.locator(".pager-no").first()).toHaveText("page 2 of 2")
+  await page.evaluate(() => {
+    location.hash = "post-7000002"
+  })
+  await expect(posts.locator("#post-7000002")).toBeInViewport()
+  await page.evaluate(() => {
+    location.hash = "post-7000001"
+  })
+  await expect(posts.locator("#post-7000001")).toBeInViewport()
+  expect(pages).toEqual(["2", "1"])
+})
+
+test("a missing post leaves the visible page and its fold state intact", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  await page.goto(`${threadPath}#post-7000002`)
+  await expect(page.locator("#post-7000002")).toBeInViewport()
+  await page.getByRole("link", { name: "Fold All", exact: true }).click()
+  const response = page.waitForResponse("**/ajax-module-connector.php")
+  await page.evaluate(() => {
+    location.hash = "post-9999999"
+  })
+  await (await response).finished()
+  await expect(page.locator("div.post.folded")).toHaveCount(2)
+})
