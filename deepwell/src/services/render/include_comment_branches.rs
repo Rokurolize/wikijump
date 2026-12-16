@@ -32,6 +32,10 @@ pub(super) fn remove_unresolved_include_comment_branches(wikitext: &mut String) 
 }
 
 pub(super) fn remove_nested_include_boundaries(wikitext: &mut String) {
+    if !wikitext.contains("[!--") {
+        return;
+    }
+
     let literal_regions =
         LiteralRegionIndex::new_wikidot_syntax_without_comments(wikitext);
     let mut output = String::with_capacity(wikitext.len());
@@ -71,6 +75,10 @@ fn remove_unresolved_include_comment_branches_inner(
     wikitext: &mut String,
     mut fragments: Option<&mut CompatTextFragments>,
 ) {
+    if !wikitext.contains("[!--") {
+        return;
+    }
+
     let literal_regions =
         LiteralRegionIndex::new_wikidot_syntax_without_comments(wikitext);
     let mut output = String::with_capacity(wikitext.len());

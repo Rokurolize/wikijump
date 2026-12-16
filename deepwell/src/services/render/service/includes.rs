@@ -874,8 +874,7 @@ pub(in crate::services::render) fn has_include_opening_candidate(content: &str) 
     let bytes = content.as_bytes();
     let mut search = 0;
     while search + 1 < bytes.len() {
-        let Some(offset) = bytes[search..].windows(2).position(|pair| pair == b"[[")
-        else {
+        let Some(offset) = content[search..].find("[[") else {
             return false;
         };
         let mut cursor = search + offset + 2;

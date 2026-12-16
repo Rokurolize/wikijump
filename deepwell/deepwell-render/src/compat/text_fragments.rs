@@ -31,6 +31,10 @@ impl CompatTextFragments {
         }
     }
 
+    pub fn has_gate_tokens(&self) -> bool {
+        !self.gate_token_fragments.is_empty()
+    }
+
     pub fn fragment_count(&self) -> usize {
         self.fragments.len()
     }
@@ -318,6 +322,20 @@ pub fn escape_html_text(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gate_presence_tracks_the_registration_kind_instead_of_the_token_text() {
+        let mut fragments = CompatTextFragments::new("");
+        assert!(!fragments.has_gate_tokens());
+        fragments.push_escaped_html_text("[[iftags +example]]");
+        assert!(!fragments.has_gate_tokens());
+        let marker = fragments.push_gate_token_escaped_html_text("[[iftags +example]]");
+        assert!(fragments.has_gate_tokens());
+        assert_eq!(
+            fragments.first_gate_token_marker(&marker, 0),
+            Some((0, marker.len()))
+        );
+    }
 
     #[test]
     fn restores_only_registered_fragments_without_recursion() {

@@ -178,6 +178,10 @@ impl RenderService {
     pub(in crate::services::render) fn normalize_wikidot_multiline_includes(
         wikitext: &mut String,
     ) {
+        if !wikitext.contains("[[include") {
+            return;
+        }
+
         let lines = Self::wikitext_line_ranges(wikitext);
         let mut replacements = Vec::new();
         let mut line_index = 0;
@@ -291,6 +295,10 @@ impl RenderService {
         attachment_owner: Option<(&str, &str)>,
         attachment_provenance: Option<&AttachmentProvenanceRegistry>,
     ) -> Vec<PageRef> {
+        if !WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX.is_match(wikitext) {
+            return Vec::new();
+        }
+
         let source = wikitext.clone();
         let literal_regions = LiteralRegionIndex::new_wikidot_syntax(&source);
         let mut replacements: Vec<(Range<usize>, String)> = Vec::new();
@@ -511,13 +519,23 @@ impl RenderService {
     ) -> bool {
         let mut inside = false;
         for line in source[..start].lines() {
-            let marker = line.trim_start().to_ascii_lowercase();
-            if let Some(rest) = marker.strip_prefix(opener) {
-                if !inside && rest.contains(closer) {
+            let marker = line.trim_start().as_bytes();
+            if marker
+                .get(..opener.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(opener.as_bytes()))
+            {
+                if !inside
+                    && marker[opener.len()..]
+                        .windows(closer.len())
+                        .any(|part| part.eq_ignore_ascii_case(closer.as_bytes()))
+                {
                     continue;
                 }
                 inside = true;
-            } else if marker.starts_with(closer) {
+            } else if marker
+                .get(..closer.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(closer.as_bytes()))
+            {
                 inside = false;
             }
         }

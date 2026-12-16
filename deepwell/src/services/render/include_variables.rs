@@ -46,6 +46,10 @@ pub(in crate::services::render) fn apply_include_variables(
     content: &mut String,
     include: &IncludeRef<'_>,
 ) -> Result<()> {
+    if !content.contains("{$") {
+        return Ok(());
+    }
+
     let arguments = include.arguments();
     apply_include_variable_defaults(content, arguments)?;
 

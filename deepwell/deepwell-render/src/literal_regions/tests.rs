@@ -519,3 +519,60 @@ fn sticky_note_div_inside_raw_spans_is_literal() {
         "wikidot protection index must own the documented [[div]]",
     );
 }
+
+#[test]
+fn line_local_ranges_preserve_overlap_quotes_and_trailing_bytes() {
+    let mut ranges = Vec::new();
+    let raw = "@@one\r\n@@two@@@\n@@三@@@@four@@";
+    super::collect_line_paired_ranges(raw, "@@", &mut ranges);
+    assert_eq!(
+        ranges.iter().map(|r| &raw[r.clone()]).collect::<Vec<_>>(),
+        ["@@two@@", "@@三@@", "@@four@@"]
+    );
+    let source = "[[open\n[[tag 'x]]x']]\n[[[a]]]\n[[end]]!";
+    ranges.clear();
+    super::collect_wikidot_tag_ranges(source, &mut ranges);
+    assert_eq!(
+        ranges
+            .iter()
+            .map(|r| &source[r.clone()])
+            .collect::<Vec<_>>(),
+        ["[[open\n", "[[tag 'x]]x']]\n", "[[[a]]", "[[end]]!"]
+    );
+}
+
+#[test]
+fn block_closers_accept_ascii_case_and_overlapping_open_brackets() {
+    let source = "  [[ CoDe test]]三[[[/CODE]]after\n> [[HtMl]]\n> [[/hTmL]]end";
+    let mut ranges = Vec::new();
+    super::collect_wikidot_block_ranges(source, &mut ranges);
+    assert_eq!(
+        ranges
+            .iter()
+            .map(|r| &source[r.clone()])
+            .collect::<Vec<_>>(),
+        ["[[ CoDe test]]三[[[/CODE]]", "[[HtMl]]\n> [[/hTmL]]"]
+    );
+}
+
+#[test]
+fn recent_scans_compare_every_byte_and_keep_index_kinds_separate() {
+    let prefix = "普通のテキスト".repeat(50);
+    let a = format!(r#"{prefix} [[span title="nested"]]x[[/span]] [[module ListPages]]"#);
+    let b = a
+        .replace("span title", "span class")
+        .replace("nested", "literal");
+    let c = format!("{prefix} @@{}@@", "a".repeat(a.len() - prefix.len() - 5));
+    assert_eq!(a.len(), c.len());
+    for source in [&a, &a, &c, &c, &b, &a] {
+        let expected = LiteralRegionIndex::build(source, false);
+        let mut copy = LiteralRegionIndex::new_wikidot_syntax(source);
+        assert_eq!(copy.ranges, expected.ranges);
+        copy.ranges.clear();
+        let _ = LiteralRegionIndex::new_wikidot_module_recognition(source);
+        assert_eq!(
+            LiteralRegionIndex::new_wikidot_syntax(source).ranges,
+            expected.ranges
+        );
+    }
+}
