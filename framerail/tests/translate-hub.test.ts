@@ -24,10 +24,12 @@ test("normalizes pasted slugs and page URLs without accepting unrelated paths", 
     " /Theme:Basalt/ ",
     "https://scp-wiki.wikidot.com/theme%3Abasalt/offset/2?q=x#top",
     "theme:basalt#top"
-  ])
-    {assert.equal(normalizeSlug(value), pair.slug)}
-  for (const value of ["", "/", "bad slug", "%zz", "https://", "a/b"])
-    {assert.equal(normalizeSlug(value), "")}
+  ]) {
+    assert.equal(normalizeSlug(value), pair.slug)
+  }
+  for (const value of ["", "/", "bad slug", "%zz", "https://", "a/b"]) {
+    assert.equal(normalizeSlug(value), "")
+  }
 })
 
 test("launch URL round trips through the compare parser", () => {
@@ -78,6 +80,7 @@ test("handles SSR, blocked storage and invalid records", () => {
       { ...pair, sourceSite: "unknown" },
       { ...pair, offset: 100 }
     ])
-  ])
-    {assert.deepEqual(readRecent({ getItem: () => raw }), [])}
+  ]) {
+    assert.deepEqual(readRecent({ getItem: () => raw }), [])
+  }
 })
