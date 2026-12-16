@@ -52,6 +52,45 @@
 
   let lockHistory = $state<PageLockModel[]>([])
 
+  type NormalizedLockType = "permission-only" | "author-or-permission-only"
+
+  const DEFAULT_LOCK_LABELS: Record<NormalizedLockType, string> = {
+    "permission-only": "Permission Only",
+    "author-or-permission-only": "Permission/Author Only"
+  }
+
+  const DEFAULT_LOCK_DESCRIPTIONS: Record<NormalizedLockType, string> = {
+    "permission-only":
+      "Only site administrators, moderators or members with lock bypass permission, whitelisted users, or users with an active temporary release can edit.",
+    "author-or-permission-only":
+      "Only site members who are page authors, site administrators, moderators or members with lock bypass permission, whitelisted users, or users with an active temporary release can edit."
+  }
+
+  function normalizeLockType(lockType: string | null | undefined): NormalizedLockType {
+    return lockType === "author-or-permission-only"
+      ? "author-or-permission-only"
+      : "permission-only"
+  }
+
+  function getLockPermissionDisplay(lockType: string | null | undefined) {
+    const normalized = normalizeLockType(lockType)
+    const labelKey =
+      normalized === "author-or-permission-only"
+        ? "wiki-page-lock.author-or-permission-only"
+        : "wiki-page-lock.permission-only"
+    const descriptionKey =
+      normalized === "author-or-permission-only"
+        ? "wiki-page-lock.author-or-permission-only-text"
+        : "wiki-page-lock.permission-only-text"
+
+    return {
+      label: data.internationalization?.[labelKey] ?? DEFAULT_LOCK_LABELS[normalized],
+      description:
+        data.internationalization?.[descriptionKey] ??
+        DEFAULT_LOCK_DESCRIPTIONS[normalized]
+    }
+  }
+
   async function removeLock() {
     const res = await fetch("?/lockRemove", {
       method: "POST",
@@ -142,7 +181,7 @@
         value={PageLockType.PermissionOnly}
         bind:group={$form.lockType}
       />
-      {data.internationalization?.["wiki-page-lock.permission-only-text"]}
+      {getLockPermissionDisplay(PageLockType.PermissionOnly).description}
     </label>
     <label class="page-lock-field-label" for="page-lock-type-author">
       <input
@@ -152,7 +191,7 @@
         value={PageLockType.AuthorOrPermissionOnly}
         bind:group={$form.lockType}
       />
-      {data.internationalization?.["wiki-page-lock.author-or-permission-only-text"]}
+      {getLockPermissionDisplay(PageLockType.AuthorOrPermissionOnly).description}
     </label>
   </div>
 
@@ -243,11 +282,11 @@
       <div class="lock-history-attr"></div>
     </div>
     {#each lockHistory as lock, index (lock.page_lock_id)}
+      {@const lockDisplay = getLockPermissionDisplay(lock.lock_type)}
       <div class="lock-history-row">
         <div class="lock-history-attr">
-          {data.internationalization?.[
-            `wiki-page-lock.${lock.lock_type}` as keyof typeof data.internationalization
-          ]}
+          <div class="lock-history-type-label">{lockDisplay.label}</div>
+          <div class="lock-history-type-details">{lockDisplay.description}</div>
         </div>
         <div class="lock-history-attr">{lock.user_id}</div>
         <div class="lock-history-attr">
@@ -338,6 +377,15 @@
     .lock-history-header-row .lock-history-attr {
       font-weight: 600;
     }
+  }
+
+  .lock-history-type-label {
+    font-weight: 600;
+  }
+
+  .lock-history-type-details {
+    font-size: 0.85em;
+    opacity: 0.85;
   }
 
   .btn-remove-lock-text {
