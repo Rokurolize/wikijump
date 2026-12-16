@@ -159,6 +159,7 @@ fn first_revision_author_page_ids_sql(placeholders: &str, site_id: i64) -> Strin
          UNION \
          SELECT first_author.page_id FROM page_revision first_author \
          WHERE first_author.site_id = {site_id} \
+         AND first_author.revision_number <> 0 \
          AND first_author.user_id IN ({placeholders}) \
          AND NOT EXISTS (\
              SELECT 1 FROM page_revision zero_author \
@@ -240,16 +241,13 @@ pub(super) fn author_condition(
             if author_page_id_queries.is_empty() {
                 condition = condition.add(SimpleExpr::Custom("FALSE".into()));
             } else {
-                let mut ids = author_page_id_queries.join(" UNION ALL ");
-                if author_page_id_queries.len() > 1 {
-                    ids = format!(
-                        "WITH author_pages AS MATERIALIZED ({ids}) SELECT page_id FROM author_pages"
-                    );
-                }
-                condition = condition.add(Expr::cust_with_values(
-                    format!("page.page_id IN ({ids})"),
-                    values,
-                ));
+                let ids = author_page_id_queries.join(" UNION ALL ");
+                let predicate = if author_page_id_queries.len() > 1 {
+                    format!("page.page_id = ANY(ARRAY({ids}))")
+                } else {
+                    format!("page.page_id IN ({ids})")
+                };
+                condition = condition.add(Expr::cust_with_values(predicate, values));
             }
         }
         AuthorSelector::NotAny {
