@@ -53,9 +53,6 @@ struct Candidate {
 }
 
 fn prioritize(candidates: &mut [Candidate], priorities: &[i64]) {
-    if priorities.is_empty() {
-        return;
-    }
     let ranks: BTreeMap<_, _> = priorities
         .iter()
         .copied()
@@ -69,10 +66,12 @@ fn prioritize(candidates: &mut [Candidate], priorities: &[i64]) {
         }
     }
     candidates.sort_by_key(|candidate| {
-        ranks
-            .get(&candidate.id.page_id)
-            .copied()
-            .unwrap_or(usize::MAX)
+        let id = candidate.id;
+        (
+            ranks.get(&id.page_id).copied().unwrap_or(usize::MAX),
+            id.site_id,
+            id.category_id,
+        )
     });
 }
 
@@ -777,6 +776,31 @@ mod tests {
                 .collect::<Vec<_>>(),
             [4, 2, 1, 3, 5]
         );
+    }
+
+    #[test]
+    fn slow_pages_lead_then_batches_group_sites_and_categories_stably() {
+        let mut candidates = [(1, 2), (2, 1), (1, 1), (1, 2), (2, 2)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (site_id, category_id))| Candidate {
+                id: PageId {
+                    page_id: index as i64 + 1,
+                    site_id,
+                    category_id,
+                },
+                simple: true,
+            })
+            .collect::<Vec<_>>();
+        let order = |candidates: &[Candidate]| {
+            candidates.iter().map(|c| c.id.page_id).collect::<Vec<_>>()
+        };
+        prioritize(&mut candidates, &[]);
+        assert_eq!(order(&candidates), [3, 1, 4, 2, 5]);
+        prioritize(&mut candidates, &[5, 4]);
+        assert_eq!(order(&candidates), [5, 4, 3, 1, 2]);
+        assert!(!candidates[0].simple);
+        assert!(!candidates[1].simple);
     }
 
     #[test]

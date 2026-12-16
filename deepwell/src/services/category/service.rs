@@ -86,10 +86,12 @@ impl CategoryService {
             )
         };
 
-        if let Reference::Id(id) = reference
-            && let Some(cached) = ctx.cached_category_by_id(site_id, id)
-        {
-            return Ok(Some(cached));
+        let cached = match &reference {
+            Reference::Id(id) => ctx.cached_category_by_id(site_id, *id),
+            Reference::Slug(slug) => ctx.cached_render_category_by_slug(site_id, slug),
+        };
+        if cached.is_some() {
+            return Ok(cached);
         }
 
         let txn = ctx.transaction();
@@ -108,10 +110,11 @@ impl CategoryService {
             .await
             .or_raise(make_error)?;
 
-        if let Reference::Id(id) = reference
-            && let Some(category) = &category
+        if let Some(category) = &category
+            && (matches!(reference, Reference::Id(_))
+                || ctx.render_ahead_cache().is_some())
         {
-            ctx.cache_category_by_id(site_id, id, category);
+            ctx.cache_category_by_id(site_id, category.category_id, category);
         }
 
         Ok(category)

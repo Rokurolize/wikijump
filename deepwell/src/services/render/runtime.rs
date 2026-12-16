@@ -209,6 +209,16 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                 );
                 continue;
             }
+            if let Some(source) = self.ctx.render_ahead_cache().and_then(|batch| {
+                batch.include_source(
+                    current_site_id,
+                    page.page_id,
+                    page.latest_revision_id,
+                )
+            }) {
+                cache.insert_source(current_site_id, page_slug, Some(source));
+                continue;
+            }
             viewable.push((page_slug.clone(), page.page_id));
         }
         let page_ids = viewable
@@ -477,12 +487,7 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         {
             Some(inflight.wikitext.to_string())
         } else {
-            PageRevisionService::get_wikitext_optional(
-                self.ctx,
-                current_site_id,
-                Reference::Id(page_id),
-            )
-            .await?
+            self.load_include_source(&page).await?
         };
         let Some(wikitext) = wikitext else {
             cache.imported_cross_site_sources.insert(cache_key, None);
@@ -498,6 +503,29 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
             wikitext,
             source_site_slug.to_owned(),
         )))
+    }
+
+    async fn load_include_source(&self, page: &page::Model) -> Result<Option<String>> {
+        if let Some(batch) = self.ctx.render_ahead_cache() {
+            if let Some(source) =
+                batch.include_source(page.site_id, page.page_id, page.latest_revision_id)
+            {
+                return Ok(Some(source));
+            }
+            return PageRevisionService::load_ahead_include_source(
+                self.ctx,
+                page.site_id,
+                page.page_id,
+                batch,
+            )
+            .await;
+        }
+        PageRevisionService::get_wikitext_optional(
+            self.ctx,
+            page.site_id,
+            Reference::Id(page.page_id),
+        )
+        .await
     }
 
     async fn fetch_include_source_from_site(
@@ -562,12 +590,7 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                     return Ok(Some(inflight.wikitext.to_string()));
                 }
 
-                PageRevisionService::get_wikitext_optional(
-                    self.ctx,
-                    site_id,
-                    Reference::Id(page.page_id),
-                )
-                .await
+                self.load_include_source(&page).await
             })
             .await?;
 

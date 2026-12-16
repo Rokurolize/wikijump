@@ -126,6 +126,7 @@ type NavSourceSlot = Arc<tokio::sync::Mutex<Option<Option<String>>>>;
 #[derive(Debug, Default)]
 pub(crate) struct RenderAheadCache {
     nav_sources: Mutex<HashMap<(i64, String), NavSourceSlot>>,
+    include_sources: Mutex<HashMap<(i64, i64, i64), Arc<str>>>,
     pub(crate) identities: OnceCell<Option<crate::services::render::IdentityIndex>>,
     pub(crate) listings: Mutex<HashMap<String, Arc<PageQueryResultEnvelope>>>,
     pub(crate) templates: Mutex<HashMap<(i64, String), Option<String>>>,
@@ -147,6 +148,38 @@ impl RenderAheadCache {
         Self {
             texts,
             ..Default::default()
+        }
+    }
+
+    pub(crate) fn include_source(
+        &self,
+        site: i64,
+        page: i64,
+        revision: Option<i64>,
+    ) -> Option<String> {
+        let source = self
+            .include_sources
+            .lock()
+            .ok()?
+            .get(&(site, page, revision?))?
+            .clone();
+        Some(source.to_string())
+    }
+
+    pub(crate) fn remember_include_source(
+        &self,
+        site: i64,
+        page: i64,
+        revision: i64,
+        source: &str,
+    ) {
+        if source.len() <= 64 * 1024
+            && let Ok(mut sources) = self.include_sources.lock()
+            && sources.len() < 256
+        {
+            sources
+                .entry((site, page, revision))
+                .or_insert_with(|| Arc::from(source));
         }
     }
 
@@ -519,6 +552,21 @@ impl<'txn> ServiceContext<'txn> {
             cache.sites_by_id.remove(&site_id);
             cache.site_allows_view.retain(|(_, s), _| *s != site_id);
         }
+    }
+
+    pub(crate) fn cached_render_category_by_slug(
+        &self,
+        site_id: i64,
+        slug: &str,
+    ) -> Option<PageCategoryModel> {
+        self.ahead
+            .as_ref()?
+            .categories
+            .lock()
+            .ok()?
+            .values()
+            .find(|category| category.site_id == site_id && category.slug == slug)
+            .cloned()
     }
 
     pub(crate) fn cached_category_by_id(
@@ -1098,6 +1146,28 @@ mod tests {
     use crate::types::Reference;
     use std::borrow::Cow;
     use time::OffsetDateTime;
+
+    #[test]
+    fn include_sources_are_revision_scoped_and_bounded_by_batch() {
+        let batch = RenderAheadCache::default();
+        batch.remember_include_source(1, 2, 3, "{$variable}");
+        assert_eq!(
+            batch.include_source(1, 2, Some(3)).as_deref(),
+            Some("{$variable}")
+        );
+        assert_eq!(batch.include_source(1, 2, None), None);
+        assert_eq!(batch.include_source(1, 2, Some(4)), None);
+        assert_eq!(batch.include_source(1, 3, Some(3)), None);
+        assert_eq!(batch.include_source(2, 2, Some(3)), None);
+        batch.remember_include_source(1, 2, 4, &"x".repeat(64 * 1024 + 1));
+        assert_eq!(batch.include_source(1, 2, Some(4)), None);
+        for revision in 5..305 {
+            batch.remember_include_source(1, 2, revision, "source");
+        }
+        assert_eq!(batch.include_sources.lock().unwrap().len(), 256);
+        let next = RenderAheadCache::new(batch.texts.clone());
+        assert_eq!(next.include_source(1, 2, Some(3)), None);
+    }
 
     #[tokio::test]
     async fn nav_sources_are_bounded_and_scoped_to_the_resolved_page_and_batch() {
