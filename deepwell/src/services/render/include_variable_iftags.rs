@@ -80,10 +80,11 @@ fn resolve_include_variable_iftags_with_tags(
     variables: &VariableMap<'_>,
     tags: &[std::borrow::Cow<'_, str>],
 ) {
-    if !source
-        .as_bytes()
-        .windows(b"[[ift{$".len())
-        .any(|window| window.eq_ignore_ascii_case(b"[[ift{$"))
+    if !source.contains("{$")
+        || !source
+            .as_bytes()
+            .windows(b"[[ift{$".len())
+            .any(|window| window.eq_ignore_ascii_case(b"[[ift{$"))
     {
         return;
     }

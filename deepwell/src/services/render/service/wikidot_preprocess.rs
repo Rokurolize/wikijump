@@ -178,6 +178,10 @@ impl RenderService {
     pub(in crate::services::render) fn normalize_wikidot_multiline_includes(
         wikitext: &mut String,
     ) {
+        if !wikitext.contains("[[include") {
+            return;
+        }
+
         let lines = Self::wikitext_line_ranges(wikitext);
         let mut replacements = Vec::new();
         let mut line_index = 0;
@@ -291,6 +295,10 @@ impl RenderService {
         attachment_owner: Option<(&str, &str)>,
         attachment_provenance: Option<&AttachmentProvenanceRegistry>,
     ) -> Vec<PageRef> {
+        if !WIKIDOT_IMAGE_BLOCK_INCLUDE_START_REGEX.is_match(wikitext) {
+            return Vec::new();
+        }
+
         let source = wikitext.clone();
         let literal_regions = LiteralRegionIndex::new_wikidot_syntax(&source);
         let mut replacements: Vec<(Range<usize>, String)> = Vec::new();

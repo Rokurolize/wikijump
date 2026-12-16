@@ -98,6 +98,10 @@ fn resolve_outermost_wikidot_iftags_with_mode(
     force_inactive: bool,
     mark_enclosed_bodies: bool,
 ) {
+    if !IFTAGS_TOKEN_REGEX.is_match(wikitext) {
+        return;
+    }
+
     let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
     let mut stack = Vec::<OpenGate>::new();
     let mut replacements = Vec::<Replacement>::new();
@@ -330,6 +334,10 @@ pub(super) fn preserve_all_ordinary_wikidot_iftags(
     wikitext: &mut String,
     preserved: &mut CompatTextFragments,
 ) {
+    if !IFTAGS_TOKEN_REGEX.is_match(wikitext) {
+        return;
+    }
+
     let literal_regions = LiteralRegionIndex::new_wikidot_conditional_syntax(wikitext);
     let mut replacements = Vec::<Replacement>::new();
     for captures in IFTAGS_TOKEN_REGEX.captures_iter(wikitext) {
@@ -378,6 +386,10 @@ pub(super) fn truncate_wikidot_heads_at_exhibited_gates(
     wikitext: &mut String,
     preserved: &mut CompatTextFragments,
 ) {
+    if !preserved.has_gate_tokens() {
+        return;
+    }
+
     const HEAD_OPENERS: [&str; 3] = ["[[image", "[[a", "[[span"];
     let mut output: Option<String> = None;
     let mut copied = 0usize;
@@ -449,6 +461,10 @@ pub(super) fn resolve_gate_bearing_div_heads(
     preserved: &CompatTextFragments,
     tags: &[Cow<'_, str>],
 ) {
+    if !preserved.has_gate_tokens() {
+        return;
+    }
+
     const CLOSER: &str = "[[/iftags]]";
     const OPENER_PREFIX: &str = "[[iftags ";
 
