@@ -9,6 +9,9 @@ coverage:
       default:
         target: 80%
         informational: false
+        paths:
+          - deepwell/deepwell-render/src/
+          - framerail/src/
 
 flags:
   deepwell:

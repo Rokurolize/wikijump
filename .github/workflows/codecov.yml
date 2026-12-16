@@ -19,13 +19,6 @@ on:
   pull_request:
     branches:
       - develop
-    paths:
-      - deepwell/**
-      - framerail/**
-      - locales/**
-      - rust-toolchain.toml
-      - scripts/run-framerail-coverage.mjs
-      - .github/workflows/codecov.yml
   workflow_dispatch:
 
 permissions:
@@ -71,6 +64,25 @@ jobs:
             echo "deepwell=$deepwell"
             echo "framerail=$framerail"
           } >> "$GITHUB_OUTPUT"
+
+  codecov-noop:
+    needs: detect
+    if: github.event_name == 'pull_request' && needs.detect.outputs.deepwell == 'false' && needs.detect.outputs.framerail == 'false'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create empty LCOV report for non-code PRs
+        run: printf 'TN:\n' > /tmp/empty.lcov
+      - name: Report no-op coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: ${{ env.CODECOV_TOKEN != '' }}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          files: /tmp/empty.lcov
+          disable_search: true
+          fail_ci_if_error: false
 
   framerail-coverage:
     needs: detect
