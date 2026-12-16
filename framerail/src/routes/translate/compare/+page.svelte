@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { resolve } from "$app/paths"
   import { onMount } from "svelte"
   import {
     buildComparePageHash,
+    buildSourceDiffUrl,
     buildComparePageSearch,
     buildMirrorPaneUrl,
     COMPARE_ZOOM_OPTIONS,
@@ -46,6 +48,7 @@
   let offsetDraft = offset === null ? "" : String(offset)
   let fragmentDraft = fragment ?? ""
 
+  let syncControls = data.params.syncControls
   let syncScroll = true
   let reloadTick = 0
   let splitPercent = 50
@@ -106,6 +109,7 @@
       fragment,
       layout,
       focus,
+      syncControls,
       zoom
     }
   }
@@ -280,7 +284,10 @@
   function sendDisplayToFrame(frame: HTMLIFrameElement | null) {
     if (!frame?.contentWindow) return
     try {
-      frame.contentWindow.postMessage({ type: "wj-compare-display", focus, zoom }, "*")
+      frame.contentWindow.postMessage(
+        { type: "wj-compare-display", focus, zoom, syncControls },
+        "*"
+      )
     } catch {
       // Ignore detached frames.
     }
@@ -308,12 +315,10 @@
 
   function setFocusMode(next: boolean) {
     focus = next
-    sendDisplayToFrame(sourceFrame)
-    sendDisplayToFrame(targetFrame)
-    syncBrowserUrl()
+    handleDisplayChange()
   }
 
-  function handleZoomChange() {
+  function handleDisplayChange() {
     sendDisplayToFrame(sourceFrame)
     sendDisplayToFrame(targetFrame)
     syncBrowserUrl()
@@ -371,6 +376,7 @@
       next.targetSlug !== targetSlug ||
       next.offset !== offset
     const fragmentChanged = next.fragment !== fragment
+    const controlsChanged = next.syncControls !== syncControls
     const focusChanged = next.focus !== focus
     const zoomChanged = next.zoom !== zoom
 
@@ -381,6 +387,7 @@
     offset = next.offset
     fragment = next.fragment
     layout = next.layout
+    syncControls = next.syncControls
     focus = next.focus
     zoom = next.zoom
     draftSourceSite = sourceSite
@@ -400,7 +407,7 @@
       paneUrlZoom = zoom
       return
     }
-    if (focusChanged || zoomChanged) {
+    if (focusChanged || zoomChanged || controlsChanged) {
       sendDisplayToFrame(sourceFrame)
       sendDisplayToFrame(targetFrame)
     }
@@ -665,7 +672,7 @@
       <select
         class="wj-select"
         bind:value={zoom}
-        on:change={handleZoomChange}
+        on:change={handleDisplayChange}
         aria-label="Pane zoom"
         title="Scale content inside both panes"
       >
@@ -770,6 +777,23 @@
         Sync scroll
         <span class="wj-scroll-pct">{scrollPercent}%</span>
       </label>
+
+      <label class="wj-toggle" title="Mirror tabs and collapsibles between panes">
+        <input
+          type="checkbox"
+          bind:checked={syncControls}
+          on:change={handleDisplayChange}
+        />
+        Sync controls
+      </label>
+      <a
+        class="wj-btn"
+        href={resolve(
+          buildSourceDiffUrl({ sourceSite, sourceSlug, targetSite, targetSlug })
+        )}
+      >
+        Source Diff
+      </a>
 
       <select
         class="wj-select"

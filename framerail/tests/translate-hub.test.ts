@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   compareUrl,
+  sourceDiffUrl,
   defaults,
   limit,
   normalizeSlug,
@@ -83,4 +84,13 @@ test("handles SSR, blocked storage and invalid records", () => {
   ]) {
     assert.deepEqual(readRecent({ getItem: () => raw }), [])
   }
+})
+
+test("hub source diff uses the same sites and slugs as compare", () => {
+  const diff = new URL(sourceDiffUrl(pair), "https://example.org")
+  const compare = new URL(compareUrl(pair), diff)
+  assert.equal(diff.pathname, "/translate/source-diff")
+  compare.searchParams.delete("offset")
+  assert.equal(diff.search, compare.search)
+  assert.equal(diff.hash, "")
 })
