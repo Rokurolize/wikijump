@@ -60,7 +60,7 @@ Keep checked-in config files in sync: update `deepwell/config.example.toml` and 
 
 ### Compilation
 
-This executable targets the pinned nightly Rust toolchain `nightly-2026-12-03`, as recorded in the repository's `rust-toolchain.toml`.
+This executable targets the `stable` Rust toolchain (edition `2024`, MSRV `1.95.0` per `deepwell/Cargo.toml`), as recorded in the repository's `rust-toolchain.toml`.
 
 At present the shell crate has one feature:
 * `watch` &mdash; Enables a feature to track the locale directory and configuration file, reloading the server if they are modified. This should be used in local builds only, not in production.
