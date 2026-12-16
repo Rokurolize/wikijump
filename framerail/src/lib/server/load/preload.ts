@@ -1,6 +1,6 @@
 import defaults from "$lib/defaults"
 
-import { parseAcceptLangHeader } from "$lib/locales"
+import { limitLocalePreferences, parseAcceptLangHeader } from "$lib/locales"
 
 import { preloadView } from "$lib/server/deepwell/views"
 import { loadSiteInfo } from "$lib/server/load/site-info"
@@ -17,14 +17,14 @@ export async function loadPreload(request: Request, cookies: Cookies) {
   const { siteId } = loadSiteInfo(request.headers)
   const sessionToken = cookies.get("wikijump_token")
   let locales = parseAcceptLangHeader(request)
+  const preloadLocales = limitLocalePreferences(
+    [...locales, defaults.fallbackLocale],
+    [defaults.fallbackLocale]
+  )
 
   // Request data from backend
   // Includes fallback locale in case there is no Accept-Language header
-  const response = await preloadView(
-    siteId,
-    [...locales, defaults.fallbackLocale],
-    sessionToken
-  )
+  const response = await preloadView(siteId, preloadLocales, sessionToken)
 
   if (response.user_session?.user.locales) {
     locales = [
@@ -38,6 +38,10 @@ export async function loadPreload(request: Request, cookies: Cookies) {
   }
 
   if (!locales.includes(defaults.fallbackLocale)) locales.push(defaults.fallbackLocale)
+
+  const requiredLocales = [defaults.fallbackLocale]
+  if (response?.site?.locale) requiredLocales.push(response.site.locale)
+  locales = limitLocalePreferences(locales, requiredLocales)
 
   if (response.user_session?.user) {
     response.user_session.user = sanitizeUserData(response.user_session?.user, false)
