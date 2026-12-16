@@ -146,3 +146,13 @@ error-api =
   .WRONG_PASSWORD = Nieprawidłowe hasło.
 
 error-418 = Jestem czajnikiem
+
+error-http =
+  .not-found-title = Nie znaleziono
+  .not-found-message = Żądany zasób nie został znaleziony.
+  .forbidden-title = Zabronione
+  .forbidden-message = Nie masz uprawnień do dostępu do tego zasobu.
+  .internal-title = Błąd wewnętrzny
+  .internal-message = Coś poszło nie tak podczas przetwarzania żądania.
+  .request-title = Błąd żądania
+  .request-message = Nie udało się ukończyć żądania.

@@ -143,3 +143,13 @@ error-api =
   .WRONG_PASSWORD = Sai mật khẩu.
 
 error-418 = Tôi là một ấm trà
+
+error-http =
+  .not-found-title = Không tìm thấy
+  .not-found-message = Không tìm thấy tài nguyên được yêu cầu.
+  .forbidden-title = Bị từ chối
+  .forbidden-message = Bạn không có quyền truy cập tài nguyên này.
+  .internal-title = Lỗi nội bộ
+  .internal-message = Đã xảy ra lỗi khi xử lý yêu cầu của bạn.
+  .request-title = Lỗi yêu cầu
+  .request-message = Không thể hoàn tất yêu cầu.

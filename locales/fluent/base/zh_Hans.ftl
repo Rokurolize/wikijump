@@ -159,3 +159,13 @@ error-api =
   .WRONG_PASSWORD = 密码不正确。
 
 error-418 = 我是个茶壶
+
+error-http =
+  .not-found-title = 未找到
+  .not-found-message = 未找到所请求的资源。
+  .forbidden-title = 禁止访问
+  .forbidden-message = 您没有权限访问此资源。
+  .internal-title = 内部错误
+  .internal-message = 处理您的请求时发生错误。
+  .request-title = 请求错误
+  .request-message = 无法完成该请求。

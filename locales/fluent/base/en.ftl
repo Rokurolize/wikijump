@@ -163,3 +163,13 @@ error-api =
   .WRONG_PASSWORD = The password is incorrect.
 
 error-418 = I'm a Teapot
+
+error-http =
+  .not-found-title = Not Found
+  .not-found-message = The requested resource could not be found.
+  .forbidden-title = Forbidden
+  .forbidden-message = You do not have permission to access this resource.
+  .internal-title = Internal Error
+  .internal-message = Something went wrong while handling your request.
+  .request-title = Request Error
+  .request-message = The request could not be completed.
