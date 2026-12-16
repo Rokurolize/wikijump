@@ -209,7 +209,7 @@ impl RenderService {
         if let Some(current_page_id) = current_page_identity
             && (creation_date_current_page || update_date_current_page)
         {
-            let page = PageService::get_direct(ctx, current_page_id, false)
+            let page = PageService::get_for_render(ctx, current_page_id, false)
                 .await
                 .or_raise(|| {
                     Error::new(

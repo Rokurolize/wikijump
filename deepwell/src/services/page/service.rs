@@ -3713,6 +3713,22 @@ WHERE page.site_id = $1
     }
 
     #[inline]
+    pub(crate) async fn get_for_render(
+        ctx: &ServiceContext<'_>,
+        page_id: i64,
+        allow_deleted: bool,
+    ) -> Result<PageModel> {
+        if let Some(page) = ctx
+            .render_ahead_cache()
+            .and_then(|batch| batch.inputs())
+            .and_then(|inputs| inputs.pages.get(&page_id))
+            && (allow_deleted || page.deleted_at.is_none())
+        {
+            return Ok(page.clone());
+        }
+        Self::get_direct(ctx, page_id, allow_deleted).await
+    }
+
     pub async fn get_direct(
         ctx: &ServiceContext<'_>,
         page_id: i64,

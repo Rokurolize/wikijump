@@ -125,6 +125,9 @@ type NavSourceSlot = Arc<tokio::sync::Mutex<Option<Option<String>>>>;
 
 #[derive(Debug, Default)]
 pub(crate) struct RenderAheadCache {
+    pub(crate) input_ids: Vec<i64>,
+    pub(crate) inputs:
+        OnceCell<Option<crate::services::page_revision::RenderAheadInputs>>,
     nav_sources: Mutex<HashMap<(i64, String), NavSourceSlot>>,
     include_sources: Mutex<HashMap<(i64, i64, i64), Arc<str>>>,
     pub(crate) identities: OnceCell<Option<crate::services::render::IdentityIndex>>,
@@ -149,6 +152,17 @@ impl RenderAheadCache {
             texts,
             ..Default::default()
         }
+    }
+
+    pub(crate) fn with_input_ids(mut self, ids: impl Iterator<Item = i64>) -> Self {
+        self.input_ids = ids.take(256).collect();
+        self
+    }
+
+    pub(crate) fn inputs(
+        &self,
+    ) -> Option<&crate::services::page_revision::RenderAheadInputs> {
+        self.inputs.get()?.as_ref()
     }
 
     pub(crate) fn include_source(

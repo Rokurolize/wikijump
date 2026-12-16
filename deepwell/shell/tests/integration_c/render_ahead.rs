@@ -491,3 +491,28 @@ async fn render_ahead_retries_unblocked_pages_after_batch_rollback() {
     first.cleanup().await;
     second.cleanup().await;
 }
+
+#[tokio::test]
+async fn render_ahead_batch_keeps_each_sites_source_and_revision() {
+    let first = Fixture::new("bulk-first").await;
+    let second = Fixture::new("bulk-second").await;
+    let ids = [first.page_id, second.page_id];
+    let summary = run_render_ahead(&first.state, |name| match name {
+        "DEEPWELL_RENDER_AHEAD_PAGE_IDS" => Some(format!("{},{}", ids[1], ids[0])),
+        "DEEPWELL_RENDER_AHEAD_DRY_RUN" => Some(String::from("false")),
+        _ => None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(count(&summary, "rendered"), 2, "{summary}");
+    let promotion = promote_render_ahead(&first.state, Some(&ids))
+        .await
+        .unwrap();
+    assert_eq!(promotion.promoted, 2);
+    let a = first.served().await;
+    let b = second.served().await;
+    assert!(a.body.contains(&first.marker) && !a.body.contains(&second.marker));
+    assert!(b.body.contains(&second.marker) && !b.body.contains(&first.marker));
+    first.cleanup().await;
+    second.cleanup().await;
+}

@@ -1564,9 +1564,22 @@ impl PageRevisionService {
                 trace.map(|trace| (trace, CorpusRenderScope::Rerender)),
                 CorpusRenderStage::RenderInputs,
             );
+            let inputs = ctx.render_ahead_cache().and_then(|batch| batch.inputs());
             try_join!(
-                TextService::get(ctx, &revision.wikitext_hash),
-                ScoreService::score(ctx, page_id),
+                async {
+                    match inputs
+                        .and_then(|batch| batch.sources.get(&revision.wikitext_hash))
+                    {
+                        Some(text) => Ok(text.clone()),
+                        None => TextService::get(ctx, &revision.wikitext_hash).await,
+                    }
+                },
+                async {
+                    match inputs.and_then(|batch| batch.scores.get(&page_id)) {
+                        Some(score) => Ok(*score),
+                        None => ScoreService::score(ctx, page_id).await,
+                    }
+                },
                 SettingsService::get_layout(ctx, site_id, Some(page_id)),
             )?
         };

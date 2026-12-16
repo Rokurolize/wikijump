@@ -266,7 +266,11 @@ impl RenderAheadService {
                 candidates
                     .chunks(settings.batch_size as usize)
                     .flat_map(|batch| {
-                        let cache = Arc::new(RenderAheadCache::new(Arc::clone(&texts)));
+                        let cache = Arc::new(
+                            RenderAheadCache::new(Arc::clone(&texts)).with_input_ids(
+                                batch.iter().map(|candidate| candidate.id.page_id),
+                            ),
+                        );
                         commit_groups(batch)
                             .into_iter()
                             .map(move |ids| (ids, Arc::clone(&cache)))
