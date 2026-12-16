@@ -479,4 +479,12 @@ test("Codecov restores the warmed llvm-cov CI deps cache and scopes PR coverage 
   assert.match(codecov, /^\s+target\/llvm-cov-target\/ci\/\.fingerprint\n\s+target\/llvm-cov-target\/ci\/build\n\s+target\/llvm-cov-target\/ci\/deps$/mu)
   assert.doesNotMatch(codecov, /deepwell\/target\/llvm-cov-target\/ci\//u)
   assert.match(codecov, /if \[ "\$\{\{ github\.event_name \}\}" = "pull_request" \]; then\n\s+cargo llvm-cov --manifest-path deepwell\/Cargo\.toml -p deepwell-render --lib --locked --profile ci --features ftml\/test-support --cobertura --output-path deepwell\/cobertura\.xml\n\s+else\n\s+cargo llvm-cov --manifest-path deepwell\/Cargo\.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell\/cobertura\.xml -- services::render::/mu)
+
+  const prTrigger = codecov.slice(codecov.indexOf("  pull_request:\n"), codecov.indexOf("  workflow_dispatch:"))
+  assert.doesNotMatch(prTrigger, /paths:/u)
+  const noopStart = codecov.indexOf("  codecov-noop:")
+  assert.ok(noopStart >= 0, "codecov-noop job is missing")
+  const noop = codecov.slice(noopStart, codecov.indexOf("  framerail-coverage:", noopStart))
+  assert.match(noop, /needs: detect\n    if: github\.event_name == 'pull_request' && needs\.detect\.outputs\.deepwell == 'false' && needs\.detect\.outputs\.framerail == 'false'/u)
+  assert.match(noop, /uses: codecov\/codecov-action@[0-9a-f]{40}/u)
 })
