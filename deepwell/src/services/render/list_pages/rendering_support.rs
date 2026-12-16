@@ -1300,51 +1300,6 @@ pub(in crate::services::render) async fn fetch_exact_scores_bulk(
         .collect())
 }
 
-pub(in crate::services::render) async fn fetch_exact_votes_bulk(
-    ctx: &ServiceContext<'_>,
-    page_ids: &[i64],
-) -> Result<BTreeMap<i64, i64>> {
-    #[derive(FromQueryResult, Debug)]
-    struct Row {
-        page_id: i64,
-        effective_votes: i64,
-    }
-    if page_ids.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let txn = ctx.transaction();
-    let rows = Row::find_by_statement(sea_orm::Statement::from_sql_and_values(
-        txn.get_database_backend(),
-        "SELECT \
-            p.page_id, \
-            (COALESCE(CASE \
-                WHEN snapshot.meta_json ->> 'votes_count' ~ '^[0-9]{1,19}$' \
-                    AND (length(snapshot.meta_json ->> 'votes_count') < 19 \
-                        OR snapshot.meta_json ->> 'votes_count' <= '9223372036854775807') \
-                THEN (snapshot.meta_json ->> 'votes_count')::bigint \
-                ELSE COUNT(vote.page_vote_id) FILTER (WHERE vote.from_wikidot = TRUE) \
-            END, 0) + COUNT(vote.page_vote_id) FILTER (WHERE vote.from_wikidot = FALSE))::bigint AS effective_votes \
-        FROM page p \
-        LEFT JOIN wikidot_page_snapshot snapshot ON snapshot.page_id = p.page_id \
-        LEFT JOIN page_vote vote ON vote.page_id = p.page_id AND vote.deleted_at IS NULL AND vote.disabled_at IS NULL \
-        WHERE p.page_id = ANY($1) \
-        GROUP BY p.page_id, snapshot.meta_json",
-        [sea_orm::Value::from(page_ids.to_vec())],
-    ))
-    .all(txn)
-    .await
-    .or_raise(|| {
-        Error::new(
-            "failed to load bulk ListPages scores",
-            ErrorType::PageQuery,
-        )
-    })?;
-    Ok(rows
-        .into_iter()
-        .map(|r| (r.page_id, r.effective_votes))
-        .collect())
-}
-
 pub(in crate::services::render) fn list_pages_total_match_key(
     viewer_user_id: Option<i64>,
     query: &PageQuery<'_>,

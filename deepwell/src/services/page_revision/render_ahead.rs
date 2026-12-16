@@ -21,18 +21,19 @@
 use super::service::PageRevisionService;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::{page, page_revision, text};
-use crate::services::ServiceContext;
 use crate::services::render::{CorpusRenderTrace, RenderPageOutput};
 use crate::services::score::{ScoreService, ScoreValue};
+use crate::services::{PageQueryService, ServiceContext};
 use crate::types::PageId;
 use sea_orm::{ColumnTrait, EntityTrait, FromQueryResult, QueryFilter};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug)]
 pub(crate) struct RenderAheadInputs {
     pub(crate) pages: HashMap<i64, page::Model>,
     revisions: HashMap<(i64, i64), page_revision::Model>,
+    pub(crate) votes: BTreeMap<i64, i64>,
     pub(crate) scores: HashMap<i64, ScoreValue>,
     pub(crate) sources: HashMap<Vec<u8>, String>,
 }
@@ -86,6 +87,7 @@ impl RenderAheadInputs {
             pages,
             revisions,
             scores,
+            votes: PageQueryService::effective_vote_counts(ctx, ids).await?,
             sources,
         })
     }

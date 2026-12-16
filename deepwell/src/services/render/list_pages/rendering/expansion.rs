@@ -2,8 +2,8 @@ use super::super::batch_cache::load_list_pages_site_categories;
 use super::super::rendering_support::{
     ListPagesBlockRenderArgs, ListPagesExpansionArgs, ListPagesGeneratedIncludesArgs,
     ListPagesNestedExpansionArgs, ListPagesRenderPlan, exact_votes_matches_all,
-    fetch_exact_scores_bulk, fetch_exact_votes_bulk, list_pages_canonical_query_debug,
-    list_pages_scan_target, list_pages_total_match_key, superset_score_selectors,
+    fetch_exact_scores_bulk, list_pages_canonical_query_debug, list_pages_scan_target,
+    list_pages_total_match_key, superset_score_selectors,
 };
 use super::{
     AuthorizedPageSelector, BTreeMap, BTreeSet, CategoriesSelector, CompatHtmlFragments,
@@ -41,6 +41,7 @@ use super::{
     seal_pending_list_pages_delayed_outputs, union_found_page_fields,
     unsupported_list_pages_replacement, url_offset_list_pages_content_bytes,
 };
+use crate::services::PageQueryService;
 
 fn list_pages_template_with_total_only_default_fallback(
     mut template: ListPagesTemplatePlan,
@@ -1376,7 +1377,7 @@ impl RenderService {
                 BTreeMap::new()
             };
             let exact_votes = if votes_varies {
-                fetch_exact_votes_bulk(ctx, &superset_ids).await?
+                PageQueryService::effective_vote_counts(ctx, &superset_ids).await?
             } else {
                 BTreeMap::new()
             };
@@ -1454,7 +1455,7 @@ impl RenderService {
                         BTreeMap::new()
                     };
                     let total_votes = if votes_varies {
-                        fetch_exact_votes_bulk(ctx, &total_ids).await?
+                        PageQueryService::effective_vote_counts(ctx, &total_ids).await?
                     } else {
                         BTreeMap::new()
                     };

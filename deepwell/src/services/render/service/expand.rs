@@ -820,20 +820,30 @@ impl RenderService {
                     }
                     _ => (PageRatingType::PlusMinus, false),
                 };
-            let rate_score = match (has_rate_module, current_page_id, page_preview) {
-                (true, Some(page_id), false) => ScoreService::score(ctx, page_id)
-                    .await
-                    .or_raise(make_error)?,
-                _ => page_info.score,
-            };
-            let rating_votes = match (has_rate_module, current_page_id, page_preview) {
-                (true, Some(page_id), false) => Some(
-                    PageQueryService::effective_vote_count(ctx, page_id)
-                        .await
-                        .or_raise(make_error)?,
-                ),
-                _ => None,
-            };
+            let (rate_score, rating_votes) =
+                match (has_rate_module, current_page_id, page_preview) {
+                    (true, Some(page_id), false) => {
+                        let inputs =
+                            ctx.render_ahead_cache().and_then(|batch| batch.inputs());
+                        let score =
+                            match inputs.and_then(|input| input.scores.get(&page_id)) {
+                                Some(score) => *score,
+                                None => ScoreService::score(ctx, page_id)
+                                    .await
+                                    .or_raise(make_error)?,
+                            };
+                        let votes = match inputs
+                            .and_then(|input| input.votes.get(&page_id))
+                        {
+                            Some(votes) => *votes,
+                            None => PageQueryService::effective_vote_count(ctx, page_id)
+                                .await
+                                .or_raise(make_error)?,
+                        };
+                        (score, Some(votes))
+                    }
+                    _ => (page_info.score, None),
+                };
             wikitext = Self::expand_rate_modules_with_registry(
                 wikitext,
                 page_info,

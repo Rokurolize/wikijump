@@ -868,6 +868,39 @@ impl PageQueryService {
         .or_raise(make_error)
     }
 
+    pub(crate) async fn effective_vote_counts(
+        ctx: &ServiceContext<'_>,
+        page_ids: &[i64],
+    ) -> Result<BTreeMap<i64, i64>> {
+        #[derive(FromQueryResult, Debug)]
+        struct Row {
+            page_id: i64,
+            effective_votes: i64,
+        }
+        if page_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let txn = ctx.transaction();
+        let statement = Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            format!(
+                "SELECT p.page_id, {} AS effective_votes FROM page p WHERE p.page_id = ANY($1)",
+                effective_vote_count_sql("p.page_id"),
+            ),
+            [Value::from(page_ids.to_vec())],
+        );
+        let rows = Row::find_by_statement(statement)
+            .all(txn)
+            .await
+            .or_raise(|| {
+                Error::new("failed to load bulk vote counts", ErrorType::PageQuery)
+            })?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.page_id, r.effective_votes))
+            .collect())
+    }
+
     pub async fn effective_vote_count(
         ctx: &ServiceContext<'_>,
         page_id: i64,
