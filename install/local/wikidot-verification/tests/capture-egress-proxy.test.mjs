@@ -47,7 +47,11 @@ function proxyRequest(proxyUrl, target, { method = "GET", body = "" } = {}) {
       { host: proxy.hostname, port: proxy.port, method, path: target },
       (response) => {
         response.on("error", reject);
-        response.on("aborted", () => reject(new Error("proxy response aborted")));
+        response.on("aborted", () => {
+          const error = new Error("proxy response aborted");
+          error.body = data;
+          reject(error);
+        });
         let data = "";
         response.setEncoding("utf8");
         response.on("data", (chunk) => {
@@ -225,14 +229,13 @@ test("a timed-out partial upstream response closes without crashing the proxy", 
   const proxy = await startCaptureEgressProxy({
     allowedLocalOrigins: [`http://fixture.test:${upstream.port}`],
     lookup: async () => [{address: "127.0.0.1"}],
-    requestTimeoutMs: 25,
+    requestTimeoutMs: 1_000,
   });
   try {
-    const partial = await proxyRequest(
-      proxy.url,
-      `http://fixture.test:${upstream.port}/partial`,
-    ).catch(() => ({status: 502}));
-    assert.equal(partial.status, 502);
+    await assert.rejects(
+      proxyRequest(proxy.url, `http://fixture.test:${upstream.port}/partial`),
+      { message: "proxy response aborted", body: "partial" },
+    );
     assert.deepEqual(
       await proxyRequest(proxy.url, `http://fixture.test:${upstream.port}/ok`),
       {status: 200, body: "OK"},
