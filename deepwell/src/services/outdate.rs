@@ -28,6 +28,7 @@ use crate::services::ServiceContext;
 use crate::services::{LinkService, PageService, SiteService};
 use crate::types::{ConnectionType, PageId, PageOrder, Reference, RerenderDepth};
 use crate::utils::split_category_name;
+use sea_orm::sea_query::Query;
 use sea_orm::{
     ColumnTrait, Condition, EntityTrait, FromQueryResult, JoinType, QueryFilter,
     QuerySelect, RelationTrait,
@@ -415,6 +416,68 @@ impl OutdateService {
             } else {
                 Self::outdate(ctx, id, depth).await.or_raise(make_error)?;
             }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn outdate_include_visibility(
+        ctx: &ServiceContext<'_>,
+        site_id: i64,
+        target_page_id: Option<i64>,
+    ) -> Result<()> {
+        let mut consumers = Page::find()
+            .select_only()
+            .columns([
+                page::Column::PageId,
+                page::Column::SiteId,
+                page::Column::PageCategoryId,
+            ])
+            .filter(page::Column::DeletedAt.is_null());
+        let targets = match target_page_id {
+            Some(id) => page_connection::Column::ToPageId.eq(id),
+            None => {
+                consumers = consumers.filter(page::Column::SiteId.ne(site_id));
+                page_connection::Column::ToPageId.in_subquery(
+                    Query::select()
+                        .column(page::Column::PageId)
+                        .from(Page)
+                        .and_where(page::Column::SiteId.eq(site_id))
+                        .to_owned(),
+                )
+            }
+        };
+        let includes = Query::select()
+            .column(page_connection::Column::FromPageId)
+            .from(PageConnection)
+            .and_where(targets)
+            .and_where(
+                page_connection::Column::ConnectionType.eq(ConnectionType::IncludeMessy),
+            )
+            .to_owned();
+        let ids = consumers
+            .filter(page::Column::PageId.in_subquery(includes))
+            .into_tuple::<(i64, i64, i64)>()
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(
+                    "failed to load pages affected by include visibility",
+                    ErrorType::PageOutdater,
+                )
+            })?;
+        let mut sites = std::collections::BTreeSet::new();
+        for (page_id, site_id, category_id) in ids {
+            if sites.insert(site_id) {
+                ctx.defer_public_content_cache_invalidate_site(site_id)?;
+            }
+            ctx.defer_rerender_page_immediate(
+                PageId {
+                    page_id,
+                    site_id,
+                    category_id,
+                },
+                RerenderDepth::default().plus_one(),
+            )?;
         }
         Ok(())
     }

@@ -211,6 +211,7 @@ pub use self::ifcontext::{
     wikitext_has_executable_ifcontext,
 };
 pub use self::include_mode::IncludeMode;
+pub(crate) use self::include_resolution::may_compose_pinned_includes;
 pub use self::incremental_parser::{
     IncrementalParseStats, IncrementalWikitextParser, TextEdit, partition_wikitext_chunks,
 };

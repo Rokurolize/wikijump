@@ -255,6 +255,10 @@ pub(crate) enum PostCommitAction {
 pub struct PostCommitActions(pub(crate) Vec<PostCommitAction>);
 
 impl PostCommitActions {
+    pub fn invalidates_public_content(&self, site_id: i64) -> bool {
+        self.0.iter().any(|action| matches!(action, PostCommitAction::PublicContentSite { site_id: queued } if *queued == site_id))
+    }
+
     pub(crate) fn into_vec(self) -> Vec<PostCommitAction> {
         self.0
     }
