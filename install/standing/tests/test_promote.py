@@ -512,6 +512,49 @@ class PromotionCheckoutTest(unittest.TestCase):
         self.git("push", "--quiet", "origin", "HEAD:develop", cwd=self.repository)
         return self.git("rev-parse", "HEAD", cwd=self.repository)
 
+    def assert_removed(self, checkout: Path) -> None:
+        self.assertFalse(checkout.parent.exists())
+        entries = self.git("worktree", "list", "--porcelain", cwd=self.repository)
+        self.assertNotIn(str(checkout), entries)
+
+    def test_promotion_uses_detached_source_even_when_original_advances(self) -> None:
+        target = self.git("rev-parse", "HEAD", cwd=self.repository)
+        root = Path(self.directory.name)
+        args = mock.Mock(source_root=self.repository, runtime_home=root, evidence_dir=root / "evidence")
+
+        def promote_candidate(options, checkout, home, override, identity, evidence, stages):
+            self.assertEqual(override, checkout / "install/standing/refresh.compose.yaml")
+            self.assertEqual(identity["wikijump_sha"], target)
+            self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=checkout), "HEAD")
+            self.assertNotEqual(self.commit("second"), target)
+            self.assertEqual(self.git("rev-parse", "HEAD", cwd=checkout), target)
+            self.assertEqual((checkout / "file.txt").read_text(), "first")
+            (checkout / "generated").touch()
+            return 0
+
+        with (
+            mock.patch.object(promote, "parse_args", return_value=args),
+            mock.patch.object(promote, "run_from_source_root"),
+            mock.patch.object(promote.refresh, "repository_identity", return_value={"wikijump_sha": target}) as identify,
+            mock.patch.object(promote.refresh, "read_environment", return_value={"STANDING_WIKIJUMP_SHA": "0" * 40}),
+            mock.patch.object(promote.refresh, "require_standing_applications_running"),
+            mock.patch.object(promote, "promote", side_effect=promote_candidate) as candidate,
+        ):
+            self.assertEqual(promote.main(), 0)
+        checkout = candidate.call_args.args[1]
+        identify.assert_called_once_with(checkout)
+        self.assert_removed(checkout)
+
+    def test_failure_removes_dirty_worktree_pinned_to_earlier_commit(self) -> None:
+        target = self.git("rev-parse", "HEAD", cwd=self.repository)
+        self.commit("second")
+        with self.assertRaisesRegex(RuntimeError, "build failed"):
+            with promote.pinned_source(self.repository, target) as checkout:
+                self.assertEqual(self.git("rev-parse", "HEAD", cwd=checkout), target)
+                (checkout / "file.txt").write_text("dirty")
+                raise RuntimeError("build failed")
+        self.assert_removed(checkout)
+
     def test_the_checkout_is_created_once_and_follows_origin_develop(self) -> None:
         promote.prepare_promotion_checkout(self.repository, self.checkout)
         first = self.git("rev-parse", "HEAD", cwd=self.checkout)

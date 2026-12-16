@@ -28,9 +28,12 @@ use crate::services::permission::PermissionCache;
 use crate::services::public_cache::PublicContentCache;
 use crate::services::render::{
     DEEPWELL_RENDERER_EPOCH, RenderDependencyClass,
-    classify_anonymous_render_dependencies, wikitext_requires_runtime_render,
+    classify_anonymous_render_dependencies, may_compose_pinned_includes,
+    wikitext_requires_runtime_render,
 };
+use crate::types::parse_layout;
 use crate::utils::split_category;
+use ftml::layout::Layout;
 use redis::AsyncCommands;
 use regex::Regex;
 use sea_orm::{DatabaseBackend, FromQueryResult, Statement, Value};
@@ -109,6 +112,8 @@ impl ArticlePageCache {
             page_updated_at: Option<OffsetDateTime>,
             latest_revision_id: Option<i64>,
             from_wikidot: bool,
+            page_layout: Option<String>,
+            site_layout: Option<String>,
             theme_kind: String,
             theme_builtin_id: Option<i64>,
             theme_external_url: Option<String>,
@@ -135,6 +140,8 @@ impl ArticlePageCache {
                     page.updated_at AS page_updated_at,
                     page.latest_revision_id,
                     page.from_wikidot,
+                    page.layout AS page_layout,
+                    site.layout AS site_layout,
                     page.theme_kind,
                     page.theme_builtin_id,
                     page.theme_external_url,
@@ -180,6 +187,8 @@ impl ArticlePageCache {
             page_updated_at: row_page_updated_at,
             latest_revision_id: row_latest_revision_id,
             from_wikidot,
+            page_layout,
+            site_layout,
             theme_kind,
             theme_builtin_id,
             theme_external_url,
@@ -209,7 +218,7 @@ impl ArticlePageCache {
             str!(
                 "
                 SELECT slug, theme_kind, theme_builtin_id, theme_external_url,
-                    theme_custom_css
+                    theme_custom_css, layout
                 FROM page_category
                 WHERE site_id = $1
                 AND slug IN ($2, '_default')
@@ -228,6 +237,21 @@ impl ArticlePageCache {
             })?;
         let category_fingerprint =
             category_theme_fingerprint(&theme_rows, own_category_slug);
+        let own_category_layout = theme_rows
+            .iter()
+            .find(|row| row.slug == own_category_slug)
+            .and_then(|row| row.layout.as_deref());
+        let layout = match page_layout
+            .as_deref()
+            .or(own_category_layout)
+            .or(site_layout.as_deref())
+        {
+            Some(value) => match parse_layout(value) {
+                Ok(layout) => layout,
+                Err(_) => return Ok(None),
+            },
+            None => Layout::Wikidot,
+        };
         let theme_fingerprint = page_theme_fingerprint(
             &theme_kind,
             theme_builtin_id,
@@ -259,6 +283,7 @@ impl ArticlePageCache {
         Ok(build_article_page_cache_key_if_source_eligible(
             source_contents.as_deref(),
             template_source.as_deref(),
+            layout,
             ArticlePageCacheKeyParts {
                 site_id: input.site_id,
                 page_id,
@@ -346,6 +371,7 @@ struct CategoryThemeRow {
     theme_builtin_id: Option<i64>,
     theme_external_url: Option<String>,
     theme_custom_css: Option<String>,
+    layout: Option<String>,
 }
 
 struct CategoryThemeFingerprintInput<'a> {
@@ -363,6 +389,7 @@ impl CategoryThemeRow {
             theme_builtin_id,
             theme_external_url,
             theme_custom_css,
+            layout: _,
         } = self;
 
         CategoryThemeFingerprintInput {
@@ -499,6 +526,7 @@ struct ArticlePageCacheKeyMaterial {
 fn build_article_page_cache_key_if_source_eligible(
     source_contents: Option<&str>,
     template_source: Option<&str>,
+    layout: Layout,
     parts: ArticlePageCacheKeyParts<'_>,
     page_metadata_fingerprint: Option<&[u8]>,
 ) -> Option<ArticlePageCacheKeyMaterial> {
@@ -506,6 +534,9 @@ fn build_article_page_cache_key_if_source_eligible(
     let composed_source =
         template_source.map(|template| compose_template(template, source_contents));
     let effective_source = composed_source.as_deref().unwrap_or(source_contents);
+    if may_compose_pinned_includes(effective_source, layout) {
+        return None;
+    }
     let eligibility = anonymous_article_cache_eligibility(effective_source)?;
     let classes = classify_anonymous_render_dependencies(effective_source);
     let page_metadata_fingerprint = classes
@@ -586,12 +617,14 @@ fn anonymous_article_cache_source_eligible(source: &str) -> bool {
 fn format_article_page_cache_key_if_source_eligible(
     source_contents: Option<&str>,
     template_source: Option<&str>,
+    layout: Layout,
     parts: ArticlePageCacheKeyParts<'_>,
     page_metadata_fingerprint: Option<&[u8]>,
 ) -> Option<String> {
     build_article_page_cache_key_if_source_eligible(
         source_contents,
         template_source,
+        layout,
         parts,
         page_metadata_fingerprint,
     )
@@ -674,6 +707,7 @@ mod tests {
             format_article_page_cache_key_if_source_eligible(
                 Some("Cache-safe imported article."),
                 None,
+                Layout::Wikijump,
                 ArticlePageCacheKeyParts {
                     site_id: 7,
                     page_id: 11,
@@ -703,7 +737,6 @@ mod tests {
     fn article_page_cache_key_source_gate_allows_anonymous_safe_sources() {
         for source in [
             "Plain imported page text.\n\n[[div]]Static[[/div]]",
-            "[[include component:license-box]]",
             "[[code]]\n[[module CountPages category=\"news\"]]%%total%%[[/module]]\n[[/code]]",
             "[[module CountPages]][[/module]]",
             "[[*user example]]",
@@ -713,6 +746,7 @@ mod tests {
             let key = format_article_page_cache_key_if_source_eligible(
                 Some(source),
                 None,
+                Layout::Wikidot,
                 ArticlePageCacheKeyParts {
                     site_id: 7,
                     page_id: 11,
@@ -769,6 +803,7 @@ mod tests {
             format_article_page_cache_key_if_source_eligible(
                 Some(source),
                 None,
+                Layout::Wikijump,
                 parts(),
                 metadata,
             )
@@ -825,7 +860,13 @@ mod tests {
         };
 
         assert_eq!(
-            format_article_page_cache_key_if_source_eligible(None, None, parts, None),
+            format_article_page_cache_key_if_source_eligible(
+                None,
+                None,
+                Layout::Wikijump,
+                parts,
+                None,
+            ),
             None
         );
 
@@ -864,6 +905,7 @@ mod tests {
                 format_article_page_cache_key_if_source_eligible(
                     Some(source),
                     None,
+                    Layout::Wikijump,
                     parts,
                     None,
                 ),
@@ -901,6 +943,7 @@ mod tests {
             format_article_page_cache_key_if_source_eligible(
                 Some("cache-safe page source"),
                 Some("cache-safe template\n%%content%%"),
+                Layout::Wikijump,
                 parts(),
                 None,
             )
@@ -910,6 +953,7 @@ mod tests {
             format_article_page_cache_key_if_source_eligible(
                 Some(request_dependent_list_pages),
                 None,
+                Layout::Wikijump,
                 parts(),
                 None,
             ),
@@ -919,6 +963,7 @@ mod tests {
             format_article_page_cache_key_if_source_eligible(
                 Some("cache-safe page source"),
                 Some(request_dependent_list_pages),
+                Layout::Wikijump,
                 parts(),
                 None,
             ),
@@ -928,6 +973,63 @@ mod tests {
             format_article_page_cache_key_if_source_eligible(
                 Some("RL|1"),
                 Some(split_request_dependent_template),
+                Layout::Wikijump,
+                parts(),
+                None,
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn article_page_cache_key_gate_denies_pinned_includes_only_under_wikijump_layout() {
+        let parts = || ArticlePageCacheKeyParts {
+            site_id: 7,
+            page_id: 11,
+            latest_revision_id: 13,
+            page_updated_at: 17,
+            public_content_cache_fence: "29",
+            permission_fence: "site=19,user=23",
+            template_source_hash: None,
+            compiled_body_html_hash: None,
+            compiled_body_styles_hash: None,
+            compiled_top_bar_html_hash: None,
+            compiled_side_bar_html_hash: None,
+            route_slug: "start",
+            page_extra: "",
+            locales: "en",
+            theme_fingerprint: &[0xaa],
+        };
+        for source in [
+            "[[include component:license-box@rev=0]]\nBody text.",
+            "[[include component:license-box]]",
+        ] {
+            assert_eq!(
+                format_article_page_cache_key_if_source_eligible(
+                    Some(source),
+                    None,
+                    Layout::Wikijump,
+                    parts(),
+                    None,
+                ),
+                None,
+            );
+            assert!(
+                format_article_page_cache_key_if_source_eligible(
+                    Some(source),
+                    None,
+                    Layout::Wikidot,
+                    parts(),
+                    None,
+                )
+                .is_some(),
+            );
+        }
+        assert_eq!(
+            format_article_page_cache_key_if_source_eligible(
+                Some("cache-safe page source"),
+                Some("[[include component:license-box@rev=0]]\n%%content%%"),
+                Layout::Wikijump,
                 parts(),
                 None,
             ),
@@ -1066,6 +1168,7 @@ mod tests {
                 theme_builtin_id: None,
                 theme_external_url: url.map(|v| v.to_owned()),
                 theme_custom_css: css.map(|v| v.to_owned()),
+                layout: None,
             }
         };
         let base = vec![

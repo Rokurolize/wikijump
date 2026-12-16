@@ -69,7 +69,7 @@ use crate::services::view::{
     evaluate_redirect_policy, inspect_redirect_module,
 };
 use crate::services::{
-    CategoryService, ContentRuleService, FilterService, MessageService,
+    CategoryService, ContentRuleService, FilterService, MessageService, OutdateService,
     PageEditLockService, PageHoldService, PageLockService, PageMoveHistoryService,
     PageRevisionService, ParentService, ServiceContext, SiteService, SlugRuleService,
     TextBlockService, TextService,
@@ -3039,6 +3039,13 @@ WHERE page.site_id = $1
         };
         model.update(txn).await.or_raise(make_error)?;
 
+        if page.source_restricted != source_restricted
+            || page.history_restricted != history_restricted
+        {
+            OutdateService::outdate_include_visibility(ctx, site_id, Some(page_id))
+                .await?;
+        }
+
         AuditService::log(
             ctx,
             ip_address,
@@ -3090,6 +3097,11 @@ WHERE page.site_id = $1
             ..Default::default()
         };
         model.update(ctx.transaction()).await.or_raise(make_error)?;
+
+        if page.visibility_policy != visibility_policy {
+            OutdateService::outdate_include_visibility(ctx, site_id, Some(page_id))
+                .await?;
+        }
 
         Ok(visibility_policy)
     }

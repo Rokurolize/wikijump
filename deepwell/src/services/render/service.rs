@@ -138,7 +138,8 @@ use super::include_mode::{IncludeMode, protect_messy_includes, restore_messy_inc
 use super::include_resolution::{
     PreparedIncluder, align_include_directive_ranges, collect_include_display_pages,
     collect_missing_include_replacements, expand_malformed_include_targets,
-    extract_include_section_selectors, wikidot_no_such_include_replacement,
+    extract_include_targets, may_have_pinned_includes,
+    wikidot_no_such_include_replacement,
 };
 use super::include_variable_iftags::resolve_unbound_include_variable_iftags;
 #[cfg(test)]
@@ -355,6 +356,9 @@ fn nav_collect_includes(
     if !has_include_opening_candidate(source) {
         return Some(Vec::new());
     }
+    if may_have_pinned_includes(source, settings.layout) {
+        return None;
+    }
     let mut prepared = source.to_owned();
     RenderService::normalize_wikidot_multiline_includes(&mut prepared);
     if settings.layout.legacy() {
@@ -417,6 +421,7 @@ async fn nav_wikitext_and_includes_are_page_independent(
                     site_id,
                     site_slug,
                     include.page_ref(),
+                    None,
                     imported_source_site.as_deref(),
                     &mut include_source_cache,
                 )
@@ -1005,7 +1010,7 @@ impl RenderService {
         viewer_user_id: Option<i64>,
         url: UrlArguments<'_>,
         parent_render_cost_budget: Option<SharedRenderCostBudget>,
-    ) -> Result<String> {
+    ) -> Result<(String, super::compiled_styles::CompiledStyles)> {
         let mut max_include_expansions = public_include_expansion_limit(ctx.config());
         let mut trusted_corpus_render = false;
         let corpus_limit = corpus_include_expansion_limit(ctx.config());
@@ -1036,7 +1041,13 @@ impl RenderService {
             )
         };
 
-        let RenderInnerOutput { html_output, .. } = Self::render_inner(
+        let RenderInnerOutput {
+            html_output,
+            theme_previewer_blank,
+            theme_previewer_url,
+            stylesheet_links,
+            ..
+        } = Self::render_inner(
             ctx,
             wikitext,
             page_info,
@@ -1061,7 +1072,16 @@ impl RenderService {
         .await
         .or_raise(make_error)?;
 
-        Ok(html_output.body)
+        Ok((
+            html_output.body,
+            super::compiled_styles::CompiledStyles {
+                styles: html_output.styles,
+                theme_previewer_blank,
+                theme_previewer_url,
+                stylesheet_links,
+                nav_style_count: 0,
+            },
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1386,12 +1406,14 @@ impl RenderService {
         let body_styles = std::mem::take(&mut html_output.styles);
         html_output.styles = top_bar_styles;
         html_output.styles.extend(side_bar_styles);
+        let nav_style_count = html_output.styles.len();
         html_output.styles.extend(body_styles);
         let styles_json = super::compiled_styles::encode_with_links(
             &html_output.styles,
             theme_previewer_blank,
             theme_previewer_url.as_deref(),
             &stylesheet_links,
+            nav_style_count,
         )
         .or_raise(make_error)?;
         let compiled_body_styles_hash = Self::persist_or_hash_compiled_text(

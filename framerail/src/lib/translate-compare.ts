@@ -9,6 +9,7 @@ export interface ParallelCompareParams {
   offset: number | null
   fragment: string | null
   layout: "side-by-side" | "stacked" | "source-only" | "target-only"
+  syncControls: boolean
   focus: boolean
   zoom: CompareZoom
 }
@@ -123,6 +124,7 @@ export function parseParallelCompareParams(
     offset: sanitizeOffset(searchParams.get("offset")),
     fragment: sanitizeFragment(hash),
     layout,
+    syncControls: searchParams.get("sync_controls") === "1",
     focus: sanitizeFocus(searchParams.get("focus")),
     zoom: sanitizeZoom(searchParams.get("zoom"))
   }
@@ -178,12 +180,27 @@ export function buildMirrorPaneUrl(
   return url.toString()
 }
 
-export function buildComparePageSearch(params: ParallelCompareParams): string {
+type PagePair = Pick<
+  ParallelCompareParams,
+  "sourceSite" | "sourceSlug" | "targetSite" | "targetSlug"
+>
+
+function pagePairQuery(params: PagePair) {
   const query = new URLSearchParams()
   query.set("source_site", params.sourceSite)
   query.set("source_slug", params.sourceSlug)
   query.set("target_site", params.targetSite)
   query.set("target_slug", params.targetSlug)
+  return query
+}
+
+export function buildSourceDiffUrl(params: PagePair) {
+  return `/translate/source-diff?${pagePairQuery(params)}`
+}
+
+export function buildComparePageSearch(params: ParallelCompareParams): string {
+  const query = pagePairQuery(params)
+  if (params.syncControls) query.set("sync_controls", "1")
   if (params.offset !== null) {
     query.set("offset", String(params.offset))
   }
@@ -277,4 +294,53 @@ export function resolveCompareNavigationHref(
     offset: linkPath.offset,
     fragment: sanitizeFragment(link.hash)
   }
+}
+
+export function swapComparePanes(params: ParallelCompareParams): ParallelCompareParams {
+  return {
+    ...params,
+    sourceSite: params.targetSite,
+    sourceSlug: params.targetSlug,
+    targetSite: params.sourceSite,
+    targetSlug: params.sourceSlug
+  }
+}
+
+export function stepCompareOffset(offset: number | null, delta: -1 | 1): number | null {
+  if (offset === 0 && delta === -1) return null
+  return Math.max(0, Math.min(99, (offset ?? 0) + delta))
+}
+
+export function compareShortcut(
+  event: Pick<
+    KeyboardEvent,
+    | "key"
+    | "altKey"
+    | "ctrlKey"
+    | "shiftKey"
+    | "metaKey"
+    | "isComposing"
+    | "defaultPrevented"
+    | "repeat"
+  >,
+  target: { tagName: string; isContentEditable?: boolean } | null
+) {
+  if (
+    !event.altKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.metaKey ||
+    event.isComposing ||
+    event.defaultPrevented ||
+    target?.isContentEditable ||
+    /^(input|textarea|select)$/iu.test(target?.tagName ?? "")
+  ) {
+    return null
+  }
+  const key = event.key.toLowerCase()
+  if (key === "[" || key === "]") return key
+  if (!event.repeat && (key === "s" || key === "f" || key === "x" || key === "r")) {
+    return key
+  }
+  return null
 }

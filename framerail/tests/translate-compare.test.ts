@@ -4,6 +4,10 @@ import vm from "node:vm"
 
 import {
   buildComparePageHash,
+  buildSourceDiffUrl,
+  compareShortcut,
+  stepCompareOffset,
+  swapComparePanes,
   buildComparePageSearch,
   buildComparePageUrl,
   buildMirrorPaneUrl,
@@ -30,6 +34,7 @@ test("parses default parallel compare query params", () => {
     offset: null,
     fragment: null,
     layout: "side-by-side",
+    syncControls: false,
     focus: true,
     zoom: 100
   })
@@ -107,6 +112,7 @@ test("builds mirror pane URLs with optional offset and comparePane flag", () => 
       offset: 1,
       fragment: null,
       layout: "side-by-side",
+      syncControls: false,
       focus: false,
       zoom: 85
     }),
@@ -537,4 +543,90 @@ test("relaxes framing headers only on local loopback compare routes and panes", 
   )
   assert.equal(prodPaneResp.headers.get("x-frame-options"), "DENY")
   assert.equal(prodPaneResp.headers.get("cross-origin-resource-policy"), null)
+})
+
+test("swapping preserves compare settings and round trips legacy slug URLs", () => {
+  const params = parseParallelCompareParams(
+    new URLSearchParams(
+      "slug=scp-8980&target_site=scp-jp&target_slug=other&offset=9&layout=stacked&zoom=85&focus=0"
+    ),
+    "#section"
+  )
+  const swapped = swapComparePanes(Object.freeze(params))
+  assert.deepEqual(swapped, {
+    ...params,
+    sourceSite: "scp-jp",
+    sourceSlug: "other",
+    targetSite: "scp-wiki",
+    targetSlug: "scp-8980"
+  })
+  const url = new URL(buildComparePageUrl(swapped), "https://example.org")
+  assert.deepEqual(
+    swapComparePanes(parseParallelCompareParams(url.searchParams, url.hash)),
+    params
+  )
+})
+
+test("offset steps preserve the base page and two-digit limit", () => {
+  assert.equal(stepCompareOffset(null, -1), 0)
+  assert.equal(stepCompareOffset(null, 1), 1)
+  assert.equal(stepCompareOffset(0, -1), null)
+  assert.equal(stepCompareOffset(12, -1), 11)
+  assert.equal(stepCompareOffset(98, 1), 99)
+  assert.equal(stepCompareOffset(99, 1), 99)
+})
+
+test("compare shortcuts accept only unmodified Alt combinations outside editors", () => {
+  const event = {
+    key: "X",
+    altKey: true,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    isComposing: false,
+    defaultPrevented: false,
+    repeat: false
+  }
+  for (const key of ["s", "f", "x", "r", "[", "]"]) {
+    assert.equal(compareShortcut({ ...event, key }, null), key)
+  }
+  assert.equal(compareShortcut(event, { tagName: "BUTTON" }), "x")
+  for (const tagName of ["INPUT", "textarea", "SELECT"]) {
+    assert.equal(compareShortcut(event, { tagName }), null)
+  }
+  assert.equal(compareShortcut(event, { tagName: "SPAN", isContentEditable: true }), null)
+  for (const flag of [
+    "ctrlKey",
+    "metaKey",
+    "shiftKey",
+    "isComposing",
+    "defaultPrevented",
+    "repeat"
+  ]) {
+    assert.equal(compareShortcut({ ...event, [flag]: true }, null), null)
+  }
+  assert.equal(compareShortcut({ ...event, altKey: false }, null), null)
+  assert.equal(compareShortcut({ ...event, key: "a" }, null), null)
+  assert.equal(compareShortcut({ ...event, key: "]", repeat: true }, null), "]")
+})
+
+test("control mirroring is opt-in and survives a pane swap", () => {
+  const params = parseParallelCompareParams(new URLSearchParams("sync_controls=1"))
+  assert.equal(params.syncControls, true)
+  const query = new URLSearchParams(buildComparePageSearch(swapComparePanes(params)))
+  assert.equal(query.get("sync_controls"), "1")
+  query.set("sync_controls", "0")
+  assert.equal(parseParallelCompareParams(query).syncControls, false)
+})
+
+test("source diff follows distinct swapped pages without display state", () => {
+  const params = parseParallelCompareParams(
+    new URLSearchParams(
+      "source_site=scp-wiki&target_site=scp-jp&source_slug=theme:a&target_slug=theme:b&sync_controls=1"
+    )
+  )
+  assert.equal(
+    buildSourceDiffUrl(swapComparePanes(params)),
+    "/translate/source-diff?source_site=scp-jp&source_slug=theme%3Ab&target_site=scp-wiki&target_slug=theme%3Aa"
+  )
 })

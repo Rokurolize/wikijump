@@ -1022,6 +1022,10 @@ impl SiteService {
                 .or_raise(make_error)?;
         }
 
+        if site.block_cross_site_includes != new_site.block_cross_site_includes {
+            OutdateService::outdate_include_visibility(ctx, site.site_id, None).await?;
+        }
+
         OutdateService::outdate_changed_site_navigation(
             ctx,
             site.site_id,

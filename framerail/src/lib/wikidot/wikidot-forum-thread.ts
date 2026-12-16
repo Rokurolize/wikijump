@@ -10,6 +10,18 @@ const POST_SOURCE = /showPostSource\(event,'([1-9][0-9]*)'\)$/u
 const UPDATE_LIST =
   /^WIKIDOT\.modules\.ForumViewThreadPostsModule\.listeners\.updateList\(([1-9][0-9]*)\)$/u
 
+function* otherPages(posts: Element) {
+  const pager = posts.querySelector(":scope > .pager > .pager-no")
+  const range = /^page ([1-9][0-9]*) of ([1-9][0-9]*)$/u.exec(pager?.textContent ?? "")
+  if (!range) return
+  const current = Number(range[1])
+  const last = Number(range[2])
+  if (!Number.isSafeInteger(last) || current > last) return
+  for (let page = 1; page <= last; page++) {
+    if (page !== current) yield String(page)
+  }
+}
+
 export type ForumThreadParameters = {
   threadId: number | null | undefined
   copiedMessage?: string
@@ -23,8 +35,8 @@ export const wikidotForumThread = (
   let copiedMessage = parameters.copiedMessage ?? ""
 
   const showPosts = () => {
-    const posts = root.querySelector("#thread-container-posts")
-    if (posts instanceof HTMLElement) posts.style.display = "block"
+    const posts = root.querySelector<HTMLElement>("#thread-container-posts")
+    if (posts) posts.style.display = "block"
   }
 
   const revealPermalinkFallback = (options: HTMLElement, url: string) => {
@@ -135,38 +147,59 @@ export const wikidotForumThread = (
     }
   }
 
-  const updateList = (pageNo: string) => {
+  const view = root.ownerDocument.defaultView
+  let pending: AbortController | undefined
+
+  const navigate = async (pageNo?: string) => {
+    pending?.abort()
     const posts = root.querySelector("#thread-container-posts")
-    const normalizedThreadId = String(threadId)
-    if (
-      !posts ||
-      !/^[1-9][0-9]*$/u.test(normalizedThreadId) ||
-      !Number.isSafeInteger(Number(normalizedThreadId))
-    ) {
+    if (!view || !posts || !threadId || !Number.isSafeInteger(threadId) || threadId < 1) {
       return
     }
-    const window = root.ownerDocument.defaultView
-    if (!window) return
-    const form = new URLSearchParams({
-      moduleName: THREAD_POSTS_MODULE,
-      t: normalizedThreadId,
-      pageNo
-    })
-    void window
-      .fetch("/ajax-module-connector.php", {
+
+    const hash = view.location.hash
+    if (!pageNo) {
+      if (!/^#post-[1-9][0-9]*$/u.test(hash)) return
+      const post = posts.querySelector(hash)
+      if (post) {
+        post.scrollIntoView()
+        return
+      }
+    }
+
+    pending = new AbortController()
+    const { signal } = pending
+    for (const page of pageNo ? [pageNo] : otherPages(posts)) {
+      const form = new URLSearchParams({
+        moduleName: THREAD_POSTS_MODULE,
+        t: String(threadId),
+        pageNo: page
+      })
+      const response = await view.fetch("/ajax-module-connector.php", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: form.toString()
+        body: form.toString(),
+        signal
       })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((response) => {
-        if (response?.status === "ok" && typeof response.body === "string") {
-          posts.innerHTML = response.body
-          root.querySelector("#thread-container")?.scrollIntoView()
-        }
-      })
-      .catch(() => {})
+      const payload = response.ok ? await response.json() : null
+      if (signal.aborted || (!pageNo && view.location.hash !== hash)) return
+      if (payload?.status !== "ok" || typeof payload.body !== "string") return
+
+      const template = root.ownerDocument.createElement("template")
+      template.innerHTML = payload.body
+      const target = pageNo
+        ? root.querySelector("#thread-container")
+        : template.content.querySelector(hash)
+      if (!pageNo && !target) continue
+      posts.replaceChildren(template.content)
+      target?.scrollIntoView()
+      return
+    }
+  }
+
+  const resolveHash = () => {
+    void navigate().catch(() => {})
   }
 
   const handleClick = (event: Event) => {
@@ -212,7 +245,7 @@ export const wikidotForumThread = (
       return
     } else if ((match = UPDATE_LIST.exec(onclick))) {
       const pageNo = match[1]
-      action = () => updateList(pageNo)
+      action = () => void navigate(pageNo).catch(() => {})
     }
     if (!action) return
 
@@ -223,14 +256,20 @@ export const wikidotForumThread = (
   }
 
   showPosts()
+  resolveHash()
+  view?.addEventListener("hashchange", resolveHash)
   root.addEventListener("click", handleClick, true)
   return {
     update(nextParameters: ForumThreadParameters) {
+      const changed = threadId !== nextParameters.threadId
       threadId = nextParameters.threadId
       copiedMessage = nextParameters.copiedMessage ?? ""
       showPosts()
+      if (changed) resolveHash()
     },
     destroy() {
+      pending?.abort()
+      view?.removeEventListener("hashchange", resolveHash)
       root.removeEventListener("click", handleClick, true)
     }
   }

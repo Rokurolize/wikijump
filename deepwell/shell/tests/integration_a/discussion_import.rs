@@ -1,6 +1,7 @@
 use crate::common;
 use crate::common::TestRunner;
 use deepwell::constants::ADMIN_USER_ID;
+use deepwell::error::prelude::ErrorType;
 use deepwell::models::{forum_post, forum_post_revision, page, user, wikidot_user};
 use deepwell::services::{RequestContext, TextService};
 use sea_orm::{
@@ -48,6 +49,60 @@ async fn fixture(runner: &mut TestRunner) -> JsonValue {
         "posts":[{"id":first+3,"parent_id":null,"user_id":first,"created_at":"2026-01-01T00:00:00Z","edit":null,"title":"Root","wikitext":format!("Thanks [[user old-{tag}]]"),"referenced_user_ids":[first],"observed_users":[{"id":first,"name":"Old User","slug":format!("old-{tag}"),"avatar_url":null}]},
             {"id":first+4,"parent_id":first+3,"user_id":first,"created_at":"2026-01-02T00:00:00Z","edit":{"user_id":first,"created_at":"2026-01-03T00:00:00Z"},"title":"Reply","wikitext":"Original reply","referenced_user_ids":[]}]
     }})
+}
+
+#[tokio::test]
+async fn discussion_import_checks_profile_and_observed_slug_owners_before_writes() {
+    let mut runner = TestRunner::setup().await;
+    let matching = fixture(&mut runner).await;
+    let owner = matching["source"]["actors"][0]["id"].as_i64().unwrap();
+    let slug = matching["source"]["actors"][0]["slug"].as_str().unwrap();
+    let mut incoming = fixture(&mut runner).await;
+    let actor = incoming["source"]["actors"][0]["id"].as_i64().unwrap();
+    let db = runner.context().transaction();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "WITH imported AS (INSERT INTO known_user(user_id) VALUES ($1) RETURNING user_id)
+         INSERT INTO wikidot_user(user_id, created_at, fetched_at, is_deleted, name, slug, karma, is_pro)
+         SELECT user_id, '2025-01-01', '2025-01-02', false, 'Observed User', $2, 0, false FROM imported",
+        [Value::from(owner), Value::from(slug)],
+    )).await.unwrap();
+
+    let original_slug = incoming["source"]["actors"][0]["slug"].take();
+    incoming["source"]["actors"][0]["slug"] = json!(slug);
+    let error = run_endpoint_err!(runner, import_wikidot_discussion, incoming.clone());
+    assert_eq!(
+        extract_error!(error, ErrorType::DatabaseImport)
+            .unwrap()
+            .message,
+        "source actor slug already belongs to a different Wikidot user ID"
+    );
+    assert!(
+        deepwell::models::known_user::Entity::find_by_id(actor)
+            .one(db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let imported = run_endpoint!(runner, import_wikidot_discussion, matching);
+    assert!(imported.actors_missing_profiles.is_empty());
+    incoming["source"]["category"]["group_sort_index"] = json!(1);
+    incoming["source"]["actors"][0]["slug"] = original_slug.clone();
+    let fresh = run_endpoint!(runner, import_wikidot_discussion, incoming);
+    assert_eq!(fresh.actors_missing_profiles.len(), 1);
+    assert_eq!(fresh.actors_missing_profiles[0].user_id, actor);
+
+    let mut other = fixture(&mut runner).await;
+    other["source"]["actors"][0]["slug"] = original_slug;
+    let error = run_endpoint_err!(runner, import_wikidot_discussion, other);
+    assert_eq!(
+        extract_error!(error, ErrorType::DatabaseImport)
+            .unwrap()
+            .message,
+        "source actor slug already belongs to a different Wikidot user ID"
+    );
+    runner.teardown().await;
 }
 
 #[tokio::test]

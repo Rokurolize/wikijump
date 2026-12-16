@@ -27,7 +27,7 @@ use super::{
     WIKIDOT_INCLUDE_OPEN_REGEX, WIKIDOT_UNEXPANDED_INCLUDE_SENTINEL, WikitextSettings,
     align_include_directive_ranges, collect_include_display_pages,
     collect_missing_include_replacements, enclosed_iftags_ranges,
-    expand_malformed_include_targets, extract_include_section_selectors, ftml, k12_hash,
+    expand_malformed_include_targets, extract_include_targets, ftml, k12_hash,
     prepare_include_source_variables_and_comment_branches,
     protect_forwarded_attachment_variables, protect_include_variables,
     protect_messy_includes, qualify_included_relative_image_attachments,
@@ -205,19 +205,42 @@ impl RenderService {
                 });
             }
 
-            let (mut wikitext, include_section_selectors) =
-                extract_include_section_selectors(wikitext);
+            let settings = expansion_context.settings;
+            let language = expansion_context.page_info.language.as_ref();
+            let collect = |text: &str| -> Result<_> {
+                let mut includes = Vec::new();
+                ftml::include(
+                    text,
+                    settings,
+                    CollectingIncluder {
+                        includes: &mut includes,
+                        language,
+                    },
+                    include_error,
+                )?;
+                Ok(includes)
+            };
+            let mut targets = Vec::new();
+            let includes = if let Some((rewritten, selectors)) =
+                extract_include_targets(&wikitext, settings)
+            {
+                let parsed = collect(&rewritten)?;
+                if selectors.iter().any(|target| target.revision.is_some())
+                    && !selectors
+                        .iter()
+                        .map(|target| &target.page)
+                        .eq(parsed.iter().map(IncludeRef::page_ref))
+                {
+                    collect(&wikitext)?
+                } else {
+                    wikitext = rewritten;
+                    targets = selectors;
+                    parsed
+                }
+            } else {
+                collect(&wikitext)?
+            };
             let mut include_display_pages = collect_include_display_pages(&wikitext);
-            let mut includes = Vec::new();
-            ftml::include(
-                &wikitext,
-                expansion_context.settings,
-                CollectingIncluder {
-                    includes: &mut includes,
-                    language: expansion_context.page_info.language.as_ref(),
-                },
-                include_error,
-            )?;
 
             if includes.is_empty() {
                 let mut wikitext = wikitext;
@@ -266,6 +289,7 @@ impl RenderService {
                 .prefetch_include_sources(
                     expansion_context.current_site_id,
                     &includes,
+                    &targets,
                     expansion_context.imported_source_site.as_deref(),
                     include_source_cache,
                 )
@@ -337,23 +361,36 @@ impl RenderService {
                     arguments,
                 );
 
+                let target = targets.get(index);
+                let revision = target.and_then(|target| target.revision);
                 let source = RenderRuntime::new(ctx)
                     .fetch_include_source(
                         expansion_context.current_site_id,
                         &expansion_context.current_site_slug,
                         include.page_ref(),
+                        revision,
                         expansion_context.imported_source_site.as_deref(),
                         include_source_cache,
                     )
                     .await?;
 
                 let Some(mut source) = source else {
-                    fetched_pages.push(None);
+                    fetched_pages.push(revision.map(|number| {
+                        let message = if crate::utils::locale_is_japanese(language) {
+                            format!(
+                                "インクルード先のリビジョン {number} は利用できません。"
+                            )
+                        } else {
+                            format!("Included revision {number} is unavailable.")
+                        };
+                        format!("[[div class=\"error-block\"]]\n{message}\n[[/div]]")
+                    }));
                     nested_included_pages.push(Vec::new());
                     nested_include_counts.push(0);
                     continue;
                 };
-                if let Some(Some(selector)) = include_section_selectors.get(index) {
+                if let Some(selector) = target.and_then(|target| target.section.as_ref())
+                {
                     source.wikitext = super::super::list_pages::content_sections::wikidot_content_section_by_selector(
                         &source.wikitext,
                         Some(selector),
