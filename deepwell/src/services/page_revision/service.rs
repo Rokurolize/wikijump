@@ -1524,12 +1524,26 @@ impl PageRevisionService {
         id: PageId,
         revision: &PageRevisionModel,
     ) -> Result<RenderFreshnessGuard> {
-        let latest = Self::get_latest(ctx, id.site_id, id.page_id).await?;
-        if latest.revision_id != revision.revision_id {
+        let latest_id = PageRevision::find()
+            .select_only()
+            .column(page_revision::Column::RevisionId)
+            .filter(page_revision::Column::SiteId.eq(id.site_id))
+            .filter(page_revision::Column::PageId.eq(id.page_id))
+            .order_by_desc(page_revision::Column::RevisionNumber)
+            .into_tuple::<i64>()
+            .one(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new(format!("failed to get latest revision of page ID {} on site ID {}", id.page_id, id.site_id), ErrorType::PageRevision)
+            })?
+            .ok_or_else(|| {
+                Error::new(format!("failed to get latest revision of page ID {} on site ID {}, page does not exist",id.page_id,id.site_id), ErrorType::PageRevisionNotFound)
+            })?;
+        if latest_id != revision.revision_id {
             bail!(Error::new(
                 format!(
                     "revision {} of page ID {} was superseded by revision {} during render; discarding the stale render",
-                    revision.revision_id, id.page_id, latest.revision_id,
+                    revision.revision_id, id.page_id, latest_id,
                 ),
                 ErrorType::PageRevision,
             ));
