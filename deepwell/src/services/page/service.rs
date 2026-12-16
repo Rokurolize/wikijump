@@ -3802,6 +3802,9 @@ WHERE page.site_id = $1
         site_id: i64,
         references: &[Reference<'_>],
     ) -> Result<Vec<PageModel>> {
+        if references.is_empty() {
+            return Ok(Vec::new());
+        }
         info!(
             "Getting {} pages from references in site ID {}",
             references.len(),

@@ -24,13 +24,13 @@ use crate::models::page::{self, Entity as Page};
 use crate::models::page_revision::{self, Entity as PageRevision};
 use crate::models::site::{self, Entity as Site};
 use crate::services::ServiceContext;
-use crate::services::render::AuthorizedPageSelector;
+use crate::services::render::{ViewablePageRef, view_decisions_for_scanned_pages};
 use crate::types::{AliasType, ConnectionType};
 use crate::utils::trim_default;
 use ftml::data::PageRef;
 use ftml::render::PageExistenceResolver;
 use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const CROSS_SITE_MISSING_PREFIX: &str = "\u{1f}wikijump-cross-site\u{1f}";
 
@@ -230,8 +230,27 @@ pub(super) async fn resolve_page_existence(
         }
     }
     let pages = resolve_pages(ctx, page_slugs_by_site).await?;
-    let mut authorized_selector = AuthorizedPageSelector::new(ctx, viewer_user_id);
-    let pages = authorized_selector.filter_models(pages).await?;
+    let refs = pages
+        .iter()
+        .map(|page| ViewablePageRef {
+            page_id: page.page_id,
+            site_id: page.site_id,
+            page_category_id: Some(page.page_category_id),
+            slug: Some(page.slug.clone()),
+        })
+        .collect::<Vec<_>>();
+    let decisions = view_decisions_for_scanned_pages(
+        ctx,
+        viewer_user_id,
+        &refs,
+        &mut BTreeMap::new(),
+    )
+    .await?;
+    let pages = pages
+        .into_iter()
+        .zip(decisions)
+        .filter_map(|(page, allowed)| allowed.then_some(page))
+        .collect::<Vec<_>>();
     let titles = resolve_latest_titles(ctx, &pages).await?;
     let pages = pages
         .into_iter()
@@ -248,30 +267,62 @@ pub(super) async fn resolve_page_existence(
     ))
 }
 
+#[derive(sea_orm::FromQueryResult)]
+struct LinkedPage {
+    page_id: i64,
+    site_id: i64,
+    page_category_id: i64,
+    slug: String,
+    latest_revision_id: Option<i64>,
+}
+
 async fn resolve_latest_titles(
     ctx: &ServiceContext<'_>,
-    pages: &[page::Model],
+    pages: &[LinkedPage],
 ) -> Result<HashMap<(i64, String), String>> {
-    let revision_ids = pages
+    let mut revision_ids = pages
         .iter()
         .filter_map(|page| page.latest_revision_id)
         .collect::<Vec<_>>();
-    if revision_ids.is_empty() {
-        return Ok(HashMap::new());
+    let mut titles = HashMap::with_capacity(revision_ids.len());
+    if let Some(batch) = ctx.render_ahead_cache()
+        && let Ok(cache) = batch.linked_titles.lock()
+    {
+        revision_ids.retain(|id| {
+            if let Some(title) = cache.get(id) {
+                titles.insert(*id, title.clone());
+                false
+            } else {
+                true
+            }
+        });
     }
-    let titles = PageRevision::find()
-        .select_only()
-        .column(page_revision::Column::RevisionId)
-        .column(page_revision::Column::Title)
-        .filter(page_revision::Column::RevisionId.is_in(revision_ids))
-        .into_tuple::<(i64, String)>()
-        .all(ctx.transaction())
-        .await
-        .or_raise(|| {
-            Error::new("failed to load linked page titles", ErrorType::PageRevision)
-        })?
-        .into_iter()
-        .collect::<HashMap<_, _>>();
+    if !revision_ids.is_empty() {
+        let fresh = PageRevision::find()
+            .select_only()
+            .column(page_revision::Column::RevisionId)
+            .column(page_revision::Column::Title)
+            .filter(page_revision::Column::RevisionId.is_in(revision_ids))
+            .into_tuple::<(i64, String)>()
+            .all(ctx.transaction())
+            .await
+            .or_raise(|| {
+                Error::new("failed to load linked page titles", ErrorType::PageRevision)
+            })?;
+        if let Some(batch) = ctx.render_ahead_cache()
+            && let Ok(mut cache) = batch.linked_titles.lock()
+        {
+            let capacity = 8192usize.saturating_sub(cache.len());
+            cache.extend(
+                fresh
+                    .iter()
+                    .filter(|(_, title)| title.len() <= 1024)
+                    .take(capacity)
+                    .cloned(),
+            );
+        }
+        titles.extend(fresh);
+    }
     Ok(pages
         .iter()
         .filter_map(|page| {
@@ -413,7 +464,7 @@ async fn resolve_explicit_sites(
 async fn resolve_pages(
     ctx: &ServiceContext<'_>,
     page_slugs_by_site: HashMap<i64, HashSet<String>>,
-) -> Result<Vec<page::Model>> {
+) -> Result<Vec<LinkedPage>> {
     if page_slugs_by_site.is_empty() {
         return Ok(Vec::new());
     }
@@ -429,8 +480,17 @@ async fn resolve_pages(
         },
     );
     let pages = Page::find()
+        .select_only()
+        .columns([
+            page::Column::PageId,
+            page::Column::SiteId,
+            page::Column::PageCategoryId,
+            page::Column::Slug,
+            page::Column::LatestRevisionId,
+        ])
         .filter(condition)
         .filter(page::Column::DeletedAt.is_null())
+        .into_model::<LinkedPage>()
         .all(ctx.transaction())
         .await
         .or_raise(|| Error::new("failed to batch-resolve pages", ErrorType::PageLink))?;
