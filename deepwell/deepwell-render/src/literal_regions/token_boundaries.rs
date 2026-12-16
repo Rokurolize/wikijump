@@ -77,6 +77,42 @@ impl TextTokenIndex {
     }
 
     fn scan(source: &str) -> Self {
+        let separator = source.find('@');
+        record_email_bytes_examined(separator.map_or(source.len(), |at| at + 1));
+        if separator.is_some() {
+            return Self::scan_urls_and_emails(source);
+        }
+        let mut ranges = Vec::new();
+        let mut consumed = 0;
+        for (colon, _) in source.match_indices(':') {
+            if colon < consumed {
+                continue;
+            }
+            let before = &source[..colon];
+            let Some(scheme) = ["http", "https", "ftp", "mailto"]
+                .into_iter()
+                .find(|scheme| before.ends_with(scheme))
+            else {
+                continue;
+            };
+            let start = colon - scheme.len();
+            if start < consumed
+                || (start > consumed
+                    && source.as_bytes()[start - 1].is_ascii_alphanumeric())
+            {
+                continue;
+            }
+            if let Some(end) = scan_url(source, start) {
+                ranges.push(start..end);
+                consumed = end;
+            }
+        }
+        Self {
+            ranges: ranges.into(),
+        }
+    }
+
+    fn scan_urls_and_emails(source: &str) -> Self {
         let bytes = source.as_bytes();
         let mut ranges = Vec::new();
         let mut scan = TextTokenScanCursor::new();
@@ -1039,6 +1075,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn url_only_scan_matches_full_tokenization_at_identifier_and_url_boundaries() {
+        for prefix in [
+            "",
+            "a",
+            "2",
+            "_",
+            "漢",
+            "http://one/",
+            ":https://foo[",
+            "mailto:",
+            "http://://",
+        ] {
+            for url in [
+                "http://a",
+                "https://b",
+                "ftp://c",
+                "mailto:d",
+                "https://",
+                "mailto:",
+                "HTTPS://abc",
+            ] {
+                let text = format!("{prefix}{url} https://foo\n'ftp://二' [[mailto:hi]]");
+                assert_eq!(
+                    super::TextTokenIndex::scan(&text).ranges,
+                    super::TextTokenIndex::scan_urls_and_emails(&text).ranges,
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn unicode_trimmed_tag_names_keep_the_consumed_name_end() {
         for (source, positional, whole_head_value) in [
             ("[[user\u{a0} alice]]", false, true),
@@ -1107,26 +1175,28 @@ mod tests {
     #[test]
     fn failed_email_suffix_scans_stay_linear_before_list_pages() {
         const SEGMENTS: usize = 8_192;
-        let source = format!(
-            "{}[[module ListPages name=\"live\"]]body[[/module]]",
-            "a!".repeat(SEGMENTS),
-        );
-        let list_pages_start = source.find("[[module ListPages").unwrap();
+        for suffix in ["", "\n@"] {
+            let source = format!(
+                "{}[[module ListPages name=\"live\"]]body[[/module]]{suffix}",
+                "a!".repeat(SEGMENTS),
+            );
+            let list_pages_start = source.find("[[module ListPages").unwrap();
 
-        EMAIL_SCAN_BYTES_EXAMINED.with(|total| total.set(0));
-        let index = super::super::LiteralRegionIndex::new_list_pages_syntax(&source);
-        let examined = EMAIL_SCAN_BYTES_EXAMINED.with(Cell::get);
+            EMAIL_SCAN_BYTES_EXAMINED.with(|total| total.set(0));
+            let index = super::super::LiteralRegionIndex::new_list_pages_syntax(&source);
+            let examined = EMAIL_SCAN_BYTES_EXAMINED.with(Cell::get);
 
-        assert!(!index.contains(list_pages_start));
-        assert!(
-            examined >= SEGMENTS,
-            "instrumentation did not observe the dense suffix"
-        );
-        assert!(
-            examined <= source.len() * 2,
-            "email scans examined {examined} bytes for a {}-byte source",
-            source.len(),
-        );
+            assert!(!index.contains(list_pages_start));
+            assert!(
+                examined >= SEGMENTS,
+                "instrumentation did not observe the dense suffix"
+            );
+            assert!(
+                examined <= source.len() * 2,
+                "email scans examined {examined} bytes for a {}-byte source",
+                source.len(),
+            );
+        }
     }
 
     #[test]

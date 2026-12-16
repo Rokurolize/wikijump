@@ -472,6 +472,12 @@ fn find_list_pages_module_matches_with_delayed_links_inner<'a>(
     source: &'a str,
     budget: Option<&SharedRenderCostBudget>,
 ) -> Vec<ListPagesModuleMatch<'a>> {
+    if !source.contains("[[#") {
+        return match budget {
+            Some(budget) => find_list_pages_module_matches_with_budget(source, budget),
+            None => find_list_pages_module_matches(source),
+        };
+    }
     let projection = linked_parser_function_projection(source);
     let projection_start = projection.as_ptr() as usize;
     let modules = budget.map_or_else(
