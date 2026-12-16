@@ -44,6 +44,10 @@ const SEARCH_ALL_FORM_HTML: &str = r#"<div class="search-box">
 </div>
 </div>"#;
 
+static SEARCH_OR_FEED_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)search|feed").expect("Search and Feed names are valid")
+});
+
 static SEARCH_FEED_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?im)^[\t ]*\[\[module\s+(?P<name>Search|Feed)\b(?P<head>(?:[^\]\r\n"]+|"[^"\r\n]*")*)\]\][\t ]*$"#,
@@ -219,6 +223,9 @@ pub(super) fn expand_search_feed_modules(
     search_html: Option<String>,
     compat_html: &mut CompatHtmlFragments,
 ) -> String {
+    if !settings.enable_page_syntax || !SEARCH_OR_FEED_NAME.is_match(&wikitext) {
+        return wikitext;
+    }
     wikitext = expand_search_all_modules(
         wikitext,
         settings,
@@ -226,7 +233,7 @@ pub(super) fn expand_search_feed_modules(
         accessible_query_name,
         compat_html,
     );
-    if !settings.enable_page_syntax || !SEARCH_FEED_MODULE_REGEX.is_match(&wikitext) {
+    if !SEARCH_FEED_MODULE_REGEX.is_match(&wikitext) {
         return wikitext;
     }
 
@@ -285,6 +292,21 @@ mod tests {
             &mut compat_html,
         );
         compat_html.restore(&expanded)
+    }
+
+    #[test]
+    fn module_precheck_accepts_the_same_case_folding_as_the_matcher() {
+        for source in [
+            "[[module FeED]]",
+            "[[module ſearch]]",
+            "[[MODULE SEARCHALL]]",
+        ] {
+            assert!(
+                super::SEARCH_FEED_MODULE_REGEX.is_match(source)
+                    || super::SEARCH_ALL_MODULE_REGEX.is_match(source)
+            );
+            assert!(super::SEARCH_OR_FEED_NAME.is_match(source));
+        }
     }
 
     fn expand(source: &str) -> String {

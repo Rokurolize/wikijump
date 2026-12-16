@@ -42,6 +42,9 @@ const PROCESSING_ERROR_HTML: &str =
 const CATEGORY_NOT_FOUND_HTML: &str =
     r#"<div class="error-block">The category can not be found.</div>"#;
 
+static MINI_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)mini").expect("mini forum module name is valid"));
+
 pub(super) static FORUM_MINI_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?im)^[\t ]*\[\[module\s+(?P<name>"#,
@@ -670,7 +673,10 @@ impl RenderService {
         current_site_id: Option<i64>,
         compat_html: &mut CompatHtmlFragments,
     ) -> Result<String> {
-        if !settings.enable_page_syntax || !FORUM_MINI_MODULE_REGEX.is_match(&wikitext) {
+        if !settings.enable_page_syntax
+            || !MINI_NAME.is_match(&wikitext)
+            || !FORUM_MINI_MODULE_REGEX.is_match(&wikitext)
+        {
             return Ok(wikitext);
         }
         let Some(site_id) = current_site_id else {
@@ -780,6 +786,7 @@ mod tests {
     };
 
     fn captured_name(source: &str) -> &str {
+        assert!(super::MINI_NAME.is_match(source));
         let captures = FORUM_MINI_MODULE_REGEX.captures(source).unwrap_or_else(|| {
             panic!("mini module source should be recognized: {source}")
         });

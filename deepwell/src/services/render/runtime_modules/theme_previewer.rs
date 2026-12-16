@@ -59,6 +59,9 @@ pub(in crate::services::render) enum ThemePreviewerDirective {
 pub(in crate::services::render) fn theme_previewer_directive(
     wikitext: &str,
 ) -> Option<ThemePreviewerDirective> {
+    if !STATIC_ACCOUNT_MODULE_REGEX.is_match(wikitext) {
+        return None;
+    }
     let literal_regions = LiteralRegionIndex::new_wikidot_module_recognition(wikitext);
     STATIC_ACCOUNT_MODULE_REGEX
         .captures_iter(wikitext)
