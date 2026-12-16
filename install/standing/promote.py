@@ -1471,6 +1471,22 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+@contextlib.contextmanager
+def pinned_source(repository: Path, target: str):
+    with tempfile.TemporaryDirectory(prefix="standing-promotion-") as directory:
+        checkout = Path(directory).resolve() / "source"
+        try:
+            run("git", "worktree", "add", "--detach", str(checkout), target, cwd=repository)
+            yield checkout
+        finally:
+            try:
+                run("git", "worktree", "remove", "--force", str(checkout), cwd=repository)
+            except subprocess.CalledProcessError:
+                entries = run("git", "worktree", "list", "--porcelain", "-z", cwd=repository)
+                if f"worktree {checkout}" in entries.split("\0"):
+                    raise
+
+
 def main() -> int:
     args = parse_args()
     if args.source_root is None:
@@ -1481,8 +1497,15 @@ def main() -> int:
     else:
         source_root = args.source_root.resolve()
         run_from_source_root(source_root)
+    if run("git", "status", "--porcelain", cwd=source_root):
+        raise ValueError("source checkout must be clean")
+    target = run("git", "rev-parse", "HEAD^{commit}", cwd=source_root)
+    with pinned_source(source_root, target) as checkout:
+        return promote_checkout(args, checkout)
+
+
+def promote_checkout(args: argparse.Namespace, source_root: Path) -> int:
     runtime_home = args.runtime_home.resolve()
-    override_file = source_root / "install" / "standing" / "refresh.compose.yaml"
     stages = Stages()
     started_at = datetime.now(UTC)
 
@@ -1508,6 +1531,7 @@ def main() -> int:
         or state_root() / "promotions" / f"{target[:12]}-{started_at.strftime('%Y%m%dT%H%M%SZ')}"
     ).resolve()
     evidence.mkdir(mode=0o700, parents=True, exist_ok=False)
+    override_file = source_root / "install" / "standing" / "refresh.compose.yaml"
     return promote(args, source_root, runtime_home, override_file, identity, evidence, stages)
 
 
@@ -1762,7 +1786,7 @@ def finish(
             output = evidence / "render-ahead"
             run_logged(
                 [
-                    sys.executable, str(Path(__file__).with_name("render_ahead.py")),
+                    sys.executable, str(source_root / "install" / "standing" / "render_ahead.py"),
                     "--image", images["deepwell"],
                     "--concurrency", str(render_concurrency),
                     "--freeze-writer-during-catch-up",
