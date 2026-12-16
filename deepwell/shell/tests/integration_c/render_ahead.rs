@@ -61,14 +61,15 @@ impl Fixture {
     }
 
     async fn new_with_body(label: &str, body_suffix: &str) -> Self {
-        Self::new_with_body_and_lock_timeout(label, body_suffix, None).await
+        Self::new_on_site("test", label, body_suffix, None).await
     }
 
     async fn new_with_lock_timeout(label: &str, lock_timeout: Duration) -> Self {
-        Self::new_with_body_and_lock_timeout(label, "", Some(lock_timeout)).await
+        Self::new_on_site("test", label, "", Some(lock_timeout)).await
     }
 
-    async fn new_with_body_and_lock_timeout(
+    async fn new_on_site(
+        site_slug: &str,
         label: &str,
         body_suffix: &str,
         lock_timeout: Option<Duration>,
@@ -94,10 +95,11 @@ impl Fixture {
             .expect("fixture transaction should begin");
         let (site_id, page_id) = {
             let ctx = ServiceContext::new(&state, &txn);
-            let site_id = SiteService::get(&ctx, Reference::Slug(Cow::Borrowed("test")))
-                .await
-                .expect("seeded test site should exist")
-                .site_id;
+            let site_id =
+                SiteService::get(&ctx, Reference::Slug(Cow::Borrowed(site_slug)))
+                    .await
+                    .expect("seeded test site should exist")
+                    .site_id;
             let page_id = PageService::create(
                 &ctx,
                 CreatePage {
@@ -495,7 +497,8 @@ async fn render_ahead_retries_unblocked_pages_after_batch_rollback() {
 #[tokio::test]
 async fn render_ahead_batch_keeps_each_sites_source_and_revision() {
     let first = Fixture::new("bulk-first").await;
-    let second = Fixture::new("bulk-second").await;
+    let second = Fixture::new_on_site("scpaiueouiuiuiui", "bulk-second", "", None).await;
+    assert_ne!(first.site_id, second.site_id);
     let ids = [first.page_id, second.page_id];
     let summary = run_render_ahead(&first.state, |name| match name {
         "DEEPWELL_RENDER_AHEAD_PAGE_IDS" => Some(format!("{},{}", ids[1], ids[0])),
