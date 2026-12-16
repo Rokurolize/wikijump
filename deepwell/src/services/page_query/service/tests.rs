@@ -129,6 +129,7 @@ fn author_selectors_scope_first_revisions_to_the_queried_site() {
         assert!(sql.contains(operator), "{sql}");
         assert!(!sql.contains("DISTINCT ON (pr.page_id)"), "{sql}");
         assert!(sql.contains("first_author.revision_number = 0"), "{sql}");
+        assert!(sql.contains("first_author.revision_number <> 0"), "{sql}");
         assert!(sql.contains("first_author.user_id IN ($1, $2)"), "{sql}");
         assert!(sql.contains("first_author.site_id = 6000000"), "{sql}");
         assert!(sql.contains("NOT EXISTS"), "{sql}");
@@ -144,6 +145,11 @@ fn author_selectors_scope_first_revisions_to_the_queried_site() {
         user_ids: &user_ids,
         wikidot_snapshot_names: &snapshot_names,
     });
+    assert!(!any.contains("ANY(ARRAY("), "{any}");
+    assert!(
+        combined.contains("page.page_id = ANY(ARRAY(SELECT first_author.page_id"),
+        "{combined}"
+    );
     assert!(combined.contains(" UNION ALL "), "{combined}");
     assert!(
         combined.contains("snapshot.page_id FROM wikidot_page_snapshot snapshot"),
