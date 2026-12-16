@@ -148,7 +148,30 @@ struct BuiltPageQuery<'a> {
     filtering_deferred_to_rust: bool,
     ordering_deferred_to_rust: bool,
     tag_custom_plan: bool,
+    has_vote_filter: bool,
     disable_nestloop: bool,
+}
+
+fn seeded_vote_prefix(
+    order: &OrderBySelector,
+    site_id: i64,
+    offset: u32,
+    limit: Option<u64>,
+) -> Option<(SimpleExpr, usize)> {
+    let OrderProperty::SeededRandom(seed) = &order.property else {
+        return None;
+    };
+    let limit = limit.filter(|limit| offset == 0 && (1..=250).contains(limit))?;
+    let direction = if order.ascending { "ASC" } else { "DESC" };
+    let prefix = Expr::cust_with_values(
+        format!(
+            "page.page_id = ANY(ARRAY(SELECT page.page_id FROM page \
+             WHERE site_id = $1 AND deleted_at IS NULL \
+             ORDER BY md5($2 || ':' || page.page_id::text) {direction}, page.page_id ASC LIMIT 1000))"
+        ),
+        [Value::from(site_id), Value::from(seed.to_string())],
+    );
+    Some((prefix, usize::try_from(limit).ok()?))
 }
 
 impl PageQueryService {
@@ -438,7 +461,7 @@ impl PageQueryService {
         )));
 
         let hidden_condition = Expr::cust_with_expr(
-            r#"regexp_replace($1, '^.*:', '') LIKE '\_%' ESCAPE '\'"#,
+            r#"split_part($1, ':', -1) LIKE '\_%' ESCAPE '\'"#,
             Expr::col((Page, page::Column::Slug)),
         );
         match page_type {
@@ -704,6 +727,7 @@ impl PageQueryService {
             filtering_deferred_to_rust: !data_form_fields.is_empty(),
             ordering_deferred_to_rust,
             tag_custom_plan: needs_tag_filter && score_and_votes_empty,
+            has_vote_filter: !votes.is_empty(),
             disable_nestloop,
         })
     }
@@ -732,6 +756,7 @@ impl PageQueryService {
             filtering_deferred_to_rust,
             ordering_deferred_to_rust,
             tag_custom_plan,
+            has_vote_filter,
             disable_nestloop,
         } = built;
         let defer_offset_limit = ordering_deferred_to_rust
@@ -812,7 +837,31 @@ impl PageQueryService {
                 }
                 (pages, counts)
             } else {
-                (query.all(txn).await.or_raise(make_error)?, BTreeMap::new())
+                let prefix = if apply_order
+                    && has_vote_filter
+                    && !defer_offset_limit
+                    && ctx.render_ahead_cache().is_some()
+                {
+                    seeded_vote_prefix(&order, site_id, offset, pagination.limit)
+                } else {
+                    None
+                };
+                let rows = if let Some((prefix, requested)) = prefix {
+                    let head = query
+                        .clone()
+                        .filter(prefix)
+                        .all(txn)
+                        .await
+                        .or_raise(make_error)?;
+                    if head.len() == requested {
+                        head
+                    } else {
+                        query.all(txn).await.or_raise(make_error)?
+                    }
+                } else {
+                    query.all(txn).await.or_raise(make_error)?
+                };
+                (rows, BTreeMap::new())
             };
         if disable_nestloop {
             txn.execute_unprepared("SET LOCAL enable_nestloop TO DEFAULT")
