@@ -43,6 +43,7 @@ use self::wikidot::collect_wikidot_conditional_literal_ranges;
 pub use self::wikidot::{double_quote_ends_wikidot_argument, quote_is_escaped};
 use self::wikidot_ranges::{collect_wikidot_block_ranges, collect_wikidot_tag_ranges};
 use regex::Regex;
+use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -51,7 +52,51 @@ static WIKIDOT_ANCHOR_MARKER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         .expect("the Wikidot anchor marker regex is valid")
 });
 
-#[derive(Debug, Default)]
+struct RecentScan<T> {
+    source: String,
+    result: T,
+}
+
+type ScanSlot<T> = RefCell<Option<RecentScan<T>>>;
+
+fn reuse_scan<T: Clone>(
+    slot: &'static std::thread::LocalKey<ScanSlot<T>>,
+    source: &str,
+    compute: impl FnOnce() -> T,
+    len: impl FnOnce(&T) -> usize,
+) -> T {
+    if !(256..=96 * 1024).contains(&source.len()) {
+        return compute();
+    }
+    if let Some(result) = slot.with_borrow(|last| {
+        last.as_ref()
+            .filter(|scan| scan.source == source)
+            .map(|scan| scan.result.clone())
+    }) {
+        return result;
+    }
+    let result = compute();
+    if len(&result) <= 1024 {
+        slot.with_borrow_mut(|last| {
+            let mut storage = last.take().map(|scan| scan.source).unwrap_or_default();
+            storage.clear();
+            storage.push_str(source);
+            *last = Some(RecentScan {
+                source: storage,
+                result: result.clone(),
+            });
+        });
+    }
+    result
+}
+
+thread_local! {
+    static LAST_SYNTAX: ScanSlot<LiteralRegionIndex> = const { RefCell::new(None) };
+    static LAST_CONDITIONAL: ScanSlot<LiteralRegionIndex> = const { RefCell::new(None) };
+    static LAST_MODULE: ScanSlot<LiteralRegionIndex> = const { RefCell::new(None) };
+}
+
+#[derive(Debug, Default, Clone)]
 pub struct LiteralRegionIndex {
     ranges: Vec<Range<usize>>,
 }
@@ -78,11 +123,16 @@ impl LiteralRegionIndex {
     }
 
     pub fn new_wikidot_syntax(source: &str) -> Self {
-        Self::build(source, false)
+        reuse_scan(
+            &LAST_SYNTAX,
+            source,
+            || Self::build(source, false),
+            |index| index.ranges.len(),
+        )
     }
 
     pub fn new_wikidot_syntax_without_comments(source: &str) -> Self {
-        let index = Self::build(source, false);
+        let index = Self::new_wikidot_syntax(source);
         Self {
             ranges: index
                 .ranges
@@ -103,11 +153,18 @@ impl LiteralRegionIndex {
     }
 
     pub fn new_wikidot_conditional_syntax(source: &str) -> Self {
-        let mut ranges = Vec::new();
-        collect_wikidot_conditional_literal_ranges(source, &mut ranges);
-        Self {
-            ranges: coalesce_sorted_ranges(ranges),
-        }
+        reuse_scan(
+            &LAST_CONDITIONAL,
+            source,
+            || {
+                let mut ranges = Vec::new();
+                collect_wikidot_conditional_literal_ranges(source, &mut ranges);
+                Self {
+                    ranges: coalesce_sorted_ranges(ranges),
+                }
+            },
+            |index| index.ranges.len(),
+        )
     }
 
     pub fn containing_range(&self, offset: usize) -> Option<&Range<usize>> {
@@ -271,23 +328,31 @@ impl LiteralRegionIndex {
     }
 
     pub fn new_wikidot_module_recognition(source: &str) -> Self {
-        let mut index = Self::build(source, true);
-        let mut ranges = Vec::new();
-        collect_paired_ranges(source, "<!--", "-->", &mut ranges);
-        index.merge_sorted_ranges(ranges);
-        let mut ranges = Vec::new();
-        collect_wikidot_tag_ranges(source, &mut ranges);
-        collect_html_tag_ranges(source, &mut ranges);
-        ranges.sort_unstable_by_key(|range| (range.start, range.end));
-        index.merge_sorted_ranges(
-            ranges
-                .into_iter()
-                .filter_map(|range| {
-                    (range.start + 1 < range.end).then_some(range.start + 1..range.end)
-                })
-                .collect(),
-        );
-        index
+        reuse_scan(
+            &LAST_MODULE,
+            source,
+            || {
+                let mut index = Self::build(source, true);
+                let mut ranges = Vec::new();
+                collect_paired_ranges(source, "<!--", "-->", &mut ranges);
+                index.merge_sorted_ranges(ranges);
+                let mut ranges = Vec::new();
+                collect_wikidot_tag_ranges(source, &mut ranges);
+                collect_html_tag_ranges(source, &mut ranges);
+                ranges.sort_unstable_by_key(|range| (range.start, range.end));
+                index.merge_sorted_ranges(
+                    ranges
+                        .into_iter()
+                        .filter_map(|range| {
+                            (range.start + 1 < range.end)
+                                .then_some(range.start + 1..range.end)
+                        })
+                        .collect(),
+                );
+                index
+            },
+            |index| index.ranges.len(),
+        )
     }
 
     #[cfg(test)]

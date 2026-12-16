@@ -511,13 +511,23 @@ impl RenderService {
     ) -> bool {
         let mut inside = false;
         for line in source[..start].lines() {
-            let marker = line.trim_start().to_ascii_lowercase();
-            if let Some(rest) = marker.strip_prefix(opener) {
-                if !inside && rest.contains(closer) {
+            let marker = line.trim_start().as_bytes();
+            if marker
+                .get(..opener.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(opener.as_bytes()))
+            {
+                if !inside
+                    && marker[opener.len()..]
+                        .windows(closer.len())
+                        .any(|part| part.eq_ignore_ascii_case(closer.as_bytes()))
+                {
                     continue;
                 }
                 inside = true;
-            } else if marker.starts_with(closer) {
+            } else if marker
+                .get(..closer.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(closer.as_bytes()))
+            {
                 inside = false;
             }
         }

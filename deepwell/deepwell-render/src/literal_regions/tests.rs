@@ -554,3 +554,25 @@ fn block_closers_accept_ascii_case_and_overlapping_open_brackets() {
         ["[[ CoDe test]]三[[[/CODE]]", "[[HtMl]]\n> [[/hTmL]]"]
     );
 }
+
+#[test]
+fn recent_scans_compare_every_byte_and_keep_index_kinds_separate() {
+    let prefix = "普通のテキスト".repeat(50);
+    let a = format!(r#"{prefix} [[span title="nested"]]x[[/span]] [[module ListPages]]"#);
+    let b = a
+        .replace("span title", "span class")
+        .replace("nested", "literal");
+    let c = format!("{prefix} @@{}@@", "a".repeat(a.len() - prefix.len() - 5));
+    assert_eq!(a.len(), c.len());
+    for source in [&a, &a, &c, &c, &b, &a] {
+        let expected = LiteralRegionIndex::build(source, false);
+        let mut copy = LiteralRegionIndex::new_wikidot_syntax(source);
+        assert_eq!(copy.ranges, expected.ranges);
+        copy.ranges.clear();
+        let _ = LiteralRegionIndex::new_wikidot_module_recognition(source);
+        assert_eq!(
+            LiteralRegionIndex::new_wikidot_syntax(source).ranges,
+            expected.ranges
+        );
+    }
+}

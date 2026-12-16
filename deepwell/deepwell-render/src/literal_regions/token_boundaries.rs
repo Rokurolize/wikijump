@@ -65,6 +65,18 @@ pub struct TextTokenCursor {
 
 impl TextTokenIndex {
     pub fn new(source: &str) -> Self {
+        thread_local! {
+            static TOKENS: super::ScanSlot<TextTokenIndex> = const { std::cell::RefCell::new(None) };
+        }
+        super::reuse_scan(
+            &TOKENS,
+            source,
+            || Self::scan(source),
+            |index| index.ranges.len(),
+        )
+    }
+
+    fn scan(source: &str) -> Self {
         let bytes = source.as_bytes();
         let mut ranges = Vec::new();
         let mut scan = TextTokenScanCursor::new();
