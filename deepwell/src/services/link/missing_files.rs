@@ -215,20 +215,16 @@ pub(super) async fn update_missing_files(
         .query_one_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             r"
-            WITH input(to_site_id, to_page_slug, file_name, count) AS (
-                SELECT * FROM unnest($2::BIGINT[], $3::TEXT[], $4::TEXT[], $5::INTEGER[])
-            ), diff AS (
-                (SELECT to_site_id, to_page_slug, file_name, count
-                 FROM page_file_missing WHERE from_page_id = $1
-                 EXCEPT
-                 SELECT to_site_id, to_page_slug, file_name, count FROM input)
-                UNION ALL
-                (SELECT to_site_id, to_page_slug, file_name, count FROM input
-                 EXCEPT
-                 SELECT to_site_id, to_page_slug, file_name, count
-                 FROM page_file_missing WHERE from_page_id = $1)
-            )
-            SELECT NOT EXISTS(SELECT 1 FROM diff) AS unchanged
+            SELECT NOT EXISTS (
+                SELECT FROM (
+                    SELECT to_site_id, to_page_slug, file_name, count
+                    FROM page_file_missing WHERE from_page_id = $1
+                ) stored
+                FULL JOIN unnest($2::BIGINT[], $3::TEXT[], $4::TEXT[], $5::INTEGER[])
+                    AS input(to_site_id, to_page_slug, file_name, count)
+                    USING (to_site_id, to_page_slug, file_name)
+                WHERE stored.count IS DISTINCT FROM input.count
+            ) AS unchanged
             ",
             values(),
         ))

@@ -22,7 +22,8 @@ use super::broken_links::{self, GetBrokenLinks, GetBrokenLinksOutput};
 use super::external_backlinks::resolve_external_wiki_backlinks;
 use super::missing_files;
 use super::resolver::{
-    PageExistenceSnapshot, resolve_connection_counts, resolve_page_existence,
+    PageExistenceSnapshot, ResolvedConnectionCounts, resolve_connection_counts,
+    resolve_page_existence,
 };
 use super::structs::{
     ForumThreadBacklinkEntry, GetConnectionsFromOutput, GetForumThreadBacklinksOutput,
@@ -34,7 +35,7 @@ use super::usage_warnings::{
     PageUsageAction, PageUsageAssessment, PageUsageMetrics, PageUsageWarningThresholds,
     evaluate_page_usage_warnings, is_component_or_template_slug,
 };
-use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
+use crate::error::prelude::{Error, ErrorType, OptionExt, Result, ResultExt};
 use crate::models::forum_thread::{self, Entity as ForumThread};
 use crate::models::forum_thread_backlink::{self, Entity as ForumThreadBacklink};
 use crate::models::page;
@@ -470,7 +471,7 @@ impl LinkService {
         if !redirect_page_refs.is_empty() {
             batches.push((redirect_page_refs.as_slice(), ConnectionType::Redirect));
         }
-        let mut connection_counts = resolve_connection_counts(ctx, site_id, batches)
+        let connection_counts = resolve_connection_counts(ctx, site_id, batches)
             .await
             .or_raise(make_error)?;
         let mut external_links = HashMap::new();
@@ -480,12 +481,25 @@ impl LinkService {
             *entry += 1;
         }
 
-        let (result1, result2, result3) = join!(
-            update_connections(ctx, page_id, &mut connection_counts.present),
-            update_connections_missing(ctx, page_id, &mut connection_counts.missing),
-            update_external_links(ctx, page_id, &mut external_links),
-        );
-        raise_multiple!(result1, result2, result3; make_error);
+        let changes =
+            LinkChanges::load(ctx, page_id, &connection_counts, &external_links)
+                .await
+                .or_raise(make_error)?;
+        if changes.present {
+            update_connections(ctx, page_id, &connection_counts.present)
+                .await
+                .or_raise(make_error)?;
+        }
+        if changes.missing {
+            update_connections_missing(ctx, page_id, &connection_counts.missing)
+                .await
+                .or_raise(make_error)?;
+        }
+        if changes.external {
+            update_external_links(ctx, page_id, &external_links)
+                .await
+                .or_raise(make_error)?;
+        }
 
         Ok(())
     }
@@ -755,10 +769,117 @@ fn forum_thread_backlinks_unchanged(
         })
 }
 
+#[derive(Debug, FromQueryResult)]
+struct LinkChanges {
+    present: bool,
+    missing: bool,
+    external: bool,
+}
+
+impl LinkChanges {
+    async fn load(
+        ctx: &ServiceContext<'_>,
+        page_id: i64,
+        connections: &ResolvedConnectionCounts,
+        external: &HashMap<String, i32>,
+    ) -> Result<Self> {
+        let mut values = vec![Value::from(page_id)];
+        values.extend(present_values(&connections.present));
+        values.extend(missing_values(&connections.missing));
+        values.extend(external_values(external));
+        let make_error =
+            || Error::new("failed to compare outgoing links", ErrorType::PageLink);
+        Self::find_by_statement(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            r"
+            SELECT
+                EXISTS (
+                    SELECT FROM (
+                        SELECT to_page_id, connection_type, count
+                        FROM page_connection WHERE from_page_id = $1
+                    ) stored
+                    FULL JOIN unnest($2::BIGINT[], $3::connection_type[], $4::INTEGER[])
+                        AS input(to_page_id, connection_type, count)
+                        USING (to_page_id, connection_type)
+                    WHERE stored.count IS DISTINCT FROM input.count
+                ) AS present,
+                EXISTS (
+                    SELECT FROM (
+                        SELECT to_site_id, to_page_slug, connection_type, count
+                        FROM page_connection_missing WHERE from_page_id = $1
+                    ) stored
+                    FULL JOIN unnest($5::BIGINT[], $6::TEXT[], $7::connection_type[], $8::INTEGER[])
+                        AS input(to_site_id, to_page_slug, connection_type, count)
+                        USING (to_site_id, to_page_slug, connection_type)
+                    WHERE stored.count IS DISTINCT FROM input.count
+                ) AS missing,
+                EXISTS (
+                    SELECT FROM (
+                        SELECT url, count FROM page_link WHERE page_id = $1
+                    ) stored
+                    FULL JOIN unnest($9::TEXT[], $10::INTEGER[]) AS input(url, count)
+                        USING (url)
+                    WHERE stored.count IS DISTINCT FROM input.count
+                ) AS external
+            ",
+            values,
+        ))
+        .one(ctx.transaction())
+        .await
+        .or_raise(make_error)?
+        .ok_or_raise(make_error)
+    }
+}
+
+fn present_values(counts: &HashMap<(i64, ConnectionType), i32>) -> [Value; 3] {
+    let mut to_page_ids = Vec::with_capacity(counts.len());
+    let mut connection_types = Vec::with_capacity(counts.len());
+    let mut count_values = Vec::with_capacity(counts.len());
+    for ((to_page_id, connection_type), count) in counts.iter() {
+        to_page_ids.push(*to_page_id);
+        connection_types.push(connection_type.to_string());
+        count_values.push(*count);
+    }
+    [
+        Value::from(to_page_ids),
+        Value::from(connection_types),
+        Value::from(count_values),
+    ]
+}
+
+fn missing_values(counts: &HashMap<(i64, String, ConnectionType), i32>) -> [Value; 4] {
+    let mut to_site_ids = Vec::with_capacity(counts.len());
+    let mut to_page_slugs = Vec::with_capacity(counts.len());
+    let mut connection_types = Vec::with_capacity(counts.len());
+    let mut count_values = Vec::with_capacity(counts.len());
+    for ((to_site_id, to_page_slug, connection_type), count) in counts.iter() {
+        to_site_ids.push(*to_site_id);
+        to_page_slugs.push(to_page_slug.clone());
+        connection_types.push(connection_type.to_string());
+        count_values.push(*count);
+    }
+    [
+        Value::from(to_site_ids),
+        Value::from(to_page_slugs),
+        Value::from(connection_types),
+        Value::from(count_values),
+    ]
+}
+
+fn external_values(counts: &HashMap<String, i32>) -> [Value; 2] {
+    let mut urls = Vec::with_capacity(counts.len());
+    let mut count_values = Vec::with_capacity(counts.len());
+    for (url, count) in counts.iter() {
+        urls.push(url.clone());
+        count_values.push(*count);
+    }
+    [Value::from(urls), Value::from(count_values)]
+}
+
 async fn update_connections(
     ctx: &ServiceContext<'_>,
     from_page_id: i64,
-    counts: &mut HashMap<(i64, ConnectionType), i32>,
+    counts: &HashMap<(i64, ConnectionType), i32>,
 ) -> Result<()> {
     let txn = ctx.transaction();
     let counts_len = counts.len();
@@ -771,53 +892,9 @@ async fn update_connections(
             ErrorType::PageLink,
         )
     };
-    let mut to_page_ids = Vec::with_capacity(counts.len());
-    let mut connection_types = Vec::with_capacity(counts.len());
-    let mut count_values = Vec::with_capacity(counts.len());
-    for ((to_page_id, connection_type), count) in counts.iter() {
-        to_page_ids.push(*to_page_id);
-        connection_types.push(connection_type.to_string());
-        count_values.push(*count);
-    }
-    let values = || {
-        vec![
-            Value::from(from_page_id),
-            Value::from(to_page_ids.clone()),
-            Value::from(connection_types.clone()),
-            Value::from(count_values.clone()),
-        ]
-    };
-    let unchanged = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            r"
-            WITH input(to_page_id, connection_type, count) AS (
-                SELECT * FROM unnest($2::BIGINT[], $3::connection_type[], $4::INTEGER[])
-            ), diff AS (
-                (SELECT to_page_id, connection_type, count FROM page_connection
-                 WHERE from_page_id = $1
-                 EXCEPT
-                 SELECT to_page_id, connection_type, count FROM input)
-                UNION ALL
-                (SELECT to_page_id, connection_type, count FROM input
-                 EXCEPT
-                 SELECT to_page_id, connection_type, count FROM page_connection
-                 WHERE from_page_id = $1)
-            )
-            SELECT NOT EXISTS(SELECT 1 FROM diff) AS unchanged
-            ",
-            values(),
-        ))
-        .await
-        .or_raise(make_error)?
-        .ok_or_else(make_error)?
-        .try_get::<bool>("", "unchanged")
-        .or_raise(make_error)?;
-    if unchanged {
-        return Ok(());
-    }
-
-    let mut upsert_values = values();
+    let mut values = vec![Value::from(from_page_id)];
+    values.extend(present_values(counts));
+    let mut upsert_values = values.clone();
     upsert_values.push(Value::from(now()));
     txn.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Postgres,
@@ -849,7 +926,7 @@ async fn update_connections(
                 AND input.connection_type = existing.connection_type
           )
         ",
-        values(),
+        values,
     ))
     .await
     .or_raise(make_error)?;
@@ -859,7 +936,7 @@ async fn update_connections(
 async fn update_connections_missing(
     ctx: &ServiceContext<'_>,
     from_page_id: i64,
-    counts: &mut HashMap<(i64, String, ConnectionType), i32>,
+    counts: &HashMap<(i64, String, ConnectionType), i32>,
 ) -> Result<()> {
     let txn = ctx.transaction();
     let counts_len = counts.len();
@@ -872,56 +949,9 @@ async fn update_connections_missing(
             ErrorType::PageLink,
         )
     };
-    let mut to_site_ids = Vec::with_capacity(counts.len());
-    let mut to_page_slugs = Vec::with_capacity(counts.len());
-    let mut connection_types = Vec::with_capacity(counts.len());
-    let mut count_values = Vec::with_capacity(counts.len());
-    for ((to_site_id, to_page_slug, connection_type), count) in counts.iter() {
-        to_site_ids.push(*to_site_id);
-        to_page_slugs.push(to_page_slug.clone());
-        connection_types.push(connection_type.to_string());
-        count_values.push(*count);
-    }
-    let values = || {
-        vec![
-            Value::from(from_page_id),
-            Value::from(to_site_ids.clone()),
-            Value::from(to_page_slugs.clone()),
-            Value::from(connection_types.clone()),
-            Value::from(count_values.clone()),
-        ]
-    };
-    let unchanged = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            r"
-            WITH input(to_site_id, to_page_slug, connection_type, count) AS (
-                SELECT * FROM unnest($2::BIGINT[], $3::TEXT[], $4::connection_type[], $5::INTEGER[])
-            ), diff AS (
-                (SELECT to_site_id, to_page_slug, connection_type, count
-                 FROM page_connection_missing WHERE from_page_id = $1
-                 EXCEPT
-                 SELECT to_site_id, to_page_slug, connection_type, count FROM input)
-                UNION ALL
-                (SELECT to_site_id, to_page_slug, connection_type, count FROM input
-                 EXCEPT
-                 SELECT to_site_id, to_page_slug, connection_type, count
-                 FROM page_connection_missing WHERE from_page_id = $1)
-            )
-            SELECT NOT EXISTS(SELECT 1 FROM diff) AS unchanged
-            ",
-            values(),
-        ))
-        .await
-        .or_raise(make_error)?
-        .ok_or_else(make_error)?
-        .try_get::<bool>("", "unchanged")
-        .or_raise(make_error)?;
-    if unchanged {
-        return Ok(());
-    }
-
-    let mut upsert_values = values();
+    let mut values = vec![Value::from(from_page_id)];
+    values.extend(missing_values(counts));
+    let mut upsert_values = values.clone();
     upsert_values.push(Value::from(now()));
     txn.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Postgres,
@@ -955,7 +985,7 @@ async fn update_connections_missing(
                 AND input.connection_type = existing.connection_type
           )
         ",
-        values(),
+        values,
     ))
     .await
     .or_raise(make_error)?;
@@ -965,7 +995,7 @@ async fn update_connections_missing(
 async fn update_external_links(
     ctx: &ServiceContext<'_>,
     from_page_id: i64,
-    counts: &mut HashMap<String, i32>,
+    counts: &HashMap<String, i32>,
 ) -> Result<()> {
     let txn = ctx.transaction();
     let make_error = || {
@@ -977,48 +1007,9 @@ async fn update_external_links(
             ErrorType::PageLink,
         )
     };
-    let mut urls = Vec::with_capacity(counts.len());
-    let mut count_values = Vec::with_capacity(counts.len());
-    for (url, count) in counts.iter() {
-        urls.push(url.clone());
-        count_values.push(*count);
-    }
-    let values = || {
-        vec![
-            Value::from(from_page_id),
-            Value::from(urls.clone()),
-            Value::from(count_values.clone()),
-        ]
-    };
-    let unchanged = txn
-        .query_one_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            r"
-            WITH input(url, count) AS (
-                SELECT * FROM unnest($2::TEXT[], $3::INTEGER[])
-            ), diff AS (
-                (SELECT url, count FROM page_link WHERE page_id = $1
-                 EXCEPT
-                 SELECT url, count FROM input)
-                UNION ALL
-                (SELECT url, count FROM input
-                 EXCEPT
-                 SELECT url, count FROM page_link WHERE page_id = $1)
-            )
-            SELECT NOT EXISTS(SELECT 1 FROM diff) AS unchanged
-            ",
-            values(),
-        ))
-        .await
-        .or_raise(make_error)?
-        .ok_or_else(make_error)?
-        .try_get::<bool>("", "unchanged")
-        .or_raise(make_error)?;
-    if unchanged {
-        return Ok(());
-    }
-
-    let mut upsert_values = values();
+    let mut values = vec![Value::from(from_page_id)];
+    values.extend(external_values(counts));
+    let mut upsert_values = values.clone();
     upsert_values.push(Value::from(now()));
     txn.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Postgres,
@@ -1045,7 +1036,7 @@ async fn update_external_links(
               WHERE input.url = existing.url
           )
         ",
-        values(),
+        values,
     ))
     .await
     .or_raise(make_error)?;

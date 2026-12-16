@@ -472,11 +472,12 @@ async fn resolve_pages(
     let condition = page_slugs_by_site.into_iter().fold(
         Condition::any(),
         |condition, (site_id, page_slugs)| {
-            condition.add(
-                Condition::all()
-                    .add(page::Column::SiteId.eq(site_id))
-                    .add(page::Column::Slug.is_in(page_slugs)),
-            )
+            condition.add(Condition::all().add(page::Column::SiteId.eq(site_id)).add(
+                sea_query::Expr::cust_with_values(
+                    "page.slug = ANY($1::text[])",
+                    [Vec::from_iter(page_slugs)],
+                ),
+            ))
         },
     );
     let pages = Page::find()
