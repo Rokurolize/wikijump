@@ -109,6 +109,63 @@ html.wj-compare-focus #page-content img {
   const initialZoom = Number.isFinite(initialZoomRaw) ? initialZoomRaw : 100
   applyDisplay(initialFocus, initialZoom)
 
+  const comparePane = initParams.get("_wj_compare_pane") === "1"
+  let syncControls = initParams.get("_wj_compare_sync_controls") === "1"
+  let applyingControl = false
+
+  const peerFrame = () => {
+    const frames = window.parent.frames
+    if (frames.length !== 2) return null
+    return frames[0] === window ? frames[1] : frames[0]
+  }
+
+  const tabItems = (view) => view.querySelectorAll(":scope > .yui-nav > li")
+  const indexOf = (items, item) => Array.from(items).indexOf(item)
+
+  const controlAction = (target) => {
+    const link = target.closest("a.collapsible-block-link")
+    const block = link?.closest("div.collapsible-block")
+    if (block) {
+      const open = block.querySelector(":scope > .collapsible-block-folded")?.contains(link)
+      if (!open && !link.closest(".collapsible-block-unfolded-link")) return null
+      const index = indexOf(document.querySelectorAll("div.collapsible-block"), block)
+      return { type: "wj-compare-collapsible", index, open }
+    }
+    const tab = target.closest(".yui-nav > li > a")
+    const view = tab?.closest(".yui-navset")
+    if (!view) return null
+    const index = indexOf(document.querySelectorAll(".yui-navset"), view)
+    const tabIndex = indexOf(tabItems(view), tab.parentElement)
+    return tabIndex < 0 ? null : { type: "wj-compare-tab", index, tabIndex }
+  }
+
+  const applyControl = (data) => {
+    if (!Number.isSafeInteger(data.index) || data.index < 0) return
+    let link
+    if (data.type === "wj-compare-collapsible" && typeof data.open === "boolean") {
+      const block = document.querySelectorAll("div.collapsible-block")[data.index]
+      const unfolded = block?.querySelector(":scope > .collapsible-block-unfolded")
+      const folded = block?.querySelector(":scope > .collapsible-block-folded")
+      if (!folded || !unfolded || (unfolded.style.display !== "none") === data.open) return
+      link = data.open
+        ? folded.querySelector(":scope > a.collapsible-block-link")
+        : unfolded.querySelector(":scope > .collapsible-block-unfolded-link > a.collapsible-block-link")
+    } else if (data.type === "wj-compare-tab" && Number.isSafeInteger(data.tabIndex)) {
+      const view = document.querySelectorAll(".yui-navset")[data.index]
+      if (!view || data.tabIndex < 0) return
+      const item = tabItems(view)[data.tabIndex]
+      if (!item || item.classList.contains("selected")) return
+      link = item.querySelector(":scope > a")
+    }
+    if (!link) return
+    applyingControl = true
+    try {
+      link.click()
+    } finally {
+      applyingControl = false
+    }
+  }
+
   let ignoreScrollUntil = 0
   let rafId = 0
 
@@ -280,6 +337,7 @@ html.wj-compare-focus #page-content img {
     "click",
     (event) => {
       if (
+        applyingControl ||
         event.defaultPrevented ||
         event.button !== 0 ||
         event.metaKey ||
@@ -291,6 +349,13 @@ html.wj-compare-focus #page-content img {
       }
       const target = event.target
       if (!target || typeof target.closest !== "function") return
+      if (comparePane && syncControls) {
+        const action = controlAction(target)
+        if (action) {
+          peerFrame()?.postMessage(action, "*")
+          return
+        }
+      }
       // A Wikidot warning can be dismissed by folding its list item.
       // The decorative anchor inside the control may have pointer-events: none.
       const warning = target.closest("ul.modal-wrapper > li.unfolded .foldable-list-container")
@@ -330,10 +395,15 @@ html.wj-compare-focus #page-content img {
   })
 
   window.addEventListener("message", (event) => {
-    if (event.source !== window.parent) return
     if (!isLoopbackOrigin(event.origin)) return
     const data = event.data
     if (!data || typeof data !== "object") return
+    if (event.source !== window.parent) {
+      if (comparePane && syncControls && event.source && event.source === peerFrame()) {
+        applyControl(data)
+      }
+      return
+    }
     if (data.type === "wj-compare-scroll-to" && typeof data.ratio === "number") {
       const clamped = Math.min(1, Math.max(0, data.ratio))
       const { maxScroll } = scrollMetrics()
@@ -343,6 +413,7 @@ html.wj-compare-focus #page-content img {
       const item = document.querySelectorAll("ul.modal-wrapper > li")[data.index]
       if (item?.classList.contains("unfolded")) item.classList.replace("unfolded", "folded")
     } else if (data.type === "wj-compare-display") {
+      if (typeof data.syncControls === "boolean") syncControls = data.syncControls
       applyDisplay(
         typeof data.focus === "boolean" ? data.focus : undefined,
         typeof data.zoom === "number" ? data.zoom : undefined
