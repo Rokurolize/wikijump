@@ -9,6 +9,10 @@
 
   let { data }: PageProps = $props()
 
+  function encodeSlugPath(slug: string): string {
+    return encodeURIComponent(slug).replaceAll("%3A", ":")
+  }
+
   // we only need the contents of the maps and the variables to be reactive, not the maps themselves
   /* eslint-disable svelte/prefer-svelte-reactivity */
   let childrenMap = $state(new Map<number, number[]>())
@@ -521,7 +525,10 @@
           data-id={detail.page_id}
         >
           {#if detail.slug !== data.page?.slug}
-            <a data-id={detail.page_id} href={resolve(`/${detail.slug}`, {})}>
+            <a
+              data-id={detail.page_id}
+              href={resolve(`/${encodeSlugPath(detail.slug)}`, {})}
+            >
               <circle
                 cx={scaleOffset(detail.x ?? 0)}
                 cy={scaleOffset(detail.y ?? 0)}
