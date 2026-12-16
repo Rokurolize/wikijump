@@ -443,6 +443,7 @@ export interface Locales {
   "wiki-page-private": string
   "wiki-page-banned": string
   "wiki-page-no-render": string
+  "wiki-page-no-title": string
 }
 
 export enum Langs {

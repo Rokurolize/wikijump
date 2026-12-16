@@ -159,3 +159,5 @@ wiki-page-banned = + 您已经被封禁
     您已经被本站封禁，而本站设定并不允许被封禁用户访问页面。
 
 wiki-page-no-render = 内容停止显示。
+
+wiki-page-no-title = (无标题)

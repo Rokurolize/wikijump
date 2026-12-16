@@ -159,3 +159,5 @@ wiki-page-banned = + You have been banned
     You are currently banned from this site, and the site settings do not allow banned users to view pages.
 
 wiki-page-no-render = Content not shown.
+
+wiki-page-no-title = (no title)
