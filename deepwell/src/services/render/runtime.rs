@@ -180,7 +180,10 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
             .filter(
                 Condition::all()
                     .add(page::Column::SiteId.eq(current_site_id))
-                    .add(page::Column::Slug.is_in(page_slugs.iter().cloned()))
+                    .add(sea_query::Expr::cust_with_values(
+                        "page.slug = ANY($1::text[])",
+                        [page_slugs.clone()],
+                    ))
                     .add(page::Column::DeletedAt.is_null())
                     .add(exclude_foreign_snapshots(current_site_id)),
             )

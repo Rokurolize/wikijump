@@ -7,10 +7,6 @@ use super::{
 };
 
 const TAG_CLOUD_DEFAULT_LIMIT: usize = 50;
-/// PostgreSQL accepts at most 65,535 bind parameters per statement. Chunk the
-/// revision-tag lookup well below that so a large site cannot fail the whole
-/// render with a protocol-limit error.
-const REVISION_ID_QUERY_CHUNK: usize = 10_000;
 const TAG_CLOUD_DEFAULT_TARGET: &str = "system:page-tags";
 const TAG_CLOUD_DEFAULT_WIDTH: u16 = 300;
 const TAG_CLOUD_DEFAULT_HEIGHT: u16 = 300;
@@ -575,43 +571,34 @@ impl RenderService {
             return Ok(Vec::new());
         }
 
-        let mut counts = BTreeMap::<String, usize>::new();
-        for chunk in visible_revision_ids.chunks(REVISION_ID_QUERY_CHUNK) {
-            let mut revision_values =
-                chunk.iter().copied().map(Value::from).collect::<Vec<_>>();
-            let revision_placeholders = (1..=revision_values.len())
-                .map(|index| format!("${index}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let branch_filter = if let Some(branch_tag) = current_branch_tag {
-                revision_values.push(branch_tag.into());
-                format!(" AND ${} = ANY(pr.tags)", revision_values.len())
-            } else {
-                String::new()
-            };
-            let revision_statement = Statement::from_sql_and_values(
-                txn.get_database_backend(),
-                format!(
-                    "SELECT cloud_tag.tag, COUNT(*)::bigint AS count \
-                     FROM page_revision pr \
-                     CROSS JOIN LATERAL unnest(pr.tags) AS cloud_tag(tag) \
-                     WHERE pr.revision_id IN ({revision_placeholders}) \
-                     {branch_filter} \
-                     GROUP BY cloud_tag.tag",
-                ),
-                revision_values,
-            );
-            let revisions = TagCloudCount::find_by_statement(revision_statement)
-                .all(txn)
-                .await
-                .or_raise(make_error)?;
-            for revision in revisions {
-                if revision.tag.trim().is_empty() {
-                    continue;
-                }
+        let mut revision_values = vec![Value::from(visible_revision_ids)];
+        let branch_filter = if let Some(branch_tag) = current_branch_tag {
+            revision_values.push(branch_tag.into());
+            " AND $2 = ANY(pr.tags)"
+        } else {
+            ""
+        };
+        let revision_statement = Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            format!(
+                "SELECT cloud_tag.tag, COUNT(*)::bigint AS count \
+                 FROM page_revision pr \
+                 CROSS JOIN LATERAL unnest(pr.tags) AS cloud_tag(tag) \
+                 WHERE pr.revision_id = ANY($1::bigint[]) {branch_filter} \
+                 GROUP BY cloud_tag.tag",
+            ),
+            revision_values,
+        );
+        let revisions = TagCloudCount::find_by_statement(revision_statement)
+            .all(txn)
+            .await
+            .or_raise(make_error)?;
+        let mut counts = BTreeMap::new();
+        for revision in revisions {
+            if !revision.tag.trim().is_empty() {
                 let count = usize::try_from(revision.count)
                     .expect("a PostgreSQL tag count is non-negative");
-                *counts.entry(revision.tag).or_default() += count;
+                counts.insert(revision.tag, count);
             }
         }
 
