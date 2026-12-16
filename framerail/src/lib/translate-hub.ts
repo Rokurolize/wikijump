@@ -4,6 +4,7 @@ import {
   sanitizeOffset,
   sanitizeFragment,
   buildComparePageUrl,
+  buildSourceDiffUrl,
   parseParallelCompareParams
 } from "./translate-compare.ts"
 
@@ -30,13 +31,20 @@ export function normalizeSlug(input: string) {
   }
 }
 
-export function compareUrl(pair: Pair) {
-  return buildComparePageUrl({
-    ...defaults,
+function pagePair(pair: Pair) {
+  return {
     ...pair,
     sourceSlug: pair.slug,
     targetSlug: pair.slug
-  })
+  }
+}
+
+export function sourceDiffUrl(pair: Pair) {
+  return buildSourceDiffUrl(pagePair(pair))
+}
+
+export function compareUrl(pair: Pair) {
+  return buildComparePageUrl({ ...defaults, ...pagePair(pair) })
 }
 
 export function pairKey(pair: Pair) {

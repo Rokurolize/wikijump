@@ -11,6 +11,7 @@
   import {
     defaults,
     compareUrl,
+    sourceDiffUrl,
     normalizeSlug,
     pairKey,
     readRecent,
@@ -125,9 +126,14 @@
         </label>
       </div>
       {#if invalid}<span role="alert">{invalid}</span>{/if}
-      <button type="submit" class="primary" disabled={!slug || !!invalid}>
-        Compare pages →
-      </button>
+      <div class="actions">
+        <button type="submit" class="primary" disabled={!slug || !!invalid}>
+          Compare pages →
+        </button>
+        {#if slug && !invalid}
+          <a href={resolve(sourceDiffUrl(current))}>Source Diff</a>
+        {/if}
+      </div>
     </form>
     <h2>Quick checks</h2>
     <div class="cards">
@@ -222,6 +228,11 @@
   form,
   .cards {
     margin: 1.25rem 0 2rem;
+  }
+  .actions {
+    display: flex;
+    gap: 1rem;
+    align-items: center;
   }
   .branches {
     grid-template-columns: 1fr auto 1fr;

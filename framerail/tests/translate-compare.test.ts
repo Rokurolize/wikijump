@@ -4,6 +4,7 @@ import vm from "node:vm"
 
 import {
   buildComparePageHash,
+  buildSourceDiffUrl,
   compareShortcut,
   stepCompareOffset,
   swapComparePanes,
@@ -33,6 +34,7 @@ test("parses default parallel compare query params", () => {
     offset: null,
     fragment: null,
     layout: "side-by-side",
+    syncControls: false,
     focus: true,
     zoom: 100
   })
@@ -110,6 +112,7 @@ test("builds mirror pane URLs with optional offset and comparePane flag", () => 
       offset: 1,
       fragment: null,
       layout: "side-by-side",
+      syncControls: false,
       focus: false,
       zoom: 85
     }),
@@ -605,4 +608,25 @@ test("compare shortcuts accept only unmodified Alt combinations outside editors"
   assert.equal(compareShortcut({ ...event, altKey: false }, null), null)
   assert.equal(compareShortcut({ ...event, key: "a" }, null), null)
   assert.equal(compareShortcut({ ...event, key: "]", repeat: true }, null), "]")
+})
+
+test("control mirroring is opt-in and survives a pane swap", () => {
+  const params = parseParallelCompareParams(new URLSearchParams("sync_controls=1"))
+  assert.equal(params.syncControls, true)
+  const query = new URLSearchParams(buildComparePageSearch(swapComparePanes(params)))
+  assert.equal(query.get("sync_controls"), "1")
+  query.set("sync_controls", "0")
+  assert.equal(parseParallelCompareParams(query).syncControls, false)
+})
+
+test("source diff follows distinct swapped pages without display state", () => {
+  const params = parseParallelCompareParams(
+    new URLSearchParams(
+      "source_site=scp-wiki&target_site=scp-jp&source_slug=theme:a&target_slug=theme:b&sync_controls=1"
+    )
+  )
+  assert.equal(
+    buildSourceDiffUrl(swapComparePanes(params)),
+    "/translate/source-diff?source_site=scp-jp&source_slug=theme%3Ab&target_site=scp-wiki&target_slug=theme%3Aa"
+  )
 })
