@@ -92,6 +92,17 @@ jobs:
           files: /tmp/empty.lcov
           disable_search: true
           fail_ci_if_error: false
+      - name: Generate coverage receipt
+        if: always()
+        run: python3 scripts/coverage_receipt.py --lane wikijump-noop --not-applicable "Neither the deepwell nor the framerail coverage lane applies to this pull request, per the detect job outputs; this lane uploads an empty LCOV placeholder to Codecov and produces no measurement." --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+      - name: Upload coverage receipt artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-receipt-${{ github.job }}
+          path: coverage-receipt.json
+          retention-days: 14
+          if-no-files-found: error
 
   framerail-coverage:
     needs: detect
@@ -121,6 +132,17 @@ jobs:
           files: framerail/coverage/lcov.info
           flags: framerail
           fail_ci_if_error: false
+      - name: Generate coverage receipt
+        if: always()
+        run: python3 scripts/coverage_receipt.py --lane wikijump-framerail --report framerail/coverage/lcov.info --selector "pnpm --dir framerail run test:coverage" --runner "node --experimental-test-coverage" --tool node-test-reporter --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+      - name: Upload coverage receipt artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-receipt-${{ github.job }}
+          path: coverage-receipt.json
+          retention-days: 14
+          if-no-files-found: error
 
   deepwell-render-coverage:
     needs: detect
@@ -241,3 +263,24 @@ jobs:
           files: deepwell/cobertura-core.xml
           flags: deepwell-core
           fail_ci_if_error: false
+      - name: Generate coverage receipt
+        if: always()
+        run: |
+          set -euo pipefail
+          version="$(cargo llvm-cov --version | awk '{print $NF}')"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            lane="wikijump-deepwell-render"
+            selector="cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-render --lib --locked --profile ci --features ftml/test-support --cobertura --output-path deepwell/cobertura.xml"
+          else
+            lane="wikijump-deepwell-core"
+            selector="cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell/cobertura.xml -- services::render::"
+          fi
+          python3 scripts/coverage_receipt.py --lane "$lane" --report deepwell/cobertura.xml --selector "$selector" --runner cargo-test --tool cargo-llvm-cov --tool-version "$version" --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+      - name: Upload coverage receipt artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-receipt-${{ github.job }}
+          path: coverage-receipt.json
+          retention-days: 14
+          if-no-files-found: error
