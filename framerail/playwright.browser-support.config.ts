@@ -37,16 +37,25 @@ const config: PlaywrightTestConfig = {
   projects: [
     {
       name: "chromium",
-      use: withBaseUse(devices["Desktop Chrome"])
+      use: {
+        ...withBaseUse(devices["Desktop Chrome"]),
+        baseURL: `http://localhost:${process.env.PLAYWRIGHT_APP_PORT ?? "4173"}`
+      }
     },
     {
       name: "firefox",
-      use: withBaseUse(devices["Desktop Firefox"])
+      use: {
+        ...withBaseUse(devices["Desktop Firefox"]),
+        baseURL: `http://localhost:${process.env.PLAYWRIGHT_APP_PORT ?? "4173"}`
+      }
     },
     {
       name: "webkit",
       testIgnore: "**/wikidot-styleframe.spec.ts",
-      use: withBaseUse(devices["Desktop Safari"])
+      use: {
+        ...withBaseUse(devices["Desktop Safari"]),
+        baseURL: `http://localhost:${process.env.PLAYWRIGHT_APP_PORT ?? "4173"}`
+      }
     },
     {
       name: "webkit-https-styleframe",
@@ -77,7 +86,10 @@ const config: PlaywrightTestConfig = {
     },
     {
       name: "mobile-chromium",
-      use: withBaseUse(devices["Pixel 7"])
+      use: {
+        ...withBaseUse(devices["Pixel 7"]),
+        baseURL: `http://localhost:${process.env.PLAYWRIGHT_APP_PORT ?? "4173"}`
+      }
     }
   ]
 }
