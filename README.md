@@ -42,3 +42,5 @@ Copyright (c) 2008, Wikidot Inc.
 ```
 
 Some directories carry wiki-derived third-party content under CC BY-SA 3.0 (the Theme Lab fonts mostly under OFL 1.1), declared per area in their attribution files; the license texts are in [LICENSES/](LICENSES/).
+
+<!-- Coverage shape demo (cov-w4, 2026-12-19): docs-only change, do not merge. -->
