@@ -241,6 +241,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Record coverage job start
+        run: touch coverage-job-start.marker
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -297,6 +299,28 @@ jobs:
           grep -q '^SF:' framerail/coverage/lcov.info
           grep -q '^end_of_record' framerail/coverage/lcov.info
           echo "payload_state=verified" >> "${GITHUB_OUTPUT}"
+      - name: Run coverage report validator tests
+        run: python3 -m unittest scripts.validate_coverage_report_test
+      - name: Collect changed files for coverage reconciliation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            if [ -n "${{ github.event.before }}" ]; then
+              gh api "repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}" --jq '.files[].filename' | sed -n 's|^framerail/||p' > coverage-changed-files.txt
+            fi
+            exit 0
+          fi
+          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' | sed -n 's|^framerail/||p' > coverage-changed-files.txt
+      - name: Validate Framerail coverage report before upload
+        run: |
+          set -euo pipefail
+          args=(--config scripts/coverage-report-lanes.json --repo-root framerail --lane framerail --job-start-file coverage-job-start.marker --json-out coverage-validation-framerail.json)
+          if [ -s coverage-changed-files.txt ]; then
+            args+=(--changed-files coverage-changed-files.txt)
+          fi
+          python3 scripts/validate_coverage_report.py "${args[@]}"
       - name: Upload Framerail coverage to Codecov
         id: codecov-upload
         if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
@@ -307,6 +331,7 @@ jobs:
         with:
           files: framerail/coverage/lcov.info
           flags: framerail
+          disable_search: true
           fail_ci_if_error: true
       - name: Record the coverage upload states
         id: codecov-report
@@ -412,6 +437,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Record coverage job start
+        run: touch coverage-job-start.marker
       - name: Install system build dependencies
         run: |
           sudo apt-get update -qq
@@ -501,6 +528,28 @@ jobs:
       - name: Upload Deepwell render coverage to Codecov
         id: codecov-upload
         if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
+      - name: Run coverage report validator tests
+        run: python3 -m unittest scripts.validate_coverage_report_test
+      - name: Collect changed files for coverage reconciliation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            if [ -n "${{ github.event.before }}" ]; then
+              gh api "repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}" --jq '.files[].filename' | sed -n 's|^deepwell/||p' > coverage-changed-files.txt
+            fi
+            exit 0
+          fi
+          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' | sed -n 's|^deepwell/||p' > coverage-changed-files.txt
+      - name: Validate Deepwell render coverage report before upload
+        run: |
+          set -euo pipefail
+          args=(--config scripts/coverage-report-lanes.json --repo-root deepwell --lane deepwell-render --job-start-file coverage-job-start.marker --json-out coverage-validation-deepwell-render.json)
+          if [ -s coverage-changed-files.txt ]; then
+            args+=(--changed-files coverage-changed-files.txt)
+          fi
+          python3 scripts/validate_coverage_report.py "${args[@]}"
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         continue-on-error: true
         env:
@@ -508,6 +557,7 @@ jobs:
         with:
           files: deepwell/cobertura-render.xml
           flags: deepwell-render
+          disable_search: true
           fail_ci_if_error: true
 
       - name: Record the coverage upload states
@@ -602,6 +652,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Record coverage job start
+        run: touch coverage-job-start.marker
       - name: Install system build dependencies
         run: |
           sudo apt-get update -qq
@@ -688,6 +740,28 @@ jobs:
           test -s deepwell/cobertura-core.xml
           python3 -c "import xml.etree.ElementTree as ET; ET.parse('deepwell/cobertura-core.xml')"
           echo "payload_state=verified" >> "${GITHUB_OUTPUT}"
+      - name: Run coverage report validator tests
+        run: python3 -m unittest scripts.validate_coverage_report_test
+      - name: Collect changed files for coverage reconciliation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            if [ -n "${{ github.event.before }}" ]; then
+              gh api "repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}" --jq '.files[].filename' | sed -n 's|^deepwell/||p' > coverage-changed-files.txt
+            fi
+            exit 0
+          fi
+          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' | sed -n 's|^deepwell/||p' > coverage-changed-files.txt
+      - name: Validate Deepwell core coverage report before upload
+        run: |
+          set -euo pipefail
+          args=(--config scripts/coverage-report-lanes.json --repo-root deepwell --lane deepwell-core --job-start-file coverage-job-start.marker --json-out coverage-validation-deepwell-core.json)
+          if [ -s coverage-changed-files.txt ]; then
+            args+=(--changed-files coverage-changed-files.txt)
+          fi
+          python3 scripts/validate_coverage_report.py "${args[@]}"
       - name: Upload Deepwell core coverage to Codecov
         id: codecov-upload
         if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
@@ -698,6 +772,7 @@ jobs:
         with:
           files: deepwell/cobertura-core.xml
           flags: deepwell-core
+          disable_search: true
           fail_ci_if_error: true
       - name: Record the coverage upload states
         id: codecov-report
