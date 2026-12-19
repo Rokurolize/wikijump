@@ -319,6 +319,10 @@ jobs:
             .github/tests/compat-check-selection.test.mjs \
             .github/tests/wikidot-spec-corpus.test.mjs
 
+      - name: Codecov ingestion check tests
+        if: steps.plan.outputs.policy == '1'
+        run: python3 -m unittest scripts/codecov_ingest_check_test.py
+
       - name: Locales formatting and validation
         if: steps.plan.outputs.locales == '1'
         run: |
