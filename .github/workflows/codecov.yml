@@ -33,10 +33,14 @@ jobs:
       deepwell-core: ${{ steps.changes.outputs.deepwell-core }}
       framerail: ${{ steps.changes.outputs.framerail }}
     steps:
+      - name: Check out the pull-request head
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
       - name: Detect changed coverage targets
         id: changes
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" != "pull_request" ]; then
@@ -50,7 +54,8 @@ jobs:
           deepwell_render=false
           deepwell_core=false
           framerail=false
-          files="$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')"
+          merge_base="$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
+          files="$(git diff --name-only "$merge_base" "${{ github.event.pull_request.head.sha }}")"
           while IFS= read -r file; do
             case "$file" in
               deepwell/deepwell-render/*|deepwell/Cargo.toml|deepwell/Cargo.lock|rust-toolchain.toml|.github/workflows/codecov.yml)
@@ -81,6 +86,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
       - name: Create empty LCOV report for non-code PRs
         run: printf 'TN:not-applicable\n' > /tmp/empty.lcov
       - name: Classify the coverage upload
@@ -233,6 +241,7 @@ jobs:
           path: coverage-receipt.json
           retention-days: 14
           if-no-files-found: error
+          overwrite: true
 
   framerail-coverage:
     needs: detect
