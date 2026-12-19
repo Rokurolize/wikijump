@@ -11,7 +11,11 @@ from scripts.coverage_change_classifier import (
     MEASURED,
     OUT_OF_SCOPE,
     Classifier,
+    codecov_flag_names,
+    codecov_patch_target,
+    main,
     policy_errors,
+    proposed_config_errors,
     read_changes,
 )
 
@@ -170,8 +174,63 @@ class WikijumpConfigTest(unittest.TestCase):
 
 
 class WikijumpPolicyValidationTest(unittest.TestCase):
+    def write_policy_root(self, codecov_text):
+        root = Path(tempfile.mkdtemp())
+        workflow_path = root / ".github" / "workflows" / "codecov.yml"
+        workflow_path.parent.mkdir(parents=True)
+        workflow_path.write_text("name: Codecov Coverage\n", encoding="utf-8")
+        (root / "codecov.yml").write_text(codecov_text, encoding="utf-8")
+        return root
+
     def test_the_real_policy_is_valid(self):
         self.assertEqual(policy_errors(CONFIG, REPO_ROOT), [])
+
+    def test_patch_target_accepts_quoted_and_commented_forms(self):
+        self.assertEqual(codecov_patch_target("coverage:\n  status:\n    patch:\n      default:\n        target: \"80%\"\n"), "80%")
+        self.assertEqual(codecov_patch_target("coverage:\n  status:\n    patch:\n      default:\n        target: 80% # Required patch coverage\n"), "80%")
+
+    def test_patch_target_ignores_a_patch_block_outside_coverage_status(self):
+        text = "coverage:\n  status:\n    project:\n      default:\n        target: auto\n  unrelated:\n    patch:\n      default:\n        target: 80%\n"
+        self.assertIsNone(codecov_patch_target(text))
+        root = self.write_policy_root(text)
+        self.assertTrue(any("patch status target" in error for error in policy_errors(CONFIG, root)))
+
+    def test_flag_names_accept_quoted_keys(self):
+        self.assertEqual(codecov_flag_names("flags:\n  \"deepwell\":\n    paths: []\n  'framerail':\n    paths: []\n"), ["deepwell", "framerail"])
+        self.assertEqual(codecov_flag_names((REPO_ROOT / "codecov.yml").read_text(encoding="utf-8")), ["deepwell", "framerail"])
+
+    def test_malformed_proposed_config_is_an_error(self):
+        path = Path(tempfile.mkdtemp()) / "coverage_change_classifier.json"
+        path.write_text("{", encoding="utf-8")
+        self.assertTrue(any("not valid JSON" in error for error in proposed_config_errors(path, REPO_ROOT)))
+
+    def test_missing_and_invalid_proposed_configs_are_errors(self):
+        missing = Path(tempfile.mkdtemp()) / "absent.json"
+        self.assertTrue(any("missing" in error for error in proposed_config_errors(missing, REPO_ROOT)))
+        config = json.loads(json.dumps(CONFIG))
+        config["version"] = 99
+        path = Path(tempfile.mkdtemp()) / "coverage_change_classifier.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        self.assertTrue(any("unsupported classifier config version" in error for error in proposed_config_errors(path, REPO_ROOT)))
+
+    def test_the_real_config_is_a_valid_proposed_config(self):
+        self.assertEqual(proposed_config_errors(REPO_ROOT / "scripts" / "coverage_change_classifier.json", REPO_ROOT), [])
+
+    def test_classify_fails_when_the_proposed_config_is_malformed(self):
+        root = self.write_policy_root((REPO_ROOT / "codecov.yml").read_text(encoding="utf-8"))
+        directory = Path(tempfile.mkdtemp())
+        config_path = directory / "trusted.json"
+        config_path.write_text(json.dumps(CONFIG), encoding="utf-8")
+        changes_path = directory / "changes.tsv"
+        changes_path.write_text("modified\tscripts/coverage_change_classifier.json\n", encoding="utf-8")
+        proposed_path = directory / "proposed.json"
+        proposed_path.write_text("{", encoding="utf-8")
+        out_path = directory / "classification.json"
+        code = main(["classify", "--config", str(config_path), "--event", "pull_request", "--changes-file", str(changes_path), "--policy-root", str(root), "--proposed-config", str(proposed_path), "--out", str(out_path)])
+        self.assertEqual(code, 1)
+        result = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual(result["verdict"]["result"], "fail")
+        self.assertTrue(any("not valid JSON" in error for error in result["policy"]["errors"]))
 
     def test_a_removed_flag_is_a_policy_error(self):
         root = Path(tempfile.mkdtemp())
