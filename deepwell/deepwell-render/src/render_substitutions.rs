@@ -26,7 +26,7 @@
 //! comment corruption such as `[!-- comment --]`, and supports paired
 //! container quotes (`,,...''`) spanning multiple inline elements.
 
-/// Configuration controlling which render-time typography substitutions run.
+/// Configuration controlling which render-time typography substitutions run. (Coverage shape demo, cov-w4: backend-only change, do not merge.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderSubstitutionConfig {
     pub ellipsis: bool,
