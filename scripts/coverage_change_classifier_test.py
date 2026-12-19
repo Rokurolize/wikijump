@@ -221,6 +221,22 @@ class WikijumpPolicyValidationTest(unittest.TestCase):
         self.assertTrue(any("must be an array of strings" in error for error in proposed_config_errors(path, REPO_ROOT)))
         self.assertTrue(any("must be an array of strings" in error for error in policy_errors(config, REPO_ROOT)))
 
+    def test_non_array_lane_populations_are_errors(self):
+        config = json.loads(json.dumps(CONFIG))
+        config["lanes"] = {}
+        path = Path(tempfile.mkdtemp()) / "coverage_change_classifier.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        self.assertTrue(any("must be an array" in error for error in proposed_config_errors(path, REPO_ROOT)))
+
+    def test_nul_delimited_git_format_keeps_unicode_paths(self):
+        with tempfile.NamedTemporaryFile("wb", suffix=".tsv", delete=False) as handle:
+            handle.write("M\0deepwell/src/lib.rs\0R100\0docs/\u65e5\u672c\u8a9e.md\0docs/guide.md\0T\0framerail/src/link.ts\0".encode("utf-8"))
+            tsv_path = handle.name
+        changes = read_changes(tsv_path)
+        self.assertEqual(changes[0], {"status": "modified", "path": "deepwell/src/lib.rs", "previous_path": None})
+        self.assertEqual(changes[1], {"status": "renamed", "path": "docs/guide.md", "previous_path": "docs/\u65e5\u672c\u8a9e.md"})
+        self.assertEqual(changes[2], {"status": "modified", "path": "framerail/src/link.ts", "previous_path": None})
+
     def test_the_real_config_is_a_valid_proposed_config(self):
         self.assertEqual(proposed_config_errors(REPO_ROOT / "scripts" / "coverage_change_classifier.json", REPO_ROOT), [])
 
