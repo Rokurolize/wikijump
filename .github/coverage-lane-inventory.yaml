@@ -1,0 +1,204 @@
+inventory_version: 1
+repository: Rokurolize/wikijump
+recorded_at: "2026-12-19"
+recorded_for:
+  branch: develop
+  head_sha: 9f3585e807d1d4cdc3473fcbbaae92cdbd4edca9
+  audit_baseline_sha: 9f3585e807d1d4cdc3473fcbbaae92cdbd4edca9
+  baseline_drift: none (current develop head equals the 2026-12-19 audit baseline)
+owner_default: repository maintainers (fork maintained by Rokurolize; PRs target develop)
+
+policy:
+  file: codecov.yml
+  project_status: { informational: true }
+  patch_status:
+    target: "80%"
+    informational: false
+    paths: [deepwell/deepwell-render/src/, framerail/src/]
+  flags:
+    deepwell: { paths: [deepwell/src/, deepwell/deepwell-render/src/] }
+    framerail: { paths: [framerail/src/] }
+  required_status_check: codecov/patch (per 2026-12-19 audit of branch protection on develop; recheck before relying on it)
+  uploader: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 (v7.1.1), token-gated, fail_ci_if_error false
+
+path_classes:
+  production:
+    - deepwell/src/ (deepwell-core library and services)
+    - deepwell/deepwell-render/src/
+    - deepwell/deepwell-models/src/
+    - deepwell/shell/ (deepwell binary crate)
+    - deepwell/ftml-wasm/
+    - deepwell/relation-impl-derive/ (proc-macro crate)
+    - framerail/src/
+    - wws/src/ (separate Cargo workspace, own Cargo.lock)
+    - locales/validator/src/ (wikijump-locales-validator crate)
+    - locales/ (Fluent locale data, declarative)
+  generated:
+    - deepwell/deepwell-models/ model code and deepwell/migrations/ SQL (schema artifacts, reviewed as data)
+    - framerail build output and .svelte-kit/ (untracked build products)
+  tests:
+    - deepwell/tests/ (integration and proptest entry points, e.g. ftml_proptests.rs)
+    - deepwell/test/ (fixtures such as page_query)
+    - framerail/tests/ (unit *.test.ts/*.test.js and Playwright *.spec.ts entry points)
+  fixtures:
+    - deepwell/test/
+    - framerail/tests/ support files and stories
+  diagnostics:
+    - deepwell/seeder/, deepwell/importer/, deepwell/scripts/, deepwell/misc/
+    - scripts/ (repository tooling, including the coverage runner scripts/run-framerail-coverage.mjs)
+  integration_only:
+    - install/ (Standing deployment, promotion, and validation tooling; verified by promotion evidence, not unit coverage)
+    - .github/workflows/docker-build-*.yaml and komodo-deploy.*.yaml (deployment lanes)
+
+lanes:
+  - id: wj-deepwell-render-pr
+    workflow: .github/workflows/codecov.yml
+    job: deepwell-coverage (pull_request variant)
+    events: [pull_request, workflow_dispatch]
+    branches: [develop]
+    paths: [deepwell/deepwell-render/src/]
+    test_entry_point: cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-render --lib --locked --profile ci --features ftml/test-support --cobertura --output-path deepwell/cobertura.xml
+    test_selector: deepwell-render library tests only
+    features: [ftml/test-support]
+    runner: ubuntu-latest
+    target: x86_64-unknown-linux-gnu
+    toolchain: rust-toolchain.toml pinned channel, profile minimal plus llvm-tools-preview; cargo-llvm-cov via taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c (v2); sccache via mozilla-actions/sccache-action
+    instrumentation: { tool: cargo-llvm-cov (LLVM source-based coverage), metrics: [line], branch_records: none recorded }
+    report: { format: Cobertura, path: deepwell/cobertura.xml, upload: codecov-action v7.1.1 with files pinned, flags: [deepwell], token_gated: true }
+    exclusions:
+      - { what: deepwell-core and all other workspace members, reason: the PR variant of the job builds only the deepwell-render package }
+    merge_action: feeds the codecov/patch 80% status for deepwell/deepwell-render/src/ paths; audit sample PR #4838 head 5b8bb190fb042f2b3f9f9e506b97127d0b3ea1e0 reported 76 files at 90.82% under this lane
+    comparability_note: "this lane's population (deepwell-render) is NOT the same population as wj-deepwell-core-develop (deepwell-core, services::render:: subset); the shared deepwell flag therefore mixes two contracts, which a later programme item addresses"
+  - id: wj-deepwell-core-develop
+    workflow: .github/workflows/codecov.yml
+    job: deepwell-coverage (push variant)
+    events: [push, workflow_dispatch]
+    branches: [develop]
+    paths: [deepwell/**, framerail/**, locales/**, rust-toolchain.toml, scripts/run-framerail-coverage.mjs, .github/workflows/codecov.yml (workflow path filters on push)]
+    test_entry_point: "cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell/cobertura.xml -- services::render::"
+    test_selector: "services::render:: test-name filter inside deepwell-core library tests"
+    features: []
+    runner: ubuntu-latest
+    target: x86_64-unknown-linux-gnu
+    toolchain: same as wj-deepwell-render-pr
+    instrumentation: { tool: cargo-llvm-cov (LLVM source-based coverage), metrics: [line], branch_records: none recorded }
+    report: { format: Cobertura, path: deepwell/cobertura.xml, upload: codecov-action v7.1.1 with files pinned, flags: [deepwell], token_gated: true }
+    exclusions:
+      - { what: "deepwell-core tests outside services::render::", reason: the push variant filters the run to the render service tests only }
+      - { what: deepwell-render package, reason: not built by the push variant; its develop-baseline presence in the audit came from carryforward or other uploads, and the audit develop report showed zero files at deepwell/deepwell-render/src/ }
+    merge_action: baseline-only lane (develop pushes are already merged); audit develop report showed 551 deepwell/src files plus 9 framerail/src/lib files at 23.98% combined across flags
+    comparability_note: "see wj-deepwell-render-pr; the two lanes share the deepwell flag while measuring different populations and selectors"
+  - id: wj-framerail-coverage
+    workflow: .github/workflows/codecov.yml
+    job: framerail-coverage
+    events: [push, pull_request, workflow_dispatch]
+    branches: [develop]
+    paths: [framerail/src/]
+    test_entry_point: pnpm --dir framerail run test:coverage, which runs node scripts/run-framerail-coverage.mjs
+    test_selector: default target only, tests/wave28-core-sweep.test.ts (the script accepts explicit target arguments but the workflow passes none)
+    runner: ubuntu-latest
+    target: Node 26.15.1, pnpm 12.28.0 via Corepack
+    toolchain: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce (v7.2.0)
+    instrumentation: { tool: Node --experimental-test-coverage with --test-reporter=lcov, metrics: [line] }
+    report: { format: LCOV, path: framerail/coverage/lcov.info, upload: codecov-action v7.1.1 with files pinned, flags: [framerail], token_gated: true }
+    exclusions:
+      - { what: every framerail test file except tests/wave28-core-sweep.test.ts, reason: the coverage script's default target list contains only that one file, so the normal unit entry point (scripts/run-framerail-unit-tests.sh, tests/*.test.js and tests/*.test.ts) is not the coverage source }
+      - { what: framerail server entry points outside framerail/src/, reason: outside the flag path list in codecov.yml }
+    merge_action: feeds the codecov/patch 80% status for framerail/src/ paths
+  - id: wj-codecov-noop
+    workflow: .github/workflows/codecov.yml
+    job: codecov-noop
+    events: [pull_request]
+    branches: [develop]
+    paths: []
+    test_entry_point: none (detect job reports deepwell=false and framerail=false for the PR)
+    runner: ubuntu-24.04
+    target: none
+    toolchain: none
+    instrumentation: { tool: none, metrics: [] }
+    report: { format: LCOV (empty, TN only), path: /tmp/empty.lcov, upload: codecov-action v7.1.1 with disable_search true, flags: [], token_gated: true }
+    exclusions:
+      - { what: whole repository, reason: by construction for PRs that touch neither deepwell nor framerail coverage targets }
+    merge_action: keeps a Codecov upload present for non-code PRs; the empty report is a placeholder, not a measurement (a later programme item replaces it with an explicit not-applicable receipt)
+  - id: wj-pr-checks
+    workflow: .github/workflows/pr-checks.yml
+    job: targeted, formal, framerail-lint, framerail-unit
+    events: [pull_request]
+    branches: [develop]
+    paths: ["** (path-selected per job)"]
+    test_entry_point: targeted Rust checks; formal verification checks; framerail lint; framerail-unit runs scripts/run-framerail-unit-tests.sh (framerail tests/*.test.js and tests/*.test.ts under the no-external-network guard)
+    runner: per workflow
+    target: x86_64-unknown-linux-gnu and Node (framerail jobs)
+    toolchain: per workflow
+    instrumentation: { tool: none, metrics: [] }
+    report: { format: none, path: none, upload: none }
+    flags: []
+    exclusions: []
+    merge_action: these jobs carry the repository's actual PR merge gates alongside codecov/patch; the framerail-unit job is the normal unit entry point and emits no coverage (see wj-framerail-coverage exclusion)
+  - id: wj-framerail-browser-tests
+    workflow: framerail/package.json scripts (test, test:browser-support), driven by CI lanes outside the coverage workflow
+    job: playwright-runner
+    events: [pull_request, push per driving workflow]
+    branches: [develop]
+    paths: [framerail/tests/, framerail/src/]
+    test_entry_point: "../scripts/run-browser-test-no-external-network.sh node tests/playwright-runner.ts"
+    runner: per driving workflow
+    target: Chromium via Playwright
+    toolchain: Node 26.15.1, pnpm 12.28.0
+    instrumentation: { tool: none, metrics: [] }
+    report: { format: none, path: none, upload: none }
+    flags: []
+    exclusions: []
+    merge_action: behavioral lane only; no coverage export expected or produced
+  - id: wj-deepwell-integration-tests
+    workflow: entry points only (driven by validation lanes outside the coverage workflow)
+    job: none in .github/workflows/codecov.yml
+    events: [pull_request, push per driving workflow]
+    branches: [develop]
+    paths: [deepwell/tests/, deepwell/test/, deepwell/src/]
+    test_entry_point: cargo test --manifest-path deepwell/Cargo.toml --tests (includes deepwell/tests/ftml_proptests.rs); deepwell/test/page_query fixtures
+    runner: per driving workflow
+    target: x86_64-unknown-linux-gnu
+    toolchain: rust-toolchain.toml pinned channel
+    instrumentation: { tool: none, metrics: [] }
+    report: { format: none, path: none, upload: none }
+    flags: []
+    exclusions:
+      - { what: whole integration population, reason: no coverage lane instruments deepwell integration tests today; the audit develop report's zero-hit service files come from the library lanes above, not from these tests }
+    merge_action: behavioral evidence only
+  - id: wj-uninstrumented-populations
+    workflow: none
+    job: none
+    events: []
+    branches: [develop]
+    paths: [wws/src/, locales/, deepwell/deepwell-models/src/, deepwell/shell/, deepwell/importer/, install/]
+    test_entry_point: wws has its own Cargo workspace and tests (wws/tests); locales/validator is a standalone crate; neither is referenced by .github/workflows/codecov.yml or codecov.yml flags
+    runner: none
+    target: none
+    toolchain: none
+    instrumentation: { tool: none, metrics: [] }
+    report: { format: none, path: none, upload: none }
+    flags: []
+    exclusions:
+      - { what: wws (32 tracked src files), locales (111 tracked files), deepwell-models (172 tracked src files), shell, importer, install tooling, reason: no lane measures them today; they are recorded so the denominator discussion starts from tracked paths rather than from whichever files a report happened to contain. The audit develop report likewise showed no WWS, locale validator, or Standing files }
+    merge_action: none; the codecov/patch 80% rule does not apply to these paths today
+
+packages:
+  - { name: deepwell-core, manifest: deepwell/Cargo.toml, kind: workspace root package, production_paths: [deepwell/src/], tracked_src_files: 730 }
+  - { name: deepwell-render, manifest: deepwell/deepwell-render/Cargo.toml, kind: workspace member, production_paths: [deepwell/deepwell-render/src/], tracked_src_files: 92 }
+  - { name: deepwell-models, manifest: deepwell/deepwell-models/Cargo.toml, kind: workspace member, production_paths: [deepwell/deepwell-models/src/], tracked_src_files: 172 }
+  - { name: deepwell (binary, crate deepwell-ftml), manifest: deepwell/shell/Cargo.toml, kind: workspace member, production_paths: [deepwell/shell/] }
+  - { name: ftml-wasm, manifest: deepwell/ftml-wasm/Cargo.toml, kind: workspace member, production_paths: [deepwell/ftml-wasm/] }
+  - { name: relation-impl-derive, manifest: deepwell/relation-impl-derive/Cargo.toml, kind: workspace member (proc-macro), production_paths: [deepwell/relation-impl-derive/] }
+  - { name: framerail, manifest: framerail/package.json, kind: SvelteKit frontend (pnpm), production_paths: [framerail/src/], tracked_src_files: 641 }
+  - { name: wws, manifest: wws/Cargo.toml, kind: separate Cargo workspace, production_paths: [wws/src/], tracked_src_files: 32 }
+  - { name: wikijump-locales-validator, manifest: locales/validator/Cargo.toml, kind: standalone crate, production_paths: [locales/validator/] }
+  - { name: ftml pin, manifest: deepwell/Cargo.toml workspace.dependencies, kind: external dependency pin, detail: "ftml git rev 5b9bfc362bb5a9f0c0ea02bb4e66f37a6e0e84ee, version 1.42.1" }
+
+tracked_file_counts:
+  deepwell_src: 730
+  deepwell_render_src: 92
+  deepwell_models_src: 172
+  framerail_src: 641
+  wws_src: 32
+  locales: 111
