@@ -493,5 +493,7 @@ test("Codecov restores the warmed llvm-cov CI deps cache and produces both Deepw
   assert.ok(noopStart >= 0, "codecov-noop job is missing")
   const noop = codecov.slice(noopStart, codecov.indexOf("  framerail-coverage:", noopStart))
   assert.match(noop, /needs: detect\n    if: github\.event_name == 'pull_request' && needs\.detect\.outputs\.deepwell-render == 'false' && needs\.detect\.outputs\.deepwell-core == 'false' && needs\.detect\.outputs\.framerail == 'false'/u)
+  assert.match(noop, /uses: actions\/upload-artifact@[0-9a-f]{40}/u)
+  assert.match(noop, /TN:not-applicable/u)
   assert.match(noop, /uses: codecov\/codecov-action@[0-9a-f]{40}/u)
 })

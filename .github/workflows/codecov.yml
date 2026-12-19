@@ -82,7 +82,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Create empty LCOV report for non-code PRs
-        run: printf 'TN:\n' > /tmp/empty.lcov
+        run: printf 'TN:not-applicable\n' > /tmp/empty.lcov
       - name: Classify the coverage upload
         id: codecov-classify
         env:
