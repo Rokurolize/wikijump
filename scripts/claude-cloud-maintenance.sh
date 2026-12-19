@@ -5,8 +5,8 @@ if [[ "${CLAUDE_CODE_REMOTE:-}" != "true" ]]; then
   exit 0
 fi
 
-script_revision=2026-12-04.1
-node_version=26.15.0
+script_revision=2026-12-19.1
+node_version=26.15.1
 required_rust_version=stable
 pnpm_version=12.28.0
 trusted_node24_dir=/opt/wikijump/trusted-node24

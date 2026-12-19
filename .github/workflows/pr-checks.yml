@@ -66,7 +66,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
 
       - name: Plan targeted checks from the changed paths
         id: plan
@@ -340,7 +340,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
 
       - name: Plan formal checks from the changed paths
         id: plan
@@ -412,7 +412,7 @@ jobs:
         if: steps.detect.outputs.framerail == '1'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
 
       - name: Enable pnpm via Corepack
         if: steps.detect.outputs.framerail == '1'
@@ -517,7 +517,7 @@ jobs:
         if: steps.detect.outputs.framerail == '1'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
 
       - name: Enable pnpm via Corepack
         if: steps.detect.outputs.framerail == '1'
