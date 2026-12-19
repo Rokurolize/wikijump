@@ -161,7 +161,7 @@ jobs:
               fi
               rm -f "${body_file}"
               case "${ingest_state}" in
-                ingested|ingested_not_applicable|ingestion_error) break ;;
+                ingested|ingested_not_applicable) break ;;
               esac
               if [ "${attempt}" -lt 15 ]; then
                 sleep 20
@@ -332,7 +332,7 @@ jobs:
               fi
               rm -f "${body_file}"
               case "${ingest_state}" in
-                ingested|ingested_not_applicable|ingestion_error) break ;;
+                ingested|ingested_not_applicable) break ;;
               esac
               if [ "${attempt}" -lt 15 ]; then
                 sleep 20
@@ -534,7 +534,7 @@ jobs:
               fi
               rm -f "${body_file}"
               case "${ingest_state}" in
-                ingested|ingested_not_applicable|ingestion_error) break ;;
+                ingested|ingested_not_applicable) break ;;
               esac
               if [ "${attempt}" -lt 15 ]; then
                 sleep 20
@@ -723,7 +723,7 @@ jobs:
               fi
               rm -f "${body_file}"
               case "${ingest_state}" in
-                ingested|ingested_not_applicable|ingestion_error) break ;;
+                ingested|ingested_not_applicable) break ;;
               esac
               if [ "${attempt}" -lt 15 ]; then
                 sleep 20
