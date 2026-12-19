@@ -15,6 +15,9 @@ on:
       - locales/**
       - rust-toolchain.toml
       - scripts/run-framerail-coverage.mjs
+      - scripts/validate_coverage_report.py
+      - scripts/validate_coverage_report_test.py
+      - scripts/coverage-report-lanes.json
       - .github/workflows/codecov.yml
   pull_request:
     branches:
@@ -53,17 +56,17 @@ jobs:
           files="$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')"
           while IFS= read -r file; do
             case "$file" in
-              deepwell/deepwell-render/*|deepwell/Cargo.toml|deepwell/Cargo.lock|rust-toolchain.toml|.github/workflows/codecov.yml)
+              deepwell/deepwell-render/*|deepwell/Cargo.toml|deepwell/Cargo.lock|rust-toolchain.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
                 deepwell_render=true
                 ;;
             esac
             case "$file" in
-              deepwell/*|locales/*|rust-toolchain.toml|.github/workflows/codecov.yml)
+              deepwell/*|locales/*|rust-toolchain.toml|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
                 deepwell_core=true
                 ;;
             esac
             case "$file" in
-              framerail/*|scripts/run-framerail-coverage.mjs|.github/workflows/codecov.yml)
+              framerail/*|scripts/run-framerail-coverage.mjs|scripts/validate_coverage_report.py|scripts/validate_coverage_report_test.py|scripts/coverage-report-lanes.json|.github/workflows/codecov.yml)
                 framerail=true
                 ;;
             esac
