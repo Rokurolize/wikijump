@@ -233,6 +233,7 @@ jobs:
           path: coverage-receipt.json
           retention-days: 14
           if-no-files-found: error
+          overwrite: true
 
   framerail-coverage:
     needs: detect
@@ -404,6 +405,7 @@ jobs:
           path: coverage-receipt.json
           retention-days: 14
           if-no-files-found: error
+          overwrite: true
 
   deepwell-render-coverage:
     needs: detect
@@ -798,3 +800,4 @@ jobs:
           path: coverage-receipt.json
           retention-days: 14
           if-no-files-found: error
+          overwrite: true
