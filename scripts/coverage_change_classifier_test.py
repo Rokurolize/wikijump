@@ -213,6 +213,14 @@ class WikijumpPolicyValidationTest(unittest.TestCase):
         path.write_text(json.dumps(config), encoding="utf-8")
         self.assertTrue(any("unsupported classifier config version" in error for error in proposed_config_errors(path, REPO_ROOT)))
 
+    def test_string_valued_pattern_fields_are_errors(self):
+        config = json.loads(json.dumps(CONFIG))
+        config["lanes"][0]["paths"] = "deepwell/deepwell-render/src/**"
+        path = Path(tempfile.mkdtemp()) / "coverage_change_classifier.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        self.assertTrue(any("must be an array of strings" in error for error in proposed_config_errors(path, REPO_ROOT)))
+        self.assertTrue(any("must be an array of strings" in error for error in policy_errors(config, REPO_ROOT)))
+
     def test_the_real_config_is_a_valid_proposed_config(self):
         self.assertEqual(proposed_config_errors(REPO_ROOT / "scripts" / "coverage_change_classifier.json", REPO_ROOT), [])
 
