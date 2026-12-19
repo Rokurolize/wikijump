@@ -14,10 +14,12 @@ coverage:
           - framerail/src/
 
 flags:
-  deepwell:
+  deepwell-render:
+    paths:
+      - deepwell/deepwell-render/src/
+  deepwell-core:
     paths:
       - deepwell/src/
-      - deepwell/deepwell-render/src/
   framerail:
     paths:
       - framerail/src/
