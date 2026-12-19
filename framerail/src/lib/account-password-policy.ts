@@ -1,3 +1,4 @@
+// Coverage shape demo (cov-w4): frontend-only change, do not merge.
 export const ACCOUNT_PASSWORD_MIN_CODE_POINTS = 15
 export const ACCOUNT_PASSWORD_TOO_SHORT = "account-password-too-short"
 
