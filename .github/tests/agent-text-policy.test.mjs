@@ -91,6 +91,8 @@ test("machine-generated Devin session footers are exempt from hard-wrap checks",
   assert.equal(lint({ prose: clean }).length, 0)
   const wrapped = pullRequestBodyInputs({ pull_request: { body: `A paragraph starts\nand continues here.\n\n${footer}\n`, user: { login: "Rokurolize" } } })
   assert.equal(lint({ prose: wrapped }).length, 1)
+  const crlf = pullRequestBodyInputs({ pull_request: { body: `- One complete item.\r\n\r\n${footer.replaceAll("\n", "\r\n")}\r\n`, user: { login: "Rokurolize" } } })
+  assert.equal(lint({ prose: crlf }).length, 0)
 })
 
 test("forbidden added comment shapes are rejected and externally constrained comments pass", () => {

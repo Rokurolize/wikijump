@@ -275,7 +275,7 @@ export function pullRequestBodyInputs(event) {
   if (!body) return []
   const logins = [event.pull_request?.user?.login, event.pull_request?.author?.login, event.sender?.login]
   if (logins.some((login) => typeof login === "string" && dependabotLogins.has(login.toLowerCase()))) return []
-  return [{ label: "pull request body", text: body.replace(devinSessionFooter, "") }]
+  return [{ label: "pull request body", text: body.replace(/\r\n?/gu, "\n").replace(devinSessionFooter, "") }]
 }
 
 function pullRequestBody(eventPath) {
