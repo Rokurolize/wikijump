@@ -29,7 +29,8 @@ jobs:
   detect:
     runs-on: ubuntu-24.04
     outputs:
-      deepwell: ${{ steps.changes.outputs.deepwell }}
+      deepwell-render: ${{ steps.changes.outputs.deepwell-render }}
+      deepwell-core: ${{ steps.changes.outputs.deepwell-core }}
       framerail: ${{ steps.changes.outputs.framerail }}
     steps:
       - name: Detect changed coverage targets
@@ -40,18 +41,25 @@ jobs:
           set -euo pipefail
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             {
-              echo "deepwell=true"
+              echo "deepwell-render=true"
+              echo "deepwell-core=true"
               echo "framerail=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          deepwell=false
+          deepwell_render=false
+          deepwell_core=false
           framerail=false
           files="$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')"
           while IFS= read -r file; do
             case "$file" in
+              deepwell/deepwell-render/*|deepwell/Cargo.toml|deepwell/Cargo.lock|rust-toolchain.toml|.github/workflows/codecov.yml)
+                deepwell_render=true
+                ;;
+            esac
+            case "$file" in
               deepwell/*|locales/*|rust-toolchain.toml|.github/workflows/codecov.yml)
-                deepwell=true
+                deepwell_core=true
                 ;;
             esac
             case "$file" in
@@ -61,13 +69,14 @@ jobs:
             esac
           done <<< "$files"
           {
-            echo "deepwell=$deepwell"
+            echo "deepwell-render=$deepwell_render"
+            echo "deepwell-core=$deepwell_core"
             echo "framerail=$framerail"
           } >> "$GITHUB_OUTPUT"
 
   codecov-noop:
     needs: detect
-    if: github.event_name == 'pull_request' && needs.detect.outputs.deepwell == 'false' && needs.detect.outputs.framerail == 'false'
+    if: github.event_name == 'pull_request' && needs.detect.outputs.deepwell-render == 'false' && needs.detect.outputs.deepwell-core == 'false' && needs.detect.outputs.framerail == 'false'
     runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
@@ -113,9 +122,9 @@ jobs:
           flags: framerail
           fail_ci_if_error: false
 
-  deepwell-coverage:
+  deepwell-render-coverage:
     needs: detect
-    if: needs.detect.outputs.deepwell == 'true'
+    if: needs.detect.outputs.deepwell-render == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -162,17 +171,73 @@ jobs:
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-render --lib --locked --profile ci --features ftml/test-support --cobertura --output-path deepwell/cobertura.xml
-          else
-            cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell/cobertura.xml -- services::render::
-          fi
-      - name: Upload Deepwell coverage to Codecov
+          cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-render --lib --locked --profile ci --features ftml/test-support --cobertura --output-path deepwell/cobertura-render.xml
+      - name: Upload Deepwell render coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: ${{ env.CODECOV_TOKEN != '' }}
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
-          files: deepwell/cobertura.xml
-          flags: deepwell
+          files: deepwell/cobertura-render.xml
+          flags: deepwell-render
+          fail_ci_if_error: false
+
+  deepwell-core-coverage:
+    needs: detect
+    if: needs.detect.outputs.deepwell-core == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libmagic-dev mold
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview
+          rustup default "$channel"
+      - name: Start sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: Restore the Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-v2-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'wws/Cargo.lock', 'locales/validator/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-v2-${{ runner.os }}-
+      - name: Restore Deepwell llvm-cov CI deps cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/llvm-cov-target/ci/.fingerprint
+            target/llvm-cov-target/ci/build
+            target/llvm-cov-target/ci/deps
+          key: deepwell-llvm-cov-ci-deps-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            deepwell-llvm-cov-ci-deps-${{ runner.os }}-
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Generate Deepwell core coverage report
+        env:
+          RUSTC_WRAPPER: sccache
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: |
+          set -euo pipefail
+          cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell/cobertura-core.xml -- services::render::
+      - name: Upload Deepwell core coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: ${{ env.CODECOV_TOKEN != '' }}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          files: deepwell/cobertura-core.xml
+          flags: deepwell-core
           fail_ci_if_error: false
