@@ -65,7 +65,8 @@ test("the generated exclusion SQL is Deepwell's foreign_snapshot_exclusion_sql",
     .replace(/\\"/gu, '"')
     .replaceAll('"site"', "site")
     .replaceAll("{page_id_ref}", "p.page_id")
-    .replaceAll("{site_id}", "6000006");
+    .replaceAll("{site_id}", "6000006")
+    .replaceAll("{branch_site_id}", "6000006");
   assert.equal(rendered, generated);
 });
 

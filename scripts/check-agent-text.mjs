@@ -268,13 +268,14 @@ function commitMessages(base, head, cwd) {
 }
 
 const dependabotLogins = new Set(["dependabot[bot]", "app/dependabot"])
+const devinSessionFooter = /\n?Link to Devin session: \S+\nOpen in Devin Desktop: \S+\nRequested by: \S+\s*$/u
 
 export function pullRequestBodyInputs(event) {
   const body = event?.pull_request?.body
   if (!body) return []
   const logins = [event.pull_request?.user?.login, event.pull_request?.author?.login, event.sender?.login]
   if (logins.some((login) => typeof login === "string" && dependabotLogins.has(login.toLowerCase()))) return []
-  return [{ label: "pull request body", text: body }]
+  return [{ label: "pull request body", text: body.replace(/\r\n?/gu, "\n").replace(devinSessionFooter, "") }]
 }
 
 function pullRequestBody(eventPath) {

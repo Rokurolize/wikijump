@@ -85,6 +85,16 @@ test("the dependabot body exemption does not loosen source-file checks", () => {
   assert.equal(violations[0].path, "docs/contributing.md")
 })
 
+test("machine-generated Devin session footers are exempt from hard-wrap checks", () => {
+  const footer = "Link to Devin session: https://app.devin.ai/sessions/example\nOpen in Devin Desktop: https://app.devin.ai/desktop/session/example\nRequested by: @Rokurolize"
+  const clean = pullRequestBodyInputs({ pull_request: { body: `- One complete item.\n\n${footer}\n`, user: { login: "Rokurolize" } } })
+  assert.equal(lint({ prose: clean }).length, 0)
+  const wrapped = pullRequestBodyInputs({ pull_request: { body: `A paragraph starts\nand continues here.\n\n${footer}\n`, user: { login: "Rokurolize" } } })
+  assert.equal(lint({ prose: wrapped }).length, 1)
+  const crlf = pullRequestBodyInputs({ pull_request: { body: `- One complete item.\r\n\r\n${footer.replaceAll("\n", "\r\n")}\r\n`, user: { login: "Rokurolize" } } })
+  assert.equal(lint({ prose: crlf }).length, 0)
+})
+
 test("forbidden added comment shapes are rejected and externally constrained comments pass", () => {
   const file = addedFile("deepwell/src/example.rs", [
     "// Step 1: load the page",
