@@ -22,6 +22,13 @@ flags:
     paths:
       - deepwell/src/
     carryforward: false
+  deepwell-core-unit:
+    paths:
+      - deepwell/src/
+  deepwell-integration:
+    paths:
+      - deepwell/src/
+      - deepwell/shell/src/
   framerail:
     paths:
       - framerail/src/
