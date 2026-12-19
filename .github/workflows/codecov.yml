@@ -15,6 +15,7 @@ on:
       - locales/**
       - rust-toolchain.toml
       - scripts/run-framerail-coverage.mjs
+      - scripts/run-browser-test-no-external-network.sh
       - .github/workflows/codecov.yml
   pull_request:
     branches:
@@ -32,6 +33,7 @@ jobs:
       deepwell-render: ${{ steps.changes.outputs.deepwell-render }}
       deepwell-core: ${{ steps.changes.outputs.deepwell-core }}
       framerail: ${{ steps.changes.outputs.framerail }}
+      framerail-browser: ${{ steps.changes.outputs.framerail-browser }}
     steps:
       - name: Detect changed coverage targets
         id: changes
@@ -44,12 +46,14 @@ jobs:
               echo "deepwell-render=true"
               echo "deepwell-core=true"
               echo "framerail=true"
+              echo "framerail-browser=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           deepwell_render=false
           deepwell_core=false
           framerail=false
+          framerail_browser=false
           files="$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')"
           while IFS= read -r file; do
             case "$file" in
@@ -67,16 +71,22 @@ jobs:
                 framerail=true
                 ;;
             esac
+            case "$file" in
+              framerail/*|locales/*|scripts/run-browser-test-no-external-network.sh|scripts/run-framerail-coverage.mjs|.github/workflows/codecov.yml)
+                framerail_browser=true
+                ;;
+            esac
           done <<< "$files"
           {
             echo "deepwell-render=$deepwell_render"
             echo "deepwell-core=$deepwell_core"
             echo "framerail=$framerail"
+            echo "framerail-browser=$framerail_browser"
           } >> "$GITHUB_OUTPUT"
 
   codecov-noop:
     needs: detect
-    if: github.event_name == 'pull_request' && needs.detect.outputs.deepwell-render == 'false' && needs.detect.outputs.deepwell-core == 'false' && needs.detect.outputs.framerail == 'false'
+    if: github.event_name == 'pull_request' && needs.detect.outputs.deepwell-render == 'false' && needs.detect.outputs.deepwell-core == 'false' && needs.detect.outputs.framerail == 'false' && needs.detect.outputs.framerail-browser == 'false'
     runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
@@ -404,6 +414,53 @@ jobs:
           path: coverage-receipt.json
           retention-days: 14
           if-no-files-found: error
+
+      - name: Publish Framerail coverage report artifact
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: always()
+        with:
+          name: framerail-coverage-report
+          path: |
+            framerail/coverage/lcov.info
+            framerail/coverage/coverage-inventory.json
+          retention-days: 14
+          if-no-files-found: error
+
+  framerail-browser-behavioral:
+    name: Framerail browser integration (behavioral only, not a coverage source)
+    needs: detect
+    if: needs.detect.outputs.framerail-browser == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+      - name: Enable pnpm via Corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.28.0 --activate
+      - name: Install Framerail dependencies
+        run: pnpm --dir framerail install --frozen-lockfile
+      - name: Install Chromium for Playwright
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.ms-playwright
+        run: pnpm --dir framerail exec playwright install --with-deps chromium
+      - name: Run browser-support suite (behavioral evidence only)
+        working-directory: framerail
+        run: ../scripts/run-browser-test-no-external-network.sh env PLAYWRIGHT_BROWSERS_PATH=${{ github.workspace }}/.ms-playwright node tests/playwright-runner.ts --config playwright.browser-support.config.ts --project=chromium --reporter=dot,html
+      - name: Publish browser behavioral report artifact
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: always()
+        with:
+          name: framerail-browser-behavioral-report
+          path: |
+            framerail/test-results
+            framerail/playwright-report
+          retention-days: 14
+          if-no-files-found: warn
 
   deepwell-render-coverage:
     needs: detect

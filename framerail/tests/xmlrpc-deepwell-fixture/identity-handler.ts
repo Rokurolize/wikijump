@@ -82,6 +82,7 @@ export const handleIdentityRpc = ({
       "fixture-platform-session-token",
       "fixture-authenticated-session-token",
       "fixture-other-session-token",
+      "fixture-owner-session-token",
       "fixture-contact-target-session-token",
       "fixture-contact-alpha-session-token",
       "fixture-contact-beta-session-token"
