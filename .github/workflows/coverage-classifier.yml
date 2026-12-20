@@ -16,7 +16,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: coverage-classifier-${{ github.event.pull_request.number }}
+  group: coverage-classifier-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -35,4 +35,33 @@ flags:
   framerail:
     paths:
       - framerail/src/
+      - framerail/server.ts
+      - framerail/startup-readiness.ts
+      - framerail/article-response-fast-path.ts
+      - framerail/sveltekit-options.ts
+      - framerail/packages/ftml-components/src/
     carryforward: false
+
+ignore:
+  - framerail/src/**/*.stories.ts
+
+component_management:
+  default_rules:
+    statuses:
+      - type: project
+        target: auto
+        threshold: 1%
+        informational: true
+  individual_components:
+    - component_id: deepwell_core
+      name: Deepwell core
+      paths:
+        - deepwell/src/**
+    - component_id: deepwell_render
+      name: Deepwell render
+      paths:
+        - deepwell/deepwell-render/src/**
+    - component_id: framerail
+      name: Framerail
+      paths:
+        - framerail/src/**
