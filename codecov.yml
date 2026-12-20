@@ -32,6 +32,11 @@ flags:
     paths:
       - deepwell/src/
       - deepwell/shell/src/
+  deepwell-integration-diagnostic:
+    carryforward: false
+    paths:
+      - deepwell/src/
+      - deepwell/shell/src/
   framerail:
     paths:
       - framerail/src/
