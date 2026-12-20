@@ -253,6 +253,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: Record coverage job start
         run: touch coverage-job-start.marker
       - name: Set up Node
@@ -315,16 +317,13 @@ jobs:
         run: python3 -m unittest scripts.validate_coverage_report_test
       - name: Collect changed files for coverage reconciliation
         env:
-          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            if [ -n "${{ github.event.before }}" ]; then
-              gh api "repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}" --jq '.files[].filename' | sed -n 's|^framerail/||p' > coverage-changed-files.txt
-            fi
-            exit 0
+          if [[ -n "$BASE_SHA" && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git -C framerail diff --relative --name-only --diff-filter=d "$BASE_SHA...$HEAD_SHA" -- . > coverage-changed-files.txt
           fi
-          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' | sed -n 's|^framerail/||p' > coverage-changed-files.txt
       - name: Validate Framerail coverage report before upload
         run: |
           set -euo pipefail
@@ -450,6 +449,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: Record coverage job start
         run: touch coverage-job-start.marker
       - name: Install system build dependencies
@@ -538,23 +539,17 @@ jobs:
           test -s deepwell/cobertura-render.xml
           python3 -c "import xml.etree.ElementTree as ET; ET.parse('deepwell/cobertura-render.xml')"
           echo "payload_state=verified" >> "${GITHUB_OUTPUT}"
-      - name: Upload Deepwell render coverage to Codecov
-        id: codecov-upload
-        if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
       - name: Run coverage report validator tests
         run: python3 -m unittest scripts.validate_coverage_report_test
       - name: Collect changed files for coverage reconciliation
         env:
-          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            if [ -n "${{ github.event.before }}" ]; then
-              gh api "repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}" --jq '.files[].filename' | sed -n 's|^deepwell/||p' > coverage-changed-files.txt
-            fi
-            exit 0
+          if [[ -n "$BASE_SHA" && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git -C deepwell diff --relative --name-only --diff-filter=d "$BASE_SHA...$HEAD_SHA" -- . > coverage-changed-files.txt
           fi
-          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' | sed -n 's|^deepwell/||p' > coverage-changed-files.txt
       - name: Validate Deepwell render coverage report before upload
         run: |
           set -euo pipefail
@@ -563,6 +558,9 @@ jobs:
             args+=(--changed-files coverage-changed-files.txt)
           fi
           python3 scripts/validate_coverage_report.py "${args[@]}"
+      - name: Upload Deepwell render coverage to Codecov
+        id: codecov-upload
+        if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         continue-on-error: true
         env:
@@ -665,6 +663,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: Record coverage job start
         run: touch coverage-job-start.marker
       - name: Install system build dependencies
@@ -757,16 +757,13 @@ jobs:
         run: python3 -m unittest scripts.validate_coverage_report_test
       - name: Collect changed files for coverage reconciliation
         env:
-          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            if [ -n "${{ github.event.before }}" ]; then
-              gh api "repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}" --jq '.files[].filename' | sed -n 's|^deepwell/||p' > coverage-changed-files.txt
-            fi
-            exit 0
+          if [[ -n "$BASE_SHA" && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git -C deepwell diff --relative --name-only --diff-filter=d "$BASE_SHA...$HEAD_SHA" -- . > coverage-changed-files.txt
           fi
-          gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename' | sed -n 's|^deepwell/||p' > coverage-changed-files.txt
       - name: Validate Deepwell core coverage report before upload
         run: |
           set -euo pipefail
