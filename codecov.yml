@@ -26,7 +26,15 @@ flags:
   framerail:
     paths:
       - framerail/src/
+      - framerail/server.ts
+      - framerail/startup-readiness.ts
+      - framerail/article-response-fast-path.ts
+      - framerail/sveltekit-options.ts
+      - framerail/packages/ftml-components/src/
     carryforward: false
+
+ignore:
+  - framerail/src/**/*.stories.ts
 
 component_management:
   default_rules:
