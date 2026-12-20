@@ -1,4 +1,3 @@
-/* eslint-disable no-script-url -- Wikidot footer and fixture markup use javascript:; no-op links that parity requires */
 import { expect, test, waitForSvelteDelegatedHandler } from "./hermetic-playwright"
 
 const SITE_HEADERS = {
@@ -51,7 +50,10 @@ const interceptEditMetaModule = async (
       !params.has("action") &&
       params.get("event") !== "saveMetaTag" &&
       params.get("event") !== "deleteMetaTag"
-    if (!editMetaRead) writeRequests.push(`${request.method()} ${url.pathname}`)
+    const editPermissionRead = url.search.startsWith("?/editPermission")
+    if (!editMetaRead && !editPermissionRead) {
+      writeRequests.push(`${request.method()} ${url.pathname}`)
+    }
   })
   await page.route("**/ajax-module-connector.php", async (route) => {
     const params = new URLSearchParams(route.request().postData() ?? "")
@@ -129,6 +131,13 @@ const openEditMetaPane = async (
   page: import("@playwright/test").Page,
   baseURL: string
 ) => {
+  await page.context().addCookies([
+    {
+      name: "wikijump_token",
+      value: "fixture-session-token",
+      url: baseURL
+    }
+  ])
   await page.setExtraHTTPHeaders(SITE_HEADERS)
   await page.goto(`${baseURL}/scp-173`)
   await waitForWikidotHydration(page)
@@ -226,10 +235,10 @@ test("Edit Meta new-tag form stays bounded at 320px and sends no mutation on can
   const withForm = await measure(page)
   await expectFormBounded(page, before, withForm)
 
-  const addAllPages = page.getByRole("link", { name: "Add to All Pages" })
-  const addThisPage = page.getByRole("link", { name: "Add to This Page" })
-  await expect(addAllPages).toHaveAttribute("href", "javascript:;")
-  await expect(addThisPage).toHaveAttribute("href", "javascript:;")
+  const addAllPages = page.getByRole("button", { name: "Add to All Pages" })
+  const addThisPage = page.getByRole("button", { name: "Add to This Page" })
+  await expect(addAllPages).toHaveAttribute("type", "button")
+  await expect(addThisPage).toHaveAttribute("type", "button")
   await expect(addAllPages).toBeEnabled()
   await expect(addThisPage).toBeEnabled()
   await page.locator('input[name="metaContent"]').focus()
@@ -403,7 +412,7 @@ test("Add to This Page keeps the saveMetaTag wire contract without widening the 
   await expectFormBounded(page, before, withForm)
 
   await page.locator('input[name="metaName"]').fill("description")
-  await page.getByRole("link", { name: "Add to This Page" }).click()
+  await page.getByRole("button", { name: "Add to This Page" }).click()
   await expect(page.locator("#edit-meta-newtag-form")).toHaveCount(0)
   await expect(page.locator("#action-area #edit-meta-addbutton")).toBeVisible()
   expect(mutations).toEqual(["saveMetaTag:false"])
@@ -435,7 +444,7 @@ test("Add to All Pages sends the distinct site-wide metadata payload", async ({
   await clickAddNewMetaTag(page)
   await page.locator('input[name="metaName"]').fill("robots")
   await page.locator('input[name="metaContent"]').fill("noindex")
-  await page.getByRole("link", { name: "Add to All Pages", exact: true }).click()
+  await page.getByRole("button", { name: "Add to All Pages", exact: true }).click()
 
   await expect(page.locator("#edit-meta-newtag-form")).toHaveCount(0)
   expect(mutations).toEqual(["saveMetaTag:true"])

@@ -56,7 +56,7 @@ test("Japanese Append and Upload labels remain associated at 320px and after reo
   await page.locator('#page-append input[type="button"]').click()
 
   await page.locator("#files-button").click()
-  await page.getByRole("button", { name: /upload/u }).click()
+  await page.locator("#show-upload-button").click()
   const file = page.getByRole("button", { name: "ファイルを選択:" })
   const filename = page.getByRole("textbox", { name: "ファイル名:" })
   await expect(file).toHaveCount(1)

@@ -76,6 +76,13 @@ for (const localeCase of [
       await page.setExtraHTTPHeaders(SITE_HEADERS)
       const baseUrl =
         testInfo.project.name === "webkit-https-edit-meta" ? HTTPS_APP_URL : APP_URL
+      await page.context().addCookies([
+        {
+          name: "wikijump_token",
+          value: "fixture-session-token",
+          url: baseUrl
+        }
+      ])
       const response = await page.goto(`${baseUrl}/scp-173`)
       expect(response?.status()).toBe(200)
 
@@ -123,20 +130,31 @@ for (const localeCase of [
         `http://127.0.0.1:${process.env.PLAYWRIGHT_FIXTURE_PORT ?? "42747"}/last-page-write-requests`
       )
       expect(writes.ok()).toBe(true)
-      expect(await writes.json()).toEqual({
+      const { sessionGet, ...writeGroups } = await writes.json()
+      expect(writeGroups).toEqual({
         login: [],
         pageCreate: [],
         pageEdit: [],
+        pageEditLockAcquire: [],
+        pageEditLockRelease: [],
+        pageDraftSave: [],
+        pageDraftRemove: [],
         pageRollback: [],
         pageMove: [],
+        pageTheme: [],
         parentGetAll: [],
         parentUpdate: [],
-        sessionGet: [],
         userEdit: [],
         userGet: [],
         voteSet: [],
         voteRemove: []
       })
+      expect(
+        sessionGet.every(
+          (entry: { params?: unknown }) =>
+            Array.isArray(entry.params) && entry.params[0] === "fixture-session-token"
+        )
+      ).toBe(true)
     })
   })
 }

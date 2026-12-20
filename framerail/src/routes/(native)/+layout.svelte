@@ -380,6 +380,12 @@
       text-align: center;
     }
 
+    @media (max-width: 480px) {
+      .header-wordmark {
+        font-size: 1.5rem;
+      }
+    }
+
     .footer-inner {
       flex-direction: column;
       justify-content: center;

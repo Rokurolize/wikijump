@@ -10,7 +10,9 @@ const hasFixtureWriteContext = (
   rpcRequest: FixtureRpcRequest,
   request: import("node:http").IncomingMessage
 ) =>
-  request.headers["x-deepwell-session-token"] === "fixture-session-token" &&
+  ["fixture-session-token", "fixture-owner-session-token"].includes(
+    request.headers["x-deepwell-session-token"] as string
+  ) &&
   request.headers["x-deepwell-site-id"] === "6000005" &&
   request.headers["x-deepwell-page"] === resolvePage(rpcRequest.params.page)?.slug
 
