@@ -500,3 +500,7 @@ test("Codecov restores the warmed llvm-cov CI deps cache and produces both Deepw
   assert.match(noop, /TN:not-applicable/u)
   assert.match(noop, /uses: codecov\/codecov-action@[0-9a-f]{40}/u)
 })
+
+test("A1 disposable branch demonstrates a failing targeted check", () => {
+  assert.fail("Intentional A1 demonstration failure. Close this PR without merging.")
+})
