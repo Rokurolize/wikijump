@@ -35,9 +35,17 @@ function deepwellTestCompileArgs(cargoTestArgs) {
 
 function runChildScript(script, argv, env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [script, ...argv], {env, stdio: "inherit"});
+    const child = spawn(process.execPath, [script, ...argv], {env, stdio: ["ignore", "pipe", "pipe"]});
+    let output = "";
+    for (const [stream, sink] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+      stream.setEncoding("utf8");
+      stream.on("data", (chunk) => {
+        output += chunk;
+        sink.write(chunk);
+      });
+    }
     child.on("error", reject);
-    child.on("exit", (code, signal) => resolve({code, signal}));
+    child.on("exit", (code, signal) => resolve({code, signal, output}));
   });
 }
 
@@ -132,11 +140,15 @@ async function runShards(shards, argv) {
         if (capture.directory) retryEnv[SEED_CAPTURE_ENV] = capture.directory;
         else delete retryEnv[SEED_CAPTURE_ENV];
         const retryResult = await runChildScript(script, argv, retryEnv);
-        const retryReported = !retryResult.signal;
+        const retryReported = !retryResult.signal && parseNextestSummary(retryResult.output) !== null;
         await recordVerdict({
-          completed: retryReported,
+          completed: retryReported && allShardsReported,
           shards: classified,
-          reason: retryReported ? "timeout-retry-reported" : "timeout-retry-signalled",
+          reason: !allShardsReported
+            ? "shard-missing-final-summary"
+            : retryReported
+              ? "timeout-retry-reported"
+              : "timeout-retry-not-reported",
         });
         if (retryResult.code === 0 && !retryResult.signal) {
           console.error("Deepwell unloaded timeout-only retry passed.");
