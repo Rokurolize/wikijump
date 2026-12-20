@@ -1101,6 +1101,7 @@ jobs:
         env:
           RUSTFLAGS: "-C instrument-coverage -C link-arg=-fuse-ld=mold"
           LLVM_PROFILE_FILE: ${{ github.workspace }}/coverage/profraw/deepwell-%8m.profraw
+          WIKIJUMP_DEEPWELL_COMPLETION_FILE: ${{ github.workspace }}/coverage/integration-suite-completion.json
         run: |
           set -euo pipefail
           mkdir -p coverage/profraw
@@ -1140,6 +1141,19 @@ jobs:
           echo "Deepwell integration lane: checkout ${{ github.sha }}, selector run-deepwell-integration-validation.mjs (workspace nextest, 3 shards), $files files in report, $services under deepwell/src/services/." >> "$GITHUB_STEP_SUMMARY"
       - name: Generate coverage receipt
         run: python3 scripts/coverage_receipt.py --lane wikijump-deepwell-integration --report coverage/deepwell-integration.lcov --selector "node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs" --runner cargo-nextest --tool llvm-cov --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+      - name: Determine the integration coverage flag
+        id: integration-completion
+        run: |
+          set -euo pipefail
+          completed=false
+          verdict="coverage/integration-suite-completion.json"
+          if [ -f "$verdict" ]; then
+            cat "$verdict" >> "$GITHUB_STEP_SUMMARY"
+            if jq -e '.completed == true' "$verdict" > /dev/null 2>&1; then
+              completed=true
+            fi
+          fi
+          echo "completed=$completed" >> "$GITHUB_OUTPUT"
       - name: Upload the coverage report and receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1152,12 +1166,22 @@ jobs:
           overwrite: true
       - name: Upload Deepwell integration coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        if: ${{ env.CODECOV_TOKEN != '' }}
+        if: ${{ env.CODECOV_TOKEN != '' && steps.integration-completion.outputs.completed == 'true' }}
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           files: coverage/deepwell-integration.lcov
           flags: deepwell-integration
+          disable_search: true
+          fail_ci_if_error: true
+      - name: Upload partial Deepwell integration coverage to Codecov under the diagnostic flag
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: ${{ env.CODECOV_TOKEN != '' && steps.integration-completion.outputs.completed != 'true' }}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          files: coverage/deepwell-integration.lcov
+          flags: deepwell-integration-diagnostic
           disable_search: true
           fail_ci_if_error: true
       - name: Surface the integration suite result
