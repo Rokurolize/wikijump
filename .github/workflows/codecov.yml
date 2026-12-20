@@ -34,10 +34,14 @@ jobs:
       framerail: ${{ steps.changes.outputs.framerail }}
       selftest: ${{ steps.changes.outputs.selftest }}
     steps:
+      - name: Check out the pull-request head
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
       - name: Detect changed coverage targets
         id: changes
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" != "pull_request" ]; then
@@ -53,7 +57,8 @@ jobs:
           deepwell_core=false
           framerail=false
           selftest=false
-          files="$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename')"
+          merge_base="$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
+          files="$(git diff --name-only "$merge_base" "${{ github.event.pull_request.head.sha }}")"
           while IFS= read -r file; do
             case "$file" in
               deepwell/deepwell-render/*|deepwell/Cargo.toml|deepwell/Cargo.lock|rust-toolchain.toml|.github/workflows/codecov.yml)
@@ -90,8 +95,11 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
       - name: Create empty LCOV report for non-code PRs
-        run: printf 'TN:\n' > /tmp/empty.lcov
+        run: printf 'TN:not-applicable\n' > /tmp/empty.lcov
       - name: Classify the coverage upload
         id: codecov-classify
         env:
@@ -242,6 +250,7 @@ jobs:
           path: coverage-receipt.json
           retention-days: 14
           if-no-files-found: error
+          overwrite: true
 
   framerail-coverage:
     needs: detect
@@ -413,6 +422,7 @@ jobs:
           path: coverage-receipt.json
           retention-days: 14
           if-no-files-found: error
+          overwrite: true
 
   deepwell-render-coverage:
     needs: detect
@@ -454,7 +464,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell render coverage report
@@ -644,7 +654,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell core coverage report
@@ -807,6 +817,7 @@ jobs:
           path: coverage-receipt.json
           retention-days: 14
           if-no-files-found: error
+          overwrite: true
 
   deepwell-core-unit-coverage:
     needs: detect
@@ -857,6 +868,18 @@ jobs:
           services="$(grep -o 'filename="src/services/[^"]*"' deepwell/cobertura-core.xml | sort -u | wc -l)"
           test "$services" -gt 0
           echo "Deepwell core unit lane: checkout ${{ github.sha }}, selector deepwell-core --lib, full unit-test suite (no test-name filter), $files files in report, $services under src/services/." >> "$GITHUB_STEP_SUMMARY"
+      - name: Generate coverage receipt
+        run: python3 scripts/coverage_receipt.py --lane wikijump-deepwell-core-unit --report deepwell/cobertura-core.xml --selector "deepwell-core --lib --locked --profile ci" --runner cargo-test --tool cargo-llvm-cov --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+      - name: Upload the coverage report and receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-receipt-${{ github.job }}
+          path: |
+            coverage-receipt.json
+            deepwell/cobertura-core.xml
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
       - name: Upload Deepwell core unit coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: ${{ env.CODECOV_TOKEN != '' }}
@@ -865,7 +888,8 @@ jobs:
         with:
           files: deepwell/cobertura-core.xml
           flags: deepwell-core-unit
-          fail_ci_if_error: false
+          disable_search: true
+          fail_ci_if_error: true
 
   deepwell-integration-coverage:
     needs: detect
@@ -931,10 +955,6 @@ jobs:
       - name: Install sqlx-cli
         run: |
           set -euo pipefail
-          # sqlx-cli matches the sqlx version in deepwell/Cargo.lock
-          # (0.9.1); the integration stack runs `sqlx migrate run` on
-          # the host when it provisions a database without a seed
-          # capture, so the job must provide the CLI itself.
           if [ ! -x "$HOME/.cargo/bin/sqlx" ]; then
             cargo install sqlx-cli --version 0.9.1 --locked
           fi
@@ -946,7 +966,7 @@ jobs:
         continue-on-error: true
         env:
           RUSTFLAGS: "-C instrument-coverage -C link-arg=-fuse-ld=mold"
-          LLVM_PROFILE_FILE: ${{ github.workspace }}/coverage/profraw/deepwell-%p-%m.profraw
+          LLVM_PROFILE_FILE: ${{ github.workspace }}/coverage/profraw/deepwell-%8m.profraw
         run: |
           set -euo pipefail
           mkdir -p coverage/profraw
@@ -962,7 +982,12 @@ jobs:
           test -x "$profdata"
           test -x "$llvmcov"
           ls coverage/profraw/*.profraw > /dev/null
-          "$profdata" merge -sparse coverage/profraw/*.profraw -o coverage/deepwell.profdata
+          failure_mode=any
+          if [ "${{ steps.integration-tests.outcome }}" = "failure" ]; then
+            failure_mode=all
+            echo "The suite failed. Coverage is partial and excludes unreadable profiles." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          "$profdata" merge -sparse --failure-mode="$failure_mode" coverage/profraw/*.profraw -o coverage/deepwell.profdata
           objects=()
           while IFS= read -r binary; do
             if grep -q __llvm_covmap "$binary"; then
@@ -979,6 +1004,18 @@ jobs:
           services="$(grep -c '^SF:.*deepwell/src/services/' coverage/deepwell-integration.lcov)"
           test "$services" -gt 0
           echo "Deepwell integration lane: checkout ${{ github.sha }}, selector run-deepwell-integration-validation.mjs (workspace nextest, 3 shards), $files files in report, $services under deepwell/src/services/." >> "$GITHUB_STEP_SUMMARY"
+      - name: Generate coverage receipt
+        run: python3 scripts/coverage_receipt.py --lane wikijump-deepwell-integration --report coverage/deepwell-integration.lcov --selector "node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs" --runner cargo-nextest --tool llvm-cov --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+      - name: Upload the coverage report and receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-receipt-${{ github.job }}
+          path: |
+            coverage-receipt.json
+            coverage/deepwell-integration.lcov
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
       - name: Upload Deepwell integration coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: ${{ env.CODECOV_TOKEN != '' }}
@@ -987,11 +1024,12 @@ jobs:
         with:
           files: coverage/deepwell-integration.lcov
           flags: deepwell-integration
-          fail_ci_if_error: false
+          disable_search: true
+          fail_ci_if_error: true
       - name: Surface the integration suite result
         if: always()
         run: |
           if [ "${{ steps.integration-tests.outcome }}" = "failure" ]; then
-            echo "The Deepwell integration suite failed; its coverage report was still generated and uploaded." >&2
+            echo "The Deepwell integration suite failed. See the separate report and upload steps for coverage outcomes." >&2
             exit 1
           fi

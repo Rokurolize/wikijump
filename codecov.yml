@@ -6,6 +6,7 @@ coverage:
       default:
         informational: true
     patch:
+      # The patch target covers only the scopes a pull-request lane instruments. Deepwell core (deepwell/src/), the Framerail root runtime (framerail/server.ts, framerail/article-response-fast-path.ts, framerail/startup-readiness.ts, framerail/packages/), WWS (wws/), locales (locales/) and operations (install/, scripts/, .github/) are reviewed exclusions: no pull-request lane instruments them, so a patch status over them would report missing data as failure, and each area is instead gated by the path-selected targeted test groups in .github/workflows/pr-checks.yml (Deepwell workspace lib tests, WWS tests, the locale validator, Framerail lint and unit tests, and the policy, Standing tooling and verification groups). Revisit an exclusion only when a lane instruments that scope on pull requests.
       default:
         target: 80%
         informational: false
@@ -23,9 +24,11 @@ flags:
       - deepwell/src/
     carryforward: false
   deepwell-core-unit:
+    carryforward: false
     paths:
       - deepwell/src/
   deepwell-integration:
+    carryforward: false
     paths:
       - deepwell/src/
       - deepwell/shell/src/
