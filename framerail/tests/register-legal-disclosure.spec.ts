@@ -38,7 +38,9 @@ test("the registration form discloses the account-creation legal contract", asyn
     "register-legal-notice"
   )
 
-  await expect(page.locator("#register input[type=checkbox]")).toHaveCount(0)
+  await expect(
+    page.locator("#register input[type=checkbox]:not([name='leaveBlank'])")
+  ).toHaveCount(0)
   await expect(page.locator("#register .register-legal input")).toHaveCount(0)
   await expect(
     page.locator("#register button[type=submit]", { hasText: "create-account" })

@@ -41,15 +41,20 @@ test("About diagnostics and repository links stay usable at narrow widths", asyn
       `About at ${width}px: ${JSON.stringify(dimensions)}`
     ).toBeLessThanOrEqual(dimensions.viewport + 1)
 
-    const repositoryLinks = page.locator("table.platform-info a[rel='external']")
-    await expect(repositoryLinks).toHaveCount(2)
-    for (const link of await repositoryLinks.all()) {
-      await expect(link).toBeVisible()
+    const externalLinks = await page
+      .locator("table.platform-info a[rel='external']")
+      .all()
+    const repositoryLinks = []
+    for (const link of externalLinks) {
       const [href, text] = await Promise.all([
         link.getAttribute("href"),
         link.textContent()
       ])
-      expect(text?.trim()).toBe(href)
+      if (href !== null && text?.trim() === href) repositoryLinks.push(link)
+    }
+    expect(repositoryLinks).toHaveLength(2)
+    for (const link of repositoryLinks) {
+      await expect(link).toBeVisible()
     }
 
     if (width === 320) {

@@ -82,7 +82,7 @@ test("Append and Files Upload fields expose their associated names", async ({
 
   await expect(page.locator("#files-button")).toBeVisible()
   await page.locator("#files-button").click()
-  await page.getByRole("button", { name: /upload/u }).click()
+  await page.locator("#show-upload-button").click()
 
   const file = page.locator("#file-upload-file-input")
   const filename = page.locator("#file-upload-name-input")
@@ -173,7 +173,7 @@ test("anonymous Wikidot Upload shows the source permission error without a form 
   await waitForPageActionsHydration(page)
   await page.locator("#files-button").click()
 
-  const upload = page.getByRole("button", { name: "Upload" })
+  const upload = page.locator("#show-upload-button")
   await expect(upload).toBeVisible()
   await upload.click()
 
@@ -189,7 +189,7 @@ test("anonymous Wikidot Upload shows the source permission error without a form 
   await expect(signIn).toHaveAttribute("href", "#action:login")
   await expect(signIn).toBeFocused()
   await expect(page.locator("form#file-upload")).toHaveCount(0)
-  await expect(page.locator(".file-list")).toBeVisible()
+  await expect(page.locator(".file-list-scroll")).toBeVisible()
 
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
@@ -252,7 +252,7 @@ test("authorized Append and Upload round-trip only through the isolated fixture 
   await page.goto(`${baseURL}/page-workflow-probe`)
   await waitForPageActionsHydration(page)
   await page.locator("#files-button").click()
-  await page.getByRole("button", { name: /upload/u }).click()
+  await page.locator("#show-upload-button").click()
   await page.locator("#file-upload-file-input").setInputFiles({
     name: uploadName,
     mimeType: "text/plain",

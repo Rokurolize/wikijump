@@ -207,9 +207,9 @@ export function installWikidotOdates(root: Document | HTMLElement): () => void {
     subtree: true
   })
   const refreshHover = (event: Event) => {
-    const target = (event.target as HTMLElement | null)?.closest<HTMLElement>(
-      ODATES_SELECTOR
-    )
+    const eventTarget = event.target as HTMLElement | null
+    if (typeof eventTarget?.closest !== "function") return
+    const target = eventTarget.closest<HTMLElement>(ODATES_SELECTOR)
     if (!target) return
     const parsed = parseOdateSpan(target)
     if (parsed?.agoHover) {

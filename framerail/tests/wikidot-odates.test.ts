@@ -5,6 +5,7 @@ import {
   agoText,
   dateAgoDuration,
   formatOdateTimestamp,
+  installWikidotOdates,
   parseOdateSpan,
   rewriteOdateSpan
 } from "../src/lib/wikidot/wikidot-odates.ts"
@@ -157,4 +158,52 @@ test("page-info date format renders the live odate text end to end", () => {
     ),
     "2 Apr 2025, 21:17 (593 days ago)"
   )
+})
+
+test("hover refresh ignores non-element targets and refreshes odate titles", () => {
+  const listeners = new Map<string, EventListener>()
+  const root = {
+    querySelectorAll: () => [],
+    addEventListener: (type: string, listener: EventListener) => {
+      listeners.set(type, listener)
+    },
+    removeEventListener: (type: string) => {
+      listeners.delete(type)
+    }
+  }
+  const globals = globalThis as unknown as Record<string, unknown>
+  const originalDocument = globals.document
+  const originalMutationObserver = globals.MutationObserver
+  const originalNode = globals.Node
+  globals.document = { documentElement: {} }
+  globals.MutationObserver = class {
+    observe() {
+      return undefined
+    }
+
+    disconnect() {
+      return undefined
+    }
+  }
+  globals.Node = { ELEMENT_NODE: 1 }
+  try {
+    const uninstall = installWikidotOdates(root as unknown as HTMLElement)
+    const refreshHover = listeners.get("mouseenter")
+    assert.ok(refreshHover)
+    const dispatch = (target: unknown) => refreshHover({ target } as unknown as Event)
+    assert.doesNotThrow(() => dispatch(globals.document))
+    assert.doesNotThrow(() => dispatch(null))
+    assert.doesNotThrow(() => dispatch({ closest: () => null }))
+    const span = { className: ENCODED_CLASS, title: "" }
+    dispatch({
+      closest: (selector: string) => (selector.includes("odate") ? span : null)
+    })
+    assert.notEqual(span.title, "")
+    uninstall()
+    assert.equal(listeners.size, 0)
+  } finally {
+    globals.document = originalDocument
+    globals.MutationObserver = originalMutationObserver
+    globals.Node = originalNode
+  }
 })
