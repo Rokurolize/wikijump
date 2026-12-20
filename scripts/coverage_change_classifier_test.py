@@ -197,7 +197,7 @@ class WikijumpPolicyValidationTest(unittest.TestCase):
 
     def test_flag_names_accept_quoted_keys(self):
         self.assertEqual(codecov_flag_names("flags:\n  \"deepwell\":\n    paths: []\n  'framerail':\n    paths: []\n"), ["deepwell", "framerail"])
-        self.assertEqual(codecov_flag_names((REPO_ROOT / "codecov.yml").read_text(encoding="utf-8")), ["deepwell-render", "deepwell-core", "framerail"])
+        self.assertEqual(codecov_flag_names((REPO_ROOT / "codecov.yml").read_text(encoding="utf-8")), ["deepwell-render", "deepwell-core", "deepwell-core-unit", "deepwell-integration", "framerail"])
 
     def test_malformed_proposed_config_is_an_error(self):
         path = Path(tempfile.mkdtemp()) / "coverage_change_classifier.json"

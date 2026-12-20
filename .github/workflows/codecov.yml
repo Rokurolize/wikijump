@@ -37,6 +37,7 @@ jobs:
       deepwell-core: ${{ steps.changes.outputs.deepwell-core }}
       framerail: ${{ steps.changes.outputs.framerail }}
       framerail-browser: ${{ steps.changes.outputs.framerail-browser }}
+      selftest: ${{ steps.changes.outputs.selftest }}
     steps:
       - name: Check out the pull-request head
         if: github.event_name == 'pull_request'
@@ -54,6 +55,7 @@ jobs:
               echo "deepwell-core=true"
               echo "framerail=true"
               echo "framerail-browser=true"
+              echo "selftest=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -61,6 +63,7 @@ jobs:
           deepwell_core=false
           framerail=false
           framerail_browser=false
+          selftest=false
           merge_base="$(git merge-base "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
           files="$(git diff --name-only "$merge_base" "${{ github.event.pull_request.head.sha }}")"
           while IFS= read -r file; do
@@ -80,6 +83,11 @@ jobs:
                 ;;
             esac
             case "$file" in
+              .github/workflows/codecov.yml|codecov.yml)
+                selftest=true
+                ;;
+            esac
+            case "$file" in
               framerail/*|locales/*|scripts/run-browser-test-no-external-network.sh|scripts/run-framerail-coverage.mjs|.github/workflows/codecov.yml)
                 framerail_browser=true
                 ;;
@@ -90,6 +98,7 @@ jobs:
             echo "deepwell-core=$deepwell_core"
             echo "framerail=$framerail"
             echo "framerail-browser=$framerail_browser"
+            echo "selftest=$selftest"
           } >> "$GITHUB_OUTPUT"
 
   codecov-noop:
@@ -943,3 +952,218 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           overwrite: true
+
+  deepwell-core-unit-coverage:
+    needs: detect
+    if: needs.detect.outputs.deepwell-core == 'true' && (github.event_name != 'pull_request' || needs.detect.outputs.selftest == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libmagic-dev mold
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview
+          rustup default "$channel"
+      - name: Start sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: Restore the Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-v2-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'wws/Cargo.lock', 'locales/validator/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-v2-${{ runner.os }}-
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Generate Deepwell core unit coverage report
+        env:
+          RUSTC_WRAPPER: sccache
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        run: |
+          set -euo pipefail
+          cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core --lib --locked --profile ci --cobertura --output-path deepwell/cobertura-core.xml
+      - name: Validate the Deepwell core unit report
+        run: |
+          set -euo pipefail
+          test -s deepwell/cobertura-core.xml
+          files="$(grep -o 'filename="[^"]*"' deepwell/cobertura-core.xml | sort -u | wc -l)"
+          services="$(grep -o 'filename="src/services/[^"]*"' deepwell/cobertura-core.xml | sort -u | wc -l)"
+          test "$services" -gt 0
+          echo "Deepwell core unit lane: checkout ${{ github.sha }}, selector deepwell-core --lib, full unit-test suite (no test-name filter), $files files in report, $services under src/services/." >> "$GITHUB_STEP_SUMMARY"
+      - name: Generate coverage receipt
+        run: python3 scripts/coverage_receipt.py --lane wikijump-deepwell-core-unit --report deepwell/cobertura-core.xml --selector "deepwell-core --lib --locked --profile ci" --runner cargo-test --tool cargo-llvm-cov --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+      - name: Upload the coverage report and receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-receipt-${{ github.job }}
+          path: |
+            coverage-receipt.json
+            deepwell/cobertura-core.xml
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+      - name: Upload Deepwell core unit coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: ${{ env.CODECOV_TOKEN != '' }}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          files: deepwell/cobertura-core.xml
+          flags: deepwell-core-unit
+          disable_search: true
+          fail_ci_if_error: true
+
+  deepwell-integration-coverage:
+    needs: detect
+    if: needs.detect.outputs.deepwell-core == 'true' && (github.event_name != 'pull_request' || needs.detect.outputs.selftest == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      WIKIJUMP_DEEPWELL_TEST_SHARDS: "3"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libmagic-dev mold bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.1"
+      - name: Enable pnpm via Corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.28.0 --activate
+      - name: Install JavaScript dependencies
+        run: |
+          pnpm --dir framerail install --frozen-lockfile
+          pnpm --dir install/local/wikidot-verification install --frozen-lockfile
+      - name: Install the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\([^\"]*\)"/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview
+          rustup default "$channel"
+      - name: Install cargo-nextest
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/.cargo/bin/cargo-nextest" ]; then
+            nextest="cargo-nextest-0.9.152-x86_64-unknown-linux-gnu"
+            curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.tar.gz"
+            curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.sha256"
+            test "$(cut -d ' ' -f 1 < "${nextest}.sha256")" = "$(sha256sum "${nextest}.tar.gz" | cut -d ' ' -f 1)"
+            mkdir -p /tmp/nextest-bin
+            tar -xzf "${nextest}.tar.gz" -C /tmp/nextest-bin
+            install -m 0755 "$(find /tmp/nextest-bin -name cargo-nextest -type f | head -1)" "$HOME/.cargo/bin/cargo-nextest"
+          fi
+          cargo nextest --version
+      - name: Restore the Cargo registry cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-v2-${{ runner.os }}-${{ hashFiles('deepwell/Cargo.lock', 'wws/Cargo.lock', 'locales/validator/Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-v2-${{ runner.os }}-
+      - name: Fetch the Cargo dependencies for the offline suite run
+        run: |
+          set -euo pipefail
+          cargo fetch --manifest-path deepwell/Cargo.toml --locked
+      - name: Install sqlx-cli
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/.cargo/bin/sqlx" ]; then
+            cargo install sqlx-cli --version 0.9.1 --locked
+          fi
+          sqlx --version
+      - name: Build the Deepwell integration images
+        run: bash scripts/build-deepwell-integration-images.sh
+      - name: Run the Deepwell integration suite under coverage instrumentation
+        id: integration-tests
+        continue-on-error: true
+        env:
+          RUSTFLAGS: "-C instrument-coverage -C link-arg=-fuse-ld=mold"
+          LLVM_PROFILE_FILE: ${{ github.workspace }}/coverage/profraw/deepwell-%8m.profraw
+        run: |
+          set -euo pipefail
+          mkdir -p coverage/profraw
+          node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs
+      - name: Merge the integration profiles and export the report
+        env:
+          RUSTFLAGS: "-C instrument-coverage -C link-arg=-fuse-ld=mold"
+        run: |
+          set -euo pipefail
+          sysroot="$(rustc --print sysroot)"
+          profdata="$(echo "$sysroot"/lib/rustlib/*/bin/llvm-profdata)"
+          llvmcov="$(echo "$sysroot"/lib/rustlib/*/bin/llvm-cov)"
+          test -x "$profdata"
+          test -x "$llvmcov"
+          ls coverage/profraw/*.profraw > /dev/null
+          failure_mode=any
+          if [ "${{ steps.integration-tests.outcome }}" = "failure" ]; then
+            failure_mode=all
+            echo "The suite failed. Coverage is partial and excludes unreadable profiles." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          "$profdata" merge -sparse --failure-mode="$failure_mode" coverage/profraw/*.profraw -o coverage/deepwell.profdata
+          objects=()
+          while IFS= read -r binary; do
+            if grep -q __llvm_covmap "$binary"; then
+              objects+=(--object "$binary")
+            fi
+          done < <(cargo nextest list --manifest-path deepwell/Cargo.toml --workspace --profile preflight --message-format json | jq -r '.["rust-suites"][] | .["binary-path"]' | sort -u)
+          test "${#objects[@]}" -gt 0
+          "$llvmcov" export -format=lcov -instr-profile=coverage/deepwell.profdata -ignore-filename-regex='/.cargo/' -ignore-filename-regex='/target/' "${objects[@]}" > coverage/deepwell-integration.lcov
+      - name: Validate the Deepwell integration report
+        run: |
+          set -euo pipefail
+          test -s coverage/deepwell-integration.lcov
+          files="$(grep -c '^SF:' coverage/deepwell-integration.lcov)"
+          services="$(grep -c '^SF:.*deepwell/src/services/' coverage/deepwell-integration.lcov)"
+          test "$services" -gt 0
+          echo "Deepwell integration lane: checkout ${{ github.sha }}, selector run-deepwell-integration-validation.mjs (workspace nextest, 3 shards), $files files in report, $services under deepwell/src/services/." >> "$GITHUB_STEP_SUMMARY"
+      - name: Generate coverage receipt
+        run: python3 scripts/coverage_receipt.py --lane wikijump-deepwell-integration --report coverage/deepwell-integration.lcov --selector "node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs" --runner cargo-nextest --tool llvm-cov --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+      - name: Upload the coverage report and receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-receipt-${{ github.job }}
+          path: |
+            coverage-receipt.json
+            coverage/deepwell-integration.lcov
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+      - name: Upload Deepwell integration coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: ${{ env.CODECOV_TOKEN != '' }}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          files: coverage/deepwell-integration.lcov
+          flags: deepwell-integration
+          disable_search: true
+          fail_ci_if_error: true
+      - name: Surface the integration suite result
+        if: always()
+        run: |
+          if [ "${{ steps.integration-tests.outcome }}" = "failure" ]; then
+            echo "The Deepwell integration suite failed. See the separate report and upload steps for coverage outcomes." >&2
+            exit 1
+          fi
