@@ -45,7 +45,7 @@ function runChildScript(script, argv, env) {
       });
     }
     child.on("error", reject);
-    child.on("exit", (code, signal) => resolve({code, signal, output}));
+    child.on("close", (code, signal) => resolve({code, signal, output}));
   });
 }
 
