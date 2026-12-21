@@ -1,3 +1,11 @@
+codecov:
+  require_ci_to_pass: true
+
+comment:
+  layout: "header, diff, flags, components"
+  require_changes: true
+  show_carryforward_flags: true
+
 coverage:
   precision: 2
   round: down
@@ -22,7 +30,7 @@ flags:
   deepwell-core:
     paths:
       - deepwell/src/
-    carryforward: false
+    carryforward: true
   deepwell-core-unit:
     carryforward: false
     paths:
@@ -60,6 +68,14 @@ component_management:
   individual_components:
     - component_id: deepwell_core
       name: Deepwell core
+      statuses:
+        - type: project
+          target: auto
+          threshold: 1%
+          informational: true
+        - type: patch
+          target: auto
+          informational: true
       paths:
         - deepwell/src/**
     - component_id: deepwell_render
@@ -68,5 +84,13 @@ component_management:
         - deepwell/deepwell-render/src/**
     - component_id: framerail
       name: Framerail
+      statuses:
+        - type: project
+          target: auto
+          threshold: 1%
+          informational: true
+        - type: patch
+          target: auto
+          informational: true
       paths:
         - framerail/src/**
