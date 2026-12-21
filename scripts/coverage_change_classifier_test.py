@@ -123,6 +123,11 @@ class WikijumpConfigTest(unittest.TestCase):
         self.assertEqual(result["verdict"]["result"], "pass")
         self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
 
+    def test_deepwell_nextest_config_is_out_of_scope(self):
+        result = classify([change("modified", "deepwell/.config/nextest.toml")])
+        self.assertEqual(expected_lanes(result), set())
+        self.assertEqual(result["files"][0]["label"], OUT_OF_SCOPE)
+
     def test_migration_change_is_out_of_scope(self):
         result = classify([change("added", "deepwell/migrations/20261219000000_example.sql")])
         self.assertEqual(result["verdict"]["result"], "pass")
