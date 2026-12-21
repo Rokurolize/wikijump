@@ -274,5 +274,14 @@ jobs:
         if: steps.plan.outputs.run_groups != ''
         working-directory: wikijump
         env:
+          WIKIJUMP_DEEPWELL_JUNIT_DIR: ${{ runner.temp }}
           RUSTC_WRAPPER: sccache
         run: scripts/preflight.sh --base '${{ steps.pins.outputs.base }}' --final --jobs 0 --groups '${{ steps.plan.outputs.run_groups }}'
+      - name: Upload Deepwell results to Codecov Test Analytics
+        if: ${{ !cancelled() && hashFiles('wikijump/deepwell/target/nextest/preflight/integration-*.xml') != '' }}
+        continue-on-error: true
+        uses: ./wikijump/.github/actions/deepwell-test-analytics
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          checkout: wikijump

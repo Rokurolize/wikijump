@@ -1,0 +1,26 @@
+name: Deepwell Test Analytics
+description: Upload available nextest partitions and timeout retries to Codecov
+inputs:
+  checkout:
+    description: Repository directory relative to the workspace
+    default: "."
+    required: false
+runs:
+  using: composite
+  steps:
+    - id: reports
+      shell: bash
+      working-directory: ${{ inputs.checkout }}
+      run: |
+        shopt -s nullglob
+        reports=(deepwell/target/nextest/preflight/integration-*.xml)
+        IFS=,
+        echo "files=${reports[*]}" >> "$GITHUB_OUTPUT"
+    - if: steps.reports.outputs.files != ''
+      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      with:
+        working-directory: ${{ inputs.checkout }}
+        report_type: test_results
+        files: ${{ steps.reports.outputs.files }}
+        disable_search: true
+        fail_ci_if_error: false

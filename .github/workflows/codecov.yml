@@ -1101,11 +1101,18 @@ jobs:
         env:
           RUSTFLAGS: "-C instrument-coverage -C link-arg=-fuse-ld=mold"
           LLVM_PROFILE_FILE: ${{ github.workspace }}/coverage/profraw/deepwell-%8m.profraw
+          WIKIJUMP_DEEPWELL_JUNIT_DIR: ${{ runner.temp }}
           WIKIJUMP_DEEPWELL_COMPLETION_FILE: ${{ github.workspace }}/coverage/integration-suite-completion.json
         run: |
           set -euo pipefail
           mkdir -p coverage/profraw
           node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs
+      - name: Upload Deepwell results to Codecov Test Analytics
+        if: ${{ !cancelled() && hashFiles('deepwell/target/nextest/preflight/integration-*.xml') != '' }}
+        continue-on-error: true
+        uses: ./.github/actions/deepwell-test-analytics
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       - name: Merge the integration profiles and export the report
         env:
           RUSTFLAGS: "-C instrument-coverage -C link-arg=-fuse-ld=mold"
