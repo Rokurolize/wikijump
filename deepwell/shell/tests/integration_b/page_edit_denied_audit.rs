@@ -718,6 +718,7 @@ async fn reserved_admin_denial_has_reserved_admin_cause() {
         .latest_revision_id
         .expect("reserved admin page should have a revision");
     set_context(&mut runner, Some(editor), site_id, admin_page.page_id);
+    let prior_count = denial_events(&runner, admin_page.page_id).await.len();
     let denied = run_endpoint_err!(
         runner,
         page_edit,
@@ -731,15 +732,19 @@ async fn reserved_admin_denial_has_reserved_admin_cause() {
     );
     assert_contains_error!(denied, ErrorType::PermissionDenied);
     let events = denial_events(&runner, admin_page.page_id).await;
-    assert_eq!(events.len(), 1);
+    assert_eq!(events.len(), prior_count + 1);
+    let event = &events[prior_count];
     assert_denial_shape(
-        &events[0],
+        event,
         PageEditDenialCause::ReservedAdmin,
         editor,
         site_id,
         admin_page.page_id,
     );
-    cleanup_denial_events(&runner, &[admin_page.page_id]).await;
+    AuditLog::delete_by_id(event.event_id)
+        .exec(&runner.state().database)
+        .await
+        .expect("the reserved page denial created by this test should be removable");
 }
 
 #[tokio::test]
