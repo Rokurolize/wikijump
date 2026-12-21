@@ -205,7 +205,12 @@ async function run() {
   const separator = process.argv.indexOf("--", 2);
   const cargoTestArgs = process.argv.slice(2, separator === -1 ? undefined : separator);
   const harnessArgs = separator === -1 ? [] : process.argv.slice(separator + 1);
-  if (shards > 1 && !deepwellNextestPartition(process.env) && !filterset) {
+  const coordinatedPartition = deepwellNextestPartition(process.env);
+  const configuredCapture = process.env[SEED_CAPTURE_ENV]?.trim();
+  const fanOut = shards > 1 && !coordinatedPartition && !filterset;
+  const filteredCapture = filterset && !coordinatedPartition && !configuredCapture && cargoTestArgs.length === 0;
+  let seedBinary;
+  if (fanOut || filteredCapture) {
     const cargo = process.env.WIKIJUMP_OFFLINE_CARGO?.trim() || "cargo";
     const reportArtifacts = cargoTestArgs.length === 0;
     const {stdout} = await runValidationCommand(cargo, [
@@ -214,15 +219,16 @@ async function run() {
       ...(reportArtifacts ? ["--message-format=json-render-diagnostics"] : []),
       ...deepwellTestCompileArgs(cargoTestArgs),
     ], {captureStdout: reportArtifacts, env: {...process.env, CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS?.trim() || "1"}});
-    await runShards(shards, process.argv.slice(2), compiledSeedBinary(stdout));
-    return;
+    seedBinary = compiledSeedBinary(stdout);
+    if (fanOut) {
+      await runShards(shards, process.argv.slice(2), seedBinary);
+      return;
+    }
   }
 
-  const coordinatedPartition = deepwellNextestPartition(process.env);
-  const configuredCapture = process.env[SEED_CAPTURE_ENV]?.trim();
   const capture = coordinatedPartition
     ? {directory: !configuredCapture || configuredCapture === "off" ? null : configuredCapture, dispose: async () => {}}
-    : await prepareSingleSeedCapture(process.env);
+    : await prepareSingleSeedCapture(process.env, {seedBinary});
   try {
     await withProvisionedDeepwellStack(async ({env, cargo}) => {
       const partition = deepwellNextestPartition(env);
