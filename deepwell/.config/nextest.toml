@@ -60,6 +60,12 @@ slow-timeout = { period = "180s", terminate-after = 1 }
 filter = '(test(=page_query::page_query_vote_count_falls_back_to_imported_roster_without_snapshot_votes_count) | test(=countpages_artwork_hub_url_fallback_ignores_display_options)) & binary_id(=deepwell::page)'
 slow-timeout = { period = "120s", terminate-after = 1 }
 
+# Instrumented runs cross 15s for the repeated password checks and the two
+# full Mox include closures on shared CI runners.
+[[profile.default.overrides]]
+filter = '(test(=rpc_boundary::production_rpc_successful_login_keeps_shared_ip_bucket) | test(=wave1fix5::mox_credit_trigger_drops_xieji_collapsible) | test(=wave1fix5::mox_without_trigger_keeps_xieji_collapsible)) & binary_id(=deepwell::integration_c)'
+slow-timeout = { period = "30s", terminate-after = 1 }
+
 [profile.preflight]
 fail-fast = false
 
