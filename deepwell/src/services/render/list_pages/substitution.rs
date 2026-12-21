@@ -89,8 +89,8 @@ pub(in crate::services::render) use self::template_values::{
     list_pages_unknown_link_target_slugs, substitute_list_pages_rating_only,
 };
 use self::template_values::{
+    list_pages_quoted_attribute_scanner,
     list_pages_variable_inside_delayed_image_attribute,
-    list_pages_variable_inside_quoted_attribute,
     list_pages_variable_starts_triple_link_target, protect_list_pages_content_insertion,
 };
 
