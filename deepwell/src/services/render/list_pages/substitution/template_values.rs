@@ -270,10 +270,30 @@ pub(super) fn list_pages_variable_starts_triple_link_target(
         .is_some_and(|opening| template[opening + 3..start].trim().is_empty())
 }
 
-pub(super) fn list_pages_variable_inside_quoted_attribute(
+pub(super) fn list_pages_quoted_attribute_scanner(
     template: &str,
-    start: usize,
-) -> bool {
+) -> impl FnMut(usize) -> bool {
+    let bytes = template.as_bytes();
+    let mut cursor = 0;
+    let mut quoted = None;
+    move |start| {
+        debug_assert!(start >= cursor);
+        for i in cursor..start {
+            match bytes[i] {
+                b'[' if i > 0 && bytes[i - 1] == b'[' => {
+                    quoted = (bytes.get(i + 1) != Some(&b'/')).then_some(false);
+                }
+                b']' if i > 0 && bytes[i - 1] == b']' => quoted = None,
+                b'"' => quoted = quoted.map(|inside| !inside),
+                _ => {}
+            }
+        }
+        cursor = start;
+        quoted == Some(true)
+    }
+}
+
+fn list_pages_variable_inside_quoted_attribute(template: &str, start: usize) -> bool {
     let Some(opening) = template[..start].rfind("[[") else {
         return false;
     };
@@ -450,6 +470,25 @@ mod tests {
             )),
             BTreeSet::from(["other".to_owned(), "unknown".to_owned()]),
         );
+    }
+
+    #[test]
+    fn ordered_attribute_scan_matches_independent_prefix_queries() {
+        for template in [
+            r#"plain %%title%% [[a href="%%name%%/%%title%%"]]%%title%%[[/a]]"#,
+            r#"[[[a "x[[/b "%%title%%[[c "%%name%%]]]"#,
+            r#"[[image src="α%%title%%" alt="β%%name%%"]] [[x "]]%%title%%"#,
+            r#"[[x "[[[[y "%%name%%[[/z "%%title%%"#,
+        ] {
+            let mut scan = list_pages_quoted_attribute_scanner(template);
+            for (start, _) in template.char_indices().chain([(template.len(), ' ')]) {
+                assert_eq!(
+                    scan(start),
+                    list_pages_variable_inside_quoted_attribute(template, start),
+                    "{template:?} at {start}",
+                );
+            }
+        }
     }
 
     #[test]

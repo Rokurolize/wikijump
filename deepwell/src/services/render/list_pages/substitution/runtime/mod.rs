@@ -22,10 +22,10 @@ use super::{
     is_list_pages_hidden_tag, is_list_pages_visible_tag,
     list_pages_content_occurrence_is_block, list_pages_created_by_slug,
     list_pages_first_paragraph, list_pages_plain_text, list_pages_preview,
-    list_pages_preview_length, list_pages_tag_target_prefix,
-    list_pages_variable_capture_has_unknown_name, list_pages_variable_capture_is_valid,
+    list_pages_preview_length, list_pages_quoted_attribute_scanner,
+    list_pages_tag_target_prefix, list_pages_variable_capture_has_unknown_name,
+    list_pages_variable_capture_is_valid,
     list_pages_variable_inside_delayed_image_attribute,
-    list_pages_variable_inside_quoted_attribute,
     list_pages_variable_starts_triple_link_target, neutralize_authored_markers,
     protect_list_pages_content_insertion, protect_list_pages_generated_html,
     push_list_pages_rendered_fragment, push_list_pages_rendered_fragment_with_mode,
@@ -370,6 +370,7 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
         },
         |html| push_list_pages_rendered_fragment(html, compat_html),
     );
+    let mut attribute_at = list_pages_quoted_attribute_scanner(template);
     let mut source_cursor = 0usize;
     let mut substituted_cursor = 0usize;
     let substituted = LISTPAGES_VARIABLE_REGEX
@@ -384,7 +385,7 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                 .iter()
                 .any(|range| range.start <= matched.start() && matched.end() <= range.end);
             let inside_quoted_attribute =
-                list_pages_variable_inside_quoted_attribute(template, matched.start());
+                attribute_at(matched.start());
             let typed_attribute_owner = matches!(
                 captures["name"].to_ascii_lowercase().as_str(),
                 "tags_linked" | "tagslinked"
