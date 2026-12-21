@@ -7,6 +7,7 @@ import {join} from "node:path";
 import test from "node:test";
 
 import {
+  compiledSeedBinary,
   defaultSeedCaptureRoot,
   installVerifiedSeedCapture,
   prepareShardSeedCapture,
@@ -343,5 +344,32 @@ test("Valkey keys are read with their absolute expiry and binary DUMP payloads",
     assert.ok(pong instanceof Error);
   } finally {
     await server.close();
+  }
+});
+
+test("seed capture selects the executable built for integration tests, never a test harness", async () => {
+  const binary = {
+    reason: "compiler-artifact",
+    target: {name: "deepwell", kind: ["bin"]},
+    profile: {test: false},
+    executable: "/target/debug/deepwell",
+  };
+  const others = [
+    {...binary, profile: {test: true}, executable: "/target/debug/deps/deepwell-hash"},
+    {...binary, target: {name: "deepwell-ftml", kind: ["bin"]}},
+    {...binary, target: {name: "deepwell", kind: ["lib"]}},
+    {reason: "build-finished", success: true},
+  ].map((message) => JSON.stringify(message)).join("\n");
+  assert.equal(compiledSeedBinary(others), undefined);
+  const seedBinary = compiledSeedBinary(`${others}\n${JSON.stringify(binary)}\n`);
+  assert.equal(seedBinary, binary.executable);
+  const capture = await prepareShardSeedCapture({}, {
+    seedBinary,
+    ensure: async (options) => ({directory: options.seedBinary}),
+  });
+  try {
+    assert.equal(capture.directory, binary.executable);
+  } finally {
+    await capture.dispose();
   }
 });

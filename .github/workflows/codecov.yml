@@ -1032,6 +1032,7 @@ jobs:
     timeout-minutes: 330
     env:
       WIKIJUMP_DEEPWELL_TEST_SHARDS: "3"
+      CARGO_BUILD_JOBS: "3"
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Check out repository

@@ -78,6 +78,7 @@ export function deepwellTestContainerLabels(now = Date.now()) {
 export function runValidationCommand(commandName, args, {
   env = process.env,
   capture = false,
+  captureStdout = false,
   cwd = REPOSITORY_ROOT,
   acceptableExitCodes = [0],
 } = {}) {
@@ -85,18 +86,20 @@ export function runValidationCommand(commandName, args, {
     const child = spawn(commandName, args, {
       cwd,
       env,
-      stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
+      stdio: capture ? ["ignore", "pipe", "pipe"] : captureStdout ? ["inherit", "pipe", "inherit"] : "inherit",
     });
     let stdout = "";
     let stderr = "";
-    if (capture) {
+    if (capture || captureStdout) {
       child.stdout.setEncoding("utf8");
-      child.stderr.setEncoding("utf8");
       child.stdout.on("data", (chunk) => { stdout += chunk; });
+    }
+    if (capture) {
+      child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk) => { stderr += chunk; });
     }
     child.on("error", reject);
-    child.on("exit", (code, signal) => {
+    child.on("close", (code, signal) => {
       if (code !== null && acceptableExitCodes.includes(code)) return resolve({stdout, stderr, exitCode: code});
       const detail = signal ? `signal ${signal}` : `status ${code}`;
       reject(new Error(`${commandName} failed with ${detail}${capture && stderr ? `: ${stderr.trim()}` : ""}`));
@@ -215,6 +218,7 @@ async function provisionStack(callback, {
   env: baseEnv = process.env,
   cargo = baseEnv.WIKIJUMP_OFFLINE_CARGO?.trim() || "cargo",
   seed = true,
+  seedBinary,
 } = {}, capture = null) {
   const images = Object.fromEntries(
     Object.keys(DEFAULT_DEEPWELL_TEST_IMAGES).map((role) => [role, deepwellTestImageName(role, baseEnv)]),
@@ -305,12 +309,8 @@ async function provisionStack(callback, {
       await runValidationCommand("sqlx", ["migrate", "run", "--source", "deepwell/migrations"], {env});
     }
     if (seed && !capture) {
-      await runValidationCommand(cargo, [
-        "build", "--offline", "--locked",
-        "--manifest-path", "deepwell/Cargo.toml", "--package", "deepwell", "--bin", "deepwell",
-      ], {env});
-      const seedBinary = await resolveDeepwellSeedBinary({cargo, env});
-      await runValidationCommand(seedBinary, [...SEED_ARGUMENTS], {env: {...env, DEEPWELL_RUNTIME_ACTION: "seeder"}});
+      const binary = seedBinary ?? await buildSeedBinary(cargo, env, REPOSITORY_ROOT);
+      await runValidationCommand(binary, [...SEED_ARGUMENTS], {env: {...env, DEEPWELL_RUNTIME_ACTION: "seeder"}});
     }
 
     return await callback({env, cargo, containers, ports: {database: databasePort, cache: cachePort, files: filesPort}});
@@ -361,7 +361,28 @@ export async function installVerifiedSeedCapture(staging, directory, key) {
   throw new Error(`seed capture ${directory} remained unavailable through concurrent replacement`);
 }
 
+export function compiledSeedBinary(messages) {
+  for (const line of messages.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    const artifact = JSON.parse(line);
+    if (artifact.reason === "compiler-artifact" && artifact.target.name === "deepwell"
+      && artifact.target.kind.includes("bin") && !artifact.profile.test && artifact.executable) {
+      return artifact.executable;
+    }
+  }
+  return undefined;
+}
+
+async function buildSeedBinary(cargo, baseEnv, root) {
+  const buildEnv = {...baseEnv, CARGO_BUILD_JOBS: baseEnv.CARGO_BUILD_JOBS?.trim() || "1"};
+  await runValidationCommand(cargo, [
+    "build", "--offline", "--locked", "--manifest-path", "deepwell/Cargo.toml", "--package", "deepwell", "--bin", "deepwell",
+  ], {env: buildEnv, cwd: root});
+  return await resolveDeepwellSeedBinary({cargo, env: buildEnv});
+}
+
 export async function ensureDeepwellSeedCapture({
+  seedBinary,
   env: baseEnv = process.env,
   cargo = baseEnv.WIKIJUMP_OFFLINE_CARGO?.trim() || "cargo",
   root = REPOSITORY_ROOT,
@@ -376,11 +397,7 @@ export async function ensureDeepwellSeedCapture({
     Object.entries(images).map(async ([role, image]) => [role, await imageId(image)]),
   ));
 
-  const buildEnv = {...baseEnv, CARGO_BUILD_JOBS: baseEnv.CARGO_BUILD_JOBS?.trim() || "1"};
-  await runValidationCommand(cargo, [
-    "build", "--offline", "--locked", "--manifest-path", "deepwell/Cargo.toml", "--package", "deepwell", "--bin", "deepwell",
-  ], {env: buildEnv, cwd: root});
-  const binaryPath = await resolveDeepwellSeedBinary({cargo, env: buildEnv});
+  const binaryPath = seedBinary ?? await buildSeedBinary(cargo, baseEnv, root);
   const {key, inputs} = await computeSeedCaptureKey({
     root, binaryPath, imageIds, staticEnv: staticSeedEnvironment(), seedArguments: [...SEED_ARGUMENTS],
   });
@@ -410,7 +427,7 @@ export async function ensureDeepwellSeedCapture({
         key,
         inputs,
       });
-    }, {env: baseEnv, cargo, seedCapture: null});
+    }, {env: baseEnv, cargo, seedCapture: null, seedBinary: binaryPath});
     await verifySeedCapture(staging, key);
     await installVerifiedSeedCapture(staging, directory, key);
     log(`Deepwell seed capture ${key.slice(0, 12)} built in ${Date.now() - started} ms`);
@@ -438,6 +455,7 @@ export async function prepareSingleSeedCapture(env = process.env, options = {}) 
 
 export async function prepareShardSeedCapture(env = process.env, {
   ensure = ensureDeepwellSeedCapture,
+  seedBinary,
   log = (message) => console.error(message),
 } = {}) {
   const named = env[SEED_CAPTURE_ENV]?.trim();
@@ -446,7 +464,7 @@ export async function prepareShardSeedCapture(env = process.env, {
   const temporary = persistent ? null : await temporarySeedCaptureRoot();
   const dispose = async () => { await temporary?.dispose(); };
   try {
-    const {directory} = await ensure({env, captureRoot: persistent || temporary.directory, log});
+    const {directory} = await ensure({env, seedBinary, captureRoot: persistent || temporary.directory, log});
     return {directory, dispose};
   } catch (error) {
     log(`Deepwell seed capture could not be prepared; every shard will seed its own stack: ${error?.message ?? error}`);
