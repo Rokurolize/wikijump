@@ -8,6 +8,7 @@ import {fileURLToPath} from "node:url";
 
 import {
   SEED_CAPTURE_ENV,
+  compiledSeedBinary,
   deepwellNextestPartition,
   deepwellTestShards,
   deepwellTestThreads,
@@ -69,7 +70,7 @@ function classifyShards(results) {
   }));
 }
 
-async function runShards(shards, argv) {
+async function runShards(shards, argv, seedBinary) {
   const script = fileURLToPath(import.meta.url);
   let verdictRecorded = false;
   const recordVerdict = async (verdict) => {
@@ -79,7 +80,7 @@ async function runShards(shards, argv) {
   };
   let capture;
   try {
-    capture = await prepareShardSeedCapture(process.env);
+    capture = await prepareShardSeedCapture(process.env, {seedBinary});
   } catch (error) {
     await recordVerdict({completed: false, shards: [], reason: "seed-capture-failed"});
     throw error;
@@ -206,12 +207,14 @@ async function run() {
   const harnessArgs = separator === -1 ? [] : process.argv.slice(separator + 1);
   if (shards > 1 && !deepwellNextestPartition(process.env) && !filterset) {
     const cargo = process.env.WIKIJUMP_OFFLINE_CARGO?.trim() || "cargo";
-    await runValidationCommand(cargo, [
+    const reportArtifacts = cargoTestArgs.length === 0;
+    const {stdout} = await runValidationCommand(cargo, [
       "test", "--offline", "--locked",
       "--manifest-path", "deepwell/Cargo.toml", "--workspace",
+      ...(reportArtifacts ? ["--message-format=json-render-diagnostics"] : []),
       ...deepwellTestCompileArgs(cargoTestArgs),
-    ], {env: {...process.env, CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS?.trim() || "1"}});
-    await runShards(shards, process.argv.slice(2));
+    ], {captureStdout: reportArtifacts, env: {...process.env, CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS?.trim() || "1"}});
+    await runShards(shards, process.argv.slice(2), compiledSeedBinary(stdout));
     return;
   }
 
