@@ -25,6 +25,16 @@ test("include errors extract targets from the entity-escaped compiled form", () 
   assert.equal(hasIncludeError(body), true);
 });
 
+test("include errors extract site targets from site-not-found blocks", () => {
+  const body =
+    '<div class="error-block">\n<p>Site scp-wiki.wikidot.com. cannot be found.</p>\n</div>';
+  assert.deepEqual(findIncludeErrorTargets(body), [
+    "site:scp-wiki.wikidot.com.",
+  ]);
+  assert.equal(hasIncludeError(body), true);
+  assert.match(buildIncludeErrorRootsQuery(2), /cannot be found/);
+});
+
 test("include errors extract targets from the raw-quote text form", () => {
   assert.deepEqual(
     findIncludeErrorTargets(

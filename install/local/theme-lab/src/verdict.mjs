@@ -110,10 +110,10 @@ export function issuesFromViewports(viewports, baselineViewports = null, classif
 }
 
 export function issuesFromPreview(preview) {
-  return (preview?.unresolved_includes ?? []).map(({page, message}) => ({
+  return (preview?.unresolved_includes ?? []).map(({page, site, message}) => ({
     severity: "error",
     kind: "unresolved_include",
-    include: page,
+    include: site ?? page,
     evidence: message,
   }));
 }

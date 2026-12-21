@@ -74,6 +74,23 @@ test("unresolved Wikidot includes become actionable preview errors", () => {
   }]);
 });
 
+test("site-not-found includes become actionable preview errors", () => {
+  const preview = {
+    unresolved_includes: [
+      {site: "missing-theme-site", message: "Site missing-theme-site cannot be found."},
+    ],
+  };
+  const issues = issuesFromPreview(preview);
+  assert.deepEqual(issues, [{
+    severity: "error",
+    kind: "unresolved_include",
+    include: "missing-theme-site",
+    evidence: "Site missing-theme-site cannot be found.",
+  }]);
+  const verdict = buildVerdict({preview});
+  assert.equal(verdict.port_decision.verdict, "fail");
+});
+
 test("style changes are truncated", () => {
   const rows = Array.from({length: 5}, (_, index) => ({anchor: `a${index}`, property: "width"}));
   assert.equal(styleChangesFromComputed({top: rows}, 2).length, 2);

@@ -336,10 +336,10 @@ pub(super) fn collect_missing_include_replacements(
                 wikidot_html5player_include_replacement(include, compat_text)
             {
                 replacement
-            } else if site_missing && let Some(site) = include.page_ref().site() {
-                missing_site_include_source(site)
             } else if is_optional_no_visible_wikidot_include(include.page_ref()) {
                 String::new()
+            } else if site_missing && let Some(site) = include.page_ref().site() {
+                missing_site_include_source(site)
             } else if include.has_spaced_empty_separator() {
                 spaced_empty_separator_missing_include_source(
                     &display_page,
@@ -629,6 +629,25 @@ mod tests {
             "{replacement}",
         );
         assert!(!replacement.contains("metodologia:"), "{replacement}");
+    }
+
+    #[test]
+    fn optional_tracking_includes_stay_invisible_when_their_site_is_missing() {
+        let source = "[[include :crom:pixel]]";
+        let mut display_pages = collect_include_display_pages(source);
+        let includes = vec![IncludeRef::page_only(
+            PageRef::parse_include(":crom:pixel").expect("include target parses"),
+        )];
+        let mut compat_text = CompatTextFragments::new(source);
+        let replacements = collect_missing_include_replacements(
+            &includes,
+            &[None::<String>],
+            &[true],
+            &mut display_pages,
+            &mut compat_text,
+            "en",
+        );
+        assert_eq!(replacements.front().map(String::as_str), Some(""));
     }
 
     #[test]
