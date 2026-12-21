@@ -297,8 +297,7 @@ async fn nested_includes_of_imported_sources_resolve_on_the_source_site() {
 // namespaced storage, and compares amoris and ordinary-include probes.
 
 const KO_THEME_CSS_MARKER: &str = "GowunBatang";
-const MISSING_FOGWALKER: &str =
-    "Included page &quot;theme:fogwalker&quot; does not exist";
+const MISSING_FOGWALKER: &str = "Site scpko cannot be found.";
 
 /// (fullname, fixture) pages the holding site owns, beyond the seeder's.
 const OWN_PAGES: &[(&str, &str)] = &[
