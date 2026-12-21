@@ -2,7 +2,7 @@
 
 import {spawn} from "node:child_process";
 import {mkdir, writeFile} from "node:fs/promises";
-import {dirname} from "node:path";
+import {dirname, join} from "node:path";
 import process from "node:process";
 import {fileURLToPath} from "node:url";
 
@@ -224,10 +224,18 @@ async function run() {
     await withProvisionedDeepwellStack(async ({env, cargo}) => {
       const partition = deepwellNextestPartition(env);
       if (partition || filterset) {
+        const reportArgs = [];
+        if (env.WIKIJUMP_DEEPWELL_JUNIT_DIR) {
+          const label = partition ? partition.replace(/[:/]/gu, "-") : "retry";
+          const config = join(env.WIKIJUMP_DEEPWELL_JUNIT_DIR, `integration-${label}.toml`);
+          await writeFile(config, `[profile.preflight.junit]\npath = "integration-${label}.xml"\n`);
+          reportArgs.push("--tool-config-file", `wikijump:${config}`);
+        }
         await runValidationCommand(cargo, [
           "nextest", "run", "--offline", "--locked",
           "--manifest-path", "deepwell/Cargo.toml", "--workspace",
           ...withPreflightProfile(cargoTestArgs),
+          ...reportArgs,
           ...(partition ? ["--partition", partition] : []),
           ...(filterset ? ["--no-tests", "fail", "-E", filterset] : []),
           "--test-threads", deepwellTestThreads(env),
