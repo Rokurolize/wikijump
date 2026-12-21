@@ -720,7 +720,10 @@ mod tests {
         for (target, site) in [
             (":scp-wiki.wikidot.com:component:license-box", "scp-wiki"),
             (":SCP-WIKI.WIKIDOT.COM:component:license-box", "SCP-WIKI"),
-            (":scp-wiki.wikidot.com.:component:license-box", "scp-wiki"),
+            (
+                ":scp-wiki.wikidot.com.:component:license-box",
+                "scp-wiki.wikidot.com.",
+            ),
         ] {
             let source = format!("[[include {target}]]");
             let pages = collect_include_display_pages(&source);
@@ -740,17 +743,30 @@ mod tests {
                 "display key must equal FTML's include PageRef: {target}",
             );
         }
-        for target in [
-            ":scp-wiki.wikidot.com:component:license-box",
-            ":scp-wiki.wikidot.com.:component:license-box",
-        ] {
-            let source = format!("[[include {target}]]");
-            let pages = collect_include_display_pages(&source);
-            assert!(pages.contains_key(&PageRef::page_and_site(
+        let plain = collect_include_display_pages(
+            "[[include :scp-wiki.wikidot.com:component:license-box]]",
+        );
+        assert!(
+            plain.contains_key(&PageRef::page_and_site(
                 "scp-wiki",
                 "component:license-box",
-            )));
-        }
+            ))
+        );
+        let dotted = collect_include_display_pages(
+            "[[include :scp-wiki.wikidot.com.:component:license-box]]",
+        );
+        assert!(
+            dotted.contains_key(
+                &PageRef::parse_include(":scp-wiki.wikidot.com.:component:license-box")
+                    .expect("dotted include target parses"),
+            )
+        );
+        assert!(
+            !dotted.contains_key(&PageRef::page_and_site(
+                "scp-wiki",
+                "component:license-box",
+            ))
+        );
         let uppercase = collect_include_display_pages(
             "[[include :SCP-WIKI.WIKIDOT.COM:component:license-box]]",
         );

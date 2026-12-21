@@ -1532,7 +1532,8 @@
       "src/parsing/rule/impls/link_triple.rs",
       "src/parsing/rule/impls/comment.rs"
     ],
-    "repository": "https://github.com/Rokurolize/ftml"
+    "repository": "https://github.com/Rokurolize/ftml",
+    "revision": "505a7ea337101b036b97d7e387b41d65cf94c0f8"
   },
   "syntax": [
     {
