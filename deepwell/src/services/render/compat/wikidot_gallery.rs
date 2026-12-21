@@ -507,7 +507,17 @@ async fn resolve_explicit_gallery(
             .to_owned();
         match entry.image() {
             GalleryEntrySource::HttpUrl(source) => {
-                if let Some((page_slug, encoded_name)) =
+                let (source, target_blank) = starred_gallery_source(source);
+                if target_blank {
+                    if let Some(url) = external_gallery_url(source) {
+                        images.push(ResolvedGalleryImage {
+                            alt,
+                            target_blank: true,
+                            image_url: url.clone(),
+                            original_url: url,
+                        });
+                    }
+                } else if let Some((page_slug, encoded_name)) =
                     owned_gallery_url(source, site, ctx)
                 {
                     let Some(page_files) = loader.by_slug(&page_slug).await? else {

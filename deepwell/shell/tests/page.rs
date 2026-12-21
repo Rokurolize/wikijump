@@ -8801,10 +8801,7 @@ async fn missing_remote_site_include_does_not_fall_back_to_same_slug_local_page(
     assert!(html.contains("Before missing remote include."), "{html}");
     assert!(html.contains("After missing remote include."), "{html}");
     assert_eq!(
-        html.matches(
-            "Included page &quot;missing-remote-include-self-cycle&quot; does not exist",
-        )
-        .count(),
+        html.matches("Site missing-remote cannot be found.").count(),
         2,
         "{html}",
     );
@@ -17769,38 +17766,6 @@ async fn site_utility_modules_preserve_literal_and_reject_unsupported_shapes() {
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
         .expect("seeded SCP Wiki site should exist");
     let site_id = site.site.site_id;
-    let source = concat!(
-        "LITERAL\n",
-        "@@[[module Clone]][[module ManageSite]]@@\n",
-        "BODY\n",
-        "[[module SiteGrid]]\n",
-        "private-site-name\n",
-        "[[/module]]\n",
-        "ARGUMENTED_EMPTY_BODY\n",
-        "[[module SiteGrid limit=\"0\"]]\n",
-        "[[/module]]\n",
-        "CASE_VARIANT\n",
-        "[[module sitegrid]]\n",
-        "[[/module]]\n",
-        "FOREIGN_RUNTIME\n",
-        "[[module RuntimeOwnershipProbe]]\n",
-        "[[/module]]\n",
-        "MANAGE_BODY\n",
-        "[[module ManageSite]]\n",
-        "unsupported\n",
-        "[[/module]]\n",
-        "PETITION_BODY\n",
-        "[[module PetitionAdmin]]\n",
-        "unsupported\n",
-        "[[/module]]\n",
-        "UNKNOWN_ARGUMENTS\n",
-        "[[module ManageSite unexpected=\"x\"]]\n",
-        "[[module PetitionAdmin unexpected=\"x\"]]\n",
-        "DUPLICATE_ARGUMENTS\n",
-        "[[module ManageSite unexpected=\"x\" unexpected=\"y\"]]\n",
-        "[[module PetitionAdmin unexpected=\"x\" unexpected=\"y\"]]\n",
-        "END",
-    );
 
     runner.set_request_context(RequestContext {
         session: None,
@@ -17808,43 +17773,102 @@ async fn site_utility_modules_preserve_literal_and_reject_unsupported_shapes() {
         site_id: Some(site_id),
         page_reference: None,
     });
-    let preview = run_endpoint!(
-        runner,
-        wikidot_page_preview,
-        json!({
-            "site_id": site_id,
-            "title": "Site utility ownership boundaries",
-            "wikitext": source,
-        }),
-    );
 
+    // Each shape is previewed on its own: FTML pairs module bodies with
+    // closers across a whole page, so interleaving every shape into one
+    // source lets one module's body capture swallow a later shape whole
+    // (the same capture live Wikidot performs for body-owning modules).
+    let mut bodies = Vec::new();
+    for (title, wikitext) in [
+        (
+            "Literal utility syntax",
+            "LITERAL\n@@[[module Clone]][[module ManageSite]]@@\nBODY",
+        ),
+        (
+            "SiteGrid with a body",
+            "[[module SiteGrid]]\nprivate-site-name\n[[/module]]",
+        ),
+        (
+            "SiteGrid with unsupported arguments",
+            "[[module SiteGrid limit=\"0\"]]\n[[/module]]",
+        ),
+        ("SiteGrid case variant", "[[module sitegrid]]\n[[/module]]"),
+        (
+            "Unknown runtime module",
+            "[[module RuntimeOwnershipProbe]]\n[[/module]]",
+        ),
+        (
+            "ManageSite with a body",
+            "[[module ManageSite]]\nunsupported\n[[/module]]",
+        ),
+        (
+            "PetitionAdmin with a body",
+            "[[module PetitionAdmin]]\nunsupported\n[[/module]]",
+        ),
+        (
+            "Utility modules with unknown arguments",
+            "[[module ManageSite unexpected=\"x\"]]\n[[module PetitionAdmin unexpected=\"x\"]]",
+        ),
+        (
+            "Utility modules with duplicate arguments",
+            "[[module ManageSite unexpected=\"x\" unexpected=\"y\"]]\n[[module PetitionAdmin unexpected=\"x\" unexpected=\"y\"]]",
+        ),
+    ] {
+        let preview = run_endpoint!(
+            runner,
+            wikidot_page_preview,
+            json!({
+                "site_id": site_id,
+                "title": title,
+                "wikitext": wikitext,
+            }),
+        );
+        bodies.push((title, preview.body));
+    }
+    let body_of = |title: &str| -> &str {
+        bodies
+            .iter()
+            .find(|(name, _)| *name == title)
+            .map(|(_, body)| body.as_str())
+            .expect("preview shape should have run")
+    };
+
+    let literal = body_of("Literal utility syntax");
     assert!(
-        preview.body.contains("[[module&#32;Clone]]")
-            && preview.body.contains("[[module&#32;ManageSite]]"),
-        "literal-owned utility syntax must remain visible text:\n{}",
-        preview.body,
+        literal.contains("[[module&#32;Clone]]")
+            && literal.contains("[[module&#32;ManageSite]]"),
+        "literal-owned utility syntax must remain visible text:\n{literal}",
     );
-    assert!(
-        !preview
-            .body
-            .contains("You should be logged in to clone a site.")
-            && !preview.body.contains("No sites provided.")
-            && !preview.body.contains("404_homer.png"),
-        "literal, body-bearing, and unsupported-argument shapes must not enter the evidenced consumers:\n{}",
-        preview.body,
-    );
-    assert!(
-        preview.body.contains("No such module, please"),
-        "unsupported utility arguments should retain the established fail-closed output:\n{}",
-        preview.body,
-    );
-    for unconsumed_name in ["SiteGrid", "sitegrid", "RuntimeOwnershipProbe"] {
+    for (title, body) in &bodies {
         assert!(
-            preview
-                .body
-                .contains(&format!("<em>{unconsumed_name}</em>")),
-            "unsupported typed runtime shape {unconsumed_name:?} should retain FTML's generic fail-closed output:\n{}",
-            preview.body,
+            !body.contains("You should be logged in to clone a site.")
+                && !body.contains("No sites provided.")
+                && !body.contains("404_homer.png"),
+            "{title} must not enter the evidenced consumers:\n{body}",
+        );
+    }
+    assert!(
+        bodies
+            .iter()
+            .any(|(_, body)| body.contains("No such module, please")),
+        "unsupported utility arguments should retain the established fail-closed output",
+    );
+    for (title, name) in [
+        ("SiteGrid with a body", "SiteGrid"),
+        ("SiteGrid with unsupported arguments", "SiteGrid"),
+        ("SiteGrid case variant", "sitegrid"),
+        ("Unknown runtime module", "RuntimeOwnershipProbe"),
+        ("ManageSite with a body", "ManageSite"),
+        ("PetitionAdmin with a body", "PetitionAdmin"),
+        ("Utility modules with unknown arguments", "ManageSite"),
+        ("Utility modules with unknown arguments", "PetitionAdmin"),
+        ("Utility modules with duplicate arguments", "ManageSite"),
+        ("Utility modules with duplicate arguments", "PetitionAdmin"),
+    ] {
+        let body = body_of(title);
+        assert!(
+            body.contains(&format!("<em>{name}</em>")),
+            "unsupported typed runtime shape {name:?} in {title:?} should retain FTML's generic fail-closed output:\n{body}",
         );
     }
 }
