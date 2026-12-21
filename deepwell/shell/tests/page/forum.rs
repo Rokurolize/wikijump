@@ -4080,6 +4080,10 @@ async fn forum_start_and_recent_posts_filter_before_counts_order_and_pagination_
         }),
     );
     assert_contains_error!(mismatched_site, ErrorType::PermissionDenied);
+
+    PermissionCache::invalidate_site(runner.context(), site_id)
+        .await
+        .expect("discard cached permissions before the test revocation rolls back");
 }
 
 /// The AMC forum-module dispatcher must fail closed: only the exact evidenced

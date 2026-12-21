@@ -6523,6 +6523,10 @@ async fn sitemap_never_publishes_authenticated_only_site_pages() {
         run_endpoint!(runner, wikidot_sitemap, sitemap_request).is_none(),
         "anonymous private-site sitemap should also be absent"
     );
+
+    PermissionCache::invalidate_site(runner.context(), site_id)
+        .await
+        .expect("discard cached permissions before the test revocation rolls back");
 }
 
 #[tokio::test]
