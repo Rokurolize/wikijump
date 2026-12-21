@@ -281,6 +281,8 @@ export function createSession({
           const text = (node.textContent ?? "").trim();
           const match = /^Included page "(?<page>[^"]+)" does not exist \(/u.exec(text);
           if (match?.groups?.page) rows.push({page: match.groups.page, message: text});
+          const siteMatch = /^Site (?<site>.+) cannot be found\./u.exec(text);
+          if (siteMatch?.groups?.site) rows.push({site: siteMatch.groups.site, message: text});
         }
         return rows;
       });

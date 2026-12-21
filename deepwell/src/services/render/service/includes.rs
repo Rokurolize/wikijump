@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::super::runtime::IncludeFetchOutcome;
 use super::{
     AttachmentOwner, AttachmentVariableOwners, AuthorizedIncludeSource,
     CachedIncludeExpansion, CompatTextFragments, Config, Cow, Error, ErrorType, ExnError,
@@ -301,6 +302,7 @@ impl RenderService {
                 expansion_context.scope_key()
             };
             let mut fetched_pages = Vec::with_capacity(includes.len());
+            let mut missing_sites = Vec::with_capacity(includes.len());
             let mut nested_included_pages = Vec::with_capacity(includes.len());
             let mut nested_include_counts = Vec::with_capacity(includes.len());
             let mut accounted_child_bytes = 0usize;
@@ -363,7 +365,7 @@ impl RenderService {
 
                 let target = targets.get(index);
                 let revision = target.and_then(|target| target.revision);
-                let source = RenderRuntime::new(ctx)
+                let (source, site_missing) = match RenderRuntime::new(ctx)
                     .fetch_include_source(
                         expansion_context.current_site_id,
                         &expansion_context.current_site_slug,
@@ -372,9 +374,15 @@ impl RenderService {
                         expansion_context.imported_source_site.as_deref(),
                         include_source_cache,
                     )
-                    .await?;
+                    .await?
+                {
+                    IncludeFetchOutcome::Found(source) => (Some(source), false),
+                    IncludeFetchOutcome::PageMissing => (None, false),
+                    IncludeFetchOutcome::SiteMissing => (None, true),
+                };
 
                 let Some(mut source) = source else {
+                    missing_sites.push(site_missing);
                     fetched_pages.push(revision.map(|number| {
                         let message = if crate::utils::locale_is_japanese(language) {
                             format!(
@@ -425,6 +433,7 @@ impl RenderService {
                     remaining_includes -= cached.expanded_include_count;
                     accounted_child_bytes =
                         accounted_child_bytes.saturating_add(cached_logical_len);
+                    missing_sites.push(false);
                     fetched_pages.push(Some(cached.wikitext.clone()));
                     nested_included_pages.push(cached.included_pages.clone());
                     nested_include_counts.push(cached.expanded_include_count);
@@ -528,6 +537,7 @@ impl RenderService {
                         .logical_len(&nested_wikitext)
                         .unwrap_or(usize::MAX),
                 );
+                missing_sites.push(false);
                 fetched_pages.push(Some(nested_wikitext));
                 nested_included_pages.push(expansion.included_pages);
             }
@@ -535,6 +545,7 @@ impl RenderService {
             let missing_replacements = collect_missing_include_replacements(
                 &includes,
                 &fetched_pages,
+                &missing_sites,
                 &mut include_display_pages,
                 compat_text,
                 expansion_context.page_info.language.as_ref(),

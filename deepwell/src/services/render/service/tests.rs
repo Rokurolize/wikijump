@@ -1315,6 +1315,7 @@ fn missing_cross_site_include_uses_raw_page_for_display_and_canonical_ref_for_lo
     let missing_replacements = super::collect_missing_include_replacements(
         &includes,
         &[None],
+        &[],
         &mut display_pages,
         &mut compat_text,
         "en",
@@ -1357,6 +1358,7 @@ fn missing_include_with_spaced_empty_separator_matches_live_browser_dom() {
     let missing_replacements = super::collect_missing_include_replacements(
         &includes,
         &[None],
+        &[],
         &mut display_pages,
         &mut compat_text,
         "en",
@@ -1421,6 +1423,7 @@ fn render_wikidot_page_body_with_missing_includes(
     let missing_replacements = super::collect_missing_include_replacements(
         &includes,
         &vec![None; includes.len()],
+        &[],
         &mut display_pages,
         &mut compat_text,
         "en",

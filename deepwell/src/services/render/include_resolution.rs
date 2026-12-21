@@ -40,6 +40,11 @@ pub(super) fn missing_include_source(
     format!("[[div class=\"error-block\"]]\n{message}\n[[/div]]")
 }
 
+fn missing_site_include_source(site: &str) -> String {
+    let site = escape_missing_include_component(site);
+    format!("[[div class=\"error-block\"]]\nSite {site} cannot be found.\n[[/div]]")
+}
+
 fn spaced_empty_separator_missing_include_source(
     page: &str,
     site: Option<&str>,
@@ -310,6 +315,7 @@ pub(super) fn wikitext_has_executable_include(wikitext: &str) -> bool {
 pub(super) fn collect_missing_include_replacements(
     includes: &[IncludeRef<'_>],
     fetched_pages: &[Option<String>],
+    missing_sites: &[bool],
     include_display_pages: &mut HashMap<PageRef, VecDeque<String>>,
     compat_text: &mut CompatTextFragments,
     language: &str,
@@ -317,9 +323,11 @@ pub(super) fn collect_missing_include_replacements(
     includes
         .iter()
         .zip(fetched_pages)
+        .enumerate()
         .rev()
-        .filter(|(_, fetched_page)| fetched_page.is_none())
-        .map(|(include, _)| {
+        .filter(|(_, (_, fetched_page))| fetched_page.is_none())
+        .map(|(index, (include, _))| {
+            let site_missing = missing_sites.get(index).copied().unwrap_or(false);
             let display_page = include_display_pages
                 .get_mut(include.page_ref())
                 .and_then(VecDeque::pop_back)
@@ -330,6 +338,8 @@ pub(super) fn collect_missing_include_replacements(
                 replacement
             } else if is_optional_no_visible_wikidot_include(include.page_ref()) {
                 String::new()
+            } else if site_missing && let Some(site) = include.page_ref().site() {
+                missing_site_include_source(site)
             } else if include.has_spaced_empty_separator() {
                 spaced_empty_separator_missing_include_source(
                     &display_page,
@@ -608,6 +618,7 @@ mod tests {
         let replacements = collect_missing_include_replacements(
             &includes,
             &[None::<String>],
+            &[],
             &mut display_pages,
             &mut compat_text,
             "en",
@@ -618,6 +629,59 @@ mod tests {
             "{replacement}",
         );
         assert!(!replacement.contains("metodologia:"), "{replacement}");
+    }
+
+    #[test]
+    fn optional_tracking_includes_stay_invisible_when_their_site_is_missing() {
+        let source = "[[include :crom:pixel]]";
+        let mut display_pages = collect_include_display_pages(source);
+        let includes = vec![IncludeRef::page_only(
+            PageRef::parse_include(":crom:pixel").expect("include target parses"),
+        )];
+        let mut compat_text = CompatTextFragments::new(source);
+        let replacements = collect_missing_include_replacements(
+            &includes,
+            &[None::<String>],
+            &[true],
+            &mut display_pages,
+            &mut compat_text,
+            "en",
+        );
+        assert_eq!(replacements.front().map(String::as_str), Some(""));
+    }
+
+    #[test]
+    fn missing_site_includes_report_the_site_not_found() {
+        for (target, site) in [
+            (":no-such-site-xyz123:some-page", "no-such-site-xyz123"),
+            (
+                ":scp-wiki.wikidot.com.:component:license-box",
+                "scp-wiki.wikidot.com.",
+            ),
+        ] {
+            let source = format!("[[include {target}]]");
+            let mut display_pages = collect_include_display_pages(&source);
+            let includes = vec![IncludeRef::page_only(
+                PageRef::parse_include(target).expect("include target parses"),
+            )];
+            let mut compat_text = CompatTextFragments::new(&source);
+            let replacements = collect_missing_include_replacements(
+                &includes,
+                &[None::<String>],
+                &[true],
+                &mut display_pages,
+                &mut compat_text,
+                "en",
+            );
+            let replacement = replacements.front().expect("replacement exists");
+            assert_eq!(
+                replacement,
+                &format!(
+                    "[[div class=\"error-block\"]]\nSite {site} cannot be found.\n[[/div]]"
+                ),
+                "missing site target: {target}",
+            );
+        }
     }
 
     #[test]
@@ -720,7 +784,10 @@ mod tests {
         for (target, site) in [
             (":scp-wiki.wikidot.com:component:license-box", "scp-wiki"),
             (":SCP-WIKI.WIKIDOT.COM:component:license-box", "SCP-WIKI"),
-            (":scp-wiki.wikidot.com.:component:license-box", "scp-wiki"),
+            (
+                ":scp-wiki.wikidot.com.:component:license-box",
+                "scp-wiki.wikidot.com.",
+            ),
         ] {
             let source = format!("[[include {target}]]");
             let pages = collect_include_display_pages(&source);
@@ -740,17 +807,30 @@ mod tests {
                 "display key must equal FTML's include PageRef: {target}",
             );
         }
-        for target in [
-            ":scp-wiki.wikidot.com:component:license-box",
-            ":scp-wiki.wikidot.com.:component:license-box",
-        ] {
-            let source = format!("[[include {target}]]");
-            let pages = collect_include_display_pages(&source);
-            assert!(pages.contains_key(&PageRef::page_and_site(
+        let plain = collect_include_display_pages(
+            "[[include :scp-wiki.wikidot.com:component:license-box]]",
+        );
+        assert!(
+            plain.contains_key(&PageRef::page_and_site(
                 "scp-wiki",
                 "component:license-box",
-            )));
-        }
+            ))
+        );
+        let dotted = collect_include_display_pages(
+            "[[include :scp-wiki.wikidot.com.:component:license-box]]",
+        );
+        assert!(
+            dotted.contains_key(
+                &PageRef::parse_include(":scp-wiki.wikidot.com.:component:license-box")
+                    .expect("dotted include target parses"),
+            )
+        );
+        assert!(
+            !dotted.contains_key(&PageRef::page_and_site(
+                "scp-wiki",
+                "component:license-box",
+            ))
+        );
         let uppercase = collect_include_display_pages(
             "[[include :SCP-WIKI.WIKIDOT.COM:component:license-box]]",
         );
@@ -849,6 +929,7 @@ mod tests {
         let replacements = collect_missing_include_replacements(
             &includes,
             &fetched_pages,
+            &[],
             &mut display_pages,
             &mut compat_text,
             "en",
@@ -871,6 +952,7 @@ mod tests {
         let replacements = collect_missing_include_replacements(
             &includes,
             &[None],
+            &[],
             &mut display_pages,
             &mut compat_text,
             "en",
@@ -1013,6 +1095,7 @@ mod tests {
         let replacements = collect_missing_include_replacements(
             &includes,
             &[None::<String>],
+            &[],
             &mut display_pages,
             &mut compat_text,
             "ja",

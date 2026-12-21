@@ -190,7 +190,7 @@ use super::render_options::{
 use super::render_substitutions::apply_render_time_substitutions;
 use super::runtime::{
     AuthorizedIncludeSource, CachedIncludeExpansion, InFlightIncludeSource,
-    IncludeSourceCache, RenderRuntime, SharedExpandedIncludeCache,
+    IncludeFetchOutcome, IncludeSourceCache, RenderRuntime, SharedExpandedIncludeCache,
 };
 use super::runtime_modules::{
     RateModuleContext, RuntimeModuleExpansionState,
@@ -429,7 +429,8 @@ async fn nav_wikitext_and_includes_are_page_independent(
                 )
                 .await
             {
-                Ok(fetched) => fetched,
+                Ok(IncludeFetchOutcome::Found(source)) => Some(source),
+                Ok(_) => None,
                 Err(_) => return false,
             };
             if let Some(source) = fetched {

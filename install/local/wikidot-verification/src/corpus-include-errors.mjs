@@ -5,6 +5,9 @@ export const INCLUDE_ERROR_TARGET_ENTITY_RE =
 export const INCLUDE_ERROR_TARGET_QUOTE_RE =
   /Included page "([^"\n]+?)" does not exist/g;
 
+export const INCLUDE_ERROR_SITE_RE =
+  /<div class="error-block">(?:\s*<p>)?Site ([^<\n]+?) cannot be found\./g;
+
 export function findIncludeErrorTargets(rendered) {
   const targets = [];
   const seen = new Set();
@@ -21,15 +24,25 @@ export function findIncludeErrorTargets(rendered) {
       }
     }
   }
+  INCLUDE_ERROR_SITE_RE.lastIndex = 0;
+  for (const match of rendered.matchAll(INCLUDE_ERROR_SITE_RE)) {
+    const target = `site:${match[1]}`;
+    if (!seen.has(target)) {
+      seen.add(target);
+      targets.push(target);
+    }
+  }
   return targets;
 }
 
 export function hasIncludeError(rendered) {
   INCLUDE_ERROR_TARGET_ENTITY_RE.lastIndex = 0;
   INCLUDE_ERROR_TARGET_QUOTE_RE.lastIndex = 0;
+  INCLUDE_ERROR_SITE_RE.lastIndex = 0;
   return (
     INCLUDE_ERROR_TARGET_ENTITY_RE.test(rendered) ||
-    INCLUDE_ERROR_TARGET_QUOTE_RE.test(rendered)
+    INCLUDE_ERROR_TARGET_QUOTE_RE.test(rendered) ||
+    INCLUDE_ERROR_SITE_RE.test(rendered)
   );
 }
 
@@ -43,7 +56,8 @@ JOIN page_revision r ON r.revision_id = p.latest_revision_id
 JOIN text b ON b.hash = r.compiled_body_html_hash
 WHERE p.site_id = ${siteId}
   AND p.deleted_at IS NULL
-  AND b.contents ~ 'Included page (&quot;|")[^<>]*does not exist'
+  AND (b.contents ~ 'Included page (&quot;|")[^<>]*does not exist'
+    OR b.contents ~ '<div class="error-block">(\\s*<p>)?Site [^<>]*cannot be found\\.')
 ORDER BY 1;`;
 }
 
