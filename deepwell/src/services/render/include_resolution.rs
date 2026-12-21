@@ -40,6 +40,11 @@ pub(super) fn missing_include_source(
     format!("[[div class=\"error-block\"]]\n{message}\n[[/div]]")
 }
 
+fn missing_site_include_source(site: &str) -> String {
+    let site = escape_missing_include_component(site);
+    format!("[[div class=\"error-block\"]]\nSite {site} cannot be found.\n[[/div]]")
+}
+
 fn spaced_empty_separator_missing_include_source(
     page: &str,
     site: Option<&str>,
@@ -310,6 +315,7 @@ pub(super) fn wikitext_has_executable_include(wikitext: &str) -> bool {
 pub(super) fn collect_missing_include_replacements(
     includes: &[IncludeRef<'_>],
     fetched_pages: &[Option<String>],
+    missing_sites: &[bool],
     include_display_pages: &mut HashMap<PageRef, VecDeque<String>>,
     compat_text: &mut CompatTextFragments,
     language: &str,
@@ -317,9 +323,11 @@ pub(super) fn collect_missing_include_replacements(
     includes
         .iter()
         .zip(fetched_pages)
+        .enumerate()
         .rev()
-        .filter(|(_, fetched_page)| fetched_page.is_none())
-        .map(|(include, _)| {
+        .filter(|(_, (_, fetched_page))| fetched_page.is_none())
+        .map(|(index, (include, _))| {
+            let site_missing = missing_sites.get(index).copied().unwrap_or(false);
             let display_page = include_display_pages
                 .get_mut(include.page_ref())
                 .and_then(VecDeque::pop_back)
@@ -328,6 +336,8 @@ pub(super) fn collect_missing_include_replacements(
                 wikidot_html5player_include_replacement(include, compat_text)
             {
                 replacement
+            } else if site_missing && let Some(site) = include.page_ref().site() {
+                missing_site_include_source(site)
             } else if is_optional_no_visible_wikidot_include(include.page_ref()) {
                 String::new()
             } else if include.has_spaced_empty_separator() {
@@ -608,6 +618,7 @@ mod tests {
         let replacements = collect_missing_include_replacements(
             &includes,
             &[None::<String>],
+            &[],
             &mut display_pages,
             &mut compat_text,
             "en",
@@ -618,6 +629,40 @@ mod tests {
             "{replacement}",
         );
         assert!(!replacement.contains("metodologia:"), "{replacement}");
+    }
+
+    #[test]
+    fn missing_site_includes_report_the_site_not_found() {
+        for (target, site) in [
+            (":no-such-site-xyz123:some-page", "no-such-site-xyz123"),
+            (
+                ":scp-wiki.wikidot.com.:component:license-box",
+                "scp-wiki.wikidot.com.",
+            ),
+        ] {
+            let source = format!("[[include {target}]]");
+            let mut display_pages = collect_include_display_pages(&source);
+            let includes = vec![IncludeRef::page_only(
+                PageRef::parse_include(target).expect("include target parses"),
+            )];
+            let mut compat_text = CompatTextFragments::new(&source);
+            let replacements = collect_missing_include_replacements(
+                &includes,
+                &[None::<String>],
+                &[true],
+                &mut display_pages,
+                &mut compat_text,
+                "en",
+            );
+            let replacement = replacements.front().expect("replacement exists");
+            assert_eq!(
+                replacement,
+                &format!(
+                    "[[div class=\"error-block\"]]\nSite {site} cannot be found.\n[[/div]]"
+                ),
+                "missing site target: {target}",
+            );
+        }
     }
 
     #[test]
@@ -865,6 +910,7 @@ mod tests {
         let replacements = collect_missing_include_replacements(
             &includes,
             &fetched_pages,
+            &[],
             &mut display_pages,
             &mut compat_text,
             "en",
@@ -887,6 +933,7 @@ mod tests {
         let replacements = collect_missing_include_replacements(
             &includes,
             &[None],
+            &[],
             &mut display_pages,
             &mut compat_text,
             "en",
@@ -1029,6 +1076,7 @@ mod tests {
         let replacements = collect_missing_include_replacements(
             &includes,
             &[None::<String>],
+            &[],
             &mut display_pages,
             &mut compat_text,
             "ja",

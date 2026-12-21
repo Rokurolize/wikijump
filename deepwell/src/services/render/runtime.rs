@@ -258,7 +258,7 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         revision: Option<i32>,
         imported_source_site: Option<&str>,
         cache: &mut IncludeSourceCache,
-    ) -> Result<Option<AuthorizedIncludeSource>> {
+    ) -> Result<IncludeFetchOutcome> {
         match page_ref.site() {
             Some(site_slug) if site_slug != current_site_slug => {
                 let current_site = cache
@@ -293,7 +293,10 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                         )
                         .await?;
                     if revision.is_some() || source.is_some() {
-                        return Ok(source);
+                        return Ok(match source {
+                            Some(source) => IncludeFetchOutcome::Found(source),
+                            None => IncludeFetchOutcome::PageMissing,
+                        });
                     }
                 }
 
@@ -311,38 +314,51 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                     .await?
                 else {
                     if revision.is_some() {
-                        return Ok(None);
+                        return Ok(IncludeFetchOutcome::PageMissing);
                     }
-                    return self
-                        .fetch_imported_cross_site_source(
-                            current_site_id,
-                            current_site_slug,
-                            site_slug,
-                            page_ref.page(),
-                            cache,
-                        )
-                        .await;
+                    return Ok(
+                        match self
+                            .fetch_imported_cross_site_source(
+                                current_site_id,
+                                current_site_slug,
+                                site_slug,
+                                page_ref.page(),
+                                cache,
+                            )
+                            .await?
+                        {
+                            Some(source) => IncludeFetchOutcome::Found(source),
+                            None => IncludeFetchOutcome::SiteMissing,
+                        },
+                    );
                 };
 
                 if site.block_cross_site_includes {
-                    return Ok(None);
+                    return Ok(IncludeFetchOutcome::PageMissing);
                 }
 
-                self.fetch_include_source_from_site(
-                    site.site_id,
-                    &site.slug,
-                    page_ref.page(),
-                    revision,
-                    cache,
+                Ok(
+                    match self
+                        .fetch_include_source_from_site(
+                            site.site_id,
+                            &site.slug,
+                            page_ref.page(),
+                            revision,
+                            cache,
+                        )
+                        .await?
+                    {
+                        Some(source) => IncludeFetchOutcome::Found(source),
+                        None => IncludeFetchOutcome::PageMissing,
+                    },
                 )
-                .await
             }
             _ => {
                 if revision.is_some()
                     && page_ref.site().is_none()
                     && imported_source_site.is_some()
                 {
-                    return Ok(None);
+                    return Ok(IncludeFetchOutcome::PageMissing);
                 }
                 if page_ref.site().is_none()
                     && let Some(source_site) = imported_source_site
@@ -356,17 +372,24 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
                         )
                         .await?
                 {
-                    return Ok(Some(source));
+                    return Ok(IncludeFetchOutcome::Found(source));
                 }
 
-                self.fetch_include_source_from_site(
-                    current_site_id,
-                    current_site_slug,
-                    page_ref.page(),
-                    revision,
-                    cache,
+                Ok(
+                    match self
+                        .fetch_include_source_from_site(
+                            current_site_id,
+                            current_site_slug,
+                            page_ref.page(),
+                            revision,
+                            cache,
+                        )
+                        .await?
+                    {
+                        Some(source) => IncludeFetchOutcome::Found(source),
+                        None => IncludeFetchOutcome::PageMissing,
+                    },
                 )
-                .await
             }
         }
     }
@@ -627,6 +650,14 @@ pub(super) struct InFlightIncludeSource {
     pub(super) site_id: i64,
     pub(super) page_id: i64,
     pub(super) wikitext: Arc<str>,
+}
+
+/// How an include fetch ended: the source was found, the page is missing
+/// on a site that exists, or the named site itself does not exist.
+pub(super) enum IncludeFetchOutcome {
+    Found(AuthorizedIncludeSource),
+    PageMissing,
+    SiteMissing,
 }
 
 #[derive(Debug)]
