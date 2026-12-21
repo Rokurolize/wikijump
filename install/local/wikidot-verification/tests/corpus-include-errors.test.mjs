@@ -35,6 +35,12 @@ test("include errors extract site targets from site-not-found blocks", () => {
   assert.match(buildIncludeErrorRootsQuery(2), /cannot be found/);
 });
 
+test("site-not-found prose outside an error block is not an include error", () => {
+  const body = "<p>Site 19 cannot be found.</p>";
+  assert.deepEqual(findIncludeErrorTargets(body), []);
+  assert.equal(hasIncludeError(body), false);
+});
+
 test("include errors extract targets from the raw-quote text form", () => {
   assert.deepEqual(
     findIncludeErrorTargets(

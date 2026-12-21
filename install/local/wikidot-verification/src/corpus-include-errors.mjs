@@ -6,7 +6,7 @@ export const INCLUDE_ERROR_TARGET_QUOTE_RE =
   /Included page "([^"\n]+?)" does not exist/g;
 
 export const INCLUDE_ERROR_SITE_RE =
-  /Site ([^<\n]+?) cannot be found\./g;
+  /<div class="error-block">(?:\s*<p>)?Site ([^<\n]+?) cannot be found\./g;
 
 export function findIncludeErrorTargets(rendered) {
   const targets = [];
@@ -57,7 +57,7 @@ JOIN text b ON b.hash = r.compiled_body_html_hash
 WHERE p.site_id = ${siteId}
   AND p.deleted_at IS NULL
   AND (b.contents ~ 'Included page (&quot;|")[^<>]*does not exist'
-    OR b.contents ~ 'Site [^<>]*cannot be found\\.')
+    OR b.contents ~ '<div class="error-block">(\\s*<p>)?Site [^<>]*cannot be found\\.')
 ORDER BY 1;`;
 }
 
