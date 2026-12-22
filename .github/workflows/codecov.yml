@@ -111,16 +111,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
-      - name: Create placeholder LCOV report for non-code PRs
-        run: |
-          cat > /tmp/not-applicable.lcov <<'EOF'
-          TN:not-applicable
-          SF:framerail/src/prismjs.d.ts
-          DA:1,1
-          LF:1
-          LH:1
-          end_of_record
-          EOF
+      - name: Create empty LCOV report for non-code PRs
+        run: printf 'TN:not-applicable\n' > /tmp/empty.lcov
       - name: Classify the coverage upload
         id: codecov-classify
         env:
@@ -161,10 +153,8 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          test -s /tmp/not-applicable.lcov
-          grep -q '^TN:not-applicable$' /tmp/not-applicable.lcov
-          grep -q '^SF:framerail/src/prismjs\.d\.ts$' /tmp/not-applicable.lcov
-          grep -q '^DA:1,1$' /tmp/not-applicable.lcov
+          test -s /tmp/empty.lcov
+          grep -q '^TN:' /tmp/empty.lcov
           echo "payload_state=verified" >> "${GITHUB_OUTPUT}"
       - name: Report no-op coverage to Codecov
         id: codecov-upload
@@ -174,7 +164,7 @@ jobs:
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
-          files: /tmp/not-applicable.lcov
+          files: /tmp/empty.lcov
           disable_search: true
           fail_ci_if_error: true
       - name: Record the coverage upload states
@@ -264,7 +254,7 @@ jobs:
 
       - name: Generate coverage receipt
         if: always()
-        run: python3 scripts/coverage_receipt.py --lane wikijump-noop --not-applicable "Neither the deepwell nor the framerail coverage lane applies to this pull request, per the detect job outputs; this lane uploads a minimal nonempty LCOV placeholder to Codecov and produces no measurement." --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+        run: python3 scripts/coverage_receipt.py --lane wikijump-noop --not-applicable "Neither the deepwell nor the framerail coverage lane applies to this pull request, per the detect job outputs; this lane uploads an empty LCOV placeholder to Codecov and produces no measurement." --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
       - name: Upload coverage receipt artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

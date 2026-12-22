@@ -18,6 +18,10 @@ coverage:
       default:
         target: 80%
         informational: false
+        flags:
+          - deepwell-render
+          - framerail
+        flag_coverage_not_uploaded_behavior: pass
         paths:
           - deepwell/deepwell-render/src/
           - framerail/src/
