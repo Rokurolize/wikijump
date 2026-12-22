@@ -6,6 +6,7 @@
   import type { PageDeletePermission } from "$lib/page-deletion"
   import type { PageFile } from "$lib/server/deepwell/page-file"
   import type { PageRevisionModelFiltered } from "$lib/server/deepwell/page"
+  import type { WikidotSiteToolsReport } from "$lib/wikidot/wikidot-site-tools"
   import type { Optional } from "$lib/types"
   import type { PageProps } from "./$types"
 
@@ -19,6 +20,7 @@
     onFileListVisibilityChange,
     onPaneReadStateChange,
     auxPaneRequestId = 0,
+    initialSiteToolsReport = null,
     setRevision,
     setShowRevision,
     setRevisionContext
@@ -35,6 +37,7 @@
       pane: "backlinks" | "watchers",
       readState: "loading" | "success" | "failure"
     ) => void
+    initialSiteToolsReport?: WikidotSiteToolsReport | null
     setRevision: (revision: Optional<PageRevisionModelFiltered>) => void
     setShowRevision: (state: boolean) => void
     setRevisionContext: (context: string | null) => void
@@ -169,7 +172,7 @@
     {/if}
   {:else if pagePaneState === PagePane.SiteTools}
     {#if SiteToolsPane}
-      <SiteToolsPane />
+      <SiteToolsPane initialReport={initialSiteToolsReport} />
     {:else}
       <p class="pane-loading" aria-live="polite">Loading…</p>
     {/if}
