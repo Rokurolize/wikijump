@@ -71,3 +71,15 @@ fn patch_gate_probe(value: i32) -> i32 {
         0
     }
 }
+
+#[cfg(test)]
+mod patch_gate_probe_tests {
+    use super::patch_gate_probe;
+
+    #[test]
+    fn covers_all_branches() {
+        assert_eq!(patch_gate_probe(1), 2);
+        assert_eq!(patch_gate_probe(-1), -2);
+        assert_eq!(patch_gate_probe(0), 0);
+    }
+}
