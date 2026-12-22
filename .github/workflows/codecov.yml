@@ -360,7 +360,7 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           files: framerail/coverage/lcov.info
-          flags: framerail
+          flags: framerail,patch-framerail
           disable_search: true
           fail_ci_if_error: true
       - name: Record the coverage upload states
@@ -635,7 +635,7 @@ jobs:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           files: deepwell/cobertura-render.xml
-          flags: deepwell-render
+          flags: deepwell-render,patch-deepwell-render
           disable_search: true
           fail_ci_if_error: true
 
