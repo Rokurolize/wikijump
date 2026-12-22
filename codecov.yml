@@ -14,10 +14,14 @@ coverage:
       default:
         informational: true
     patch:
-      # The patch target covers only the scopes a pull-request lane instruments. Deepwell core (deepwell/src/), the Framerail root runtime (framerail/server.ts, framerail/article-response-fast-path.ts, framerail/startup-readiness.ts, framerail/packages/), WWS (wws/), locales (locales/) and operations (install/, scripts/, .github/) are reviewed exclusions: no pull-request lane instruments them, so a patch status over them would report missing data as failure, and each area is instead gated by the path-selected targeted test groups in .github/workflows/pr-checks.yml (Deepwell workspace lib tests, WWS tests, the locale validator, Framerail lint and unit tests, and the policy, Standing tooling and verification groups). Revisit an exclusion only when a lane instruments that scope on pull requests.
+      # The patch target covers only the scopes a pull-request lane instruments. Deepwell core (deepwell/src/), the Framerail root runtime (framerail/server.ts, framerail/article-response-fast-path.ts, framerail/startup-readiness.ts, framerail/packages/), WWS (wws/), locales (locales/) and operations (install/, scripts/, .github/) are reviewed exclusions: no pull-request lane instruments them, so a patch status over them would report missing data as failure, and each area is instead gated by the path-selected targeted test groups in .github/workflows/pr-checks.yml (Deepwell workspace lib tests, WWS tests, the locale validator, Framerail lint and unit tests, and the policy, Standing tooling and verification groups). Revisit an exclusion only when a lane instruments that scope on pull requests. The status uses dedicated patch flags whose paths match this scope, so broader reporting flags cannot widen the gate, and passes when neither patch flag was uploaded so verified no-op PRs receive an explicit Codecov pass status.
       default:
         target: 80%
         informational: false
+        flags:
+          - patch-deepwell-render
+          - patch-framerail
+        flag_coverage_not_uploaded_behavior: pass
         paths:
           - deepwell/deepwell-render/src/
           - framerail/src/
@@ -53,6 +57,14 @@ flags:
       - framerail/article-response-fast-path.ts
       - framerail/sveltekit-options.ts
       - framerail/packages/ftml-components/src/
+    carryforward: false
+  patch-deepwell-render:
+    paths:
+      - deepwell/deepwell-render/src/
+    carryforward: false
+  patch-framerail:
+    paths:
+      - framerail/src/
     carryforward: false
 
 ignore:
