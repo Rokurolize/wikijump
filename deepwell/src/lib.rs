@@ -60,3 +60,14 @@ mod scan_work;
 pub mod services;
 pub mod types;
 pub mod utils;
+
+#[allow(dead_code)]
+fn patch_gate_probe(value: i32) -> i32 {
+    if value > 0 {
+        value.saturating_add(1)
+    } else if value < 0 {
+        value.saturating_sub(1)
+    } else {
+        0
+    }
+}
