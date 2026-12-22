@@ -118,10 +118,10 @@ lanes:
     target: none
     toolchain: none
     instrumentation: { tool: none, metrics: [] }
-    report: { format: none, path: none, upload: none }
+    report: { format: none, path: none, upload: "codecov-action v7.1.1 empty-upload, force true, token_gated: true" }
     exclusions:
       - { what: whole repository, reason: by construction for PRs that touch neither deepwell nor framerail coverage targets }
-    merge_action: "uploads nothing to Codecov; the classifier certifies no patch-measured code is touched and the patch status's explicit if_not_found: success makes the Codecov App publish codecov/patch as passing when there is no report for the head, while measured PRs still enforce the 80% rule"
+    merge_action: "submits no coverage data; Codecov's pinned empty-upload command schedules the no-report notification and the patch status's explicit if_not_found: success makes the Codecov App publish codecov/patch as passing for verified no-op PRs, while measured PRs still enforce the 80% rule"
   - id: wj-pr-checks
     workflow: .github/workflows/pr-checks.yml
     job: targeted, formal, framerail-lint, framerail-unit

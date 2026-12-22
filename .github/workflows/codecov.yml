@@ -136,11 +136,30 @@ jobs:
             echo "## Coverage no-op"
             echo ""
             echo "- Event class: ${event_class}"
-            echo "- No coverage report is uploaded; Codecov's patch if_not_found handling supplies the status."
+            echo "- No coverage data is uploaded; Codecov empty-upload schedules the no-report patch status."
           } >> "${GITHUB_STEP_SUMMARY}"
+      - name: Request Codecov no-op empty upload
+        id: codecov-empty-upload
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        continue-on-error: true
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          run_command: empty-upload
+          force: true
+          fail_ci_if_error: true
+      - name: Require the trusted no-op empty upload to succeed
+        if: ${{ always() && steps.codecov-classify.outputs.event_class == 'same_repository_pull_request' }}
+        env:
+          UPLOAD_OUTCOME: ${{ steps.codecov-empty-upload.outcome }}
+        run: |
+          if [ "${UPLOAD_OUTCOME}" != "success" ]; then
+            echo "::error title=No-op coverage upload failed::Codecov empty-upload outcome: ${UPLOAD_OUTCOME}"
+            exit 1
+          fi
       - name: Generate coverage receipt
         if: always()
-        run: python3 scripts/coverage_receipt.py --lane wikijump-noop --not-applicable "Neither the deepwell nor the framerail coverage lane applies to this pull request, per the detect job outputs; this lane produces no measurement and sends no coverage upload, so Codecov patch if_not_found supplies the status." --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
+        run: python3 scripts/coverage_receipt.py --lane wikijump-noop --not-applicable "Neither the deepwell nor the framerail coverage lane applies to this pull request, per the detect job outputs; this lane produces no measurement and requests Codecov empty-upload so if_not_found supplies the patch status." --config-file .github/workflows/codecov.yml --config-file codecov.yml --out coverage-receipt.json
       - name: Upload coverage receipt artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
