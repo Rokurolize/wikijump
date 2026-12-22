@@ -498,7 +498,7 @@ test("Codecov restores the warmed llvm-cov CI deps cache and produces both Deepw
   assert.match(noop, /uses: actions\/upload-artifact@[0-9a-f]{40}/u)
   assert.match(noop, /overwrite: true/u)
   assert.match(noop, /TN:not-applicable/u)
-  assert.match(noop, /SF:README\.md/u)
+  assert.match(noop, /SF:framerail\/src\/prismjs\.d\.ts/u)
   assert.match(noop, /DA:1,1/u)
   assert.doesNotMatch(noop, /statuses: write/u)
   assert.match(noop, /uses: codecov\/codecov-action@[0-9a-f]{40}/u)

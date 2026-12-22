@@ -115,7 +115,7 @@ jobs:
         run: |
           cat > /tmp/not-applicable.lcov <<'EOF'
           TN:not-applicable
-          SF:README.md
+          SF:framerail/src/prismjs.d.ts
           DA:1,1
           LF:1
           LH:1
@@ -163,7 +163,7 @@ jobs:
           set -euo pipefail
           test -s /tmp/not-applicable.lcov
           grep -q '^TN:not-applicable$' /tmp/not-applicable.lcov
-          grep -q '^SF:README\.md$' /tmp/not-applicable.lcov
+          grep -q '^SF:framerail/src/prismjs\.d\.ts$' /tmp/not-applicable.lcov
           grep -q '^DA:1,1$' /tmp/not-applicable.lcov
           echo "payload_state=verified" >> "${GITHUB_OUTPUT}"
       - name: Report no-op coverage to Codecov
