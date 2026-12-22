@@ -341,6 +341,14 @@ def store_exists(relative_path: str) -> bool:
     return store_exec("test -e " + shlex.quote(store_abspath(relative_path)), check=False).returncode == 0
 
 
+def chain_generations_present() -> bool:
+    path = shlex.quote(store_abspath(CHAIN_GENERATIONS))
+    output = store_exec(
+        "if [ -d " + path + " ]; then find " + path + " -mindepth 1 -maxdepth 1 -print -quit; fi"
+    ).stdout.strip()
+    return bool(output)
+
+
 def store_mkdir(relative_path: str) -> None:
     store_exec("install -d -o postgres -g postgres -m 755 " + shlex.quote(store_abspath(relative_path)))
 
@@ -398,6 +406,12 @@ def write_chain_state(state: dict[str, object]) -> None:
     store_exec(script)
 
 
+def remove_chain_state() -> None:
+    store_exec(
+        "rm -f -- " + shlex.quote(store_abspath(CHAIN_STATE_PATH)) + "; sync -f /store/xfsmnt 2>/dev/null || sync"
+    )
+
+
 def chain_state_references(relative_path: str) -> bool:
     try:
         state = json.loads(store_read_text(CHAIN_STATE_PATH))
@@ -447,6 +461,15 @@ def live_database_state() -> dict[str, object]:
         "wal_summary_keep_time": fields[6],
         "external_tablespaces": int(fields[7]),
     }
+
+
+def live_chain_problems(live: dict[str, object]) -> dict[str, object]:
+    problems = {}
+    if live["summarize_wal"] != "on":
+        problems["summarize_wal"] = live["summarize_wal"]
+    if int(live["external_tablespaces"]) != 0:
+        problems["external_tablespaces"] = live["external_tablespaces"]
+    return problems
 
 
 def available_summaries() -> list[dict[str, object]]:
@@ -767,11 +790,7 @@ def validate_chain(*, project: bool = True) -> dict[str, object]:
     try:
         readiness = store_readiness()
         live = live_database_state()
-        live_problems = {}
-        if live["summarize_wal"] != "on":
-            live_problems["summarize_wal"] = live["summarize_wal"]
-        if int(live["external_tablespaces"]) != 0:
-            live_problems["external_tablespaces"] = live["external_tablespaces"]
+        live_problems = live_chain_problems(live)
         if live_problems:
             raise ChainUnavailable("live PostgreSQL cannot serve the backup chain", live_problems)
         try:
@@ -1581,6 +1600,108 @@ def rebase_chain(log: Path, cwd: Path, *, min_free_bytes: int, run_logged) -> di
             raise ChainOperationError("the backup-chain rebase failed: " + repr(error)) from None
 
 
+def bootstrap_chain(
+    log: Path,
+    cwd: Path,
+    *,
+    min_free_bytes: int,
+    run_logged,
+) -> dict[str, object]:
+    processes = promotion_processes()
+    if processes:
+        raise ChainOperationError("refusing to bootstrap while a promotion process is active: " + repr(processes))
+    started = time.monotonic()
+    with chain_lock():
+        store_readiness()
+        if store_exists(CHAIN_STATE_PATH) or chain_generations_present():
+            raise ChainOperationError(
+                "refusing to bootstrap a store that already has backup-chain state or generations"
+            )
+        live = live_database_state()
+        live_problems = live_chain_problems(live)
+        if live_problems:
+            raise ChainUnavailable("live PostgreSQL cannot serve the backup chain", live_problems)
+        measured = measurement()
+        projection = full_backup_projection(live, measured, min_free_bytes)
+        generation = 1
+        final_path = expected_full_path(generation)
+        run_id = "bootstrap-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        staging_path = f"{WORK_ROOT}/{run_id}/staging/full"
+        before = measurement()
+        generation_created = False
+        try:
+            store_mkdir(f"{WORK_ROOT}/{run_id}/staging")
+            if store_exists(final_path) or store_exists(staging_path):
+                raise ChainOperationError("the bootstrap full-backup target already exists")
+            auth = standing_postgres_auth()
+            with postgres_password_file(auth["POSTGRES_PASSWORD"]) as env_file:
+                args = backup_writer_command(
+                    store_abspath(staging_path).replace(STORE_ROOT, "/xfs", 1),
+                    auth,
+                    env_file,
+                    database_image(),
+                    incremental_reference=None,
+                )
+                logged_run(run_logged, args, log, cwd, "bootstrap full pg_basebackup")
+            store_mkdir(generation_root(generation))
+            generation_created = True
+            store_rename(staging_path, final_path)
+            record = inspect_backup(final_path)
+            if record["incremental_from_lsn"] is not None:
+                raise ChainOperationError("the bootstrap full backup unexpectedly has an incremental parent")
+            completed_at = utc_now()
+            new_state = {
+                "schema": SCHEMA,
+                "status": "active",
+                "generation": generation,
+                "created_at": completed_at,
+                "full": {
+                    "path": final_path,
+                    "completed_at": completed_at,
+                    **record,
+                    "physical_refresh_completed_at": completed_at,
+                },
+                "incrementals": [],
+            }
+            write_chain_state(new_state)
+            try:
+                validate_chain(project=False)
+            except BaseException as validation_error:
+                remove_chain_state()
+                raise ChainOperationError(
+                    "the bootstrapped chain did not validate; its state was removed: " + repr(validation_error)
+                ) from None
+            store_trim()
+            after = measurement()
+            return {
+                "status": "pass",
+                "generation": generation,
+                "projection": projection,
+                "elapsed_seconds": round(time.monotonic() - started, 3),
+                "measurement_before": before,
+                "measurement_after": after,
+                "measurement_delta": measurement_delta(after, before),
+                "full": record,
+            }
+        except BaseException as error:
+            store_remove_work_path(f"{WORK_ROOT}/{run_id}")
+            cleanup_error = None
+            try:
+                if generation_created and not chain_state_references(final_path):
+                    store_exec("rm -rf -- " + shlex.quote(store_abspath(generation_root(generation))))
+                store_trim()
+            except BaseException as trim_error:
+                cleanup_error = repr(trim_error)
+            if isinstance(error, ChainOperationError):
+                if cleanup_error is not None:
+                    raise ChainOperationError(str(error) + "; cleanup also failed: " + cleanup_error) from None
+                raise
+            raised = "the backup-chain bootstrap failed: " + repr(error)
+            if cleanup_error is not None:
+                raised += "; cleanup also failed: " + cleanup_error
+            raise ChainOperationError(raised) from None
+
+
 def status_json() -> dict[str, object]:
     try:
         return {"status": "pass", "validation": validate_chain()}
@@ -1592,6 +1713,10 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status")
+    bootstrap = sub.add_parser("bootstrap")
+    bootstrap.add_argument("--log", type=Path, required=True)
+    bootstrap.add_argument("--cwd", type=Path, default=Path.cwd())
+    bootstrap.add_argument("--min-free-gib", type=float, default=10.0)
     reclaim = sub.add_parser("reclaim-work")
     reclaim.add_argument("work_path")
     reclaim.add_argument("--volume")
@@ -1608,11 +1733,7 @@ def main() -> int:
     if args.command == "status":
         print(json.dumps(status_json(), indent=2, sort_keys=True))
         return 0
-    if args.command == "reclaim-work":
-        output = reclaim_work(args.work_path, volume=args.volume, check_consumers=not args.no_consumer_check)
-        print(json.dumps(output, indent=2, sort_keys=True))
-        return 0
-    if args.command == "rebase":
+    if args.command == "bootstrap" or args.command == "rebase":
         def run_logged(command_args, log, cwd, label=None, append=False):
             with log.open("a" if append else "w", encoding="utf-8") as output:
                 result = subprocess.run(command_args, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=output)
@@ -1621,12 +1742,24 @@ def main() -> int:
                 raise RuntimeError(f"{label or command_args[0]} failed; see {log}")
             return result.stdout
         args.log.write_text("", encoding="utf-8")
-        output = rebase_chain(
-            args.log,
-            args.cwd,
-            min_free_bytes=int(args.min_free_gib * GIB),
-            run_logged=run_logged,
-        )
+        if args.command == "bootstrap":
+            output = bootstrap_chain(
+                args.log,
+                args.cwd,
+                min_free_bytes=int(args.min_free_gib * GIB),
+                run_logged=run_logged,
+            )
+        else:
+            output = rebase_chain(
+                args.log,
+                args.cwd,
+                min_free_bytes=int(args.min_free_gib * GIB),
+                run_logged=run_logged,
+            )
+        print(json.dumps(output, indent=2, sort_keys=True))
+        return 0
+    if args.command == "reclaim-work":
+        output = reclaim_work(args.work_path, volume=args.volume, check_consumers=not args.no_consumer_check)
         print(json.dumps(output, indent=2, sort_keys=True))
         return 0
     raise AssertionError(args.command)

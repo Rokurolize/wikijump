@@ -459,5 +459,228 @@ class SyntheticAdoptionTest(unittest.TestCase):
         self.assertIn("chain changed", result["chain_adoption"]["error"])
 
 
+class BootstrapChainTest(unittest.TestCase):
+    def record(self) -> dict[str, object]:
+        return {
+            "path": backup_chain.expected_full_path(1),
+            "system_identifier": 123,
+            "backup_start_lsn": "10/10000028",
+            "backup_end_lsn": "10/20000120",
+            "timeline": 1,
+            "incremental_from_lsn": None,
+            "incremental_from_tli": None,
+            "manifest_file_count": 1,
+            "tree_stats": {"apparent_bytes": 1},
+        }
+
+    def test_bootstrap_seeds_generation_one_in_an_empty_store(self) -> None:
+        writes = []
+        mkdirs = []
+        renames = []
+        labels = []
+
+        def run_logged(args, log, cwd, label=None, append=False):
+            labels.append(label)
+
+        with mock.patch.object(backup_chain, "promotion_processes", return_value=[]), \
+                mock.patch.object(backup_chain, "chain_lock", return_value=contextlib.nullcontext({})), \
+                mock.patch.object(backup_chain, "store_readiness", return_value={"status": "ready"}), \
+                mock.patch.object(backup_chain, "store_exists", return_value=False), \
+                mock.patch.object(backup_chain, "chain_generations_present", return_value=False), \
+                mock.patch.object(backup_chain, "live_database_state", return_value=live()), \
+                mock.patch.object(backup_chain, "measurement", return_value={}), \
+                mock.patch.object(backup_chain, "full_backup_projection", return_value={"projected": 1}), \
+                mock.patch.object(backup_chain, "store_mkdir", side_effect=lambda path: mkdirs.append(path)), \
+                mock.patch.object(backup_chain, "standing_postgres_auth", return_value={"POSTGRES_USER": "u", "POSTGRES_PASSWORD": "p", "POSTGRES_DB": "d"}), \
+                mock.patch.object(backup_chain, "postgres_password_file", return_value=contextlib.nullcontext(Path("/env"))), \
+                mock.patch.object(backup_chain, "database_image", return_value="image"), \
+                mock.patch.object(backup_chain, "backup_writer_command", return_value=["writer"]) as writer, \
+                mock.patch.object(backup_chain, "store_rename", side_effect=lambda source, destination: renames.append((source, destination))), \
+                mock.patch.object(backup_chain, "inspect_backup", return_value=self.record()), \
+                mock.patch.object(backup_chain, "write_chain_state", side_effect=lambda new_state: writes.append(new_state)), \
+                mock.patch.object(backup_chain, "validate_chain", return_value={"status": "pass"}), \
+                mock.patch.object(backup_chain, "store_trim") as trim:
+            result = backup_chain.bootstrap_chain(
+                Path("bootstrap.log"), Path("."), min_free_bytes=0,
+                run_logged=run_logged,
+            )
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["generation"], 1)
+        self.assertEqual(result["full"], self.record())
+        self.assertEqual(writes[0]["generation"], 1)
+        self.assertEqual(writes[0]["incrementals"], [])
+        self.assertEqual(writes[0]["full"]["path"], backup_chain.expected_full_path(1))
+        self.assertEqual(
+            writes[0]["full"]["physical_refresh_completed_at"],
+            writes[0]["full"]["completed_at"],
+        )
+        self.assertEqual(mkdirs[1], backup_chain.generation_root(1))
+        self.assertRegex(mkdirs[0], r"^work/bootstrap-[0-9]{8}T[0-9]{6}Z/staging$")
+        self.assertRegex(renames[0][0], r"^work/bootstrap-[0-9]{8}T[0-9]{6}Z/staging/full$")
+        self.assertEqual(renames[0][1], backup_chain.expected_full_path(1))
+        self.assertIsNone(writer.call_args.kwargs["incremental_reference"])
+        self.assertEqual(labels, ["bootstrap full pg_basebackup"])
+        trim.assert_called_once_with()
+
+    def test_bootstrap_refuses_a_store_with_existing_chain_state_or_generations(self) -> None:
+        for state_present, generations_present in ((True, False), (False, True)):
+            with self.subTest(state_present=state_present, generations_present=generations_present), \
+                    mock.patch.object(backup_chain, "promotion_processes", return_value=[]), \
+                    mock.patch.object(backup_chain, "chain_lock", return_value=contextlib.nullcontext({})), \
+                    mock.patch.object(backup_chain, "store_readiness", return_value={"status": "ready"}), \
+                    mock.patch.object(backup_chain, "store_exists", side_effect=lambda path: path == backup_chain.CHAIN_STATE_PATH and state_present), \
+                    mock.patch.object(backup_chain, "chain_generations_present", return_value=generations_present), \
+                    mock.patch.object(backup_chain, "store_mkdir") as mkdir:
+                with self.assertRaisesRegex(backup_chain.ChainOperationError, "already has backup-chain state or generations"):
+                    backup_chain.bootstrap_chain(
+                        Path("bootstrap.log"), Path("."), min_free_bytes=0,
+                        run_logged=lambda *args, **kwargs: None,
+                    )
+            mkdir.assert_not_called()
+
+    def test_bootstrap_rejects_live_postgresql_that_cannot_serve_the_chain(self) -> None:
+        for invalid in (live(summarize_wal="off"), live(external_tablespaces=1)):
+            with self.subTest(invalid=invalid), \
+                    mock.patch.object(backup_chain, "promotion_processes", return_value=[]), \
+                    mock.patch.object(backup_chain, "chain_lock", return_value=contextlib.nullcontext({})), \
+                    mock.patch.object(backup_chain, "store_readiness", return_value={"status": "ready"}), \
+                    mock.patch.object(backup_chain, "store_exists", return_value=False), \
+                    mock.patch.object(backup_chain, "chain_generations_present", return_value=False), \
+                    mock.patch.object(backup_chain, "live_database_state", return_value=invalid):
+                with self.assertRaisesRegex(backup_chain.ChainUnavailable, "live PostgreSQL cannot serve"):
+                    backup_chain.bootstrap_chain(
+                        Path("bootstrap.log"), Path("."), min_free_bytes=0,
+                        run_logged=lambda *args, **kwargs: None,
+                    )
+
+    def test_bootstrap_refuses_an_active_promotion(self) -> None:
+        with mock.patch.object(backup_chain, "promotion_processes", return_value=["python promote.py"]), \
+                mock.patch.object(backup_chain, "chain_lock") as lock:
+            with self.assertRaisesRegex(backup_chain.ChainOperationError, "promotion process is active"):
+                backup_chain.bootstrap_chain(
+                    Path("bootstrap.log"), Path("."), min_free_bytes=0,
+                    run_logged=lambda *args, **kwargs: None,
+                )
+        lock.assert_not_called()
+
+    def test_bootstrap_rollback_keeps_an_empty_generations_parent_retryable(self) -> None:
+        state_file = {"exists": False}
+        final = {"exists": False}
+        generation = {"exists": False, "parent_left": False}
+        writes = []
+        removed = []
+        commands = []
+        removes = []
+
+        def exists(path):
+            if path == backup_chain.CHAIN_STATE_PATH:
+                return state_file["exists"]
+            if path == backup_chain.expected_full_path(1):
+                return final["exists"]
+            return False
+
+        def mkdir(path):
+            if path == backup_chain.generation_root(1):
+                generation["exists"] = True
+                generation["parent_left"] = True
+
+        def rename(source, destination):
+            final["exists"] = True
+
+        def write_state(new_state):
+            writes.append(new_state)
+            state_file["exists"] = True
+
+        def remove_state():
+            removed.append(True)
+            state_file["exists"] = False
+
+        def references(path):
+            return state_file["exists"] and path == backup_chain.expected_full_path(1)
+
+        def store_exec(script, **kwargs):
+            commands.append(script)
+            if "chain/generations/000001" in script:
+                generation["exists"] = False
+                final["exists"] = False
+
+        validations = [
+            backup_chain.ChainUnavailable("invalid", {}),
+            {"status": "pass"},
+        ]
+
+        def validate(project):
+            outcome = validations.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        with contextlib.ExitStack() as stack:
+            patch = lambda name, **kwargs: stack.enter_context(mock.patch.object(backup_chain, name, **kwargs))  # noqa: E731
+            patch("promotion_processes", return_value=[])
+            patch("chain_lock", return_value=contextlib.nullcontext({}))
+            patch("store_readiness", return_value={"status": "ready"})
+            patch("store_exists", side_effect=exists)
+            patch("chain_generations_present", side_effect=lambda: generation["exists"])
+            patch("live_database_state", return_value=live())
+            patch("measurement", return_value={})
+            patch("full_backup_projection", return_value={})
+            patch("store_mkdir", side_effect=mkdir)
+            patch("standing_postgres_auth", return_value={"POSTGRES_USER": "u", "POSTGRES_PASSWORD": "p", "POSTGRES_DB": "d"})
+            patch("postgres_password_file", return_value=contextlib.nullcontext(Path("/env")))
+            patch("database_image", return_value="image")
+            patch("backup_writer_command", return_value=["writer"])
+            patch("store_rename", side_effect=rename)
+            patch("inspect_backup", return_value=self.record())
+            patch("write_chain_state", side_effect=write_state)
+            patch("validate_chain", side_effect=validate)
+            patch("remove_chain_state", side_effect=remove_state)
+            patch("chain_state_references", side_effect=references)
+            patch("store_remove_work_path", side_effect=lambda path: removes.append(path))
+            patch("store_exec", side_effect=store_exec)
+            patch("store_trim")
+            with self.assertRaisesRegex(backup_chain.ChainOperationError, "did not validate; its state was removed"):
+                backup_chain.bootstrap_chain(
+                    Path("bootstrap.log"), Path("."), min_free_bytes=0,
+                    run_logged=lambda *args, **kwargs: None,
+                )
+            self.assertEqual(removed, [True])
+            self.assertFalse(state_file["exists"])
+            self.assertFalse(final["exists"])
+            self.assertFalse(generation["exists"])
+            self.assertTrue(generation["parent_left"])
+            self.assertEqual(len(writes), 1)
+            self.assertEqual(len(commands), 1)
+            self.assertIn("chain/generations/000001", commands[0])
+            result = backup_chain.bootstrap_chain(
+                Path("bootstrap.log"), Path("."), min_free_bytes=0,
+                run_logged=lambda *args, **kwargs: None,
+            )
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["generation"], 1)
+        self.assertTrue(state_file["exists"])
+        self.assertTrue(generation["exists"])
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(len(removes), 1)
+        self.assertRegex(removes[0], r"^work/bootstrap-[0-9]{8}T[0-9]{6}Z$")
+
+    def test_bootstrap_projection_refusal_does_not_touch_the_store(self) -> None:
+        with mock.patch.object(backup_chain, "promotion_processes", return_value=[]), \
+                mock.patch.object(backup_chain, "chain_lock", return_value=contextlib.nullcontext({})), \
+                mock.patch.object(backup_chain, "store_readiness", return_value={"status": "ready"}), \
+                mock.patch.object(backup_chain, "store_exists", return_value=False), \
+                mock.patch.object(backup_chain, "chain_generations_present", return_value=False), \
+                mock.patch.object(backup_chain, "live_database_state", return_value=live()), \
+                mock.patch.object(backup_chain, "measurement", return_value={}), \
+                mock.patch.object(backup_chain, "full_backup_projection", side_effect=backup_chain.ChainOperationError("no space")), \
+                mock.patch.object(backup_chain, "store_mkdir") as mkdir:
+            with self.assertRaisesRegex(backup_chain.ChainOperationError, "no space"):
+                backup_chain.bootstrap_chain(
+                    Path("bootstrap.log"), Path("."), min_free_bytes=0,
+                    run_logged=lambda *args, **kwargs: None,
+                )
+        mkdir.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
