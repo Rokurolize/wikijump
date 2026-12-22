@@ -51,9 +51,7 @@ use crate::models::page::Model as PageModel;
 use crate::models::page_revision::Model as PageRevisionModel;
 use crate::models::site::{self, Entity as Site};
 use crate::services::ServiceContext;
-use crate::services::blueprint::{
-    BlueprintPageType, GetBlueprintPageOutput, template_default_content,
-};
+use crate::services::blueprint::{BlueprintPageType, GetBlueprintPageOutput};
 use crate::services::content_warning::ContentWarningPreferenceService;
 use crate::services::data_form::{
     load_data_form_definitions, load_wikidot_data_form_pagepaths,
@@ -1617,7 +1615,7 @@ impl ViewService {
                                 .or_raise(make_error)?;
                             default_content = category_template
                                 .as_deref()
-                                .and_then(template_default_content)
+                                .and_then(BlueprintPageService::template_default_content)
                                 .map(str::to_owned);
                             let data_form = match create_category.as_ref() {
                                 Some(category) => {

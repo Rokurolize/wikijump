@@ -22,7 +22,7 @@ use super::RenderService;
 use super::list_pages::{load_list_pages_child_counts, load_list_pages_parent_displays};
 use super::page_context::PageContextSnapshot;
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
-use crate::services::blueprint::template_content_sections;
+use crate::services::blueprint::BlueprintPageService;
 use crate::services::page_query::FoundPageFields;
 use crate::services::render::service::format_list_pages_rating;
 use crate::services::{ServiceContext, SiteService};
@@ -39,7 +39,7 @@ fn first_paragraph(source: &str) -> String {
 }
 
 fn summary_and_first_paragraph(wikitext: &str) -> (String, String) {
-    let sections = template_content_sections(wikitext);
+    let sections = BlueprintPageService::template_content_sections(wikitext);
     let has_separators = sections.len() > 1
         || wikitext.split_inclusive('\n').any(|line| {
             let line = line.strip_suffix('\n').unwrap_or(line);

@@ -24,6 +24,4 @@ mod template;
 
 pub use self::service::BlueprintPageService;
 pub use self::structs::{BlueprintPageType, GetBlueprintPageOutput};
-pub(crate) use self::template::{
-    compose_template, template_content_sections, template_default_content,
-};
+pub(crate) use self::template::compose_template;

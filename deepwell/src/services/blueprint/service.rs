@@ -19,7 +19,10 @@
  */
 
 use super::structs::{BlueprintPageType, GetBlueprintPageOutput};
-use super::template::{compose_template_with_snapshot, exact_template_slug};
+use super::template::{
+    compose_template_with_snapshot, exact_template_slug, template_content_sections,
+    template_default_content,
+};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::site::Model as SiteModel;
 use crate::services::ServiceContext;
@@ -46,6 +49,14 @@ use unic_langid::LanguageIdentifier;
 pub struct BlueprintPageService;
 
 impl BlueprintPageService {
+    pub(crate) fn template_default_content(template: &str) -> Option<&str> {
+        template_default_content(template)
+    }
+
+    pub(crate) fn template_content_sections(content: &str) -> Vec<&str> {
+        template_content_sections(content)
+    }
+
     pub async fn get(
         ctx: &ServiceContext<'_>,
         site: &SiteModel,
