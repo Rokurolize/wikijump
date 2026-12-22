@@ -58,33 +58,44 @@ const cases = [
   }
 ] as const
 
+const installSiteToolsRoute = async (
+  page: import("@playwright/test").Page,
+  { denyShell = false } = {}
+) => {
+  const received: AmcRequest[] = []
+
+  await page.route("**/ajax-module-connector.php", async (route) => {
+    const body = Object.fromEntries(
+      new URLSearchParams(route.request().postData() ?? "")
+    ) as AmcRequest
+    received.push(body)
+    const moduleName = body.moduleName ?? ""
+    const denied = denyShell && moduleName === "sitetools/SiteToolsModule"
+    const bodyHtml = denied
+      ? ""
+      : moduleName === "sitetools/SiteToolsModule"
+        ? SITE_TOOLS_SHELL
+        : (REPORT_BODY_BY_MODULE[moduleName] ?? "")
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: denied ? "not_ok" : "ok",
+        callbackIndex: body.callbackIndex,
+        cssInclude: [],
+        jsInclude: [],
+        body: bodyHtml
+      })
+    })
+  })
+
+  return received
+}
+
 for (const { hash, reportModule, callbackIndex } of cases) {
   test(`${hash} opens Site Tools and its observed report request`, async ({ page }) => {
     await page.setExtraHTTPHeaders(SITE_HEADERS)
-    const received: AmcRequest[] = []
-
-    await page.route("**/ajax-module-connector.php", async (route) => {
-      const body = Object.fromEntries(
-        new URLSearchParams(route.request().postData() ?? "")
-      ) as AmcRequest
-      received.push(body)
-      const moduleName = body.moduleName ?? ""
-      const bodyHtml =
-        moduleName === "sitetools/SiteToolsModule"
-          ? SITE_TOOLS_SHELL
-          : (REPORT_BODY_BY_MODULE[moduleName] ?? "")
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          status: "ok",
-          callbackIndex: body.callbackIndex,
-          cssInclude: [],
-          jsInclude: [],
-          body: bodyHtml
-        })
-      })
-    })
+    const received = await installSiteToolsRoute(page)
 
     await page.goto(`/scp-173${hash}`)
     await expect(page.locator("#action-area .site-tools-box")).toBeVisible()
@@ -122,3 +133,62 @@ for (const { hash, reportModule, callbackIndex } of cases) {
     expect(received).toEqual(expected)
   })
 }
+
+test("the page Site Tools action re-applies the hash-selected report", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  const received = await installSiteToolsRoute(page)
+
+  await page.goto("/wikidot-login-probe#_wantedpages")
+  await expect(page.locator("#action-area .wanted-pages-module")).toBeVisible()
+
+  await page.locator("#st-orphaned-pages-button").click()
+  await expect(page.locator("#action-area .orphaned-pages-module")).toBeVisible()
+  await expect(page.locator("#action-area .wanted-pages-module")).toHaveCount(0)
+
+  await page.locator("#site-tools-button").click()
+  await expect(page.locator("#action-area .wanted-pages-module")).toBeVisible()
+  await expect(page.locator("#action-area .orphaned-pages-module")).toHaveCount(0)
+
+  expect(received).toEqual([
+    { moduleName: "sitetools/SiteToolsModule", callbackIndex: "1" },
+    { moduleName: "sitetools/WantedPagesModule", callbackIndex: "2" },
+    { moduleName: "sitetools/OrphanedPagesModule", callbackIndex: "3" },
+    { moduleName: "sitetools/SiteToolsModule", callbackIndex: "1" },
+    { moduleName: "sitetools/WantedPagesModule", callbackIndex: "2" }
+  ])
+})
+
+test("a denied Site Tools shell finishes loading", async ({ page }) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  const received = await installSiteToolsRoute(page, { denyShell: true })
+
+  await page.goto("/scp-173#_sitetools")
+  await expect(page.locator("#action-area")).toBeVisible()
+  await expect.poll(() => received.length).toBe(1)
+  await expect(page.locator("#action-area .site-tools-box")).toHaveCount(0)
+  await expect(page.locator("#action-area")).not.toContainText("Loading…")
+  expect(received).toEqual([
+    { moduleName: "sitetools/SiteToolsModule", callbackIndex: "1" }
+  ])
+})
+
+test("a denied Site Tools shell does not block the authorized draft report", async ({
+  page
+}) => {
+  await page.setExtraHTTPHeaders(SITE_HEADERS)
+  const received = await installSiteToolsRoute(page, { denyShell: true })
+
+  await page.goto("/scp-173#_draftpages")
+  await expect(page.locator("#action-area .list-drafts-box")).toBeVisible()
+  await expect(page.locator("#action-area")).not.toContainText("Loading…")
+  expect(received).toEqual([
+    { moduleName: "sitetools/SiteToolsModule", callbackIndex: "1" },
+    {
+      moduleName: "list/ListDraftsModule",
+      callbackIndex: "4",
+      location: "sitetools"
+    }
+  ])
+})

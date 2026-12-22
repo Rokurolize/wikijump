@@ -9,6 +9,7 @@
     $props()
 
   let shell = $state("")
+  let shellStatus = $state<"loading" | "ready" | "unavailable">("loading")
   let report = $state("")
 
   const REPORT_BY_BUTTON_ID: Record<string, WikidotSiteToolsReport> = {
@@ -19,9 +20,16 @@
 
   async function load(moduleName: string, callbackIndex: number) {
     const result = await requestWikidotSiteToolsModule(fetch, moduleName, callbackIndex)
-    if (result.status !== "ok") return
-    if (moduleName === "sitetools/SiteToolsModule") shell = result.body
-    else report = result.body
+    if (moduleName === "sitetools/SiteToolsModule") {
+      if (result.status !== "ok") {
+        shellStatus = "unavailable"
+        return
+      }
+      shell = result.body
+      shellStatus = "ready"
+      return
+    }
+    if (result.status === "ok") report = result.body
   }
 
   async function loadReport(reportKey: WikidotSiteToolsReport) {
@@ -56,10 +64,10 @@
   role="toolbar"
   tabindex="0"
 >
-  {#if shell}
-    {@html shell}
-  {:else}
+  {#if shellStatus === "loading"}
     <p aria-live="polite">Loading…</p>
+  {:else if shellStatus === "ready"}
+    {@html shell}
   {/if}
 </div>
 <div aria-live="polite">{@html report}</div>

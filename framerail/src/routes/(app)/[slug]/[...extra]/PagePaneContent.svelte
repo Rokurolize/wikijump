@@ -21,6 +21,7 @@
     onPaneReadStateChange,
     auxPaneRequestId = 0,
     initialSiteToolsReport = null,
+    siteToolsOpenId = 0,
     setRevision,
     setShowRevision,
     setRevisionContext
@@ -38,6 +39,7 @@
       readState: "loading" | "success" | "failure"
     ) => void
     initialSiteToolsReport?: WikidotSiteToolsReport | null
+    siteToolsOpenId?: number
     setRevision: (revision: Optional<PageRevisionModelFiltered>) => void
     setShowRevision: (state: boolean) => void
     setRevisionContext: (context: string | null) => void
@@ -172,7 +174,9 @@
     {/if}
   {:else if pagePaneState === PagePane.SiteTools}
     {#if SiteToolsPane}
-      <SiteToolsPane initialReport={initialSiteToolsReport} />
+      {#key siteToolsOpenId}
+        <SiteToolsPane initialReport={initialSiteToolsReport} />
+      {/key}
     {:else}
       <p class="pane-loading" aria-live="polite">Loading…</p>
     {/if}

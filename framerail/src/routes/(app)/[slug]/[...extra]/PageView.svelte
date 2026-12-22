@@ -112,6 +112,7 @@
   let deletePermission = $state<PageDeletePermission>()
   let pagePaneState = $state<PagePane>(PagePane.None)
   let siteToolsInitialReport = $state<WikidotSiteToolsReport | null>(null)
+  let siteToolsOpenId = $state(0)
   let wikidotFilesListReady = $state(false)
   let wikidotFilesPrefetched = $state<PageFile[] | null>(null)
   let wikidotFilesRequestId = 0
@@ -374,6 +375,7 @@
   function openSiteTools() {
     // Wikidot re-runs checkUrl after every Site Tools load, so a remaining report hash applies again.
     siteToolsInitialReport = resolveWikidotHashMagicSiteToolsReport(window.location.href)
+    siteToolsOpenId += 1
     activatePagePane(PagePane.SiteTools)
   }
 
@@ -1261,6 +1263,7 @@
           wikidot
           initialFileList={wikidotFilesPrefetched}
           initialSiteToolsReport={siteToolsInitialReport}
+          {siteToolsOpenId}
           onFileListVisibilityChange={(ready) => (wikidotFilesListReady = ready)}
           onPaneReadStateChange={onAuxPaneReadStateChange}
           {auxPaneRequestId}
