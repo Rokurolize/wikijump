@@ -59,7 +59,11 @@
     parseOffsetFromPath,
     preloadPageOffsetsForOfflineReading
   } from "$lib/wikidot/offline-page-offsets"
-  import { resolveWikidotHashMagicPagePane } from "$lib/wikidot/wikidot-hash-magic"
+  import {
+    resolveWikidotHashMagicPagePane,
+    resolveWikidotHashMagicSiteToolsReport
+  } from "$lib/wikidot/wikidot-hash-magic"
+  import type { WikidotSiteToolsReport } from "$lib/wikidot/wikidot-site-tools"
   import {
     displayPageTitle,
     resolveUntitledPageTitleFallback
@@ -107,6 +111,8 @@
   let revisionContext = $state<string | null>(null)
   let deletePermission = $state<PageDeletePermission>()
   let pagePaneState = $state<PagePane>(PagePane.None)
+  let siteToolsInitialReport = $state<WikidotSiteToolsReport | null>(null)
+  let siteToolsOpenId = $state(0)
   let wikidotFilesListReady = $state(false)
   let wikidotFilesPrefetched = $state<PageFile[] | null>(null)
   let wikidotFilesRequestId = 0
@@ -364,6 +370,13 @@
     const kind = wikidotOpenPanePermissionKind(pane)
     if (kind && !(await checkPagePermission(kind))) return
     activatePagePane(pane)
+  }
+
+  function openSiteTools() {
+    // Wikidot re-runs checkUrl after every Site Tools load, so a remaining report hash applies again.
+    siteToolsInitialReport = resolveWikidotHashMagicSiteToolsReport(window.location.href)
+    siteToolsOpenId += 1
+    activatePagePane(PagePane.SiteTools)
   }
 
   function closeEditSection() {
@@ -663,6 +676,12 @@
         break
       case "edit-tags":
         void openEditTagsPane()
+        break
+      case "site-tools":
+      case "wanted-pages":
+      case "orphaned-pages":
+      case "draft-pages":
+        openSiteTools()
         break
     }
   })
@@ -1022,7 +1041,7 @@
             id="site-tools-button"
             class="btn btn-default"
             href="javascript:;"
-            onclick={() => activatePagePane(PagePane.SiteTools)}
+            onclick={() => openSiteTools()}
             type={wikidotPageActions ? undefined : "button"}
           >
             {wikidotPageActions.siteTools}
@@ -1214,6 +1233,7 @@
           onclick={() => {
             showSource = false
             pagePaneState = PagePane.None
+            siteToolsInitialReport = null
             closeEditSection()
           }}
           type="button"
@@ -1242,6 +1262,8 @@
           {showSource}
           wikidot
           initialFileList={wikidotFilesPrefetched}
+          initialSiteToolsReport={siteToolsInitialReport}
+          {siteToolsOpenId}
           onFileListVisibilityChange={(ready) => (wikidotFilesListReady = ready)}
           onPaneReadStateChange={onAuxPaneReadStateChange}
           {auxPaneRequestId}

@@ -10,7 +10,10 @@ import {
   renderWikidotSiteTools,
   renderWikidotWantedPages
 } from "../src/lib/server/wikidot-site-tools.ts"
-import { requestWikidotSiteToolsModule } from "../src/lib/wikidot/wikidot-site-tools.ts"
+import {
+  requestWikidotSiteToolsModule,
+  requestWikidotSiteToolsReport
+} from "../src/lib/wikidot/wikidot-site-tools.ts"
 
 const request = (form: SsrModuleExport) =>
   new Request("http://scp-wiki.local/ajax-module-connector.php", {
@@ -143,6 +146,31 @@ test("Site Tools browser request helper rejects unregistered module shapes", asy
   )
 })
 
+test("Site Tools report requests map each report command to its observed module shape", async () => {
+  const calls: JSONRPCParams[] = []
+  const fetcher = async (url: SsrModuleExport, init: SsrModuleExport) => {
+    calls.push({ url, init, form: Object.fromEntries(new URLSearchParams(init.body)) })
+    return new Response(JSON.stringify({ status: "ok", body: "<div>report</div>" }))
+  }
+
+  await requestWikidotSiteToolsReport(fetcher, "wanted-pages")
+  await requestWikidotSiteToolsReport(fetcher, "orphaned-pages")
+  await requestWikidotSiteToolsReport(fetcher, "draft-pages")
+
+  assert.deepEqual(
+    calls.map(({ form }) => form),
+    [
+      { moduleName: "sitetools/WantedPagesModule", callbackIndex: "2" },
+      { moduleName: "sitetools/OrphanedPagesModule", callbackIndex: "3" },
+      {
+        moduleName: "list/ListDraftsModule",
+        callbackIndex: "4",
+        location: "sitetools"
+      }
+    ]
+  )
+})
+
 test("Site Tools shell and wanted report preserve the observed read-only DOM", () => {
   const shell = renderWikidotSiteTools()
   assert.match(shell, /class="site-tools-box"/u)
@@ -205,7 +233,8 @@ test("saved Wikidot Site tools action lazily activates the compatibility pane", 
     "utf8"
   )
 
-  assert.match(pageSource, /site-tools-button[\s\S]*PagePane\.SiteTools/u)
+  assert.match(pageSource, /site-tools-button[\s\S]*openSiteTools\(\)/u)
+  assert.match(pageSource, /function openSiteTools\(\)[\s\S]*PagePane\.SiteTools/u)
   assert.match(pageSource, /action-area-close[\s\S]*close/u)
   assert.match(
     paneSource,
