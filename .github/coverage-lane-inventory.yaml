@@ -14,6 +14,8 @@ policy:
   patch_status:
     target: "80%"
     informational: false
+    if_not_found: success
+    flags: [patch-deepwell-render, patch-framerail]
     paths: [deepwell/deepwell-render/src/, framerail/src/]
   flags:
     deepwell: { paths: [deepwell/src/, deepwell/deepwell-render/src/] }
@@ -116,10 +118,10 @@ lanes:
     target: none
     toolchain: none
     instrumentation: { tool: none, metrics: [] }
-    report: { format: LCOV (empty, TN only), path: /tmp/empty.lcov, upload: codecov-action v7.1.1 with disable_search true, flags: [], token_gated: true }
+    report: { format: none, path: none, upload: "codecov-action v7.1.1 empty-upload, force true, token_gated: true" }
     exclusions:
       - { what: whole repository, reason: by construction for PRs that touch neither deepwell nor framerail coverage targets }
-    merge_action: "the empty placeholder upload carries no flags; the patch status uses dedicated patch-deepwell-render and patch-framerail flags whose paths match the required scope, with flag_coverage_not_uploaded_behavior: pass so Codecov publishes codecov/patch success for no-op PRs without synthetic coverage data, while the 80% rule remains for PRs uploading measured patch flags"
+    merge_action: "submits no coverage data; Codecov's pinned empty-upload command schedules the no-report notification and the patch status's explicit if_not_found: success makes the Codecov App publish codecov/patch as passing for verified no-op PRs, while measured PRs still enforce the 80% rule"
   - id: wj-pr-checks
     workflow: .github/workflows/pr-checks.yml
     job: targeted, formal, framerail-lint, framerail-unit
