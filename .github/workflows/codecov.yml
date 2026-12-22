@@ -105,6 +105,9 @@ jobs:
     needs: detect
     if: github.event_name == 'pull_request' && needs.detect.outputs.deepwell-render == 'false' && needs.detect.outputs.deepwell-core == 'false' && needs.detect.outputs.framerail == 'false'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -251,6 +254,22 @@ jobs:
             exit 1
           fi
           echo "Coverage upload confirmed: payload, uploader, and ingestion states all verified at the head SHA."
+      - name: Post codecov/patch success status for the no-op PR
+        if: ${{ success() && steps.codecov-classify.outputs.event_class == 'same_repository_pull_request' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          payload="$(printf '{"state":"success","context":"codecov/patch","description":"Coverage not affected: no patch-measured paths changed","target_url":"https://app.codecov.io/gh/%s/pull/%s"}' "${GITHUB_REPOSITORY}" "${PR_NUMBER}")"
+          curl --fail --silent --show-error --retry 3 \
+            --request POST \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --data "${payload}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}"
 
       - name: Generate coverage receipt
         if: always()

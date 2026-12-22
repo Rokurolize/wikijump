@@ -119,7 +119,7 @@ lanes:
     report: { format: LCOV (empty, TN only), path: /tmp/empty.lcov, upload: codecov-action v7.1.1 with disable_search true, flags: [], token_gated: true }
     exclusions:
       - { what: whole repository, reason: by construction for PRs that touch neither deepwell nor framerail coverage targets }
-    merge_action: keeps a Codecov upload present for non-code PRs; the empty report is a placeholder, not a measurement (a later programme item replaces it with an explicit not-applicable receipt)
+    merge_action: posts the required codecov/patch success status on same-repository PRs after the empty placeholder upload succeeds; keeps a Codecov upload present for non-code PRs (the empty report is a placeholder, not a measurement; a later programme item replaces it with an explicit not-applicable receipt)
   - id: wj-pr-checks
     workflow: .github/workflows/pr-checks.yml
     job: targeted, formal, framerail-lint, framerail-unit
