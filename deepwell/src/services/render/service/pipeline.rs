@@ -18,7 +18,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::compat::wikidot_gallery::load_current_page_image_names;
+use super::super::compat::wikidot_gallery::{
+    encode_current_page_image_names, load_current_page_image_names,
+    restore_current_page_image_alts,
+};
+use super::super::url_arguments::wikitext_has_first_attachment_image;
 use super::{
     AttributeMap, CodeBlock, CompatCodeBlock, CompatHtmlFragments, CompatTextFragments,
     Config, CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage,
@@ -703,7 +707,9 @@ impl RenderService {
         let parse_elapsed = parse_started.elapsed();
         let page_references = parsed.tree.page_references();
         let user_references = parsed.tree.user_references();
-        let wants_current_page_images = parsed.prepared.wikitext.contains(":first");
+        let wants_current_page_images =
+            wikitext_has_first_attachment_image(&parsed.prepared.wikitext);
+        let mut current_page_image_names = None;
         let page_existence = match current_site_id {
             Some(site_id) => {
                 let mut existence = match LinkService::resolve_page_existence(
@@ -738,7 +744,9 @@ impl RenderService {
                     .await
                     {
                         Ok(Some(images)) => {
-                            existence.set_current_page_images(images);
+                            let encoded = encode_current_page_image_names(&images);
+                            existence.set_current_page_images(encoded);
+                            current_page_image_names = Some(images);
                         }
                         Ok(None) => {}
                         Err(error) => {
@@ -995,6 +1003,9 @@ impl RenderService {
                 ErrorType::Render,
             )
             .into());
+        }
+        if let Some(image_names) = current_page_image_names.as_deref() {
+            restore_current_page_image_alts(&mut html_output.body, image_names);
         }
         if !Self::resolve_wikidot_social_requirements(
             &mut html_output,

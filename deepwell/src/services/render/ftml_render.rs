@@ -172,7 +172,11 @@ impl ParsedFtmlRender {
         let mut tree = tree.to_owned();
         let wikidot_galleries = if settings.layout == Layout::Wikidot {
             enforce_wikidot_embed_iframe_allowlist(&mut tree.elements);
-            extract_wikidot_galleries(&mut tree.elements)
+            let mut galleries = extract_wikidot_galleries(&mut tree.elements);
+            for footnote in &mut tree.footnotes {
+                galleries.extend(extract_wikidot_galleries(footnote));
+            }
+            galleries
         } else {
             Vec::new()
         };

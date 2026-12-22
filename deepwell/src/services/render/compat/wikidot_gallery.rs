@@ -262,6 +262,12 @@ fn extract_wikidot_galleries_into(
             Element::Anchor { elements, .. } => {
                 extract_wikidot_galleries_into(elements, extracted);
             }
+            Element::Color { elements, .. } => {
+                extract_wikidot_galleries_into(elements, extracted);
+            }
+            Element::Include(include) => {
+                extract_wikidot_galleries_into(&mut include.elements, extracted);
+            }
             Element::Collapsible(collapsible) => {
                 extract_wikidot_galleries_into(&mut collapsible.elements, extracted);
                 extract_wikidot_galleries_into(
@@ -324,6 +330,30 @@ pub(in crate::services::render) async fn load_current_page_image_names(
         .map(|page_files| page_files.files.into_iter().map(|file| file.name).collect()))
 }
 
+pub(in crate::services::render) fn encode_current_page_image_names(
+    image_names: &[String],
+) -> Vec<String> {
+    image_names
+        .iter()
+        .map(|name| percent_encode_path_segment(name))
+        .collect()
+}
+
+pub(in crate::services::render) fn restore_current_page_image_alts(
+    html: &mut String,
+    image_names: &[String],
+) {
+    for name in image_names {
+        let encoded = percent_encode_path_segment(name);
+        if encoded == *name {
+            continue;
+        }
+        let encoded = escape_list_pages_html_attr(&encoded);
+        let raw = escape_list_pages_html_attr(name);
+        *html = html.replace(&format!("alt=\"{encoded}\""), &format!("alt=\"{raw}\""));
+    }
+}
+
 impl RenderService {
     #[allow(clippy::too_many_arguments)]
     pub(in crate::services::render) async fn resolve_wikidot_gallery_requirements(
@@ -366,7 +396,7 @@ impl RenderService {
                 format!(r#"<div class="{WIKIDOT_GALLERY_MARKER}" id="{id}"></div>"#,);
             let mut matches = html_output.body.match_indices(&marker);
             let Some((position, _)) = matches.next() else {
-                return Ok(false);
+                continue;
             };
             if matches.next().is_some() {
                 return Ok(false);
@@ -1137,5 +1167,21 @@ mod tests {
         assert_eq!(starred_gallery_source("*a.png"), ("a.png", true));
         assert_eq!(starred_gallery_source("a.png"), ("a.png", false));
         assert_eq!(starred_gallery_source("\"*a.png\""), ("a.png", true));
+    }
+
+    #[test]
+    fn current_page_image_names_encode_url_segments_but_restore_alt_text() {
+        let names = vec!["photo#1.png".to_owned()];
+        assert_eq!(
+            encode_current_page_image_names(&names),
+            vec!["photo%231.png".to_owned()],
+        );
+        let mut html = String::from(
+            r#"<a href="/local--files/page/photo%231.png"><img src="/local--resized-images/page/photo%231.png/thumbnail.jpg" alt="photo%231.png" class="image"></a>"#,
+        );
+        restore_current_page_image_alts(&mut html, &names);
+        assert!(html.contains(r#"alt="photo#1.png""#), "{html}");
+        assert!(!html.contains("photo%231.png\" alt"), "{html}");
+        assert!(html.contains("/local--files/page/photo%231.png"), "{html}");
     }
 }
