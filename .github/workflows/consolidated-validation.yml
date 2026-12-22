@@ -126,8 +126,8 @@ jobs:
           fi
           if [ ! -x "$HOME/.cargo/bin/cargo-machete" ]; then
             machete="cargo-machete-v0.10.1-x86_64-unknown-linux-musl"
-            curl -fsSLO "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/${machete}.tar.gz"
-            curl -fsSLO "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/${machete}.tar.gz.sha256"
+            curl -fsSLO --retry 3 --retry-connrefused --retry-max-time 30 "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/${machete}.tar.gz"
+            curl -fsSLO --retry 3 --retry-connrefused --retry-max-time 30 "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/${machete}.tar.gz.sha256"
             # The upstream .sha256 asset is a bare hash with no filename,
             # so compare it directly instead of sha256sum --check.
             test "$(tr -d '[:space:]' < "${machete}.tar.gz.sha256")" = "$(sha256sum "${machete}.tar.gz" | cut -d ' ' -f 1)"
@@ -137,8 +137,8 @@ jobs:
           # install the same release the local environment uses.
           if [ ! -x "$HOME/.cargo/bin/cargo-nextest" ]; then
             nextest="cargo-nextest-0.9.152-x86_64-unknown-linux-gnu"
-            curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.tar.gz"
-            curl -fsSLO "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.sha256"
+            curl -fsSLO --retry 3 --retry-connrefused --retry-max-time 30 "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.tar.gz"
+            curl -fsSLO --retry 3 --retry-connrefused --retry-max-time 30 "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/${nextest}.sha256"
             test "$(cut -d ' ' -f 1 < "${nextest}.sha256")" = "$(sha256sum "${nextest}.tar.gz" | cut -d ' ' -f 1)"
             mkdir -p /tmp/nextest-bin
             tar -xzf "${nextest}.tar.gz" -C /tmp/nextest-bin

@@ -64,13 +64,18 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
+          SOURCE_DIR: ${{ steps.source.outputs.dir }}
         run: |
           if [ "$EVENT_NAME" = "pull_request" ]; then
             merge_base=$(git -C head merge-base "$BASE_SHA" "$HEAD_SHA")
             git -C head diff -z --name-status -M -C "$merge_base" "$HEAD_SHA" > /tmp/changes.tsv
             echo "file=/tmp/changes.tsv" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "push" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            gh api "repos/${GITHUB_REPOSITORY}/compare/${PUSH_BEFORE}...${PUSH_AFTER}" > /tmp/compare.json
+            if [ -f "$SOURCE_DIR/.github/scripts/gh-api-retry.sh" ]; then
+              bash "$SOURCE_DIR/.github/scripts/gh-api-retry.sh" "repos/${GITHUB_REPOSITORY}/compare/${PUSH_BEFORE}...${PUSH_AFTER}" > /tmp/compare.json
+            else
+              gh api "repos/${GITHUB_REPOSITORY}/compare/${PUSH_BEFORE}...${PUSH_AFTER}" > /tmp/compare.json
+            fi
             file_count=$(jq '.files | length' /tmp/compare.json)
             commit_count=$(jq '.total_commits' /tmp/compare.json)
             if [ "$file_count" -ge 300 ] || [ "$commit_count" -ge 250 ]; then
