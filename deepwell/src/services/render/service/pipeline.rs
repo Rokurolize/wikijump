@@ -18,6 +18,11 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::super::compat::wikidot_gallery::{
+    encode_current_page_image_names, load_current_page_image_names,
+    restore_current_page_image_alts,
+};
+use super::super::url_arguments::wikitext_has_first_attachment_image;
 use super::{
     AttributeMap, CodeBlock, CompatCodeBlock, CompatHtmlFragments, CompatTextFragments,
     Config, CorpusRenderDimension, CorpusRenderScope, CorpusRenderStage,
@@ -702,9 +707,12 @@ impl RenderService {
         let parse_elapsed = parse_started.elapsed();
         let page_references = parsed.tree.page_references();
         let user_references = parsed.tree.user_references();
+        let wants_current_page_images =
+            wikitext_has_first_attachment_image(&parsed.prepared.wikitext);
+        let mut current_page_image_names = None;
         let page_existence = match current_site_id {
-            Some(site_id) => Some(
-                match LinkService::resolve_page_existence(
+            Some(site_id) => {
+                let mut existence = match LinkService::resolve_page_existence(
                     ctx,
                     site_id,
                     &render_page_info.site,
@@ -719,8 +727,36 @@ impl RenderService {
                         parsed.prepared.protection.defuse();
                         return Err(error);
                     }
-                },
-            ),
+                };
+                if wants_current_page_images
+                    && let (Some(page_id), Some(site)) = (
+                        current_page_id.filter(|page_id| *page_id > 0),
+                        current_site.as_ref(),
+                    )
+                {
+                    match load_current_page_image_names(
+                        ctx,
+                        site_id,
+                        &site.slug,
+                        page_id,
+                        viewer_user_id,
+                    )
+                    .await
+                    {
+                        Ok(Some(images)) => {
+                            let encoded = encode_current_page_image_names(&images);
+                            existence.set_current_page_images(encoded);
+                            current_page_image_names = Some(images);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            parsed.prepared.protection.defuse();
+                            return Err(error);
+                        }
+                    }
+                }
+                Some(existence)
+            }
             None => None,
         };
         let user_info = match observed_user_info {
@@ -793,7 +829,7 @@ impl RenderService {
                 prepared,
                 tree,
                 errors,
-                explicit_galleries,
+                wikidot_galleries,
             } = parsed;
             let InnerPreparedRenderWikitext {
                 wikitext: _,
@@ -920,7 +956,7 @@ impl RenderService {
                 errors,
                 html_block_texts,
                 code_blocks,
-                explicit_galleries,
+                wikidot_galleries,
             }
         });
 
@@ -929,7 +965,7 @@ impl RenderService {
             errors,
             html_block_texts,
             code_blocks,
-            explicit_galleries,
+            wikidot_galleries,
         } = timeout(render_timeout.saturating_sub(parse_elapsed), render_task)
             .await
             .or_raise(|| {
@@ -968,6 +1004,9 @@ impl RenderService {
             )
             .into());
         }
+        if let Some(image_names) = current_page_image_names.as_deref() {
+            restore_current_page_image_alts(&mut html_output.body, image_names);
+        }
         if !Self::resolve_wikidot_social_requirements(
             &mut html_output,
             page_info,
@@ -983,7 +1022,7 @@ impl RenderService {
         if !Self::resolve_wikidot_gallery_requirements(
             ctx,
             &mut html_output,
-            &explicit_galleries,
+            &wikidot_galleries,
             current_site_id,
             current_page_id,
             viewer_user_id,

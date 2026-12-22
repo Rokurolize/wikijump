@@ -915,6 +915,7 @@ pub fn relative(value: &str) -> bool {
         && !value.starts_with('/')
         && !value.starts_with('#')
         && !value.starts_with("//")
+        && !value.starts_with(":first")
         && !value.contains("{$")
         && !has_scheme(value)
 }
@@ -1427,6 +1428,22 @@ mod tests {
         ] {
             assert!(source.contains(modifier), "{source}");
         }
+    }
+
+    #[test]
+    fn included_first_attachment_image_is_not_owned_by_the_component() {
+        let mut source =
+            "[[image :first size=\"thumbnail\"]]\n[[f>image :first alt=\"A\"]]"
+                .to_owned();
+        qualify_included_relative_image_attachments(
+            &mut source,
+            "site",
+            "fragment:owner",
+        );
+        assert_eq!(
+            source,
+            "[[image :first size=\"thumbnail\"]]\n[[f>image :first alt=\"A\"]]",
+        );
     }
 
     #[test]

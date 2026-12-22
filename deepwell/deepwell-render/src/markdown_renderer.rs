@@ -224,7 +224,9 @@ impl<'a> RenderCtx<'a> {
                     ImageSource::Flickr { photo_id } => {
                         format!("https://www.flickr.com/photos/{photo_id}")
                     }
-                    ImageSource::FirstAttachment => String::from("attachment:first"),
+                    ImageSource::FirstAttachment { .. } => {
+                        String::from("attachment:first")
+                    }
                 };
                 self.out.push_str("![");
                 self.out.push_str(alt);
@@ -626,5 +628,30 @@ mod tests {
         assert!(md.contains("| --- | --- |"), "{md}");
         assert!(md.contains("| A | 1 |"), "{md}");
         assert!(md.contains("```rust\nfn main() {}\n```"), "{md}");
+    }
+
+    #[test]
+    fn renders_first_attachment_image_source() {
+        let page_info = PageInfo {
+            page: Cow::Borrowed("test-page"),
+            category: None,
+            site: Cow::Borrowed("sandbox"),
+            title: Cow::Borrowed("Test Page"),
+            alt_title: None,
+            score: ScoreValue::Integer(0),
+            tags: Vec::new(),
+            language: Cow::Borrowed("en"),
+        };
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut source = "[[image :first size=\"thumbnail\"]]".to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokens = ftml::tokenize(&source);
+        let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+        let md = render_tree_to_markdown(
+            &tree,
+            &MarkdownRenderOptions::new(MarkdownFlavor::GitHub),
+        );
+        assert!(md.contains("](attachment:first)"), "{md}");
     }
 }

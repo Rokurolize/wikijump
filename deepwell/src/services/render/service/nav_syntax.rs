@@ -102,7 +102,7 @@ impl NavSyntaxCache {
                 },
                 tree: cached.tree.clone(),
                 errors: cached.errors.clone(),
-                explicit_galleries: cached.galleries.clone(),
+                wikidot_galleries: cached.galleries.clone(),
             };
         }
         let source =
@@ -127,7 +127,7 @@ impl NavSyntaxCache {
                 embed_iframes: parsed.prepared.wikidot_embed_iframes.clone(),
                 tree: parsed.tree.clone(),
                 errors: parsed.errors.clone(),
-                galleries: parsed.explicit_galleries.clone(),
+                galleries: parsed.wikidot_galleries.clone(),
             }));
         }
         parsed

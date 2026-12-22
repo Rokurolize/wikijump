@@ -36,6 +36,7 @@ use super::pages::wikitext_has_executable_pages_module;
 use super::pages_by_tag::{PAGES_BY_TAG_MODULE_REGEX, parse_pages_by_tag_arguments};
 use super::runtime_modules::wikitext_has_executable_tag_cloud_module;
 use super::unified_conditionals::inspect_unified_if_dependencies;
+use super::url_arguments::wikitext_has_first_attachment_image;
 use super::url_data::wikitext_reads_url_data;
 use super::user_directory::wikitext_has_executable_members_module;
 
@@ -147,6 +148,9 @@ pub fn classify_anonymous_render_dependencies(source: &str) -> RenderDependencyC
 
 fn classify_dependencies(source: &str, anonymous: bool) -> RenderDependencyClasses {
     let mut classes = RenderDependencyClasses::revision_local();
+    if wikitext_has_first_attachment_image(source) {
+        classes.insert(RenderDependencyClass::ViewerDependent);
+    }
     if wikitext_has_executable_iflocked(source) {
         classes.insert(RenderDependencyClass::PageMetadataDependent);
     }
@@ -901,6 +905,11 @@ mod tests {
         let logged_out_classes =
             classify_render_dependencies("[[module LoggedOut]]\nJoin now\n[[/module]]");
         assert!(logged_out_classes.contains(RenderDependencyClass::ViewerDependent));
+
+        let first_attachment =
+            classify_render_dependencies("[[image :first size=\"thumbnail\"]]");
+        assert!(first_attachment.contains(RenderDependencyClass::ViewerDependent));
+        assert!(!first_attachment.contains(RenderDependencyClass::RevisionLocal));
     }
 
     #[test]

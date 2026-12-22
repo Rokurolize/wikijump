@@ -21,7 +21,7 @@
 use super::compat::wikidot_embed_video::{
     enforce_wikidot_embed_iframe_allowlist, normalize_suppressed_wikidot_embed_videos,
 };
-use super::compat::wikidot_gallery::extract_wikidot_explicit_galleries;
+use super::compat::wikidot_gallery::extract_wikidot_galleries;
 use super::diagnostics::{
     CorpusRenderScope, CorpusRenderStage, CorpusRenderTrace, StageGuard,
 };
@@ -132,7 +132,7 @@ pub(super) struct ParsedFtmlRender {
     pub(super) prepared: InnerPreparedRenderWikitext,
     pub(super) tree: SyntaxTree<'static>,
     pub(super) errors: Vec<ParseError>,
-    pub(super) explicit_galleries: Vec<(String, Gallery<'static>)>,
+    pub(super) wikidot_galleries: Vec<(String, Gallery<'static>)>,
 }
 
 impl ParsedFtmlRender {
@@ -170,9 +170,13 @@ impl ParsedFtmlRender {
         };
         let (tree, errors) = result.into();
         let mut tree = tree.to_owned();
-        let explicit_galleries = if settings.layout == Layout::Wikidot {
+        let wikidot_galleries = if settings.layout == Layout::Wikidot {
             enforce_wikidot_embed_iframe_allowlist(&mut tree.elements);
-            extract_wikidot_explicit_galleries(&mut tree.elements)
+            let mut galleries = extract_wikidot_galleries(&mut tree.elements);
+            for footnote in &mut tree.footnotes {
+                galleries.extend(extract_wikidot_galleries(footnote));
+            }
+            galleries
         } else {
             Vec::new()
         };
@@ -181,7 +185,7 @@ impl ParsedFtmlRender {
             prepared,
             tree,
             errors,
-            explicit_galleries,
+            wikidot_galleries,
         }
     }
 
@@ -222,7 +226,7 @@ pub(super) struct FtmlRenderOutput {
     pub(super) errors: Vec<ParseError>,
     pub(super) html_block_texts: Vec<String>,
     pub(super) code_blocks: Vec<CodeBlock<'static>>,
-    pub(super) explicit_galleries: Vec<(String, Gallery<'static>)>,
+    pub(super) wikidot_galleries: Vec<(String, Gallery<'static>)>,
 }
 
 #[cfg(test)]

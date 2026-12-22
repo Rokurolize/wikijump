@@ -9339,6 +9339,320 @@ async fn wikidot_gallery_selects_authorized_current_page_images_after_page_acl()
 }
 
 #[tokio::test]
+async fn wikidot_image_first_renders_current_page_attachments_with_size_and_link() {
+    const PAGE_SLUG: &str = "fixture-image-first-current-page";
+    const SOURCE: &str = concat!(
+        "[[image :first]]\n\n",
+        "[[image :first size=\"thumbnail\"]]\n\n",
+        "[[image :first size=\"small\" link=\"http://example.com\"]]\n\n",
+        "[[image :first link=\"http://example.com\"]]",
+    );
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist")
+        .site;
+    let site_id = site.site_id;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        PAGE_SLUG,
+        "Image first current page fixture",
+        SOURCE,
+    )
+    .await;
+    let page_id = listpages_test_page_id(&runner, site_id, PAGE_SLUG).await;
+    create_file_fixture_with_mime(
+        &runner,
+        site_id,
+        page_id,
+        "aaa-notes.txt",
+        "text/plain",
+    )
+    .await;
+    create_file_fixture_with_mime(&runner, site_id, page_id, "image-b.png", "image/png")
+        .await;
+    create_file_fixture_with_mime(&runner, site_id, page_id, "image-a.png", "image/png")
+        .await;
+    rerender_file_fixture_page(&runner, page_id).await;
+
+    let rendered = load_listpages_test_compiled_html(&runner, site_id, PAGE_SLUG).await;
+    let files = "https://scp-wiki.wjfiles.com";
+    assert!(
+        rendered.contains(&format!(
+            r#"<img src="{files}/local--files/{PAGE_SLUG}/image-a.png" alt="image-a.png" class="image">"#,
+        )),
+        ":first without size must render the first name-ordered image unlinked:\n{rendered}",
+    );
+    assert!(
+        rendered.contains(&format!(
+            r#"<a href="{files}/local--files/{PAGE_SLUG}/image-a.png"><img src="{files}/local--resized-images/{PAGE_SLUG}/image-a.png/thumbnail.jpg" alt="image-a.png" class="image"></a>"#,
+        )),
+        "sized :first must render the resized image linked to the original:\n{rendered}",
+    );
+    assert!(
+        rendered.contains(&format!(
+            r#"<a href="http://example.com"><img src="{files}/local--resized-images/{PAGE_SLUG}/image-a.png/small.jpg" alt="image-a.png" class="image"></a>"#,
+        )),
+        "explicit link must override the original link on a sized :first:\n{rendered}",
+    );
+    assert!(
+        rendered.contains(&format!(
+            r#"<a href="http://example.com"><img src="{files}/local--files/{PAGE_SLUG}/image-a.png" alt="image-a.png" class="image"></a>"#,
+        )),
+        "explicit link on unsized :first must use the original image:\n{rendered}",
+    );
+    assert!(!rendered.contains("image-b.png"), "{rendered}");
+    assert!(!rendered.contains("aaa-notes.txt"), "{rendered}");
+    assert!(!rendered.contains(":first"), "{rendered}");
+}
+
+#[tokio::test]
+async fn wikidot_image_first_percent_encodes_hash_attachment_name() {
+    const PAGE_SLUG: &str = "fixture-image-first-hash-file";
+    const SOURCE: &str = concat!(
+        "[[image :first]]\n\n",
+        "[[image :first size=\"thumbnail\"]]",
+    );
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist")
+        .site;
+    let site_id = site.site_id;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        PAGE_SLUG,
+        "Image first hash filename fixture",
+        SOURCE,
+    )
+    .await;
+    let page_id = listpages_test_page_id(&runner, site_id, PAGE_SLUG).await;
+    create_file_fixture_with_mime(&runner, site_id, page_id, "photo#1.png", "image/png")
+        .await;
+    rerender_file_fixture_page(&runner, page_id).await;
+
+    let rendered = load_listpages_test_compiled_html(&runner, site_id, PAGE_SLUG).await;
+    let files = "https://scp-wiki.wjfiles.com";
+    assert!(
+        rendered.contains(&format!(
+            r#"<img src="{files}/local--files/{PAGE_SLUG}/photo%231.png" alt="photo#1.png" class="image">"#,
+        )),
+        "hash-containing attachment names must be percent-encoded in URLs but stay raw in alt:\n{rendered}",
+    );
+    assert!(
+        rendered.contains(&format!(
+            r#"<a href="{files}/local--files/{PAGE_SLUG}/photo%231.png"><img src="{files}/local--resized-images/{PAGE_SLUG}/photo%231.png/thumbnail.jpg" alt="photo#1.png" class="image"></a>"#,
+        )),
+        "sized hash-containing first attachments must keep both URLs encoded:\n{rendered}",
+    );
+}
+
+#[tokio::test]
+async fn wikidot_gallery_in_footnote_keeps_requested_order_with_image_first() {
+    const PAGE_SLUG: &str = "fixture-image-first-footnote-gallery";
+    const SOURCE: &str = concat!(
+        "[[image :first]]\n\n",
+        "[[footnote]]\n[[gallery order=\"nameDesc\"]]\n[[/footnote]]",
+    );
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist")
+        .site;
+    let site_id = site.site_id;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        PAGE_SLUG,
+        "Image first footnote gallery fixture",
+        SOURCE,
+    )
+    .await;
+    let page_id = listpages_test_page_id(&runner, site_id, PAGE_SLUG).await;
+    create_file_fixture_with_mime(&runner, site_id, page_id, "image-a.png", "image/png")
+        .await;
+    create_file_fixture_with_mime(&runner, site_id, page_id, "image-b.png", "image/png")
+        .await;
+    rerender_file_fixture_page(&runner, page_id).await;
+
+    let rendered = load_listpages_test_compiled_html(&runner, site_id, PAGE_SLUG).await;
+    let gallery = rendered
+        .split_once(r#"<div class="gallery-box" id="gallery-box-"#)
+        .map(|(_, tail)| tail)
+        .unwrap_or_else(|| panic!("footnote gallery must render:\n{rendered}"));
+    let first = gallery.find("image-b.png").unwrap_or_else(|| {
+        panic!("descending gallery must contain image-b.png:\n{gallery}")
+    });
+    let second = gallery.find("image-a.png").unwrap_or_else(|| {
+        panic!("descending gallery must contain image-a.png:\n{gallery}")
+    });
+    assert!(
+        first < second,
+        "footnote gallery must keep its requested descending order:\n{gallery}",
+    );
+}
+
+#[tokio::test]
+async fn wikidot_image_first_renders_for_authorized_viewer_on_private_saved_page() {
+    const PRIVATE_CATEGORY: &str = "fixture-image-first-private";
+    const PRIVATE_SLUG: &str = "fixture-image-first-private:saved-page";
+    const SOURCE: &str = "[[image :first]]";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist")
+        .site;
+    let site_id = site.site_id;
+    make_listpages_test_category_admin_only(&runner, site_id, PRIVATE_CATEGORY).await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        PRIVATE_SLUG,
+        "Image first private saved page fixture",
+        SOURCE,
+    )
+    .await;
+    set_listpages_test_category_slug(&runner, site_id, PRIVATE_SLUG, PRIVATE_CATEGORY)
+        .await;
+    let page_id = listpages_test_page_id(&runner, site_id, PRIVATE_SLUG).await;
+    create_file_fixture_with_mime(
+        &runner,
+        site_id,
+        page_id,
+        "private-photo.png",
+        "image/png",
+    )
+    .await;
+    rerender_file_fixture_page(&runner, page_id).await;
+
+    let stored =
+        load_listpages_test_stored_compiled_html(&runner, site_id, PRIVATE_SLUG).await;
+    assert!(
+        !stored.contains("private-photo.png"),
+        "anonymous saved compilation must not embed private page attachments:\n{stored}",
+    );
+
+    let admin_session_token = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "private image first view test".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("admin session should be created");
+    let view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": admin_session_token,
+            "route": {"slug": PRIVATE_SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    let GetPageViewOutput::Found {
+        compiled_body_html, ..
+    } = view
+    else {
+        panic!("authorized private image first page view should be found");
+    };
+    assert!(
+        compiled_body_html.contains(
+            "https://scp-wiki.wjfiles.com/local--files/fixture-image-first-private:saved-page/private-photo.png",
+        ),
+        "authorized viewer of a private saved page must see the first attachment:\n{compiled_body_html}",
+    );
+}
+
+#[tokio::test]
+async fn wikidot_image_first_in_included_component_renders_for_private_page_viewer() {
+    const PRIVATE_CATEGORY: &str = "fixture-image-first-include-private";
+    const PRIVATE_SLUG: &str = "fixture-image-first-include-private:saved-page";
+    const COMPONENT_SLUG: &str = "component:image-first-private-include";
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist")
+        .site;
+    let site_id = site.site_id;
+    make_listpages_test_category_admin_only(&runner, site_id, PRIVATE_CATEGORY).await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        COMPONENT_SLUG,
+        "Image first private include component",
+        "[[image :first]]",
+    )
+    .await;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        PRIVATE_SLUG,
+        "Image first include private saved page fixture",
+        &format!("[[include {COMPONENT_SLUG}]]"),
+    )
+    .await;
+    set_listpages_test_category_slug(&runner, site_id, PRIVATE_SLUG, PRIVATE_CATEGORY)
+        .await;
+    let page_id = listpages_test_page_id(&runner, site_id, PRIVATE_SLUG).await;
+    create_file_fixture_with_mime(
+        &runner,
+        site_id,
+        page_id,
+        "included-private-photo.png",
+        "image/png",
+    )
+    .await;
+    rerender_file_fixture_page(&runner, page_id).await;
+
+    let stored =
+        load_listpages_test_stored_compiled_html(&runner, site_id, PRIVATE_SLUG).await;
+    assert!(
+        !stored.contains("included-private-photo.png"),
+        "anonymous saved compilation must not embed included private page attachments:\n{stored}",
+    );
+
+    let admin_session_token = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "private included image first view test".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("admin session should be created");
+    let view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id,
+            "session_token": admin_session_token,
+            "route": {"slug": PRIVATE_SLUG, "extra": ""},
+            "locales": ["en-US", "en"],
+        }),
+    );
+    let GetPageViewOutput::Found {
+        compiled_body_html, ..
+    } = view
+    else {
+        panic!("authorized private included image first page view should be found");
+    };
+    assert!(
+        compiled_body_html.contains(
+            "https://scp-wiki.wjfiles.com/local--files/fixture-image-first-include-private:saved-page/included-private-photo.png",
+        ),
+        "authorized viewer of a private page including first-attachment markup must see the attachment:\n{compiled_body_html}",
+    );
+}
+
+#[tokio::test]
 async fn wikidot_gallery_external_and_starred_entries_match_live_shapes() {
     const PAGE_SLUG: &str = "fixture-gallery-external";
 

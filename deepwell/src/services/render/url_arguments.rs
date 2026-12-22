@@ -216,6 +216,14 @@ static WWW_SPECIAL_RUNTIME_MODULE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("www special runtime-module expression should compile")
 });
+static FIRST_ATTACHMENT_IMAGE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?im)\[\[(?:image|[<=>]image|f[<=>]image)[ \t]+:first")
+        .expect("first-attachment image regular expression should compile")
+});
+
+pub fn wikitext_has_first_attachment_image(wikitext: &str) -> bool {
+    FIRST_ATTACHMENT_IMAGE_REGEX.is_match(wikitext)
+}
 
 fn wikitext_has_www_special_runtime_module(wikitext: &str) -> bool {
     if !WWW_SPECIAL_RUNTIME_MODULE_REGEX.is_match(wikitext) {
@@ -244,7 +252,8 @@ pub fn wikitext_reads_url_arguments(wikitext: &str) -> bool {
 }
 
 pub fn wikitext_has_visibility_sensitive_module(wikitext: &str) -> bool {
-    LIST_DRAFTS_MODULE_REGEX.is_match(wikitext)
+    wikitext_has_first_attachment_image(wikitext)
+        || LIST_DRAFTS_MODULE_REGEX.is_match(wikitext)
         || ORPHANED_PAGES_MODULE_REGEX.is_match(wikitext)
         || WANTED_PAGES_MODULE_REGEX.is_match(wikitext)
         || BROKEN_REDIRECTS_MODULE_REGEX.is_match(wikitext)
@@ -346,7 +355,8 @@ fn wikitext_has_bare_pages_module(wikitext: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        UrlArgumentPair, UrlArguments, wikitext_has_visibility_sensitive_module,
+        UrlArgumentPair, UrlArguments, wikitext_has_first_attachment_image,
+        wikitext_has_visibility_sensitive_module,
         wikitext_may_compose_visibility_sensitive_module, wikitext_reads_url_arguments,
         wikitext_requires_runtime_render,
     };
@@ -634,6 +644,36 @@ mod tests {
         assert!(wikitext_may_compose_visibility_sensitive_module(source));
         assert!(wikitext_requires_runtime_render(source));
         assert!(!wikitext_reads_url_arguments(source));
+    }
+
+    #[test]
+    fn first_attachment_images_are_visibility_sensitive() {
+        for source in [
+            "[[image :first]]",
+            "[[image :first size=\"thumbnail\"]]",
+            "[[=image :first]]",
+            "[[f>image :first alt=\"preview\"]]",
+            "before\n[[image :first]]\nafter",
+        ] {
+            assert!(wikitext_has_first_attachment_image(source), "{source}");
+            assert!(wikitext_has_visibility_sensitive_module(source), "{source}");
+            assert!(
+                wikitext_may_compose_visibility_sensitive_module(source),
+                "{source}"
+            );
+        }
+        for source in [
+            "plain page",
+            "[[image picture.png]]",
+            "[[image first.png]]",
+            "first attachment notes",
+        ] {
+            assert!(!wikitext_has_first_attachment_image(source), "{source}");
+            assert!(
+                !wikitext_has_visibility_sensitive_module(source),
+                "{source}"
+            );
+        }
     }
 
     #[test]

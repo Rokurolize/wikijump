@@ -222,28 +222,28 @@ fn wikidot_gallery_marker_element(id: String) -> Element<'static> {
     Element::Container(Container::new(ContainerType::Div, Vec::new(), attributes))
 }
 
-/// Replaces explicit `[[gallery]]` nodes with unforgeable `wj-gallery` marker
-/// divs in Wikidot layout so they flow through Deepwell's ACL-checked,
+/// Replaces `[[gallery]]` nodes with unforgeable `wj-gallery` marker divs in
+/// Wikidot layout so they flow through Deepwell's ACL-checked,
 /// option-validated `resolve_wikidot_gallery_requirements` resolver instead of
-/// FTML's stateless direct gallery renderer.
-pub(in crate::services::render) fn extract_wikidot_explicit_galleries(
+/// FTML's stateless direct gallery renderer. This includes current-page
+/// galleries so supplying `current_page_images()` for `[[image :first]]` does
+/// not move gallery ownership into FTML.
+pub(in crate::services::render) fn extract_wikidot_galleries(
     elements: &mut [Element<'static>],
 ) -> Vec<(String, Gallery<'static>)> {
     let mut extracted = Vec::new();
-    extract_wikidot_explicit_galleries_into(elements, &mut extracted);
+    extract_wikidot_galleries_into(elements, &mut extracted);
     extracted
 }
 
-fn extract_wikidot_explicit_galleries_into(
+fn extract_wikidot_galleries_into(
     elements: &mut [Element<'static>],
     extracted: &mut Vec<(String, Gallery<'static>)>,
 ) {
     for element in elements {
         match element {
-            Element::Gallery(gallery)
-                if matches!(gallery.selection(), GallerySelection::Explicit(_)) =>
-            {
-                let id = format!("wj-gallery-explicit-{}", Uuid::new_v4().simple());
+            Element::Gallery(gallery) => {
+                let id = format!("wj-gallery-{}", Uuid::new_v4().simple());
                 let owned_gallery = gallery.clone();
                 *element = wikidot_gallery_marker_element(id.clone());
                 extracted.push((id, owned_gallery));
@@ -256,40 +256,37 @@ fn extract_wikidot_explicit_galleries_into(
                     Container::new(ctype, Vec::new(), AttributeMap::new()),
                 )
                 .into();
-                extract_wikidot_explicit_galleries_into(&mut children, extracted);
+                extract_wikidot_galleries_into(&mut children, extracted);
                 *container = Container::new(ctype, children, attributes);
             }
             Element::Anchor { elements, .. } => {
-                extract_wikidot_explicit_galleries_into(elements, extracted);
+                extract_wikidot_galleries_into(elements, extracted);
+            }
+            Element::Color { elements, .. } => {
+                extract_wikidot_galleries_into(elements, extracted);
+            }
+            Element::Include(include) => {
+                extract_wikidot_galleries_into(&mut include.elements, extracted);
             }
             Element::Collapsible(collapsible) => {
-                extract_wikidot_explicit_galleries_into(
-                    &mut collapsible.elements,
-                    extracted,
-                );
-                extract_wikidot_explicit_galleries_into(
+                extract_wikidot_galleries_into(&mut collapsible.elements, extracted);
+                extract_wikidot_galleries_into(
                     &mut collapsible.wikidot_block_open_elements,
                     extracted,
                 );
             }
             Element::WikidotBlockFrame(frame) => {
-                extract_wikidot_explicit_galleries_into(&mut frame.children, extracted);
+                extract_wikidot_galleries_into(&mut frame.children, extracted);
             }
             Element::TabView(tabs) => {
                 for tab in tabs {
-                    extract_wikidot_explicit_galleries_into(
-                        tab.elements_mut(),
-                        extracted,
-                    );
+                    extract_wikidot_galleries_into(tab.elements_mut(), extracted);
                 }
             }
             Element::Table(table) => {
                 for row in &mut table.rows {
                     for cell in &mut row.cells {
-                        extract_wikidot_explicit_galleries_into(
-                            &mut cell.elements,
-                            extracted,
-                        );
+                        extract_wikidot_galleries_into(&mut cell.elements, extracted);
                     }
                 }
             }
@@ -297,10 +294,10 @@ fn extract_wikidot_explicit_galleries_into(
                 for item in items {
                     match item {
                         ftml::tree::ListItem::Elements { elements, .. } => {
-                            extract_wikidot_explicit_galleries_into(elements, extracted);
+                            extract_wikidot_galleries_into(elements, extracted);
                         }
                         ftml::tree::ListItem::SubList { element } => {
-                            extract_wikidot_explicit_galleries_into(
+                            extract_wikidot_galleries_into(
                                 std::slice::from_mut(element.as_mut()),
                                 extracted,
                             );
@@ -310,18 +307,50 @@ fn extract_wikidot_explicit_galleries_into(
             }
             Element::DefinitionList(items) => {
                 for item in items {
-                    extract_wikidot_explicit_galleries_into(
-                        &mut item.key_elements,
-                        extracted,
-                    );
-                    extract_wikidot_explicit_galleries_into(
-                        &mut item.value_elements,
-                        extracted,
-                    );
+                    extract_wikidot_galleries_into(&mut item.key_elements, extracted);
+                    extract_wikidot_galleries_into(&mut item.value_elements, extracted);
                 }
             }
             _ => {}
         }
+    }
+}
+
+pub(in crate::services::render) async fn load_current_page_image_names(
+    ctx: &ServiceContext<'_>,
+    site_id: i64,
+    site_slug: &str,
+    page_id: i64,
+    viewer_user_id: Option<i64>,
+) -> Result<Option<Vec<String>>> {
+    let mut loader = VisibleFileLoader::new(ctx, site_id, site_slug, viewer_user_id);
+    Ok(loader
+        .by_id(page_id)
+        .await?
+        .map(|page_files| page_files.files.into_iter().map(|file| file.name).collect()))
+}
+
+pub(in crate::services::render) fn encode_current_page_image_names(
+    image_names: &[String],
+) -> Vec<String> {
+    image_names
+        .iter()
+        .map(|name| percent_encode_path_segment(name))
+        .collect()
+}
+
+pub(in crate::services::render) fn restore_current_page_image_alts(
+    html: &mut String,
+    image_names: &[String],
+) {
+    for name in image_names {
+        let encoded = percent_encode_path_segment(name);
+        if encoded == *name {
+            continue;
+        }
+        let encoded = escape_list_pages_html_attr(&encoded);
+        let raw = escape_list_pages_html_attr(name);
+        *html = html.replace(&format!("alt=\"{encoded}\""), &format!("alt=\"{raw}\""));
     }
 }
 
@@ -330,7 +359,7 @@ impl RenderService {
     pub(in crate::services::render) async fn resolve_wikidot_gallery_requirements(
         ctx: &ServiceContext<'_>,
         html_output: &mut HtmlOutput,
-        explicit_galleries: &[(String, Gallery<'static>)],
+        extracted_galleries: &[(String, Gallery<'static>)],
         current_site_id: Option<i64>,
         current_page_id: Option<i64>,
         viewer_user_id: Option<i64>,
@@ -359,7 +388,7 @@ impl RenderService {
             }
             requirements.push((position, marker, requirement.gallery().clone()));
         }
-        for (id, gallery) in explicit_galleries {
+        for (id, gallery) in extracted_galleries {
             if !requirement_ids.insert(id.clone()) {
                 return Ok(false);
             }
@@ -367,7 +396,7 @@ impl RenderService {
                 format!(r#"<div class="{WIKIDOT_GALLERY_MARKER}" id="{id}"></div>"#,);
             let mut matches = html_output.body.match_indices(&marker);
             let Some((position, _)) = matches.next() else {
-                return Ok(false);
+                continue;
             };
             if matches.next().is_some() {
                 return Ok(false);
@@ -1138,5 +1167,21 @@ mod tests {
         assert_eq!(starred_gallery_source("*a.png"), ("a.png", true));
         assert_eq!(starred_gallery_source("a.png"), ("a.png", false));
         assert_eq!(starred_gallery_source("\"*a.png\""), ("a.png", true));
+    }
+
+    #[test]
+    fn current_page_image_names_encode_url_segments_but_restore_alt_text() {
+        let names = vec!["photo#1.png".to_owned()];
+        assert_eq!(
+            encode_current_page_image_names(&names),
+            vec!["photo%231.png".to_owned()],
+        );
+        let mut html = String::from(
+            r#"<a href="/local--files/page/photo%231.png"><img src="/local--resized-images/page/photo%231.png/thumbnail.jpg" alt="photo%231.png" class="image"></a>"#,
+        );
+        restore_current_page_image_alts(&mut html, &names);
+        assert!(html.contains(r#"alt="photo#1.png""#), "{html}");
+        assert!(!html.contains("photo%231.png\" alt"), "{html}");
+        assert!(html.contains("/local--files/page/photo%231.png"), "{html}");
     }
 }

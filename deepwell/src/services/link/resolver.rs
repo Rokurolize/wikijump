@@ -58,6 +58,7 @@ impl ReferenceLookup {
 pub(crate) struct PageExistenceSnapshot {
     pages: HashMap<(String, String), bool>,
     titles: HashMap<(String, String), String>,
+    current_page_images: Option<Vec<String>>,
 }
 
 impl PageExistenceSnapshot {
@@ -67,6 +68,10 @@ impl PageExistenceSnapshot {
             .copied()
     }
 
+    pub(crate) fn set_current_page_images(&mut self, images: Vec<String>) {
+        self.current_page_images = Some(images);
+    }
+
     #[cfg(test)]
     pub(crate) fn from_pages(
         pages: impl IntoIterator<Item = ((String, String), bool)>,
@@ -74,11 +79,16 @@ impl PageExistenceSnapshot {
         Self {
             pages: pages.into_iter().collect(),
             titles: HashMap::new(),
+            current_page_images: None,
         }
     }
 }
 
 impl PageExistenceResolver for PageExistenceSnapshot {
+    fn current_page_images(&self) -> Option<&[String]> {
+        self.current_page_images.as_deref()
+    }
+
     fn page_exists(&self, site: &str, page: &str) -> bool {
         self.known_page_exists(site, page).unwrap_or(false)
     }
@@ -364,7 +374,11 @@ fn finish_page_existence(
             ((str!(rendered_site), lookup.page_slug), exists)
         })
         .collect();
-    PageExistenceSnapshot { pages, titles }
+    PageExistenceSnapshot {
+        pages,
+        titles,
+        current_page_images: None,
+    }
 }
 
 pub(super) async fn resolve_connection_counts<'a>(
