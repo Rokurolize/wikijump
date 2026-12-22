@@ -341,6 +341,14 @@ def store_exists(relative_path: str) -> bool:
     return store_exec("test -e " + shlex.quote(store_abspath(relative_path)), check=False).returncode == 0
 
 
+def chain_generations_present() -> bool:
+    path = shlex.quote(store_abspath(CHAIN_GENERATIONS))
+    output = store_exec(
+        "if [ -d " + path + " ]; then find " + path + " -mindepth 1 -maxdepth 1 -print -quit; fi"
+    ).stdout.strip()
+    return bool(output)
+
+
 def store_mkdir(relative_path: str) -> None:
     store_exec("install -d -o postgres -g postgres -m 755 " + shlex.quote(store_abspath(relative_path)))
 
@@ -1605,7 +1613,7 @@ def bootstrap_chain(
     started = time.monotonic()
     with chain_lock():
         store_readiness()
-        if store_exists(CHAIN_STATE_PATH) or store_exists(CHAIN_GENERATIONS):
+        if store_exists(CHAIN_STATE_PATH) or chain_generations_present():
             raise ChainOperationError(
                 "refusing to bootstrap a store that already has backup-chain state or generations"
             )
@@ -1620,6 +1628,7 @@ def bootstrap_chain(
         run_id = "bootstrap-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         staging_path = f"{WORK_ROOT}/{run_id}/staging/full"
         before = measurement()
+        generation_created = False
         try:
             store_mkdir(f"{WORK_ROOT}/{run_id}/staging")
             if store_exists(final_path) or store_exists(staging_path):
@@ -1635,6 +1644,7 @@ def bootstrap_chain(
                 )
                 logged_run(run_logged, args, log, cwd, "bootstrap full pg_basebackup")
             store_mkdir(generation_root(generation))
+            generation_created = True
             store_rename(staging_path, final_path)
             record = inspect_backup(final_path)
             if record["incremental_from_lsn"] is not None:
@@ -1677,7 +1687,7 @@ def bootstrap_chain(
             store_remove_work_path(f"{WORK_ROOT}/{run_id}")
             cleanup_error = None
             try:
-                if store_exists(final_path) and not chain_state_references(final_path):
+                if generation_created and not chain_state_references(final_path):
                     store_exec("rm -rf -- " + shlex.quote(store_abspath(generation_root(generation))))
                 store_trim()
             except BaseException as trim_error:
