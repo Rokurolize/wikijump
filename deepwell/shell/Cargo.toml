@@ -23,7 +23,7 @@ path = "src/bin/deepwell_ftml.rs"
 deepwell-core = { path = "..", version = "2026.10.27" }
 clap = "4"
 color-backtrace = "0.7"
-exn = "0.3"
+exn = "0.4"
 femme = "2"
 ftml = { workspace = true }
 futures = { version = "0.3", features = ["async-await"], default-features = false }
