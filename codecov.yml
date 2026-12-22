@@ -14,16 +14,18 @@ coverage:
       default:
         informational: true
     patch:
-      # The patch target covers only the scopes a pull-request lane instruments. Deepwell core (deepwell/src/), the Framerail root runtime (framerail/server.ts, framerail/article-response-fast-path.ts, framerail/startup-readiness.ts, framerail/packages/), WWS (wws/), locales (locales/) and operations (install/, scripts/, .github/) are reviewed exclusions: no pull-request lane instruments them, so a patch status over them would report missing data as failure, and each area is instead gated by the path-selected targeted test groups in .github/workflows/pr-checks.yml (Deepwell workspace lib tests, WWS tests, the locale validator, Framerail lint and unit tests, and the policy, Standing tooling and verification groups). Revisit an exclusion only when a lane instruments that scope on pull requests. The status uses dedicated patch flags whose paths match this scope, so broader reporting flags cannot widen the gate. Verified no-op PRs upload no coverage report and pass through if_not_found; measured PRs still enforce the 80% rule.
+      # The patch target covers only the scopes a pull-request lane instruments. The Framerail root runtime (framerail/server.ts, framerail/article-response-fast-path.ts, framerail/startup-readiness.ts, framerail/packages/), WWS (wws/), locales (locales/) and operations (install/, scripts/, .github/) are reviewed exclusions: no pull-request lane instruments them, so a patch status over them would report missing data as failure, and each area is instead gated by the path-selected targeted test groups in .github/workflows/pr-checks.yml (WWS tests, the locale validator, Framerail lint and unit tests, and the policy, Standing tooling and verification groups). Deepwell core (deepwell/src/) is instrumented on pull requests by deepwell-core-unit-coverage (patch-deepwell-core). Revisit an exclusion only when a lane instruments that scope on pull requests. The status uses dedicated patch flags whose paths match this scope, so broader reporting flags cannot widen the gate. Verified no-op PRs upload no coverage report and pass through if_not_found; measured PRs still enforce the 80% rule.
       default:
         target: 80%
         informational: false
         if_not_found: success
         flags:
+          - patch-deepwell-core
           - patch-deepwell-render
           - patch-framerail
         flag_coverage_not_uploaded_behavior: pass
         paths:
+          - deepwell/src/
           - deepwell/deepwell-render/src/
           - framerail/src/
 
@@ -58,6 +60,10 @@ flags:
       - framerail/article-response-fast-path.ts
       - framerail/sveltekit-options.ts
       - framerail/packages/ftml-components/src/
+    carryforward: false
+  patch-deepwell-core:
+    paths:
+      - deepwell/src/
     carryforward: false
   patch-deepwell-render:
     paths:
