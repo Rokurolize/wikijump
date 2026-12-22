@@ -1,6 +1,6 @@
 ---
 name: issue-and-pr-workflow
-description: Use for GitHub issues or pull requests in Rokurolize/wikijump: fork routing, triage labels, external-PR triage, batched reads, wayfinding, or shell gh policy.
+description: "Use for GitHub issues or pull requests in Rokurolize/wikijump: fork routing, triage labels, external-PR triage, batched reads, wayfinding, or shell gh policy."
 ---
 
 # Issue and PR workflow

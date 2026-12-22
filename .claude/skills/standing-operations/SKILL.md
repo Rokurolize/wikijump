@@ -1,6 +1,6 @@
 ---
 name: standing-operations
-description: Use for candidate and standing runtime work: candidate tests, standing comparisons, rerendering saved pages, browser verification of Standing, promotion, runtime drift repair, or measuring standing.
+description: "Use for candidate and standing runtime work: candidate tests, standing comparisons, rerendering saved pages, browser verification of Standing, promotion, runtime drift repair, or measuring standing."
 ---
 
 # Standing operations

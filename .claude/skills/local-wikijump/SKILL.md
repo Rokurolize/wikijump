@@ -1,6 +1,6 @@
 ---
 name: local-wikijump
-description: Use for the local Wikijump Docker stack: compose startup and Caddy/HTTPS debugging, local endpoints and environment variables, Deepwell tokens or local auth helpers, or authoring and membership on local sites (scpaiueouiuiuiui versus scp-wiki/scp-jp mirrors).
+description: "Use for the local Wikijump Docker stack: compose startup and Caddy/HTTPS debugging, local endpoints and environment variables, Deepwell tokens or local auth helpers, or authoring and membership on local sites (scpaiueouiuiuiui versus scp-wiki/scp-jp mirrors)."
 ---
 
 # Local Wikijump

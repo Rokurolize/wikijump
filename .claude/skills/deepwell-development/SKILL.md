@@ -1,6 +1,6 @@
 ---
 name: deepwell-development
-description: Use when changing Deepwell code or its internal RPC API, crate boundaries, DB-backed page test budgets, or when bumping the pinned FTML revision or editing FTML boundary deviations.
+description: "Use when changing Deepwell code or its internal RPC API, crate boundaries, DB-backed page test budgets, or when bumping the pinned FTML revision or editing FTML boundary deviations."
 ---
 
 # Deepwell development

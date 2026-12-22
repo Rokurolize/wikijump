@@ -1,6 +1,6 @@
 ---
 name: theme-lab
-description: Use for SCP theme localization or porting in Theme Lab: fetching source material, creating a Theme Lab package, adapting a theme for SCP-JP, updating an existing port, comparing Theme Lab references and candidates, or testing site-theme migration.
+description: "Use for SCP theme localization or porting in Theme Lab: fetching source material, creating a Theme Lab package, adapting a theme for SCP-JP, updating an existing port, comparing Theme Lab references and candidates, or testing site-theme migration."
 ---
 
 # Theme Lab

@@ -1,6 +1,6 @@
 ---
 name: wikidot-compatibility
-description: Use for Wikidot compatibility work: offline regression, new evidence acquisition, live observations, DOM compatibility, imported IDs, compatibility checks and verification tools, browser comparison, domain documentation placement, and long-running validation or rerenders.
+description: "Use for Wikidot compatibility work: offline regression, new evidence acquisition, live observations, DOM compatibility, imported IDs, compatibility checks and verification tools, browser comparison, domain documentation placement, and long-running validation or rerenders."
 ---
 
 # Wikidot compatibility

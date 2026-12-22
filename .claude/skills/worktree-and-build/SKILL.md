@@ -1,6 +1,6 @@
 ---
 name: worktree-and-build
-description: Use when setting up an isolated worktree, sharing sccache or pnpm caches, hydrating Framerail offline, cleaning merged worktrees, or before candidate builds or cleaning Cargo build targets.
+description: "Use when setting up an isolated worktree, sharing sccache or pnpm caches, hydrating Framerail offline, cleaning merged worktrees, or before candidate builds or cleaning Cargo build targets."
 ---
 
 # Worktree and build storage

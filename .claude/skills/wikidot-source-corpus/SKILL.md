@@ -1,6 +1,6 @@
 ---
 name: wikidot-source-corpus
-description: Use before fetching Wikidot page source manually or when using the shared source corpus, Wikijump export ingest, corpus query tools, Wikidot acquisition helpers, or the local wikidot.py fork.
+description: "Use before fetching Wikidot page source manually or when using the shared source corpus, Wikijump export ingest, corpus query tools, Wikidot acquisition helpers, or the local wikidot.py fork."
 ---
 
 # Wikidot source corpus and acquisition
