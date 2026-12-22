@@ -21,10 +21,14 @@
 use crate::services::render::component_system::{
     parse_component_definition, render_component_definition,
 };
+use crate::services::render::literal_regions::LiteralRegionIndex;
+use crate::services::render::page_context::{
+    PageContextSnapshot, protected_module_body_ranges,
+};
+use regex::Regex;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-
-const CONTENT_PLACEHOLDER: &str = "%%content%%";
+use std::sync::LazyLock;
 
 /// Composition strategy for a category `_template` page (#3205 / WJ-849).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +46,7 @@ pub(super) fn exact_template_slug<'a>(
     page: &str,
     template_page: &'a str,
 ) -> Option<Cow<'a, str>> {
-    if page == template_page {
+    if page == template_page || page.starts_with('_') {
         return None;
     }
 
@@ -68,23 +72,112 @@ pub fn detect_template_mode(template: &str) -> TemplateCompositionMode {
     }
 }
 
+pub(crate) const TEMPLATE_PLACEHOLDER_REGEX: &str = r"(?i)%%(?:(?P<chain>(?:parent|root|context\[[0-9]+\])::|\^+))?(?P<var>[a-z0-9_][a-z0-9_]*)(?:\{(?P<arg>[^}\r\n]*)\})?(?:\|(?P<format>[^\r\n]*?))?%%";
+
+static TEMPLATE_PLACEHOLDER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(TEMPLATE_PLACEHOLDER_REGEX).expect("template placeholder regex is valid")
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SplitTemplateSource<'a> {
+    pub template: &'a str,
+    pub default_content: Option<&'a str>,
+}
+
+fn is_template_separator_line(line: &str) -> bool {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    line.len() >= 4 && line.bytes().all(|byte| byte == b'=')
+}
+
+pub(crate) fn split_template_source(template: &str) -> SplitTemplateSource<'_> {
+    let mut line_start = 0usize;
+    for line in template.split_inclusive('\n') {
+        let line_end = line_start + line.len();
+        if is_template_separator_line(line) {
+            return SplitTemplateSource {
+                template: &template[..line_start],
+                default_content: Some(&template[line_end..]),
+            };
+        }
+        line_start = line_end;
+    }
+    SplitTemplateSource {
+        template,
+        default_content: None,
+    }
+}
+
+pub(crate) fn template_default_content(template: &str) -> Option<&str> {
+    split_template_source(template).default_content
+}
+
+fn trim_section_newlines(section: &str) -> &str {
+    section.trim_matches(|character| matches!(character, '\n' | '\r'))
+}
+
+pub(crate) fn template_content_sections(content: &str) -> Vec<&str> {
+    let mut sections = Vec::new();
+    let mut section_start = 0usize;
+    let mut line_start = 0usize;
+    for line in content.split_inclusive('\n') {
+        let line_end = line_start + line.len();
+        if is_template_separator_line(line) {
+            sections.push(trim_section_newlines(&content[section_start..line_start]));
+            section_start = line_end;
+        }
+        line_start = line_end;
+    }
+    sections.push(trim_section_newlines(&content[section_start..]));
+    sections
+}
+
+fn resolve_content_section(sections: &[&str], argument: Option<&str>) -> Option<String> {
+    let argument = argument?;
+    let Ok(section) = argument.trim().parse::<usize>() else {
+        return Some(String::new());
+    };
+    if section == 0 {
+        return Some(String::new());
+    }
+    Some(
+        sections
+            .get(section - 1)
+            .copied()
+            .unwrap_or_default()
+            .to_owned(),
+    )
+}
+
 pub(crate) fn compose_template(template: &str, content: &str) -> String {
     compose_template_with_params("_template", template, content, &BTreeMap::new())
 }
 
 /// Composes a `_template` page around `content`. Component-style templates are
 /// evaluated through the typed component system with `content` bound as the
-/// page body slot; classic templates fall back to single `%%content%%`
-/// placeholder substitution.
+/// page body slot; classic templates substitute every `%%content%%` and
+/// `%%content{n}%%` token with the page body or its numbered sections.
 pub fn compose_template_with_params(
     template_name: &str,
     template: &str,
     content: &str,
     params: &BTreeMap<String, String>,
 ) -> String {
-    match detect_template_mode(template) {
+    compose_template_with_snapshot(template_name, template, content, params, None)
+}
+
+pub(crate) fn compose_template_with_snapshot(
+    template_name: &str,
+    template: &str,
+    content: &str,
+    params: &BTreeMap<String, String>,
+    snapshot: Option<&PageContextSnapshot>,
+) -> String {
+    let split = split_template_source(template);
+    let template_part = split.template;
+    match detect_template_mode(template_part) {
         TemplateCompositionMode::ComponentWrapper => {
-            let def = parse_component_definition(template_name, template);
+            let def = parse_component_definition(template_name, template_part);
             let mut slots = BTreeMap::new();
             if !content.is_empty() {
                 slots.insert("default".to_owned(), content.to_owned());
@@ -94,21 +187,74 @@ pub fn compose_template_with_params(
             render_component_definition(&def, params, &slots)
         }
         TemplateCompositionMode::LegacyPlaceholder => {
-            template.replacen(CONTENT_PLACEHOLDER, content, 1)
+            compose_legacy_template(template_part, content, snapshot)
         }
     }
+}
+
+fn compose_legacy_template(
+    template: &str,
+    content: &str,
+    snapshot: Option<&PageContextSnapshot>,
+) -> String {
+    if !template.contains("%%") {
+        return template.to_owned();
+    }
+    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(template);
+    let module_ranges = protected_module_body_ranges(template, &literal_regions);
+    let sections = template_content_sections(content);
+    let mut output = String::with_capacity(template.len() + content.len());
+    let mut cursor = 0usize;
+    for captures in TEMPLATE_PLACEHOLDER_RE.captures_iter(template) {
+        let Some(full) = captures.get(0) else {
+            continue;
+        };
+        if literal_regions.contains(full.start())
+            || module_ranges
+                .iter()
+                .any(|range| full.start() >= range.start && full.start() < range.end)
+        {
+            continue;
+        }
+        let var_name = captures.name("var").map_or("", |matched| matched.as_str());
+        let chain = captures.name("chain").map(|matched| matched.as_str());
+        let argument = captures.name("arg").map(|matched| matched.as_str());
+        let format = captures.name("format").map(|matched| matched.as_str());
+        let replacement = if var_name.eq_ignore_ascii_case("content") {
+            if argument.is_none() {
+                Some(content.to_owned())
+            } else {
+                resolve_content_section(&sections, argument)
+            }
+        } else if chain.is_some() {
+            None
+        } else {
+            snapshot.and_then(|snapshot| {
+                snapshot.resolve_variable_with(var_name, argument, format)
+            })
+        };
+        let Some(replacement) = replacement else {
+            continue;
+        };
+        output.push_str(&template[cursor..full.start()]);
+        output.push_str(&replacement);
+        cursor = full.end();
+    }
+    output.push_str(&template[cursor..]);
+    output
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         TemplateCompositionMode, compose_template, compose_template_with_params,
-        detect_template_mode, exact_template_slug,
+        detect_template_mode, exact_template_slug, template_content_sections,
+        template_default_content,
     };
     use std::collections::BTreeMap;
 
     #[test]
-    fn selects_only_the_exact_category_template() {
+    fn selects_only_the_exact_category_template_and_excludes_hidden_pages() {
         assert_eq!(
             exact_template_slug(None, "article", "_template").as_deref(),
             Some("_template"),
@@ -122,10 +268,19 @@ mod tests {
             exact_template_slug(Some("scp"), "_template", "_template"),
             None,
         );
+        assert_eq!(exact_template_slug(None, "_header", "_template"), None);
+        assert_eq!(
+            exact_template_slug(Some("scp"), "_start", "_template"),
+            None,
+        );
+        assert_eq!(
+            exact_template_slug(Some("scp"), "page_under_score", "_template").as_deref(),
+            Some("scp:_template"),
+        );
     }
 
     #[test]
-    fn composes_the_observed_single_placeholder_without_inference() {
+    fn composes_all_plain_and_numbered_content_placeholders() {
         assert_eq!(
             compose_template("BEFORE\n%%content%%\nAFTER", "BODY"),
             "BEFORE\nBODY\nAFTER",
@@ -133,7 +288,71 @@ mod tests {
         assert_eq!(compose_template("NO PLACEHOLDER", "BODY"), "NO PLACEHOLDER");
         assert_eq!(
             compose_template("%%content%%|%%content%%", "BODY"),
-            "BODY|%%content%%",
+            "BODY|BODY",
+        );
+        assert_eq!(
+            compose_template(
+                "ONE=[%%content{1}%%] TWO=[%%content{2}%%] THREE=[%%content{3}%%]",
+                "AAA\n====\nBBB",
+            ),
+            "ONE=[AAA] TWO=[BBB] THREE=[]",
+        );
+        assert_eq!(
+            compose_template(
+                "ONE=[%%content{1}%%] ONE_AGAIN=[%%content{1}%%] RAW=[%%content%%]",
+                "AAA\n=====\nBBB",
+            ),
+            "ONE=[AAA] ONE_AGAIN=[AAA] RAW=[AAA\n=====\nBBB]",
+        );
+        assert_eq!(
+            compose_template(
+                "WHOLE=[%%content{1}%%] EMPTY=[%%content{2}%%]",
+                "ONLY_LINE",
+            ),
+            "WHOLE=[ONLY_LINE] EMPTY=[]",
+        );
+        assert_eq!(
+            compose_template("%%content{0}%%|%%content{99}%%", "AAA\n====\nBBB"),
+            "|",
+        );
+    }
+
+    #[test]
+    fn escaped_and_named_separator_lines_do_not_split_content() {
+        let source = "AAA\n@@====@@\n==== \n ====\n==== named\nBBB\n====\nCCC";
+        assert_eq!(
+            template_content_sections(source),
+            vec!["AAA\n@@====@@\n==== \n ====\n==== named\nBBB", "CCC",],
+        );
+        assert_eq!(
+            compose_template(
+                "PLAIN=[%%content%%] ONE=[%%content{1}%%] TWO=[%%content{2}%%]",
+                source,
+            ),
+            "PLAIN=[AAA\n@@====@@\n==== \n ====\n==== named\nBBB\n====\nCCC] ONE=[AAA\n@@====@@\n==== \n ====\n==== named\nBBB] TWO=[CCC]",
+        );
+    }
+
+    #[test]
+    fn splits_default_content_from_template_source() {
+        assert_eq!(template_default_content("BEFORE\n%%content%%\nAFTER"), None);
+        assert_eq!(
+            template_default_content(
+                "BEFORE\n%%content%%\nAFTER\n====\nDEFAULT\n====\nMORE"
+            ),
+            Some("DEFAULT\n====\nMORE"),
+        );
+        assert_eq!(
+            template_default_content("BEFORE\n==== \nNOT_DEFAULT\n====\nDEFAULT"),
+            Some("DEFAULT"),
+        );
+        assert_eq!(
+            template_default_content("BEFORE\n@@====@@\nNOT_DEFAULT\n=====\nDEFAULT"),
+            Some("DEFAULT"),
+        );
+        assert_eq!(
+            compose_template("BEFORE\n%%content%%\nAFTER\n====\nDEFAULT", "BODY"),
+            "BEFORE\nBODY\nAFTER\n",
         );
     }
 

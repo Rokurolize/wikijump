@@ -19,7 +19,10 @@
  */
 
 use super::structs::{BlueprintPageType, GetBlueprintPageOutput};
-use super::template::{compose_template, exact_template_slug};
+use super::template::{
+    compose_template_with_snapshot, exact_template_slug, template_content_sections,
+    template_default_content,
+};
 use crate::error::prelude::{Error, ErrorType, Result, ResultExt};
 use crate::models::site::Model as SiteModel;
 use crate::services::ServiceContext;
@@ -39,12 +42,21 @@ use fluent::{FluentArgs, FluentValue};
 use ftml::prelude::{Layout, PageInfo, WikitextMode, WikitextSettings};
 use ref_map::OptionRefMap;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use unic_langid::LanguageIdentifier;
 
 #[derive(Debug)]
 pub struct BlueprintPageService;
 
 impl BlueprintPageService {
+    pub(crate) fn template_default_content(template: &str) -> Option<&str> {
+        template_default_content(template)
+    }
+
+    pub(crate) fn template_content_sections(content: &str) -> Vec<&str> {
+        template_content_sections(content)
+    }
+
     pub async fn get(
         ctx: &ServiceContext<'_>,
         site: &SiteModel,
@@ -152,19 +164,29 @@ impl BlueprintPageService {
     pub(crate) async fn apply_page_template(
         ctx: &ServiceContext<'_>,
         site_id: i64,
+        page_id: i64,
+        page_info: &PageInfo<'_>,
         category: Option<&str>,
         page: &str,
         wikitext: String,
     ) -> Result<String> {
         let template = Self::get_page_template(ctx, site_id, category, page).await?;
-        Self::apply_loaded_page_template(ctx, site_id, template, wikitext).await
+        Self::apply_loaded_page_template(
+            ctx, site_id, page_id, page_info, template, wikitext, None, false,
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn apply_loaded_page_template(
         ctx: &ServiceContext<'_>,
         site_id: i64,
+        page_id: i64,
+        page_info: &PageInfo<'_>,
         template: Option<String>,
         wikitext: String,
+        revision_author: Option<i64>,
+        new_revision: bool,
     ) -> Result<String> {
         let Some(template) = template else {
             return Ok(wikitext);
@@ -194,7 +216,24 @@ impl BlueprintPageService {
             ));
         }
 
-        Ok(compose_template(&template, &wikitext))
+        let snapshot = crate::services::render::load_page_template_snapshot(
+            ctx,
+            site_id,
+            page_id,
+            page_info,
+            &wikitext,
+            ctx.request().user_id,
+            revision_author,
+            new_revision,
+        )
+        .await?;
+        Ok(compose_template_with_snapshot(
+            "_template",
+            &template,
+            &wikitext,
+            &BTreeMap::new(),
+            Some(&snapshot),
+        ))
     }
 
     pub(crate) async fn get_page_template(

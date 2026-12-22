@@ -509,8 +509,27 @@ impl RenderService {
                     },
                 );
             }
-            if wikitext_has_page_contexts_or_variables(&wikitext) {
-                let root_snapshot = PageContextSnapshot::from_page_info(page_info);
+            if !page_info.page.as_ref().starts_with('_')
+                && wikitext_has_page_contexts_or_variables(&wikitext)
+            {
+                let root_snapshot = if let (Some(site_id), Some(page_id)) =
+                    (current_site_id, current_page_id)
+                {
+                    crate::services::render::load_page_template_snapshot(
+                        ctx,
+                        site_id,
+                        page_id,
+                        page_info,
+                        &wikitext,
+                        viewer_user_id,
+                        None,
+                        false,
+                    )
+                    .await
+                    .or_raise(make_error)?
+                } else {
+                    PageContextSnapshot::from_page_info(page_info)
+                };
                 let explicit_pages =
                     super::super::page_context::collect_explicit_context_pages(&wikitext);
                 let mut context_snapshots = BTreeMap::new();
@@ -560,8 +579,32 @@ impl RenderService {
                                     parent_fullname: None,
                                     parent_title: None,
                                     created_by: None,
+                                    created_at: None,
+                                    created_by_unix: None,
+                                    created_by_id: None,
+                                    created_by_wikidot_profile: false,
+                                    updated_by: None,
+                                    updated_at: None,
+                                    updated_by_unix: None,
+                                    updated_by_id: None,
+                                    updated_by_wikidot_profile: false,
+                                    commented_by: None,
+                                    commented_at: None,
+                                    commented_by_unix: None,
+                                    commented_by_id: None,
+                                    commented_by_wikidot_profile: false,
                                     comments: None,
+                                    children: None,
+                                    size: None,
+                                    rating_votes: None,
+                                    rating_percent: None,
+                                    rating_type: None,
                                     revisions: None,
+                                    site_title: None,
+                                    site_domain: None,
+                                    summary: None,
+                                    first_paragraph: None,
+                                    missing_page_name: None,
                                 },
                             );
                         }
