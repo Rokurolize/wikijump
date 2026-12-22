@@ -733,6 +733,10 @@ impl RenderService {
         site_id: i64,
         category_id: Option<i64>,
     ) -> Result<RenderOutput> {
+        let wikitext = super::page_context::substitute_missing_page_name(
+            &wikitext,
+            page_info.page.as_ref(),
+        );
         let wikitext_len = wikitext.len();
         let render_cost_budget = RenderCostBudget::new_default();
         let make_error = || {

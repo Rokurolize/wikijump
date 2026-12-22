@@ -349,6 +349,7 @@ impl PageRevisionDraft {
         id: PageId,
         layout: Layout,
         score: ScoreValue,
+        user_id: i64,
     ) -> Result<()> {
         let output = PageRevisionService::render_and_update_links(
             ctx,
@@ -361,6 +362,8 @@ impl PageRevisionDraft {
                 alt_title: self.alt_title.as_deref(),
                 score,
                 tags: &self.tags,
+                revision_author: Some(user_id),
+                new_revision: true,
             },
             false,
             true,
@@ -659,7 +662,7 @@ impl PageRevisionService {
         let previous_override_description = draft.override_description.clone();
 
         if tasks.render_and_update_links {
-            draft.render(ctx, id, layout, score).await?;
+            draft.render(ctx, id, layout, score, user_id).await?;
         }
         if draft.override_title != previous_override_title
             || draft.override_description != previous_override_description
@@ -814,6 +817,8 @@ impl PageRevisionService {
             alt_title: alt_title.ref_map(|s| s.as_str()),
             score,
             tags: &tags,
+            revision_author: Some(user_id),
+            new_revision: true,
         };
 
         let RenderPageOutput {
@@ -1099,6 +1104,8 @@ impl PageRevisionService {
             alt_title: alt_title.ref_map(|s| s.as_str()),
             score,
             tags: &tags,
+            revision_author: Some(user_id),
+            new_revision: true,
         };
 
         let wikitext = TextService::get(ctx, &wikitext_hash)
@@ -1248,6 +1255,8 @@ impl PageRevisionService {
             alt_title,
             score,
             tags,
+            revision_author,
+            new_revision,
         }: RenderPageInfo<'_>,
         allow_corpus_dense_includes: bool,
         use_inflight_self_include: bool,
@@ -1309,18 +1318,6 @@ impl PageRevisionService {
                 .unwrap_or_default(),
             None => Vec::new(),
         };
-        let inflight_include_wikitext =
-            use_inflight_self_include.then(|| wikitext.clone());
-        let wikitext = BlueprintPageService::apply_loaded_page_template(
-            ctx, site_id, template, wikitext,
-        )
-        .await
-        .or_raise(make_error)?;
-        let preview_extraction = extract_preview_module_metadata(&wikitext);
-        let overrides_extraction =
-            extract_metadata_override_modules(&preview_extraction.wikitext);
-        let title_block_extraction = extract_title_block(&overrides_extraction.wikitext);
-        let wikitext = title_block_extraction.wikitext;
         let page_info = PageInfo {
             page: cow!(page_slug),
             category: cow_opt!(category_slug),
@@ -1331,6 +1328,25 @@ impl PageRevisionService {
             tags: tags.iter().map(|s| cow!(s)).collect(),
             language: cow!(locale_for_ftml(&site.locale)),
         };
+        let inflight_include_wikitext =
+            use_inflight_self_include.then(|| wikitext.clone());
+        let wikitext = BlueprintPageService::apply_loaded_page_template(
+            ctx,
+            site_id,
+            page_id,
+            &page_info,
+            template,
+            wikitext,
+            revision_author,
+            new_revision,
+        )
+        .await
+        .or_raise(make_error)?;
+        let preview_extraction = extract_preview_module_metadata(&wikitext);
+        let overrides_extraction =
+            extract_metadata_override_modules(&preview_extraction.wikitext);
+        let title_block_extraction = extract_title_block(&overrides_extraction.wikitext);
+        let wikitext = title_block_extraction.wikitext;
 
         let mut output = if let Some(trace) = trace {
             debug_assert!(allow_corpus_dense_includes);
@@ -1610,6 +1626,8 @@ impl PageRevisionService {
             alt_title: revision.alt_title.ref_map(|s| s.as_str()),
             score,
             tags: &revision.tags,
+            revision_author: None,
+            new_revision: false,
         };
 
         let output = match Self::render_and_update_links(
@@ -2992,6 +3010,8 @@ struct RenderPageInfo<'a> {
     alt_title: Option<&'a str>,
     score: ScoreValue,
     tags: &'a [String],
+    revision_author: Option<i64>,
+    new_revision: bool,
 }
 
 #[inline]

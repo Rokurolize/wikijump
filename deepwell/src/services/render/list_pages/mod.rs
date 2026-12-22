@@ -115,6 +115,9 @@ pub(super) use self::pagination::{
 };
 #[cfg(test)]
 pub(super) use self::parents::ListPagesParentDisplay;
+pub(super) use self::parents::{
+    load_list_pages_child_counts, load_list_pages_parent_displays,
+};
 #[cfg(test)]
 pub(super) use self::presentation::{
     format_list_pages_created_at, list_pages_tag_link_href, render_list_pages_tags,

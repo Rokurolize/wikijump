@@ -55,7 +55,7 @@ static CONTEXT_PAGE_ARG_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 
 static PAGE_VAR_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)%%(?:(?P<chain>(?:parent|root|context\[[0-9]+\])::|\^+))?(?P<var>[a-z_][a-z0-9_]*)%%",
+        r"(?i)%%(?:(?P<chain>(?:parent|root|context\[[0-9]+\])::|\^+))?(?P<var>[a-z0-9_][a-z0-9_]*)(?:\{(?P<arg>[^}\r\n]*)\})?(?:\|(?P<format>[^\r\n]*?))?%%",
     )
     .expect("page variable regex is valid")
 });
@@ -76,8 +76,32 @@ pub struct PageContextSnapshot {
     pub parent_fullname: Option<String>,
     pub parent_title: Option<String>,
     pub created_by: Option<String>,
+    pub created_at: Option<time::OffsetDateTime>,
+    pub created_by_unix: Option<String>,
+    pub created_by_id: Option<i64>,
+    pub created_by_wikidot_profile: bool,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<time::OffsetDateTime>,
+    pub updated_by_unix: Option<String>,
+    pub updated_by_id: Option<i64>,
+    pub updated_by_wikidot_profile: bool,
+    pub commented_by: Option<String>,
+    pub commented_at: Option<time::OffsetDateTime>,
+    pub commented_by_unix: Option<String>,
+    pub commented_by_id: Option<i64>,
+    pub commented_by_wikidot_profile: bool,
     pub comments: Option<i64>,
+    pub children: Option<u64>,
+    pub size: Option<usize>,
+    pub rating_votes: Option<i64>,
+    pub rating_percent: Option<String>,
+    pub rating_type: Option<String>,
     pub revisions: Option<i64>,
+    pub site_title: Option<String>,
+    pub site_domain: Option<String>,
+    pub summary: Option<String>,
+    pub first_paragraph: Option<String>,
+    pub missing_page_name: Option<String>,
 }
 
 impl PageContextSnapshot {
@@ -113,8 +137,32 @@ impl PageContextSnapshot {
             parent_fullname: None,
             parent_title: None,
             created_by: None,
+            created_at: None,
+            created_by_unix: None,
+            created_by_id: None,
+            created_by_wikidot_profile: false,
+            updated_by: None,
+            updated_at: None,
+            updated_by_unix: None,
+            updated_by_id: None,
+            updated_by_wikidot_profile: false,
+            commented_by: None,
+            commented_at: None,
+            commented_by_unix: None,
+            commented_by_id: None,
+            commented_by_wikidot_profile: false,
             comments: None,
+            children: None,
+            size: None,
+            rating_votes: None,
+            rating_percent: None,
+            rating_type: None,
             revisions: None,
+            site_title: None,
+            site_domain: None,
+            summary: None,
+            first_paragraph: None,
+            missing_page_name: None,
         }
     }
 
@@ -122,6 +170,15 @@ impl PageContextSnapshot {
     /// Returns `None` for unknown variable names so non-page `%%...%%` tokens
     /// are preserved untouched.
     pub fn resolve_variable(&self, var_name: &str) -> Option<String> {
+        self.resolve_variable_with(var_name, None, None)
+    }
+
+    pub fn resolve_variable_with(
+        &self,
+        var_name: &str,
+        argument: Option<&str>,
+        format: Option<&str>,
+    ) -> Option<String> {
         match var_name.to_ascii_lowercase().as_str() {
             "fullname" => Some(self.fullname.clone()),
             "name" => Some(self.name.clone()),
@@ -130,18 +187,277 @@ impl PageContextSnapshot {
             "title_linked" => Some(format!("[/{} {}]", self.fullname, self.title)),
             "alt_title" => Some(self.alt_title.clone().unwrap_or_default()),
             "site" => Some(self.site.clone()),
-            "link" => Some(format!("/{}", self.fullname)),
-            "tags" => Some(self.tags.join(" ")),
+            "link" => {
+                let domain = self
+                    .site_domain
+                    .clone()
+                    .filter(|domain| !domain.is_empty())
+                    .or_else(|| {
+                        (!self.site.is_empty())
+                            .then(|| format!("{}.wikidot.com", self.site))
+                    });
+                let url = domain.map_or_else(
+                    || format!("/{}", self.fullname),
+                    |domain| format!("https://{domain}/{}", self.fullname),
+                );
+                Some(format!("[{url} {url}]"))
+            }
+            "tags" => Some(sorted_tags(&self.tags, false).join(" ")),
+            "_tags" => Some(sorted_tags(&self.tags, true).join(" ")),
+            "tags_linked" | "tagslinked" => {
+                Some(render_tag_links(&sorted_tags(&self.tags, false), format))
+            }
+            "_tags_linked" => {
+                Some(render_tag_links(&sorted_tags(&self.tags, true), format))
+            }
             "rating" => Some(self.rating.clone()),
+            "rating_votes" | "ratingvotes" => {
+                Some(self.rating_votes.unwrap_or(0).to_string())
+            }
+            "rating_percent" => {
+                if self.rating_type.as_deref() == Some("stars") {
+                    Some(self.rating_percent.clone().unwrap_or_default())
+                } else {
+                    None
+                }
+            }
             "language" => Some(self.language.clone()),
             "parent_fullname" => Some(self.parent_fullname.clone().unwrap_or_default()),
             "parent_title" => Some(self.parent_title.clone().unwrap_or_default()),
-            "created_by" => Some(self.created_by.clone().unwrap_or_default()),
+            "parent_name" => Some(
+                self.parent_fullname
+                    .as_deref()
+                    .map(|fullname| {
+                        fullname
+                            .split_once(':')
+                            .map_or(fullname, |(_, name)| name)
+                            .to_owned()
+                    })
+                    .unwrap_or_default(),
+            ),
+            "parent_category" => Some(
+                self.parent_fullname
+                    .as_deref()
+                    .and_then(|fullname| fullname.split_once(':'))
+                    .map(|(category, _)| category.to_owned())
+                    .unwrap_or_default(),
+            ),
+            "parent_title_linked" => Some(
+                match (
+                    self.parent_fullname.as_deref(),
+                    self.parent_title.as_deref(),
+                ) {
+                    (Some(fullname), Some(title)) => {
+                        format!("[/{fullname} {title}]")
+                    }
+                    (Some(fullname), None) => format!("[/{fullname} {fullname}]"),
+                    (None, _) => String::new(),
+                },
+            ),
+            "created_at" => Some(format_template_date(self.created_at, format)),
+            "updated_at" => Some(format_template_date(self.updated_at, format)),
+            "commented_at" => Some(format_template_date(self.commented_at, format)),
+            "created_by" | "createdby" => {
+                Some(self.created_by.clone().unwrap_or_default())
+            }
+            "created_by_unix" => Some(self.created_by_unix.clone().unwrap_or_default()),
+            "created_by_id" => Some(
+                self.created_by_id
+                    .map(|id| id.to_string())
+                    .unwrap_or_default(),
+            ),
+            "created_by_linked" | "createdbylinked" | "author" => {
+                Some(format_linked_user(
+                    self.created_by.as_deref(),
+                    self.created_by_unix.as_deref(),
+                    self.created_by_id,
+                    self.created_by_wikidot_profile,
+                ))
+            }
+            "updated_by" | "updatedby" => {
+                Some(self.updated_by.clone().unwrap_or_default())
+            }
+            "updated_by_unix" => Some(self.updated_by_unix.clone().unwrap_or_default()),
+            "updated_by_id" => Some(
+                self.updated_by_id
+                    .map(|id| id.to_string())
+                    .unwrap_or_default(),
+            ),
+            "updated_by_linked" | "updatedbylinked" | "author_edited" | "user_edited" => {
+                Some(format_linked_user(
+                    self.updated_by.as_deref(),
+                    self.updated_by_unix.as_deref(),
+                    self.updated_by_id,
+                    self.updated_by_wikidot_profile,
+                ))
+            }
+            "commented_by" | "commentedby" => {
+                Some(self.commented_by.clone().unwrap_or_default())
+            }
+            "commented_by_unix" => {
+                Some(self.commented_by_unix.clone().unwrap_or_default())
+            }
+            "commented_by_id" => Some(
+                self.commented_by_id
+                    .map(|id| id.to_string())
+                    .unwrap_or_default(),
+            ),
+            "commented_by_linked" | "commentedbylinked" => Some(format_linked_user(
+                self.commented_by.as_deref(),
+                self.commented_by_unix.as_deref(),
+                self.commented_by_id,
+                self.commented_by_wikidot_profile,
+            )),
+            "children" => Some(self.children.unwrap_or(0).to_string()),
             "comments" => Some(self.comments.unwrap_or(0).to_string()),
+            "size" => Some(self.size.unwrap_or(0).to_string()),
             "revisions" => Some(self.revisions.unwrap_or(0).to_string()),
+            "site_title" => {
+                Some(self.site_title.clone().unwrap_or_else(|| self.site.clone()))
+            }
+            "site_name" => Some(self.site.clone()),
+            "site_domain" => Some(
+                self.site_domain
+                    .clone()
+                    .filter(|domain| !domain.is_empty())
+                    .unwrap_or_else(|| format!("{}.wikidot.com", self.site)),
+            ),
+            "summary" | "short" => self.summary.clone(),
+            "first_paragraph" => self.first_paragraph.clone(),
+            "404_page_name" => self.missing_page_name.clone(),
+            "form_data" => resolve_form_variable(argument, self.form_field(argument, 0)),
+            "form_raw" => resolve_form_variable(argument, self.form_field(argument, 1)),
+            "form_label" => resolve_form_variable(argument, self.form_field(argument, 2)),
+            "form_hint" => resolve_form_variable(argument, self.form_field(argument, 3)),
             _ => None,
         }
     }
+
+    fn form_field(&self, _argument: Option<&str>, _kind: usize) -> Option<String> {
+        None
+    }
+}
+
+fn resolve_form_variable(
+    _argument: Option<&str>,
+    value: Option<String>,
+) -> Option<String> {
+    value
+}
+
+fn sorted_tags(tags: &[String], hidden: bool) -> Vec<String> {
+    let mut tags = tags
+        .iter()
+        .map(|tag| tag.trim())
+        .filter(|tag| !tag.is_empty() && (tag.starts_with('_') == hidden))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    tags.sort();
+    tags
+}
+
+fn render_tag_links(tags: &[String], prefix: Option<&str>) -> String {
+    let prefix = prefix
+        .map(str::trim)
+        .filter(|prefix| !prefix.is_empty())
+        .unwrap_or("/system:page-tags/tag/");
+    let prefix = if prefix.starts_with("http://")
+        || prefix.starts_with("https://")
+        || prefix.starts_with('/')
+    {
+        prefix.to_owned()
+    } else {
+        format!("/{prefix}")
+    };
+    tags.iter()
+        .map(|tag| format!("[{prefix}{tag} {tag}]"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn format_template_date(
+    date: Option<time::OffsetDateTime>,
+    format: Option<&str>,
+) -> String {
+    let Some(date) = date else {
+        return String::new();
+    };
+    let format = format.unwrap_or("%e %b %Y, %H:%M|agohover");
+    let escaped = format.replace('"', "&quot;");
+    format!("[[date {} format=\"{}\"]]", date.unix_timestamp(), escaped,)
+}
+
+fn format_linked_user(
+    name: Option<&str>,
+    slug: Option<&str>,
+    _user_id: Option<i64>,
+    wikidot_profile: bool,
+) -> String {
+    let Some(name) = name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .or_else(|| slug.map(str::trim).filter(|slug| !slug.is_empty()))
+    else {
+        return String::new();
+    };
+    let slug = slug
+        .map(str::trim)
+        .filter(|slug| !slug.is_empty())
+        .unwrap_or(name);
+    let profile_url = if wikidot_profile {
+        format!("https://www.wikidot.com/user:info/{slug}")
+    } else {
+        format!("/user:info/{slug}")
+    };
+    format!("[[span class=\"printuser avatarhover\"]][{profile_url} {name}][[/span]]")
+}
+
+pub(crate) fn substitute_missing_page_name(wikitext: &str, page_slug: &str) -> String {
+    if !wikitext.to_ascii_lowercase().contains("%%404_page_name%%") {
+        return wikitext.to_owned();
+    }
+    let page_name = page_slug
+        .split(|character: char| {
+            matches!(character, '-' | '_') || character.is_whitespace()
+        })
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut characters = word.chars();
+            match characters.next() {
+                Some(first) => {
+                    format!("{}{}", first.to_uppercase(), characters.as_str())
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let literal_regions = LiteralRegionIndex::new_wikidot_syntax(wikitext);
+    let module_ranges = protected_module_ranges(wikitext, &literal_regions);
+    let mut output = String::with_capacity(wikitext.len());
+    let mut cursor = 0usize;
+    for captures in PAGE_VAR_REGEX.captures_iter(wikitext) {
+        let Some(full) = captures.get(0) else {
+            continue;
+        };
+        if literal_regions.contains(full.start())
+            || module_ranges
+                .iter()
+                .any(|range| full.start() >= range.start && full.start() < range.end)
+        {
+            continue;
+        }
+        let chain = captures.name("chain").map(|matched| matched.as_str());
+        let var_name = captures.name("var").map_or("", |matched| matched.as_str());
+        if chain.is_some() || !var_name.eq_ignore_ascii_case("404_page_name") {
+            continue;
+        }
+        output.push_str(&wikitext[cursor..full.start()]);
+        output.push_str(&page_name);
+        cursor = full.end();
+    }
+    output.push_str(&wikitext[cursor..]);
+    output
 }
 
 /// Collects all explicit target page slugs referenced in `[[context page="..."]]`
@@ -315,10 +631,13 @@ fn expand_vars_in_segment(segment: &str, stack: &[PageContextSnapshot]) -> Strin
         }
         let chain = captures.name("chain").map(|m| m.as_str());
         let var = captures.name("var").map_or("", |m| m.as_str());
+        let argument = captures.name("arg").map(|m| m.as_str());
+        let format = captures.name("format").map(|m| m.as_str());
         let Some(target_frame) = select_context_frame(stack, chain) else {
             continue;
         };
-        let Some(value) = target_frame.resolve_variable(var) else {
+        let Some(value) = target_frame.resolve_variable_with(var, argument, format)
+        else {
             continue;
         };
         output.push_str(&segment[cursor..full.start()]);
@@ -336,9 +655,24 @@ fn is_at_line_start(source: &str, pos: usize) -> bool {
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
 }
 
-fn protected_module_ranges(
+pub(crate) fn protected_module_ranges(
     source: &str,
     literal_regions: &LiteralRegionIndex,
+) -> Vec<Range<usize>> {
+    collect_protected_module_ranges(source, literal_regions, false)
+}
+
+pub(crate) fn protected_module_body_ranges(
+    source: &str,
+    literal_regions: &LiteralRegionIndex,
+) -> Vec<Range<usize>> {
+    collect_protected_module_ranges(source, literal_regions, true)
+}
+
+fn collect_protected_module_ranges(
+    source: &str,
+    literal_regions: &LiteralRegionIndex,
+    body_only: bool,
 ) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut stack: Vec<(usize, usize, bool)> = Vec::new();
@@ -372,15 +706,21 @@ fn protected_module_ranges(
                     false
                 }
             });
-            if closes_top && let Some((start, _, _)) = stack.pop() {
-                ranges.push(start..close.end());
+            if closes_top && let Some((start, open_end, _)) = stack.pop() {
+                if body_only {
+                    ranges.push(open_end..close.start());
+                } else {
+                    ranges.push(start..close.end());
+                }
             }
         }
     }
 
     if let Some(unclosed_list_pages_start) = stack
         .into_iter()
-        .filter_map(|(start, _, is_list_pages)| is_list_pages.then_some(start))
+        .filter_map(|(start, open_end, is_list_pages)| {
+            is_list_pages.then_some(if body_only { open_end } else { start })
+        })
         .min()
     {
         ranges.push(unclosed_list_pages_start..source.len());
@@ -487,8 +827,32 @@ mod tests {
             parent_fullname: Some("hub".to_owned()),
             parent_title: Some("Main Hub".to_owned()),
             created_by: Some("dr-bright".to_owned()),
+            created_at: None,
+            created_by_unix: Some("dr-bright".to_owned()),
+            created_by_id: Some(7),
+            created_by_wikidot_profile: false,
+            updated_by: Some("dr-bright".to_owned()),
+            updated_at: None,
+            updated_by_unix: Some("dr-bright".to_owned()),
+            updated_by_id: Some(7),
+            updated_by_wikidot_profile: false,
+            commented_by: None,
+            commented_at: None,
+            commented_by_unix: None,
+            commented_by_id: None,
+            commented_by_wikidot_profile: false,
             comments: Some(12),
+            children: Some(0),
+            size: Some(100),
+            rating_votes: Some(0),
+            rating_percent: None,
+            rating_type: None,
             revisions: Some(4),
+            site_title: Some("SCP Wiki".to_owned()),
+            site_domain: Some("scp-wiki.wikidot.com".to_owned()),
+            summary: Some("Summary".to_owned()),
+            first_paragraph: Some("First paragraph".to_owned()),
+            missing_page_name: None,
         }
     }
 
@@ -600,5 +964,178 @@ mod tests {
         assert!(text.contains("[[module Rate]]Average %%rating%%[[/module]]"));
         assert!(text.contains("[[module Backlinks]]%%fullname%%[[/module]]"));
         assert!(text.contains("Unclosed: %%title%%"));
+    }
+
+    #[test]
+    fn resolves_documented_lifecycle_parent_reporting_and_tag_variables() {
+        let mut page = sample_page("scp:scp-173", "The Sculpture", "420");
+        page.created_at =
+            Some(time::OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap());
+        page.updated_at =
+            Some(time::OffsetDateTime::from_unix_timestamp(1_700_000_100).unwrap());
+        page.commented_at =
+            Some(time::OffsetDateTime::from_unix_timestamp(1_700_000_200).unwrap());
+        page.created_by_unix = Some("dr-bright".to_owned());
+        page.created_by_id = Some(42);
+        page.updated_by = Some("dr-bright".to_owned());
+        page.updated_by_unix = Some("dr-bright".to_owned());
+        page.updated_by_id = Some(42);
+        page.commented_by = Some("dr-bright".to_owned());
+        page.commented_by_unix = Some("dr-bright".to_owned());
+        page.commented_by_id = Some(42);
+        page.children = Some(3);
+        page.size = Some(77);
+        page.rating_votes = Some(5);
+        page.rating_percent = Some("80".to_owned());
+        page.rating_type = Some("stars".to_owned());
+        page.site_title = Some("SCP Wiki".to_owned());
+        page.site_domain = Some("scp-wiki.wikidot.com".to_owned());
+        page.tags = vec!["_hidden".to_owned(), "zeta".to_owned(), "alpha".to_owned()];
+
+        assert_eq!(
+            page.resolve_variable_with("created_at", None, None)
+                .as_deref(),
+            Some("[[date 1700000000 format=\"%e %b %Y, %H:%M|agohover\"]]"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("created_at", None, Some("%Y-%m-%d"))
+                .as_deref(),
+            Some("[[date 1700000000 format=\"%Y-%m-%d\"]]"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("created_by", None, None)
+                .as_deref(),
+            Some("dr-bright"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("created_by_unix", None, None)
+                .as_deref(),
+            Some("dr-bright"),
+        );
+        assert!(
+            page.resolve_variable_with("created_by_linked", None, None)
+                .unwrap()
+                .contains("printuser avatarhover")
+        );
+        assert_eq!(
+            page.resolve_variable_with("updated_at", None, None)
+                .as_deref(),
+            Some("[[date 1700000100 format=\"%e %b %Y, %H:%M|agohover\"]]"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("commented_by", None, None)
+                .as_deref(),
+            Some("dr-bright"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("commented_at", None, None)
+                .as_deref(),
+            Some("[[date 1700000200 format=\"%e %b %Y, %H:%M|agohover\"]]"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("parent_name", None, None)
+                .as_deref(),
+            Some("hub"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("parent_category", None, None)
+                .as_deref(),
+            Some(""),
+        );
+        assert_eq!(
+            page.resolve_variable_with("parent_fullname", None, None)
+                .as_deref(),
+            Some("hub"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("parent_title", None, None)
+                .as_deref(),
+            Some("Main Hub"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("parent_title_linked", None, None)
+                .as_deref(),
+            Some("[/hub Main Hub]"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("tags", None, None).as_deref(),
+            Some("alpha zeta"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("_tags", None, None).as_deref(),
+            Some("_hidden"),
+        );
+        let linked = page
+            .resolve_variable_with("tags_linked", None, None)
+            .unwrap();
+        assert!(linked.contains("[/system:page-tags/tag/alpha alpha]"));
+        assert!(linked.contains("[/system:page-tags/tag/zeta zeta]"));
+        let custom_linked = page
+            .resolve_variable_with("tags_linked", None, Some("/custom/"))
+            .unwrap();
+        assert!(custom_linked.contains("[/custom/alpha alpha]"));
+        assert_eq!(
+            page.resolve_variable_with("children", None, None)
+                .as_deref(),
+            Some("3"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("size", None, None).as_deref(),
+            Some("77"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("rating_votes", None, None)
+                .as_deref(),
+            Some("5"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("rating_percent", None, None)
+                .as_deref(),
+            Some("80"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("revisions", None, None)
+                .as_deref(),
+            Some("4"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("comments", None, None)
+                .as_deref(),
+            Some("12"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("site_title", None, None)
+                .as_deref(),
+            Some("SCP Wiki"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("site_name", None, None)
+                .as_deref(),
+            Some("scp-wiki"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("site_domain", None, None)
+                .as_deref(),
+            Some("scp-wiki.wikidot.com"),
+        );
+        assert_eq!(
+            page.resolve_variable_with("link", None, None).as_deref(),
+            Some(
+                "[https://scp-wiki.wikidot.com/scp:scp-173 https://scp-wiki.wikidot.com/scp:scp-173]"
+            ),
+        );
+    }
+
+    #[test]
+    fn substitutes_404_page_name_with_live_title_case_rules() {
+        let source = "OOPS [%%404_page_name%%]\n[[code]]\n%%404_page_name%%\n[[/code]]";
+        assert_eq!(
+            substitute_missing_page_name(source, "a-great-new-page"),
+            "OOPS [A Great New Page]\n[[code]]\n%%404_page_name%%\n[[/code]]",
+        );
+        assert_eq!(
+            substitute_missing_page_name("X=%%404_page_name%%", "under_score-name"),
+            "X=Under Score Name",
+        );
     }
 }

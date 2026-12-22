@@ -3579,3 +3579,124 @@ async fn missing_page_view_reports_create_decision_per_actor() {
     );
     assert!(!missing_page_can_create(&runner, site_id, slug, "/edit/true", None).await);
 }
+
+#[tokio::test]
+async fn default_content_prefills_new_page_and_suppresses_legacy_template_selector() {
+    const CATEGORY: &str = "page-template-default-content-new";
+    const TEMPLATE_SLUG: &str = "page-template-default-content-new:_template";
+    const PLAIN_CATEGORY: &str = "page-template-default-content-plain";
+    const PLAIN_TEMPLATE_SLUG: &str = "page-template-default-content-plain:_template";
+    const LEGACY_TEMPLATE_SLUG: &str = "template:page-template-default-legacy";
+    const DEFAULT_CONTENT: &str = "DEFAULT_LINE_1\nDEFAULT_LINE_2";
+
+    let mut runner = TestRunner::setup().await;
+    let site_id = run_endpoint!(runner, site_get, json!({ "site": "test" }))
+        .expect("seeded test site should exist")
+        .site
+        .site_id;
+    let admin_session_token = SessionService::create(
+        runner.context(),
+        CreateSession {
+            user_id: ADMIN_USER_ID,
+            ip_address: common::IP_ADDRESS,
+            user_agent: "deepwell default content test".to_owned(),
+            restricted: false,
+        },
+    )
+    .await
+    .expect("admin session should be created");
+
+    let legacy_template =
+        create_page(&mut runner, site_id, LEGACY_TEMPLATE_SLUG, "LEGACY_SOURCE").await;
+    create_page(
+        &mut runner,
+        site_id,
+        TEMPLATE_SLUG,
+        "WRAP_BEFORE\n%%content%%\nWRAP_AFTER\n====\nDEFAULT_LINE_1\nDEFAULT_LINE_2",
+    )
+    .await;
+    create_page(
+        &mut runner,
+        site_id,
+        PLAIN_TEMPLATE_SLUG,
+        "PLAIN_BEFORE\n%%content%%\nPLAIN_AFTER",
+    )
+    .await;
+
+    let category = CategoryService::get_or_create(runner.context(), site_id, CATEGORY)
+        .await
+        .expect("default content target category should be created");
+    let plain_category =
+        CategoryService::get_or_create(runner.context(), site_id, PLAIN_CATEGORY)
+            .await
+            .expect("plain target category should be created");
+    let template_category =
+        CategoryService::get(runner.context(), site_id, Reference::from("template"))
+            .await
+            .expect("template category should exist");
+    grant_category_permission(
+        &runner,
+        site_id,
+        category.category_id,
+        "default-content-creators",
+        Action::Create,
+        &[ADMIN_USER_ID],
+    )
+    .await;
+    grant_category_permission(
+        &runner,
+        site_id,
+        plain_category.category_id,
+        "plain-template-creators",
+        Action::Create,
+        &[ADMIN_USER_ID],
+    )
+    .await;
+    grant_category_permission(
+        &runner,
+        site_id,
+        template_category.category_id,
+        "default-content-template-viewers",
+        Action::View,
+        &[ADMIN_USER_ID],
+    )
+    .await;
+    runner.set_request_context(RequestContext {
+        user_id: Some(ADMIN_USER_ID),
+        ..Default::default()
+    });
+
+    let (new_page_source, page_templates, selected_template_page_id) =
+        missing_page_template(
+            &runner,
+            site_id,
+            &format!("{CATEGORY}:new-page"),
+            "/edit/true",
+            Some(&admin_session_token),
+        )
+        .await;
+    assert_eq!(new_page_source.as_deref(), Some(DEFAULT_CONTENT));
+    assert!(
+        page_templates.is_empty(),
+        "default content must suppress the legacy template selector: {page_templates:?}"
+    );
+    assert_eq!(selected_template_page_id, None);
+
+    let (plain_source, plain_templates, plain_selected) = missing_page_template(
+        &runner,
+        site_id,
+        &format!("{PLAIN_CATEGORY}:new-page"),
+        "/edit/true",
+        Some(&admin_session_token),
+    )
+    .await;
+    assert_eq!(plain_source, None);
+    assert_eq!(plain_selected, None);
+    assert!(
+        plain_templates.iter().any(|candidate| {
+            candidate.page_id == legacy_template.page_id
+                && candidate.wikitext == "LEGACY_SOURCE"
+        }),
+        "category templates without default content keep the template selector: {plain_templates:?}"
+    );
+}

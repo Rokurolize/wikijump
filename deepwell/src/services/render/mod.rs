@@ -95,6 +95,8 @@ mod new_page_module;
 mod next_previous_page;
 mod overrides_module;
 pub mod page_context;
+mod page_template_variables;
+pub(crate) use self::page_template_variables::load_page_template_snapshot;
 mod page_graph;
 mod page_preview;
 mod page_tree;

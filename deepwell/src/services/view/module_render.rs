@@ -79,9 +79,23 @@ pub(super) async fn render_body_for_module_arguments(
         parent_render_cost_budget,
     } = input;
     let (category_slug, page_slug) = split_category(&page_revision.slug);
+    let alt_title = page_revision.alt_title.ref_map(|title| title.as_str());
+    let score = ScoreService::score(ctx, page.page_id).await?;
+    let template_page_info = PageInfo {
+        page: cow!(page_slug),
+        category: cow_opt!(category_slug),
+        site: cow!(&site.slug),
+        title: cow!(&page_revision.title),
+        alt_title: cow_opt!(alt_title),
+        score,
+        tags: page_revision.tags.iter().map(|tag| cow!(tag)).collect(),
+        language: cow!(locale_for_ftml(&site.locale)),
+    };
     let wikitext = BlueprintPageService::apply_page_template(
         ctx,
         page.site_id,
+        page.page_id,
+        &template_page_info,
         category_slug,
         page_slug,
         wikitext.to_owned(),
@@ -97,7 +111,6 @@ pub(super) async fn render_body_for_module_arguments(
     let is_visibility_sensitive = is_direct_visibility_sensitive
         || wikitext_may_compose_visibility_sensitive_module(&wikitext)
         || crate::services::render::may_compose_pinned_includes(&wikitext, layout);
-    let alt_title = page_revision.alt_title.ref_map(|title| title.as_str());
     let base_page_info = PageInfo {
         page: cow!(page_slug),
         category: cow_opt!(category_slug),
@@ -157,7 +170,6 @@ pub(super) async fn render_body_for_module_arguments(
         page_id: page.page_id,
     };
 
-    let score = ScoreService::score(ctx, page.page_id).await?;
     let page_info = PageInfo {
         score,
         ..base_page_info

@@ -51,7 +51,9 @@ use crate::models::page::Model as PageModel;
 use crate::models::page_revision::Model as PageRevisionModel;
 use crate::models::site::{self, Entity as Site};
 use crate::services::ServiceContext;
-use crate::services::blueprint::{BlueprintPageType, GetBlueprintPageOutput};
+use crate::services::blueprint::{
+    BlueprintPageType, GetBlueprintPageOutput, template_default_content,
+};
 use crate::services::content_warning::ContentWarningPreferenceService;
 use crate::services::data_form::{
     load_data_form_definitions, load_wikidot_data_form_pagepaths,
@@ -1601,8 +1603,22 @@ impl ViewService {
                         None => false,
                     };
 
+                    let mut default_content = None;
                     let (page_templates, category_template_page_id, data_form) =
                         if options.edit && user_can_create_page {
+                            let category_template =
+                                BlueprintPageService::get_page_template(
+                                    ctx,
+                                    site_id,
+                                    category_slug,
+                                    page_only_slug,
+                                )
+                                .await
+                                .or_raise(make_error)?;
+                            default_content = category_template
+                                .as_deref()
+                                .and_then(template_default_content)
+                                .map(str::to_owned);
                             let data_form = match create_category.as_ref() {
                                 Some(category) => {
                                     let definition = load_data_form_definitions(
@@ -1656,27 +1672,33 @@ impl ViewService {
                         } else {
                             (Vec::new(), None, None)
                         };
-                    let selected_template_page_id = options
-                        .template
-                        .filter(|page_id| {
-                            page_templates
-                                .iter()
-                                .any(|template| template.page_id == *page_id)
-                        })
-                        .or_else(|| {
-                            category_template_page_id.filter(|page_id| {
-                                page_templates
-                                    .iter()
-                                    .any(|template| template.page_id == *page_id)
-                            })
-                        });
-                    let new_page_wikitext =
-                        selected_template_page_id.and_then(|page_id| {
-                            page_templates
-                                .iter()
-                                .find(|template| template.page_id == page_id)
-                                .map(|template| template.wikitext.clone())
-                        });
+                    let (page_templates, selected_template_page_id, new_page_wikitext) =
+                        if let Some(default_content) = default_content {
+                            (Vec::new(), None, Some(default_content))
+                        } else {
+                            let selected_template_page_id = options
+                                .template
+                                .filter(|page_id| {
+                                    page_templates
+                                        .iter()
+                                        .any(|template| template.page_id == *page_id)
+                                })
+                                .or_else(|| {
+                                    category_template_page_id.filter(|page_id| {
+                                        page_templates
+                                            .iter()
+                                            .any(|template| template.page_id == *page_id)
+                                    })
+                                });
+                            let new_page_wikitext =
+                                selected_template_page_id.and_then(|page_id| {
+                                    page_templates
+                                        .iter()
+                                        .find(|template| template.page_id == page_id)
+                                        .map(|template| template.wikitext.clone())
+                                });
+                            (page_templates, selected_template_page_id, new_page_wikitext)
+                        };
 
                     PageReturn {
                         page_status: PageStatus::Missing,
