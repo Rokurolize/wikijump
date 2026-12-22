@@ -18,9 +18,9 @@ See [install/local/README.md](install/local/README.md) for running a local insta
 
 ## Architecture and toolchain
 
-The default integration branch on `Rokurolize/wikijump` is `develop`. The repository contains `deepwell/` (`deepwell-core`, `deepwell/shell/`, and `relation-impl-derive`), `framerail/` (SvelteKit frontend), `wws/` (Wikijump Web Services), `locales/` (including `locales/validator`), and `install/` (local and standing deployment tooling).
+The default integration branch on `Rokurolize/wikijump` is `develop`. The repository contains `deepwell/` (DEEPWELL backend), `framerail/` (SvelteKit frontend), `wws/` (Wikijump Web Services), `locales/` (including `locales/validator`), and `install/` (local and standing deployment tooling).
 
-Pinned toolchains: Rust `stable` (`rust-toolchain.toml`, edition `2024`, MSRV `1.95.0`), Node `26.15.1`, and `pnpm` `12.28.0` (`framerail/package.json`). There is no PHP runtime in this repository; `framerail/src/routes/(app)/ajax-module-connector.php` and `xml-rpc-api.php` are SvelteKit TypeScript route directories emulating Wikidot endpoints. Run `scripts/preflight.sh` (or `scripts/preflight.sh --final` for full validation) from a login shell or environment with `$HOME/.cargo/bin` on `PATH`.
+The backend is Rust and the frontend is SvelteKit/TypeScript. `framerail/src/routes/(app)/ajax-module-connector.php` and `xml-rpc-api.php` are SvelteKit route directories emulating Wikidot endpoints, not PHP code. Toolchain pins and validation commands are in [AGENTS.md](AGENTS.md).
 
 ## Documentation and developer tooling
 
