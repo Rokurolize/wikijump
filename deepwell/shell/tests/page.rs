@@ -9339,6 +9339,75 @@ async fn wikidot_gallery_selects_authorized_current_page_images_after_page_acl()
 }
 
 #[tokio::test]
+async fn wikidot_image_first_renders_current_page_attachments_with_size_and_link() {
+    const PAGE_SLUG: &str = "fixture-image-first-current-page";
+    const SOURCE: &str = concat!(
+        "[[image :first]]\n\n",
+        "[[image :first size=\"thumbnail\"]]\n\n",
+        "[[image :first size=\"small\" link=\"http://example.com\"]]\n\n",
+        "[[image :first link=\"http://example.com\"]]",
+    );
+
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded SCP Wiki site should exist")
+        .site;
+    let site_id = site.site_id;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        PAGE_SLUG,
+        "Image first current page fixture",
+        SOURCE,
+    )
+    .await;
+    let page_id = listpages_test_page_id(&runner, site_id, PAGE_SLUG).await;
+    create_file_fixture_with_mime(
+        &runner,
+        site_id,
+        page_id,
+        "aaa-notes.txt",
+        "text/plain",
+    )
+    .await;
+    create_file_fixture_with_mime(&runner, site_id, page_id, "image-b.png", "image/png")
+        .await;
+    create_file_fixture_with_mime(&runner, site_id, page_id, "image-a.png", "image/png")
+        .await;
+    rerender_file_fixture_page(&runner, page_id).await;
+
+    let rendered = load_listpages_test_compiled_html(&runner, site_id, PAGE_SLUG).await;
+    let files = "https://scp-wiki.wjfiles.com";
+    assert!(
+        rendered.contains(&format!(
+            r#"<img src="{files}/local--files/{PAGE_SLUG}/image-a.png" alt="image-a.png" class="image">"#,
+        )),
+        ":first without size must render the first name-ordered image unlinked:\n{rendered}",
+    );
+    assert!(
+        rendered.contains(&format!(
+            r#"<a href="{files}/local--files/{PAGE_SLUG}/image-a.png"><img src="{files}/local--resized-images/{PAGE_SLUG}/image-a.png/thumbnail.jpg" alt="image-a.png" class="image"></a>"#,
+        )),
+        "sized :first must render the resized image linked to the original:\n{rendered}",
+    );
+    assert!(
+        rendered.contains(&format!(
+            r#"<a href="http://example.com"><img src="{files}/local--resized-images/{PAGE_SLUG}/image-a.png/small.jpg" alt="image-a.png" class="image"></a>"#,
+        )),
+        "explicit link must override the original link on a sized :first:\n{rendered}",
+    );
+    assert!(
+        rendered.contains(&format!(
+            r#"<a href="http://example.com"><img src="{files}/local--files/{PAGE_SLUG}/image-a.png" alt="image-a.png" class="image"></a>"#,
+        )),
+        "explicit link on unsized :first must use the original image:\n{rendered}",
+    );
+    assert!(!rendered.contains("image-b.png"), "{rendered}");
+    assert!(!rendered.contains("aaa-notes.txt"), "{rendered}");
+    assert!(!rendered.contains(":first"), "{rendered}");
+}
+
+#[tokio::test]
 async fn wikidot_gallery_external_and_starred_entries_match_live_shapes() {
     const PAGE_SLUG: &str = "fixture-gallery-external";
 
