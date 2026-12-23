@@ -201,9 +201,9 @@ prune-upload-secs = 7200  # 2 hours
 # however possible for text rows to become orphaned and unused.
 # For instance, this can occur when previewing or rerendering pages.
 #
-# This job runs periodically to delete unused text rows from the database
-# to avoid clutter. However because this does not occur regularly, and
-# the cleanup query is slow, the job should be run infrequently.
+# Delay after a complete sweep of unused text. If the scan or time budget
+# interrupts a sweep, the next job resumes from the committed cursor after
+# at most 60 seconds. Each slice uses the same batch, scan and time limits.
 prune-text-secs = 86400  # 1 day
 
 prune-text-batch-rows = 500
