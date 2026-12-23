@@ -39,7 +39,7 @@ use sea_orm::{
     Identity, Iterable, JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
     Select, Set, Statement, TransactionTrait, Value,
 };
-use sea_query::{LockType, Query};
+use sea_query::{Alias, LockType, Query};
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -378,6 +378,20 @@ impl TextService {
         collect::<MessageDraft>(&mut references);
         collect::<MessageRecord>(&mut references);
         collect::<ForumPostRevision>(&mut references);
+        // This staging table is written through SQL and has no SeaORM entity.
+        // Its source hash belongs to the revision. Only the four outputs
+        // reference text directly, including before promotion.
+        for column in [
+            page_revision::Column::CompiledBodyHtmlHash,
+            page_revision::Column::CompiledBodyStylesHash,
+            page_revision::Column::CompiledSideBarHtmlHash,
+            page_revision::Column::CompiledTopBarHtmlHash,
+        ] {
+            references.push((
+                Alias::new("page_revision_render_ahead").into(),
+                column.into_iden(),
+            ));
+        }
         references
     }
 
@@ -571,7 +585,7 @@ mod tests {
     use sea_orm::{DbBackend, QueryTrait};
 
     #[test]
-    fn text_references_derive_every_schema_foreign_key_to_text() {
+    fn text_references_cover_model_and_staged_render_foreign_keys() {
         let mut references: Vec<(String, String)> = TextService::text_references()
             .into_iter()
             .map(|(table, column)| {
@@ -611,6 +625,22 @@ mod tests {
                     "compiled_top_bar_html_hash".to_string()
                 ),
                 ("page_revision".to_string(), "wikitext_hash".to_string()),
+                (
+                    "page_revision_render_ahead".to_string(),
+                    "compiled_body_html_hash".to_string()
+                ),
+                (
+                    "page_revision_render_ahead".to_string(),
+                    "compiled_body_styles_hash".to_string()
+                ),
+                (
+                    "page_revision_render_ahead".to_string(),
+                    "compiled_side_bar_html_hash".to_string()
+                ),
+                (
+                    "page_revision_render_ahead".to_string(),
+                    "compiled_top_bar_html_hash".to_string()
+                ),
             ],
         );
     }
@@ -632,8 +662,8 @@ mod tests {
         ] {
             assert!(statement.contains(column), "missing {column}: {statement}");
         }
-        assert_eq!(statement.matches("NOT EXISTS").count(), 11);
-        assert_eq!(statement.matches("\"text\".\"hash\"").count(), 11);
+        assert_eq!(statement.matches("NOT EXISTS").count(), 15);
+        assert_eq!(statement.matches("\"text\".\"hash\"").count(), 15);
         assert!(!statement.contains("NOT IN"), "{statement}");
     }
 
