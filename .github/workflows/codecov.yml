@@ -459,7 +459,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell render coverage report
@@ -673,7 +673,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell core coverage report
@@ -899,7 +899,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell core unit coverage report
