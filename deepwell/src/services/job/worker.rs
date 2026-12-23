@@ -68,7 +68,13 @@ fn prune_text_next_job(
             );
             NextJob::Next {
                 job: Job::PruneText,
-                delay: recurrence_delay,
+                // The configured period separates full sweeps. A bounded
+                // slice only committed its cursor, so resume after a breather.
+                delay: if scan_completed {
+                    recurrence_delay
+                } else {
+                    recurrence_delay.map(|delay| delay.min(Duration::from_secs(60)))
+                },
             }
         }
         TextPruneOutcome::LockHeld => {
@@ -514,7 +520,7 @@ mod tests {
 
     #[test]
     fn completed_text_prune_queues_its_recurring_successor() {
-        let delay = Duration::from_secs(60);
+        let delay = Duration::from_secs(86_400);
         let next = prune_text_next_job(
             TextPruneOutcome::Completed {
                 scanned_rows: 10,
@@ -533,6 +539,28 @@ mod tests {
                 assert_eq!(queued_delay, Some(delay));
             }
             NextJob::Done => panic!("completed prune must queue its successor"),
+        }
+    }
+
+    #[test]
+    fn unfinished_text_prune_resumes_even_without_deletions() {
+        for (period, expected) in [(86_400, 60), (15, 15)] {
+            let next = prune_text_next_job(
+                TextPruneOutcome::Completed {
+                    scanned_rows: 500,
+                    deleted_rows: 0,
+                    batches: 1,
+                    scan_completed: false,
+                },
+                Some(Duration::from_secs(period)),
+            );
+            assert!(matches!(
+                next,
+                NextJob::Next {
+                    job: Job::PruneText,
+                    delay: Some(delay),
+                } if delay == Duration::from_secs(expected)
+            ));
         }
     }
 
