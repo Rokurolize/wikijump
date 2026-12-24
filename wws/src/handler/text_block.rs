@@ -1341,6 +1341,7 @@ mod tests {
         let app = TextBlockTestApp::spawn().await;
         let paths = [
             format!("/local--html/old-page/{HTML_BLOCK_SHA1}-1/scp-wiki.wikidot.com"),
+            format!("/local--html/old-page/{HTML_BLOCK_SHA1}-1/scp-wiki.wikidot.com/"),
             format!(
                 "/local--html/renamed-metadata/{HTML_BLOCK_SHA1}-999/attacker.example"
             ),

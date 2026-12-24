@@ -454,8 +454,8 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                     inside_html_escape,
                     inside_quoted_attribute,
                 ),
-                "name" | "slug" | "page_name" => slug.to_owned(),
-                "fullname" | "full_slug" | "page_unix_name" | "full_page_name"
+                "name" | "page_name" => slug.to_owned(),
+                "fullname" | "page_unix_name" | "full_page_name"
                     if list_pages_variable_starts_triple_link_target(
                         template,
                         captures
@@ -466,7 +466,7 @@ pub(in crate::services::render) fn substitute_list_pages_variables_inner(
                 {
                     format!("/{full_slug}")
                 }
-                "fullname" | "full_slug" | "page_unix_name" | "full_page_name" => {
+                "fullname" | "page_unix_name" | "full_page_name" => {
                     full_slug.to_owned()
                 }
                 "link" if !slug.is_empty() && !context.site.is_empty() => link.clone(),

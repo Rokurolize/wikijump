@@ -10,18 +10,7 @@ use super::module_arguments::{WikidotModuleArgumentValueKind, wikidot_module_arg
 use super::service::escape_list_pages_html_text;
 use super::url_arguments::UrlArguments;
 
-const SEARCH_SITE_FORM_HTML: &str = r#"<div class="search-box">
-<div class="query-area">
-<form action="dummy" id="search-form">
-<div>
-<input class="text" type="text" size="30" name="query" id="search-form-input" value="" aria-label="WIKIJUMP_SEARCH_SITE_QUERY_LABEL"/>
-<input class="button" type="submit" value="Search"/>
-</div>
-</form>
-</div>
-<div class="search-results">
-</div>
-</div>"#;
+const SEARCH_SITE_UNAVAILABLE_HTML: &str = r#"<div class="error-block">Search is temporarily unavailable, we are working to bring it online!</div>"#;
 const FEED_MISSING_SOURCE_HTML: &str =
     r#"<div class="error-block">No feed source specified ("src" element missing).</div>"#;
 const SEARCH_ALL_UNAVAILABLE_HTML: &str =
@@ -253,10 +242,9 @@ pub(super) fn expand_search_feed_modules(
             .as_str();
         let head = captures.name("head").map_or("", |head| head.as_str());
         let rendered = if name.eq_ignore_ascii_case("Search") {
-            search_html.clone().unwrap_or_else(|| {
-                SEARCH_SITE_FORM_HTML
-                    .replace("WIKIJUMP_SEARCH_SITE_QUERY_LABEL", accessible_query_name)
-            })
+            search_html
+                .clone()
+                .unwrap_or_else(|| SEARCH_SITE_UNAVAILABLE_HTML.to_owned())
         } else {
             render_feed_module(head, page_preview)
         };
@@ -329,24 +317,12 @@ mod tests {
     }
 
     #[test]
-    fn renders_the_site_search_form_without_a_query() {
-        let expected = concat!(
-            "<div class=\"search-box\">\n",
-            "<div class=\"query-area\">\n",
-            "<form action=\"dummy\" id=\"search-form\">\n",
-            "<div>\n",
-            "<input class=\"text\" type=\"text\" size=\"30\" name=\"query\" id=\"search-form-input\" value=\"\" aria-label=\"Search all Wikis\"/>\n",
-            "<input class=\"button\" type=\"submit\" value=\"Search\"/>\n",
-            "</div>\n",
-            "</form>\n",
-            "</div>\n",
-            "<div class=\"search-results\">\n",
-            "</div>\n",
-            "</div>",
-        );
+    fn renders_the_site_search_outage_without_a_query() {
+        let expected = r#"<div class="error-block">Search is temporarily unavailable, we are working to bring it online!</div>"#;
         for source in [
             "[[module Search]]",
             "[[module Search mini=\"true\"]]",
+            "[[module Search mini=\"false\"]]",
             "[[module Search a=\"p\"]]",
             "[[module Search unknown=\"x\"]]",
             "[[module Search mini='true']]",

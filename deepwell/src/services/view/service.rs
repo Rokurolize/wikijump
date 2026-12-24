@@ -73,11 +73,11 @@ use crate::services::relation::{
 };
 use crate::services::render::{
     LegacyActionRegistry, MembershipActionRegistry, RenderOutput, RenderService,
-    ViewablePageRef, compiled_generator_is_current, format_score_value_with_easter_egg,
-    has_theme_previewer_no_ui, localized_runtime_module_label,
-    render_disabled_rate_module, render_manage_site_page_html,
-    replace_rate_modules_with_disabled, view_decisions_for_scanned_pages,
-    wikitext_has_manage_site_page_takeover,
+    ViewablePageRef, apply_theme_previewer, compiled_generator_is_current,
+    format_score_value_with_easter_egg, has_theme_previewer_no_ui,
+    localized_runtime_module_label, render_disabled_rate_module,
+    render_manage_site_page_html, replace_rate_modules_with_disabled,
+    view_decisions_for_scanned_pages, wikitext_has_manage_site_page_takeover,
 };
 use crate::services::settings::{
     NavigationPageHtml, PageRatingSettings, PageRatingType, SettingsService,
@@ -1830,6 +1830,12 @@ impl ViewService {
                 theme_previewer_url,
                 compiled_stylesheet_links,
             } => {
+                let mut theme = theme;
+                apply_theme_previewer(
+                    &mut compiled_body_html,
+                    &mut theme,
+                    &module_arguments.path_arguments,
+                );
                 let theme_previewer_no_ui = has_theme_previewer_no_ui(&wikitext);
                 let legacy_actions = LegacyActionRegistry::from_wikidot_source_bounded(
                     wikitext.clone(),

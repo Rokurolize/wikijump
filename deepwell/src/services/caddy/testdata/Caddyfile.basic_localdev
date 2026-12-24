@@ -84,6 +84,15 @@
 	}
 
 	# Redirect, true route is on the files server
+	@category_code path_regexp category_code ^/([-_\p{L}\p{N}]+):([-_\p{L}\p{N}]+)/(code_?)(/[0-9]+)?$
+	redir @category_code https://{vars.site_slug}.wjfiles.localhost/local--{re.category_code.3}/{re.category_code.1}%3A{re.category_code.2}{re.category_code.4} 302
+	@category_html path_regexp category_html ^/([-_\p{L}\p{N}]+):([-_\p{L}\p{N}]+)/html/([a-f0-9]{40}-[0-9]+)$
+	redir @category_html https://{vars.site_slug}.wjfiles.localhost/local--html/{re.category_html.1}%3A{re.category_html.2}/{re.category_html.3}/{host}/ 302
+	@page_code path_regexp page_code ^/([-_\p{L}\p{N}]+)/(code_?)(/[0-9]+)?$
+	redir @page_code https://{vars.site_slug}.wjfiles.localhost/local--{re.page_code.2}/{re.page_code.1}{re.page_code.3} 302
+	@page_html path_regexp page_html ^/([-_\p{L}\p{N}]+)/html/([a-f0-9]{40}-[0-9]+)$
+	redir @page_html https://{vars.site_slug}.wjfiles.localhost/local--html/{re.page_html.1}/{re.page_html.2}/{host}/ 302
+
 	@redirect {
 		path /*/code
 		path /*/code/*

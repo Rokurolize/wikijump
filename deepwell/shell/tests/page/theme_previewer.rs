@@ -134,3 +134,76 @@ async fn blank_theme_previewer_survives_save_and_include_but_not_preview_or_remo
         }
     }
 }
+
+#[tokio::test]
+async fn saved_theme_previewer_selects_the_requested_stylesheet_for_each_view() {
+    let mut runner = TestRunner::setup().await;
+    let site_id = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded site")
+        .site
+        .site_id;
+    let slug = "saved-theme-preview";
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        slug,
+        "Theme preview",
+        "[[module ThemePreviewer]]",
+    )
+    .await;
+    runner.set_request_context(RequestContext {
+        site_id: Some(site_id),
+        ..Default::default()
+    });
+    for extra in [
+        "",
+        "/theme_id/6651",
+        "/theme_id/25",
+        "/theme_id/999999999",
+        "",
+    ] {
+        let view = run_endpoint!(
+            runner,
+            page_view,
+            json!({
+                "site_id": site_id, "session_token": null,
+                "route": {"slug": slug, "extra": extra}, "locales": ["en-US", "en"],
+            })
+        );
+        let GetPageViewOutput::Found {
+            theme,
+            compiled_body_html: body,
+            ..
+        } = view
+        else {
+            panic!("expected saved page for {extra}");
+        };
+        match extra {
+            "" => {
+                assert!(body.contains(r#"<select class="select""#), "{body}");
+                assert!(body.contains(r#"value="6651">Basic</option>"#));
+                assert!(body.contains(r#"value="25">Cappuccino</option>"#));
+            }
+            "/theme_id/999999999" => {
+                assert!(
+                    body.contains(
+                        r#"<div class="error-block">Could not select that theme</div>"#
+                    ),
+                    "{body}"
+                );
+                assert!(!body.contains("<select"));
+            }
+            _ => {
+                let id = extra.trim_start_matches("/theme_id/").parse().unwrap();
+                assert_eq!(theme, ThemeSetting::BuiltIn { id });
+                assert!(
+                    body.contains(&format!(
+                        r#"<option selected="selected" value="{id}">"#
+                    )),
+                    "{body}"
+                );
+                assert_eq!(body.matches("selected=\"selected\"").count(), 1);
+            }
+        }
+    }
+}

@@ -23,7 +23,7 @@ async fn listpages_created_at_order_renders_results() {
         "fixture-listpages-created-at",
         "verification-list-created-at",
         r#"tags="+verification-list-created-at" limit="3" order="created_at""#,
-        "* %%title%% :: %%slug%%",
+        "* %%title%% :: %%name%%",
         &[
             (
                 "target-z",
@@ -2158,7 +2158,7 @@ async fn excessive_score_selectors_preserve_listpages_and_countpages_modules() {
     let count_head = format!(r#"tags="+{target_tag}" limit="20"{excessive_selectors}"#);
     let index_slug = "fixture-score-selector-cap-index";
     let index_source = format!(
-        "[[module ListPages {list_head}]]\nSCORE_SELECTOR_CAP_LIST=%%slug%% <script>&\"' {forged_marker}\n[[/module]]\n\n[[module CountPages {count_head}]]\nSCORE_SELECTOR_CAP_COUNT=%%total%% <script>&\"' {forged_marker}\n[[/module]]\n\nRAW_MARKER_LITERAL={forged_marker}",
+        "[[module ListPages {list_head}]]\nSCORE_SELECTOR_CAP_LIST=%%name%% <script>&\"' {forged_marker}\n[[/module]]\n\n[[module CountPages {count_head}]]\nSCORE_SELECTOR_CAP_COUNT=%%total%% <script>&\"' {forged_marker}\n[[/module]]\n\nRAW_MARKER_LITERAL={forged_marker}",
     );
     create_listpages_test_page(
         &mut runner,
@@ -2185,7 +2185,7 @@ async fn excessive_score_selectors_preserve_listpages_and_countpages_modules() {
         .expect("score selector cap index should include compiled HTML");
 
     assert!(
-        html.contains("SCORE_SELECTOR_CAP_LIST=%%slug%%"),
+        html.contains("SCORE_SELECTOR_CAP_LIST=%%name%%"),
         "ListPages must preserve an excessive score-selector module instead of running a truncated query:\n{html}",
     );
     assert!(
@@ -2448,7 +2448,7 @@ async fn score_selectors_at_limit_render_listpages_normally() {
         index_slug,
         "Fixture ListPages Score Selector Limit Index",
         &format!(
-            "[[module ListPages {list_head}]]\nSCORE_SELECTOR_LIMIT_LIST=%%slug%%\n[[/module]]"
+            "[[module ListPages {list_head}]]\nSCORE_SELECTOR_LIMIT_LIST=%%name%%\n[[/module]]"
         ),
     )
     .await;

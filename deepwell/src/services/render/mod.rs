@@ -271,7 +271,9 @@ pub use self::rufoundation_compat::{
     assign_unique_block_ids, evaluate_ifexpr, protect_code_typography_guillemets,
     render_rufoundation_form_blocks, resolve_rufoundation_ifexpr_blocks,
 };
-pub(crate) use self::runtime_modules::has_theme_previewer_no_ui;
+pub(crate) use self::runtime_modules::{
+    apply_theme_previewer, has_theme_previewer_no_ui,
+};
 pub(crate) use self::runtime_page_queries::CascadePageQueryCache;
 pub use self::runtime_page_queries::{ViewablePageRef, view_decisions_for_scanned_pages};
 pub use self::service::RenderService;

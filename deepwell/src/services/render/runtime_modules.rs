@@ -8,7 +8,7 @@ mod rate;
 mod rated_pages;
 mod tag_cloud;
 mod theme_previewer;
-pub(crate) use theme_previewer::has_theme_previewer_no_ui;
+pub(crate) use theme_previewer::{apply_theme_previewer, has_theme_previewer_no_ui};
 pub(super) use theme_previewer::{
     has_theme_previewer_blank, is_theme_previewer_no_ui_head,
     theme_previewer_directive_head, theme_previewer_url,
@@ -1120,7 +1120,7 @@ impl RenderService {
         output
     }
 
-    fn render_static_account_module(name: &str) -> &'static str {
+    fn render_static_account_module(name: &str, page_preview: bool) -> &'static str {
         if name.eq_ignore_ascii_case("AnonymousNotificationsUnsubscribe") {
             ANONYMOUS_NOTIFICATIONS_UNSUBSCRIBE_INVALID_TOKEN_HTML
         } else if name.eq_ignore_ascii_case("Dashboard") {
@@ -1130,7 +1130,11 @@ impl RenderService {
         } else if name.eq_ignore_ascii_case("SearchUsers") {
             SEARCHUSERS_DISABLED_HTML
         } else if name.eq_ignore_ascii_case("ThemePreviewer") {
-            THEME_PREVIEWER_PREVIEW_ERROR_HTML
+            if page_preview {
+                THEME_PREVIEWER_PREVIEW_ERROR_HTML
+            } else {
+                &theme_previewer::THEME_SELECTOR
+            }
         } else {
             debug_assert!(name.eq_ignore_ascii_case("WhoInvited"));
             WHOINVITED_FORM_HTML
@@ -1140,6 +1144,7 @@ impl RenderService {
     fn expand_static_account_modules(
         wikitext: String,
         settings: &WikitextSettings,
+        page_preview: bool,
         compat_html: &mut CompatHtmlFragments,
     ) -> String {
         if !settings.enable_page_syntax
@@ -1178,7 +1183,7 @@ impl RenderService {
                 continue;
             }
             output.push_str(&wikitext[cursor..matched.start()]);
-            let rendered = Self::render_static_account_module(name);
+            let rendered = Self::render_static_account_module(name, page_preview);
             if !rendered.is_empty() {
                 output.push_str(&compat_html.push_block_html(rendered.to_owned()));
             }
@@ -1466,7 +1471,12 @@ impl RenderService {
         )
         .await
         .or_raise(make_error)?;
-        wikitext = Self::expand_static_account_modules(wikitext, settings, compat_html);
+        wikitext = Self::expand_static_account_modules(
+            wikitext,
+            settings,
+            options.page_preview,
+            compat_html,
+        );
         wikitext = expand_site_utility_modules(
             ctx,
             wikitext,
@@ -1798,6 +1808,7 @@ mod runtime_module_residual_tests {
             let expanded = RenderService::expand_static_account_modules(
                 source.to_owned(),
                 &settings,
+                true,
                 &mut compat_html,
             );
             assert_eq!(
@@ -1832,6 +1843,7 @@ mod runtime_module_residual_tests {
             let output = RenderService::expand_static_account_modules(
                 source.to_owned(),
                 &settings,
+                true,
                 &mut fragments,
             );
             fragments.restore(&output)
@@ -1925,6 +1937,7 @@ mod runtime_module_residual_tests {
             let expanded = RenderService::expand_static_account_modules(
                 source.to_owned(),
                 &settings,
+                true,
                 &mut compat_html,
             );
             compat_html.restore(&expanded)

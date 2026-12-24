@@ -716,19 +716,26 @@ impl RenderService {
                 .expect("a mini forum capture has a module name")
                 .as_str();
             let head = captures.name("head").map_or("", |mtch| mtch.as_str());
+            let kind = parse_module_kind(name);
             let limit = match resolve_forum_mini_limit(head) {
                 ForumMiniLimit::Count(limit) => limit,
                 ForumMiniLimit::ProcessingError => {
                     output.push_str(&wikitext[cursor..matched.start()]);
-                    output.push_str(
-                        &compat_html.push_block_html(PROCESSING_ERROR_HTML.to_owned()),
-                    );
+                    let html = if kind == ForumMiniModuleKind::ActiveThreads
+                        && load_forum_mini_threads(ctx, site_id, kind, 1)
+                            .await?
+                            .is_some_and(|threads| threads.is_empty())
+                    {
+                        render_forum_mini_threads(&[], true)
+                    } else {
+                        PROCESSING_ERROR_HTML.to_owned()
+                    };
+                    output.push_str(&compat_html.push_block_html(html));
                     cursor = matched.end();
                     expanded_count += 1;
                     continue;
                 }
             };
-            let kind = parse_module_kind(name);
             let rendered = match kind {
                 ForumMiniModuleKind::RecentPosts => match parse_forum_mini_category(head)
                 {

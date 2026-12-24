@@ -2,6 +2,10 @@ use super::{
     LiteralRegionIndex, STATIC_ACCOUNT_MODULE_REGEX, WikidotModuleArgumentValueKind,
     wikidot_module_arguments,
 };
+use crate::services::render::url_arguments::UrlArgumentPair;
+use crate::services::settings::ThemeSetting;
+use std::fmt::Write;
+use std::sync::LazyLock;
 
 pub(in crate::services::render) fn is_theme_previewer_no_ui_head(head: &str) -> bool {
     let Some(arguments) = wikidot_module_arguments(head) else {
@@ -124,5 +128,142 @@ pub(in crate::services::render) fn theme_previewer_url(wikitext: &str) -> Option
     match theme_previewer_directive(wikitext) {
         Some(ThemePreviewerDirective::Url(url)) => Some(url),
         _ => None,
+    }
+}
+
+const BUILT_IN_THEMES: &[(i64, &str)] = &[
+    (6651, "Basic"),
+    (6258, "Bloo"),
+    (6650, "Bloo - no side bar"),
+    (25, "Cappuccino"),
+    (26, "Cappuccino - side bar on right"),
+    (2, "Clean"),
+    (3, "Clean - no side bar"),
+    (56, "Co"),
+    (121, "Co - no side bar"),
+    (5, "Flannel"),
+    (9, "Flannel Nature"),
+    (10, "Flannel Nature - no side bar"),
+    (6, "Flannel - no side bar"),
+    (7, "Flannel Ocean"),
+    (8, "Flannel Ocean - no side bar"),
+    (57, "Flower Blossom"),
+    (75, "Flower Blossom - no side bar"),
+    (54, "Gila"),
+    (55, "Gila - no side bar"),
+    (58, "Localize"),
+    (59, "Localize - no side bar"),
+    (2439, "Shiny"),
+    (2440, "Shiny - no side bar"),
+    (2437, "Webbish"),
+    (2438, "Webbish - no side bar"),
+    (122, "Webbish (older)"),
+    (123, "Webbish (older) - no side bar"),
+];
+
+pub(super) static THEME_SELECTOR: LazyLock<String> =
+    LazyLock::new(|| theme_selector(None));
+
+fn theme_selector(selected: Option<i64>) -> String {
+    let mut html = String::from(
+        r#"<div style="text-align: center">
+	<form action="javascript:;">
+		<select class="select"
+			onchange="window.location.href=window.location.href.replace(/\?.*$/, '').replace(/\/*(theme_id\/[0-9]*\/*)?$/, '/theme_id/'+this.value).replace(/\/theme_id\/$/, '');">"#,
+    );
+    html.push_str("\n            ");
+    for &(id, label) in BUILT_IN_THEMES {
+        let attribute = if selected == Some(id) {
+            r#"selected="selected""#
+        } else {
+            ""
+        };
+        html.push_str("\t\t\t\t\t\t\t");
+        writeln!(html, r#"<option {attribute} value="{id}">{label}</option>"#).unwrap();
+    }
+    html.push_str("\t\t\t\t\t</select>\n\t</form>\n</div>");
+    html
+}
+
+pub(crate) fn apply_theme_previewer(
+    html: &mut String,
+    theme: &mut ThemeSetting,
+    arguments: &[UrlArgumentPair],
+) {
+    if !html.contains(THEME_SELECTOR.as_str()) {
+        return;
+    }
+    let requested = arguments
+        .iter()
+        .rfind(|arg| arg.name == "theme_id")
+        .and_then(|arg| arg.value.as_deref());
+    let replacement = match requested {
+        Some(raw) => {
+            if let Ok(id) = raw.parse::<i64>()
+                && BUILT_IN_THEMES.iter().any(|&(known, _)| id == known)
+            {
+                *theme = ThemeSetting::BuiltIn { id };
+                theme_selector(Some(id))
+            } else {
+                r#"<div class="error-block">Could not select that theme</div>"#.to_owned()
+            }
+        }
+        None => match theme {
+            ThemeSetting::BuiltIn { id } => theme_selector(Some(*id)),
+            _ => return,
+        },
+    };
+    *html = html.replace(THEME_SELECTOR.as_str(), &replacement);
+}
+
+#[cfg(test)]
+mod selector_tests {
+    use super::*;
+
+    #[test]
+    fn saved_selector_uses_the_requested_theme_only_on_its_own_page() {
+        for (value, name) in [("6651", "Basic"), ("25", "Cappuccino")] {
+            let args = [UrlArgumentPair {
+                name: "theme_id".into(),
+                value: Some(value.into()),
+            }];
+            let mut theme = ThemeSetting::default();
+            let mut unrelated = String::from("ordinary page");
+            apply_theme_previewer(&mut unrelated, &mut theme, &args);
+            assert_eq!(theme, ThemeSetting::default());
+            let mut body = THEME_SELECTOR.clone();
+            apply_theme_previewer(&mut body, &mut theme, &args);
+            assert!(body.contains(&format!(
+                r#"<option selected="selected" value="{value}">{name}</option>"#
+            )));
+            assert_eq!(
+                theme,
+                ThemeSetting::BuiltIn {
+                    id: value.parse().unwrap()
+                }
+            );
+        }
+        let mut theme = ThemeSetting::BuiltIn { id: 25 };
+        let mut body = THEME_SELECTOR.clone();
+        apply_theme_previewer(&mut body, &mut theme, &[]);
+        assert!(
+            body.contains(
+                r#"<option selected="selected" value="25">Cappuccino</option>"#
+            )
+        );
+        let mut body = THEME_SELECTOR.clone();
+        apply_theme_previewer(
+            &mut body,
+            &mut theme,
+            &[UrlArgumentPair {
+                name: "theme_id".into(),
+                value: Some("999999999".into()),
+            }],
+        );
+        assert_eq!(
+            body,
+            r#"<div class="error-block">Could not select that theme</div>"#
+        );
+        assert_eq!(theme, ThemeSetting::BuiltIn { id: 25 });
     }
 }

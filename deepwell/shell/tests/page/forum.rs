@@ -156,6 +156,10 @@ async fn forum_mini_modules_match_live_order_limits_routes_and_owner_boundaries(
     for (case_id, source) in [
         ("mini-recent-threads-empty", "[[module MiniRecentThreads]]"),
         ("mini-active-threads-empty", "[[module MiniActiveThreads]]"),
+        (
+            "mini-active-threads-empty-fractional-limit",
+            r#"[[module ForumMiniActiveThreads limit="2.5"]]"#,
+        ),
         ("mini-recent-posts-empty", "[[module MiniRecentPosts]]"),
     ] {
         let preview = run_endpoint!(

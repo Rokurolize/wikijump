@@ -3627,9 +3627,20 @@ fn distinguishes_wikidot_list_pages_link_and_fullname() {
 
     assert_eq!(
         substitute_list_pages_variables(
+            "%%name%% | %%slug%% | %%fullname%% | %%full_slug%% | %%not_a_field%%",
+            &page,
+            1,
+            1,
+            &context,
+        ),
+        "black-highlighter-theme-dev | %%slug%% | component:black-highlighter-theme-dev | %%full_slug%% | %%not_a_field%%",
+    );
+
+    assert_eq!(
+        substitute_list_pages_variables(
             concat!(
-                "%%name%%|%%slug%%|%%page_unix_name%%|",
-                "%%fullname%%|%%full_slug%%|%%link%%|%%title_linked%%",
+                "%%name%%|%%page_name%%|%%page_unix_name%%|",
+                "%%fullname%%|%%full_page_name%%|%%link%%|%%title_linked%%",
             ),
             &page,
             1,

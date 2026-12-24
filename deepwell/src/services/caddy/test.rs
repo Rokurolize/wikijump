@@ -259,6 +259,14 @@ fn generated_caddyfile_routes_exact_default_code_path_to_files_domain() {
         .collect::<Vec<_>>();
 
     assert_eq!(code_paths, ["/*/code", "/*/code/*"]);
+    for redirect in [
+        "redir @page_code https://{vars.site_slug}.wjfiles.test/local--{re.page_code.2}/{re.page_code.1}{re.page_code.3} 302",
+        "redir @category_code https://{vars.site_slug}.wjfiles.test/local--{re.category_code.3}/{re.category_code.1}%3A{re.category_code.2}{re.category_code.4} 302",
+        "redir @page_html https://{vars.site_slug}.wjfiles.test/local--html/{re.page_html.1}/{re.page_html.2}/{host}/ 302",
+        "redir @category_html https://{vars.site_slug}.wjfiles.test/local--html/{re.category_html.1}%3A{re.category_html.2}/{re.category_html.3}/{host}/ 302",
+    ] {
+        assert!(serve_main.contains(redirect), "{redirect}");
+    }
     assert!(
         serve_main.contains("redir @redirect https://{vars.site_slug}.wjfiles.test{uri}"),
         "exact code path must use the files-domain redirect",

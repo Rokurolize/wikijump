@@ -153,7 +153,7 @@ async fn listpages_sections_follow_live_separation_and_empty_result_rules() {
         concat!(
             "[[module ListPages tags=\"+verification-listpages-empty-sections-absent\"]]\n",
             "[[head]]EMPTY_SECTIONS_HEAD[[/head]]\n",
-            "[[body]]%%slug%%[[/body]]\n",
+            "[[body]]%%name%%[[/body]]\n",
             "[[foot]]EMPTY_SECTIONS_FOOT[[/foot]]\n",
             "[[/module]]",
         ),
@@ -457,7 +457,7 @@ async fn listpages_fixture_subset_renders_titles_slugs_order_and_tag_filter() {
         site_id,
         "fixture-listpages-unit-index",
         "Fixture ListPages Index",
-        "ListPages start marker.\n\n[[module ListPages tags=\"+verification-list-unit\" limit=\"10\" order=\"name\"]]\n* %%title%% :: %%slug%%\n[[/module]]\n\nListPages end marker.",
+        "ListPages start marker.\n\n[[module ListPages tags=\"+verification-list-unit\" limit=\"10\" order=\"name\"]]\n* %%title%% :: %%name%%\n[[/module]]\n\nListPages end marker.",
     )
     .await;
 
@@ -497,7 +497,7 @@ async fn listpages_fixture_subset_renders_titles_slugs_order_and_tag_filter() {
         "Fixture ListPages Excluded",
         "fixture-listpages-unit-excluded",
         "%%title%%",
-        "%%slug%%",
+        "%%name%%",
         "[[module ListPages",
     ] {
         assert!(
@@ -622,7 +622,7 @@ async fn listpages_categories_alias_selects_only_default_category_rows() {
         "Fixture ListPages Categories Alias Index",
         concat!(
             "[[module ListPages categories=\"_default\" tags=\"+verification-listpages-categories-alias\" limit=\"10\"]]\n",
-            "* %%slug%%\n",
+            "* %%name%%\n",
             "[[/module]]",
         ),
     )
@@ -688,7 +688,7 @@ async fn listpages_append_line_matches_wikidot_row_and_pager_ordering() {
         "Fixture ListPages Append Index",
         concat!(
             "[[module ListPages tags=\"+verification-listpages-append-line\" order=\"name asc\" perPage=\"2\" separate=\"no\" prependLine=\"LISTPAGES_APPEND_PRE\" appendLine=\"LISTPAGES_APPEND_POST\"]]\n",
-            "%%slug%%\n",
+            "%%name%%\n",
             "[[/module]]",
         ),
     )
@@ -700,7 +700,7 @@ async fn listpages_append_line_matches_wikidot_row_and_pager_ordering() {
         "Fixture ListPages Append Zero Index",
         concat!(
             "[[module ListPages tags=\"+verification-listpages-append-line-absent\" separate=\"no\" prependLine=\"LISTPAGES_APPEND_ZERO_PRE\" appendLine=\"LISTPAGES_APPEND_ZERO_POST\"]]\n",
-            "%%slug%%\n",
+            "%%name%%\n",
             "[[/module]]",
         ),
     )
@@ -772,7 +772,7 @@ async fn listpages_generated_pager_keeps_ascii_dots_after_authored_typography() 
         concat!(
             "AUTHORED_DOTS:x....x\n\n",
             "[[module ListPages category=\"*\" tags=\"+verification-listpages-pager-typography\" order=\"name asc\" perPage=\"1\" separate=\"no\"]]\n",
-            "%%slug%%\n",
+            "%%name%%\n",
             "[[/module]]",
         ),
     )
@@ -872,7 +872,7 @@ async fn listpages_reverse_yes_reverses_the_selected_ordered_rows() {
         "Fixture ListPages Reverse Index",
         concat!(
             "[[module ListPages tags=\"+verification-listpages-reverse-yes\" order=\"name asc\" reverse=\"yes\" limit=\"3\"]]\n",
-            "* %%slug%%\n",
+            "* %%name%%\n",
             "[[/module]]",
         ),
     )
@@ -928,7 +928,7 @@ async fn listpages_reverse_boolean_coercion_matches_live_wikidot() {
         .map(|value| {
             let marker = if value.is_empty() { "EMPTY" } else { value };
             format!(
-                "BEGIN_{marker}\n[[module ListPages tags=\"+{TAG}\" order=\"name asc\" reverse=\"{value}\" separate=\"no\" limit=\"3\"]]\n{marker}:%%slug%%|\n[[/module]]\nEND_{marker}"
+                "BEGIN_{marker}\n[[module ListPages tags=\"+{TAG}\" order=\"name asc\" reverse=\"{value}\" separate=\"no\" limit=\"3\"]]\n{marker}:%%name%%|\n[[/module]]\nEND_{marker}"
             )
         })
         .collect::<Vec<_>>()
@@ -1210,10 +1210,10 @@ async fn listpages_metadata_selectors_honor_target_view_permissions() {
                 "\nCHILDREN=%%children%%\n",
                 "[[/module]]\n",
                 "[[module ListPages category=\"*\" link_to=\"{PUBLIC_LINK_TARGET}\" separate=\"no\" wrapper=\"no\"]]",
-                "\nPUBLIC_LINK=%%slug%%\n",
+                "\nPUBLIC_LINK=%%name%%\n",
                 "[[/module]]\n",
                 "[[module ListPages category=\"*\" link_to=\"{PRIVATE_LINK_TARGET}\" separate=\"no\" wrapper=\"no\"]]",
-                "\nPRIVATE_LINK=%%slug%%\n",
+                "\nPRIVATE_LINK=%%name%%\n",
                 "[[/module]]\n",
                 "[[[{PUBLIC_LINK_TARGET}|Public link]]]\n",
                 "[[[{PRIVATE_LINK_TARGET}|Private link]]]",
@@ -1367,7 +1367,7 @@ async fn listpages_index_remains_absolute_after_offset() {
         "Fixture ListPages Offset Index",
         concat!(
             "[[module ListPages tags=\"+verification-listpages-offset-index\" order=\"name asc\" offset=\"1\" limit=\"3\"]]\n",
-            "%%index%%:%%slug%%\n",
+            "%%index%%:%%name%%\n",
             "[[/module]]",
         ),
     )
@@ -1564,6 +1564,8 @@ async fn listpages_structural_identity_and_site_variables_match_live_wikidot() {
             "updated_by_unix=%%updated_by_unix%%\n",
             "updated_by_id=%%updated_by_id%%\n",
             "name=%%name%%\n",
+            "slug=%%slug%%\n",
+            "full_slug=%%full_slug%%\n",
             "page_name=%%page_name%%\n",
             "fullname=%%fullname%%\n",
             "full_page_name=%%full_page_name%%\n",
@@ -1587,6 +1589,8 @@ async fn listpages_structural_identity_and_site_variables_match_live_wikidot() {
         format!("updated_by_unix={}", admin.slug),
         format!("updated_by_id={ADMIN_USER_ID}"),
         "name=target".to_owned(),
+        "slug=%%slug%%".to_owned(),
+        "full_slug=%%full_slug%%".to_owned(),
         "page_name=target".to_owned(),
         format!("fullname={TARGET_SLUG}"),
         format!("full_page_name={TARGET_SLUG}"),
@@ -4244,7 +4248,7 @@ async fn listpages_default_category_and_bare_tags_follow_wikidot_semantics() {
         &index_slug,
         "Fixture ListPages Default Category Index",
         &format!(
-            "Default category ListPages start.\n\n[[module ListPages tags=\"{tag_a} {tag_b}\" limit=\"10\" order=\"name\"]]\n* %%title%% :: %%slug%%\n[[/module]]\n\nDefault category ListPages end."
+            "Default category ListPages start.\n\n[[module ListPages tags=\"{tag_a} {tag_b}\" limit=\"10\" order=\"name\"]]\n* %%title%% :: %%name%%\n[[/module]]\n\nDefault category ListPages end."
         ),
     )
     .await;
@@ -4284,7 +4288,7 @@ async fn listpages_default_category_and_bare_tags_follow_wikidot_semantics() {
         "fixture-listpages-default-category-excluded",
         "[[module ListPages",
         "%%title%%",
-        "%%slug%%",
+        "%%name%%",
     ] {
         assert!(
             !html.contains(forbidden),
@@ -5390,12 +5394,12 @@ async fn exact_name_listpages_batch_preserves_order_and_permissions() {
         "Exact Batch Index",
         &format!(
             concat!(
-                "[[module ListPages fullname=\"fixture-exact-batch-c\"]]\nC=%%slug%%|%%created_by%%\n[[/module]]\n",
-                "[[module ListPages fullname=\"fixture-exact-batch-a\"]]\nA1=%%slug%%@%%created_at|%Y %b %d %H:%M%%\n[[/module]]\n",
-                "[[module ListPages fullname=\"fixture-exact-batch-b\"]]\nB=%%slug%%\n[[/module]]\n",
-                "[[module ListPages name=\"fixture-exact-batch-a\"]]\nA2=%%slug%%|%%rating_votes%%\n[[/module]]\n",
-                "[[module ListPages fullname=\"fixture-exact-batch-missing\"]]\nMISSING=%%slug%%\n[[/module]]\n",
-                "[[module ListPages category=\"{}\" fullname=\"{}\"]]\nPRIVATE=%%slug%%\n[[/module]]",
+                "[[module ListPages fullname=\"fixture-exact-batch-c\"]]\nC=%%name%%|%%created_by%%\n[[/module]]\n",
+                "[[module ListPages fullname=\"fixture-exact-batch-a\"]]\nA1=%%name%%@%%created_at|%Y %b %d %H:%M%%\n[[/module]]\n",
+                "[[module ListPages fullname=\"fixture-exact-batch-b\"]]\nB=%%name%%\n[[/module]]\n",
+                "[[module ListPages name=\"fixture-exact-batch-a\"]]\nA2=%%name%%|%%rating_votes%%\n[[/module]]\n",
+                "[[module ListPages fullname=\"fixture-exact-batch-missing\"]]\nMISSING=%%name%%\n[[/module]]\n",
+                "[[module ListPages category=\"{}\" fullname=\"{}\"]]\nPRIVATE=%%name%%\n[[/module]]",
             ),
             private_category, private_slug,
         ),
@@ -5816,7 +5820,7 @@ async fn stacked_identical_listpages_modules_return_identical_rows() {
     }
 
     let module = format!(
-        "[[module ListPages tags=\"+{TAG}\" limit=\"5\" order=\"name\"]]\nLPROW %%title%%|%%slug%%\n[[/module]]"
+        "[[module ListPages tags=\"+{TAG}\" limit=\"5\" order=\"name\"]]\nLPROW %%title%%|%%name%%\n[[/module]]"
     );
     let single = run_endpoint!(
         runner,
