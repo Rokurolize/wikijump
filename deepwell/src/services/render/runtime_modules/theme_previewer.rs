@@ -239,26 +239,35 @@ pub(crate) fn apply_theme_previewer(
 
 #[cfg(test)]
 mod selector_tests {
+    use super::super::{CompatHtmlFragments, RenderService};
     use super::*;
+    use crate::services::render::{CorpusRenderScope, CorpusRenderTrace};
 
     #[test]
     fn nested_theme_previewer_waits_for_the_outer_page() {
-        let slot = super::super::RenderService::render_static_account_module(
-            "ThemePreviewer",
-            false,
-        );
-        let mut fragments = super::super::CompatHtmlFragments::new("");
+        let slot = RenderService::render_static_account_module("ThemePreviewer", false);
+        let mut fragments = CompatHtmlFragments::new("");
         let backlinks = fragments
             .push_block_html(r#"<div class="backlinks-module-box"></div>"#.to_owned());
         let mut nested =
             format!("{slot}<p>THEME_END<br />BACKLINKS_START{backlinks}</p>");
-        resolve_theme_previewers(&mut nested, false, true);
+        RenderService::finish_body(&mut nested, false, true, None);
         assert!(!nested.contains("<select"));
         let restored = fragments.restore(&nested);
         assert!(restored.contains("backlinks-module-box"));
         for preview in [false, true] {
             let mut body = restored.clone();
-            resolve_theme_previewers(&mut body, preview, false);
+            let trace = CorpusRenderTrace::new();
+            RenderService::finish_body(
+                &mut body,
+                preview,
+                false,
+                Some((&trace, CorpusRenderScope::Body)),
+            );
+            assert_eq!(
+                trace.snapshot().dimensions["output_bytes"],
+                body.len() as u64
+            );
             assert_eq!(body.contains("Preview mode error"), preview);
             assert_eq!(body.contains("<select"), !preview);
             assert!(!body.contains(slot));

@@ -266,12 +266,11 @@ impl RenderService {
             persist_compiled_text,
             trusted_corpus_render,
             observed_user_info,
-            defer_residual_marker_cleanup,
+            defer_residual_marker_cleanup: nested,
         } = args;
         let config = ctx.config();
-        let strip_residual = move |html: &str| {
-            Self::strip_residual_markers_if_nested(html, defer_residual_marker_cleanup)
-        };
+        let strip_residual =
+            move |html: &str| Self::strip_residual_markers_if_nested(html, nested);
         let make_error =
             || Error::new("failed to perform render operation", ErrorType::Render);
         let render_cross_site_files = match current_site.as_ref() {
@@ -562,17 +561,7 @@ impl RenderService {
                 .into());
             }
             drop(fallback_render_stage);
-            resolve_theme_previewers(
-                &mut html_output.body,
-                page_preview,
-                defer_residual_marker_cleanup,
-            );
-            if let Some((trace, CorpusRenderScope::Body)) = trace {
-                trace.set_dimension(
-                    CorpusRenderDimension::OutputBytes,
-                    html_output.body.len(),
-                );
-            }
+            Self::finish_body(&mut html_output.body, page_preview, nested, trace);
             let compiled_hash = Self::persist_or_hash_compiled_text(
                 ctx,
                 trace,
@@ -650,7 +639,7 @@ impl RenderService {
             .filter(|_| {
                 parse_settings.mode == WikitextMode::PageNav
                     && persist_compiled_text
-                    && !defer_residual_marker_cleanup
+                    && !nested
                     && viewer_user_id.is_none()
             })
             .map(|cache| cache.nav_syntax.clone());
@@ -1065,17 +1054,7 @@ impl RenderService {
                 );
         }
 
-        resolve_theme_previewers(
-            &mut html_output.body,
-            page_preview,
-            defer_residual_marker_cleanup,
-        );
-        if let Some((trace, CorpusRenderScope::Body)) = trace {
-            trace.set_dimension(
-                CorpusRenderDimension::OutputBytes,
-                html_output.body.len(),
-            );
-        }
+        Self::finish_body(&mut html_output.body, page_preview, nested, trace);
 
         {
             let _stage = StageGuard::new(trace, CorpusRenderStage::BlocksValidate);
@@ -1148,6 +1127,18 @@ impl RenderService {
             expanded_include_count,
             nested_list_pages_suppressed,
         })
+    }
+
+    pub(in crate::services::render) fn finish_body(
+        body: &mut String,
+        page_preview: bool,
+        nested: bool,
+        trace: Option<(&CorpusRenderTrace, CorpusRenderScope)>,
+    ) {
+        resolve_theme_previewers(body, page_preview, nested);
+        if let Some((trace, CorpusRenderScope::Body)) = trace {
+            trace.set_dimension(CorpusRenderDimension::OutputBytes, body.len());
+        }
     }
 
     pub(in crate::services::render) fn restore_rendered_code_blocks(
