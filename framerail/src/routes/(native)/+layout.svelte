@@ -34,7 +34,6 @@
   import { installJavascriptAnchorGuard } from "$lib/wikidot/wikidot-javascript-anchors.js"
   import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
   import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
-  import { installListPagesPagination } from "$lib/wikidot/wikidot-list-pages"
 
   let { children } = $props()
 
@@ -96,9 +95,16 @@
     // example).
     const uninstallOdates = installWikidotOdates(document)
     const uninstallMathCopy = installWikidotMathCopy(document)
-    // ListPages pagination is content-driven. Keep the installer so any
-    // rendered module content on a native surface still behaves.
-    const uninstallListPagesPagination = installListPagesPagination(window)
+    // ListPages pagination is content-driven. Load it only when rendered
+    // module content on a native surface actually carries a ListPages box.
+    let uninstallListPagesPagination: (() => void) | undefined
+    if (document.querySelector(".list-pages-box[data-lp-id]")) {
+      void import("$lib/wikidot/wikidot-list-pages").then((module) => {
+        if (!disposed) {
+          uninstallListPagesPagination = module.installListPagesPagination(window)
+        }
+      })
+    }
     let uninstallArticlePreload: (() => void) | undefined
     void import("$lib/wikidot/wikidot-article-preload").then((module) => {
       if (!disposed) uninstallArticlePreload = module.installArticleDataPreload(document)
@@ -129,7 +135,7 @@
       uninstallJavascriptAnchorGuard()
       uninstallOdates()
       uninstallMathCopy()
-      uninstallListPagesPagination()
+      uninstallListPagesPagination?.()
     }
   })
 

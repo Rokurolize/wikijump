@@ -75,7 +75,6 @@
   import { installWikidotOdates } from "$lib/wikidot/wikidot-odates"
   import { installWikidotTimers } from "$lib/wikidot/wikidot-timers"
   import { installWikidotMathCopy } from "$lib/wikidot/wikidot-math-copy"
-  import { installListPagesPagination } from "$lib/wikidot/wikidot-list-pages"
   import { applyLocalStyleToDocument, loadLocalStyleState } from "$lib/local-style-picker"
   import ManageSitePanel from "$lib/wikidot/ManageSitePanel.svelte"
   import WikidotBottomToolbar from "$lib/wikidot/WikidotBottomToolbar.svelte"
@@ -313,13 +312,17 @@
     // Math source lives in rendered article content on every layout, including
     // native surfaces that render user-generated wikitext.
     const uninstallMathCopy = installWikidotMathCopy(document)
-    // ListPages boxes are content, not import provenance: deepwell emits
-    // them on any page that uses the module, and live Wikidot's module
-    // script runs on every page, no-oping when no box is present. Gating
-    // this installer on the imported layout left non-imported pages whose
-    // ListPages boxes carry the module identity without the status element
-    // and pagination lifecycle the themes key on.
-    const uninstallListPagesPagination = installListPagesPagination(window)
+    // ListPages boxes are content, not import provenance. Load their runtime
+    // only when the current document actually carries a box; most pages never
+    // use the module and should not pay for its pagination implementation.
+    let uninstallListPagesPagination: (() => void) | undefined
+    if (document.querySelector(".list-pages-box[data-lp-id]")) {
+      void import("$lib/wikidot/wikidot-list-pages").then((module) => {
+        if (!disposed) {
+          uninstallListPagesPagination = module.installListPagesPagination(window)
+        }
+      })
+    }
     let uninstallArticlePreload: (() => void) | undefined
     void import("$lib/wikidot/wikidot-article-preload").then((module) => {
       if (!disposed) uninstallArticlePreload = module.installArticleDataPreload(document)
@@ -365,7 +368,7 @@
       uninstallOdates()
       uninstallTimers()
       uninstallMathCopy()
-      uninstallListPagesPagination()
+      uninstallListPagesPagination?.()
       wikidotSearchForm?.removeEventListener("submit", submitWikidotSearch)
       wikidotSearchInput?.removeEventListener("focus", clearWikidotSearchPrompt)
     }
