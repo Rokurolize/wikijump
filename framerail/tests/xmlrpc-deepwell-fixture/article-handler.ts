@@ -22,7 +22,7 @@ const DATA_FORM_INVALID_REGEX_CREATE_SLUG = "data-form-invalid-regex-flow:exampl
 const DATA_FORM_EMPTY_SELECT_CREATE_SLUG = "data-form-empty-select-flow:example"
 const DATA_FORM_PROPERTIES_CREATE_SLUG = "data-form-properties-flow:example"
 const DATA_FORM_CHECKBOX_WIKI_CREATE_SLUG = "data-form-checkbox-wiki-flow:example"
-const DATA_FORM_ED8_CREATE_SLUG = "data-form-ed8-flow:example"
+const DATA_FORM_WIKITEXT_CREATE_SLUG = "data-form-wikitext-flow:example"
 const DATA_FORM_DATE_CREATE_SLUG = "data-form-date-field-flow:example"
 const DATA_FORM_DATE_OPTIONS_CREATE_SLUG = "data-form-date-options-flow:example"
 const DATA_FORM_PAGEPATH_CREATE_SLUG = "data-form-pagepath-flow:example"
@@ -297,7 +297,7 @@ const DATA_FORM_REGEX_BUDGET_DEFINITION = {
     }
   ]
 }
-const DATA_FORM_ED8_DEFINITION = {
+const DATA_FORM_WIKITEXT_DEFINITION = {
   default_layout: true,
   fields: [
     {
@@ -835,9 +835,9 @@ const missingPageArticleViewResult = (
                                   values: {},
                                   pagepaths: {}
                                 }
-                              : route.slug === DATA_FORM_ED8_CREATE_SLUG
+                              : route.slug === DATA_FORM_WIKITEXT_CREATE_SLUG
                                 ? {
-                                    definition: DATA_FORM_ED8_DEFINITION,
+                                    definition: DATA_FORM_WIKITEXT_DEFINITION,
                                     values: {},
                                     pagepaths: {}
                                   }

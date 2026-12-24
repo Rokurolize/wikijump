@@ -1,7 +1,7 @@
 /*
- * tests/page/list_pages_sharing_experiment.rs
+ * tests/page/list_pages_shared_scan.rs
  *
- * Boundary fixture & offline sharing prototype for Track T11.
+ * Shared-scan boundary regression coverage for ListPages.
  */
 
 use super::*;
@@ -10,7 +10,6 @@ use deepwell::services::page_query::ScoreSelector;
 use ftml::data::ScoreValue;
 use sea_orm::FromQueryResult;
 use std::collections::BTreeMap;
-use std::time::Instant;
 
 #[derive(Debug, Clone, Copy)]
 struct ExactScore {
@@ -263,17 +262,17 @@ async fn fetch_exact_votes_bulk(
 }
 
 #[tokio::test]
-async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
+async fn list_pages_shared_scan_truth_matrix_matches_independent_queries() {
     let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
         .expect("seeded SCP Wiki site should exist");
     let site_id = site.site.site_id;
 
-    let tag = "t11-boundary";
-    let _stars_cat = setup_stars_category(&runner, site_id, "t11stars").await;
-    let _hidden_pm = make_category_private(&runner, site_id, "t11hidden").await;
-    let _hidden_stars = make_category_private(&runner, site_id, "t11hstars").await;
-    setup_stars_category(&runner, site_id, "t11hstars").await;
+    let tag = "shared-boundary";
+    let _stars_cat = setup_stars_category(&runner, site_id, "sharedstars").await;
+    let _hidden_pm = make_category_private(&runner, site_id, "sharedhidden").await;
+    let _hidden_stars = make_category_private(&runner, site_id, "sharedhstars").await;
+    setup_stars_category(&runner, site_id, "sharedhstars").await;
 
     struct Spec {
         slug: &'static str,
@@ -284,97 +283,97 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
 
     let specs = [
         Spec {
-            slug: "t11stars:half",
+            slug: "sharedstars:half",
             title: "Stars Half (0.5)",
             rating_system: "stars",
             votes: &[0, 1],
         },
         Spec {
-            slug: "t11stars:third",
+            slug: "sharedstars:third",
             title: "Stars Third (1.333)",
             rating_system: "stars",
             votes: &[1, 1, 2],
         },
         Spec {
-            slug: "t11stars:one",
+            slug: "sharedstars:one",
             title: "Stars One (1.0)",
             rating_system: "stars",
             votes: &[1, 1],
         },
         Spec {
-            slug: "t11stars:zero-novote",
+            slug: "sharedstars:zero-novote",
             title: "Stars Zero NoVote",
             rating_system: "stars",
             votes: &[],
         },
         Spec {
-            slug: "t11stars:zero-voted",
+            slug: "sharedstars:zero-voted",
             title: "Stars Zero Voted",
             rating_system: "stars",
             votes: &[0],
         },
         Spec {
-            slug: "t11-pm-neg-1000",
+            slug: "shared-pm-neg-1000",
             title: "PM -1000",
             rating_system: "points",
             votes: &[-1000],
         },
         Spec {
-            slug: "t11-pm-neg-999",
+            slug: "shared-pm-neg-999",
             title: "PM -999",
             rating_system: "points",
             votes: &[-999],
         },
         Spec {
-            slug: "t11-pm-neg-1",
+            slug: "shared-pm-neg-1",
             title: "PM -1",
             rating_system: "points",
             votes: &[-1],
         },
         Spec {
-            slug: "t11-pm-zero-novote",
+            slug: "shared-pm-zero-novote",
             title: "PM 0 NoVote",
             rating_system: "points",
             votes: &[],
         },
         Spec {
-            slug: "t11-pm-pos-1",
+            slug: "shared-pm-pos-1",
             title: "PM +1",
             rating_system: "points",
             votes: &[1],
         },
         Spec {
-            slug: "t11-pm-tie-a",
+            slug: "shared-pm-tie-a",
             title: "PM Tie A (+5)",
             rating_system: "points",
             votes: &[5],
         },
         Spec {
-            slug: "t11-pm-tie-b",
+            slug: "shared-pm-tie-b",
             title: "PM Tie B (+5)",
             rating_system: "points",
             votes: &[5],
         },
         Spec {
-            slug: "t11-pm-pos-999",
+            slug: "shared-pm-pos-999",
             title: "PM +999",
             rating_system: "points",
             votes: &[999],
         },
         Spec {
-            slug: "t11-pm-pos-1000",
+            slug: "shared-pm-pos-1000",
             title: "PM +1000",
             rating_system: "points",
             votes: &[1000],
         },
         Spec {
-            slug: "t11hidden:pos-50",
+            slug: "sharedhidden:pos-50",
             title: "Hidden PM +50",
             rating_system: "points",
             votes: &[50],
         },
         Spec {
-            slug: "t11hstars:half",
+            slug: "sharedhstars:half",
             title: "Hidden Stars 0.5",
             rating_system: "stars",
             votes: &[0, 1],
@@ -388,7 +387,7 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
             site_id,
             spec.slug,
             spec.title,
-            "T11 boundary",
+            "shared scan boundary",
         )
         .await;
         set_listpages_test_tags(&mut runner, site_id, spec.slug, rev, &[tag]).await;
@@ -618,10 +617,6 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
     let exact_votes =
         fetch_exact_votes_bulk(runner.context().transaction(), &viewable_ids).await;
 
-    // Print truth matrix header
-    println!(
-        "\n=== T11 BOUNDARY TRUTH MATRIX (anonymous viewer, 14 viewable + 2 hidden) ==="
-    );
     for (label, score_sel, votes_sel) in operators {
         let mut q = base_query.clone();
         q.score = score_sel;
@@ -658,11 +653,6 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
             .map(|r| r.slug.clone().unwrap())
             .collect();
 
-        println!(
-            "{label:15} | count={:2} | rows={:?}",
-            indep_viewable.len(),
-            indep_viewable
-        );
         assert_eq!(
             shared_viewable, indep_viewable,
             "shared-superset mismatch for {label}"
@@ -680,7 +670,7 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
         .filter(|r| exact_scores[&r.page_id].matches_all(operators[1].1))
         .map(|r| r.slug.as_deref().unwrap())
         .collect();
-    assert!(gt0.contains(&"t11stars:half") && !ge1.contains(&"t11stars:half"));
+    assert!(gt0.contains(&"sharedstars:half") && !ge1.contains(&"sharedstars:half"));
 
     // 2. Compare independent vs shared-superset on a 400-page corpus (broad vs selective)
     let txn = runner.context().transaction();
@@ -689,12 +679,12 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
             .await
             .unwrap()
             .category_id;
-    let bulk_tag = "t11-scale";
+    let bulk_tag = "shared-scale";
     txn.execute_raw(Statement::from_sql_and_values(
         txn.get_database_backend(),
         "WITH ins AS ( \
             INSERT INTO page (site_id, page_category_id, slug) \
-            SELECT $1, $2, 't11-scale-' || g FROM generate_series(1, 400) AS g \
+            SELECT $1, $2, 'shared-scale-' || g FROM generate_series(1, 400) AS g \
             RETURNING page_id, slug \
         ), rev AS ( \
             INSERT INTO page_revision (page_id, site_id, revision_type, revision_number, slug, title, tags, user_id, changes, wikitext_hash, compiled_body_html_hash, compiled_at, compiled_generator, comments) \
@@ -718,7 +708,7 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
         txn.get_database_backend(),
         "INSERT INTO page_vote (from_wikidot, page_id, user_id, value, rating_system) \
          SELECT false, page_id, $2, ((row_number() OVER (ORDER BY page_id)) - 11)::smallint, 'points' \
-         FROM page WHERE site_id = $1 AND slug LIKE 't11-scale-%'",
+         FROM page WHERE site_id = $1 AND slug LIKE 'shared-scale-%'",
         [Value::from(site_id), Value::from(ADMIN_USER_ID)],
     ))
     .await
@@ -790,8 +780,7 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
         ),
     ];
 
-    // Measure broad N=4 independent vs shared
-    let t0 = Instant::now();
+    // Compare broad N=4 independent vs shared
     let mut indep_broad_results = Vec::new();
     for (_, sel) in broad_forms {
         let mut q = scale_query.clone();
@@ -803,9 +792,6 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
             .pages;
         indep_broad_results.push(rows.into_iter().map(|r| r.page_id).collect::<Vec<_>>());
     }
-    let indep_broad_ms = t0.elapsed().as_secs_f64() * 1000.0;
-
-    let t1 = Instant::now();
     let shared_broad_rows =
         PageQueryService::find_with_metadata(runner.context(), scale_query.clone())
             .await
@@ -826,11 +812,9 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
                 .collect::<Vec<_>>(),
         );
     }
-    let shared_broad_ms = t1.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(shared_broad_results, indep_broad_results);
 
-    // Measure selective N=4 independent vs shared (with union predicate >= 380)
-    let t2 = Instant::now();
+    // Compare selective N=4 independent vs shared (with union predicate >= 380)
     let mut indep_sel_results = Vec::new();
     for (_, sel) in selective_forms {
         let mut q = scale_query.clone();
@@ -842,9 +826,6 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
             .pages;
         indep_sel_results.push(rows.into_iter().map(|r| r.page_id).collect::<Vec<_>>());
     }
-    let indep_sel_ms = t2.elapsed().as_secs_f64() * 1000.0;
-
-    let t3 = Instant::now();
     let mut union_sel_query = scale_query.clone();
     union_sel_query.score = selective_forms[0].1; // >= 380 is the exact union of >=380, >380, =385, >=388
     let shared_sel_rows =
@@ -866,22 +847,13 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
                 .collect::<Vec<_>>(),
         );
     }
-    let shared_sel_ms = t3.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(shared_sel_results, indep_sel_results);
-
-    println!(
-        "\n=== T11 PROTOTYPE LATENCY (400 pages, order=Score, N=4) ===\n\
-         Broad N=4:     independent={indep_broad_ms:.2} ms | shared={shared_broad_ms:.2} ms (speedup={:.2}x)\n\
-         Selective N=4: independent={indep_sel_ms:.2} ms | shared={shared_sel_ms:.2} ms (speedup={:.2}x)",
-        indep_broad_ms / shared_broad_ms.max(0.01),
-        indep_sel_ms / shared_sel_ms.max(0.01),
-    );
 
     // 3. End-to-end ListPages rendering parity: 4 stacked non-equivalent modules vs 4 separate single-module pages
     let forms = [">0", ">=1", "=1", "<>0"];
     let mut single_sections = Vec::new();
     for (idx, form) in forms.iter().enumerate() {
-        let holder = format!("t11-e2e-single-{idx}");
+        let holder = format!("shared-e2e-single-{idx}");
         let body = format!(
             "S_{idx}_START\n[[module ListPages tags=\"+{tag}\" rating=\"{form}\" order=\"rating desc\" separate=\"no\" wrapper=\"no\"]]\nTOT=%%total%% :: %%name%%\n[[/module]]\nS_{idx}_END"
         );
@@ -905,13 +877,13 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
     create_listpages_test_page(
         &mut runner,
         site_id,
-        "t11-e2e-stacked",
-        "t11-e2e-stacked",
+        "shared-e2e-stacked",
+        "shared-e2e-stacked",
         &stacked_body,
     )
     .await;
     let stacked_html =
-        load_listpages_test_compiled_html(&runner, site_id, "t11-e2e-stacked").await;
+        load_listpages_test_compiled_html(&runner, site_id, "shared-e2e-stacked").await;
     for (idx, expected) in single_sections.iter().enumerate() {
         let start = stacked_html.find(&format!("S_{idx}_START")).unwrap();
         let end = stacked_html[start..].find(&format!("S_{idx}_END")).unwrap() + start;
@@ -925,21 +897,21 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
 }
 
 #[tokio::test]
-async fn t11_capped_shared_scan_total_matches_independent_render() {
+async fn list_pages_capped_shared_scan_total_matches_independent_render() {
     const PAGE_COUNT: i32 = 50_100;
 
     let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
         .expect("seeded test site should exist");
     let site_id = site.site.site_id;
-    let tag = "t11-capped-shared-scan";
-    let slug_prefix = "t11-capped-row-";
+    let tag = "shared-capped-shared-scan";
+    let slug_prefix = "shared-capped-row-";
 
     let template_revision = create_listpages_test_page(
         &mut runner,
         site_id,
-        "t11-capped-revision-template",
-        "T11 capped revision template",
+        "shared-capped-revision-template",
+        "shared scan capped revision template",
         "template",
     )
     .await;
@@ -1039,7 +1011,7 @@ async fn t11_capped_shared_scan_total_matches_independent_render() {
 
     let mut single_sections = Vec::new();
     for (idx, form) in forms.iter().enumerate() {
-        let holder = format!("t11-capped-single-{idx}");
+        let holder = format!("shared-capped-single-{idx}");
         let body = format!("S_{idx}_START\n{}\nS_{idx}_END", module_source(form));
         create_listpages_test_page(&mut runner, site_id, &holder, &holder, &body).await;
         let html = load_listpages_test_compiled_html(&runner, site_id, &holder).await;
@@ -1060,13 +1032,14 @@ async fn t11_capped_shared_scan_total_matches_independent_render() {
     create_listpages_test_page(
         &mut runner,
         site_id,
-        "t11-capped-stacked",
-        "t11-capped-stacked",
+        "shared-capped-stacked",
+        "shared-capped-stacked",
         &stacked_body,
     )
     .await;
     let stacked_html =
-        load_listpages_test_compiled_html(&runner, site_id, "t11-capped-stacked").await;
+        load_listpages_test_compiled_html(&runner, site_id, "shared-capped-stacked")
+            .await;
     for (idx, expected) in single_sections.iter().enumerate() {
         assert_eq!(
             section(&stacked_html, idx),
