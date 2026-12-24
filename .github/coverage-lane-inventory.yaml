@@ -69,7 +69,7 @@ lanes:
     report: { format: Cobertura, path: deepwell/cobertura.xml, upload: codecov-action v7.1.1 with files pinned, flags: [deepwell], token_gated: true }
     exclusions:
       - { what: deepwell-core and all other workspace members, reason: the PR variant of the job builds only the deepwell-render package }
-    merge_action: feeds the codecov/patch 80% status for deepwell/deepwell-render/src/ paths; audit sample PR #4838 head 5b8bb190fb042f2b3f9f9e506b97127d0b3ea1e0 reported 76 files at 90.82% under this lane
+    merge_action: feeds the codecov/patch 100% status for deepwell/deepwell-render/src/ paths; audit sample PR #4838 head 5b8bb190fb042f2b3f9f9e506b97127d0b3ea1e0 reported 76 files at 90.82% under this lane
     comparability_note: "this lane's population (deepwell-render) is NOT the same population as wj-deepwell-core-develop (deepwell-core, services::render:: subset); the shared deepwell flag therefore mixes two contracts, which a later programme item addresses"
   - id: wj-deepwell-core-develop
     workflow: .github/workflows/codecov.yml
@@ -106,7 +106,7 @@ lanes:
     exclusions:
       - { what: every framerail test file except tests/wave28-core-sweep.test.ts, reason: the coverage script's default target list contains only that one file, so the normal unit entry point (scripts/run-framerail-unit-tests.sh, tests/*.test.js and tests/*.test.ts) is not the coverage source }
       - { what: framerail server entry points outside framerail/src/, reason: outside the flag path list in codecov.yml }
-    merge_action: feeds the codecov/patch 80% status for framerail/src/ paths
+    merge_action: feeds the codecov/patch 100% status for framerail/src/ paths
   - id: wj-codecov-noop
     workflow: .github/workflows/codecov.yml
     job: codecov-noop
@@ -121,7 +121,7 @@ lanes:
     report: { format: none, path: none, upload: "codecov-action v7.1.1 empty-upload, force true, token_gated: true" }
     exclusions:
       - { what: whole repository, reason: by construction for PRs that touch neither deepwell nor framerail coverage targets }
-    merge_action: "submits no coverage data; Codecov's pinned empty-upload command schedules the no-report notification and the patch status's explicit if_not_found: success makes the Codecov App publish codecov/patch as passing for verified no-op PRs, while measured PRs still enforce the 80% rule"
+    merge_action: "submits no coverage data; Codecov's pinned empty-upload command schedules the no-report notification and the patch status's explicit if_not_found: success makes the Codecov App publish codecov/patch as passing for verified no-op PRs, while measured PRs still enforce the 100% rule"
   - id: wj-pr-checks
     workflow: .github/workflows/pr-checks.yml
     job: targeted, formal, framerail-lint, framerail-unit
@@ -183,7 +183,7 @@ lanes:
     flags: []
     exclusions:
       - { what: wws (32 tracked src files), locales (111 tracked files), deepwell-models (172 tracked src files), shell, importer, install tooling, reason: no lane measures them today; they are recorded so the denominator discussion starts from tracked paths rather than from whichever files a report happened to contain. The audit develop report likewise showed no WWS, locale validator, or Standing files }
-    merge_action: none; the codecov/patch 80% rule does not apply to these paths today
+    merge_action: none; the codecov/patch 100% rule does not apply to these paths today
 
 packages:
   - { name: deepwell-core, manifest: deepwell/Cargo.toml, kind: workspace root package, production_paths: [deepwell/src/], tracked_src_files: 730 }
