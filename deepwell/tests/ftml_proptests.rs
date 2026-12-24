@@ -80,7 +80,7 @@ fn random_scalar(rng: &mut XorShift64) -> char {
         '\0', '\r', '\t', '[', ']', '<', '>', '@', '|', '\\', '\'', '"', '`', '%',
         '\u{feff}', '\u{2028}', '\u{0301}', '彫', '😀',
     ];
-    if rng.next_u64() % 3 != 0 {
+    if !rng.next_u64().is_multiple_of(3) {
         return *rng.pick(INTERESTING);
     }
     loop {
@@ -118,7 +118,7 @@ fn generate_wikitext(rng: &mut XorShift64, max_fragments: usize) -> String {
     let mut out = String::new();
     for _ in 0..count {
         out.push_str(rng.pick(FRAGMENTS));
-        if rng.next_u64() % 3 == 0 {
+        if rng.next_u64().is_multiple_of(3) {
             let noise_len = 1 + ((rng.next_u64() as usize) % 24);
             for _ in 0..noise_len {
                 out.push(random_scalar(rng));
