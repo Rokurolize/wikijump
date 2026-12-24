@@ -1016,7 +1016,6 @@ impl<'a> ModuleEventScanner<'a> {
                     source[..cursor].trim_end_matches(char::is_whitespace).len();
                 let whitespace = &source[head_end..cursor];
                 if list_pages_compatibility
-                    && quote.is_none()
                     && subname_end <= head_end
                     && bytes
                         .get(cursor..cursor + b"[[/module]]".len())
@@ -1027,7 +1026,35 @@ impl<'a> ModuleEventScanner<'a> {
                 {
                     let validation_head =
                         source[subname_end..head_end].trim_start_matches([' ', '\t']);
-                    if !wikidot_list_pages_arguments(validation_head).is_empty()
+                    if quote == Some(b'"')
+                        && first_rollback_marker.is_none()
+                        && let Some((before, tail)) = validation_head.rsplit_once("=\"")
+                        && tail.contains(['\n', '\r'])
+                        && !tail.contains('"')
+                    {
+                        let prefix = before.trim_end_matches(|ch: char| {
+                            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')
+                        });
+                        if prefix.len() < before.len()
+                            && (prefix.is_empty()
+                                || prefix.ends_with(char::is_whitespace))
+                            && list_pages_runtime_head_can_execute(prefix.trim_end())
+                        {
+                            finish_head_scan!(
+                                cursor,
+                                ModuleOpeningEnd::Complete {
+                                    opening_end: head_end - validation_head.len()
+                                        + prefix.trim_end().len(),
+                                    body_start: cursor,
+                                    subname_end,
+                                    runtime_safe: false,
+                                    default_template: true,
+                                }
+                            );
+                        }
+                    }
+                    if quote.is_none()
+                        && !wikidot_list_pages_arguments(validation_head).is_empty()
                         && list_pages_runtime_head_can_execute(validation_head)
                     {
                         finish_head_scan!(

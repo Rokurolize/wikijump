@@ -18,6 +18,30 @@
 use super::*;
 
 #[tokio::test]
+async fn listpages_unterminated_argument_consumes_its_body_and_closer() {
+    let mut runner = TestRunner::setup().await;
+    let site_id = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded site")
+        .site
+        .site_id;
+    let slug = "listpages-incomplete-head";
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        slug,
+        "ListPages incomplete head",
+        "FIRST\n[[module ListPages category=\"dh26b7f9absent\" limit=\"1\" name=\"unterminated\nBODY|%%fullname%%\n[[/module]]\nLAST",
+    )
+    .await;
+    let body = load_listpages_test_compiled_html(&runner, site_id, slug).await;
+    let between_tags = regex::Regex::new(r">\s+<").unwrap();
+    assert_eq!(
+        between_tags.replace_all(body.trim(), "><"),
+        r#"<p>FIRST</p><div class="list-pages-box"></div><p>LAST</p>"#
+    );
+}
+
+#[tokio::test]
 async fn listpages_combined_and_separate_templates_match_live_container_dom() {
     const PREFIX: &str = "fixture-listpages-container-target";
     const HOLDER: &str = "fixture-listpages-container-holder";
