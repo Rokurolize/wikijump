@@ -99,7 +99,7 @@ case "$1" in
 esac
 `)
 
-  for (const command of ["cargo", "cargo-nextest", "npm", "pnpm", "python3"]) {
+  for (const command of ["cargo", "cargo-nextest", "npm", "pnpm", "python3", "sqlx"]) {
     writeExecutable(path.join(bin, command), `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "${command}" == python3 && "$1" == -c ]]; then exit 0; fi
