@@ -93,6 +93,20 @@ test("machine-generated Devin session footers are exempt from hard-wrap checks",
   assert.equal(lint({ prose: wrapped }).length, 1)
   const crlf = pullRequestBodyInputs({ pull_request: { body: `- One complete item.\r\n\r\n${footer.replaceAll("\n", "\r\n")}\r\n`, user: { login: "Rokurolize" } } })
   assert.equal(lint({ prose: crlf }).length, 0)
+
+  const banner = [
+    "<!-- devin-bot-banner-begin -->",
+    "---",
+    "",
+    "<p><picture><source srcset=\"https://app.devin.ai/assets/email/devin-mark.png\"><img height=\"63\" alt=\"\" align=\"left\"></picture><strong><a href=\"https://app.devin.ai\">Devin</a> opened this PR for @Rokurolize</strong><br>",
+    "Implemented in session <a href=\"https://app.devin.ai/sessions/example\">Example session</a><br>",
+    "<a href=\"https://app.devin.ai/review/Rokurolize/wikijump/pull/1\">Review&nbsp;with&nbsp;Devin</a> · <a href=\"https://app.devin.ai/desktop/session/example\">Open&nbsp;in&nbsp;Devin&nbsp;Desktop</a></p>",
+    "<!-- devin-bot-banner-end -->",
+  ].join("\n")
+  const bannerBody = pullRequestBodyInputs({ pull_request: { body: `- One complete item.\n\n${banner}\n`, user: { login: "Rokurolize" } } })
+  assert.equal(lint({ prose: bannerBody }).length, 0)
+  const wrappedBeforeBanner = pullRequestBodyInputs({ pull_request: { body: `A paragraph starts\nand continues here.\n\n${banner}\n`, user: { login: "Rokurolize" } } })
+  assert.equal(lint({ prose: wrappedBeforeBanner }).length, 1)
 })
 
 test("forbidden added comment shapes are rejected and externally constrained comments pass", () => {
