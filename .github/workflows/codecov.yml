@@ -140,7 +140,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
       - name: Request Codecov no-op empty upload
         id: codecov-empty-upload
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         continue-on-error: true
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -266,7 +266,7 @@ jobs:
       - name: Upload Framerail coverage to Codecov
         id: codecov-upload
         if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         continue-on-error: true
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -473,7 +473,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell render coverage report
@@ -548,7 +548,7 @@ jobs:
       - name: Upload Deepwell render coverage to Codecov
         id: codecov-upload
         if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         continue-on-error: true
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -687,7 +687,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell core coverage report
@@ -762,7 +762,7 @@ jobs:
       - name: Upload Deepwell core coverage to Codecov
         id: codecov-upload
         if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         continue-on-error: true
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -913,7 +913,7 @@ jobs:
           restore-keys: |
             deepwell-llvm-cov-ci-deps-${{ runner.os }}-
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: cargo-llvm-cov
       - name: Generate Deepwell core unit coverage report
@@ -977,7 +977,7 @@ jobs:
       - name: Upload Deepwell core unit coverage to Codecov
         id: codecov-upload
         if: ${{ steps.codecov-payload.outputs.payload_state == 'verified' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         continue-on-error: true
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -1243,7 +1243,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Upload Deepwell integration coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         if: ${{ env.CODECOV_TOKEN != '' && steps.integration-completion.outputs.completed == 'true' }}
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -1253,7 +1253,7 @@ jobs:
           disable_search: true
           fail_ci_if_error: true
       - name: Upload partial Deepwell integration coverage to Codecov under the diagnostic flag
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         if: ${{ env.CODECOV_TOKEN != '' && steps.integration-completion.outputs.completed != 'true' }}
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
