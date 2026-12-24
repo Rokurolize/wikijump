@@ -18,7 +18,7 @@ members = [".", "shell", "relation-impl-derive", "ftml-wasm", "deepwell-render",
 
 # Declared here so Dependabot updates root-package requirements too (dependabot-core#14196).
 [workspace.dependencies]
-ftml = { git = "https://github.com/Rokurolize/ftml", rev = "6bcfc1ac00b0b83e680c2fe4e508c8068c03c430", version = "1.42.1" }
+ftml = { git = "https://github.com/Rokurolize/ftml", rev = "c1a8d6a4a69e77cbea2eaeb2a62db2a46a45ecb8", version = "1.42.1" }
 argon2 = "0.6.0"
 arraystring = "0.3"
 askama = "0.16"
