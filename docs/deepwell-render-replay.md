@@ -96,9 +96,7 @@ The frozen corpus snapshot stores net page rating but older rows do not store
 the ListPages `%%rating_votes%%` count. Deepwell reads `votes_count` from the
 snapshot metadata when present. When absent, it supplies zero so components
 select their explicit no-votes state; it never invents an upvote/downvote count
-from the net score. `[[#expr]]` and `[[#ifexpr]]` use a bounded 256-byte grammar
-covering arithmetic, comparisons, boolean literals, `&&`/`||`, and
-`abs`/`min`/`max`; the false branch of `[[#ifexpr]]` is optional. Division by
+from the net score. `[[#expr]]` and `[[#ifexpr]]` historically referenced a 256-byte grammar covering arithmetic, comparisons, boolean literals, `&&`/`||`, and `abs`/`min`/`max`; note that live Wikidot evidence in [wikidot-compatibility-security.md](wikidot-compatibility-security.md#expr-does-not-enforce-the-documented-256-character-limit) shows `#expr` does not enforce a 256-character limit. The false branch of `[[#ifexpr]]` is optional. Division by
 zero produces numeric zero only so a hidden nonzero-vote branch cannot leak
 parser syntax. Malformed or unknown expressions remain literal and therefore
 remain replay failures.

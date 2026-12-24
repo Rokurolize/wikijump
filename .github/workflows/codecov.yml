@@ -189,6 +189,13 @@ jobs:
         run: |
           corepack enable
           corepack prepare pnpm@12.28.0 --activate
+      - name: Cache the pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-framerail-${{ runner.os }}-${{ hashFiles('framerail/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-framerail-${{ runner.os }}-
       - name: Install Framerail dependencies
         run: pnpm --dir framerail install --frozen-lockfile
       - name: Run Framerail coverage
@@ -394,6 +401,13 @@ jobs:
         run: |
           corepack enable
           corepack prepare pnpm@12.28.0 --activate
+      - name: Cache the pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-framerail-${{ runner.os }}-${{ hashFiles('framerail/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-framerail-${{ runner.os }}-
       - name: Install Framerail dependencies
         run: pnpm --dir framerail install --frozen-lockfile
       - name: Install Chromium for Playwright
@@ -1107,6 +1121,15 @@ jobs:
           test -n "$channel"
           rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview
           rustup default "$channel"
+      - name: Start sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: Restore sqlx-cli and cargo-nextest cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/sqlx
+            ~/.cargo/bin/cargo-nextest
+          key: cargo-tools-${{ runner.os }}-sqlx-0.9.1-machete-0.10.1-nextest-0.9.152
       - name: Install cargo-nextest
         run: |
           set -euo pipefail
@@ -1146,6 +1169,7 @@ jobs:
         id: integration-tests
         continue-on-error: true
         env:
+          RUSTC_WRAPPER: sccache
           RUSTFLAGS: "-C instrument-coverage -C link-arg=-fuse-ld=mold"
           LLVM_PROFILE_FILE: ${{ github.workspace }}/coverage/profraw/deepwell-%8m.profraw
           WIKIJUMP_DEEPWELL_JUNIT_DIR: ${{ runner.temp }}

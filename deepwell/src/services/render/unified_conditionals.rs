@@ -29,6 +29,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 const MAX_UNIFIED_IF_DEPTH: usize = 16;
+const MAX_UNIFIED_IF_EXPR_DEPTH: usize = 64;
 
 static INLINE_IF_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\[\[if[ \t]+(?P<cond>[^\]|\r\n]+)\|(?P<branches>[^\r\n\]]+)\]\]")
@@ -328,6 +329,7 @@ pub(crate) fn evaluate_condition_expr(
     let mut parser = ExprParser {
         tokens: &tokens,
         pos: 0,
+        depth: 0,
         ctx,
     };
     parser.parse_or()
@@ -478,6 +480,7 @@ fn tokenize_expr(input: &str) -> Vec<Token> {
 struct ExprParser<'a> {
     tokens: &'a [Token],
     pos: usize,
+    depth: usize,
     ctx: &'a UnifiedConditionalContext<'a>,
 }
 
@@ -516,8 +519,14 @@ impl<'a> ExprParser<'a> {
 
     fn parse_not(&mut self) -> bool {
         if matches!(self.peek(), Some(Token::Not)) {
+            if self.depth >= MAX_UNIFIED_IF_EXPR_DEPTH {
+                return false;
+            }
             self.next();
-            return !self.parse_not();
+            self.depth += 1;
+            let value = !self.parse_not();
+            self.depth -= 1;
+            return value;
         }
         self.parse_primary()
     }
@@ -525,8 +534,13 @@ impl<'a> ExprParser<'a> {
     fn parse_primary(&mut self) -> bool {
         match self.peek() {
             Some(Token::LParen) => {
+                if self.depth >= MAX_UNIFIED_IF_EXPR_DEPTH {
+                    return false;
+                }
                 self.next();
+                self.depth += 1;
                 let val = self.parse_or();
+                self.depth -= 1;
                 if matches!(self.peek(), Some(Token::RParen)) {
                     self.next();
                 }
@@ -796,5 +810,21 @@ mod tests {
         assert!(!wikitext_has_executable_unified_if(&text));
         resolve_unified_conditionals(&mut text, &ctx);
         assert_eq!(text, original);
+    }
+
+    #[test]
+    fn deeply_nested_expressions_fail_closed_without_stack_overflow() {
+        let info = test_page_info(None, &[], 0);
+        let ctx = UnifiedConditionalContext {
+            page_info: &info,
+            active_lock: None,
+            viewer_user_id: None,
+            viewer_identity_is_actual: true,
+            url: UrlArguments::default(),
+        };
+        let not_expr = format!("{}true", "!".repeat(2000));
+        let _ = evaluate_condition_expr(&not_expr, &ctx);
+        let paren_expr = format!("{}true{}", "(".repeat(2000), ")".repeat(2000));
+        assert!(!evaluate_condition_expr(&paren_expr, &ctx));
     }
 }

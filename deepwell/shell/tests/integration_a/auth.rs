@@ -102,31 +102,52 @@ fn login_params(name: &str) -> serde_json::Value {
     })
 }
 
-fn current_totp(secret: &str, runner: &TestRunner) -> u32 {
+fn build_totp(secret: &str, runner: &TestRunner) -> TOTP {
     let secret_bytes = BASE32_NOPAD
         .decode(secret.as_bytes())
         .expect("test TOTP secret should be valid base32");
-    let totp = TOTP::builder()
+    TOTP::builder()
         .secret(secret_bytes)
         .algorithm(TotpAlgorithm::SHA256)
         .digits(runner.config().totp_digits)
         .time_step(runner.config().totp_time_step)
         .build()
-        .expect("TOTP builder should accept Deepwell configuration");
+        .expect("TOTP builder should accept Deepwell configuration")
+}
+
+async fn fresh_totp(secret: &str, runner: &TestRunner) -> u32 {
+    let timestamp = common::wait_for_fresh_totp_window(
+        runner.config().totp_time_step,
+        runner.config().totp_time_skew,
+        5,
+    )
+    .await;
+    build_totp(secret, runner).generate_at(timestamp)
+}
+
+fn current_totp(secret: &str, runner: &TestRunner) -> u32 {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("test clock should be after the Unix epoch")
         .as_secs()
         .checked_add_signed(runner.config().totp_time_skew)
         .expect("configured TOTP time offset should produce a valid timestamp");
-
-    totp.generate_at(timestamp)
+    build_totp(secret, runner).generate_at(timestamp)
 }
 
 fn wrong_current_totp(runner: &TestRunner) -> String {
-    let code = current_totp(TEST_MFA_SECRET, runner);
-    let modulus = 10_u32.pow(runner.config().totp_digits);
-    ((code + 1) % modulus).to_string()
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("test clock should be after the Unix epoch")
+        .as_secs()
+        .checked_add_signed(runner.config().totp_time_skew)
+        .expect("configured TOTP time offset should produce a valid timestamp");
+    common::wrong_totp_code(
+        &build_totp(TEST_MFA_SECRET, runner),
+        timestamp,
+        runner.config().totp_time_step,
+        runner.config().totp_digits,
+    )
 }
 
 #[tokio::test]
@@ -224,7 +245,7 @@ async fn restricted_mfa_session_has_a_shared_five_failure_budget() {
         auth_mfa_verify,
         json!({
             "session_token": below_limit_login.session_token,
-            "totp_or_code": current_totp(TEST_MFA_SECRET, &runner).to_string(),
+            "totp_or_code": fresh_totp(TEST_MFA_SECRET, &runner).await.to_string(),
             "ip_address": common::IP_ADDRESS,
             "user_agent": "deepwell-auth-test-mfa-valid-below-limit",
         }),
@@ -588,12 +609,12 @@ async fn mfa_setup_reset_disable_and_totp_login_flow() {
         .time_step(runner.config().totp_time_step)
         .build()
         .expect("TOTP builder should accept Deepwell configuration");
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("test clock should be after the Unix epoch")
-        .as_secs()
-        .checked_add_signed(runner.config().totp_time_skew)
-        .expect("configured TOTP time offset should produce a valid timestamp");
+    let timestamp = common::wait_for_fresh_totp_window(
+        runner.config().totp_time_step,
+        runner.config().totp_time_skew,
+        5,
+    )
+    .await;
     let session_token = run_endpoint!(
         runner,
         auth_mfa_verify,
@@ -658,21 +679,19 @@ async fn restricted_mfa_sessions_expire_after_repeated_failed_totp_attempts() {
         .time_step(runner.config().totp_time_step)
         .build()
         .expect("TOTP builder should accept Deepwell configuration");
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("test clock should be after the Unix epoch")
-        .as_secs()
-        .checked_add_signed(runner.config().totp_time_skew)
-        .expect("configured TOTP time offset should produce a valid timestamp");
+    let timestamp = common::wait_for_fresh_totp_window(
+        runner.config().totp_time_step,
+        runner.config().totp_time_skew,
+        5,
+    )
+    .await;
     let valid_code = totp.generate_at(timestamp).to_string();
-    let modulus = 10_u32.pow(runner.config().totp_digits);
-    let wrong_code = (valid_code
-        .parse::<u32>()
-        .expect("TOTP code should be numeric")
-        + 1)
-    .checked_rem(modulus)
-    .expect("TOTP modulus should be nonzero")
-    .to_string();
+    let wrong_code = common::wrong_totp_code(
+        &totp,
+        timestamp,
+        runner.config().totp_time_step,
+        runner.config().totp_digits,
+    );
 
     for attempt in 0..5 {
         let error = run_endpoint_err!(
@@ -984,7 +1003,7 @@ async fn totp_code_cannot_be_replayed_for_a_second_login() {
     let n = next_n();
     let (name, user_id) = create_auth_test_user(&runner, n, true).await;
 
-    let code = current_totp(TEST_MFA_SECRET, &runner);
+    let code = fresh_totp(TEST_MFA_SECRET, &runner).await;
 
     let first_login = run_endpoint!(runner, auth_login, login_params(&name));
     assert!(first_login.needs_mfa);
@@ -1037,7 +1056,7 @@ async fn totp_code_cannot_be_replayed_for_a_second_login() {
         auth_mfa_verify,
         json!({
             "session_token": next_login.session_token,
-            "totp_or_code": current_totp(TEST_MFA_SECRET, &runner).to_string(),
+            "totp_or_code": fresh_totp(TEST_MFA_SECRET, &runner).await.to_string(),
             "ip_address": common::IP_ADDRESS,
             "user_agent": "deepwell-auth-test-totp-next-step",
         }),
@@ -1108,7 +1127,10 @@ async fn mfa_disable_requires_password_and_second_factor() {
     run_endpoint!(
         runner,
         auth_mfa_disable,
-        disable_params(PASSWORD, current_totp(TEST_MFA_SECRET, &runner).to_string(),)
+        disable_params(
+            PASSWORD,
+            fresh_totp(TEST_MFA_SECRET, &runner).await.to_string()
+        )
     );
     let user = UserService::get_real(runner.context(), Reference::Id(user_id))
         .await

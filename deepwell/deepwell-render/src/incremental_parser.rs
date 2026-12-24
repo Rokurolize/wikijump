@@ -196,8 +196,12 @@ impl IncrementalWikitextParser {
         page_info: &PageInfo<'_>,
         settings: &WikitextSettings,
     ) -> IncrementalParseStats {
-        let start = edit.start.min(self.source.len());
-        let end = edit.end.clamp(start, self.source.len());
+        let start = self
+            .source
+            .floor_char_boundary(edit.start.min(self.source.len()));
+        let end = self
+            .source
+            .floor_char_boundary(edit.end.clamp(start, self.source.len()));
         self.source.replace_range(start..end, &edit.replacement);
         self.reparse(page_info, settings)
     }
@@ -382,5 +386,29 @@ Beta -- gamma.";
         assert_eq!(stats2.reused_chunks, 0);
         assert_eq!(stats2.reparsed_chunks, 2);
         assert_eq!(parser.rendered_html(), full_render(source, &info, &wikidot));
+    }
+
+    #[test]
+    fn apply_edit_clamps_non_char_boundary_offsets_without_panicking() {
+        let mut parser = IncrementalWikitextParser::new();
+        let info = page_info();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        parser.set_source("é", &info, &settings);
+
+        let edit = TextEdit {
+            start: 1,
+            end: 1,
+            replacement: "x".to_owned(),
+        };
+        parser.apply_edit(&edit, &info, &settings);
+        assert_eq!(parser.source(), "xé");
+
+        let inverted = TextEdit {
+            start: 99,
+            end: 2,
+            replacement: "y".to_owned(),
+        };
+        parser.apply_edit(&inverted, &info, &settings);
+        assert_eq!(parser.source(), "xéy");
     }
 }

@@ -1,4 +1,6 @@
-# Monorepo: Modules
+# Monorepo: Modules (Historical)
+
+> Note: This document describes a legacy layout (`modules/`, root `package.json`, `pnpm modules:*`, and `pnpm changeset`) that no longer exists in this repository. Keep it only as historical reference until removed.
 
 Modules are the packages that can be found in the `modules/` folder. They're intended as self-contained ESM available to other packages, such as a website or build tool. They're usually uncompiled/unbuilt, being consumed directly from their source.
 

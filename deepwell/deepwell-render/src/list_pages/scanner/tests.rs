@@ -2740,3 +2740,20 @@ fn scp9491_revision_five_include_rate_span_seam_does_not_invert_ranges() {
 
     assert!(modules.is_empty(), "{modules:#?}");
 }
+
+#[test]
+fn deeply_repeated_unclosed_listpages_markers_do_not_overflow_stack() {
+    let repeated_at = r#"[[module ListPages category="a"]]@@
+"#
+    .repeat(250);
+    let repeated_doc = "[[module listpages]]}}".repeat(250);
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let _ = find_list_pages_module_matches(&repeated_at);
+            let _ = find_list_pages_module_matches(&repeated_doc);
+        })
+        .expect("spawn bounded-stack scanner thread")
+        .join()
+        .expect("scanner must not overflow a 512 KiB stack");
+}
