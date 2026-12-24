@@ -512,7 +512,7 @@ test("Codecov restores the warmed llvm-cov CI deps cache and produces both Deepw
   const patchStart = codecovConfig.indexOf("    patch:\n")
   assert.ok(patchStart >= 0, "codecov patch status is missing")
   const patchBlock = codecovConfig.slice(patchStart, codecovConfig.indexOf("\nflags:\n", patchStart))
-  assert.match(patchBlock, /target: 80%/u)
+  assert.match(patchBlock, /target: 100%/u)
   assert.match(patchBlock, /if_not_found: success/u)
   assert.match(patchBlock, /flags:\n          - patch-deepwell-core\n          - patch-deepwell-render\n          - patch-framerail/u)
   assert.match(patchBlock, /paths:\n          - deepwell\/src\/\n          - deepwell\/deepwell-render\/src\/\n          - framerail\/src\//u)
