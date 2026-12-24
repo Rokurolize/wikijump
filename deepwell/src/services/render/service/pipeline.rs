@@ -22,6 +22,7 @@ use super::super::compat::wikidot_gallery::{
     encode_current_page_image_names, load_current_page_image_names,
     restore_current_page_image_alts,
 };
+use super::super::runtime_modules::resolve_theme_previewers;
 use super::super::url_arguments::wikitext_has_first_attachment_image;
 use super::{
     AttributeMap, CodeBlock, CompatCodeBlock, CompatHtmlFragments, CompatTextFragments,
@@ -561,6 +562,11 @@ impl RenderService {
                 .into());
             }
             drop(fallback_render_stage);
+            resolve_theme_previewers(
+                &mut html_output.body,
+                page_preview,
+                defer_residual_marker_cleanup,
+            );
             if let Some((trace, CorpusRenderScope::Body)) = trace {
                 trace.set_dimension(
                     CorpusRenderDimension::OutputBytes,
@@ -1059,6 +1065,11 @@ impl RenderService {
                 );
         }
 
+        resolve_theme_previewers(
+            &mut html_output.body,
+            page_preview,
+            defer_residual_marker_cleanup,
+        );
         if let Some((trace, CorpusRenderScope::Body)) = trace {
             trace.set_dimension(
                 CorpusRenderDimension::OutputBytes,

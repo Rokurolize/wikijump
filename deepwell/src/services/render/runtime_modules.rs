@@ -10,7 +10,7 @@ mod tag_cloud;
 mod theme_previewer;
 pub(crate) use theme_previewer::{apply_theme_previewer, has_theme_previewer_no_ui};
 pub(super) use theme_previewer::{
-    has_theme_previewer_blank, is_theme_previewer_no_ui_head,
+    has_theme_previewer_blank, is_theme_previewer_no_ui_head, resolve_theme_previewers,
     theme_previewer_directive_head, theme_previewer_url,
 };
 mod user_lists;
@@ -1133,7 +1133,7 @@ impl RenderService {
             if page_preview {
                 THEME_PREVIEWER_PREVIEW_ERROR_HTML
             } else {
-                &theme_previewer::THEME_SELECTOR
+                &theme_previewer::THEME_SELECTOR_SLOT
             }
         } else {
             debug_assert!(name.eq_ignore_ascii_case("WhoInvited"));
