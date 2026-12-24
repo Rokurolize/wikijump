@@ -45,6 +45,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -1487,6 +1488,28 @@ def pinned_source(repository: Path, target: str):
                     raise
 
 
+def resolve_build_tools() -> None:
+    """Resolve user toolchains for non-interactive promotion shells."""
+    if not shutil.which("node"):
+        nvm = Path(os.environ.get("NVM_DIR") or Path.home() / ".nvm")
+        if (nvm / "nvm.sh").is_file():
+            result = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c",
+                 'source "$NVM_DIR/nvm.sh" --no-use >/dev/null && nvm which default'],
+                env={**os.environ, "NVM_DIR": str(nvm)},
+                text=True, capture_output=True, timeout=15,
+            )
+            node = Path(result.stdout.strip())
+            if result.returncode == 0 and node.is_absolute() and node.is_file() and os.access(node, os.X_OK):
+                os.environ["PATH"] = os.pathsep.join((str(node.parent), os.environ["PATH"]))
+        if not shutil.which("node"):
+            raise RuntimeError("Node.js missing from PATH. Install Node.js or set an installed nvm default.")
+    if not shutil.which("cargo"):
+        cargo_bin = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo") / "bin"
+        if shutil.which("cargo", path=str(cargo_bin)):
+            os.environ["PATH"] = os.pathsep.join((os.environ["PATH"], str(cargo_bin)))
+
+
 def main() -> int:
     args = parse_args()
     if args.source_root is None:
@@ -1497,6 +1520,7 @@ def main() -> int:
     else:
         source_root = args.source_root.resolve()
         run_from_source_root(source_root)
+    resolve_build_tools()
     if run("git", "status", "--porcelain", cwd=source_root):
         raise ValueError("source checkout must be clean")
     target = run("git", "rev-parse", "HEAD^{commit}", cwd=source_root)

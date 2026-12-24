@@ -3,6 +3,7 @@ from __future__ import annotations
 import concurrent.futures
 import inspect
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +18,39 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 import promote  # noqa: E402
 
 
+
+
+class BuildToolResolutionTest(unittest.TestCase):
+    def test_noninteractive_promotion_tracks_nvm_default_and_preserves_path(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ):
+            nvm = Path(root) / "fake nvm"
+            nvm.mkdir()
+            (nvm / "nvm.sh").write_text(
+                'nvm() { test "$1 $2" = "which default" && cat "$NVM_DIR/default"; }\n'
+            )
+            tools = Path(root) / "tools"
+            tools.mkdir()
+            for name in ("bash", "cat"):
+                (tools / name).symlink_to("/bin/" + name)
+            cargo = Path(root) / "cargo" / "bin" / "cargo"
+            cargo.parent.mkdir(parents=True)
+            cargo.symlink_to("/bin/true")
+            os.environ.update(NVM_DIR=str(nvm), CARGO_HOME=str(cargo.parent.parent))
+            for version in ("v1", "v2"):
+                node = nvm / version / "bin" / "node"
+                node.parent.mkdir(parents=True)
+                node.symlink_to("/bin/true")
+                (nvm / "default").write_text(str(node))
+                os.environ["PATH"] = str(tools)
+                promote.resolve_build_tools()
+                self.assertEqual(promote.shutil.which("node"), str(node))
+                self.assertEqual(promote.shutil.which("cargo"), str(cargo))
+                (nvm / "default").unlink()
+                promote.resolve_build_tools()
+                self.assertEqual(promote.shutil.which("node"), str(node))
+            os.environ["PATH"] = str(tools)
+            with self.assertRaisesRegex(RuntimeError, "Node.js missing"):
+                promote.resolve_build_tools()
 
 
 class RehearsalReasonTest(unittest.TestCase):
