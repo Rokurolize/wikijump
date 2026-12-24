@@ -304,6 +304,18 @@ test("PR checks wire compatibility selection into the targeted gate", () => {
   assert.match(source, /install\/local\/wikidot-verification\/run-compat-checks\.mjs --paths-file \/tmp\/pr-changed-files\.txt --mode checkpoint/u)
 })
 
+test("verification-only targeted checks do not install the Rust toolchain", () => {
+  const prChecks = workflow("pr-checks.yml")
+  assert.match(prChecks, /echo "rust=\$\(\( deepwell \|\| wws \|\| locales \)\)"/u)
+  assert.doesNotMatch(prChecks, /rust=\$\(\( deepwell \|\| wws \|\| locales \|\| verification \)\)/u)
+
+  const verificationPackage = JSON.parse(read("install/local/wikidot-verification/package.json"))
+  assert.equal(
+    verificationPackage.scripts.test,
+    "../../../scripts/run-test-no-external-network.sh node --test tests/*.test.mjs"
+  )
+})
+
 test("Clippy is release-tier only, not a per-PR gate", () => {
   const prChecks = workflow("pr-checks.yml")
   assert.doesNotMatch(prChecks, /cargo clippy\b/u)
