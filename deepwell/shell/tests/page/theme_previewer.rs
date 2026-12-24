@@ -207,3 +207,72 @@ async fn saved_theme_previewer_selects_the_requested_stylesheet_for_each_view() 
         }
     }
 }
+
+#[tokio::test]
+async fn listpages_theme_previewer_keeps_backlinks_in_saved_rows_and_preview() {
+    let mut runner = TestRunner::setup().await;
+    let site_id = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .expect("seeded site")
+        .site
+        .site_id;
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        "nested-theme-target",
+        "Theme and backlinks",
+        "THEME_START\n[[module ThemePreviewer]]\nTHEME_END\nBACKLINKS_START\n[[module Backlinks]]\nBACKLINKS_END",
+    )
+    .await;
+    let source = concat!(
+        "[[module ListPages name=\"nested-theme-target\"]]\n%%first_paragraph%%\n[[/module]]\n\n",
+        "[[module ListPages name=\"nested-theme-target\"]]\n%%content%%\n[[/module]]",
+    );
+    create_listpages_test_page(
+        &mut runner,
+        site_id,
+        "nested-theme-rows",
+        "Theme rows",
+        source,
+    )
+    .await;
+    runner.set_request_context(RequestContext {
+        site_id: Some(site_id),
+        ..Default::default()
+    });
+    let view = run_endpoint!(
+        runner,
+        page_view,
+        json!({
+            "site_id": site_id, "session_token": null,
+            "route": {"slug": "nested-theme-rows", "extra": ""}, "locales": ["en-US", "en"],
+        })
+    );
+    let GetPageViewOutput::Found {
+        compiled_body_html: body,
+        ..
+    } = view
+    else {
+        panic!("expected saved ListPages holder");
+    };
+    let preview = run_endpoint!(
+        runner,
+        wikidot_page_preview,
+        json!({"site_id": site_id, "title": "Theme rows", "wikitext": source})
+    );
+    for (html, is_preview) in [(body.as_str(), false), (preview.body.as_str(), true)] {
+        assert_eq!(html.matches("THEME_START").count(), 2, "{html}");
+        assert_eq!(html.matches("backlinks-module-box").count(), 2, "{html}");
+        assert_eq!(html.matches("BACKLINKS_END").count(), 2, "{html}");
+        assert_eq!(
+            html.matches("<select").count(),
+            if is_preview { 0 } else { 2 },
+            "{html}"
+        );
+        assert_eq!(
+            html.matches("Preview mode error").count(),
+            if is_preview { 2 } else { 0 },
+            "{html}"
+        );
+        assert!(!html.contains("data-wj-theme-previewer"), "{html}");
+    }
+}

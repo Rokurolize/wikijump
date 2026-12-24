@@ -161,8 +161,29 @@ const BUILT_IN_THEMES: &[(i64, &str)] = &[
     (123, "Webbish (older) - no side bar"),
 ];
 
-pub(super) static THEME_SELECTOR: LazyLock<String> =
-    LazyLock::new(|| theme_selector(None));
+static THEME_SELECTOR: LazyLock<String> = LazyLock::new(|| theme_selector(None));
+
+pub(super) static THEME_SELECTOR_SLOT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        r#"<div data-wj-theme-previewer="{}"></div>"#,
+        uuid::Uuid::new_v4().as_simple()
+    )
+});
+
+pub(in crate::services::render) fn resolve_theme_previewers(
+    body: &mut String,
+    page_preview: bool,
+    nested: bool,
+) {
+    if !nested && body.contains(THEME_SELECTOR_SLOT.as_str()) {
+        let replacement = if page_preview {
+            super::THEME_PREVIEWER_PREVIEW_ERROR_HTML
+        } else {
+            THEME_SELECTOR.as_str()
+        };
+        *body = body.replace(THEME_SELECTOR_SLOT.as_str(), replacement);
+    }
+}
 
 fn theme_selector(selected: Option<i64>) -> String {
     let mut html = String::from(
@@ -218,7 +239,41 @@ pub(crate) fn apply_theme_previewer(
 
 #[cfg(test)]
 mod selector_tests {
+    use super::super::{CompatHtmlFragments, RenderService};
     use super::*;
+    use crate::services::render::{CorpusRenderScope, CorpusRenderTrace};
+
+    #[test]
+    fn nested_theme_previewer_waits_for_the_outer_page() {
+        let slot = RenderService::render_static_account_module("ThemePreviewer", false);
+        let mut fragments = CompatHtmlFragments::new("");
+        let backlinks = fragments
+            .push_block_html(r#"<div class="backlinks-module-box"></div>"#.to_owned());
+        let mut nested =
+            format!("{slot}<p>THEME_END<br />BACKLINKS_START{backlinks}</p>");
+        RenderService::finish_body(&mut nested, false, true, None);
+        assert!(!nested.contains("<select"));
+        let restored = fragments.restore(&nested);
+        assert!(restored.contains("backlinks-module-box"));
+        for preview in [false, true] {
+            let mut body = restored.clone();
+            let trace = CorpusRenderTrace::new();
+            RenderService::finish_body(
+                &mut body,
+                preview,
+                false,
+                Some((&trace, CorpusRenderScope::Body)),
+            );
+            assert_eq!(
+                trace.snapshot().dimensions["output_bytes"],
+                body.len() as u64
+            );
+            assert_eq!(body.contains("Preview mode error"), preview);
+            assert_eq!(body.contains("<select"), !preview);
+            assert!(!body.contains(slot));
+            assert!(body.contains("backlinks-module-box"));
+        }
+    }
 
     #[test]
     fn saved_selector_uses_the_requested_theme_only_on_its_own_page() {
