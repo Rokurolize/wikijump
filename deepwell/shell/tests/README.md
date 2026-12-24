@@ -15,36 +15,25 @@ To give a simple example, we can test that basic page operations work through a 
 
 Integration testing runs real deepwell processing code when it receives requests, and so needs a local database, Redis/Valkey instance, and S3-compatible object store. All changes to the database are reverted, but reverting changes to the remaining two are not yet implemented. The code assumes that database migrations and seeding have already been run.
 
-Run the full integration suite with one Rust test thread and an 8 MiB test-thread
-stack:
+Run the full integration suite through the task-owned runner, which provisions PostgreSQL, Valkey, and S3-compatible object-storage stacks, prepares and restores a keyed seed capture (unless `WIKIJUMP_DEEPWELL_SEED_CAPTURE=off`), and executes sharded `cargo-nextest` partitions with `--test-threads 1`:
 
 ```sh
-RUST_MIN_STACK=8388608 cargo test --workspace -- --test-threads 1
+node install/local/wikidot-verification/scripts/run-deepwell-integration-validation.mjs
 ```
 
-The tests deliberately share the seeded database and exercise row-locking paths,
-so running stateful integration cases concurrently can deadlock otherwise. Some
-renderer compatibility regressions also exceed Rust's default test-thread stack
-in debug builds. The repository preflight uses the same command.
+The tests deliberately share the seeded database inside each stack and exercise row-locking paths, so running stateful integration cases concurrently against the same database can deadlock otherwise. Set `WIKIJUMP_DEEPWELL_TEST_SHARDS` to control parallel shard count (defaulting to `12` in `scripts/preflight.sh` and `3` in GitHub Actions); pass `cargo-test` filters before `--` and harness arguments after `--`.
 
-If you are running Wikijump locally, all three backing services are provided for
-you. Use the serial command above rather than an unconstrained `cargo test`.
-More specifically, the suite needs the local database, cache, and files
-services plus completed migrations and seeding.
+If you are running manually against an already provisioned local stack instead of the task-owned runner, run serially with an 8 MiB test-thread stack (`RUST_MIN_STACK=8388608 cargo test --workspace -- --test-threads 1`), because some renderer compatibility regressions exceed Rust's default test-thread stack in debug builds.
 
 ### Known contention timeouts
 
-Three tests pass in isolation but have hit the committed 15-second per-test nextest cap while many task-owned stacks run side by side. They are not known functional failures and must not be marked `#[ignore]` merely for being slow under shard contention; rerun a timed-out test unloaded before treating its result as a verdict.
+Three tests pass in isolation but hit the default 15-second per-test nextest cap while many task-owned stacks run side by side. They are not known functional failures and must not be marked `#[ignore]` merely for being slow under shard contention; `deepwell/.config/nextest.toml` grants them explicit per-test timeouts (`120s` or `180s`), and you should rerun any timed-out test unloaded before treating its result as a verdict.
 
-- `listpages_perpage_renders_wikidot_pager_controls` (`shell/tests/page.rs`): isolated passes 6.93 s and 5.77 s; timed out in shard 2 of 12-way runs.
-- `foreign_source::namespaced_foreign_snapshots_resolve_the_fogwalker_chain` (`shell/tests/page/foreign_source.rs`): isolated pass 4.21 s; timed out in shard 10 of a 12-way run.
-- `text_block_rerender_race::older_rerender_does_not_overwrite_newer_blocks` (`shell/tests/integration_c/text_block_rerender_race.rs`): isolated pass 7.10 s and a post-merge unloaded recheck pass of 9.47 s; timed out in shard 8 of a 12-way run and shard 2 of a 6-way run.
+- `listpages_perpage_renders_wikidot_pager_controls` (`shell/tests/page.rs`): `120s` override in `deepwell/.config/nextest.toml`.
+- `foreign_source::namespaced_foreign_snapshots_resolve_the_fogwalker_chain` (`shell/tests/page/foreign_source.rs`): `120s` override in `deepwell/.config/nextest.toml`.
+- `text_block_rerender_race::older_rerender_does_not_overwrite_newer_blocks` (`shell/tests/integration_c/text_block_rerender_race.rs`): `180s` override in `deepwell/.config/nextest.toml`.
 
-The campaign record `/home/roku/.local/state/wikijump/muse-bhl/wj-parity-20261116/OC-SUITE-FIX.md` carries the full evidence, including `LANE/nofailfast3.log` and `LANE/final-rerun.log` (12-way reruns with zero `FAIL` lines and only contention `TIMEOUT`s), `LANE/final-6shards.log` (6 shards, 3038 tests passed, zero `FAIL` and zero `TIMEOUT`), `LANE/final-rebased-6shards.log` and `LANE/timeout-recheck.log` (the unloaded 9.47 s pass).
-
-GitHub Actions intentionally does not execute this integration suite. The
-maintained WSL preflight is the validation authority and runs the same
-network-guarded serial command before merge.
+GitHub Actions executes this integration suite in `.github/workflows/consolidated-validation.yml` (nightly and manual dispatch, 3 shards) and `.github/workflows/codecov.yml` (`deepwell-integration-coverage`, 3 shards on pushes to `develop`, dispatch, and `codecov.yml` changes). Targeted checks in `.github/workflows/pr-checks.yml` remain the pull-request merge signal.
 
 ### Quickstart Examples
 

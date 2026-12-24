@@ -3,6 +3,7 @@ use std::collections::HashMap;
 const MAX_SCSS_NESTING_DEPTH: usize = 16;
 const MAX_SCSS_MIXIN_DEPTH: usize = 8;
 const MAX_SCSS_OUTPUT_BYTES: usize = 256 * 1024;
+const MAX_SCSS_COMBINED_SELECTORS: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScssError {
@@ -62,7 +63,7 @@ pub fn strip_scss_comments(input: &str) -> String {
         } else if ch == b'"' && !in_single {
             in_double = !in_double;
         } else if !in_single && !in_double {
-            if input[i..].len() >= 4 && input[i..i + 4].eq_ignore_ascii_case("url(") {
+            if bytes[i..].len() >= 4 && bytes[i..i + 4].eq_ignore_ascii_case(b"url(") {
                 in_url = true;
             } else if in_url && ch == b')' {
                 in_url = false;
@@ -77,8 +78,11 @@ pub fn strip_scss_comments(input: &str) -> String {
     out
 }
 
-fn substitute_vars(input: &str, vars: &HashMap<String, String>) -> String {
-    let mut out = String::with_capacity(input.len());
+fn substitute_vars(
+    input: &str,
+    vars: &HashMap<String, String>,
+) -> Result<String, ScssError> {
+    let mut out = String::with_capacity(input.len().min(MAX_SCSS_OUTPUT_BYTES));
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -88,7 +92,12 @@ fn substitute_vars(input: &str, vars: &HashMap<String, String>) -> String {
             && let Some(rel_end) = input[i + 2..].find('}')
         {
             let inner = input[i + 2..i + 2 + rel_end].trim();
-            let replaced = substitute_vars(inner, vars);
+            let replaced = substitute_vars(inner, vars)?;
+            if out.len().saturating_add(replaced.len()) > MAX_SCSS_OUTPUT_BYTES {
+                return Err(ScssError {
+                    message: "compiled SCSS output exceeded maximum size".to_owned(),
+                });
+            }
             out.push_str(&replaced);
             i = i + 2 + rel_end + 1;
             continue;
@@ -106,6 +115,12 @@ fn substitute_vars(input: &str, vars: &HashMap<String, String>) -> String {
             if end > start {
                 let name = &input[start..end];
                 if let Some(val) = vars.get(name) {
+                    if out.len().saturating_add(val.len()) > MAX_SCSS_OUTPUT_BYTES {
+                        return Err(ScssError {
+                            message: "compiled SCSS output exceeded maximum size"
+                                .to_owned(),
+                        });
+                    }
                     out.push_str(val);
                     i = end;
                     continue;
@@ -113,22 +128,42 @@ fn substitute_vars(input: &str, vars: &HashMap<String, String>) -> String {
             }
         }
         let chr = input[i..].chars().next().unwrap();
+        if out.len().saturating_add(chr.len_utf8()) > MAX_SCSS_OUTPUT_BYTES {
+            return Err(ScssError {
+                message: "compiled SCSS output exceeded maximum size".to_owned(),
+            });
+        }
         out.push(chr);
         i += chr.len_utf8();
     }
-    out
+    Ok(out)
 }
 
-fn combine_selectors(parents: &[String], child_raw: &str) -> Vec<String> {
+fn combine_selectors(
+    parents: &[String],
+    child_raw: &str,
+) -> Result<Vec<String>, ScssError> {
     let children: Vec<&str> = child_raw
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
     if parents.is_empty() {
-        return children.into_iter().map(str::to_owned).collect();
+        if children.len() > MAX_SCSS_COMBINED_SELECTORS {
+            return Err(ScssError {
+                message: "SCSS selector expansion limit exceeded".to_owned(),
+            });
+        }
+        return Ok(children.into_iter().map(str::to_owned).collect());
     }
-    let mut combined = Vec::with_capacity(parents.len() * children.len());
+    let total = parents
+        .len()
+        .checked_mul(children.len())
+        .filter(|&count| count <= MAX_SCSS_COMBINED_SELECTORS)
+        .ok_or_else(|| ScssError {
+            message: "SCSS selector expansion limit exceeded".to_owned(),
+        })?;
+    let mut combined = Vec::with_capacity(total);
     for parent in parents {
         for child in &children {
             if child.contains('&') {
@@ -138,7 +173,7 @@ fn combine_selectors(parents: &[String], child_raw: &str) -> Vec<String> {
             }
         }
     }
-    combined
+    Ok(combined)
 }
 
 fn find_matching_brace(input: &str, open_idx: usize) -> Option<usize> {
@@ -199,6 +234,9 @@ fn parse_mixin_header(header: &str) -> Option<(String, MixinParams)> {
     if let Some(paren_idx) = rest.find('(') {
         let name = rest[..paren_idx].trim().to_owned();
         let close_idx = rest.rfind(')')?;
+        if close_idx <= paren_idx {
+            return None;
+        }
         let args_str = rest[paren_idx + 1..close_idx].trim();
         let mut params = Vec::new();
         if !args_str.is_empty() {
@@ -227,6 +265,9 @@ fn parse_include_stmt(stmt: &str) -> Option<(String, Vec<String>)> {
     if let Some(paren_idx) = rest.find('(') {
         let name = rest[..paren_idx].trim().to_owned();
         let close_idx = rest.rfind(')')?;
+        if close_idx <= paren_idx {
+            return None;
+        }
         let args_str = rest[paren_idx + 1..close_idx].trim();
         let args = if args_str.is_empty() {
             Vec::new()
@@ -279,7 +320,7 @@ fn compile_block(
                 declarations.push(format!(
                     "{}: {};",
                     prop.trim(),
-                    substitute_vars(val.trim(), &env.vars)
+                    substitute_vars(val.trim(), &env.vars)?
                 ));
             }
             break;
@@ -299,7 +340,7 @@ fn compile_block(
                             (raw_val, false)
                         };
                     if !is_default || !env.vars.contains_key(&name) {
-                        let resolved = substitute_vars(val_str, &env.vars);
+                        let resolved = substitute_vars(val_str, &env.vars)?;
                         env.vars.insert(name, resolved);
                     }
                 }
@@ -316,7 +357,7 @@ fn compile_block(
                             .cloned()
                             .or_else(|| default_val.clone())
                             .unwrap_or_default();
-                        let resolved = substitute_vars(&val, &env.vars);
+                        let resolved = substitute_vars(&val, &env.vars)?;
                         child_env.vars.insert(param_name.clone(), resolved);
                     }
                     let mut mixin_out = String::new();
@@ -331,13 +372,13 @@ fn compile_block(
                     child_blocks.push(mixin_out);
                 }
             } else if head.starts_with('@') {
-                let resolved = substitute_vars(head, &env.vars);
+                let resolved = substitute_vars(head, &env.vars)?;
                 child_blocks.push(format!("{resolved};\n"));
             } else if let Some((prop, val)) = head.split_once(':') {
                 declarations.push(format!(
                     "{}: {};",
-                    substitute_vars(prop.trim(), &env.vars),
-                    substitute_vars(val.trim(), &env.vars)
+                    substitute_vars(prop.trim(), &env.vars)?,
+                    substitute_vars(val.trim(), &env.vars)?
                 ));
             }
         } else {
@@ -363,7 +404,7 @@ fn compile_block(
                 || head.starts_with("@supports")
                 || head.starts_with("@container")
             {
-                let resolved_head = substitute_vars(head, &env.vars);
+                let resolved_head = substitute_vars(head, &env.vars)?;
                 let mut nested_env = env.clone();
                 let mut inner_out = String::new();
                 compile_block(
@@ -381,12 +422,12 @@ fn compile_block(
                 || head.starts_with("@-webkit-keyframes")
                 || head.starts_with("@font-face")
             {
-                let resolved_head = substitute_vars(head, &env.vars);
-                let resolved_inner = substitute_vars(inner.trim(), &env.vars);
+                let resolved_head = substitute_vars(head, &env.vars)?;
+                let resolved_inner = substitute_vars(inner.trim(), &env.vars)?;
                 child_blocks.push(format!("{resolved_head} {{\n{resolved_inner}\n}}\n"));
             } else {
-                let resolved_head = substitute_vars(head, &env.vars);
-                let next_parents = combine_selectors(parents, &resolved_head);
+                let resolved_head = substitute_vars(head, &env.vars)?;
+                let next_parents = combine_selectors(parents, &resolved_head)?;
                 let mut nested_env = env.clone();
                 let mut inner_out = String::new();
                 compile_block(
@@ -492,5 +533,33 @@ $accent: #000 !default;
             "{css}"
         );
         assert!(compile_scss(".broken { color: red;").is_err());
+    }
+
+    #[test]
+    fn handles_utf8_boundaries_inverted_parens_and_expansion_limits_without_panicking() {
+        assert_eq!(
+            strip_scss_comments("a\u{00e9}\u{00e9}"),
+            "a\u{00e9}\u{00e9}"
+        );
+        assert!(compile_scss("a\u{00e9}\u{00e9}").is_ok());
+        assert!(compile_scss("@mixin a\")(\" {}").is_ok());
+        assert!(compile_scss("@include a\")(\";").is_ok());
+
+        let mut nested = String::new();
+        for _ in 0..17 {
+            nested.push_str("a,b,c,d,e,f,g,h { ");
+        }
+        nested.push_str("color: red;");
+        for _ in 0..17 {
+            nested.push_str(" }");
+        }
+        assert!(compile_scss(&nested).is_err());
+
+        let mut doubling = String::from("$v0: xxxxxxxx;");
+        for idx in 1..=20 {
+            doubling.push_str(&format!("$v{idx}: $v{} $v{};", idx - 1, idx - 1));
+        }
+        doubling.push_str(".x { content: $v20; }");
+        assert!(compile_scss(&doubling).is_err());
     }
 }

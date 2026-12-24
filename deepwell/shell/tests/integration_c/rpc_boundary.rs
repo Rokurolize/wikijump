@@ -1090,21 +1090,19 @@ async fn production_rpc_stack_commits_terminal_mfa_rejection_state() {
         .time_step(state.config.totp_time_step)
         .build()
         .expect("TOTP builder should accept Deepwell configuration");
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock should be after the Unix epoch")
-        .as_secs()
-        .checked_add_signed(state.config.totp_time_skew)
-        .expect("configured TOTP time offset should produce a valid timestamp");
+    let timestamp = crate::common::wait_for_fresh_totp_window(
+        state.config.totp_time_step,
+        state.config.totp_time_skew,
+        5,
+    )
+    .await;
     let valid_code = totp.generate_at(timestamp).to_string();
-    let modulus = 10_u32.pow(state.config.totp_digits);
-    let wrong_code = (valid_code
-        .parse::<u32>()
-        .expect("TOTP code should be numeric")
-        + 1)
-    .checked_rem(modulus)
-    .expect("TOTP modulus should be nonzero")
-    .to_string();
+    let wrong_code = crate::common::wrong_totp_code(
+        &totp,
+        timestamp,
+        state.config.totp_time_step,
+        state.config.totp_digits,
+    );
 
     let rejected = rpc_request(
         "mfa_verify",
@@ -1568,34 +1566,41 @@ async fn production_rpc_mfa_disable_attempts_persist_and_lock_out() {
     let ip_address = "192.0.2.14";
     let password = "rpc-boundary-mfa-disable-password";
 
-    let valid_code = |secret: &str| -> String {
+    let build_totp = |secret: &str| -> TOTP {
         let secret_bytes = BASE32_NOPAD
             .decode(secret.as_bytes())
             .expect("generated TOTP secret should be valid base32");
-        let totp = TOTP::builder()
+        TOTP::builder()
             .secret(secret_bytes)
             .algorithm(TotpAlgorithm::SHA256)
             .digits(state.config.totp_digits)
             .time_step(state.config.totp_time_step)
             .build()
-            .expect("TOTP builder should accept Deepwell configuration");
+            .expect("TOTP builder should accept Deepwell configuration")
+    };
+    let valid_code = |secret: &str| {
+        let totp = build_totp(secret);
+        let time_step = state.config.totp_time_step;
+        let time_skew = state.config.totp_time_skew;
+        async move {
+            let timestamp =
+                crate::common::wait_for_fresh_totp_window(time_step, time_skew, 5).await;
+            totp.generate_at(timestamp).to_string()
+        }
+    };
+    let wrong_code = |secret: &str| -> String {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be after the Unix epoch")
             .as_secs()
             .checked_add_signed(state.config.totp_time_skew)
             .expect("configured TOTP time offset should produce a valid timestamp");
-        totp.generate_at(timestamp).to_string()
-    };
-    let wrong_code = |secret: &str| -> String {
-        let modulus = 10_u32.pow(state.config.totp_digits);
-        (valid_code(secret)
-            .parse::<u32>()
-            .expect("TOTP code should be numeric")
-            + 1)
-        .checked_rem(modulus)
-        .expect("TOTP modulus should be nonzero")
-        .to_string()
+        crate::common::wrong_totp_code(
+            &build_totp(secret),
+            timestamp,
+            state.config.totp_time_step,
+            state.config.totp_digits,
+        )
     };
 
     let setup_user = |label: &str| {
@@ -1679,7 +1684,8 @@ async fn production_rpc_mfa_disable_attempts_persist_and_lock_out() {
         "failed mfa_disable attempts must persist their throttle reservation",
     );
 
-    let disabled = disable(user_id, session_token.clone(), valid_code(&secret)).await;
+    let disabled =
+        disable(user_id, session_token.clone(), valid_code(&secret).await).await;
     assert!(
         disabled.get("error").is_none(),
         "a correct disable before the cap should succeed: {disabled}",
@@ -1706,8 +1712,12 @@ async fn production_rpc_mfa_disable_attempts_persist_and_lock_out() {
         "failed mfa_disable attempts should accumulate to the cap",
     );
 
-    let refused =
-        disable(user_id_2, session_token_2.clone(), valid_code(&secret_2)).await;
+    let refused = disable(
+        user_id_2,
+        session_token_2.clone(),
+        valid_code(&secret_2).await,
+    )
+    .await;
     assert!(
         refused.get("error").is_some(),
         "once the MFA bucket is saturated, even a correct disable must be refused: {refused}",

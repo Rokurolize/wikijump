@@ -8,7 +8,7 @@ Additionally, for performance reasons, this table does not use foreign keys in P
 
 All event types take the form `[object].[operation]`, describing the data object being acted on and the kind of operation or event that has occurred.
 
-This file will document all event types, describe their data, and explain when this auditing event is raised.
+This file documents a subset of audit event types (it does not yet cover all event types defined under `deepwell/src/services/audit/structs/`), describes their data, and explains when each documented auditing event is raised.
 
 | Event Type            | Normal Columns                    | `extra_id_1`  | `extra_id_2`  | `extra_string_1`  | `extra_string_2`  | `extra_number`    | Notes |
 |-----------------------|-----------------------------------|---------------|---------------|-------------------|-------------------|-------------------| ------|
@@ -24,7 +24,7 @@ This file will document all event types, describe their data, and explain when t
 | `page.delete`         | `user_id`, `site_id`, `page_id`   | Revision ID   |               | Page Slug         |                   |                   | "Page slug" is the page's slug at the time of deletion. |
 | `page.undelete`       | `user_id`, `site_id`, `page_id`   | Revision ID   | Category ID   | Page Slug         |                   |                   | "Page slug" is the location the page is being restored to. |
 | `page.rollback`       | `user_id`, `site_id`, `page_id`   | Revision ID   | Category ID   |                   |                   | Revision number   | "Revision number" is the revision the page is being rolled back to. |
-| `page.undo`           | `user_id`, `site_id`, `page_id`   | Revision ID   | Category ID   |                   |                   | Revision number   | "Revision number" is the revision's changes being undone. **This operation is not implemented yet.** |
+| `page.undo`           | `user_id`, `site_id`, `page_id`   | Revision ID   | Category ID   |                   |                   | Revision number   | "Revision number" is the revision's changes being undone. Implemented via `page_undo` (`AuditEvent::PageUndo`). |
 | `page_layout.update`  | `user_id`, `site_id`, `page_id`   |               |               | Layout value      |                   |                   | "Layout value" is the `ftml::Layout::value()` string. The layout value can be `NULL`. |
 | `page_theme.update`   | `user_id`, `site_id`, `page_id`   |               |               | Previous fields   | Changed fields    |                   | Both "fields" strings are JSON objects with the page theme kind and variant value. |
 | `page_restriction.update` | `user_id`, `site_id`, `page_id` |             |               | Source status     | History status    |                   | "Source status" and "History status" are `restricted` or `visible`. |

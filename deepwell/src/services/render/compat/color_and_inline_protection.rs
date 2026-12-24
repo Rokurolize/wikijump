@@ -379,31 +379,57 @@ pub(in crate::services::render) fn render_wikidot_protected_inline_body_html(
     substitute_wikidot_protected_inline_typography(&rendered)
 }
 
+struct SizeSpanFrame<'a> {
+    open_value: Option<&'a str>,
+    rest: &'a str,
+    output: String,
+}
+
 fn render_wikidot_protected_inline_sizes(html: &str) -> String {
-    let mut output = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some((open_offset, open_len, value)) = find_wikidot_size_open(rest) {
-        output.push_str(&rest[..open_offset]);
-        let after_open = &rest[open_offset + open_len..];
-        match find_wikidot_size_close(after_open) {
-            Some((close_offset, close_len)) => {
-                let inner =
-                    render_wikidot_protected_inline_sizes(&after_open[..close_offset]);
-                output.push_str("<span style=\"font-size:");
-                output.push_str(value);
-                output.push_str(";\">");
-                output.push_str(&inner);
-                output.push_str("</span>");
-                rest = &after_open[close_offset + close_len..];
+    let mut stack = vec![SizeSpanFrame {
+        open_value: None,
+        rest: html,
+        output: String::with_capacity(html.len()),
+    }];
+    while let Some(frame) = stack.last_mut() {
+        if let Some((open_offset, open_len, value)) = find_wikidot_size_open(frame.rest) {
+            frame.output.push_str(&frame.rest[..open_offset]);
+            let after_open = &frame.rest[open_offset + open_len..];
+            match find_wikidot_size_close(after_open) {
+                Some((close_offset, close_len)) => {
+                    let inner = &after_open[..close_offset];
+                    frame.rest = &after_open[close_offset + close_len..];
+                    stack.push(SizeSpanFrame {
+                        open_value: Some(value),
+                        rest: inner,
+                        output: String::with_capacity(inner.len()),
+                    });
+                }
+                None => {
+                    frame
+                        .output
+                        .push_str(&frame.rest[open_offset..open_offset + open_len]);
+                    frame.rest = after_open;
+                }
             }
-            None => {
-                output.push_str(&rest[open_offset..open_offset + open_len]);
-                rest = after_open;
+        } else {
+            frame.output.push_str(frame.rest);
+            let finished = stack.pop().expect("active size span frame exists");
+            if let Some(parent) = stack.last_mut() {
+                let value = finished
+                    .open_value
+                    .expect("nested size span frame has a size value");
+                parent.output.push_str("<span style=\"font-size:");
+                parent.output.push_str(value);
+                parent.output.push_str(";\">");
+                parent.output.push_str(&finished.output);
+                parent.output.push_str("</span>");
+            } else {
+                return finished.output;
             }
         }
     }
-    output.push_str(rest);
-    output
+    String::new()
 }
 
 fn find_wikidot_size_open(text: &str) -> Option<(usize, usize, &str)> {
@@ -781,4 +807,28 @@ pub(in crate::services::render) fn wikidot_compat_safe_inline_style(value: &str)
                 '<' | '>' | '"' | '\'' | '\0'..='\u{1f}' | '\u{7f}'
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_wikidot_protected_inline_sizes;
+
+    #[test]
+    fn deeply_nested_inline_size_markers_render_without_stack_overflow() {
+        let depth = 1500;
+        let input = format!(
+            "{}x{}",
+            "[[size small]]".repeat(depth),
+            "[[/size]]".repeat(depth)
+        );
+        let rendered = render_wikidot_protected_inline_sizes(&input);
+        assert_eq!(
+            rendered
+                .matches(r#"<span style="font-size:small;">"#)
+                .count(),
+            depth
+        );
+        assert_eq!(rendered.matches("</span>").count(), depth);
+        assert!(rendered.contains(">x<"));
+    }
 }

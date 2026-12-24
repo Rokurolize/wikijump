@@ -97,11 +97,6 @@ use std::ops::Range;
 const SPECULATIVE_WORK_LIMIT_MULTIPLIER: usize = 8;
 const SCANNER_COST_UNIT_BYTES: usize = 1024;
 
-#[inline]
-fn scanner_budget_is_exhausted(budget: Option<&SharedRenderCostBudget>) -> bool {
-    budget.is_some_and(|budget| budget.is_exhausted())
-}
-
 pub fn has_list_pages_module_opening_candidate(source: &str) -> bool {
     first_list_pages_module_opening_candidate(source).is_some()
 }
@@ -1535,545 +1530,565 @@ pub fn find_list_pages_module_matches_with_budget<'a>(
     .0
 }
 
+enum ListPagesScanWork<'a, 'b> {
+    Scan {
+        source: &'a str,
+        lowercase: &'b str,
+        allow_literal_documentation_example: bool,
+        base_offset: usize,
+        advance_work_depth: usize,
+    },
+    Emit(ListPagesModuleMatch<'a>),
+}
+
 fn find_list_pages_module_matches_with_cursor_work_context_lowercase<'a>(
     source: &'a str,
     lowercase: &str,
     allow_literal_documentation_example: bool,
     budget: Option<&SharedRenderCostBudget>,
 ) -> (Vec<ListPagesModuleMatch<'a>>, usize, usize) {
-    if let Some(budget) = budget {
-        let requested = source.len().saturating_add(SCANNER_COST_UNIT_BYTES - 1)
-            / SCANNER_COST_UNIT_BYTES;
-        if budget
-            .charge(requested.max(1) as u64, "ListPages source scanner")
-            .is_err()
-        {
-            return (Vec::new(), 0, 0);
-        }
-    }
-    if !lowercase.contains("[[") {
-        return (Vec::new(), 0, 0);
-    }
-    if !lowercase.contains("listpages") {
-        return (Vec::new(), source.len(), 0);
-    }
-    let mut legacy_matches = Vec::new();
-    let mut legacy_source = source;
-    let mut legacy_lowercase = lowercase;
-    let mut legacy_offset = 0usize;
-    while let Some((mut module, end)) =
-        legacy_at_marker_footnote_default_list_pages(legacy_source, legacy_lowercase)
-    {
-        module.start += legacy_offset;
-        module.body_start += legacy_offset;
-        module.end += legacy_offset;
-        legacy_matches.push(module);
-        legacy_offset += end;
-        if end == legacy_source.len() {
-            return (legacy_matches, source.len(), 0);
-        }
-        legacy_source = &legacy_source[end..];
-        legacy_lowercase = &legacy_lowercase[end..];
-    }
-    if legacy_offset != 0 {
-        let (mut matches, work, literal_advances) =
-            find_list_pages_module_matches_with_cursor_work_context_lowercase(
-                legacy_source,
-                legacy_lowercase,
+    let mut all_matches = Vec::new();
+    let mut total_work = 0usize;
+    let mut total_literal_advances = 0usize;
+    let mut worklist = vec![ListPagesScanWork::Scan {
+        source,
+        lowercase,
+        allow_literal_documentation_example,
+        base_offset: 0,
+        advance_work_depth: 1,
+    }];
+
+    while let Some(item) = worklist.pop() {
+        let (
+            source,
+            lowercase,
+            allow_literal_documentation_example,
+            base_offset,
+            advance_work_depth,
+        ) = match item {
+            ListPagesScanWork::Emit(module) => {
+                all_matches.push(module);
+                continue;
+            }
+            ListPagesScanWork::Scan {
+                source,
+                lowercase,
                 allow_literal_documentation_example,
-                budget,
-            );
-        if scanner_budget_is_exhausted(budget) {
-            return (Vec::new(), 0, 0);
+                base_offset,
+                advance_work_depth,
+            } => (
+                source,
+                lowercase,
+                allow_literal_documentation_example,
+                base_offset,
+                advance_work_depth,
+            ),
+        };
+        let push_shifted =
+            |out: &mut Vec<ListPagesModuleMatch<'a>>,
+             matches: Vec<ListPagesModuleMatch<'a>>| {
+                out.extend(matches.into_iter().map(|mut module| {
+                    module.start += base_offset;
+                    module.body_start += base_offset;
+                    module.end += base_offset;
+                    module
+                }));
+            };
+        if let Some(budget) = budget {
+            let requested = source.len().saturating_add(SCANNER_COST_UNIT_BYTES - 1)
+                / SCANNER_COST_UNIT_BYTES;
+            if budget
+                .charge(requested.max(1) as u64, "ListPages source scanner")
+                .is_err()
+            {
+                return (Vec::new(), 0, 0);
+            }
         }
-        for module in &mut matches {
+        if !lowercase.contains("[[") {
+            continue;
+        }
+        if !lowercase.contains("listpages") {
+            total_work = total_work.saturating_add(source.len());
+            continue;
+        }
+        let mut legacy_matches = Vec::new();
+        let mut legacy_source = source;
+        let mut legacy_lowercase = lowercase;
+        let mut legacy_offset = 0usize;
+        let mut legacy_finished = false;
+        while let Some((mut module, end)) =
+            legacy_at_marker_footnote_default_list_pages(legacy_source, legacy_lowercase)
+        {
             module.start += legacy_offset;
             module.body_start += legacy_offset;
             module.end += legacy_offset;
-        }
-        legacy_matches.extend(matches);
-        return (
-            legacy_matches,
-            legacy_offset.saturating_add(work),
-            literal_advances,
-        );
-    }
-    let scan = match ListPagesScan::for_source(source) {
-        Ok(scan) => scan,
-        Err(whole_head_scan_work) => return (Vec::new(), whole_head_scan_work, 0),
-    };
-    let ListPagesScan {
-        projection,
-        projected_lowercase,
-        indexes,
-    } = scan.as_ref();
-    let ListPagesScannerLiteralIndexes {
-        direct: direct_literal_regions,
-        projected: projected_literal_regions,
-        original_css: original_css_regions,
-        original_anchors: original_anchor_regions,
-    } = indexes;
-    let direct_scanner =
-        ModuleEventScanner::new(source, lowercase, direct_literal_regions);
-    let (
-        mut direct_events,
-        mut direct_work,
-        mut direct_literal_advances,
-        direct_ambiguous,
-    ) = collect_module_events(direct_scanner);
-    if direct_ambiguous {
-        return (
-            Vec::new(),
-            direct_work + direct_literal_advances,
-            direct_literal_advances,
-        );
-    }
-
-    if let Some(boundary) = preserved_at_marker_documentation_opening(
-        source,
-        lowercase,
-        &direct_events,
-        allow_literal_documentation_example,
-    ) {
-        let mut total_work = direct_work.saturating_add(direct_literal_advances);
-        let mut total_literal_advances = direct_literal_advances;
-        let (mut matches, prefix_work, prefix_literal_advances) =
-            find_list_pages_module_matches_with_cursor_work_context_lowercase(
-                &source[..boundary.start],
-                &lowercase[..boundary.start],
-                false,
-                budget,
-            );
-        if scanner_budget_is_exhausted(budget) {
-            return (Vec::new(), 0, 0);
-        }
-        total_work = total_work.saturating_add(prefix_work);
-        total_literal_advances =
-            total_literal_advances.saturating_add(prefix_literal_advances);
-        matches.push(ListPagesModuleMatch {
-            start: boundary.start,
-            body_start: boundary.body_start,
-            end: boundary.body_start,
-            head: source[boundary.subname_end..boundary.opening_end]
-                .trim_start()
-                .trim_end_matches(']'),
-            body: &source[boundary.body_start..boundary.body_start],
-            original: &source[boundary.start..boundary.body_start],
-            runtime_safe: false,
-            preserve_original: true,
-            preserve_as_module654: false,
-            consume_empty_tail: false,
-        });
-
-        let (mut suffix_matches, suffix_work, suffix_literal_advances) =
-            find_list_pages_module_matches_with_cursor_work_context_lowercase(
-                &source[boundary.resume..],
-                &lowercase[boundary.resume..],
-                true,
-                budget,
-            );
-        if scanner_budget_is_exhausted(budget) {
-            return (Vec::new(), 0, 0);
-        }
-        for module in &mut suffix_matches {
-            module.start += boundary.resume;
-            module.body_start += boundary.resume;
-            module.end += boundary.resume;
-        }
-        matches.extend(suffix_matches);
-        total_work = total_work.saturating_add(suffix_work);
-        total_literal_advances =
-            total_literal_advances.saturating_add(suffix_literal_advances);
-        return (matches, total_work, total_literal_advances);
-    }
-
-    let changed_quote_ranges = projection
-        .as_ref()
-        .map(|projection| projection.changed_quote_original_ranges(source))
-        .unwrap_or_default();
-    if !changed_quote_ranges.is_empty() {
-        let recovery_literals = LiteralRegionIndex::new_wikidot_syntax(source);
-        let recovery_scanner =
-            ModuleEventScanner::new(source, lowercase, &recovery_literals);
-        let (recovery_events, recovery_work, recovery_advances, recovery_ambiguous) =
-            collect_module_events(recovery_scanner);
-        if recovery_ambiguous {
-            return (
-                Vec::new(),
-                direct_work + recovery_work + direct_literal_advances + recovery_advances,
-                direct_literal_advances + recovery_advances,
-            );
-        }
-        let recovery_events = recovery_events
-            .into_iter()
-            .filter(|event| {
-                range_contains_start(&changed_quote_ranges, direct_event_start(*event))
-            })
-            .collect();
-        direct_events = merge_module_event_streams(direct_events, recovery_events);
-        direct_work += recovery_work;
-        direct_literal_advances += recovery_advances;
-    }
-
-    let (events, projected_work, projected_literal_advances, merge_work) =
-        if let Some(projection) = projection.as_ref() {
-            let projected_lowercase = projected_lowercase
-                .as_ref()
-                .expect("projected lowercase accompanies a source projection");
-            let projected_literal_regions = projected_literal_regions
-                .as_ref()
-                .expect("projected literal regions accompany a source projection");
-            let projected_scanner = ModuleEventScanner::new(
-                projection.source(),
-                projected_lowercase,
-                projected_literal_regions,
-            );
-            let (
-                projected_events,
-                projected_work,
-                mut projected_literal_advances,
-                projected_ambiguous,
-            ) = collect_module_events(projected_scanner);
-            if projected_ambiguous {
-                return (
-                    Vec::new(),
-                    direct_work + projected_work + projected_literal_advances,
-                    direct_literal_advances + projected_literal_advances,
-                );
+            legacy_matches.push(module);
+            legacy_offset += end;
+            if end == legacy_source.len() {
+                legacy_finished = true;
+                break;
             }
-            let original_css_regions = original_css_regions
-                .as_ref()
-                .expect("original CSS regions accompany a source projection");
-            let mut original_css_cursor = original_css_regions.monotone_cursor();
-            let original_anchor_regions = original_anchor_regions
-                .as_ref()
-                .expect("original anchor regions accompany a source projection");
-            let mut original_anchor_cursor = original_anchor_regions.monotone_cursor();
-            let mut events = Vec::with_capacity(projected_events.len());
-            for event in projected_events {
-                let event = map_projected_event(event, projection, source.len());
-                if original_css_cursor
-                    .advance_to_containing_end(event.start())
-                    .is_none()
-                    && original_anchor_cursor
+            legacy_source = &legacy_source[end..];
+            legacy_lowercase = &legacy_lowercase[end..];
+        }
+        if legacy_finished {
+            push_shifted(&mut all_matches, legacy_matches);
+            total_work = total_work.saturating_add(source.len());
+            continue;
+        }
+        if legacy_offset != 0 {
+            push_shifted(&mut all_matches, legacy_matches);
+            total_work = total_work.saturating_add(legacy_offset);
+            worklist.push(ListPagesScanWork::Scan {
+                source: legacy_source,
+                lowercase: legacy_lowercase,
+                allow_literal_documentation_example,
+                base_offset: base_offset + legacy_offset,
+                advance_work_depth: 1,
+            });
+            continue;
+        }
+        let scan = match ListPagesScan::for_source(source) {
+            Ok(scan) => scan,
+            Err(whole_head_scan_work) => {
+                total_work = total_work.saturating_add(whole_head_scan_work);
+                continue;
+            }
+        };
+        let ListPagesScan {
+            projection,
+            projected_lowercase,
+            indexes,
+        } = scan.as_ref();
+        let ListPagesScannerLiteralIndexes {
+            direct: direct_literal_regions,
+            projected: projected_literal_regions,
+            original_css: original_css_regions,
+            original_anchors: original_anchor_regions,
+        } = indexes;
+        let direct_scanner =
+            ModuleEventScanner::new(source, lowercase, direct_literal_regions);
+        let (
+            mut direct_events,
+            mut direct_work,
+            mut direct_literal_advances,
+            direct_ambiguous,
+        ) = collect_module_events(direct_scanner);
+        if direct_ambiguous {
+            total_work = total_work.saturating_add(direct_work + direct_literal_advances);
+            total_literal_advances =
+                total_literal_advances.saturating_add(direct_literal_advances);
+            continue;
+        }
+
+        if let Some(boundary) = preserved_at_marker_documentation_opening(
+            source,
+            lowercase,
+            &direct_events,
+            allow_literal_documentation_example,
+        ) {
+            total_work = total_work
+                .saturating_add(direct_work.saturating_add(direct_literal_advances));
+            total_literal_advances =
+                total_literal_advances.saturating_add(direct_literal_advances);
+            worklist.push(ListPagesScanWork::Scan {
+                source: &source[boundary.resume..],
+                lowercase: &lowercase[boundary.resume..],
+                allow_literal_documentation_example: true,
+                base_offset: base_offset + boundary.resume,
+                advance_work_depth: 1,
+            });
+            worklist.push(ListPagesScanWork::Emit(ListPagesModuleMatch {
+                start: base_offset + boundary.start,
+                body_start: base_offset + boundary.body_start,
+                end: base_offset + boundary.body_start,
+                head: source[boundary.subname_end..boundary.opening_end]
+                    .trim_start()
+                    .trim_end_matches(']'),
+                body: &source[boundary.body_start..boundary.body_start],
+                original: &source[boundary.start..boundary.body_start],
+                runtime_safe: false,
+                preserve_original: true,
+                preserve_as_module654: false,
+                consume_empty_tail: false,
+            }));
+            worklist.push(ListPagesScanWork::Scan {
+                source: &source[..boundary.start],
+                lowercase: &lowercase[..boundary.start],
+                allow_literal_documentation_example: false,
+                base_offset,
+                advance_work_depth: 1,
+            });
+            continue;
+        }
+
+        let changed_quote_ranges = projection
+            .as_ref()
+            .map(|projection| projection.changed_quote_original_ranges(source))
+            .unwrap_or_default();
+        if !changed_quote_ranges.is_empty() {
+            let recovery_literals = LiteralRegionIndex::new_wikidot_syntax(source);
+            let recovery_scanner =
+                ModuleEventScanner::new(source, lowercase, &recovery_literals);
+            let (recovery_events, recovery_work, recovery_advances, recovery_ambiguous) =
+                collect_module_events(recovery_scanner);
+            if recovery_ambiguous {
+                total_work = total_work.saturating_add(
+                    direct_work
+                        + recovery_work
+                        + direct_literal_advances
+                        + recovery_advances,
+                );
+                total_literal_advances = total_literal_advances
+                    .saturating_add(direct_literal_advances + recovery_advances);
+                continue;
+            }
+            let recovery_events = recovery_events
+                .into_iter()
+                .filter(|event| {
+                    range_contains_start(
+                        &changed_quote_ranges,
+                        direct_event_start(*event),
+                    )
+                })
+                .collect();
+            direct_events = merge_module_event_streams(direct_events, recovery_events);
+            direct_work += recovery_work;
+            direct_literal_advances += recovery_advances;
+        }
+
+        let (events, projected_work, projected_literal_advances, merge_work) =
+            if let Some(projection) = projection.as_ref() {
+                let projected_lowercase = projected_lowercase
+                    .as_ref()
+                    .expect("projected lowercase accompanies a source projection");
+                let projected_literal_regions = projected_literal_regions
+                    .as_ref()
+                    .expect("projected literal regions accompany a source projection");
+                let projected_scanner = ModuleEventScanner::new(
+                    projection.source(),
+                    projected_lowercase,
+                    projected_literal_regions,
+                );
+                let (
+                    projected_events,
+                    projected_work,
+                    mut projected_literal_advances,
+                    projected_ambiguous,
+                ) = collect_module_events(projected_scanner);
+                if projected_ambiguous {
+                    total_work = total_work.saturating_add(
+                        direct_work + projected_work + projected_literal_advances,
+                    );
+                    total_literal_advances = total_literal_advances.saturating_add(
+                        direct_literal_advances + projected_literal_advances,
+                    );
+                    continue;
+                }
+                let original_css_regions = original_css_regions
+                    .as_ref()
+                    .expect("original CSS regions accompany a source projection");
+                let mut original_css_cursor = original_css_regions.monotone_cursor();
+                let original_anchor_regions = original_anchor_regions
+                    .as_ref()
+                    .expect("original anchor regions accompany a source projection");
+                let mut original_anchor_cursor =
+                    original_anchor_regions.monotone_cursor();
+                let mut events = Vec::with_capacity(projected_events.len());
+                for event in projected_events {
+                    let event = map_projected_event(event, projection, source.len());
+                    if original_css_cursor
                         .advance_to_containing_end(event.start())
                         .is_none()
-                {
-                    events.push(event);
+                        && original_anchor_cursor
+                            .advance_to_containing_end(event.start())
+                            .is_none()
+                    {
+                        events.push(event);
+                    }
                 }
-            }
-            projected_literal_advances +=
-                original_css_cursor.advances() + original_anchor_cursor.advances();
-            let (mut events, merge_work) = merge_projected_and_direct_events(
-                events,
-                &direct_events,
-                &changed_quote_ranges,
-            );
-            let projection_head_work =
-                mark_projection_changed_direct_heads(&mut events, projection, source);
-            (
-                events,
-                projected_work,
-                projected_literal_advances,
-                merge_work + projection_head_work,
-            )
-        } else {
-            (
-                direct_events
-                    .into_iter()
-                    .map(ordered_direct_event)
-                    .collect(),
-                0,
-                0,
-                0,
-            )
-        };
+                projected_literal_advances +=
+                    original_css_cursor.advances() + original_anchor_cursor.advances();
+                let (mut events, merge_work) = merge_projected_and_direct_events(
+                    events,
+                    &direct_events,
+                    &changed_quote_ranges,
+                );
+                let projection_head_work =
+                    mark_projection_changed_direct_heads(&mut events, projection, source);
+                (
+                    events,
+                    projected_work,
+                    projected_literal_advances,
+                    merge_work + projection_head_work,
+                )
+            } else {
+                (
+                    direct_events
+                        .into_iter()
+                        .map(ordered_direct_event)
+                        .collect(),
+                    0,
+                    0,
+                    0,
+                )
+            };
 
-    let mut matches = Vec::new();
-    let mut active = None::<ActiveListPagesModule<'_>>;
+        let mut matches = Vec::new();
+        let mut active = None::<ActiveListPagesModule<'_>>;
 
-    for event in events {
-        match event {
-            OrderedModuleEvent::Open {
-                kind,
-                start,
-                end,
-                direct,
-                ..
-            } => {
-                if let Some(module) = active.as_mut() {
-                    if nested_module_opening_has_inert_at_marker_suffix(source, end) {
+        for event in events {
+            match event {
+                OrderedModuleEvent::Open {
+                    kind,
+                    start,
+                    end,
+                    direct,
+                    ..
+                } => {
+                    if let Some(module) = active.as_mut() {
+                        if nested_module_opening_has_inert_at_marker_suffix(source, end) {
+                            continue;
+                        }
+                        if module.block_body
+                            && direct.is_some()
+                            && !nested_module_open_counts(source, lowercase, start, end)
+                        {
+                            continue;
+                        }
+                        let Some(depth) = module.depth.checked_add(1) else {
+                            break;
+                        };
+                        module.depth = depth;
                         continue;
                     }
+                    if kind != ModuleOpenKind::Standard {
+                        continue;
+                    }
+
+                    let Some(DirectModuleOpen {
+                        subname_start,
+                        subname_end,
+                        opening_end,
+                        body_start,
+                        runtime_safe,
+                        default_template,
+                    }) = direct
+                    else {
+                        continue;
+                    };
+                    if source[subname_start..subname_end]
+                        .eq_ignore_ascii_case("listpages")
+                    {
+                        let (body_start, block_body) =
+                            match module_opener_discarded_tail_body_start(
+                                lowercase, body_start,
+                            ) {
+                                Some(next_line) => (next_line, true),
+                                None => (
+                                    body_start,
+                                    module_opener_line_has_no_body_text(
+                                        source, body_start,
+                                    ),
+                                ),
+                            };
+                        active = Some(ActiveListPagesModule {
+                            start,
+                            body_start,
+                            head: source[subname_end..opening_end]
+                                .trim_start()
+                                .trim_end_matches(']'),
+                            depth: 1,
+                            runtime_safe,
+                            default_template,
+                            block_body,
+                        });
+                    }
+                }
+                OrderedModuleEvent::Close { start, end } => {
+                    let Some(module) = active.as_mut() else {
+                        continue;
+                    };
                     if module.block_body
-                        && direct.is_some()
-                        && !nested_module_open_counts(source, lowercase, start, end)
+                        && module_close_token_is_plain(source, start, end)
+                        && !module_token_at_line_start(source, start)
                     {
                         continue;
                     }
-                    let Some(depth) = module.depth.checked_add(1) else {
-                        break;
-                    };
-                    module.depth = depth;
-                    continue;
-                }
-                if kind != ModuleOpenKind::Standard {
-                    continue;
-                }
-
-                let Some(DirectModuleOpen {
-                    subname_start,
-                    subname_end,
-                    opening_end,
-                    body_start,
-                    runtime_safe,
-                    default_template,
-                }) = direct
-                else {
-                    continue;
-                };
-                if source[subname_start..subname_end].eq_ignore_ascii_case("listpages") {
-                    let (body_start, block_body) =
-                        match module_opener_discarded_tail_body_start(
-                            lowercase, body_start,
-                        ) {
-                            Some(next_line) => (next_line, true),
-                            None => (
-                                body_start,
-                                module_opener_line_has_no_body_text(source, body_start),
-                            ),
+                    module.depth -= 1;
+                    if module.depth == 0 {
+                        let module = active.take().unwrap();
+                        // An unclosed legacy head can resume its scan past a
+                        // raw `[[/module]]` closer (it finds a later `]]` in the
+                        // next module's opener). The closer still ends this
+                        // module: its body is empty and its tail is consumed.
+                        let inverted_body_start = module.body_start > start;
+                        let body_start = if module.default_template || inverted_body_start
+                        {
+                            start
+                        } else {
+                            module.body_start
                         };
-                    active = Some(ActiveListPagesModule {
-                        start,
-                        body_start,
-                        head: source[subname_end..opening_end]
-                            .trim_start()
-                            .trim_end_matches(']'),
-                        depth: 1,
-                        runtime_safe,
-                        default_template,
-                        block_body,
-                    });
-                }
-            }
-            OrderedModuleEvent::Close { start, end } => {
-                let Some(module) = active.as_mut() else {
-                    continue;
-                };
-                if module.block_body
-                    && module_close_token_is_plain(source, start, end)
-                    && !module_token_at_line_start(source, start)
-                {
-                    continue;
-                }
-                module.depth -= 1;
-                if module.depth == 0 {
-                    let module = active.take().unwrap();
-                    // An unclosed legacy head can resume its scan past a
-                    // raw `[[/module]]` closer (it finds a later `]]` in the
-                    // next module's opener). The closer still ends this
-                    // module: its body is empty and its tail is consumed.
-                    let inverted_body_start = module.body_start > start;
-                    let body_start = if module.default_template || inverted_body_start {
-                        start
-                    } else {
-                        module.body_start
-                    };
-                    let consume_empty_tail = module.default_template
-                        || inverted_body_start
-                        || (module.body_start == start
-                            && !module.head.is_empty()
-                            && unclosed_list_pages_has_immediate_raw_closer(
-                                source, start,
-                            ));
-                    matches.push(ListPagesModuleMatch {
-                        start: module.start,
-                        body_start,
-                        end,
-                        head: module.head,
-                        body: &source[body_start..start],
-                        original: &source[module.start..end],
-                        runtime_safe: module.runtime_safe,
-                        preserve_original: false,
-                        preserve_as_module654: false,
-                        consume_empty_tail,
-                    });
+                        let consume_empty_tail = module.default_template
+                            || inverted_body_start
+                            || (module.body_start == start
+                                && !module.head.is_empty()
+                                && unclosed_list_pages_has_immediate_raw_closer(
+                                    source, start,
+                                ));
+                        matches.push(ListPagesModuleMatch {
+                            start: module.start,
+                            body_start,
+                            end,
+                            head: module.head,
+                            body: &source[body_start..start],
+                            original: &source[module.start..end],
+                            runtime_safe: module.runtime_safe,
+                            preserve_original: false,
+                            preserve_as_module654: false,
+                            consume_empty_tail,
+                        });
+                    }
                 }
             }
         }
-    }
 
-    if let Some(module) = active {
-        let executable_unclosed = module.depth == 1
-            && if module.head.is_empty() {
-                module.body_start == source.len()
-            } else {
-                module.runtime_safe || list_pages_runtime_head_can_execute(module.head)
-            };
-        if executable_unclosed {
-            let suffix = &source[module.body_start..];
-            if let Some((body_end, end)) =
-                complete_multiline_at_marker_template_boundary(suffix)
-            {
-                matches.push(ListPagesModuleMatch {
-                    start: module.start,
-                    body_start: module.body_start,
-                    end: module.body_start + end,
-                    head: module.head,
-                    body: &source[module.body_start..module.body_start + body_end],
-                    original: &source[module.start..module.body_start + end],
-                    runtime_safe: module.runtime_safe,
-                    preserve_original: false,
-                    preserve_as_module654: false,
-                    consume_empty_tail: module.default_template,
-                });
-            } else if let Some(end) = unclosed_at_marker_collapsible_prefix_end(
-                &source[module.start..module.body_start],
-                suffix,
-            ) {
-                let end = module.body_start + end;
-                matches.push(ListPagesModuleMatch {
-                    start: module.start,
-                    body_start: module.body_start,
-                    end,
-                    head: module.head,
-                    body: &source[module.body_start..module.body_start],
-                    original: &source[module.start..end],
-                    runtime_safe: module.runtime_safe,
-                    preserve_original: false,
-                    preserve_as_module654: false,
-                    consume_empty_tail: true,
-                });
-                let (mut suffix_matches, suffix_work, suffix_literal_advances) =
-                    find_list_pages_module_matches_with_cursor_work_context_lowercase(
-                        &source[end..],
-                        &lowercase[end..],
-                        false,
-                        budget,
-                    );
-                if scanner_budget_is_exhausted(budget) {
-                    return (Vec::new(), 0, 0);
-                }
-                for suffix_module in &mut suffix_matches {
-                    suffix_module.start += end;
-                    suffix_module.body_start += end;
-                    suffix_module.end += end;
-                }
-                matches.extend(suffix_matches);
-                let literal_range_advances = direct_literal_advances
-                    + projected_literal_advances
-                    + suffix_literal_advances;
-                return (
-                    matches,
-                    direct_work
-                        + projected_work
-                        + literal_range_advances
-                        + merge_work
-                        + suffix_work,
-                    literal_range_advances,
-                );
-            } else if let Some(end) =
-                trailing_at_marker_raw_row_tail_end(module.head, suffix)
-            {
-                let end = module.body_start + end;
-                matches.push(ListPagesModuleMatch {
-                    start: module.start,
-                    body_start: module.body_start,
-                    end,
-                    head: module.head,
-                    body: &source[module.body_start..module.body_start],
-                    original: &source[module.start..end],
-                    runtime_safe: module.runtime_safe,
-                    preserve_original: false,
-                    preserve_as_module654: false,
-                    consume_empty_tail: true,
-                });
-            } else {
-                let owns_legacy_quoted_continuation =
-                    unclosed_list_pages_owns_legacy_quoted_continuation(
-                        source,
-                        module.body_start,
-                    );
-                if !owns_legacy_quoted_continuation
-                    && unclosed_at_marker_requires_module654_preservation(
-                        module.head,
-                        suffix,
-                    )
+        let mut push_suffix = None::<usize>;
+        if let Some(module) = active {
+            let executable_unclosed = module.depth == 1
+                && if module.head.is_empty() {
+                    module.body_start == source.len()
+                } else {
+                    module.runtime_safe
+                        || list_pages_runtime_head_can_execute(module.head)
+                };
+            if executable_unclosed {
+                let suffix = &source[module.body_start..];
+                if let Some((body_end, end)) =
+                    complete_multiline_at_marker_template_boundary(suffix)
                 {
                     matches.push(ListPagesModuleMatch {
                         start: module.start,
                         body_start: module.body_start,
-                        end: module.body_start,
+                        end: module.body_start + end,
+                        head: module.head,
+                        body: &source[module.body_start..module.body_start + body_end],
+                        original: &source[module.start..module.body_start + end],
+                        runtime_safe: module.runtime_safe,
+                        preserve_original: false,
+                        preserve_as_module654: false,
+                        consume_empty_tail: module.default_template,
+                    });
+                } else if let Some(end) = unclosed_at_marker_collapsible_prefix_end(
+                    &source[module.start..module.body_start],
+                    suffix,
+                ) {
+                    let end = module.body_start + end;
+                    matches.push(ListPagesModuleMatch {
+                        start: module.start,
+                        body_start: module.body_start,
+                        end,
                         head: module.head,
                         body: &source[module.body_start..module.body_start],
-                        original: &source[module.start..module.body_start],
+                        original: &source[module.start..end],
                         runtime_safe: module.runtime_safe,
-                        preserve_original: true,
-                        preserve_as_module654: true,
-                        consume_empty_tail: false,
+                        preserve_original: false,
+                        preserve_as_module654: false,
+                        consume_empty_tail: true,
                     });
-                    let (mut suffix_matches, suffix_work, suffix_literal_advances) =
-                        find_list_pages_module_matches_with_cursor_work_context_lowercase(
-                            suffix,
-                            &lowercase[module.body_start..],
-                            false,
-                            budget,
-                        );
-                    if scanner_budget_is_exhausted(budget) {
-                        return (Vec::new(), 0, 0);
-                    }
-                    for suffix_module in &mut suffix_matches {
-                        suffix_module.start += module.body_start;
-                        suffix_module.body_start += module.body_start;
-                        suffix_module.end += module.body_start;
-                    }
-                    matches.extend(suffix_matches);
-                    let literal_range_advances = direct_literal_advances
-                        + projected_literal_advances
-                        + suffix_literal_advances;
-                    return (
-                        matches,
-                        direct_work
-                            + projected_work
-                            + literal_range_advances
-                            + merge_work
-                            + suffix_work,
-                        literal_range_advances,
-                    );
-                }
-                let end = if owns_legacy_quoted_continuation {
-                    source.len()
+                    push_suffix = Some(end);
+                } else if let Some(end) =
+                    trailing_at_marker_raw_row_tail_end(module.head, suffix)
+                {
+                    let end = module.body_start + end;
+                    matches.push(ListPagesModuleMatch {
+                        start: module.start,
+                        body_start: module.body_start,
+                        end,
+                        head: module.head,
+                        body: &source[module.body_start..module.body_start],
+                        original: &source[module.start..end],
+                        runtime_safe: module.runtime_safe,
+                        preserve_original: false,
+                        preserve_as_module654: false,
+                        consume_empty_tail: true,
+                    });
                 } else {
-                    module.body_start
-                };
-                let consume_empty_tail = module.default_template
-                    || !module.head.is_empty()
-                        && unclosed_list_pages_has_immediate_raw_closer(
+                    let owns_legacy_quoted_continuation =
+                        unclosed_list_pages_owns_legacy_quoted_continuation(
                             source,
                             module.body_start,
                         );
-                matches.push(ListPagesModuleMatch {
-                    start: module.start,
-                    body_start: module.body_start,
-                    end,
-                    head: module.head,
-                    body: &source[module.body_start..end],
-                    original: &source[module.start..end],
-                    runtime_safe: module.runtime_safe,
-                    preserve_original: false,
-                    preserve_as_module654: false,
-                    consume_empty_tail,
-                });
+                    if !owns_legacy_quoted_continuation
+                        && unclosed_at_marker_requires_module654_preservation(
+                            module.head,
+                            suffix,
+                        )
+                    {
+                        matches.push(ListPagesModuleMatch {
+                            start: module.start,
+                            body_start: module.body_start,
+                            end: module.body_start,
+                            head: module.head,
+                            body: &source[module.body_start..module.body_start],
+                            original: &source[module.start..module.body_start],
+                            runtime_safe: module.runtime_safe,
+                            preserve_original: true,
+                            preserve_as_module654: true,
+                            consume_empty_tail: false,
+                        });
+                        push_suffix = Some(module.body_start);
+                    } else {
+                        let end = if owns_legacy_quoted_continuation {
+                            source.len()
+                        } else {
+                            module.body_start
+                        };
+                        let consume_empty_tail = module.default_template
+                            || !module.head.is_empty()
+                                && unclosed_list_pages_has_immediate_raw_closer(
+                                    source,
+                                    module.body_start,
+                                );
+                        matches.push(ListPagesModuleMatch {
+                            start: module.start,
+                            body_start: module.body_start,
+                            end,
+                            head: module.head,
+                            body: &source[module.body_start..end],
+                            original: &source[module.start..end],
+                            runtime_safe: module.runtime_safe,
+                            preserve_original: false,
+                            preserve_as_module654: false,
+                            consume_empty_tail,
+                        });
+                    }
+                }
             }
+        }
+
+        push_shifted(&mut all_matches, matches);
+        let literal_range_advances = direct_literal_advances + projected_literal_advances;
+        total_work = total_work.saturating_add(
+            direct_work
+                + projected_work
+                + literal_range_advances.saturating_mul(advance_work_depth)
+                + merge_work,
+        );
+        total_literal_advances =
+            total_literal_advances.saturating_add(literal_range_advances);
+        if let Some(resume) = push_suffix {
+            worklist.push(ListPagesScanWork::Scan {
+                source: &source[resume..],
+                lowercase: &lowercase[resume..],
+                allow_literal_documentation_example: false,
+                base_offset: base_offset + resume,
+                advance_work_depth: advance_work_depth.saturating_add(1),
+            });
         }
     }
 
-    let literal_range_advances = direct_literal_advances + projected_literal_advances;
-    (
-        matches,
-        direct_work + projected_work + literal_range_advances + merge_work,
-        literal_range_advances,
-    )
+    (all_matches, total_work, total_literal_advances)
 }
 
 #[cfg(test)]

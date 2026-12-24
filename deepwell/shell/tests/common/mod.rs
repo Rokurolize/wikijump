@@ -143,3 +143,49 @@ pub async fn create_verified_user(
     }
     Ok(output)
 }
+
+#[allow(dead_code)]
+pub async fn wait_for_fresh_totp_window(
+    time_step: u64,
+    time_skew: i64,
+    min_remaining_secs: u64,
+) -> u64 {
+    assert!(time_step > 0, "TOTP time step must be nonzero");
+    assert!(
+        min_remaining_secs <= time_step,
+        "minimum remaining TOTP window cannot exceed the time step"
+    );
+    loop {
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock should be after the Unix epoch")
+            .as_secs()
+            .checked_add_signed(time_skew)
+            .expect("configured TOTP time offset should produce a valid timestamp");
+        let remaining = time_step - (timestamp % time_step);
+        if remaining >= min_remaining_secs {
+            return timestamp;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(
+            remaining.saturating_mul(1000).saturating_add(50),
+        ))
+        .await;
+    }
+}
+
+#[allow(dead_code)]
+pub fn wrong_totp_code(
+    totp: &rust_otp::TOTP,
+    timestamp: u64,
+    time_step: u64,
+    digits: u32,
+) -> String {
+    let modulus = 10_u32.pow(digits);
+    let current = totp.generate_at(timestamp);
+    let next = totp.generate_at(timestamp.saturating_add(time_step));
+    let mut candidate = (current + 1) % modulus;
+    if candidate == next {
+        candidate = (candidate + 1) % modulus;
+    }
+    candidate.to_string()
+}

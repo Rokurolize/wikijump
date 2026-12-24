@@ -45,8 +45,8 @@ The normal successful path performs these checks and actions:
    `cargo-watch` process.
 3. Refuse any container mount overlapping the copied inputs. This prevents a
    `docker cp` from unexpectedly changing bind-mounted host files.
-4. Copy `src`, `Cargo.toml`, `Cargo.lock`, `build.rs`, and `askama.toml` to a
-   unique staging directory inside the container.
+4. Copy `src`, `shell`, `Cargo.toml`, `Cargo.lock`, and `askama.toml` to a
+   unique staging directory inside the container (`install/local/deepwell_hot_reload.py` defines `SYNC_ENTRIES`).
 5. Replace the staged inputs as one debounced change set. Complete directory
    replacement means deleted Rust files do not remain stale in the container.
 6. Wait for the old Deepwell PID to be replaced, then require the new PID to
@@ -74,7 +74,7 @@ cannot be mistaken for the server restarted by `cargo-watch`.
 ## When a cold rebuild is still required
 
 Rebuild the image when changing the Rust toolchain, system packages, the
-Deepwell Dockerfile, or container startup scripts. The hot-reload helper does
+Deepwell Dockerfile, workspace member crates not listed in `SYNC_ENTRIES` (`deepwell-render`, `deepwell-models`, `ftml-wasm`, `relation-impl-derive`), or container startup scripts. The hot-reload helper does
 not copy secrets, runtime configuration, locales, migrations, seed data, or
 other services. Apply schema migrations through the normal migration workflow;
 the initial container startup migration step is outside `cargo-watch`.

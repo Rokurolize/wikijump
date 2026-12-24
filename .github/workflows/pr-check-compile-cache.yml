@@ -136,9 +136,14 @@ jobs:
         env:
           RUSTC_WRAPPER: sccache
           RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
         run: |
           set -euo pipefail
-          cargo llvm-cov --manifest-path deepwell/Cargo.toml -p deepwell-core -p deepwell-render --lib --locked --profile ci --no-run
+          # `cargo llvm-cov --no-run` still tries to merge `.profraw` files and fails
+          # when no tests ran; source `show-env` and build with `cargo test --no-run`
+          # so the instrumented dependency cache actually saves.
+          eval "$(cargo llvm-cov --manifest-path deepwell/Cargo.toml show-env --sh)"
+          cargo test --manifest-path deepwell/Cargo.toml -p deepwell-core -p deepwell-render --lib --locked --profile ci --no-run
 
       - name: Prune workspace artifacts before caching llvm-cov CI deps
         if: steps.llvm-cov-deps-cache.outputs.cache-hit != 'true'

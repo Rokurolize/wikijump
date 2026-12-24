@@ -126,21 +126,11 @@ struct ListRevisionsRow {
     changes: Vec<String>,
     comments: String,
     title: String,
-    #[allow(dead_code)]
-    secondary_title: Option<String>,
     slug: String,
     tags: Vec<String>,
     preview: Option<String>,
     override_title: Option<String>,
     override_description: Option<String>,
-    #[allow(dead_code)]
-    override_header_main: Option<String>,
-    #[allow(dead_code)]
-    override_header_sub: Option<String>,
-    #[allow(dead_code)]
-    override_noindex: bool,
-    #[allow(dead_code)]
-    override_primary_image: Option<String>,
     latest_revision_id: i64,
     page_category_id: i64,
     current_slug: String,
@@ -714,10 +704,8 @@ fn build_list_revisions_query(
     let cursor_filter = filters[cursor_filter_index].clone();
     let sql = format!(
         "SELECT pr.revision_id, pr.revision_type, pr.created_at, pr.revision_number, \
-                pr.page_id, pr.site_id, pr.user_id, pr.changes, pr.comments, pr.title, pr.secondary_title, \
+                pr.page_id, pr.site_id, pr.user_id, pr.changes, pr.comments, pr.title, \
                 pr.slug, pr.tags, pr.preview, pr.override_title, pr.override_description, \
-                pr.override_header_main, pr.override_header_sub, pr.override_noindex, \
-                pr.override_primary_image, \
                 p.latest_revision_id, p.page_category_id, \
                 p.slug AS current_slug, wikidot_user.name AS wikidot_user_name, \
                 wikidot_user.slug AS wikidot_user_slug, local_user.name AS local_user_name, \
