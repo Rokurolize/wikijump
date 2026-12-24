@@ -394,6 +394,23 @@ class ValidateCoverageReportTest(unittest.TestCase):
         self.assertEqual(summary["test_only_files"], 1)
         self.assertEqual(summary["production_files"], 2)
 
+    def test_deepwell_render_service_tests_are_separate_from_production(self):
+        config = json.loads(Path(__file__).with_name("coverage-report-lanes.json").read_text(encoding="utf-8"))
+        lane = next(item for item in config["lanes"] if item["name"] == "deepwell-core")
+        test_path = "src/services/render/service/tests/list_pages.rs"
+        production_path = "src/services/render/list_pages/template.rs"
+        for path in (test_path, production_path):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).touch()
+        self.write_report(cobertura([("src/lib.rs", [1])]), "cobertura-core.xml")
+        validation = validator.Validation()
+        summary = validator.validate_lane(
+            lane, self.root, self.root.as_posix(), validation, None, [test_path, production_path]
+        )
+        self.assertEqual(summary["changed_test_only"], 1)
+        self.assertEqual(summary["changed_unmapped"], [production_path])
+        self.assertEqual([error["kind"] for error in validation.errors], ["unmapped-changed-file"])
+
     def test_changed_typescript_source_missing_from_report_fails(self):
         lane = self.write_config()
         (self.root / "src" / "new.ts").write_text("export {};\n", encoding="utf-8")
