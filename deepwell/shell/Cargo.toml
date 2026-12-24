@@ -51,9 +51,7 @@ wikidot-normalize = "0.12"
 ftml = { workspace = true, features = ["test-support"] }
 cuid2 = "0.1"
 data-encoding = "2"
-maplit = "1"
 missive = { version = "0.8", features = ["local"] }
-pretty_assertions = "1"
 rand = "0.10"
 rsmq_async = "18"
 rust-otp = "3"
