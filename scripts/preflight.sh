@@ -141,6 +141,24 @@ if [[ "${LIST}" != true ]] && ! grep -q '=true' <<<"${SELECTED}"; then
   exit 0
 fi
 
+# A user-managed Python may shadow the system interpreter with PyYAML.
+# Resolve only for the suite that imports it, before launching build groups.
+standing_python=python3
+if group_selected verification && [[ "$MODE" == final && "$LIST" != true ]]; then
+  standing_python=""
+  while IFS= read -r candidate; do
+    if "$candidate" -c 'from yaml import safe_load' >/dev/null 2>&1; then
+      standing_python="$candidate"
+      break
+    fi
+  done < <(type -ap python3)
+  if [[ -z "$standing_python" ]]; then
+    echo "preflight: Standing tests require PyYAML. Install PyYAML in a python3 environment on PATH." >&2
+    exit 2
+  fi
+  echo "preflight: Standing tests use $standing_python"
+fi
+
 if [[ -z "${JOBS}" ]]; then
   JOBS=0
 fi
@@ -299,7 +317,7 @@ check_wikidot_verification_tests() {
 }
 
 check_standing_runtime_tests() {
-  run_test "standing runtime tests" python3 -m unittest discover -s install/standing/tests -p 'test_*.py'
+  run_test "standing runtime tests" "$standing_python" -m unittest discover -s install/standing/tests -p 'test_*.py'
 }
 
 check_install_tests() {

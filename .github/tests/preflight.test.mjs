@@ -102,6 +102,7 @@ esac
   for (const command of ["cargo", "cargo-nextest", "npm", "pnpm", "python3"]) {
     writeExecutable(path.join(bin, command), `#!/usr/bin/env bash
 set -euo pipefail
+if [[ "${command}" == python3 && "$1" == -c ]]; then exit 0; fi
 # One write per line, so parallel groups cannot interleave entries.
 line="${command}$(printf ' %s' "$@")"
 if [[ -n "\${PREFLIGHT_DELAY_MATCH:-}" && "$*" == *"$PREFLIGHT_DELAY_MATCH"* ]]; then sleep 1; fi
@@ -537,4 +538,17 @@ fi
       "cargo nextest run --manifest-path wws/Cargo.toml --locked --all-features --profile preflight --no-fail-fast --test-threads 1"
     ]
   )
+})
+
+test("Standing checks fall back when the first Python lacks PyYAML", (t) => {
+  const harness = createHarness(t)
+  const first = path.join(harness.bin, "shadow")
+  mkdirSync(first)
+  writeExecutable(path.join(first, "python3"), `#!/bin/sh\nif [ "$1" = "-c" ]; then exit 1; fi\nexec "${harness.bin}/python3" "$@"\n`)
+  const result = harness.runPreflight(["--base", remoteOid, "--final", "--groups", "verification"], {
+    PATH: `${first}:${harness.bin}:${process.env.PATH}`
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.ok(result.stdout.includes(`Standing tests use ${harness.bin}/python3`))
+  assert.ok(harness.commands().some((line) => line.includes("discover -s install/standing/tests")))
 })
