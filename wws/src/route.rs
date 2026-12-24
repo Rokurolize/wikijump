@@ -71,11 +71,11 @@ pub fn build_router(state: ServerState) -> Router {
         )
         .route(
             "/local--html/{page_slug}/{id}/{domain}",
-            get(handle_html_terminal),
+            get(handle_html_terminal).fallback(handle_invalid_method),
         )
         .route(
-            "/local--html/{page_slug}/{id}/{domain}",
-            any(handle_invalid_method),
+            "/local--html/{page_slug}/{id}/{domain}/",
+            get(handle_html_terminal).fallback(handle_invalid_method),
         )
         .route("/local--html/{page_slug}/{id}", any(handle_html_redirect))
         .route("/-/files/{page_slug}/{filename}", any(handle_file_redirect))

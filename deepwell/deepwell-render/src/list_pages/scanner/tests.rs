@@ -198,6 +198,21 @@ fn scanner_ignores_inert_prose_after_supported_list_pages_arguments() {
 }
 
 #[test]
+fn listpages_unterminated_argument_uses_the_default_template_at_its_own_close() {
+    for head in ["", r#"category="dh26b7f9absent" limit="1""#] {
+        let source = format!(
+            "FIRST\n[[module ListPages {head} name=\"unterminated\nBODY|%%fullname%%\n[[/module]]\nLAST"
+        );
+        let modules = find_list_pages_module_matches(&source);
+        assert_eq!(modules.len(), 1);
+        assert_eq!(modules[0].head, head);
+        assert!(modules[0].body.is_empty());
+        assert!(modules[0].consume_empty_tail);
+        assert_eq!(&source[modules[0].end..], "\nLAST");
+    }
+}
+
+#[test]
 fn scanner_recovers_final_unclosed_quotes_as_default_template_modules() {
     for malformed_tail in [
         r#"mystery="alpha]]"#,

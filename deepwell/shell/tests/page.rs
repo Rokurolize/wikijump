@@ -16450,38 +16450,47 @@ async fn static_account_modules_match_live_preview_and_page_view_basics() {
 }
 
 #[tokio::test]
-async fn search_and_feed_modules_render_real_form_and_live_feed_boundaries() {
+async fn search_and_feed_modules_render_live_outage_and_feed_boundaries() {
     let mut runner = TestRunner::setup().await;
     let site = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
         .expect("seeded SCP Wiki site should exist");
     let site_id = site.site.site_id;
 
-    let search_form = r#"<form action="dummy" id="search-form">"#;
+    let search_unavailable = r#"<div class="error-block">Search is temporarily unavailable, we are working to bring it online!</div>"#;
     let feed_missing = r#"<div class="error-block">No feed source specified ("src" element missing).</div>"#;
     let feed_unavailable = r#"<div class="error-block">Error processing the feed "https://example.com/feed.xml". The feed can not be accessed or contains errors. </div>"#;
     let cases = [
-        ("search-bare", "[[module Search]]", search_form),
+        ("search-bare", "[[module Search]]", search_unavailable),
         (
             "search-mini-true",
             "[[module Search mini=\"true\"]]",
-            search_form,
+            search_unavailable,
+        ),
+        (
+            "search-mini-false",
+            "[[module Search mini=\"false\"]]",
+            search_unavailable,
         ),
         (
             "search-area-pages",
             "[[module Search a=\"p\"]]",
-            search_form,
+            search_unavailable,
         ),
         (
             "search-unknown-argument",
             "[[module Search unknown=\"x\"]]",
-            search_form,
+            search_unavailable,
         ),
         (
             "search-single-quoted-mini",
             "[[module Search mini='true']]",
-            search_form,
+            search_unavailable,
         ),
-        ("search-uppercase-name", "[[module SEARCH]]", search_form),
+        (
+            "search-uppercase-name",
+            "[[module SEARCH]]",
+            search_unavailable,
+        ),
         ("feed-bare", "[[module Feed]]", feed_missing),
         ("feed-empty-src", "[[module Feed src=\"\"]]", feed_missing),
         (
@@ -16535,7 +16544,9 @@ async fn search_and_feed_modules_render_real_form_and_live_feed_boundaries() {
     }
 
     let saved_source = concat!(
-        "SEARCH_START\n[[module Search]]\nSEARCH_END\n",
+        "SEARCH_START\n[[module Search]]\n\n----\n\n",
+        "[[module Search mini=\"true\"]]\n\n----\n\n",
+        "[[module Search mini=\"false\"]]\nSEARCH_END\n",
         "FEED_START\n[[module Feed]]\nFEED_END",
     );
     create_listpages_test_page(
@@ -16564,7 +16575,8 @@ async fn search_and_feed_modules_render_real_form_and_live_feed_boundaries() {
     };
     assert!(
         body.contains("SEARCH_START")
-            && body.contains(search_form)
+            && body.matches(search_unavailable).count() == 3
+            && !body.contains(r#"id="search-form""#)
             && body.contains("SEARCH_END")
             && body.contains("FEED_START")
             && body.contains(r#"<div class="wikidot-hybrid-module" id="wikidot-hybrid-module-"#)
@@ -16574,7 +16586,7 @@ async fn search_and_feed_modules_render_real_form_and_live_feed_boundaries() {
             && body.contains("FEED_END")
             && !body.contains(feed_missing)
             && !body.contains("[[module"),
-        "saved page view should render the site Search form and Feed hybrid-module placeholder:\n{body}",
+        "saved page view should render the site Search outage and Feed hybrid-module placeholder:\n{body}",
     );
 }
 
@@ -29077,7 +29089,7 @@ async fn listpages_limit_two_caps_ordered_results() {
         "fixture-listpages-limit",
         "verification-list-limit",
         r#"tags="+verification-list-limit" limit="2" order="name""#,
-        "* %%title%% :: %%slug%%",
+        "* %%title%% :: %%name%%",
     )
     .await;
 
@@ -29099,7 +29111,7 @@ async fn listpages_limit_two_caps_ordered_results() {
         "Fixture ListPages Excluded",
         "fixture-listpages-limit-excluded",
         "%%title%%",
-        "%%slug%%",
+        "%%name%%",
         "[[module ListPages",
     ] {
         assert!(
@@ -29148,7 +29160,7 @@ async fn listpages_perpage_renders_wikidot_pager_controls() {
         "fixture-listpages-pager-index",
         "Fixture ListPages Pager Index",
         &format!(
-            "ListPages pager marker.\n\n[[module ListPages category=\"*\" tags=\"+{tag}\" perPage=\"20\" order=\"name\"]]\n* %%title%% :: %%slug%%\n[[/module]]"
+            "ListPages pager marker.\n\n[[module ListPages category=\"*\" tags=\"+{tag}\" perPage=\"20\" order=\"name\"]]\n* %%title%% :: %%name%%\n[[/module]]"
         ),
     )
     .await;

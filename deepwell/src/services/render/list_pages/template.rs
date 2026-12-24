@@ -82,10 +82,8 @@ impl ListPagesVariable {
         match name.to_ascii_lowercase().as_str() {
             "title_linked" | "linked_title" => Some(Self::TitleLinked),
             "title" => Some(Self::Title),
-            "name" | "slug" | "page_name" => Some(Self::Slug),
-            "fullname" | "full_slug" | "page_unix_name" | "full_page_name" => {
-                Some(Self::FullSlug)
-            }
+            "name" | "page_name" => Some(Self::Slug),
+            "fullname" | "page_unix_name" | "full_page_name" => Some(Self::FullSlug),
             "link" => Some(Self::Link),
             "created_by" | "createdby" => Some(Self::CreatedBy),
             "created_by_linked" | "createdbylinked" | "author" => {
@@ -1168,12 +1166,10 @@ mod tests {
             "linked_title",
             "title",
             "name",
-            "slug",
             "page_name",
             "page_unix_name",
             "full_page_name",
             "fullname",
-            "full_slug",
             "link",
             "created_by",
             "createdby",

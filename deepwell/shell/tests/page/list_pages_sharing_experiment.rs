@@ -883,7 +883,7 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
     for (idx, form) in forms.iter().enumerate() {
         let holder = format!("t11-e2e-single-{idx}");
         let body = format!(
-            "S_{idx}_START\n[[module ListPages tags=\"+{tag}\" rating=\"{form}\" order=\"rating desc\" separate=\"no\" wrapper=\"no\"]]\nTOT=%%total%% :: %%slug%%\n[[/module]]\nS_{idx}_END"
+            "S_{idx}_START\n[[module ListPages tags=\"+{tag}\" rating=\"{form}\" order=\"rating desc\" separate=\"no\" wrapper=\"no\"]]\nTOT=%%total%% :: %%name%%\n[[/module]]\nS_{idx}_END"
         );
         create_listpages_test_page(&mut runner, site_id, &holder, &holder, &body).await;
         let html = load_listpages_test_compiled_html(&runner, site_id, &holder).await;
@@ -897,7 +897,7 @@ async fn t11_boundary_fixture_truth_matrix_and_sharing_prototype() {
         .enumerate()
         .map(|(idx, form)| {
             format!(
-                "S_{idx}_START\n[[module ListPages tags=\"+{tag}\" rating=\"{form}\" order=\"rating desc\" separate=\"no\" wrapper=\"no\"]]\nTOT=%%total%% :: %%slug%%\n[[/module]]\nS_{idx}_END"
+                "S_{idx}_START\n[[module ListPages tags=\"+{tag}\" rating=\"{form}\" order=\"rating desc\" separate=\"no\" wrapper=\"no\"]]\nTOT=%%total%% :: %%name%%\n[[/module]]\nS_{idx}_END"
             )
         })
         .collect::<Vec<_>>()
@@ -1022,7 +1022,7 @@ async fn t11_capped_shared_scan_total_matches_independent_render() {
 
     let module_source = |form: &str| {
         format!(
-            "[[module ListPages tags=\"+{tag}\" rating=\"{form}\" order=\"created_at asc\" limit=\"1\" perPage=\"1\" separate=\"no\" wrapper=\"no\"]]\nTOT=%%total%% ROW=%%slug%%\n[[/module]]"
+            "[[module ListPages tags=\"+{tag}\" rating=\"{form}\" order=\"created_at asc\" limit=\"1\" perPage=\"1\" separate=\"no\" wrapper=\"no\"]]\nTOT=%%total%% ROW=%%name%%\n[[/module]]"
         )
     };
     let forms = [">=1", "<>0"];
