@@ -251,6 +251,50 @@ pub(super) fn collect_include_display_pages(
     pages
 }
 
+pub(super) fn resolve_cross_site_fullnames(
+    includes: &mut [IncludeRef<'_>],
+    display_pages: &mut HashMap<PageRef, VecDeque<String>>,
+) {
+    if !display_pages.iter().any(|(page, names)| {
+        page.site().is_some()
+            && names.iter().any(|name| name.matches(':').nth(1).is_some())
+    }) {
+        return;
+    }
+
+    let mut originals = std::mem::take(display_pages);
+    for include in includes {
+        let parsed = include.page_ref();
+        let Some(name) = originals.get_mut(parsed).and_then(VecDeque::pop_front) else {
+            continue;
+        };
+        if parsed.site().is_some()
+            && let Some((prefix, suffix)) = name.rsplit_once(':')
+            && prefix.contains(':')
+            && !name.split(':').any(str::is_empty)
+            && parsed
+                .page()
+                .rsplit_once(':')
+                .is_some_and(|(category, page)| {
+                    page == suffix && category == prefix.replace(':', "-")
+                })
+        {
+            let mut page = parsed.clone();
+            page.page.clone_from(&name);
+            *include = IncludeRef::with_arguments(
+                page,
+                include.variables().clone(),
+                include.arguments().clone(),
+            )
+            .with_spaced_empty_separator(include.has_spaced_empty_separator());
+        }
+        display_pages
+            .entry(include.page_ref().clone())
+            .or_default()
+            .push_back(name);
+    }
+}
+
 pub(super) fn align_include_directive_ranges(
     wikitext: &str,
     includes: &[IncludeRef<'_>],
@@ -568,6 +612,69 @@ pub(super) fn expand_malformed_include_targets(wikitext: &mut String, language: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cross_site_fullnames_distinguish_colliding_targets_in_source_order() {
+        let targets = [
+            ":other:part-a:body",
+            ":other:Part:A:Body",
+            ":other:part-a:body",
+            ":other:part:a:body",
+            "part:a:body",
+            ":other:part::body",
+            ":other:part:a:some_title",
+        ];
+        let source = targets
+            .map(|target| format!("[[include {target}]]"))
+            .join("\n");
+        let mut pages = collect_include_display_pages(&source);
+        let mut includes = targets
+            .map(|target| IncludeRef::page_only(PageRef::parse_include(target).unwrap()));
+        let unchanged = includes[4..].to_vec();
+        includes[1] = IncludeRef::new(
+            includes[1].page_ref().clone(),
+            [(Cow::Borrowed("param"), Cow::Borrowed("value"))].into(),
+        )
+        .with_spaced_empty_separator(true);
+        let original = includes[1].clone();
+        resolve_cross_site_fullnames(&mut includes, &mut pages);
+        assert_eq!(includes[0].page_ref().page(), "part-a:body");
+        assert_eq!(includes[1].page_ref().page(), "part:a:body");
+        assert_eq!(includes[1].page_ref().site(), Some("other"));
+        assert_eq!(includes[1].variables(), original.variables());
+        assert_eq!(includes[1].arguments(), original.arguments());
+        assert!(includes[1].has_spaced_empty_separator());
+        assert_eq!(includes[0], includes[2]);
+        assert_eq!(includes[1].page_ref(), includes[3].page_ref());
+        assert_eq!(includes[4..], unchanged);
+        assert_eq!(pages[includes[0].page_ref()].len(), 2);
+        assert_eq!(pages[includes[1].page_ref()].len(), 2);
+
+        let mut fragments = CompatTextFragments::new(&source);
+        let missing = collect_missing_include_replacements(
+            &includes[..2],
+            &[None, None],
+            &[false, false],
+            &mut pages,
+            &mut fragments,
+            "en",
+        );
+        assert!(missing[0].contains("part:a:body"));
+        assert!(missing[1].contains("part-a:body"));
+    }
+
+    #[test]
+    fn cross_site_fullnames_leave_unmatched_references_untouched() {
+        let mut pages = collect_include_display_pages("[[include :other:a:b:c]]");
+        let mut includes = [IncludeRef::page_only(PageRef::page_only("example"))];
+        let original = includes.clone();
+        resolve_cross_site_fullnames(&mut includes, &mut pages);
+        assert_eq!(includes, original);
+        let mut pages = collect_include_display_pages("[[include :other:a-b:c]]");
+        let copy = pages.clone();
+        resolve_cross_site_fullnames(&mut includes, &mut pages);
+        assert_eq!(pages, copy);
+    }
 
     #[test]
     fn trailing_colon_include_targets_resolve_to_normalized_pages() {

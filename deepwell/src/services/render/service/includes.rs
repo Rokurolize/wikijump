@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::super::include_resolution::resolve_cross_site_fullnames;
 use super::super::runtime::IncludeFetchOutcome;
 use super::{
     AttachmentOwner, AttachmentVariableOwners, AuthorizedIncludeSource,
@@ -222,7 +223,7 @@ impl RenderService {
                 Ok(includes)
             };
             let mut targets = Vec::new();
-            let includes = if let Some((rewritten, selectors)) =
+            let mut includes = if let Some((rewritten, selectors)) =
                 extract_include_targets(&wikitext, settings)
             {
                 let parsed = collect(&rewritten)?;
@@ -284,6 +285,10 @@ impl RenderService {
                     included_pages: image_block_included_pages,
                     expanded_include_count: 0,
                 });
+            }
+
+            if settings.layout.legacy() {
+                resolve_cross_site_fullnames(&mut includes, &mut include_display_pages);
             }
 
             RenderRuntime::new(ctx)
@@ -550,7 +555,7 @@ impl RenderService {
                 compat_text,
                 expansion_context.page_info.language.as_ref(),
             );
-            let (mut expanded, direct_included_pages) = ftml::include(
+            let (mut expanded, _) = ftml::include(
                 &wikitext,
                 expansion_context.settings,
                 PreparedIncluder {
@@ -572,11 +577,11 @@ impl RenderService {
             protect_include_variables(&mut expanded);
 
             let mut included_pages = image_block_included_pages;
-            let expanded_include_count = direct_included_pages.len()
-                + nested_include_counts.into_iter().sum::<usize>();
-            for (page_ref, nested_pages) in
-                direct_included_pages.into_iter().zip(nested_included_pages)
+            let expanded_include_count =
+                includes.len() + nested_include_counts.into_iter().sum::<usize>();
+            for (include, nested_pages) in includes.into_iter().zip(nested_included_pages)
             {
+                let (page_ref, _): (PageRef, VariableMap<'_>) = include.into();
                 included_pages.push(page_ref);
                 included_pages.extend(nested_pages);
             }

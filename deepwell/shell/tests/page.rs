@@ -8871,6 +8871,95 @@ async fn missing_remote_site_include_does_not_fall_back_to_same_slug_local_page(
 }
 
 #[tokio::test]
+async fn cross_site_include_uses_the_full_imported_page_name_for_content_and_links() {
+    let mut runner = TestRunner::setup().await;
+    let source = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .unwrap()
+        .site
+        .site_id;
+    let destination = run_endpoint!(runner, site_get, json!({"site": "scp-wiki"}))
+        .unwrap()
+        .site
+        .site_id;
+
+    create_listpages_test_page(
+        &mut runner,
+        source,
+        "part:original",
+        "Imported component",
+        "COLON-{$label}-END",
+    )
+    .await;
+    let imported = run_endpoint!(
+        runner,
+        page_get,
+        json!({"site_id": source, "page": "part:original"}),
+    )
+    .unwrap();
+    let mut page = PageTable::find_by_id(imported.page_id)
+        .one(runner.context().transaction())
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model();
+    page.slug = Set("part:group:cell".to_owned());
+    page.from_wikidot = Set(true);
+    page.update(runner.context().transaction()).await.unwrap();
+
+    create_listpages_test_page(
+        &mut runner,
+        source,
+        "part-group:cell",
+        "Hyphenated component",
+        "DASH-{$label}-END",
+    )
+    .await;
+    let hyphenated = run_endpoint!(
+        runner,
+        page_get,
+        json!({"site_id": source, "page": "part-group:cell"}),
+    )
+    .unwrap();
+    create_listpages_test_page(
+        &mut runner,
+        destination,
+        "include-fullnames",
+        "Include fullnames",
+        concat!(
+            "[[include :test:part:group:cell | label=first]]\n",
+            "[[include :test:part-group:cell | label=second]]\n",
+            "[[include :test:part:group:cell | label=third]]",
+        ),
+    )
+    .await;
+    let consumer = run_endpoint!(
+        runner, page_get, json!({
+            "site_id": destination, "page": "include-fullnames", "details": {"compiled": true},
+        }),
+    ).unwrap();
+    let html = consumer.compiled_body_html.unwrap();
+    for marker in ["COLON-first-END", "DASH-second-END", "COLON-third-END"] {
+        assert!(html.contains(marker), "missing {marker} in {html}");
+    }
+    let links = LinkService::get_connections_from(
+        runner.context(),
+        consumer.page_id,
+        Some(&[ConnectionType::IncludeMessy]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(links.present.len(), 2);
+    for (id, count) in [(imported.page_id, 2), (hyphenated.page_id, 1)] {
+        assert!(
+            links
+                .present
+                .iter()
+                .any(|link| link.to_page_id == id && link.count == count)
+        );
+    }
+}
+
+#[tokio::test]
 async fn render_scoped_include_source_cache_preserves_occurrence_semantics() {
     const SITE_SLUG: &str = "scp-wiki";
     const COMPONENT_SLUG: &str = "component:include-source-cache-cell";
