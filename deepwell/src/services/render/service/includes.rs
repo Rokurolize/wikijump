@@ -18,7 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::super::runtime::IncludeFetchOutcome;
+use super::super::include_resolution::resolve_cross_site_fullnames;
+use super::super::runtime::{IncludeFetchOutcome, IncludeLookup};
 use super::{
     AttachmentOwner, AttachmentVariableOwners, AuthorizedIncludeSource,
     CachedIncludeExpansion, CompatTextFragments, Config, Cow, Error, ErrorType, ExnError,
@@ -138,16 +139,24 @@ impl RenderService {
         Ok(expansion)
     }
 
-    pub(in crate::services::render) fn expand_includes_for_site<'a>(
-        ctx: &'a ServiceContext<'_>,
+    pub(in crate::services::render) fn expand_includes_for_site<
+        'a,
+        'ctx: 'a,
+        Context: Sync,
+    >(
+        ctx: &'ctx Context,
         wikitext: String,
         expansion_context: IncludeExpansionContext<'a>,
         include_source_cache: &'a mut IncludeSourceCache,
         compat_text: &'a mut CompatTextFragments,
         depth: usize,
         mut remaining_includes: usize,
-    ) -> Pin<Box<dyn Future<Output = Result<IncludeExpansion>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<IncludeExpansion>> + Send + 'a>>
+    where
+        for<'runtime> &'runtime RenderRuntime<'ctx, Context>: IncludeLookup,
+    {
         Box::pin(async move {
+            let runtime = RenderRuntime::new(ctx);
             let mut wikitext = wikitext;
             Self::normalize_wikidot_multiline_includes(&mut wikitext);
             if expansion_context.settings.layout.legacy() {
@@ -222,7 +231,7 @@ impl RenderService {
                 Ok(includes)
             };
             let mut targets = Vec::new();
-            let includes = if let Some((rewritten, selectors)) =
+            let mut includes = if let Some((rewritten, selectors)) =
                 extract_include_targets(&wikitext, settings)
             {
                 let parsed = collect(&rewritten)?;
@@ -286,7 +295,11 @@ impl RenderService {
                 });
             }
 
-            RenderRuntime::new(ctx)
+            if settings.layout.legacy() {
+                resolve_cross_site_fullnames(&mut includes, &mut include_display_pages);
+            }
+
+            runtime
                 .prefetch_include_sources(
                     expansion_context.current_site_id,
                     &includes,
@@ -365,7 +378,7 @@ impl RenderService {
 
                 let target = targets.get(index);
                 let revision = target.and_then(|target| target.revision);
-                let (source, site_missing) = match RenderRuntime::new(ctx)
+                let (source, site_missing) = match runtime
                     .fetch_include_source(
                         expansion_context.current_site_id,
                         &expansion_context.current_site_slug,
@@ -550,7 +563,7 @@ impl RenderService {
                 compat_text,
                 expansion_context.page_info.language.as_ref(),
             );
-            let (mut expanded, direct_included_pages) = ftml::include(
+            let (mut expanded, _) = ftml::include(
                 &wikitext,
                 expansion_context.settings,
                 PreparedIncluder {
@@ -572,11 +585,11 @@ impl RenderService {
             protect_include_variables(&mut expanded);
 
             let mut included_pages = image_block_included_pages;
-            let expanded_include_count = direct_included_pages.len()
-                + nested_include_counts.into_iter().sum::<usize>();
-            for (page_ref, nested_pages) in
-                direct_included_pages.into_iter().zip(nested_included_pages)
+            let expanded_include_count =
+                includes.len() + nested_include_counts.into_iter().sum::<usize>();
+            for (include, nested_pages) in includes.into_iter().zip(nested_included_pages)
             {
+                let (page_ref, _): (PageRef, VariableMap<'_>) = include.into();
                 included_pages.push(page_ref);
                 included_pages.extend(nested_pages);
             }

@@ -2,4 +2,4 @@ beautifulsoup4==4.15.0
 certifi==2026.10.19
 httpx==0.28.1
 lxml==6.1.1
-wikidot @ git+https://github.com/Rokurolize/wikidot.py@5229c463874b15b3277cd3a24885992b9c8e95a9
+wikidot @ git+https://github.com/Rokurolize/wikidot.py@3ead56c8439c95c8eed3aca8316e603386f147e0

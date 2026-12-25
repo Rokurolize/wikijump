@@ -280,7 +280,8 @@ pub fn wikitext_may_compose_visibility_sensitive_module(wikitext: &str) -> bool 
 }
 
 pub fn wikitext_requires_runtime_render(wikitext: &str) -> bool {
-    wikitext_has_bare_pages_module(wikitext)
+    super::include_resolution::requires_fullname_lookup(wikitext)
+        || wikitext_has_bare_pages_module(wikitext)
         || wikitext_has_executable_list_pages_module(wikitext)
         || wikitext_has_executable_count_pages_module(wikitext)
         || wikitext_has_executable_tag_cloud_module(wikitext)

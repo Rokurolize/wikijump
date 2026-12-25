@@ -63,6 +63,133 @@ fn resolve_test_included_variable_iftags(
 }
 
 #[tokio::test]
+async fn cross_site_fullnames_survive_prefetch_expansion_and_nested_dependencies() {
+    use crate::error::prelude::Result;
+    use crate::services::render::include_resolution::IncludeTarget;
+    use crate::services::render::runtime::{
+        IncludeFetchOutcome, IncludeLookup, RenderRuntime,
+    };
+    use crate::services::render::service::IncludeExpansion;
+
+    struct Sources;
+
+    impl IncludeLookup for &RenderRuntime<'_, Sources> {
+        async fn prefetch_include_sources(
+            self,
+            _site_id: i64,
+            includes: &[IncludeRef<'_>],
+            _targets: &[IncludeTarget],
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<()> {
+            let names: Vec<_> =
+                includes.iter().map(|inc| inc.page_ref().page()).collect();
+            if names == ["part-group:cell"] {
+                return Ok(());
+            }
+            if names.len() == 1 {
+                assert_eq!(names, ["group:inner:leaf"]);
+            } else {
+                assert_eq!(
+                    names,
+                    ["part:group:cell", "part-group:cell", "part:group:cell"]
+                );
+            }
+            Ok(())
+        }
+
+        async fn fetch_include_source(
+            self,
+            _site_id: i64,
+            _site_slug: &str,
+            page: &PageRef,
+            _revision: Option<i32>,
+            _imported_site: Option<&str>,
+            _cache: &mut IncludeSourceCache,
+        ) -> Result<IncludeFetchOutcome> {
+            let text = match (page.site(), page.page()) {
+                (Some("other"), "part:group:cell") => {
+                    "COLON-{$label}\n[[include :third:group:inner:leaf]]"
+                }
+                (Some("other"), "part-group:cell") => "DASH-{$label}",
+                (Some("third"), "group:inner:leaf") => "LEAF",
+                _ => panic!("unexpected include {page}"),
+            };
+            Ok(IncludeFetchOutcome::Found(
+                AuthorizedIncludeSource::for_test(
+                    page.site().unwrap().to_owned(),
+                    page.page().to_owned(),
+                    text.to_owned(),
+                    None,
+                ),
+            ))
+        }
+    }
+
+    let source = concat!(
+        "[[include :other:part:group:cell | label=first]]\n",
+        "[[include :other:part-group:cell | label=second]]\n",
+        "[[include :other:part:group:cell | label=third]]",
+    );
+    async fn expand(source: &str, layout: Layout) -> IncludeExpansion {
+        let page_info = fallback_test_page_info("consumer", "Consumer");
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        RenderService::expand_includes_for_site(
+            &Sources,
+            source.to_owned(),
+            IncludeExpansionContext {
+                current_site_id: 1,
+                current_site_slug: "home".to_owned(),
+                imported_source_site: None,
+                attachment_owner: None,
+                page_info: &page_info,
+                settings: &settings,
+                omit_iftags_branches: false,
+                expand_wikidot_image_blocks: false,
+                max_total_includes: 5,
+                render_cost_budget: RenderCostBudget::new_default(),
+                raw_zone: false,
+            },
+            &mut IncludeSourceCache::default(),
+            &mut CompatTextFragments::new(source),
+            0,
+            5,
+        )
+        .await
+        .expect("transclusions fit the expansion budget")
+    }
+
+    let modern = expand(
+        "[[include :other:part:group:cell | label=modern]]",
+        Layout::Wikijump,
+    )
+    .await;
+    assert_eq!(modern.included_pages[0].page(), "part-group:cell");
+    assert!(modern.wikitext.contains("DASH-modern"));
+
+    let expansion = expand(source, Layout::Wikidot).await;
+    assert_eq!(expansion.expanded_include_count, 5);
+    assert_eq!(
+        expansion
+            .included_pages
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [
+            ":other:part:group:cell",
+            ":third:group:inner:leaf",
+            ":other:part-group:cell",
+            ":other:part:group:cell",
+            ":third:group:inner:leaf",
+        ]
+    );
+    for marker in ["COLON-first", "DASH-second", "COLON-third"] {
+        assert!(expansion.wikitext.contains(marker), "missing {marker}");
+    }
+    assert_eq!(expansion.wikitext.matches("LEAF").count(), 2);
+}
+
+#[tokio::test]
 async fn include_source_cache_loads_each_canonical_page_once() {
     let first_ref = PageRef::page_only("Component:Sybadge#first");
     let second_ref = PageRef::page_only("component:sybadge/second");
