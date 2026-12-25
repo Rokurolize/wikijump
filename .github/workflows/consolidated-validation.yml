@@ -155,9 +155,15 @@ jobs:
           # bubblewrap provides the network-hermetic sandbox used by
           # preflight and formal checks.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libmagic-dev mold bubblewrap
+          sudo apt-get install -y -qq libmagic-dev bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --unshare-all --die-with-parent --ro-bind / / -- /bin/true
+
+      - name: Install mold
+        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+        with:
+          mold-version: "3.1.0"
+          make-default: false
 
       - name: Cache TLA+ tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
