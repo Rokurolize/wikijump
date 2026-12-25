@@ -268,7 +268,7 @@ function commitMessages(base, head, cwd) {
 }
 
 const dependabotLogins = new Set(["dependabot[bot]", "app/dependabot"])
-const devinSessionFooter = /\n?Link to Devin session: \S+\nOpen in Devin Desktop: \S+\nRequested by: \S+\s*$/u
+const devinSessionFooter = /(?:\n?Link to Devin session: \S+\nOpen in Devin Desktop: \S+\nRequested by: \S+|\n?<!-- devin-bot-banner-begin -->[\s\S]*?<!-- devin-bot-banner-end -->)\s*$/u
 
 export function pullRequestBodyInputs(event) {
   const body = event?.pull_request?.body
