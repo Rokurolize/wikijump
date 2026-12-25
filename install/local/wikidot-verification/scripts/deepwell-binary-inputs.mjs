@@ -23,6 +23,7 @@ export const DEEPWELL_EMBEDDED_SEEDER_FILES = Object.freeze([
 
 export const DEEPWELL_EMBEDDED_MISC_FILES = Object.freeze([
   "deepwell/misc/ftml-standard.css",
+  "deepwell/misc/corpus_delta.sql",
 ]);
 
 const embeddedSeederFiles = new Set(DEEPWELL_EMBEDDED_SEEDER_FILES);
