@@ -248,10 +248,12 @@
                     <div class="member-current-roles">
                       {#each member.roles as memberRole (memberRole.role_id)}
                         <span
-                          class="member-role-chip"
-                          class:member-role-chip-designation={isStaffRole(
-                            memberRole.name
-                          )}
+                          class={[
+                            "member-role-chip",
+                            {
+                              "member-role-chip-designation": isStaffRole(memberRole.name)
+                            }
+                          ]}
                         >
                           {memberRole.name}
                           {#if isStaffRole(memberRole.name)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { goto } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
@@ -57,7 +58,13 @@
   </h2>
 {/if}
 
-<form id="page-move" class="page-move" action="?/move" method="POST" use:enhance>
+<form
+  id="page-move"
+  class="page-move"
+  action="?/move"
+  method="POST"
+  {@attach fromAction(enhance)}
+>
   <input
     name="new-slug"
     class="page-move-new-slug"

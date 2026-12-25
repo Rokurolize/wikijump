@@ -4,6 +4,7 @@
   Escape, and successful sign-in close the surface and leave the page in place.
 -->
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { enhance } from "$app/forms"
   import { refreshAll } from "$app/navigation"
   import { resolve } from "$app/paths"
@@ -67,7 +68,7 @@
     method="POST"
     action={resolve("-/login")}
     autocomplete="off"
-    use:enhance={() => {
+    {@attach fromAction(enhance, () => () => {
       pending = true
       message = null
       mfaRequired = false
@@ -91,7 +92,7 @@
               ? labels.failed
               : labels.unavailable
       }
-    }}
+    })}
   >
     <h2 id="wikidot-login-dialog-title">{labels.title}</h2>
     <label for="wikidot-login-name-or-email">{labels.specifier}</label>

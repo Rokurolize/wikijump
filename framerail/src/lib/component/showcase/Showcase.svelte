@@ -57,7 +57,7 @@
   {:else if !resolved}
     <p class="wj-showcase-loading">Loading component…</p>
   {:else}
-    {@const TargetComponent = resolved.component}
+    {const TargetComponent = $derived(resolved.component)}
     <header class="wj-showcase-header">
       <h3 class="wj-showcase-title">{resolved.docs.name}</h3>
       <button type="button" class="wj-showcase-reset" onclick={resetProps}>

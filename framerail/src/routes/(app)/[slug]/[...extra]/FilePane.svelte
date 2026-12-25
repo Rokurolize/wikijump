@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { deserialize } from "$app/forms"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -393,7 +394,7 @@
       action="?/fileEdit"
       enctype="multipart/form-data"
       method="POST"
-      use:editEnhance
+      {@attach fromAction(editEnhance)}
     >
       <div class="file-form-field">
         <label for="file-edit-file-input">
@@ -536,7 +537,7 @@
       class="file-move"
       action="?/fileMove"
       method="POST"
-      use:moveEnhance
+      {@attach fromAction(moveEnhance)}
     >
       <input
         name="destinationPage"
@@ -596,7 +597,7 @@
       class="file-restore"
       action="?/fileRestore"
       method="POST"
-      use:restoreEnhance
+      {@attach fromAction(restoreEnhance)}
     >
       <input
         name="newPage"

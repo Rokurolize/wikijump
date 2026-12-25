@@ -119,7 +119,7 @@
           </td>
         </tr>
         {#if earliest}
-          {@const uploaded = fileUploadDate(earliest.created_at)}
+          {const uploaded = $derived(fileUploadDate(earliest.created_at))}
           <tr>
             <td>{text("wiki-page-file-info.uploaded-by", "Uploaded by:")}</td>
             <td>

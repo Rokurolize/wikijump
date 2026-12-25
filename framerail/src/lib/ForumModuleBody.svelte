@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { wikidotFoldableLists } from "$lib/wikidot/wikidot-foldable-lists"
   import { wikidotFootnotes } from "$lib/wikidot/wikidot-footnotes"
   import { wikidotForumThread } from "$lib/wikidot/wikidot-forum-thread"
@@ -18,21 +19,21 @@
 {#if threadId === undefined}
   <div
     id="page-content"
-    use:wikidotTabviews
-    use:wikidotFoldableLists
-    use:wikidotToc
-    use:wikidotFootnotes
+    {@attach fromAction(wikidotTabviews)}
+    {@attach fromAction(wikidotFoldableLists)}
+    {@attach fromAction(wikidotToc)}
+    {@attach fromAction(wikidotFootnotes)}
   >
     {@html body}
   </div>
 {:else}
   <div
     id="page-content"
-    use:wikidotForumThread={threadParameters}
-    use:wikidotTabviews
-    use:wikidotFoldableLists
-    use:wikidotToc
-    use:wikidotFootnotes
+    {@attach fromAction(wikidotForumThread, () => threadParameters)}
+    {@attach fromAction(wikidotTabviews)}
+    {@attach fromAction(wikidotFoldableLists)}
+    {@attach fromAction(wikidotToc)}
+    {@attach fromAction(wikidotFootnotes)}
   >
     {@html body}
   </div>

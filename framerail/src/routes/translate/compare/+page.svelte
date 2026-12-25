@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths"
-  import { onMount } from "svelte"
+  import { onMount, untrack } from "svelte"
   import {
     buildComparePageHash,
     buildSourceDiffUrl,
@@ -21,82 +21,90 @@
     type ParallelCompareParams
   } from "$lib/translate-compare"
 
-  export let data: {
-    params: ParallelCompareParams
-    origin: string
-    sourceUrl: string
-    targetUrl: string
-    sourcePaneUrl: string
-    targetPaneUrl: string
-  }
+  let {
+    data
+  }: {
+    data: {
+      params: ParallelCompareParams
+      origin: string
+    }
+  } = $props()
 
-  let sourceSite = data.params.sourceSite
-  let sourceSlug = data.params.sourceSlug
-  let targetSite = data.params.targetSite
-  let targetSlug = data.params.targetSlug
-  let offset: number | null = data.params.offset
-  let fragment: string | null = data.params.fragment
-  let layout: ParallelCompareParams["layout"] = data.params.layout
-  let focus: boolean = data.params.focus
-  let zoom: CompareZoom = data.params.zoom
-  let showSelector = false
+  const initial = untrack(() => data.params)
 
-  let draftSourceSite = sourceSite
-  let draftSourceSlug = sourceSlug
-  let draftTargetSite = targetSite
-  let draftTargetSlug = targetSlug
-  let offsetDraft = offset === null ? "" : String(offset)
-  let fragmentDraft = fragment ?? ""
+  let sourceSite = $state(initial.sourceSite)
+  let sourceSlug = $state(initial.sourceSlug)
+  let targetSite = $state(initial.targetSite)
+  let targetSlug = $state(initial.targetSlug)
+  let offset: number | null = $state(initial.offset)
+  let fragment: string | null = $state(initial.fragment)
+  let layout: ParallelCompareParams["layout"] = $state(initial.layout)
+  let focus: boolean = $state(initial.focus)
+  let zoom: CompareZoom = $state(initial.zoom)
+  let showSelector = $state(false)
 
-  let syncControls = data.params.syncControls
-  let syncScroll = true
-  let reloadTick = 0
-  let splitPercent = 50
-  let isDragging = false
-  let scrollPercent = 0
-  let sourceTitle = ""
-  let targetTitle = ""
-  let sourceReady = false
-  let targetReady = false
-  let paneUrlFocus = data.params.focus
-  let paneUrlZoom = data.params.zoom
+  let draftSourceSite = $state(initial.sourceSite)
+  let draftSourceSlug = $state(initial.sourceSlug)
+  let draftTargetSite = $state(initial.targetSite)
+  let draftTargetSlug = $state(initial.targetSlug)
+
+  let syncControls = $state(initial.syncControls)
+  let syncScroll = $state(true)
+  let reloadTick = $state(0)
+  let splitPercent = $state(50)
+  let isDragging = $state(false)
+  let scrollPercent = $state(0)
+  let sourceTitle = $state("")
+  let targetTitle = $state("")
+  let sourceReady = $state(false)
+  let targetReady = $state(false)
+  let paneUrlFocus = $state(initial.focus)
+  let paneUrlZoom = $state(initial.zoom)
   let historyIndex = 0
   let historyMaxIndex = 0
-  let canGoBack = false
-  let canGoForward = false
+  let canGoBack = $state(false)
+  let canGoForward = $state(false)
 
   let gridEl: HTMLElement | null = null
-  let sourceFrame: HTMLIFrameElement | null = null
-  let targetFrame: HTMLIFrameElement | null = null
+  let sourceFrame: HTMLIFrameElement | null = $state(null)
+  let targetFrame: HTMLIFrameElement | null = $state(null)
 
-  $: offsetDraft = offset === null ? "" : String(offset)
-  $: fragmentDraft = fragment ?? ""
+  let offsetDraft = $derived(offset === null ? "" : String(offset))
+  let fragmentDraft = $derived(fragment ?? "")
 
-  $: sourceUrl = buildMirrorPaneUrl(data.origin, sourceSite, sourceSlug, {
-    offset,
-    fragment
-  })
-  $: targetUrl = buildMirrorPaneUrl(data.origin, targetSite, targetSlug, {
-    offset,
-    fragment
-  })
-  $: sourcePaneUrl = withReload(
+  const sourceUrl = $derived(
     buildMirrorPaneUrl(data.origin, sourceSite, sourceSlug, {
       offset,
-      comparePane: true,
-      focus: paneUrlFocus,
-      zoom: paneUrlZoom
-    }),
-    reloadTick
+      fragment
+    })
   )
-  $: targetPaneUrl = withReload(
+  const targetUrl = $derived(
     buildMirrorPaneUrl(data.origin, targetSite, targetSlug, {
       offset,
-      comparePane: true,
-      focus: paneUrlFocus,
-      zoom: paneUrlZoom
-    }),
-    reloadTick
+      fragment
+    })
+  )
+  const sourcePaneUrl = $derived(
+    withReload(
+      buildMirrorPaneUrl(data.origin, sourceSite, sourceSlug, {
+        offset,
+        comparePane: true,
+        focus: paneUrlFocus,
+        zoom: paneUrlZoom
+      }),
+      reloadTick
+    )
+  )
+  const targetPaneUrl = $derived(
+    withReload(
+      buildMirrorPaneUrl(data.origin, targetSite, targetSlug, {
+        offset,
+        comparePane: true,
+        focus: paneUrlFocus,
+        zoom: paneUrlZoom
+      }),
+      reloadTick
+    )
   )
 
   function currentParams(): ParallelCompareParams {
@@ -195,7 +203,7 @@
     syncBrowserUrl()
   }
 
-  let copyStatus = ""
+  let copyStatus = $state("")
   let copyTimer: number | undefined
 
   async function copyLink() {
@@ -581,7 +589,7 @@
         title="Back"
         aria-label="Back"
         disabled={!canGoBack}
-        on:click={goBack}
+        onclick={goBack}
       >
         ←
       </button>
@@ -591,17 +599,16 @@
         title="Forward"
         aria-label="Forward"
         disabled={!canGoForward}
-        on:click={goForward}
+        onclick={goForward}
       >
         →
       </button>
       <button
         type="button"
-        class="wj-btn wj-page-pill"
-        class:wj-btn-active={showSelector}
+        class={["wj-btn wj-page-pill", { "wj-btn-active": showSelector }]}
         aria-expanded={showSelector}
         title="Change compared sites and slugs"
-        on:click={() => (showSelector = !showSelector)}
+        onclick={() => (showSelector = !showSelector)}
       >
         <span class="wj-pill-pair">
           <code>{sourceSite}/{sourceSlug}</code>
@@ -615,7 +622,7 @@
         class="wj-btn wj-btn-icon"
         aria-label="Swap panes"
         title="Swap source and translation panes (Alt+X)"
-        on:click={swapPanes}
+        onclick={swapPanes}
       >
         ⇄
       </button>
@@ -625,7 +632,7 @@
       <button
         type="button"
         class="wj-btn"
-        on:click={copyLink}
+        onclick={copyLink}
         aria-label="Copy compare link"
       >
         <span aria-live="polite">{copyStatus || "Copy link"}</span>
@@ -651,19 +658,17 @@
       <div class="wj-segmented" role="group" aria-label="Reading mode (Alt+F)">
         <button
           type="button"
-          class="wj-btn"
-          class:wj-btn-active={focus}
+          class={["wj-btn", { "wj-btn-active": focus }]}
           title="Hide wiki header, sidebar, and footer to maximize reading width (Alt+F)"
-          on:click={() => setFocusMode(true)}
+          onclick={() => setFocusMode(true)}
         >
           Focus
         </button>
         <button
           type="button"
-          class="wj-btn"
-          class:wj-btn-active={!focus}
+          class={["wj-btn", { "wj-btn-active": !focus }]}
           title="Show full Wikidot chrome (header, sidebar, footer) (Alt+F)"
-          on:click={() => setFocusMode(false)}
+          onclick={() => setFocusMode(false)}
         >
           Full page
         </button>
@@ -672,7 +677,7 @@
       <select
         class="wj-select"
         bind:value={zoom}
-        on:change={handleDisplayChange}
+        onchange={handleDisplayChange}
         aria-label="Pane zoom"
         title="Scale content inside both panes"
       >
@@ -685,25 +690,22 @@
         <span class="wj-control-label">Offset</span>
         <button
           type="button"
-          class="wj-btn"
-          class:wj-btn-active={offset === null}
-          on:click={() => setOffset(null)}
+          class={["wj-btn", { "wj-btn-active": offset === null }]}
+          onclick={() => setOffset(null)}
         >
           Off
         </button>
         <button
           type="button"
-          class="wj-btn"
-          class:wj-btn-active={offset === 0}
-          on:click={() => setOffset(0)}
+          class={["wj-btn", { "wj-btn-active": offset === 0 }]}
+          onclick={() => setOffset(0)}
         >
           0
         </button>
         <button
           type="button"
-          class="wj-btn"
-          class:wj-btn-active={offset === 1}
-          on:click={() => setOffset(1)}
+          class={["wj-btn", { "wj-btn-active": offset === 1 }]}
+          onclick={() => setOffset(1)}
         >
           1
         </button>
@@ -711,7 +713,7 @@
           type="button"
           class="wj-btn"
           title="Previous offset (Alt+[)"
-          on:click={() => stepOffset(-1)}
+          onclick={() => stepOffset(-1)}
         >
           −
         </button>
@@ -719,7 +721,7 @@
           type="button"
           class="wj-btn"
           title="Next offset (Alt+])"
-          on:click={() => stepOffset(1)}
+          onclick={() => stepOffset(1)}
         >
           +
         </button>
@@ -732,8 +734,8 @@
           title="Jump to a ListPages offset"
           placeholder="–"
           bind:value={offsetDraft}
-          on:change={applyOffsetDraft}
-          on:keydown={(event) => {
+          onchange={applyOffsetDraft}
+          onkeydown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault()
               applyOffsetDraft()
@@ -748,7 +750,10 @@
       <form
         class="wj-fragment-group"
         aria-label="Fragment navigation"
-        on:submit|preventDefault={applyFragmentDraft}
+        onsubmit={(event) => {
+          event.preventDefault()
+          applyFragmentDraft()
+        }}
       >
         <span class="wj-control-label">Fragment</span>
         <input
@@ -765,7 +770,7 @@
             class="wj-btn"
             title="Clear fragment"
             aria-label="Clear fragment"
-            on:click={clearFragment}
+            onclick={clearFragment}
           >
             ×
           </button>
@@ -782,7 +787,7 @@
         <input
           type="checkbox"
           bind:checked={syncControls}
-          on:change={handleDisplayChange}
+          onchange={handleDisplayChange}
         />
         Sync controls
       </label>
@@ -798,7 +803,7 @@
       <select
         class="wj-select"
         bind:value={layout}
-        on:change={handleLayoutChange}
+        onchange={handleLayoutChange}
         aria-label="Layout"
       >
         <option value="side-by-side">Side by side</option>
@@ -811,7 +816,7 @@
         type="button"
         class="wj-btn"
         title="Reload both panes (Alt+R)"
-        on:click={reloadPanes}
+        onclick={reloadPanes}
       >
         Reload
       </button>
@@ -819,7 +824,13 @@
   </header>
 
   {#if showSelector}
-    <form class="wj-selector-drawer" on:submit|preventDefault={applySelection}>
+    <form
+      class="wj-selector-drawer"
+      onsubmit={(event) => {
+        event.preventDefault()
+        applySelection()
+      }}
+    >
       <label class="wj-drawer-field">
         <span>Original</span>
         <input
@@ -860,8 +871,7 @@
 
   <main
     bind:this={gridEl}
-    class="wj-compare-grid wj-layout-{layout}"
-    class:wj-dragging={isDragging}
+    class={[`wj-compare-grid wj-layout-${layout}`, { "wj-dragging": isDragging }]}
     style={layout === "side-by-side"
       ? `grid-template-columns: minmax(0, calc(${splitPercent}% - 3px)) 6px minmax(0, 1fr);`
       : undefined}
@@ -870,7 +880,7 @@
       <section class="wj-compare-pane">
         <div class="wj-pane-header">
           <span class="wj-pane-label">
-            <span class="wj-status-dot" class:wj-status-ready={sourceReady}></span>
+            <span class={["wj-status-dot", { "wj-status-ready": sourceReady }]}></span>
             <strong>Original</strong>
             <code>
               {sourceSite}/{sourceSlug}{offset !== null
@@ -898,11 +908,11 @@
         aria-orientation="vertical"
         aria-label="Resize comparison panes (double-click to reset)"
         title="Drag to resize panes; double-click to reset to 50/50"
-        on:pointerdown={startDividerDrag}
-        on:pointermove={moveDividerDrag}
-        on:pointerup={endDividerDrag}
-        on:pointercancel={endDividerDrag}
-        on:dblclick={resetDivider}
+        onpointerdown={startDividerDrag}
+        onpointermove={moveDividerDrag}
+        onpointerup={endDividerDrag}
+        onpointercancel={endDividerDrag}
+        ondblclick={resetDivider}
       ></div>
     {/if}
 
@@ -910,7 +920,7 @@
       <section class="wj-compare-pane">
         <div class="wj-pane-header">
           <span class="wj-pane-label">
-            <span class="wj-status-dot" class:wj-status-ready={targetReady}></span>
+            <span class={["wj-status-dot", { "wj-status-ready": targetReady }]}></span>
             <strong>Translation</strong>
             <code>
               {targetSite}/{targetSlug}{offset !== null

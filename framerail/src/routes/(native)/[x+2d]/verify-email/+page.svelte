@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
@@ -50,7 +51,13 @@
     {data.internationalization?.["wiki-auth-verify-email.email-sent"]}
   </p>
 {:else}
-  <form id="verify-email" class="login-form" method="POST" action="?/issue" use:enhance>
+  <form
+    id="verify-email"
+    class="login-form"
+    method="POST"
+    action="?/issue"
+    {@attach fromAction(enhance)}
+  >
     <label class="visually-hidden" for="verify-email-address">
       {data.internationalization?.email}
     </label>
@@ -80,7 +87,7 @@
     class="login-form"
     method="POST"
     action="?/recover"
-    use:recoveryEnhance
+    {@attach fromAction(recoveryEnhance)}
   >
     <label class="visually-hidden" for="recover-email-username">
       {data.internationalization?.username}

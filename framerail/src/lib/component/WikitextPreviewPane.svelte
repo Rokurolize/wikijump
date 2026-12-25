@@ -214,8 +214,10 @@
   </div>
   <p
     id="edit-preview-status"
-    class="wikitext-live-preview-status"
-    class:wikitext-live-preview-status-error={status === "error"}
+    class={[
+      "wikitext-live-preview-status",
+      { "wikitext-live-preview-status-error": status === "error" }
+    ]}
     role="status"
     aria-live="polite"
     aria-atomic="true"

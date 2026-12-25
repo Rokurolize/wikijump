@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { untrack } from "svelte"
@@ -39,7 +40,12 @@
 <section id="wikidot-custom-domain-settings" class="admin-section">
   <div class="page-header"><h2>Custom domain</h2></div>
   <p>Current domain: {data.siteAuthority}</p>
-  <form class="editor" action="?/customDomainCreate" method="POST" use:enhance>
+  <form
+    class="editor"
+    action="?/customDomainCreate"
+    method="POST"
+    {@attach fromAction(enhance)}
+  >
     <label class="control-label" for="custom-domain">Domain name</label>
     <input
       id="custom-domain"

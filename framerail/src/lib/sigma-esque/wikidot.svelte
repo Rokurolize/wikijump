@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { onMount } from "svelte"
   import { SwipeObserver } from "$lib/sidebar-gesture"
   import { wikidotCollapsibles } from "$lib/wikidot/wikidot-collapsibles"
@@ -56,11 +57,13 @@
 
 <div
   id="skrollr-body"
-  class:user-color-scheme-light={userColorScheme === "light"}
-  class:user-color-scheme-dark={userColorScheme === "dark"}
-  class:user-font-open-dyslexic={userFontPreference === "open-dyslexic"}
+  class={{
+    "user-color-scheme-light": userColorScheme === "light",
+    "user-color-scheme-dark": userColorScheme === "dark",
+    "user-font-open-dyslexic": userFontPreference === "open-dyslexic"
+  }}
   data-sveltekit-reload
-  use:wikidotCollapsibles
+  {@attach fromAction(wikidotCollapsibles)}
 >
   <a {...pageTopAnchorAttributes}></a>
   <div id="container-wrap-wrap">
@@ -68,7 +71,7 @@
       <div id="container">
         <div id="header">
           {@render header?.()}
-          <div id="top-bar" use:wikidotMenu={{ list: true }}>
+          <div id="top-bar" {@attach fromAction(wikidotMenu, () => ({ list: true }))}>
             {@render topBar?.()}
           </div>
           {@render loginStatus?.()}
@@ -80,8 +83,8 @@
           <div
             id="side-bar"
             bind:this={sideBarEl}
-            use:wikidotMenu
-            use:wikidotFoldableLists
+            {@attach fromAction(wikidotMenu, () => undefined)}
+            {@attach fromAction(wikidotFoldableLists)}
           >
             {@render sideBar?.()}
             {#if showCloseMenu}
@@ -106,7 +109,10 @@
         <div
           id="footer"
           style={footerStyle}
-          use:wikidotFooterControls={{ locale: footerLocale, anonymous: footerAnonymous }}
+          {@attach fromAction(wikidotFooterControls, () => ({
+            locale: footerLocale,
+            anonymous: footerAnonymous
+          }))}
         >
           {@render footer?.()}
         </div>

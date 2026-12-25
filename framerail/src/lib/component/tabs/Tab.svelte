@@ -12,6 +12,7 @@
   ```
 -->
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { createID } from "$lib/util"
   import { getContext, type Snippet } from "svelte"
   import Button from "../Button.svelte"
@@ -48,10 +49,9 @@
 </script>
 
 <span
-  class="tab-button"
-  class:is-selected={selected}
+  class={["tab-button", { "is-selected": selected }]}
   role="presentation"
-  use:portal={tabs.buttons}
+  {@attach fromAction(portal, () => tabs.buttons)}
 >
   <Button
     id={buttonID}

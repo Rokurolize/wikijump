@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { goto } from "$app/navigation"
   import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -535,7 +536,7 @@
   action={writeSupported ? "?/edit" : undefined}
   method={writeSupported ? "POST" : undefined}
   role="form"
-  use:formEnhance
+  {@attach fromAction(formEnhance)}
 >
   <input name="page_id" type="hidden" value={pageId ?? ""} />
   <input name="form-use" type="hidden" value="true" />
@@ -565,8 +566,12 @@
 
   {#each fieldGroups as fields (fields[0].name)}
     <div
-      class="form-group"
-      class:has-error={fields.some((field) => validationErrors.has(field.name))}
+      class={[
+        "form-group",
+        {
+          "has-error": fields.some((field) => validationErrors.has(field.name))
+        }
+      ]}
     >
       <!-- svelte-ignore a11y_label_has_associated_control -->
       <label class="col-sm-2 control-label">{fields[0].label}</label>
@@ -574,8 +579,10 @@
         {#each fields as field, fieldIndex (field.name)}
           {#if fieldIndex > 0 && field.label}{field.label}{/if}{#if field.field_type === "wiki"}
             <div
-              class={`form-value field-${field.name}`}
-              class:form-error={validationErrors.has(field.name)}
+              class={[
+                `form-value field-${field.name}`,
+                { "form-error": validationErrors.has(field.name) }
+              ]}
             >
               {field.before
                 ? `${field.before} `
@@ -615,16 +622,20 @@
             </div>
           {:else}
             <span
-              class={`form-value field-${field.name}`}
-              class:form-error={validationErrors.has(field.name)}
+              class={[
+                `form-value field-${field.name}`,
+                { "form-error": validationErrors.has(field.name) }
+              ]}
             >
               {field.before ? `${field.before} ` : " "}{#if field.field_type === "static"}
                 {field.configured_value ?? ""}
               {:else if field.field_type === "pagepath"}
-                {@const levels = buildWikidotDataFormPagepathLevels(
-                  field,
-                  pagepathNodes[field.name] ?? [],
-                  values[field.name] ?? ""
+                {const levels = $derived(
+                  buildWikidotDataFormPagepathLevels(
+                    field,
+                    pagepathNodes[field.name] ?? [],
+                    values[field.name] ?? ""
+                  )
                 )}
                 <div class="dataform-pagepath-chooser">
                   <input
@@ -671,7 +682,7 @@
                         Create new
                       </option>
                     </select>{#if pagepathCreateNew[field.name]?.parent === level.parent}
-                      {@const pending = pagepathCreateNew[field.name]}
+                      {const pending = $derived(pagepathCreateNew[field.name])}
                       <input
                         class="text"
                         oninput={(event) => {
@@ -704,7 +715,9 @@
                   value={values[field.name] ?? ""}
                 />
               {:else if field.field_type === "date"}
-                {@const presentation = getWikidotDataFormFieldPresentation(field)}
+                {const presentation = $derived(
+                  getWikidotDataFormFieldPresentation(field)
+                )}
                 <input
                   name={`field-${field.name}`}
                   class={presentation.className ?? ""}
@@ -722,7 +735,9 @@
                   value={dateDisplayValues[field.name] ?? ""}
                 />
               {:else if field.field_type === "password" || field.field_type === "url"}
-                {@const presentation = getWikidotDataFormFieldPresentation(field)}
+                {const presentation = $derived(
+                  getWikidotDataFormFieldPresentation(field)
+                )}
                 <input
                   name={`field-${field.name}`}
                   class={presentation.className ?? ""}
@@ -743,7 +758,7 @@
                     onchange={(event) =>
                       (values[field.name] = event.currentTarget.checked ? "1" : "0")}
                     type="checkbox"
-                    use:preserveCheckedAttribute
+                    {@attach preserveCheckedAttribute}
                   />
                 {:else}
                   <input

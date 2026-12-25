@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { goto } from "$app/navigation"
   import { resolve } from "$app/paths"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -99,7 +100,13 @@
     </p>
   </div>
 {:else}
-  <form id="register" class="register-form" action="?/register" method="POST" use:enhance>
+  <form
+    id="register"
+    class="register-form"
+    action="?/register"
+    method="POST"
+    {@attach fromAction(enhance)}
+  >
     <label for="username">
       {data.internationalization?.["username"]}
     </label>

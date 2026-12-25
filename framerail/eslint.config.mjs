@@ -138,7 +138,6 @@ export default defineConfig(
       "svelte/derived-has-same-inputs-outputs": "warn",
       "svelte/html-self-closing": "warn",
       "svelte/no-extra-reactive-curlies": "warn",
-      "svelte/prefer-class-directive": "warn",
       "svelte/prefer-style-directive": "warn",
       "svelte/shorthand-attribute": "warn",
       "svelte/shorthand-directive": "warn",

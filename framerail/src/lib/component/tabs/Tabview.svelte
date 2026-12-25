@@ -12,6 +12,7 @@
   ```
 -->
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { focusGroup } from "$lib/dom"
   import { onMount, setContext, type Snippet } from "svelte"
 
@@ -60,17 +61,21 @@
 </script>
 
 <div
-  class="tabs"
-  class:is-compact={compact}
-  class:is-contained={contained}
-  class:is-noborder={noborder}
+  class={[
+    "tabs",
+    {
+      "is-compact": compact,
+      "is-contained": contained,
+      "is-noborder": noborder
+    }
+  ]}
   role="presentation"
 >
   <div
     bind:this={buttons}
     class="tab-buttons"
     role="tablist"
-    use:focusGroup={"horizontal"}
+    {@attach fromAction(focusGroup, () => "horizontal" as const)}
   ></div>
   <div class="tab-panels" role="presentation">
     {#if ready}{@render children?.()}{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { enhance } from "$app/forms"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -98,7 +99,7 @@
       class="form-horizontal editor"
       action="?/platformSettingUpdate"
       method="POST"
-      use:enhance={() => {
+      {@attach fromAction(enhance, () => () => {
         return async ({ result, update }) => {
           if (result.type === "success") {
             await refreshAll()
@@ -111,7 +112,7 @@
           }
           await update({ reset: false })
         }
-      }}
+      })}
     >
       <div class="form-group">
         <label for="platform-allow-registration">Registration policy override</label>
@@ -211,7 +212,7 @@
       class="form-horizontal editor"
       action="?/registrationPasscodeIssue"
       method="POST"
-      use:enhance={() => {
+      {@attach fromAction(enhance, () => () => {
         return async ({ result, update }) => {
           if (result.type === "success") {
             if (result.data && "issuedPasscode" in result.data) {
@@ -230,7 +231,7 @@
           }
           await update({ reset: false })
         }
-      }}
+      })}
     >
       <div class="form-group">
         <label for="passcode-label">Label (optional)</label>
@@ -317,7 +318,7 @@
                   <form
                     action="?/registrationPasscodeRevoke"
                     method="POST"
-                    use:enhance={() => {
+                    {@attach fromAction(enhance, () => () => {
                       return async ({ result }) => {
                         if (result.type === "success") {
                           await refreshAll()
@@ -329,7 +330,7 @@
                           }
                         }
                       }
-                    }}
+                    })}
                   >
                     <input type="hidden" name="passcodeId" value={item.passcode_id} />
                     <button class="btn btn-danger" type="submit">Revoke</button>

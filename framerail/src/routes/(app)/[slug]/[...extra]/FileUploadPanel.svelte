@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import {
     formatFileSize,
     MAX_MULTI_FILE_UPLOAD,
@@ -98,15 +99,14 @@
     action="?/fileUpload"
     enctype="multipart/form-data"
     method="POST"
-    use:uploadEnhance
+    {@attach fromAction(uploadEnhance)}
   >
     <div class="file-form-field">
       <label for="file-upload-file-input">
         {data.internationalization?.["wiki-page-file-upload.select"]}
       </label>
       <div
-        class="file-dropzone"
-        class:dragging={isDragging}
+        class={["file-dropzone", { dragging: isDragging }]}
         role="region"
         aria-label="File upload dropzone"
         ondragover={(event) => {

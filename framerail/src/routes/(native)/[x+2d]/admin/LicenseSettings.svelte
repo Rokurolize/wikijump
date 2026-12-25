@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { licenseFormValues, licenseOptionsFor } from "$lib/admin/admin-license"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
@@ -93,7 +94,7 @@
       class="editor license-editor"
       action="?/license"
       method="POST"
-      use:enhanceLicense
+      {@attach fromAction(enhanceLicense)}
     >
       <label for="sm-license-cats">Category</label>
       <select
@@ -107,7 +108,7 @@
         {/each}
       </select>
 
-      <div id="sm-license-noind" class:default-category={!licenseCanInherit}>
+      <div id="sm-license-noind" class={{ "default-category": !licenseCanInherit }}>
         <label class="checkbox-label" for="sm-license-noin">
           <input
             id="sm-license-noin"
@@ -122,8 +123,7 @@
 
       <div
         id="sm-license-list"
-        class="license-fields"
-        class:inherited={$licenseFormData.inherit}
+        class={["license-fields", { inherited: $licenseFormData.inherit }]}
       >
         <label for="sm-license-lic">License</label>
         <select id="sm-license-lic" name="license" bind:value={$licenseFormData.license}>

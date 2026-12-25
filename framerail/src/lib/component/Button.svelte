@@ -4,6 +4,7 @@
   use this component for any sort of button (except links).
 -->
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import Icon from "./Icon.svelte"
   import { tip as tippy } from "./scripts/tippy"
   import Sprite from "./Sprite.svelte"
@@ -62,19 +63,23 @@
 {#if href}
   <a
     style:font-size={size}
-    class="wj-button is-link"
-    class:is-active={active}
-    class:is-baseline={baseline}
-    class:is-compact={compact}
-    class:is-disabled={disabled}
-    class:is-floating={floating}
-    class:is-icon={i}
-    class:is-primary={primary}
-    class:is-sharp={sharp}
-    class:is-wide={wide}
+    class={[
+      "wj-button is-link",
+      {
+        "is-active": active,
+        "is-baseline": baseline,
+        "is-compact": compact,
+        "is-disabled": disabled,
+        "is-floating": floating,
+        "is-icon": i,
+        "is-primary": primary,
+        "is-sharp": sharp,
+        "is-wide": wide
+      }
+    ]}
     href={resolve(href)}
     onclick={() => {}}
-    use:tippy={tip}
+    {@attach fromAction(tippy, () => tip)}
     {...others}
   >
     {#if i?.startsWith("wj-")}
@@ -88,20 +93,24 @@
 {:else}
   <button
     style:font-size={size}
-    class="wj-button"
-    class:is-active={active}
-    class:is-baseline={baseline}
-    class:is-compact={compact}
-    class:is-disabled={disabled}
-    class:is-floating={floating}
-    class:is-icon={i}
-    class:is-primary={primary}
-    class:is-sharp={sharp}
-    class:is-wide={wide}
+    class={[
+      "wj-button",
+      {
+        "is-active": active,
+        "is-baseline": baseline,
+        "is-compact": compact,
+        "is-disabled": disabled,
+        "is-floating": floating,
+        "is-icon": i,
+        "is-primary": primary,
+        "is-sharp": sharp,
+        "is-wide": wide
+      }
+    ]}
     {disabled}
     onclick={() => {}}
     type={submit ? "submit" : "button"}
-    use:tippy={tip}
+    {@attach fromAction(tippy, () => tip)}
     {...others}
   >
     {#if i?.startsWith("wj-")}

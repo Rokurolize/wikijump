@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { enhance } from "$app/forms"
   import { discussionFormValues } from "$lib/admin-forum.js"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -197,7 +198,7 @@
     class="editor forum-nesting-editor"
     action="?/forumNesting"
     method="POST"
-    use:enhanceForumNesting
+    {@attach fromAction(enhanceForumNesting)}
   >
     <label for="max-nest-level">Maximum nesting level</label>
     <select
@@ -227,14 +228,16 @@
   <p>Choose whether pages in each category receive a dedicated Discuss action.</p>
 
   {#if data.categories.length > 0}
-    {@const discussionCategory = data.categories.find(
-      (category) => category.category_id === $discussionFormData.categoryId
+    {const discussionCategory = $derived(
+      data.categories.find(
+        (category) => category.category_id === $discussionFormData.categoryId
+      )
     )}
     <form
       class="editor discussion-editor"
       action="?/discussion"
       method="POST"
-      use:enhanceDiscussion
+      {@attach fromAction(enhanceDiscussion)}
     >
       <label for="sm-forum-perpage-cats">Category</label>
       <select
@@ -315,7 +318,7 @@
             <form
               method="POST"
               action="?/forumGroupUnlock"
-              use:enhance
+              {@attach fromAction(enhance)}
               class="forum-tier-lock-form"
             >
               <input type="hidden" name="siteId" value={data.site.site_id} />
@@ -326,7 +329,7 @@
             <form
               method="POST"
               action="?/forumGroupLock"
-              use:enhance
+              {@attach fromAction(enhance)}
               class="forum-tier-lock-form"
             >
               <input type="hidden" name="siteId" value={data.site.site_id} />
@@ -358,7 +361,7 @@
               <form
                 method="POST"
                 action="?/forumCategoryUnlock"
-                use:enhance
+                {@attach fromAction(enhance)}
                 class="forum-tier-lock-form"
               >
                 <input type="hidden" name="siteId" value={data.site.site_id} />
@@ -373,7 +376,7 @@
               <form
                 method="POST"
                 action="?/forumCategoryLock"
-                use:enhance
+                {@attach fromAction(enhance)}
                 class="forum-tier-lock-form"
               >
                 <input type="hidden" name="siteId" value={data.site.site_id} />

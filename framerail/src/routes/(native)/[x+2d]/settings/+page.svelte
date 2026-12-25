@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { refreshAll } from "$app/navigation"
   import { resolve } from "$app/paths"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -158,7 +159,12 @@
 
 <p><a href={resolve("-/messages")}>{data.internationalization?.messages}</a></p>
 
-<form id="user-settings-form" action="?/display" method="POST" use:enhance>
+<form
+  id="user-settings-form"
+  action="?/display"
+  method="POST"
+  {@attach fromAction(enhance)}
+>
   <input type="hidden" name="expectedUserRevision" value={$form.expectedUserRevision} />
   <p id="user-display-locales-label">
     {data.internationalization?.["user-profile-info.locales"]}
@@ -426,7 +432,7 @@
   action="?/password"
   method="POST"
   aria-labelledby="user-password-heading"
-  use:passwordEnhance
+  {@attach fromAction(passwordEnhance)}
 >
   <label for="user-current-password">Current password</label>
   <input

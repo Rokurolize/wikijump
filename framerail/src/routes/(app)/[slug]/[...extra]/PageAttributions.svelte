@@ -25,7 +25,7 @@
     </div>
     <ul class="page-attributions">
       {#each attributions as attribution (attribution.relation_id)}
-        {@const date = attribution.metadata.attribution_date}
+        {const date = $derived(attribution.metadata.attribution_date)}
         <li class="page-attribution">
           <span class="page-attribution-user">
             <RevisionAuthor author={attribution.user} />

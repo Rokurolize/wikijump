@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { untrack } from "svelte"
@@ -48,7 +49,7 @@
     class="form-horizontal"
     action="?/analytics"
     method="POST"
-    use:enhance
+    {@attach fromAction(enhance)}
   >
     <div class="control-group">
       <label class="control-label" for="sm-ganalytics-key">Profile key</label>

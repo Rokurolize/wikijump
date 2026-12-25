@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { page } from "$app/state"
   import { buildGeneratedPageStylesHead } from "$lib/generated-page-styles"
   import {
@@ -37,7 +38,7 @@
   {@html buildGeneratedPageStylesHead(data.compiled_body_styles ?? [])}
 </svelte:head>
 
-<div id="container" use:wikidotPrintView>
+<div id="container" {@attach fromAction(wikidotPrintView)}>
   {@html buildWikidotPrintOptionsHtml()}
   {@html buildWikidotPrintSourceInfoHtml({
     siteName: data.site.name,

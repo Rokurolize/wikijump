@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { goto } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { toast } from "$lib/component/scripts/toasts.svelte"
@@ -701,7 +702,13 @@
       </h2>
     {/if}
 
-    <form id="editor" class="editor" action="?/edit" method="POST" use:enhance>
+    <form
+      id="editor"
+      class="editor"
+      action="?/edit"
+      method="POST"
+      {@attach fromAction(enhance)}
+    >
       <EditorPropertiesPanel
         bind:title={$form.title}
         bind:altTitle={$form.altTitle}
@@ -823,7 +830,7 @@
       id="ed6-parent-mutation"
       action="?/parentSet"
       method="POST"
-      use:parentEnhance
+      {@attach fromAction(parentEnhance)}
       hidden
       aria-hidden="true"
     ></form>
@@ -831,7 +838,7 @@
       id="ed6-theme-mutation"
       action="?/themeSet"
       method="POST"
-      use:themeEnhance
+      {@attach fromAction(themeEnhance)}
       hidden
       aria-hidden="true"
     ></form>

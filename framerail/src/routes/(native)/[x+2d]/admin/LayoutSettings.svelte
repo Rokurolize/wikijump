@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { Layout } from "$lib/types"
@@ -42,7 +43,7 @@
 
 <section id="wikijump-layout-settings" class="admin-section">
   <h2>Wikijump layout</h2>
-  <form class="editor" action="?/siteLayout" method="POST" use:enhance>
+  <form class="editor" action="?/siteLayout" method="POST" {@attach fromAction(enhance)}>
     <label for="wikijump-site-layout">Page layout</label>
     <select id="wikijump-site-layout" name="layout" bind:value={$form.layout}>
       <option value={null}>Platform default</option>

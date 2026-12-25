@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { refreshAll } from "$app/navigation"
   import { ACCESS_POLICIES } from "$lib/admin/admin-access-policy"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -47,7 +48,12 @@
 
 <section id="wikidot-access-policy-settings" class="admin-section">
   <div class="page-header"><h2>Access policy</h2></div>
-  <form class="editor" action="?/accessPolicy" method="POST" use:enhance>
+  <form
+    class="editor"
+    action="?/accessPolicy"
+    method="POST"
+    {@attach fromAction(enhance)}
+  >
     {#each ACCESS_POLICIES as policy (policy)}
       <label class="checkbox-label">
         <input

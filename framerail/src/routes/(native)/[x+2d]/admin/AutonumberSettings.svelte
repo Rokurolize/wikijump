@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { untrack } from "svelte"
@@ -77,7 +78,7 @@
       id="sm-autonumerate-add-category"
       action="?/autonumber"
       method="POST"
-      use:enhance
+      {@attach fromAction(enhance)}
     >
       <h3>Add autonumbering to a category</h3>
       <select

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import Page from "./[slug]/PageView.svelte"
 
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -95,7 +96,7 @@
     action="?/userEdit"
     enctype="multipart/form-data"
     method="POST"
-    use:enhance
+    {@attach fromAction(enhance)}
   >
     <label for="name">{data.internationalization?.["user-profile-info.name"]}</label>
     <input

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
@@ -37,7 +38,12 @@
     {data.internationalization?.["wiki-auth-verify-email-link.please-interact"]}
     {data.internationalization?.["wiki-auth-verify-email-link.instructions"]}
   </p>
-  <form id="verify-email-link" class="login-form" method="POST" use:enhance>
+  <form
+    id="verify-email-link"
+    class="login-form"
+    method="POST"
+    {@attach fromAction(enhance)}
+  >
     <input name="token" type="hidden" bind:value={$form.token} />
     <div class="action-row auth-actions">
       <button class="action-button auth-button button-login clickable" type="submit">

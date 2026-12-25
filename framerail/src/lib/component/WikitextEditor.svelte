@@ -363,9 +363,13 @@
 </script>
 
 <div
-  class="wikitext-editor"
-  class:wikitext-editor-enhanced={enhanced}
-  class:wikitext-editor-dark={sheafSettings.darkMode}
+  class={[
+    "wikitext-editor",
+    {
+      "wikitext-editor-enhanced": enhanced,
+      "wikitext-editor-dark": sheafSettings.darkMode
+    }
+  ]}
   data-mobile-pane={mobilePane}
   dir={effectiveDirection}
   role="region"
@@ -437,8 +441,10 @@
     onfocus={focusEnhancedEditor}
     bind:value></textarea>
   <div
-    class="wikitext-editor-cm"
-    class:wikitext-editor-mobile-hidden={mobilePane === "preview"}
+    class={[
+      "wikitext-editor-cm",
+      { "wikitext-editor-mobile-hidden": mobilePane === "preview" }
+    ]}
     bind:this={host}
   ></div>
   {#if enhanced && sheafSettings.debugMode}
@@ -447,8 +453,10 @@
     </p>
   {/if}
   <div
-    class="wikitext-editor-mobile-preview"
-    class:wikitext-editor-mobile-hidden={mobilePane !== "preview"}
+    class={[
+      "wikitext-editor-mobile-preview",
+      { "wikitext-editor-mobile-hidden": mobilePane !== "preview" }
+    ]}
     aria-live="polite"
   >
     {#if previewHtml}

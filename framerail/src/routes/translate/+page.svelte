@@ -138,13 +138,13 @@
     <h2>Quick checks</h2>
     <div class="cards">
       {#each presets as [page, description] (page)}
-        {@const pair = {
+        {const pair = $derived({
           sourceSite,
           targetSite,
           slug: page,
           offset: null,
           fragment: null
-        }}
+        })}
         <a
           href={resolve(compareUrl(pair))}
           onclick={() => update(remember(recent, pair))}

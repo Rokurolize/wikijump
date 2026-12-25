@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
@@ -31,7 +32,7 @@
   </p>
 {:else}
   <h1>{data.internationalization?.["password-recovery"]}</h1>
-  <form id="forgot" class="login-form" method="POST" use:enhance>
+  <form id="forgot" class="login-form" method="POST" {@attach fromAction(enhance)}>
     <label class="visually-hidden" for="forgot-email">
       {data.internationalization?.email}
     </label>

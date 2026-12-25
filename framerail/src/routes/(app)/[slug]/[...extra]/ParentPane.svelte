@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { deserialize } from "$app/forms"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -130,7 +131,13 @@
   </h2>
 {/if}
 
-<form id="page-parent" class="page-parent" action="?/parentSet" method="POST" use:enhance>
+<form
+  id="page-parent"
+  class="page-parent"
+  action="?/parentSet"
+  method="POST"
+  {@attach fromAction(enhance)}
+>
   <input
     class="page-parent-new-parents"
     placeholder={data.internationalization?.parents}

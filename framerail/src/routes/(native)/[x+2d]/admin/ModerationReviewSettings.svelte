@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { enhance } from "$app/forms"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -62,7 +63,7 @@
       <p>{label("admin-review.empty")}</p>
     {:else}
       {#each reviews as review (review.item.review_item_id)}
-        {@const incidence = review.incidences[0]}
+        {const incidence = $derived(review.incidences[0])}
         <article class="review-item" data-review-item-id={review.item.review_item_id}>
           <h3>{label("admin-review.item")} #{review.item.review_item_id}</h3>
           <dl>
@@ -97,7 +98,7 @@
               <dd><pre>{incidence.submitted_value}</pre></dd>
             {/if}
             {#if review.vandalism_score}
-              {@const score = review.vandalism_score}
+              {const score = $derived(review.vandalism_score)}
               <dt>{label("admin-review.vandalism-score")}</dt>
               <dd>
                 <dl>
@@ -119,12 +120,12 @@
             class="editor"
             action="?/moderationReviewResolve"
             method="POST"
-            use:enhance={() => {
+            {@attach fromAction(enhance, () => () => {
               return async ({ result, update }) => {
                 await applyResult(result)
                 await update({ reset: result.type === "success" })
               }
-            }}
+            })}
           >
             <input type="hidden" name="reviewItemId" value={review.item.review_item_id} />
             <label>
