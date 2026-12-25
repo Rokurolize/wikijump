@@ -19,7 +19,7 @@
  */
 
 use super::super::include_resolution::resolve_cross_site_fullnames;
-use super::super::runtime::IncludeFetchOutcome;
+use super::super::runtime::{IncludeFetchOutcome, IncludeLookup};
 use super::{
     AttachmentOwner, AttachmentVariableOwners, AuthorizedIncludeSource,
     CachedIncludeExpansion, CompatTextFragments, Config, Cow, Error, ErrorType, ExnError,
@@ -139,16 +139,24 @@ impl RenderService {
         Ok(expansion)
     }
 
-    pub(in crate::services::render) fn expand_includes_for_site<'a>(
-        ctx: &'a ServiceContext<'_>,
+    pub(in crate::services::render) fn expand_includes_for_site<
+        'a,
+        'ctx: 'a,
+        Context: Sync,
+    >(
+        ctx: &'ctx Context,
         wikitext: String,
         expansion_context: IncludeExpansionContext<'a>,
         include_source_cache: &'a mut IncludeSourceCache,
         compat_text: &'a mut CompatTextFragments,
         depth: usize,
         mut remaining_includes: usize,
-    ) -> Pin<Box<dyn Future<Output = Result<IncludeExpansion>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<IncludeExpansion>> + Send + 'a>>
+    where
+        for<'runtime> &'runtime RenderRuntime<'ctx, Context>: IncludeLookup,
+    {
         Box::pin(async move {
+            let runtime = RenderRuntime::new(ctx);
             let mut wikitext = wikitext;
             Self::normalize_wikidot_multiline_includes(&mut wikitext);
             if expansion_context.settings.layout.legacy() {
@@ -291,7 +299,7 @@ impl RenderService {
                 resolve_cross_site_fullnames(&mut includes, &mut include_display_pages);
             }
 
-            RenderRuntime::new(ctx)
+            runtime
                 .prefetch_include_sources(
                     expansion_context.current_site_id,
                     &includes,
@@ -370,7 +378,7 @@ impl RenderService {
 
                 let target = targets.get(index);
                 let revision = target.and_then(|target| target.revision);
-                let (source, site_missing) = match RenderRuntime::new(ctx)
+                let (source, site_missing) = match runtime
                     .fetch_include_source(
                         expansion_context.current_site_id,
                         &expansion_context.current_site_slug,

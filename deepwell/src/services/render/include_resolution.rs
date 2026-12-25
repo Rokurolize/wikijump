@@ -251,14 +251,24 @@ pub(super) fn collect_include_display_pages(
     pages
 }
 
+fn has_cross_site_fullnames(display_pages: &HashMap<PageRef, VecDeque<String>>) -> bool {
+    display_pages.iter().any(|(page, names)| {
+        page.site().is_some()
+            && names.iter().any(|name| name.matches(':').nth(1).is_some())
+    })
+}
+
+pub(super) fn requires_fullname_lookup(source: &str) -> bool {
+    source.matches(':').nth(3).is_some()
+        && super::service::has_include_opening_candidate(source)
+        && has_cross_site_fullnames(&collect_include_display_pages(source))
+}
+
 pub(super) fn resolve_cross_site_fullnames(
     includes: &mut [IncludeRef<'_>],
     display_pages: &mut HashMap<PageRef, VecDeque<String>>,
 ) {
-    if !display_pages.iter().any(|(page, names)| {
-        page.site().is_some()
-            && names.iter().any(|name| name.matches(':').nth(1).is_some())
-    }) {
+    if !has_cross_site_fullnames(display_pages) {
         return;
     }
 
@@ -612,6 +622,23 @@ pub(super) fn expand_malformed_include_targets(wikitext: &mut String, language: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_active_cross_site_fullnames_require_lookup_before_using_stored_html() {
+        use super::super::url_arguments::wikitext_requires_runtime_render;
+
+        for (source, expected) in [
+            ("[[include :other:part:group:cell]]", true),
+            ("[[include :other:part-group:cell]]", false),
+            ("[[include part:group:cell]]", false),
+            (
+                "[[code]]\n[[include :other:part:group:cell]]\n[[/code]]",
+                false,
+            ),
+        ] {
+            assert_eq!(wikitext_requires_runtime_render(source), expected);
+        }
+    }
 
     #[test]
     fn cross_site_fullnames_distinguish_colliding_targets_in_source_order() {

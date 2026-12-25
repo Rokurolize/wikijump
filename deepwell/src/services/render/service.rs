@@ -140,7 +140,7 @@ use super::include_mode::{IncludeMode, protect_messy_includes, restore_messy_inc
 use super::include_resolution::{
     PreparedIncluder, align_include_directive_ranges, collect_include_display_pages,
     collect_missing_include_replacements, expand_malformed_include_targets,
-    extract_include_targets, may_have_pinned_includes,
+    extract_include_targets, may_have_pinned_includes, resolve_cross_site_fullnames,
     wikidot_no_such_include_replacement,
 };
 use super::include_variable_iftags::resolve_unbound_include_variable_iftags;
@@ -190,7 +190,8 @@ use super::render_options::{
 use super::render_substitutions::apply_render_time_substitutions;
 use super::runtime::{
     AuthorizedIncludeSource, CachedIncludeExpansion, InFlightIncludeSource,
-    IncludeFetchOutcome, IncludeSourceCache, RenderRuntime, SharedExpandedIncludeCache,
+    IncludeFetchOutcome, IncludeLookup, IncludeSourceCache, RenderRuntime,
+    SharedExpandedIncludeCache,
 };
 use super::runtime_modules::{
     RateModuleContext, RuntimeModuleExpansionState,
@@ -380,6 +381,14 @@ fn nav_collect_includes(
     .ok()?;
     if includes.is_empty() {
         return None;
+    }
+    if settings.layout.legacy()
+        && includes.iter().any(|inc| inc.page_ref().site().is_some())
+    {
+        resolve_cross_site_fullnames(
+            &mut includes,
+            &mut collect_include_display_pages(&prepared),
+        );
     }
     Some(includes)
 }
@@ -1517,6 +1526,25 @@ mod nav_render_cache_tests {
                 Layout::Wikidot,
             )),
         );
+    }
+
+    #[test]
+    fn nav_cache_checks_the_same_cross_site_targets_as_expansion() {
+        for (layout, first) in [
+            (Layout::Wikidot, "part:group:cell"),
+            (Layout::Wikijump, "part-group:cell"),
+        ] {
+            let settings = WikitextSettings::from_mode(WikitextMode::PageNav, layout);
+            let includes = nav_collect_includes(
+                "[[include :other:part:group:cell]]\n[[include :other:part-group:cell]]",
+                &settings,
+                "en",
+            )
+            .unwrap();
+            assert_eq!(includes.len(), 2);
+            assert_eq!(includes[0].page_ref().page(), first);
+            assert_eq!(includes[1].page_ref().page(), "part-group:cell");
+        }
     }
 
     #[test]

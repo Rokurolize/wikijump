@@ -50,19 +50,21 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug)]
-pub(super) struct RenderRuntime<'context, 'transaction> {
-    ctx: &'context ServiceContext<'transaction>,
+pub(super) struct RenderRuntime<'context, Context> {
+    ctx: &'context Context,
     viewer_user_id: Option<i64>,
 }
 
-impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
-    pub(super) fn new(ctx: &'context ServiceContext<'transaction>) -> Self {
+impl<'context, Context> RenderRuntime<'context, Context> {
+    pub(super) fn new(ctx: &'context Context) -> Self {
         Self {
             ctx,
             viewer_user_id: None,
         }
     }
+}
 
+impl<'context, 'transaction> RenderRuntime<'context, ServiceContext<'transaction>> {
     pub(super) fn for_viewer(
         ctx: &'context ServiceContext<'transaction>,
         viewer_user_id: Option<i64>,
@@ -123,9 +125,37 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         )
         .await
     }
+}
 
-    pub(super) async fn prefetch_include_sources(
-        &self,
+pub(super) trait IncludeLookup: Sync {
+    fn prefetch_include_sources(
+        self,
+        current_site_id: i64,
+        includes: &[IncludeRef<'_>],
+        targets: &[IncludeTarget],
+        imported_source_site: Option<&str>,
+        cache: &mut IncludeSourceCache,
+    ) -> impl Future<Output = Result<()>> + Send;
+
+    fn fetch_include_source(
+        self,
+        current_site_id: i64,
+        current_site_slug: &str,
+        page_ref: &PageRef,
+        revision: Option<i32>,
+        imported_source_site: Option<&str>,
+        cache: &mut IncludeSourceCache,
+    ) -> impl Future<Output = Result<IncludeFetchOutcome>> + Send;
+}
+
+impl<'context, 'transaction: 'context, Runtime> IncludeLookup for Runtime
+where
+    Runtime: std::ops::Deref<Target = RenderRuntime<'context, ServiceContext<'transaction>>>
+        + Send
+        + Sync,
+{
+    async fn prefetch_include_sources(
+        self,
         current_site_id: i64,
         includes: &[IncludeRef<'_>],
         targets: &[IncludeTarget],
@@ -250,8 +280,8 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
         Ok(())
     }
 
-    pub(super) async fn fetch_include_source(
-        &self,
+    async fn fetch_include_source(
+        self,
         current_site_id: i64,
         current_site_slug: &str,
         page_ref: &PageRef,
@@ -393,7 +423,9 @@ impl<'context, 'transaction> RenderRuntime<'context, 'transaction> {
             }
         }
     }
+}
 
+impl RenderRuntime<'_, ServiceContext<'_>> {
     async fn find_imported_snapshot_match(
         &self,
         current_site_id: i64,
@@ -897,6 +929,44 @@ pub(super) fn alternate_source_fullnames(page_slug: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn deferred_runtime()
+    -> std::sync::LazyLock<RenderRuntime<'static, ServiceContext<'static>>> {
+        std::sync::LazyLock::new(|| {
+            panic!("include lookup requested the service context")
+        })
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "include lookup requested the service context")]
+    async fn uncached_foreign_revision_requires_a_site_lookup() {
+        let page = PageRef::parse_include(":other:part:group:cell").unwrap();
+        let mut cache = IncludeSourceCache::default();
+        cache.sites_by_id.insert(1, None);
+        let _ = deferred_runtime()
+            .fetch_include_source(1, "home", &page, Some(3), Some("origin"), &mut cache)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn cached_missing_site_skips_foreign_revision_lookup() {
+        let mut cache = IncludeSourceCache::default();
+        cache.sites_by_id.insert(1, None);
+        cache.sites_by_slug.insert("other".to_owned(), None);
+        let page = PageRef::parse_include(":other:part:group:cell").unwrap();
+        let includes = [IncludeRef::page_only(page.clone())];
+        deferred_runtime()
+            .prefetch_include_sources(1, &includes, &[], Some("origin"), &mut cache)
+            .await
+            .unwrap();
+        let outcome = deferred_runtime()
+            .fetch_include_source(1, "home", &page, Some(3), Some("origin"), &mut cache)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, IncludeFetchOutcome::PageMissing));
+        assert!(cache.sources_by_site.is_empty());
+        assert!(cache.imported_cross_site_sources.is_empty());
+    }
 
     #[test]
     fn multi_colon_include_page_ref_normalizes_away_from_the_stored_fullname() {
