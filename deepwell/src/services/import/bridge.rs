@@ -69,6 +69,8 @@ use time::OffsetDateTime;
 const DEFAULT_BRIDGE_EVENTS_LIMIT: u64 = 50;
 const MAX_BRIDGE_EVENTS_LIMIT: u64 = 500;
 
+const CORPUS_DELTA_SQL: &str = include_str!("../../../misc/corpus_delta.sql");
+
 fn default_true() -> bool {
     true
 }
@@ -915,38 +917,11 @@ impl WikidotBridgeService {
         site_id: Option<i64>,
         limit: Option<u64>,
     ) -> Result<Vec<WikidotCorpusDeltaRow>> {
+        use self::CORPUS_DELTA_SQL as sql;
+
         let capped = limit
             .unwrap_or(DEFAULT_BRIDGE_EVENTS_LIMIT)
             .clamp(1, MAX_BRIDGE_EVENTS_LIMIT) as i64;
-        let sql = r#"
-            SELECT
-                e.event_id,
-                e.site_id,
-                s.slug AS site_slug,
-                e.entity_kind,
-                e.external_id,
-                e.content_hash,
-                p.page_id,
-                p.slug,
-                p.latest_revision_id,
-                pr.revision_number,
-                pr.title,
-                t.contents AS wikitext
-            FROM wikidot_bridge_event e
-            JOIN site s ON s.site_id = e.site_id
-            LEFT JOIN page p
-                ON e.entity_kind = 'page'
-               AND e.external_id = ('page:' || p.page_id::text)
-            LEFT JOIN page_revision pr
-                ON pr.page_revision_id = p.latest_revision_id
-            LEFT JOIN text t
-                ON t.hash = pr.wikitext_hash
-            WHERE e.event_id > $1
-              AND e.status = 'applied'
-              AND ($2::BIGINT IS NULL OR e.site_id = $2)
-            ORDER BY e.event_id ASC
-            LIMIT $3
-        "#;
         let stmt = Statement::from_sql_and_values(
             DbBackend::Postgres,
             sql,
@@ -1132,5 +1107,21 @@ mod tests {
         assert_eq!(report.skipped_duplicate_count, 1);
         assert_eq!(report.skipped_disabled_count, 2);
         assert_eq!(report.failed_count, 1);
+    }
+
+    #[test]
+    fn corpus_delta_query_resolves_page_revision_events() {
+        for clause in [
+            "LEFT JOIN page_revision changed",
+            "changed.revision_id = substring(e.external_id FROM '^rev:([0-9]+)$')::bigint",
+            "WHEN 'page_revision' THEN changed.page_id",
+            "pr.revision_id = p.latest_revision_id",
+            "pr.page_id = p.page_id",
+        ] {
+            assert!(
+                super::CORPUS_DELTA_SQL.contains(clause),
+                "missing query clause: {clause}"
+            );
+        }
     }
 }
