@@ -443,7 +443,12 @@ jobs:
       - name: Install system build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libmagic-dev mold
+          sudo apt-get install -y -qq libmagic-dev
+      - name: Install mold
+        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+        with:
+          mold-version: "3.1.0"
+          make-default: false
       - name: Install the pinned Rust toolchain
         run: |
           set -euo pipefail
@@ -657,7 +662,12 @@ jobs:
       - name: Install system build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libmagic-dev mold
+          sudo apt-get install -y -qq libmagic-dev
+      - name: Install mold
+        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+        with:
+          mold-version: "3.1.0"
+          make-default: false
       - name: Install the pinned Rust toolchain
         run: |
           set -euo pipefail
@@ -883,7 +893,12 @@ jobs:
       - name: Install system build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libmagic-dev mold
+          sudo apt-get install -y -qq libmagic-dev
+      - name: Install mold
+        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+        with:
+          mold-version: "3.1.0"
+          make-default: false
       - name: Install the pinned Rust toolchain
         run: |
           set -euo pipefail
@@ -1100,8 +1115,13 @@ jobs:
       - name: Install system build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libmagic-dev mold bubblewrap
+          sudo apt-get install -y -qq libmagic-dev bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install mold
+        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+        with:
+          mold-version: "3.1.0"
+          make-default: false
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
