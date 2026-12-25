@@ -54,8 +54,8 @@ test("local Docker development pins tools and keeps Rust caches scoped", () => {
     "utf8",
   );
 
-  assert.match(deepwellDockerfile, /FROM rust:1\.100\.1-trixie@sha256:[0-9a-f]{64}/u);
-  assert.match(wwsDockerfile, /FROM rust:1\.100\.1-trixie@sha256:[0-9a-f]{64}/u);
+  assert.match(deepwellDockerfile, /FROM rustlang\/rust:nightly-trixie-2026-12-25@sha256:[0-9a-f]{64}/u);
+  assert.match(wwsDockerfile, /FROM rustlang\/rust:nightly-trixie-2026-12-25@sha256:[0-9a-f]{64}/u);
   assert.match(framerailDockerfile, /FROM node:26\.15\.1-alpine@sha256:[0-9a-f]{64}/u);
   assert.match(framerailDockerfile, /npm install --global pnpm@12\.28\.0/u);
   assert.doesNotMatch(`${deepwellDockerfile}\n${wwsDockerfile}\n${framerailDockerfile}`, /:latest\b/u);
@@ -67,4 +67,28 @@ test("local Docker development pins tools and keeps Rust caches scoped", () => {
   assert.match(compose, /local-rust-1-99-1-cargo-git:\/usr\/local\/cargo\/git/u);
   assert.doesNotMatch(devCompose, /source: .*\/target\s*$/mu);
   assert.match(devCompose, /source: \.\.\/\.\.\/\.cargo\/config\.toml/u);
+});
+
+test("all Rust Dockerfiles pin the digest-locked trixie base matching rust-toolchain.toml", () => {
+  const repositoryRoot = path.resolve(PACKAGE_ROOT, "../../..");
+  const toolchain = readFileSync(path.join(repositoryRoot, "rust-toolchain.toml"), "utf8");
+  const channel = toolchain.match(/^channel\s*=\s*"(nightly-\d{4}-\d{2}-\d{2})"$/mu)?.[1];
+  assert.ok(channel, "rust-toolchain.toml must declare a dated nightly channel");
+  const expectedTag = channel.replace(/^nightly-/u, "nightly-trixie-");
+  const pattern = new RegExp(`^FROM rustlang/rust:${expectedTag}@(sha256:[0-9a-f]{64}) AS (?:rust|rust-base)$`, "mu");
+  const digests = new Set();
+  for (const relative of [
+    "install/local/deepwell/Dockerfile",
+    "install/local/wws/Dockerfile",
+    "install/dev/deepwell/Dockerfile",
+    "install/dev/wws/Dockerfile",
+    "install/prod/deepwell/Dockerfile",
+    "install/prod/wws/Dockerfile",
+  ]) {
+    const dockerfile = readFileSync(path.join(repositoryRoot, relative), "utf8");
+    const match = dockerfile.match(pattern);
+    assert.ok(match, `${relative} must pin rustlang/rust:${expectedTag} by digest`);
+    digests.add(match[1]);
+  }
+  assert.equal(digests.size, 1, "all Rust Dockerfiles must share one base image digest");
 });
