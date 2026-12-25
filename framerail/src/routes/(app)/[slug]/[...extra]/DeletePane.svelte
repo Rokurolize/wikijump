@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { deserialize } from "$app/forms"
   import {
     deletionControls,
@@ -124,7 +125,13 @@
   </h2>
 {/if}
 
-<form id="page-delete" class="page-delete" action="?/delete" method="POST" use:enhance>
+<form
+  id="page-delete"
+  class="page-delete"
+  action="?/delete"
+  method="POST"
+  {@attach fromAction(enhance)}
+>
   <div>
     <input
       id="page-delete-option-move"

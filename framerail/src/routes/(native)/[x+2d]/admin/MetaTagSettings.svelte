@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { enhance } from "$app/forms"
   import type { PageProps } from "./$types"
 
@@ -29,7 +30,11 @@
             <td><code>{tag.name}</code></td>
             <td><code>{tag.content}</code></td>
             <td>
-              <form method="POST" action="?/siteMetaTagDelete" use:enhance>
+              <form
+                method="POST"
+                action="?/siteMetaTagDelete"
+                {@attach fromAction(enhance)}
+              >
                 <input type="hidden" name="name" value={tag.name} />
                 <button type="submit" class="btn btn-danger btn-small">Remove</button>
               </form>
@@ -40,7 +45,12 @@
     </table>
   {/if}
 
-  <form method="POST" action="?/siteMetaTagSet" class="form-horizontal" use:enhance>
+  <form
+    method="POST"
+    action="?/siteMetaTagSet"
+    class="form-horizontal"
+    {@attach fromAction(enhance)}
+  >
     <div class="control-group">
       <label class="control-label" for="sm-meta-name">Name</label>
       <div class="controls">

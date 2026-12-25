@@ -257,8 +257,12 @@
       </button>
       {#if themeReport}
         <p
-          class="editor-properties-report"
-          class:editor-properties-error={themeReport === labels.propertiesThemeFailure}
+          class={[
+            "editor-properties-report",
+            {
+              "editor-properties-error": themeReport === labels.propertiesThemeFailure
+            }
+          ]}
           data-properties="theme-report"
           role={themeReport === labels.propertiesThemeFailure ? "alert" : "status"}
           aria-live={themeReport === labels.propertiesThemeFailure
@@ -356,10 +360,15 @@
 
   {#if report.state !== "idle"}
     <p
-      class="editor-properties-report"
-      class:editor-properties-error={report.state === "invalid" ||
-        report.state === "partial" ||
-        report.state === "failed"}
+      class={[
+        "editor-properties-report",
+        {
+          "editor-properties-error":
+            report.state === "invalid" ||
+            report.state === "partial" ||
+            report.state === "failed"
+        }
+      ]}
       id="ed6-properties-report"
       data-properties-state={report.state}
       role={report.state === "invalid" ||

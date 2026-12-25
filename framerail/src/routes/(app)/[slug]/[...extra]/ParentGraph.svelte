@@ -556,8 +556,10 @@
       </g>
       {#each pageDetails as [id, detail] (id)}
         <g
-          class:current-page={detail.slug === data.page?.slug}
-          class:parent-page={detail.slug !== data.page?.slug}
+          class={{
+            "current-page": detail.slug === data.page?.slug,
+            "parent-page": detail.slug !== data.page?.slug
+          }}
           data-id={detail.page_id}
         >
           {#if detail.slug !== data.page?.slug}

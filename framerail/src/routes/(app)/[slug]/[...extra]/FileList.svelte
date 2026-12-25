@@ -217,11 +217,11 @@
         </thead>
         <tbody>
           {#each wikidotFiles as file (file.file_id)}
-            {@const fileUrl = `//${data.site_file_domain}/-/file/${data.page?.slug}/${file.name}`}
-            {@const downloadUrl = wikidotFileDownloadUrl(
-              data.site_file_domain,
-              data.page?.slug,
-              file.name
+            {const fileUrl = $derived(
+              `//${data.site_file_domain}/-/file/${data.page?.slug}/${file.name}`
+            )}
+            {const downloadUrl = $derived(
+              wikidotFileDownloadUrl(data.site_file_domain, data.page?.slug, file.name)
             )}
             <tr id="file-row-{file.file_id}">
               <td>
@@ -329,10 +329,8 @@
           <div class="file-attribute action"></div>
         </div>
         {#each [...fileMap].sort((a, b) => b[0] - a[0]) as [id, file] (id)}
-          {@const downloadUrl = wikidotFileDownloadUrl(
-            data.site_file_domain,
-            data.page?.slug,
-            file.name
+          {const downloadUrl = $derived(
+            wikidotFileDownloadUrl(data.site_file_domain, data.page?.slug, file.name)
           )}
           <div class="file-row" data-id={id}>
             <div class="file-attribute file-name">

@@ -122,12 +122,12 @@ test("#4542: #side-bar mounts wikidotFoldableLists without nesting under #page-c
   const source = await readSource("../src/lib/sigma-esque/wikidot.svelte")
   assert.match(source, /import \{ wikidotFoldableLists \}/u)
   assert.match(
-    /<div\s+id="side-bar"[^>]*>/u.exec(source)?.[0] ?? "",
-    /use:wikidotFoldableLists/u
+    /<div\s+id="side-bar"(?:=>|[^>])*>/u.exec(source)?.[0] ?? "",
+    /\{@attach\s+fromAction\(wikidotFoldableLists\)\}/u
   )
   assert.doesNotMatch(
-    /<div\s+id="skrollr-body"[^>]*>/u.exec(source)?.[0] ?? "",
-    /use:wikidotFoldableLists/u
+    /<div\s+id="skrollr-body"(?:=>|[^>])*>/u.exec(source)?.[0] ?? "",
+    /\{@attach\s+fromAction\(wikidotFoldableLists\)\}/u
   )
 })
 
@@ -138,10 +138,12 @@ test("#4541: ForumModuleBody mounts footnotes, ToC, foldable-list and tabview ac
   for (const action of actions) {
     assert.match(source, new RegExp(`import \\{ ${action} \\}`, "u"), action)
   }
-  const tags = source.match(/<div\s+id="page-content"[^>]*>/gu) ?? []
+  const tags = source.match(/<div\s+id="page-content"(?:=>|[^>])*>/gu) ?? []
   assert.equal(tags.length, 2)
   for (const tag of tags) {
-    for (const action of actions) assert.match(tag, new RegExp(`use:${action}`, "u"))
+    for (const action of actions) {
+      assert.match(tag, new RegExp(`\\{@attach\\s+fromAction\\(${action}\\)\\}`, "u"))
+    }
   }
 })
 

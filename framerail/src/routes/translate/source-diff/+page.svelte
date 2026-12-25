@@ -4,20 +4,25 @@
   import { compareSourceLines } from "$lib/translate-source-diff"
   import type { PageData } from "./$types"
 
-  export let data: PageData
-  let onlyMismatches = false
-  let selected = 0
-  $: params = data.params
-  $: diff =
+  let { data }: { data: PageData } = $props()
+  let onlyMismatches = $state(false)
+  let selected = $state(0)
+  const params = $derived(data.params)
+  const diff = $derived(
     data.source?.text !== undefined && data.target?.text !== undefined
       ? compareSourceLines(data.source.text, data.target.text)
       : null
-  $: if (diff) {
-    selected = 0
-    onlyMismatches = false
-  }
-  $: lines = diff?.mismatches ?? []
-  $: rows = onlyMismatches ? diff?.rows.filter((row) => row.reason) : diff?.rows
+  )
+  $effect(() => {
+    if (diff) {
+      selected = 0
+      onlyMismatches = false
+    }
+  })
+  const lines = $derived(diff?.mismatches ?? [])
+  const rows = $derived(
+    onlyMismatches ? diff?.rows.filter((row) => row.reason) : diff?.rows
+  )
 
   function jump(direction: number) {
     const current = lines.indexOf(selected)
@@ -92,7 +97,7 @@
         Target {diff.targetLines}
         {diff.targetLines === 1 ? "line" : "lines"}
       </strong>
-      <span class="badge" class:warning={diff.delta !== 0}>
+      <span class={["badge", { warning: diff.delta !== 0 }]}>
         Δ {diff.delta > 0 ? "+" : ""}{diff.delta}{diff.delta === 0
           ? " (exact parity)"
           : ""}
@@ -102,10 +107,10 @@
         <input type="checkbox" bind:checked={onlyMismatches} disabled={!lines.length} /> Only
         show mismatched lines
       </label>
-      <button type="button" disabled={!lines.length} on:click={() => jump(-1)}>
+      <button type="button" disabled={!lines.length} onclick={() => jump(-1)}>
         ↑ Previous mismatch
       </button>
-      <button type="button" disabled={!lines.length} on:click={() => jump(1)}>
+      <button type="button" disabled={!lines.length} onclick={() => jump(1)}>
         ↓ Next mismatch
       </button>
     </section>
@@ -116,7 +121,7 @@
         <thead><tr><th>Tag</th><th>Source</th><th>Target</th><th>Parity</th></tr></thead>
         <tbody>
           {#each diff.tags as item (item.tag)}
-            <tr class:warning={!item.balanced || !item.parity}>
+            <tr class={{ warning: !item.balanced || !item.parity }}>
               <th scope="row"><code>{item.tag}</code></th>
               {#each [item.source, item.target] as count (count)}
                 <td>
@@ -149,15 +154,13 @@
     </div>
     {#each rows ?? [] as row (row.number)}
       <div
-        class="pair row"
+        class={["pair row", { mismatch: !!row.reason, active: selected === row.number }]}
         id="line-{row.number}"
-        class:mismatch={!!row.reason}
-        class:active={selected === row.number}
       >
         {#if row.reason}<b>{row.reason}</b>{/if}
         {#each [row.left, row.right] as text, side (side)}
           <div class="line">
-            <a href="#line-{row.number}" on:click={() => (selected = row.number)}>
+            <a href="#line-{row.number}" onclick={() => (selected = row.number)}>
               {text === undefined ? "—" : row.number}
             </a>
             <code>{text ?? ""}</code>

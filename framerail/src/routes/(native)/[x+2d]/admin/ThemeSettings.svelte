@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { untrack } from "svelte"
@@ -64,7 +65,7 @@
       class="form form-horizontal"
       action="?/theme"
       method="POST"
-      use:enhance
+      {@attach fromAction(enhance)}
     >
       <label class="control-label" for="sm-appearance-cats">Category</label>
       <select

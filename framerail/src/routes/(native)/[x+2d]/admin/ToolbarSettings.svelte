@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { untrack } from "svelte"
@@ -43,7 +44,12 @@
 
 <section id="wikidot-toolbar-settings" class="admin-section">
   <div class="page-header"><h2>Wikidot Toolbars</h2></div>
-  <form class="form form-horizontal" action="?/toolbar" method="POST" use:enhance>
+  <form
+    class="form form-horizontal"
+    action="?/toolbar"
+    method="POST"
+    {@attach fromAction(enhance)}
+  >
     <div class="control-group">
       <label class="control-label" for="sm-show-toolbar-input1">
         Display top toolbar

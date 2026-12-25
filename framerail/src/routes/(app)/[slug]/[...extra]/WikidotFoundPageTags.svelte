@@ -11,7 +11,7 @@
 </script>
 
 {#if tags.length}
-  <div class="page-tags" class:hidden>
+  <div class={["page-tags", { hidden }]}>
     <span>{@html buildWikidotPageTagsHtml(tags)}</span>
   </div>
 {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { page } from "$app/state"
   import { deserialize } from "$app/forms"
   import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
@@ -452,7 +453,13 @@
           {formatEditorLabel(editorLabels, "draftSyncError", { message: draftSyncError })}
         </p>
       {/if}
-      <form id="editor" class="editor" action="?/edit" method="POST" use:editEnhance>
+      <form
+        id="editor"
+        class="editor"
+        action="?/edit"
+        method="POST"
+        {@attach fromAction(editEnhance)}
+      >
         {#if errorData.page_templates?.length}
           <div class="page-template-selector">
             <label for="page-templates">Initial template:</label>
@@ -613,7 +620,7 @@
             class="page-restore"
             action="?/restore"
             method="POST"
-            use:restoreEnhance
+            {@attach fromAction(restoreEnhance)}
           >
             <fieldset>
               <legend>
@@ -682,7 +689,7 @@
           class="page-restore"
           action="?/restore"
           method="POST"
-          use:restoreEnhance
+          {@attach fromAction(restoreEnhance)}
         >
           <fieldset>
             <legend>

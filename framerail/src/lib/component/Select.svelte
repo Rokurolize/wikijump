@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { format as t } from "$lib/util/locale"
   import Icon from "./Icon.svelte"
   import Sprite from "./Sprite.svelte"
@@ -24,13 +25,16 @@
   } = $props()
 </script>
 
-<div class="select" class:is-wide={wide}>
+<div class={["select", { "is-wide": wide }]}>
   <label>
     {#if label}
       <div role="presentation">
         <span class="select-label">{label}</span>
         {#if required}
-          <span class="select-required" use:tip={t("field-required")}>
+          <span
+            class="select-required"
+            {@attach fromAction(tip, () => t("field-required"))}
+          >
             <Icon i="fa-solid:asterisk" size="0.5em" />
           </span>
         {/if}

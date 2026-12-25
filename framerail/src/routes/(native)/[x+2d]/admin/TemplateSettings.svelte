@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
@@ -82,7 +83,7 @@
       class="editor template-editor"
       action="?/template"
       method="POST"
-      use:enhanceTemplate
+      {@attach fromAction(enhanceTemplate)}
     >
       <label for="sm-template-cats">Category</label>
       <select
@@ -116,8 +117,10 @@
       {/if}
 
       {#if $templateFormData.templatePageId !== null}
-        {@const selectedTemplate = data.pageTemplates.find(
-          (template) => template.page_id === $templateFormData.templatePageId
+        {const selectedTemplate = $derived(
+          data.pageTemplates.find(
+            (template) => template.page_id === $templateFormData.templatePageId
+          )
         )}
         {#if selectedTemplate}
           <div

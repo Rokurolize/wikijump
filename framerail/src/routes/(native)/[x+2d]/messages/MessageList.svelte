@@ -41,9 +41,10 @@
     <tbody>
       {#each messages as message (message.record_id)}
         <tr
-          class:private-message-unread={showReadState &&
-            message.flag_inbox &&
-            !message.flag_read}
+          class={{
+            "private-message-unread":
+              showReadState && message.flag_inbox && !message.flag_read
+          }}
         >
           <td>
             <a href={resolve(`-/messages/${message.record_id}`)}>{message.subject}</a>

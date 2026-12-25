@@ -32,7 +32,7 @@
           <li>
             <button
               type="button"
-              class:active={activeSection === section.id}
+              class={{ active: activeSection === section.id }}
               aria-current={activeSection === section.id ? "page" : undefined}
               onclick={() => {
                 activeSection = section.id

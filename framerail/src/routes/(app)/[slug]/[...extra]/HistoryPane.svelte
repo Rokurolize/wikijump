@@ -690,8 +690,8 @@
     tabindex="0"
   >
     {#if historyTotalPages > 1}
-      {@const pagerPrev = historyPager.prev}
-      {@const pagerNext = historyPager.next}
+      {const pagerPrev = $derived(historyPager.prev)}
+      {const pagerNext = $derived(historyPager.next)}
       <div class="pager">
         <span class="pager-no">{historyPager.label}</span>
         {#if pagerPrev !== null}
@@ -743,7 +743,7 @@
              global timeline numbers so numbering stays continuous across
              filter pages. -->
         {#each visibleHistoryEntries as revisionItem (revisionItem.timeline_number)}
-          {@const date = wikidotRevisionDate(revisionItem.created_at)}
+          {const date = $derived(wikidotRevisionDate(revisionItem.created_at))}
           <tr id={`revision-row-${revisionItem.history_row_id}`}>
             <td>{revisionItem.timeline_number + 1}.</td>
             <td style:width="5em">
@@ -911,7 +911,9 @@
                 </form>
               {:else}
                 {revisionItem.comments}
-                {@const tagDelta = historyTagDeltas.get(revisionItem.history_row_id)}
+                {const tagDelta = $derived(
+                  historyTagDeltas.get(revisionItem.history_row_id)
+                )}
                 {#if tagDelta && (tagDelta.added.length > 0 || tagDelta.removed.length > 0)}
                   <div class="revision-tag-changes">
                     <span class="revision-tag-changes-label">
@@ -1086,7 +1088,7 @@
             </form>
           {:else}
             {revisionItem.comments}
-            {@const tagDelta = historyTagDeltas.get(revisionItem.history_row_id)}
+            {const tagDelta = $derived(historyTagDeltas.get(revisionItem.history_row_id))}
             {#if tagDelta && (tagDelta.added.length > 0 || tagDelta.removed.length > 0)}
               <div class="revision-tag-changes">
                 <span class="revision-tag-changes-label">
@@ -1186,11 +1188,15 @@
                   type="button"
                   >{revisionDiffGapLabel(segment.end - segment.start)}</button
                 >&#10;</span
-              >{:else}{@const line = revisionDiff.lines[segment.index]}<span
-                class="revision-diff-line"
-                class:added={line.kind === "added"}
-                class:removed={line.kind === "removed"}
-                class:unchanged={line.kind === "unchanged"}
+              >{:else}{const line = $derived(revisionDiff.lines[segment.index])}<span
+                class={[
+                  "revision-diff-line",
+                  {
+                    added: line.kind === "added",
+                    removed: line.kind === "removed",
+                    unchanged: line.kind === "unchanged"
+                  }
+                ]}
                 >{line.kind === "added"
                   ? "+"
                   : line.kind === "removed"

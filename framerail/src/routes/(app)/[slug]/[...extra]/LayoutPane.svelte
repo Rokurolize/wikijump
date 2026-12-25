@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { getPageLayoutContext } from "$lib/layout/page-layout-context"
   import { errorPopupState, pageLayoutState } from "$lib/layout/stores.svelte"
   import { Layout, PagePane } from "$lib/types"
@@ -56,7 +57,13 @@
   </h2>
 {/if}
 
-<form id="page-layout" class="page-layout" action="?/layout" method="POST" use:enhance>
+<form
+  id="page-layout"
+  class="page-layout"
+  action="?/layout"
+  method="POST"
+  {@attach fromAction(enhance)}
+>
   <select
     aria-label={data.internationalization?.["wiki-page-layout"]}
     name="layout"

@@ -43,7 +43,7 @@
       <dd><time datetime={data.message.created_at}>{data.message.created_at}</time></dd>
     </dl>
     {#if data.message.first_contact_context}
-      {@const ctx = data.message.first_contact_context}
+      {const ctx = $derived(data.message.first_contact_context)}
       <aside class="first-contact-context" data-testid="first-contact-context">
         <h2>First message from this user</h2>
         <ul>

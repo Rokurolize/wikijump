@@ -11,7 +11,7 @@
 </script>
 
 {#if author}
-  {@const profileUrl = author["user-profile-url"].replace(/^http:/u, "https:")}
+  {const profileUrl = $derived(author["user-profile-url"].replace(/^http:/u, "https:"))}
   <span class="printuser avatarhover">
     {#if author["user-avatar-data"]}
       <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- absolute profile URL from user data -->

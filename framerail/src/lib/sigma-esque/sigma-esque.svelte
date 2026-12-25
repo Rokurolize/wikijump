@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { onMount } from "svelte"
   import { installSidebarGestures } from "$lib/sidebar-gesture"
   import { wikidotCollapsibles } from "$lib/wikidot/wikidot-collapsibles"
@@ -40,14 +41,18 @@
 </script>
 
 <div
-  class="sigma-esque-container"
-  class:has-sidebar={hasSideBar}
-  class:sidebar-open={hasSideBar && sidebarOpen}
-  class:user-color-scheme-light={userColorScheme === "light"}
-  class:user-color-scheme-dark={userColorScheme === "dark"}
-  class:user-font-open-dyslexic={userFontPreference === "open-dyslexic"}
-  use:wikidotCollapsibles
-  use:wikidotIframeAutoresize
+  class={[
+    "sigma-esque-container",
+    {
+      "has-sidebar": hasSideBar,
+      "sidebar-open": hasSideBar && sidebarOpen,
+      "user-color-scheme-light": userColorScheme === "light",
+      "user-color-scheme-dark": userColorScheme === "dark",
+      "user-font-open-dyslexic": userFontPreference === "open-dyslexic"
+    }
+  ]}
+  {@attach fromAction(wikidotCollapsibles)}
+  {@attach fromAction(wikidotIframeAutoresize)}
 >
   <header class="header">
     {@render header?.()}
@@ -73,8 +78,7 @@
     {#if hasSideBar}
       <aside
         id="wj-sidebar"
-        class="wj-sidebar"
-        class:is-open={sidebarOpen}
+        class={["wj-sidebar", { "is-open": sidebarOpen }]}
         aria-label="Site navigation"
       >
         <div class="wj-sidebar-header">

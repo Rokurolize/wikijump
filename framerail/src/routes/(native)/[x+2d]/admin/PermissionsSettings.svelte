@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { refreshAll } from "$app/navigation"
   import {
     formatPermissionCategory,
@@ -68,7 +69,12 @@
   {#if data.roles.length === 0}
     <p>No roles are available to use as a parent.</p>
   {:else}
-    <form class="editor" action="?/roleCreate" method="POST" use:enhance>
+    <form
+      class="editor"
+      action="?/roleCreate"
+      method="POST"
+      {@attach fromAction(enhance)}
+    >
       <label class="control-label" for="role-name">Role name</label>
       <input
         id="role-name"
@@ -101,9 +107,9 @@
   {:else}
     <div class="role-list">
       {#each data.roles as role, index (role.role_id)}
-        {@const parentRoleName = resolveParentRoleName(role, data.roles)}
-        {@const permissionGroups = groupRolePermissions(
-          data.rolePermissions[index] ?? []
+        {const parentRoleName = $derived(resolveParentRoleName(role, data.roles))}
+        {const permissionGroups = $derived(
+          groupRolePermissions(data.rolePermissions[index] ?? [])
         )}
         <div class="role" data-role-id={role.role_id}>
           <h4>

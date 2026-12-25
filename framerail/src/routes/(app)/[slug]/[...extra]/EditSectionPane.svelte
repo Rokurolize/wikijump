@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { goto } from "$app/navigation"
   import { deserialize } from "$app/forms"
   import { resolveWikidotPageRoute } from "$lib/wikidot/page-route"
@@ -263,7 +264,13 @@
         </button>
       </p>
     {/if}
-    <form id="editor" class="editor" action="?/edit" method="POST" use:enhance>
+    <form
+      id="editor"
+      class="editor"
+      action="?/edit"
+      method="POST"
+      {@attach fromAction(enhance)}
+    >
       <WikitextEditor name="wikitext" label={labels.source} bind:value={$form.wikitext} />
       <textarea
         name="comments"

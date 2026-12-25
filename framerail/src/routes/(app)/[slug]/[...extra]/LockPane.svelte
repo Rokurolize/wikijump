@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { deserialize } from "$app/forms"
   import { customLicenseSourceForEdit, licenseOptionsFor } from "$lib/admin/admin-license"
   import { errorPopupState, pageLayoutState } from "$lib/layout/stores.svelte"
@@ -669,7 +670,13 @@
   {/if}
 </section>
 
-<form id="page-lock" class="page-lock" action="?/lockCreate" method="POST" use:enhance>
+<form
+  id="page-lock"
+  class="page-lock"
+  action="?/lockCreate"
+  method="POST"
+  {@attach fromAction(enhance)}
+>
   <div class="page-lock-type-group">
     <label class="page-lock-field-label" for="page-lock-type-permission">
       <input
@@ -990,7 +997,7 @@
     {data.internationalization?.["wiki-page-lock.license-inherit"]}
   </label>
 
-  <div class="page-license-fields" class:inherited={pageLicenseInherit}>
+  <div class={["page-license-fields", { inherited: pageLicenseInherit }]}>
     <label class="page-lock-field-label" for="page-license-select">
       {data.internationalization?.["wiki-page-lock.license-select"]}
     </label>
@@ -1079,9 +1086,8 @@
       <div class="lock-history-attr"></div>
     </div>
     {#each lockHistory as lock, index (lock.page_lock_id)}
-      {@const lockDisplay = resolveLockPermissionDisplay(
-        lock.lock_type,
-        data.internationalization
+      {const lockDisplay = $derived(
+        resolveLockPermissionDisplay(lock.lock_type, data.internationalization)
       )}
       <div class="lock-history-row">
         <div class="lock-history-attr">

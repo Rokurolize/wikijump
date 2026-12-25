@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { navigationFormValues } from "$lib/admin/admin-navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
@@ -83,7 +84,7 @@
       class="editor navigation-editor"
       action="?/navigation"
       method="POST"
-      use:enhanceNavigation
+      {@attach fromAction(enhanceNavigation)}
     >
       <label for="sm-nav-cats">Choose the category:</label>
       <select
@@ -111,8 +112,7 @@
 
       <div
         id="sm-nav-list"
-        class="navigation-fields"
-        class:inherited={$navigationFormData.inherit}
+        class={["navigation-fields", { inherited: $navigationFormData.inherit }]}
       >
         <label for="sm-nav-top-bar">Top-bar:</label>
         <input

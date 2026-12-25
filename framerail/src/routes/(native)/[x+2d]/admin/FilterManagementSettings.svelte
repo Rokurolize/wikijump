@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { enhance } from "$app/forms"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -100,12 +101,12 @@
       class="form-horizontal editor"
       action="?/filterCreate"
       method="POST"
-      use:enhance={() => {
+      {@attach fromAction(enhance, () => () => {
         return async ({ result, update }) => {
           await applyResult(result)
           await update({ reset: result.type === "success" })
         }
-      }}
+      })}
     >
       <h3>{label("admin-filters.create")}</h3>
       <div class="form-group">
@@ -225,12 +226,12 @@
                       class="editor"
                       action="?/filterUpdate"
                       method="POST"
-                      use:enhance={() => {
+                      {@attach fromAction(enhance, () => () => {
                         return async ({ result, update }) => {
                           await applyResult(result)
                           await update({ reset: false })
                         }
-                      }}
+                      })}
                     >
                       <input type="hidden" name="filterId" value={rule.filter_id} />
                       <label>
@@ -316,12 +317,12 @@
                       ? "?/filterDelete"
                       : "?/filterRestore"}
                     method="POST"
-                    use:enhance={() => {
+                    {@attach fromAction(enhance, () => () => {
                       return async ({ result, update }) => {
                         await applyResult(result)
                         await update({ reset: false })
                       }
-                    }}
+                    })}
                   >
                     <input type="hidden" name="filterId" value={rule.filter_id} />
                     <button class="btn btn-secondary" type="submit">

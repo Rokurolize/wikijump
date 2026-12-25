@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import type {
     SiteBanBatchOutcome,
@@ -151,7 +152,7 @@
     </form>
   </div>
 
-  <form class="editor" action="?/blockLookup" method="POST" use:enhance>
+  <form class="editor" action="?/blockLookup" method="POST" {@attach fromAction(enhance)}>
     <label class="control-label" for="block-user-id">User ID</label>
     <input
       id="block-user-id"

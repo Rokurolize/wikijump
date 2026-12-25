@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { goto } from "$app/navigation"
   import { resolve } from "$app/paths"
   import { page } from "$app/state"
@@ -60,7 +61,7 @@
 {#if isLoggedIn}
   {data.internationalization?.["login.toast"]}
 {:else if mfaSessionToken}
-  <form id="login-mfa" class="login-form" method="POST" use:enhance>
+  <form id="login-mfa" class="login-form" method="POST" {@attach fromAction(enhance)}>
     <input name="mfaSessionToken" type="hidden" value={mfaSessionToken} />
     <label class="visually-hidden" for="login-mfa-code">
       {data.internationalization?.["mfa-code"]}
@@ -81,7 +82,7 @@
     </div>
   </form>
 {:else}
-  <form id="login" class="login-form" method="POST" use:enhance>
+  <form id="login" class="login-form" method="POST" {@attach fromAction(enhance)}>
     <label class="visually-hidden" for="login-name-or-email">
       {data.internationalization?.["specifier"]}
     </label>

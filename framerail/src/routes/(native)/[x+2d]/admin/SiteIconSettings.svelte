@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
@@ -50,7 +51,12 @@
     existing image. Leave a field empty to declare no icon.
   </p>
 
-  <form class="editor site-icons-editor" action="?/siteIcons" method="POST" use:enhance>
+  <form
+    class="editor site-icons-editor"
+    action="?/siteIcons"
+    method="POST"
+    {@attach fromAction(enhance)}
+  >
     <label for="favicon-source">Favicon</label>
     <input
       id="favicon-source"

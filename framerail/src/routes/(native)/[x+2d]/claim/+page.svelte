@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { goto } from "$app/navigation"
   import { resolve } from "$app/paths"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -101,7 +102,7 @@
     {/if}
   </section>
 
-  <form id="claim-account" class="claim-form" method="POST" use:enhance>
+  <form id="claim-account" class="claim-form" method="POST" {@attach fromAction(enhance)}>
     <label for="claim-token">Claim token</label>
     <div class="input-container">
       <input

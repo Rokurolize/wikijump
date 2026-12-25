@@ -148,8 +148,7 @@
         {#each suggestions as suggestion, index (suggestion.value)}
           <li
             id={`${id}-option-${index}`}
-            class="wj-autocomplete-option"
-            class:is-active={index === activeIndex}
+            class={["wj-autocomplete-option", { "is-active": index === activeIndex }]}
             role="option"
             aria-selected={index === activeIndex}
             onmousedown={(event) => {

@@ -34,7 +34,7 @@
 </script>
 
 {#if showRevision && revision}
-  {@const date = wikidotRevisionDate(revision.created_at)}
+  {const date = $derived(wikidotRevisionDate(revision.created_at))}
   <div id="page-version-info" role="status">
     <div class="revision-banner-heading">
       {localized("wiki-page-revision-banner.title", "Historical revision")}

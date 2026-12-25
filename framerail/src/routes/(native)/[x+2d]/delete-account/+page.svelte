@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
   import { untrack } from "svelte"
@@ -38,7 +39,12 @@
     Deleting your account is permanent. Your wikis will stay hosted. We will email a
     confirmation link to your account address. Follow it, then confirm with your password.
   </p>
-  <form id="delete-account" class="login-form" method="POST" use:enhance>
+  <form
+    id="delete-account"
+    class="login-form"
+    method="POST"
+    {@attach fromAction(enhance)}
+  >
     <div class="action-row auth-actions">
       <button class="action-button auth-button button-login clickable" type="submit">
         {data.internationalization?.send}

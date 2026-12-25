@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { resolve } from "$app/paths"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
@@ -57,7 +58,7 @@
     class="login-form"
     method="POST"
     action="?/setPassword"
-    use:setPasswordEnhance
+    {@attach fromAction(setPasswordEnhance)}
   >
     <input name="grant" type="hidden" value={grant} />
     <label class="visually-hidden" for="reset-password-new">
@@ -96,7 +97,7 @@
     class="login-form"
     method="POST"
     action="?/redeem"
-    use:redeemEnhance
+    {@attach fromAction(redeemEnhance)}
   >
     <input name="token" type="hidden" bind:value={$redeemForm.token} />
     <div class="action-row auth-actions">

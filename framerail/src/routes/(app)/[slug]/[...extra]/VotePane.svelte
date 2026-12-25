@@ -221,9 +221,8 @@
         >
           {#each ["Poor", "Fair", "Good", "Very Good", "Excellent"] as title, index (title)}
             <button
-              class="star-button"
+              class={["star-button", { voted: currentVote === index + 1 }]}
               aria-pressed={currentVote === index + 1}
-              class:voted={currentVote === index + 1}
               onclick={() => castVote(index + 1)}
               {title}
               type="button"
@@ -244,7 +243,7 @@
           <a
             href="javascript:;"
             aria-pressed={currentVote === 1}
-            class:voted={currentVote === 1}
+            class={{ voted: currentVote === 1 }}
             onclick={() => castVote(1)}
             aria-label={data.internationalization["wiki-page-vote.like"]}
             role="button"
@@ -260,7 +259,7 @@
             <a
               href="javascript:;"
               aria-pressed={currentVote === -1}
-              class:voted={currentVote === -1}
+              class={{ voted: currentVote === -1 }}
               onclick={() => castVote(-1)}
               aria-label={data.internationalization["wiki-page-vote.dislike"]}
               role="button"
@@ -328,9 +327,8 @@
         {#if pageRating.rating_type === "stars"}
           {#each [1, 2, 3, 4, 5] as value (value)}
             <button
-              class="vote-subbutton clickable"
+              class={["vote-subbutton clickable", { voted: currentVote === value }]}
               aria-pressed={currentVote === value}
-              class:voted={currentVote === value}
               onclick={() => castVote(value)}
               type="button"
             >
@@ -339,9 +337,8 @@
           {/each}
         {:else}
           <button
-            class="vote-subbutton clickable"
+            class={["vote-subbutton clickable", { voted: currentVote === 1 }]}
             aria-pressed={currentVote === 1}
-            class:voted={currentVote === 1}
             onclick={() => castVote(1)}
             type="button"
           >
@@ -349,9 +346,8 @@
           </button>
           {#if pageRating.rating_type === "plus_minus"}
             <button
-              class="vote-subbutton clickable"
+              class={["vote-subbutton clickable", { voted: currentVote === -1 }]}
               aria-pressed={currentVote === -1}
-              class:voted={currentVote === -1}
               onclick={() => castVote(-1)}
               type="button"
             >

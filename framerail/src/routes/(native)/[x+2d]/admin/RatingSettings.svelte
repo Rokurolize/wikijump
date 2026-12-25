@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { ratingFormValues } from "$lib/admin-rating.js"
   import { errorPopupState } from "$lib/layout/stores.svelte"
   import { superForm } from "sveltekit-superforms"
@@ -86,7 +87,12 @@
   <p>Configure page rating behavior by category.</p>
 
   {#if data.categories.length > 0}
-    <form class="editor rating-editor" action="?/rating" method="POST" use:enhanceRating>
+    <form
+      class="editor rating-editor"
+      action="?/rating"
+      method="POST"
+      {@attach fromAction(enhanceRating)}
+    >
       <label for="sm-pagerate-cats">Category</label>
       <select
         id="sm-pagerate-cats"
@@ -99,7 +105,7 @@
         {/each}
       </select>
 
-      <div class:default-category={!ratingCanInherit}>
+      <div class={{ "default-category": !ratingCanInherit }}>
         <label class="checkbox-label" for="sm-pagerate-inherit">
           <input
             id="sm-pagerate-inherit"
@@ -112,7 +118,7 @@
         </label>
       </div>
 
-      <div class="rating-fields" class:inherited={$ratingFormData.inherit}>
+      <div class={["rating-fields", { inherited: $ratingFormData.inherit }]}>
         <label class="checkbox-label" for="sm-pagerate-enabled">
           <input
             id="sm-pagerate-enabled"

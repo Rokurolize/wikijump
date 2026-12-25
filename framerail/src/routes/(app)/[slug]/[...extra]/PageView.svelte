@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import "./responsive-tables.css"
 
   import { deletionControls, type PageDeletePermission } from "$lib/page-deletion"
@@ -793,13 +794,13 @@
 
 {#if pageLayoutContext.current === Layout.WIKIDOT}
   {#if data.options?.debug}
-    <h2 class:hidden={dataFormEditing}>Debug response</h2>
+    <h2 class={{ hidden: dataFormEditing }}>Debug response</h2>
   {:else if showRevision}
-    <div id="page-title" class:hidden={dataFormEditing}>
+    <div id="page-title" class={{ hidden: dataFormEditing }}>
       {displayPageTitle(revision?.title, untitledPageTitle)}
     </div>
   {:else if !data.has_inline_title_block}
-    <div id="page-title" class:hidden={dataFormEditing}>
+    <div id="page-title" class={{ hidden: dataFormEditing }}>
       {displayPageTitle(data.page_revision?.title, untitledPageTitle)}
     </div>
   {/if}
@@ -827,29 +828,38 @@
   {/if}
 
   {#if data.options?.debug}
-    <div id="page-content" class:hidden={dataFormEditing} use:wikidotTabviews>
+    <div
+      id="page-content"
+      class={{ hidden: dataFormEditing }}
+      {@attach fromAction(wikidotTabviews)}
+    >
       <textarea class="debug">{JSON.stringify(page, null, 2)}</textarea>
     </div>
   {:else if data.options?.no_render}
     <!-- prettier-ignore -->
-    <div id="page-content" class:hidden={dataFormEditing} use:wikidotTabviews>[[content]]</div>
+    <div id="page-content" class={{ hidden: dataFormEditing }} {@attach fromAction(wikidotTabviews)}>[[content]]</div>
   {:else}
     <div
       id="page-content"
-      class:hidden={dataFormEditing ||
-        (!showRevision &&
-          !contentWarningDismissed &&
-          Boolean(data.content_warning_matches?.warned_tags?.length))}
-      use:wikidotGalleryLightbox={showRevision ? revision?.wikitext : data.wikitext}
-      use:wikidotLegacyActions={legacyActionParameters}
-      use:wikidotSiteChanges={siteChangesActionParameters}
-      use:wikidotMembershipActions={membershipActionParameters}
-      use:wikidotTabviews
-      use:wikidotFoldableLists
-      use:wikidotCollapsibles
-      use:wikidotToc
-      use:wikidotFootnotes
-      use:wikidotEmailObfuscation
+      class={{
+        hidden:
+          dataFormEditing ||
+          (!showRevision &&
+            !contentWarningDismissed &&
+            Boolean(data.content_warning_matches?.warned_tags?.length))
+      }}
+      {@attach fromAction(wikidotGalleryLightbox, () =>
+        showRevision ? revision?.wikitext : data.wikitext
+      )}
+      {@attach fromAction(wikidotLegacyActions, () => legacyActionParameters)}
+      {@attach fromAction(wikidotSiteChanges, () => siteChangesActionParameters)}
+      {@attach fromAction(wikidotMembershipActions, () => membershipActionParameters)}
+      {@attach fromAction(wikidotTabviews)}
+      {@attach fromAction(wikidotFoldableLists)}
+      {@attach fromAction(wikidotCollapsibles)}
+      {@attach fromAction(wikidotToc)}
+      {@attach fromAction(wikidotFootnotes)}
+      {@attach fromAction(wikidotEmailObfuscation, () => undefined)}
     >
       {@html renderedBodyHtml}
     </div>
@@ -882,7 +892,7 @@
   {/if}
 
   {#if data.options?.edit}
-    <div id="page-options-container" class:hidden={dataFormEditing}>
+    <div id="page-options-container" class={{ hidden: dataFormEditing }}>
       <div id="page-info">
         {#if data.wikidot_page_info_date}
           {data.wikidot_page_info_date.prefix}<span
@@ -935,8 +945,7 @@
       {/if}
       <div
         id="page-options-bottom"
-        class="page-options-bottom"
-        class:hidden={!!data.options?.edit}
+        class={["page-options-bottom", { hidden: !!data.options?.edit }]}
       >
         <!-- svelte-ignore a11y_invalid_attribute -->
         <a
@@ -1222,7 +1231,7 @@
     <!-- Wikidot hides this inline so theme #action-area rules cannot expose an empty pane. -->
     <div
       id="action-area"
-      class:hidden={actionAreaHidden}
+      class={{ hidden: actionAreaHidden }}
       style:display={actionAreaHidden ? "none" : undefined}
     >
       {#if (showSource || pagePaneState !== PagePane.None || editSection) && (pagePaneState !== PagePane.File || wikidotFilesListReady) && (pagePaneState !== PagePane.Backlinks || wikidotBacklinksReady) && (pagePaneState !== PagePane.Watchers || wikidotWatchersReady)}

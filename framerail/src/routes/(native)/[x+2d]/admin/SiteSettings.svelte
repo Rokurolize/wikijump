@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { refreshAll } from "$app/navigation"
   import { WIKIDOT_SITE_LANGUAGES } from "$lib/admin/wikidot-site-languages"
   import { createSiteAutocompleteFetcher } from "$lib/autocomplete"
@@ -59,7 +60,7 @@
   class="form-horizontal editor"
   action="?/site"
   method="POST"
-  use:enhance
+  {@attach fromAction(enhance)}
 >
   <div class="control-group">
     <label class="control-label" for="appendedInput">Wiki address</label>

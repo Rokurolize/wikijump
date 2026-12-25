@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from "svelte/attachments"
   import { enhance } from "$app/forms"
   import { refreshAll } from "$app/navigation"
   import { errorPopupState } from "$lib/layout/stores.svelte"
@@ -51,12 +52,12 @@
       class="form-horizontal editor"
       action="?/slugRuleCreate"
       method="POST"
-      use:enhance={() => {
+      {@attach fromAction(enhance, () => () => {
         return async ({ result, update }) => {
           await applyResult(result)
           await update({ reset: result.type === "success" })
         }
-      }}
+      })}
     >
       <h3>{label("admin-slug-rules.create")}</h3>
       <div class="form-group">
@@ -107,12 +108,12 @@
                 <form
                   action="?/slugRuleDelete"
                   method="POST"
-                  use:enhance={() => {
+                  {@attach fromAction(enhance, () => () => {
                     return async ({ result, update }) => {
                       await applyResult(result)
                       await update({ reset: false })
                     }
-                  }}
+                  })}
                 >
                   <input type="hidden" name="slugRuleId" value={rule.slug_rule_id} />
                   <button class="btn btn-secondary" type="submit">
