@@ -31,8 +31,8 @@ use crate::services::{
 use crate::types::Reference;
 use crate::utils::now;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, DbBackend, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Set, Statement, Value,
+    ActiveModelTrait, ColumnTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter,
+    QueryOrder, QuerySelect, Set, Statement, Value,
 };
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, FromQueryResult)]
 pub struct WikidotCorpusDeltaRow {
@@ -69,45 +69,7 @@ use time::OffsetDateTime;
 const DEFAULT_BRIDGE_EVENTS_LIMIT: u64 = 50;
 const MAX_BRIDGE_EVENTS_LIMIT: u64 = 500;
 
-fn corpus_delta_sql() -> &'static str {
-    r#"
-            SELECT
-                e.event_id,
-                e.site_id,
-                s.slug AS site_slug,
-                e.entity_kind,
-                e.external_id,
-                e.content_hash,
-                p.page_id,
-                p.slug,
-                p.latest_revision_id,
-                pr.revision_number::bigint AS revision_number,
-                pr.title,
-                t.contents AS wikitext
-            FROM wikidot_bridge_event e
-            JOIN site s ON s.site_id = e.site_id
-            LEFT JOIN page_revision changed
-                ON e.entity_kind = 'page_revision'
-               AND changed.site_id = e.site_id
-               AND changed.revision_id = substring(e.external_id FROM '^rev:([0-9]+)$')::bigint
-            LEFT JOIN page p
-                ON p.site_id = e.site_id
-               AND p.page_id = CASE e.entity_kind
-                   WHEN 'page' THEN substring(e.external_id FROM '^page:([0-9]+)$')::bigint
-                   WHEN 'page_revision' THEN changed.page_id
-               END
-            LEFT JOIN page_revision pr
-                ON pr.revision_id = p.latest_revision_id
-               AND pr.page_id = p.page_id
-            LEFT JOIN text t
-                ON t.hash = pr.wikitext_hash
-            WHERE e.event_id > $1
-              AND e.status = 'applied'
-              AND ($2::BIGINT IS NULL OR e.site_id = $2)
-            ORDER BY e.event_id ASC
-            LIMIT $3
-        "#
-}
+const CORPUS_DELTA_SQL: &str = include_str!("../../../misc/corpus_delta.sql");
 
 fn default_true() -> bool {
     true
@@ -950,17 +912,19 @@ impl WikidotBridgeService {
     /// live page/revision/text rows for incremental projection into external
     /// translation corpora (e.g. scp-wiki-translation SQLite + CAS).
     pub async fn corpus_delta(
-        transaction: &DatabaseTransaction,
+        ctx: &ServiceContext<'_>,
         since_event_id: i64,
         site_id: Option<i64>,
         limit: Option<u64>,
     ) -> Result<Vec<WikidotCorpusDeltaRow>> {
+        use self::CORPUS_DELTA_SQL as sql;
+
         let capped = limit
             .unwrap_or(DEFAULT_BRIDGE_EVENTS_LIMIT)
             .clamp(1, MAX_BRIDGE_EVENTS_LIMIT) as i64;
         let stmt = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            corpus_delta_sql(),
+            sql,
             vec![
                 Value::from(since_event_id),
                 match site_id {
@@ -971,7 +935,7 @@ impl WikidotBridgeService {
             ],
         );
         WikidotCorpusDeltaRow::find_by_statement(stmt)
-            .all(transaction)
+            .all(ctx.transaction())
             .await
             .or_raise(|| {
                 Error::new(
@@ -1036,10 +1000,8 @@ impl WikidotBridgeService {
 mod tests {
     use super::{
         BridgeEntityKind, BridgeEventStatus, BridgeItemOutcome, WikidotBridgeCursorView,
-        WikidotBridgeService, bridge_entity_enabled, compute_bridge_content_hash,
-        summarize_bridge_outcomes,
+        bridge_entity_enabled, compute_bridge_content_hash, summarize_bridge_outcomes,
     };
-    use sea_orm::{DatabaseBackend, MockDatabase, MockRow, TransactionTrait};
     use time::OffsetDateTime;
 
     fn sample_cursor(enabled: bool) -> WikidotBridgeCursorView {
@@ -1147,20 +1109,19 @@ mod tests {
         assert_eq!(report.failed_count, 1);
     }
 
-    #[tokio::test]
-    async fn corpus_delta_builds_the_revision_resolution_query() {
-        let database = MockDatabase::new(DatabaseBackend::Postgres)
-            .append_query_results([Vec::<MockRow>::new()])
-            .into_connection();
-        let transaction = database
-            .begin()
-            .await
-            .expect("mock transaction should begin");
-
-        let rows = WikidotBridgeService::corpus_delta(&transaction, 0, None, None)
-            .await
-            .expect("mock corpus delta query should succeed");
-
-        assert!(rows.is_empty());
+    #[test]
+    fn corpus_delta_query_resolves_page_revision_events() {
+        for clause in [
+            "LEFT JOIN page_revision changed",
+            "changed.revision_id = substring(e.external_id FROM '^rev:([0-9]+)$')::bigint",
+            "WHEN 'page_revision' THEN changed.page_id",
+            "pr.revision_id = p.latest_revision_id",
+            "pr.page_id = p.page_id",
+        ] {
+            assert!(
+                super::CORPUS_DELTA_SQL.contains(clause),
+                "missing query clause: {clause}"
+            );
+        }
     }
 }
