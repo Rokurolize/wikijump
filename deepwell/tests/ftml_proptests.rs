@@ -75,6 +75,21 @@ fn prop_seed() -> u64 {
         .unwrap_or(0x5eed_2026_1211)
 }
 
+fn random_scalar(rng: &mut XorShift64) -> char {
+    const INTERESTING: &[char] = &[
+        '\0', '\r', '\t', '[', ']', '<', '>', '@', '|', '\\', '\'', '"', '`', '%',
+        '\u{feff}', '\u{2028}', '\u{0301}', '彫', '😀',
+    ];
+    if !rng.next_u64().is_multiple_of(3) {
+        return *rng.pick(INTERESTING);
+    }
+    loop {
+        if let Some(ch) = char::from_u32((rng.next_u64() % 0x1_0000) as u32) {
+            return ch;
+        }
+    }
+}
+
 fn generate_wikitext(rng: &mut XorShift64, max_fragments: usize) -> String {
     const FRAGMENTS: &[&str] = &[
         "**bold**",
@@ -90,11 +105,25 @@ fn generate_wikitext(rng: &mut XorShift64, max_fragments: usize) -> String {
         "\n\n",
         "plain text ",
         "[[code]]\nlet x = a >> 2;\n[[/code]]",
+        "[[",
+        "]]",
+        "[[div",
+        "[[/div]]",
+        "[[module ListPages",
+        "%%total%%",
+        "@@",
+        "\r\n",
     ];
     let count = 1 + ((rng.next_u64() as usize) % max_fragments.max(1));
     let mut out = String::new();
     for _ in 0..count {
         out.push_str(rng.pick(FRAGMENTS));
+        if rng.next_u64().is_multiple_of(3) {
+            let noise_len = 1 + ((rng.next_u64() as usize) % 24);
+            for _ in 0..noise_len {
+                out.push(random_scalar(rng));
+            }
+        }
     }
     out
 }

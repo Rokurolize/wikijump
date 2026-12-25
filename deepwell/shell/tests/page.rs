@@ -60,8 +60,8 @@ mod page_move;
 #[path = "page/page_query.rs"]
 mod page_query;
 
-#[path = "page/list_pages_sharing_experiment.rs"]
-mod list_pages_sharing_experiment;
+#[path = "page/list_pages_shared_scan.rs"]
+mod list_pages_shared_scan;
 
 use self::common::TestRunner;
 use deepwell::services::PageEditLockService;
