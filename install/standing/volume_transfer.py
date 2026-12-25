@@ -643,6 +643,7 @@ def backup(args: argparse.Namespace) -> int:
 def extract_archive(
     image: str, volume: str, archive: Path, *, gzip: bool
 ) -> None:
+    resolved = archive.resolve()
     command = [
         DOCKER,
         "run",
@@ -655,7 +656,8 @@ def extract_archive(
         "tar",
         "--volume",
         f"{volume}:/volume",
-        "--interactive",
+        "--volume",
+        f"{resolved.parent}:/archive:ro",
         image,
         "--numeric-owner",
         "--acls",
@@ -664,17 +666,15 @@ def extract_archive(
         "-C",
         "/volume",
         "-xzf" if gzip else "-xf",
-        "-",
+        f"/archive/{resolved.name}",
     ]
-    with archive.open("rb") as stream:
-        result = subprocess.run(
-            command,
-            stdin=stream,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=False,
-            check=False,
-        )
+    result = subprocess.run(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=False,
+        check=False,
+    )
     if result.returncode != 0:
         raise VolumeTransferError(
             f"failed to restore {volume}: {result.stderr.decode(errors='replace').strip()}"
