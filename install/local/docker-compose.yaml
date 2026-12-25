@@ -92,7 +92,7 @@ services:
       - "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}"
       - "CARGO_INCREMENTAL=1"
       - "CARGO_TARGET_DIR=/src/target"
-      - "RUSTFLAGS=${RUSTFLAGS:-}"
+      - "RUSTFLAGS=${RUSTFLAGS:--C link-arg=-fuse-ld=mold}"
     volumes:
       - local-rust-1-99-1-target:/src/target
       - local-rust-1-99-1-cargo-registry:/usr/local/cargo/registry
@@ -178,7 +178,7 @@ services:
       - "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}"
       - "CARGO_INCREMENTAL=1"
       - "CARGO_TARGET_DIR=/src/target"
-      - "RUSTFLAGS=${RUSTFLAGS:-}"
+      - "RUSTFLAGS=${RUSTFLAGS:--C link-arg=-fuse-ld=mold}"
     volumes:
       - local-rust-1-99-1-target:/src/target
       - local-rust-1-99-1-cargo-registry:/usr/local/cargo/registry
