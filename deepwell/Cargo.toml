@@ -161,6 +161,7 @@ ftml = { workspace = true, features = ["test-support"] }
 maplit.workspace = true
 pretty_assertions.workspace = true
 self_cell.workspace = true
+sea-orm = { workspace = true, features = ["mock"] }
 
 
 # Lints

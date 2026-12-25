@@ -359,7 +359,7 @@ pub async fn wikidot_corpus_delta(
     )?;
     let input: WikidotCorpusDeltaInput = parse!(params, DatabaseImport);
     WikidotBridgeService::corpus_delta(
-        ctx,
+        ctx.transaction(),
         input.since_event_id,
         input.site_id,
         input.limit,
