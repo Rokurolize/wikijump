@@ -282,6 +282,7 @@ jobs:
         env:
           WIKIJUMP_DEEPWELL_JUNIT_DIR: ${{ runner.temp }}
           RUSTC_WRAPPER: sccache
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: scripts/preflight.sh --base '${{ steps.pins.outputs.base }}' --final --jobs 0 --groups '${{ steps.plan.outputs.run_groups }}'
       - name: Upload Deepwell results to Codecov Test Analytics
         if: ${{ !cancelled() && hashFiles('wikijump/deepwell/target/nextest/preflight/integration-*.xml') != '' }}
