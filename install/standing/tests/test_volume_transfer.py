@@ -418,6 +418,28 @@ class VolumeTransferTest(unittest.TestCase):
                 ],
             )
 
+    def test_extract_archive_mounts_archive_dir_read_only_instead_of_stdin(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary).resolve() / "files.tar.gz"
+            archive.write_bytes(b"placeholder")
+            with mock.patch.object(
+                transfer.subprocess,
+                "run",
+                return_value=mock.Mock(returncode=0, stderr=b""),
+            ) as run_mock:
+                transfer.extract_archive(
+                    "sha256:" + "f" * 64,
+                    "restore-test-wikijump-standing-files-data",
+                    archive,
+                    gzip=True,
+                )
+
+            command = run_mock.call_args.args[0]
+            self.assertNotIn("--interactive", command)
+            self.assertNotIn("stdin", run_mock.call_args.kwargs)
+            self.assertIn(f"{archive.parent}:/archive:ro", command)
+            self.assertEqual(command[-2:], ["-xzf", "/archive/files.tar.gz"])
+
     def test_restore_prefix_must_be_docker_safe_and_end_in_dash(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
