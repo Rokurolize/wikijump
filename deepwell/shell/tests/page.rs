@@ -653,6 +653,69 @@ async fn public_page_view_resolves_observed_url_aliases_to_the_canonical_page() 
     assert_eq!(page.slug, collision_slug);
 }
 
+#[tokio::test]
+async fn corpus_delta_follows_page_and_revision_events_to_the_latest_source() {
+    let mut runner = TestRunner::setup().await;
+    let site = run_endpoint!(runner, site_get, json!({"site": "test"}))
+        .expect("seeded test site should exist")
+        .site;
+    let site_id = site.site_id;
+    let page_id = rand::random_range(1_700_000_000_i64..1_799_999_999_i64);
+    let revision_id = rand::random_range(1_800_000_000_i64..1_899_999_999_i64);
+    let slug = format!("corpus-delta-{}", cuid());
+    set_mutation_request_context(
+        &mut runner,
+        ADMIN_USER_ID,
+        site_id,
+        Reference::Id(page_id),
+    );
+    run_endpoint!(
+        runner,
+        wikidot_bridge_configure,
+        json!({"site_id": site_id, "wikidot_unix_name": site.slug}),
+    );
+    let batch = run_endpoint!(
+        runner,
+        wikidot_bridge_ingest,
+        json!({
+            "site_id": site_id,
+            "pages": [{
+                "site_id": site_id, "page_id": page_id, "slug": slug,
+                "created_at": "1970-01-01T00:00:00Z", "locked": false,
+                "ip_address": common::IP_ADDRESS,
+            }],
+            "revisions": [{
+                "site_id": site_id, "page_id": page_id, "revision_id": revision_id,
+                "revision_type": "create", "revision_number": 0,
+                "created_at": time::OffsetDateTime::UNIX_EPOCH,
+                "user_id": ADMIN_USER_ID, "slug": slug, "title": "Delta",
+                "wikitext": "Imported source", "comments": "First revision", "tags": [],
+            }],
+        }),
+    );
+    assert_eq!(batch.applied_count, 2);
+    let rows = run_endpoint!(
+        runner,
+        wikidot_corpus_delta,
+        json!({"since_event_id": 0, "site_id": site_id}),
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].entity_kind, "page");
+    assert_eq!(rows[1].entity_kind, "page_revision");
+    for row in &rows {
+        assert_eq!(row.page_id, Some(page_id));
+        assert_eq!(row.latest_revision_id, Some(revision_id));
+        assert_eq!(row.revision_number, Some(0));
+        assert_eq!(row.wikitext.as_deref(), Some("Imported source"));
+    }
+    let next = run_endpoint!(
+        runner,
+        wikidot_corpus_delta,
+        json!({"since_event_id": rows[0].event_id, "site_id": site_id, "limit": 1}),
+    );
+    assert_eq!(next, rows[1..]);
+}
+
 async fn import_cacheable_page_attribution_fixture(
     runner: &mut TestRunner,
     site_id: i64,
